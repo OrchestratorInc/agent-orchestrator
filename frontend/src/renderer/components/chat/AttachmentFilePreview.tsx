@@ -29,17 +29,31 @@ export const TEXT_PREVIEW_BYTES = 2048;
 
 /** As much of a text file as the viewer reads into the window. */
 const TEXT_VIEWER_BYTES = 4 * 1024 * 1024;
+const BINARY_PLIST_MAGIC = [0x62, 0x70, 0x6c, 0x69, 0x73, 0x74];
+
+export function isPlistPath(name: string): boolean {
+	return /\.plist$/i.test(name);
+}
+
+export function isBinaryPlist(bytes: Uint8Array): boolean {
+	if (bytes.byteLength < BINARY_PLIST_MAGIC.length) return false;
+	return BINARY_PLIST_MAGIC.every((byte, index) => bytes[index] === byte);
+}
+
+class BinaryPlistError extends Error {}
 
 /**
  * The first `limit` bytes of a response, and whether it had more, then the read
  * is cancelled. A file just sent is read from its local copy, which takes no
  * Range, and it may be gigabytes: reading it whole would stream all of it.
  */
-async function readTextUpTo(response: Response, limit: number): Promise<{ text: string; more: boolean }> {
+async function readTextUpTo(response: Response, limit: number, checkBinaryPlist = false): Promise<{ text: string; more: boolean }> {
 	const reader = response.body?.getReader();
 	if (!reader) {
-		const text = await response.text();
-		return { text: text.slice(0, limit), more: text.length > limit };
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		if (checkBinaryPlist && isBinaryPlist(bytes)) throw new BinaryPlistError("Binary property list");
+		const limited = bytes.subarray(0, limit);
+		return { text: new TextDecoder().decode(limited, { stream: bytes.byteLength > limit }), more: bytes.byteLength > limit };
 	}
 	const chunks: Uint8Array[] = [];
 	let size = 0;
@@ -61,12 +75,13 @@ async function readTextUpTo(response: Response, limit: number): Promise<{ text: 
 		bytes.set(part, offset);
 		offset += part.length;
 	}
+	if (checkBinaryPlist && isBinaryPlist(bytes)) throw new BinaryPlistError("Binary property list");
 	return { text: new TextDecoder().decode(bytes, { stream: size > limit }), more: size > limit };
 }
 
 /** The first TEXT_PREVIEW_BYTES of a response, for a tile. */
-export async function readTextPrefix(response: Response): Promise<string> {
-	return (await readTextUpTo(response, TEXT_PREVIEW_BYTES)).text;
+export async function readTextPrefix(response: Response, checkBinaryPlist = false): Promise<string> {
+	return (await readTextUpTo(response, TEXT_PREVIEW_BYTES, checkBinaryPlist)).text;
 }
 const PREVIEW_CLASS = "pointer-events-none absolute inset-0 flex flex-col overflow-hidden";
 
@@ -108,14 +123,14 @@ function TextViewer({ src, name, start, onOpenChange }: {
 		})
 			.then((response) => {
 				if (!response.ok) throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
-				return readTextUpTo(response, TEXT_VIEWER_BYTES);
+				return readTextUpTo(response, TEXT_VIEWER_BYTES, isPlistPath(name));
 			})
 			.then(setFull)
 			.catch(() => {
 				if (!controller.signal.aborted) setFailed(true);
 			});
 		return () => controller.abort();
-	}, [src, attempt]);
+	}, [src, name, attempt]);
 	return (
 		<Dialog open onOpenChange={onOpenChange}>
 			<DialogContent aria-describedby={undefined} className="flex h-[85vh] max-w-4xl flex-col gap-2 p-3">
@@ -185,6 +200,8 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 	// The failed URL rather than a flag: a replacement source gets its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string>();
 	const failed = src !== undefined && src === failedSrc;
+	const [binaryPlistSrc, setBinaryPlistSrc] = useState<string>();
+	const binaryPlist = src !== undefined && src === binaryPlistSrc;
 	const [open, setOpen] = useState(false);
 	const [text, setText] = useState<string>();
 	const onLoadErrorRef = useRef(onLoadError);
@@ -217,14 +234,20 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 		})
 			.then((response) => {
 				if (!response.ok) throw new Error(`Preview failed: ${response.status}`);
-				return readTextPrefix(response);
+				return readTextPrefix(response, isPlistPath(name));
 			})
 			.then(setText)
-			.catch(() => {
-				if (!controller.signal.aborted) fail(src);
+			.catch((error: unknown) => {
+				if (controller.signal.aborted) return;
+				if (error instanceof BinaryPlistError) {
+					setBinaryPlistSrc(src);
+					setOpen(false);
+					return;
+				}
+				fail(src);
 			});
 		return () => controller.abort();
-	}, [near, kind, src, fail]);
+	}, [near, kind, src, name, fail]);
 
 	const onError = () => {
 		if (src) fail(src);
@@ -250,7 +273,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 	return (
 		<>
 			<span ref={sentinel} aria-hidden="true" className="pointer-events-none absolute inset-0" />
-			{src && (preview || kind === "text") ? (
+			{src && !binaryPlist && (preview || kind === "text") ? (
 				<>
 					<Pressable
 						onClick={() => {
@@ -271,7 +294,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 			) : null}
 			{open && src && kind === "video" && !openInGallery ? (
 				<AttachmentLightbox open onOpenChange={setOpen} kind="video" src={src} name={name} details={type} onError={onError} />
-			) : open && src && kind === "text" ? (
+			) : open && src && kind === "text" && !binaryPlist ? (
 				<TextViewer src={src} name={name} start={text} onOpenChange={setOpen} />
 			) : open && src ? (
 				<Dialog open onOpenChange={setOpen}>

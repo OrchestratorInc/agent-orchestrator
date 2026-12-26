@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+	attachmentPreviewKind,
 	attachmentTypeLabel,
 	formatAttachmentSize,
 	labelInlineImages,
@@ -21,6 +22,12 @@ describe("file chip details", () => {
 		expect(attachmentTypeLabel("report.final.pdf")).toBe("PDF");
 		expect(attachmentTypeLabel("Makefile")).toBeUndefined();
 		expect(attachmentTypeLabel("notes.not-an-extension")).toBeUndefined();
+	});
+
+	it("classifies Ruby, Apple XML, txt, and xml attachments as text previews", () => {
+		for (const path of ["app.rb", "config.ru", "types.rbs", "Info.plist", "Main.xib", "Main.storyboard", "notes.txt", "data.xml"]) {
+			expect(attachmentPreviewKind(path)).toBe("text");
+		}
 	});
 
 	it("scales a size to the unit that reads best", () => {
