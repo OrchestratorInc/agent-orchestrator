@@ -243,7 +243,9 @@ vi.mock("./ChatWorkspace", async () => {
 			onRollback,
 			onPromoteQueuedTurn,
 			hostAway,
+			sendBlockedReason,
 		}: {
+			sendBlockedReason?: string;
 			hostAway?: boolean;
 			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
@@ -338,6 +340,7 @@ vi.mock("./ChatWorkspace", async () => {
 						Open report link
 					</button>
 					{shellTarget ? <div data-testid="shell-target">{shellTarget.handleId}</div> : null}
+					<div data-testid="send-blocked">{sendBlockedReason}</div>
 					<div data-testid="host-away">{String(Boolean(hostAway))}</div>
 				</div>
 			);
@@ -501,6 +504,17 @@ describe("SessionChatSurface on a host that missed its checks", () => {
 		rerender(view(client, false));
 		expect(screen.getByText("Could not load this remote conversation.")).toBeVisible();
 		expect(screen.getByTestId("host-away")).toHaveTextContent("false");
+	});
+
+	it("keeps the chat, says the host is away and holds sends as soon as one check fails", () => {
+		conversationState.snapshot = snapshotFor(session.id);
+		const client = new QueryClient();
+		const { rerender } = render(view(client, true));
+		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
+		expect(screen.getByTestId("send-blocked")).toHaveTextContent("Your message stays here");
+		expect(screen.getByText(`Rendered ${session.id}`)).toBeVisible();
+		rerender(view(client, false));
+		expect(screen.getByTestId("send-blocked")).toBeEmptyDOMElement();
 	});
 
 	it("shows the reconnecting page, not an error, for a chat with nothing kept", () => {

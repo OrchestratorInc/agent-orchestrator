@@ -195,7 +195,7 @@ it("archives and restores through the selected host with host-scoped navigation"
 it("keeps actions unavailable while the host is offline", () => {
 	mocks.connected = [];
 	renderBoard("box-a");
-	expect(screen.getByTestId("host-offline")).toHaveTextContent("Reconnecting…");
+	expect(screen.getByTestId("host-offline")).toHaveTextContent("Connecting…");
 	expect(screen.queryByRole("button", { name: "Archive Fix login" })).toBeNull();
 	expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
 	expect(mocks.remotePost).not.toHaveBeenCalled();
@@ -220,7 +220,7 @@ it("shows the offline host in place of an empty board when nothing was saved", (
 	delete mocks.workspaces["box-a"];
 	renderBoard("box-a");
 	expect(screen.getByRole("heading", { name: "Azure box" })).toBeVisible();
-	expect(screen.getByRole("button", { name: "Connecting" })).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Connecting…" })).toBeDisabled();
 });
 
 it("sends a refused device to the host settings instead of retrying", () => {
@@ -232,7 +232,7 @@ it("sends a refused device to the host settings instead of retrying", () => {
 	renderBoard("box-a");
 	expect(screen.getByTestId("board-host-offline-empty")).toHaveTextContent("Pair again");
 	expect(screen.queryByText(/Updated/)).toBeNull();
-	fireEvent.click(screen.getByRole("button", { name: "Edit Azure box" }));
+	fireEvent.click(screen.getByRole("button", { name: "Pair again" }));
 	expect(openGlobalSettings).toHaveBeenCalledWith("remoteHosts", { preserveProject: true });
 	expect(mocks.retryRemoteHosts).not.toHaveBeenCalled();
 });
