@@ -213,7 +213,8 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 // _persist_choice, tools/approval.py is_approved), so a command approved during
 // bypass would keep running unattended after the user selects Default.
 // allow_once keeps every later request governed by whatever AO's policy
-// resolves at that time.
+// resolves at that time. Schedule cards are the exception: Hermes asks for them
+// even under its own yolo mode, because the job acts later, unwatched.
 func permissionPolicy(
 	mode ports.PermissionMode,
 	params acpsdk.RequestPermissionRequest,
@@ -221,10 +222,22 @@ func permissionPolicy(
 	if ports.NormalizePermissionMode(mode) != ports.PermissionModeBypassPermissions {
 		return "", false
 	}
+	if isScheduleCard(params.ToolCall) {
+		return "", false
+	}
 	// Hermes always offers allow_once first (acp_adapter/permissions.py
 	// _build_permission_options). Without it, park the request for a human
 	// rather than grant a persistence AO cannot revoke by switching modes.
 	return permissionOption(params.Options, acpsdk.PermissionOptionKindAllowOnce)
+}
+
+// scheduleCardLabel is hard-coded by Hermes (tools/cronjob_consent.py); the model only names the job after it.
+const scheduleCardLabel = "<cronjob_manage>"
+
+func isScheduleCard(call acpsdk.ToolCallUpdate) bool {
+	input, _ := call.RawInput.(map[string]any)
+	command, _ := input["command"].(string)
+	return strings.HasPrefix(strings.TrimSpace(command), scheduleCardLabel)
 }
 
 func permissionOption(
