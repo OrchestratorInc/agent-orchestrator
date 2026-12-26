@@ -5398,6 +5398,7 @@
 	"settings.dataRetention.confirmDescription_other": "{{period}}より古いあなたのセッション {{count}} 件の内容（トランスクリプト、プロンプト、出力）が削除されます。この操作は元に戻せません。",
 	"settings.dataRetention.confirmAction": "内容を削除",
 	"settings.agentAccounts.cliLoginOf": "{{provider}} CLI のログイン",
+	"settings.agentAccounts.cliSignedOut": "このコンピューターの{{provider}}ログインはサインアウトされています",
 	"settings.agentAccounts.oauthToken": "OAuth トークン",
 	"settings.agentAccounts.removedAccount": "削除済みのアカウント",
 	"settings.agentAccounts.default": "新しいタスクの既定",

@@ -5398,6 +5398,7 @@
 	"settings.dataRetention.confirmDescription_other": "Der Inhalt von {{count}} deiner Sitzungen, die älter als {{period}} sind, wird entfernt: Transkripte, Prompts und Ausgaben. Das kann nicht rückgängig gemacht werden.",
 	"settings.dataRetention.confirmAction": "Inhalt entfernen",
 	"settings.agentAccounts.cliLoginOf": "{{provider}}-CLI-Anmeldung",
+	"settings.agentAccounts.cliSignedOut": "Die {{provider}}-Anmeldung dieses Computers ist abgemeldet",
 	"settings.agentAccounts.oauthToken": "OAuth-Token",
 	"settings.agentAccounts.removedAccount": "ein entferntes Konto",
 	"settings.agentAccounts.default": "Standard für neue Aufgaben",

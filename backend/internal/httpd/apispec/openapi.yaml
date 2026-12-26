@@ -25273,6 +25273,8 @@ components:
           type: string
         signedIn:
           type: boolean
+        unlisted:
+          type: boolean
       required:
       - id
       - provider

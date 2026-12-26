@@ -362,6 +362,47 @@ func (q *Queries) ListDeviceAgentAccountIdentities(ctx context.Context) ([]Devic
 	return items, nil
 }
 
+const openSessionAgentAccounts = `-- name: OpenSessionAgentAccounts :many
+SELECT DISTINCT a.account_id
+FROM sessions s
+JOIN session_agent_accounts a ON a.session_id = s.id AND a.provider = ?1
+WHERE s.harness = ?2 AND s.is_terminated = 0 AND s.is_task_preparation = 0
+  AND a.bound_at = (
+      SELECT MAX(latest.bound_at) FROM session_agent_accounts latest
+      WHERE latest.session_id = s.id AND latest.provider = a.provider
+  )
+`
+
+type OpenSessionAgentAccountsParams struct {
+	Provider string
+	Harness  domain.AgentHarness
+}
+
+// Unlike RunningAgentAccounts, a hibernated or exited session counts: it starts
+// on its account again. A session with no binding starts on the default.
+func (q *Queries) OpenSessionAgentAccounts(ctx context.Context, arg OpenSessionAgentAccountsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, openSessionAgentAccounts, arg.Provider, arg.Harness)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const runningAgentAccounts = `-- name: RunningAgentAccounts :many
 SELECT DISTINCT CAST(COALESCE(
     (SELECT a.account_id FROM session_agent_accounts a

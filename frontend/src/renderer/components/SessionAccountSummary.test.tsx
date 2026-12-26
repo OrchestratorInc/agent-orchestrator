@@ -101,6 +101,32 @@ it("lists a session on the CLI login once, not beside the saved account holding 
 	await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
+it.each([
+	["leaves an unlisted computer login out of the choices", "acct-a", ["acct-a", "acct-b"]],
+	["keeps an unlisted computer login while the session is on it", "device-claude", ["device-claude", "acct-a", "acct-b"]],
+])("%s", async (_name, current, listed) => {
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "device-claude", provider: "claude", device: true, signedIn: false, loggedIn: false, unlisted: true },
+			{ id: "acct-a", provider: "claude", email: "a@example.com", signedIn: true, default: true },
+			{ id: "acct-b", provider: "claude", email: "b@example.com", signedIn: false },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: current }
+		: {} }));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { result, unmount } = renderHook(() => useSessionAccountSwitch(session("s-unlisted")), {
+		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+	});
+
+	await waitFor(() => expect(result.current.choice?.value).toBe(current));
+	expect(result.current.choice?.options.map(({ id }) => id)).toEqual(listed);
+
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	unmount();
+	queryClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
 it("keeps a rejected move's reason so the composer can show it", async () => {
 	getMock.mockImplementation((path: string) => Promise.resolve({ data:
 		path === "/api/v1/agents/accounts" ? { accounts: [

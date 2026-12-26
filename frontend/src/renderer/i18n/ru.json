@@ -5601,6 +5601,7 @@
 	"settings.dataRetention.confirmDescription_other": "Содержимое сессий будет удаляться через {{period}} после их создания. Под новый срок уже попадают {{count}} ваши сессии: их транскрипты, промпты и результаты будут удалены. Это действие нельзя отменить.",
 	"settings.dataRetention.confirmAction": "Удалить содержимое",
 	"settings.agentAccounts.cliLoginOf": "Вход через CLI {{provider}}",
+	"settings.agentAccounts.cliSignedOut": "Вход {{provider}} на этом компьютере не выполнен",
 	"settings.agentAccounts.oauthToken": "Токен OAuth",
 	"settings.agentAccounts.removedAccount": "удалённый аккаунт",
 	"settings.agentAccounts.default": "По умолчанию для новых задач",

@@ -805,6 +805,10 @@ func (*memAgentAccountStore) RunningAgentAccounts(context.Context) (map[string]b
 	return map[string]bool{}, nil
 }
 
+func (*memAgentAccountStore) OpenSessionAgentAccounts(context.Context) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+
 func (*memAgentAccountStore) AgentAccountUsageSince(context.Context, time.Time) ([]domain.AgentAccountUsage, error) {
 	return nil, nil
 }

@@ -1,4 +1,4 @@
-import { agentAccountPerToken, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountProvider } from "../hooks/useAgentAccounts";
+import { agentAccountPerToken, listedAccounts, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 
 export type ProviderAccounts = {
 	provider: AgentAccountProvider;
@@ -14,7 +14,7 @@ export function groupAccounts(accounts: readonly AgentAccount[]): ProviderAccoun
 		const sorted = accounts
 			.filter((account) => account.provider === provider && !agentAccountPerToken(account))
 			.sort((a, b) => Number(b.default) - Number(a.default) || a.id.localeCompare(b.id));
-		const providerAccounts = withoutSameLogins(sorted, sorted.find((account) => account.default)?.id);
+		const providerAccounts = listedAccounts(sorted, sorted.find((account) => account.default)?.id);
 		if (providerAccounts.length === 0) return [];
 		const checked = providerAccounts.map((account) => account.limits?.fetchedAt).filter((value): value is string => Boolean(value)).sort();
 		return [{ provider, accounts: providerAccounts, checkedAt: checked.at(-1) ?? null }];

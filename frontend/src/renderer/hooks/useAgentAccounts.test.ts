@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, agentAccountProviderNames, oneRowPerLogin, useAgentAccounts, withoutSameLogins } from "./useAgentAccounts";
+import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, agentAccountProviderNames, listedAccounts, oneRowPerLogin, useAgentAccounts } from "./useAgentAccounts";
 
 const GET = vi.hoisted(() => vi.fn());
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET }) }));
@@ -42,22 +42,32 @@ const a = { id: "acct-a" };
 const b = { id: "acct-b" };
 const ids = (accounts: { id: string }[]) => accounts.map((account) => account.id);
 
-describe("withoutSameLogins", () => {
+describe("listedAccounts", () => {
 	it("lists the CLI's login once, as the saved account signed in as it", () => {
-		expect(ids(withoutSameLogins([cli, a, b]))).toEqual(["acct-a", "acct-b"]);
+		expect(ids(listedAccounts([cli, a, b]))).toEqual(["acct-a", "acct-b"]);
 	});
 
 	it("keeps the CLI's login when it is no saved account's", () => {
-		expect(ids(withoutSameLogins([{ id: "device-claude" }, a, b]))).toEqual(["device-claude", "acct-a", "acct-b"]);
+		expect(ids(listedAccounts([{ id: "device-claude" }, a, b]))).toEqual(["device-claude", "acct-a", "acct-b"]);
 	});
 
 	it("keeps the CLI's login when the account it names is not listed", () => {
-		expect(ids(withoutSameLogins([cli, b]))).toEqual(["device-claude", "acct-b"]);
+		expect(ids(listedAccounts([cli, b]))).toEqual(["device-claude", "acct-b"]);
 	});
 
 	it("keeps the CLI's login when it is the kept account, and its saved twin too", () => {
-		expect(ids(withoutSameLogins([cli, a, b], "device-claude"))).toEqual(["device-claude", "acct-a", "acct-b"]);
-		expect(ids(withoutSameLogins([cli, a, b], "acct-a"))).toEqual(["acct-a", "acct-b"]);
+		expect(ids(listedAccounts([cli, a, b], "device-claude"))).toEqual(["device-claude", "acct-a", "acct-b"]);
+		expect(ids(listedAccounts([cli, a, b], "acct-a"))).toEqual(["acct-a", "acct-b"]);
+	});
+});
+
+describe("an unlisted computer login", () => {
+	const signedOut = { id: "device-claude", unlisted: true };
+
+	it("is left out of every list, unless it is the account shown as chosen", () => {
+		expect(ids(listedAccounts([signedOut, a, b]))).toEqual(["acct-a", "acct-b"]);
+		expect(ids(oneRowPerLogin([signedOut, a, b], "acct-a"))).toEqual(["acct-a", "acct-b"]);
+		expect(ids(oneRowPerLogin([signedOut, a, b], "device-claude"))).toEqual(["device-claude", "acct-a", "acct-b"]);
 	});
 });
 

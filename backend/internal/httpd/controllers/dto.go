@@ -5748,8 +5748,12 @@ type AgentAccountResponse struct {
 	ProblemKind domain.AgentAccountProblemKind `json:"problemKind,omitempty" enum:"slow,rate_limited,unavailable,cli_missing,other_login,other_org"`
 	Limits      *domain.AgentAccountLimits     `json:"limits,omitempty"`
 	SameLoginAs string                         `json:"sameLoginAs,omitempty"`
-	OrgID       string                         `json:"orgId,omitempty"`
-	OrgName     string                         `json:"orgName,omitempty"`
+	// Unlisted marks the computer's own login when it is signed out and nothing
+	// needs it: another account of the provider is signed in, it is not the
+	// default, and no open session is bound to it. Account lists leave it out.
+	Unlisted bool   `json:"unlisted,omitempty"`
+	OrgID    string `json:"orgId,omitempty"`
+	OrgName  string `json:"orgName,omitempty"`
 	// Refreshing marks an old reading that a new one is about to replace: ask again soon.
 	Refreshing bool `json:"refreshing,omitempty"`
 }

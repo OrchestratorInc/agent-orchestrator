@@ -196,6 +196,21 @@ func (s *Store) RunningAgentAccounts(ctx context.Context) (map[string]bool, erro
 	return running, nil
 }
 
+// OpenSessionAgentAccounts returns the accounts that sessions not yet ended are bound to.
+func (s *Store) OpenSessionAgentAccounts(ctx context.Context) (map[string]bool, error) {
+	open := make(map[string]bool)
+	for p, harness := range accountProviderHarnesses() {
+		ids, err := s.qr.OpenSessionAgentAccounts(ctx, gen.OpenSessionAgentAccountsParams{Provider: string(p), Harness: harness})
+		if err != nil {
+			return nil, errors.Errorf("read open sessions' %s accounts: %w", p, err)
+		}
+		for _, id := range ids {
+			open[id] = true
+		}
+	}
+	return open, nil
+}
+
 // GetSessionAgentAccount returns the account the session uses now for the provider.
 func (s *Store) GetSessionAgentAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (string, bool, error) {
 	accountID, err := s.qr.GetSessionAgentAccount(ctx, gen.GetSessionAgentAccountParams{SessionID: string(id), Provider: string(p)})

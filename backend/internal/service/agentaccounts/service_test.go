@@ -48,6 +48,7 @@ type memStore struct {
 	defaults map[domain.AgentAccountProvider]string
 	bindings map[domain.SessionID]string
 	hintErr  error // fails UpdateAgentAccountKeyHint
+	openErr  error // fails OpenSessionAgentAccounts
 }
 
 func (m *memStore) RunningAgentAccounts(context.Context) (map[string]bool, error) {
@@ -58,6 +59,13 @@ func (m *memStore) RunningAgentAccounts(context.Context) (map[string]bool, error
 		running[id] = true
 	}
 	return running, nil
+}
+
+func (m *memStore) OpenSessionAgentAccounts(ctx context.Context) (map[string]bool, error) {
+	if m.openErr != nil {
+		return nil, m.openErr
+	}
+	return m.RunningAgentAccounts(ctx)
 }
 
 func (m *memStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {

@@ -5471,6 +5471,7 @@
 	"settings.dataRetention.confirmDescription_other": "The content of {{count}} of your sessions older than {{period}} will be removed: their transcripts, prompts and outputs. This can't be undone.",
 	"settings.dataRetention.confirmAction": "Remove content",
 	"settings.agentAccounts.cliLoginOf": "{{provider}} CLI login",
+	"settings.agentAccounts.cliSignedOut": "This computer's {{provider}} login is signed out",
 	"settings.agentAccounts.oauthToken": "OAuth token",
 	"settings.agentAccounts.removedAccount": "a removed account",
 	"settings.agentAccounts.default": "Default for new tasks",

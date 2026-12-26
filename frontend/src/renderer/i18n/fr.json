@@ -5567,6 +5567,7 @@
 	"settings.dataRetention.confirmDescription_other": "Le contenu de {{count}} de vos sessions de plus de {{period}} sera supprimé : leurs transcriptions, instructions et résultats. Cette action est irréversible.",
 	"settings.dataRetention.confirmAction": "Supprimer le contenu",
 	"settings.agentAccounts.cliLoginOf": "Connexion de la CLI {{provider}}",
+	"settings.agentAccounts.cliSignedOut": "La connexion {{provider}} de cet ordinateur est déconnectée",
 	"settings.agentAccounts.oauthToken": "Jeton OAuth",
 	"settings.agentAccounts.removedAccount": "un compte supprimé",
 	"settings.agentAccounts.default": "Par défaut pour les nouvelles tâches",

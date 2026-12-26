@@ -410,9 +410,11 @@ type AccountView struct {
 	LimitsErr       string
 	LimitsProblem   domain.AgentAccountProblemKind
 	SameLoginAs     string
-	OrgID           string
-	OrgName         string
-	Refreshing      bool
+	// Unlisted marks a signed-out computer login that account lists leave out.
+	Unlisted   bool
+	OrgID      string
+	OrgName    string
+	Refreshing bool
 }
 
 type seenOrg struct{ id, name string }
@@ -488,6 +490,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 			if r.identity.SignedIn && r.identity.OrgID != "" {
 				view.OrgID, view.OrgName = r.identity.OrgID, r.identity.OrgName
 			}
+			view.Unlisted = account.Device() && !view.Default && !r.identity.SignedIn && r.knownUnusable()
 			if account.Device() {
 				view.Account.Email, view.Account.Plan = r.identity.Email, r.identity.Plan
 			} else if r.identity.Plan != "" {
@@ -497,7 +500,42 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 		views = append(views, view)
 	}
 	markSameLogin(views)
+	s.keepNeededListed(ctx, views)
 	return views, nil
+}
+
+// keepNeededListed lists a signed-out computer login after all when no other
+// account of its provider can take new work, or an open session is bound to it.
+func (s *Service) keepNeededListed(ctx context.Context, views []AccountView) {
+	var inUse map[string]bool
+	for i := range views {
+		device := &views[i]
+		if !device.Unlisted {
+			continue
+		}
+		if !slices.ContainsFunc(views, func(other AccountView) bool {
+			return other.Account.ID != device.Account.ID && other.Account.Provider == device.Account.Provider && other.usable()
+		}) {
+			device.Unlisted = false
+			continue
+		}
+		if inUse == nil {
+			var err error
+			if inUse, err = s.store.OpenSessionAgentAccounts(ctx); err != nil {
+				s.log.Warn("read open sessions' accounts", "error", err)
+				device.Unlisted = false
+				continue
+			}
+		}
+		device.Unlisted = !inUse[device.Account.ID]
+	}
+}
+
+func (v AccountView) usable() bool {
+	if v.Account.PerToken() {
+		return v.LoggedIn
+	}
+	return v.SignedIn
 }
 
 func markSameLogin(views []AccountView) {
