@@ -21,6 +21,16 @@ func TestUnwrapShell(t *testing.T) {
 			command: `/bin/zsh -lc "printf '%s' 'hello world'"`,
 			want:    `printf '%s' 'hello world'`,
 		},
+		{name: "single quotes inside single quotes", command: `/bin/bash -lc 'echo '\''hi'\'' && ls'`, want: `echo 'hi' && ls`},
+		{name: "escaped quotes", command: `/bin/zsh -lc "python3 -c \"print('x')\""`, want: `python3 -c "print('x')"`},
+		{name: "escaped backslash", command: `/bin/zsh -lc "echo it\\'s"`, want: `echo it\'s`},
+		{
+			name:    "both quote kinds joined",
+			command: `/bin/zsh -lc "echo it\\'s \""'$HOME" && echo '"'नमस्ते'"`,
+			want:    `echo it\'s "$HOME" && echo 'नमस्ते'`,
+		},
+		{name: "script the outer shell expands", command: `/bin/sh -c "echo $HOME"`, want: `/bin/sh -c "echo $HOME"`},
+		{name: "script with arguments", command: `/bin/sh -c "run" "now"`, want: `/bin/sh -c "run" "now"`},
 		{name: "unquoted wrapper", command: "/bin/fish -c echo hello", want: "echo hello"},
 		{name: "non shell c flag", command: "python -c print(1)", want: "python -c print(1)"},
 	}
