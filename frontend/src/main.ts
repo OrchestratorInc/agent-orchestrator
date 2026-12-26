@@ -5590,6 +5590,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	if (isBillingDeepLink(url)) {
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
+			pendingSettingsSection = null;
 			contents.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "billing");
 		} else {
 			pendingSettingsSection = "billing";
@@ -5600,6 +5601,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		pendingRemoteHostAddLink = remoteHost.link;
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
+			pendingSettingsSection = null;
 			contents.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "remoteHosts");
 			contents.send("remotes:addLink");
 		} else {

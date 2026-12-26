@@ -24,6 +24,9 @@ import { ThisComputerAccess } from "./ThisComputerAccess";
 type SavedHost = { hostId: string; label: string; url: string };
 type AddLink = { label: string; url: string; code: string };
 
+// A link main handed over after this page had already closed, for its next mount.
+let undeliveredLink: AddLink | null = null;
+
 export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) {
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
@@ -105,8 +108,13 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		if (status === "loading") return;
 		let live = true;
 		const take = async () => {
-			const link = await aoBridge.remotes.takePendingAddLink();
-			if (!live || !link || status !== "authenticated") return;
+			const link = await aoBridge.remotes.takePendingAddLink() ?? undeliveredLink;
+			undeliveredLink = null;
+			if (!link || status !== "authenticated") return;
+			if (!live) {
+				undeliveredLink = link;
+				return;
+			}
 			if (formInUseRef.current) setOfferedLink(link);
 			else fillFromLink(link);
 			formRef.current?.scrollIntoView?.({ block: "nearest" });

@@ -119,6 +119,33 @@ it("keeps a link that arrives while another host is being saved", async () => {
 	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-2");
 });
 
+const closeBeforeHandOver = async () => {
+	let handOver: ((link: { label: string; url: string; code: string }) => void) | undefined;
+	remotes.takePendingAddLink.mockImplementationOnce(() => new Promise((resolve) => { handOver = resolve; }));
+	renderSettings().unmount();
+	await act(async () => handOver?.({ label: "box-1", url: "https://box-1.example", code: "ONE" }));
+};
+
+it("keeps a link handed over after the page closed for the next time it opens", async () => {
+	await closeBeforeHandOver();
+	renderSettings();
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-1"));
+});
+
+it("drops that link when the page next opens signed out", async () => {
+	await closeBeforeHandOver();
+	account.status = "unauthenticated";
+	const signedOut = renderSettings();
+	await waitFor(() => expect(remotes.takePendingAddLink).toHaveBeenCalledTimes(2));
+	await act(async () => undefined);
+	signedOut.unmount();
+	account.status = "authenticated";
+	renderSettings();
+	await waitFor(() => expect(remotes.takePendingAddLink).toHaveBeenCalledTimes(3));
+	await act(async () => undefined);
+	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
+});
+
 it("drops a link that arrives while the user is signed out", async () => {
 	account.status = "unauthenticated";
 	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-1", url: "https://box-1.example", code: "ONE" });

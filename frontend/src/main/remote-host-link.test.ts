@@ -42,12 +42,15 @@ describe("classifyRemoteHostLink", () => {
 		expect(classifyRemoteHostLink("ao-app://callback?code=x")).toBeNull();
 		expect(classifyRemoteHostLink("ao://remote-hosts/add?address=https://h.example")).toBeNull();
 		expect(classifyRemoteHostLink("not a url")).toBeNull();
+		expect(classifyRemoteHostLink("ao-app://callback:abc/?next=remote-hosts")).toBeNull();
 	});
 
 	it.each([
 		["no address", link({ name: "x" })],
 		["another path", link({ address: "https://h.example" }, "/remove")],
 		["no path", "ao-app://remote-hosts?address=https://h.example"],
+		["a port that is not a number", "ao-app://remote-hosts:abc/add?address=https%3A%2F%2Fh.example&code=C"],
+		["a login and a bad port", "ao-app://x@remote-hosts:abc/add?code=C"],
 		["a file address", link({ address: "file:///etc/passwd" })],
 		["a javascript address", link({ address: "javascript:alert(1)" })],
 		["an address that is not a URL", link({ address: "h.example:3011" })],
