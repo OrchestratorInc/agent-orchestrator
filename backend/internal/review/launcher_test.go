@@ -1291,7 +1291,7 @@ func TestLauncherFinishesReadinessAfterCallerDeadline(t *testing.T) {
 			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
 		},
 	}
-	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
 	l := newTestLauncher(t, reviewer, rt)
 	// The caller's deadline leaves no time to wait, as a trigger request does
 	// when the reviewer TUI starts slowly.
@@ -1426,7 +1426,7 @@ func TestLauncherNotifyWaitsForReviewerStillStarting(t *testing.T) {
 			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
 		},
 	}
-	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
 	l := newTestLauncher(t, reviewer, rt)
 	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
 	defer cancel()
@@ -1475,7 +1475,7 @@ func TestLauncherNotifyQueuesOtherPRBehindPendingTask(t *testing.T) {
 			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
 		},
 	}
-	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
 	l := newTestLauncher(t, reviewer, rt)
 	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
 	defer cancel()
@@ -1520,7 +1520,7 @@ func TestLauncherNotifyKeepsMultiPRTaskOnSamePRHead(t *testing.T) {
 			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
 		},
 	}
-	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
 	l := newTestLauncher(t, reviewer, rt)
 	ctx, cancel := context.WithTimeout(context.Background(), reviewerReadinessDeadlineReserve)
 	defer cancel()
@@ -1584,7 +1584,7 @@ func TestLauncherDeferredReplacementTaskWaitsForReadiness(t *testing.T) {
 			Patterns: []string{"READY>"}, PollInterval: time.Millisecond, Timeout: time.Minute, Lines: 20,
 		},
 	}
-	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true}}
+	rt := &lateReadyRuntime{fakeRuntime: &fakeRuntime{alive: true, unsupervisedAlive: true}}
 	l := newTestLauncher(t, reviewer, rt)
 	spec := launchSpec()
 	spec.DeferInitialMessage = true

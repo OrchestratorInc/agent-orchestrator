@@ -811,7 +811,7 @@ func TestIsAlive_TrueWhileServing_FalseAfterClose(t *testing.T) {
 func TestSupervisedProcessExitKeepsHostAlive(t *testing.T) {
 	isolateRegistry(t)
 	hosts := map[string]*inProcHost{}
-	rt := New(Options{Spawner: fakeSpawnerFor(t, hosts, livePID())})
+	rt := New(Options{Spawner: fakeSpawnerFor(t, hosts, livePID()), HandlePrefix: "ptyhost-v1:"})
 	ctx := context.Background()
 
 	handle, err := rt.Create(ctx, ports.RuntimeConfig{
@@ -841,6 +841,10 @@ func TestSupervisedProcessExitKeepsHostAlive(t *testing.T) {
 	if alive, err := rt.IsExactSupervisedProcessAlive(ctx, handle, ports.SupervisedProcessRef{SessionID: "sess-supervised", LaunchID: "launch-stale"}); err != nil || alive {
 		t.Fatalf("exact stale supervised generation = (%v, %v), want (false, nil)", alive, err)
 	}
+	reviewerRef := ports.FencedRuntimeRef{Handle: handle, SessionID: domain.SessionID(handle.ID), Generation: "launch-current"}
+	if got := rt.ProbeFencedRuntime(ctx, reviewerRef); got.Liveness != ports.FencedAlive || got.Reason != ports.FencedReasonExactMatch {
+		t.Fatalf("prefixed reviewer before exit = %+v, want alive/exact_match", got)
+	}
 	h.pty.signalExit(42)
 
 	deadline := time.Now().Add(time.Second)
@@ -859,6 +863,9 @@ func TestSupervisedProcessExitKeepsHostAlive(t *testing.T) {
 	}
 	if alive, probeErr := rt.IsAlive(ctx, handle); probeErr != nil || !alive {
 		t.Fatalf("runtime host after child exit = (%v, %v), want (true, nil)", alive, probeErr)
+	}
+	if got := rt.ProbeFencedRuntime(ctx, reviewerRef); got.Liveness != ports.FencedDead || got.Reason != ports.FencedReasonExactAbsent {
+		t.Fatalf("prefixed reviewer after exit = %+v, want dead/exact_absent", got)
 	}
 }
 

@@ -169,13 +169,21 @@ func (s *Service) harnessInUse(ctx context.Context, target Target) (sessions, re
 				blocking[i] = true
 				continue
 			}
-			slots <- struct{}{}
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				probes.Wait()
+				return nil, nil, ctx.Err()
+			}
 			probes.Go(func() {
 				defer func() { <-slots }()
 				blocking[i] = terminal.BlocksMaintenance(ctx, s.reviewerRuntime, h.HandleID, h.LaunchID)
 			})
 		}
 		probes.Wait()
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		for i, block := range blocking {
 			if block {
 				reviewers = append(reviewers, handles[i].SessionID)
