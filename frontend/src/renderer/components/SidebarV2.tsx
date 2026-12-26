@@ -903,10 +903,10 @@ export const SidebarV2 = memo(function SidebarV2({
 		const all: string[] = [];
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
-			const shown = expandedBots.get(key) && !(project.hostId && collapsedHostIds.includes(project.hostId));
+			const sectionOpen = pinnedKeys.has(key) ? pinnedOpen : !(project.hostId && collapsedHostIds.includes(project.hostId));
 			for (const worker of workersByProject.get(key) ?? []) {
 				all.push(worker.key);
-				if (shown && (pinnedOpen || !pinnedKeys.has(key))) visible.push(worker.key);
+				if (expandedBots.get(key) && sectionOpen) visible.push(worker.key);
 			}
 		}
 		const sessions = listEntries.map((entry) => entry.key);

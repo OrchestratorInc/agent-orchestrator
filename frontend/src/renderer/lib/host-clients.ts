@@ -61,6 +61,12 @@ export function showHostLabel(hostId: HostId, label?: string): void {
 	publish();
 }
 
+/** Takes the machine's saved name as its connection's own, ending any name shown while a rename was out. */
+export function adoptHostLabel(hostId: HostId, label: string): void {
+	if (hosts.has(hostId)) connectedLabels.set(hostId, label);
+	showHostLabel(hostId);
+}
+
 export function clientForHost(hostId: HostId) {
 	if (hostId === LOCAL_HOST) throw new Error("local is not a remote host");
 	const host = hosts.get(hostId);

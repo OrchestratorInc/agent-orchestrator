@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { fitHostLabel } from "../../../../packages/shared/hosts/host-label";
 import { appI18n } from "../i18n";
 import { aoBridge } from "../lib/bridge";
-import { connectHost, connectedHosts, disconnectHost, showHostLabel, shownHostLabels, subscribeConnectedHosts } from "../lib/host-clients";
+import { adoptHostLabel, connectHost, connectedHosts, disconnectHost, showHostLabel, shownHostLabels, subscribeConnectedHosts } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
 import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { useSettings } from "./useSettings";
@@ -350,7 +350,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			const before = savedRenames.get(host.hostId);
 			if (shownLabels.get(host.hostId) !== host.label && (before === undefined || before === host.label)) continue;
 			savedRenames.delete(host.hostId);
-			showHostLabel(host.hostId);
+			adoptHostLabel(host.hostId, host.label);
 		}
 	}, [hosts, shownLabels]);
 	const visible = enabled ? named : NO_HOSTS;
