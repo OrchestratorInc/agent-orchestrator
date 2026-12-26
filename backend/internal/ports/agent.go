@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -45,6 +46,18 @@ var ErrAgentBinaryNotFound = errors.New("agent: binary not found on PATH")
 // not confirmed it. It is deliberately distinct from ErrAgentBinaryNotFound:
 // callers must not present an unverified name-only match as installed.
 var ErrAgentBinaryIdentityUnknown = errors.New("agent: binary identity unknown")
+
+// AgentVersionUnsupportedError reports an installed agent CLI older than the
+// first release its adapter supports. It is a completed check, not a failed one.
+type AgentVersionUnsupportedError struct {
+	Harness   domain.AgentHarness
+	Installed string
+	Minimum   string
+}
+
+func (e *AgentVersionUnsupportedError) Error() string {
+	return fmt.Sprintf("%s: CLI %s or newer is required, found %s", e.Harness, e.Minimum, e.Installed)
+}
 
 // ErrAgentModelDiscoverySignInRequired is returned by model discovery when the
 // agent's model-list command would start an interactive sign-in because the
