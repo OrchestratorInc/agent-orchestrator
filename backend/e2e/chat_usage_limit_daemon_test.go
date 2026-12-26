@@ -473,3 +473,78 @@ func TestUsageLimitDaemonBrowserFixture(t *testing.T) {
 		t.Fatal("connected fixture timed out before graceful shutdown")
 	}
 }
+
+// awaitScheduledLimit waits for the triggered prompt to fail on its limit and be
+// scheduled to resume without anyone opting in.
+func (f *usageLimitDaemonFixture) awaitScheduledLimit(t *testing.T, session, turnID string) time.Time {
+	t.Helper()
+	var before usageLimitDaemonSnapshot
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		f.daemon.mustCall("GET", "/sessions/"+session+"/conversation", http.StatusOK, nil, &before)
+		if len(before.Turns) == 2 && before.Turns[1].UsageLimit != nil && before.Turns[1].UsageLimit.AutoResume {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(before.Turns) != 2 || before.Turns[1].ID != turnID || before.Turns[1].UsageLimit == nil || !before.Turns[1].UsageLimit.AutoResume {
+		t.Fatalf("limited prompt was not scheduled to resume: %+v\n%s", before, f.daemon.tailLog())
+	}
+	var card struct {
+		Session struct {
+			DisplayStatus string `json:"displayStatus"`
+		} `json:"session"`
+	}
+	f.daemon.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &card)
+	if card.Session.DisplayStatus != "Usage limit" {
+		t.Fatalf("card status = %q, want Usage limit", card.Session.DisplayStatus)
+	}
+	return before.Turns[1].UsageLimit.ResetsAt
+}
+
+// A limited prompt resumes at its reset on its own, even when the daemon
+// crashed and restarted meanwhile.
+func TestUsageLimitDaemonResumesWithoutConsentAcrossRestart(t *testing.T) {
+	f := newUsageLimitDaemonFixture(t)
+	session := f.sessions["claude-code"]
+	triggered, err := f.trigger(session, 6000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := f.awaitScheduledLimit(t, session, triggered.TurnID)
+	f.daemon.kill()
+	f.daemon = startDaemon(t, f.daemon.dataDir)
+	deadline := time.Now().Add(30 * time.Second)
+	var after usageLimitDaemonSnapshot
+	for time.Now().Before(deadline) {
+		f.daemon.mustCall("GET", "/sessions/"+session+"/conversation", http.StatusOK, nil, &after)
+		if len(after.Turns) == 3 && after.Turns[2].State == "completed" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(after.Turns) != 3 || after.Turns[2].RetryOfTurnID != triggered.TurnID || after.Turns[2].State != "completed" {
+		t.Fatalf("restarted daemon did not resume the limited prompt: %+v\n%s", after, f.daemon.tailLog())
+	}
+	stats, err := f.stats(session)
+	if err != nil || stats.RetryDeliveries != 1 || stats.RetryDeliveredAt == nil || stats.RetryDeliveredAt.Before(reset) {
+		t.Fatalf("retry deliveries = %+v, %v, want one after %s", stats, err, reset)
+	}
+}
+
+// A person stopping the agent while it waits out its limit keeps it stopped.
+func TestUsageLimitDaemonDoesNotResumeAnAgentAPersonStopped(t *testing.T) {
+	f := newUsageLimitDaemonFixture(t)
+	session := f.sessions["claude-code"]
+	triggered, err := f.trigger(session, 2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := f.awaitScheduledLimit(t, session, triggered.TurnID)
+	f.daemon.mustCall("POST", "/sessions/"+session+"/exit-agent", http.StatusOK, nil, nil)
+	time.Sleep(time.Until(reset) + 3*time.Second)
+	stats, err := f.stats(session)
+	if err != nil || stats.Deliveries != 1 || stats.RetryDeliveries != 0 {
+		t.Fatalf("deliveries after a person's stop = %+v, %v, want no resume", stats, err)
+	}
+}
