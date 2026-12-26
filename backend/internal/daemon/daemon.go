@@ -1031,6 +1031,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 		return nil
 	})
+	sessionImportSvc.SetTranscriptCheck(func(ctx context.Context, harness domain.AgentHarness, root, path, nativeID string) error {
+		agent, ok := agents.Agent(harness)
+		if !ok {
+			return nil
+		}
+		if checker, ok := agent.(ports.AgentImportTranscriptChecker); ok {
+			return checker.CheckImportTranscript(ctx, root, path, nativeID)
+		}
+		return nil
+	})
 	sessMgr.SetImportArchiveRefresher(sessionImportSvc)
 	// The Orchestrator attribution beta credits Orchestrator on new sessions'
 	// commits and PRs. Wired before tracker intake starts, so a session its
