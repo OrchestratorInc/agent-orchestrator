@@ -83,7 +83,7 @@ func (m *Manager) recoverVersionMoves(ctx context.Context) (map[domain.SessionID
 		pending[move.SessionID] = move
 		if move.Mode == domain.SessionModeTUI && move.Stage == domain.VersionMoveStopping {
 			stopped, abandoned, err := m.recoverStoppingTerminal(ctx, rec)
-			if errors.Is(err, errAgentOperationInProgress) {
+			if errors.Is(err, errAgentOperationInProgress) || errors.Is(err, ErrInterfaceTransitionInProgress) {
 				continue
 			}
 			if err != nil {
@@ -163,8 +163,8 @@ func (m *Manager) recoverStoppingTerminal(ctx context.Context, original domain.S
 	return true, false, nil
 }
 
-func (m *Manager) attemptVersionMove(ctx context.Context, id domain.SessionID, moves map[domain.SessionID]domain.SessionVersionMove) (bool, error) {
-	if _, ok := moves[id]; ok {
+func (m *Manager) attemptVersionMove(ctx context.Context, id domain.SessionID, journaled bool) (bool, error) {
+	if journaled {
 		store, ok := m.store.(ports.SessionVersionMoveStore)
 		if !ok {
 			return false, errors.New("version move store unavailable")
