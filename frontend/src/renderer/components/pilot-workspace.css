@@ -68,19 +68,16 @@
 .pilot-rail nav button { width: 100%; align-items: start; flex-direction: column; gap: 3px; padding: 9px; }
 .pilot-rail nav button[aria-current=true] { background: var(--background); box-shadow: 0 0 0 1px var(--border) inset; }
 .pilot-rail nav span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.pilot-agent-groups .pilot-group-add { flex-direction: row; align-items: center; gap: 6px; padding: 5px 8px; }
-.pilot-agent-group { margin: 5px 0; }
-.pilot-group-header, .pilot-agent-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.pilot-agent-groups .pilot-group-header button { flex-direction: row; align-items: center; width: auto; padding: 5px; }
-.pilot-agent-groups .pilot-group-header button:first-child { flex: 1; min-width: 0; font-weight: 600; }
-.pilot-group-header button svg { flex-shrink: 0; }
-.pilot-group-header button small { margin-left: auto; }
 .pilot-agent-groups .pilot-agent-row > button { flex: 1; min-width: 0; }
-.pilot-agent-group .pilot-agent-row { padding-left: 8px; }
-.pilot-agent-row select { width: 42px; flex-shrink: 0; }
-.pilot-agent-row select, .pilot-group-form input { color: var(--foreground); background: var(--sidebar); border: 1px solid var(--border); border-radius: 5px; padding: 4px; }
-.pilot-group-heading { font-size: 11px; color: var(--muted-foreground); padding: 5px 8px; }
-.pilot-agent-row { flex-wrap: wrap; }
+.pilot-agent-project { margin: 4px 0; }
+.pilot-agent-role .pilot-agent-row { padding-left: 14px; }
+.pilot-agent-row { display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: wrap; }
+.pilot-rail nav button.pilot-agent-heading { flex-direction: row; align-items: center; gap: 4px; padding: 5px 8px; }
+.pilot-agent-heading svg { flex-shrink: 0; }
+.pilot-agent-heading small { margin-left: auto; color: var(--muted-foreground); }
+.pilot-rail nav button.pilot-agent-level-project { font-weight: 600; }
+.pilot-rail nav button.pilot-agent-level-role { padding-left: 14px; font-size: 12px; color: var(--muted-foreground); }
+.pilot-agent-empty { display: block; padding: 4px 14px; color: var(--muted-foreground); }
 .pilot-rail nav .pilot-agent-row > button.pilot-role-menu { flex: none; width: auto; flex-direction: row; align-items: center; padding: 4px; }
 .pilot-role-error { flex-basis: 100%; padding: 0 8px 4px; color: var(--destructive); overflow-wrap: anywhere; }
 .pilot-role-requests { display: grid; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--border); }
@@ -89,11 +86,6 @@
 .pilot-role-request > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pilot-role-request > small { color: var(--muted-foreground); overflow-wrap: anywhere; }
 .pilot-role-request > div { display: flex; gap: 4px; margin-top: 2px; }
-.pilot-group-form { padding: 5px; }
-.pilot-group-form label { display: grid; gap: 4px; }
-.pilot-group-form input { width: 100%; min-width: 0; }
-.pilot-group-form > div { display: flex; }
-.pilot-agent-groups .pilot-group-form button { width: auto; padding: 5px; }
 .pilot-update { display: grid; gap: 4px; margin-top: 8px; }
 .pilot-update > button { display: flex; align-items: center; gap: 6px; text-align: left; padding: 5px; }
 .pilot-update > small { overflow-wrap: anywhere; }
