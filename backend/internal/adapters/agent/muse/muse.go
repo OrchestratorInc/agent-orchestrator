@@ -33,11 +33,6 @@ const adapterID = "muse"
 // Unlike AGENTS.md, it applies only to this process and cannot dirty the
 // project. Muse's base-instructions override is rejected by the Meta provider,
 // so AO's standing instructions must ride the developer-prompt channel.
-const museDeveloperPromptEnvVar = DeveloperPromptEnvVar
-
-// DeveloperPromptEnvVar carries AO's standing instructions into a Muse host,
-// the terminal UI's and `muse acp`'s alike: Muse appends its value to the
-// developer prompt.
 const DeveloperPromptEnvVar = "TBH_EVAL_APPEND_DEVELOPER_PROMPT"
 
 // Plugin is the Muse Code CLI agent adapter. It is safe for concurrent use;
@@ -94,7 +89,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	cmd := make([]string, 0, 11)
 	env := make([]string, 0, 2)
 	if systemPrompt != "" {
-		env = append(env, museDeveloperPromptEnvVar+"="+systemPrompt)
+		env = append(env, DeveloperPromptEnvVar+"="+systemPrompt)
 	}
 	if cfg.DataDir != "" || cfg.SessionID != "" {
 		hooksPath, pathErr := museManagedHooksPath(cfg.DataDir, cfg.SessionID)
@@ -147,7 +142,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	cmd = make([]string, 0, 12)
 	env := make([]string, 0, 2)
 	if systemPrompt != "" {
-		env = append(env, museDeveloperPromptEnvVar+"="+systemPrompt)
+		env = append(env, DeveloperPromptEnvVar+"="+systemPrompt)
 	}
 	if cfg.DataDir != "" || cfg.Session.ID != "" {
 		hooksPath, pathErr := museManagedHooksPath(cfg.DataDir, cfg.Session.ID)

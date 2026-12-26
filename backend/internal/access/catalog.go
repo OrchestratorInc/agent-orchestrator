@@ -105,6 +105,7 @@ var catalog = []Action{
 	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
 
 	onSession("session.delete", LevelManage, http.MethodDelete, ""),
+	onSession("session.share-links", LevelManage, http.MethodGet, "/share-links"),
 	{ID: "session.cleanup", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/sessions/cleanup", Project: ProjectQuery, Key: "project"},
 
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
@@ -134,6 +135,7 @@ var catalog = []Action{
 	onProject("project.repo.remove", LevelManage, http.MethodDelete, "/repos/{name}"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
 
+	everyProject("pr.merge-access", LevelRead, http.MethodGet, "/api/v1/prs/{id}/merge-access"),
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),
 	everyProject("pr.resolve-comments", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/resolve-comments"),
 
@@ -162,6 +164,7 @@ var catalog = []Action{
 
 	machine("settings.get", LevelRead, http.MethodGet, "/api/v1/settings"),
 	everyProject("settings.harness-default", LevelManage, http.MethodPatch, "/api/v1/settings/harness-defaults/{agent}"),
+	everyProject("settings.standalone-default", LevelManage, http.MethodPut, "/api/v1/settings/standalone-default"),
 	everyProject("settings.session-interface", LevelManage, http.MethodPatch, "/api/v1/settings/session-interface"),
 	everyProject("settings.chat-hibernation", LevelManage, http.MethodPatch, "/api/v1/settings/chat-hibernation"),
 	everyProject("settings.session-retention", LevelManage, http.MethodPatch, "/api/v1/settings/session-retention"),

@@ -30,10 +30,8 @@ type sessionWaitOptions struct {
 	after             map[string]time.Time
 	// result, when set, receives the outcome and nothing is printed.
 	result *sessionWaitResult
-	// turn, when set, is a Chat turn a single waited session must end before
-	// an idle or failed state counts: a message queued behind a running turn
-	// otherwise reads as answered when that earlier turn ends.
-	turn string
+	turn   string
+	reply  *string
 }
 
 const (
@@ -83,7 +81,8 @@ An agent that never reports its activity cannot be waited on: the command
 fails with no_signal instead of calling it idle. To message a
 session and wait for its reply, use ` + "`ao send --wait`" + `: a message can reach
 the agent after ` + "`ao send`" + ` returns, so a wait started then can see the
-idle state from before the message.
+idle state from before the message. ` + "`ao send --host`" + ` takes no --wait: run
+this command with the same --host after it.
 
 Exit codes: 0 the agent finished its turn or exited; 3 the session waits for
 an answer or an approval; 4 no session settled before --timeout; 5 refused by
@@ -105,6 +104,9 @@ restart, or any other failure.`,
 func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts sessionWaitOptions) error {
 	if opts.timeout <= 0 || opts.interval <= 0 {
 		return usageError{errors.New("--timeout and --interval must be above zero")}
+	}
+	if c.host != "" && !cmd.Flags().Changed("interval") && c.daemonHosted() {
+		opts.interval = 10 * time.Second
 	}
 	for i, arg := range ids {
 		id, err := normalizeSessionID(arg)
@@ -211,20 +213,37 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			if sent && !moved && (state == "idle" || state == "turn_failed" || state == "needs_input" || state == "unverified") {
 				state = ""
 			}
-			if opts.turn != "" && (state == "idle" || state == "turn_failed") {
-				var conv taskConversation
-				if err := get(id, "/conversation", &conv); err != nil {
+			if opts.turn != "" && (state == "" || state == "idle" || state == "turn_failed" || state == "needs_input") {
+				conv, err := c.fetchTaskConversation(waitCtx, taskID{session: id, turn: opts.turn})
+				if err != nil {
+					if waitCtx.Err() != nil && cmd.Context().Err() == nil {
+						return timedOut()
+					}
 					if passing(id, err) {
 						pause = min(pause, opts.interval)
 						continue
 					}
-					return err
+					return fmt.Errorf("%s: %w", id, err)
 				}
-				// A turn the latest page does not hold cannot be followed; the
-				// activity check above then decides, as it did before.
-				if conv.findTurn(opts.turn) >= 0 && !conv.turnEnded(opts.turn) {
-					state = ""
-					pause = min(pause, opts.interval)
+				index := conv.findTurn(opts.turn)
+				if index < 0 || !conv.turnEnded(opts.turn) {
+					if state != "needs_input" {
+						state = ""
+						pause = min(pause, opts.interval)
+					}
+				} else {
+					turn := conv.Turns[index]
+					if turn.State == "completed" || turn.State == "recovered" {
+						state = "idle"
+						if opts.reply != nil {
+							*opts.reply = conv.finalReply(turn.ID)
+						}
+					} else {
+						if err := emit(sessionWaitResult{SessionID: id, URL: res.Session.URL, State: "turn_failed", Status: res.Session.Status}); err != nil {
+							return err
+						}
+						return exitError{code: 1, err: fmt.Errorf("the sent turn %s in %s ended %s: %s", turn.ID, id, turn.State, readableTurnError(turn.ErrorMessage))}
+					}
 				}
 			}
 			if state == "" {
@@ -241,6 +260,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			case "terminated":
 				return fmt.Errorf("%s was terminated", id)
 			case "failed":
+				if reason := strings.TrimSpace(res.Session.ProvisionError); reason != "" {
+					return fmt.Errorf("%s failed to start: %s", id, reason)
+				}
 				return fmt.Errorf("%s failed to start", id)
 			case "unverified":
 				return fmt.Errorf("the daemon could not verify %s after it restarted, so its recorded state may be stale", id)

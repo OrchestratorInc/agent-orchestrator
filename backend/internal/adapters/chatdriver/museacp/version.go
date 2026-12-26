@@ -3,22 +3,26 @@ package museacp
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-// minimumMuseVersion is the oldest Muse Code release whose `muse acp` was
-// checked: the ACP registry lists 1.4.24, and AO's lab ran 1.4.25.
+// minimumMuseVersion is the first release listed by the ACP registry.
 const minimumMuseVersion = "1.4.24"
 
 var versionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)\b`)
 
 func versionProbe(ctx context.Context, bin string) error {
-	output, err := aoprocess.CommandContext(ctx, bin, "--version").CombinedOutput()
+	cmd := aoprocess.CommandContext(ctx, bin, "--version")
+	cmd.Env = append(os.Environ(), "MUSE_NO_AUTO_UPDATE=1")
+	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return errors.Errorf("read Muse Code version: %w", err)
 	}
@@ -33,8 +37,7 @@ func validateVersionOutput(output string) error {
 	}
 	minimum, _ := parseVersion(minimumMuseVersion)
 	if installed.less(minimum) {
-		return errors.Errorf("installed Muse Code %s is older than Orchestrator's tested minimum %s",
-			installed, minimumMuseVersion)
+		return errors.WithStack(&ports.ChatAgentVersionError{Harness: domain.HarnessMuse, Product: "Muse Code", Installed: installed.String(), Minimum: minimumMuseVersion})
 	}
 	return nil
 }

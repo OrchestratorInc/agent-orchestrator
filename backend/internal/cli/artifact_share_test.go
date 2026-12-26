@@ -6,13 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -26,6 +32,9 @@ type shareDaemonFake struct {
 	records  map[string]json.RawMessage
 	requests []cloudFakeRequest
 	uploaded map[string]bool
+
+	sessionGone    bool
+	forgetFailures int
 }
 
 func newShareDaemon(t *testing.T) *shareDaemonFake {
@@ -56,10 +65,33 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 			"uploads": uploads,
 		}}
 	}
+	if r.Header.Get("Authorization") != "" && strings.Contains(req.path, "share-links") {
+		pattern := "/api/v1/" + req.path
+		if strings.HasPrefix(req.path, "sessions/") {
+			pattern = "/api/v1/sessions/{sessionId}/share-links"
+		} else if r.Method == http.MethodDelete {
+			pattern = "/api/v1/share-links/{shareId}"
+		}
+		if _, ok := access.ActionForRoute(r.Method, pattern); !ok {
+			w.WriteHeader(http.StatusForbidden)
+			write(map[string]any{"code": "GRANT_REFUSED", "message": "the action catalog has no entry for " + pattern})
+			return
+		}
+	}
 	switch {
+	case r.Method == http.MethodGet && req.path == "sessions/w1/share-links":
+		records := map[string]json.RawMessage{}
+		for key, record := range d.records {
+			if strings.Contains(key, `"w1"`) {
+				records[key] = record
+			}
+		}
+		write(map[string]any{"records": records, "generation": 1})
 	case req.path == "access/check":
 		write(map[string]any{"action": "session.get", "level": "read", "allowed": true})
-	case r.Method == http.MethodGet && req.path == "sessions/w1":
+	case r.Method == http.MethodDelete && req.path == "sessions/w1":
+		write(map[string]any{"ok": true, "sessionId": "w1"})
+	case r.Method == http.MethodGet && req.path == "sessions/w1" && !d.sessionGone:
 		write(map[string]any{"session": map[string]any{"id": "w1", "projectId": "p1", "artifactFiles": []map[string]any{
 			{"id": "a1", "path": "proof/index.html", "name": "index.html", "kind": "html"},
 			{"id": "a2", "path": "proof/shot.png", "name": "shot.png", "kind": "file"},
@@ -74,6 +106,11 @@ func (d *shareDaemonFake) serve(w http.ResponseWriter, r *http.Request) {
 		d.records[req.body["key"].(string)] = record
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodDelete && strings.HasPrefix(req.path, "share-links/"):
+		if d.forgetFailures > 0 {
+			d.forgetFailures--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		id := strings.TrimPrefix(req.path, "share-links/")
 		for key, raw := range d.records {
 			var record map[string]any
@@ -331,6 +368,20 @@ func TestArtifactShareStaysInItsOwnSession(t *testing.T) {
 	}
 }
 
+func TestArtifactShareIgnoresALinkIDThatMatchesThePath(t *testing.T) {
+	f := newCloudFake(t)
+	cloud := serveShares(f)
+	daemon := newShareDaemon(t)
+	t.Setenv("AO_SESSION_ID", "w1")
+	const id = "proof/shot.png"
+	cloud.shares[id] = map[string]any{"id": id, "viewerUrl": "https://share.example/v/page", "access": "restricted"}
+	daemon.records[sessionartifacts.ArtifactRecordKey(f.url, "w1", "a1")] = json.RawMessage(`{"shareId":"` + id + `"}`)
+	_, _ = runShare(t, "artifact", "share", "proof/shot.png")
+	if cloud.start == nil || cloud.start["shareId"] != nil {
+		t.Fatalf("upload = %v, want a new link, not the page's", cloud.start)
+	}
+}
+
 func TestArtifactShareDryRunChangesNothing(t *testing.T) {
 	f := newCloudFake(t)
 	serveShares(f)
@@ -430,5 +481,131 @@ func TestArtifactShareOnCloud(t *testing.T) {
 	var refusal exitError
 	if !errors.As(err, &refusal) || refusal.code != exitRefused || !strings.Contains(err.Error(), "artifact_share_user_shared") {
 		t.Fatalf("share of a public Cloud link this machine has no record of: %v", err)
+	}
+}
+
+func TestArtifactShareOnAHostedDaemonNeedsNoLogin(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "w1")
+	var mu sync.Mutex
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/sessions/w1/artifact-shares":
+			_, _ = w.Write([]byte(`{"session":"w1","path":"proof/index.html","url":"https://share.example/v/abc","shareId":"s1","access":"restricted"}`))
+		case "GET /api/v1/sessions/w1/artifact-shares":
+			_, _ = w.Write([]byte(`{"shares":[{"path":"proof/index.html","url":"https://share.example/v/abc","shareId":"s1","access":"restricted","invited":[]}]}`))
+		case "DELETE /api/v1/sessions/w1/artifact-shares":
+			_, _ = w.Write([]byte(`{"path":"proof/index.html","shareId":"s1","url":"https://share.example/v/abc"}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"artifact", "share", "proof/index.html"}, "Published proof/index.html: https://share.example/v/abc"},
+		{[]string{"artifact", "shares"}, "proof/index.html  https://share.example/v/abc  restricted"},
+		{[]string{"artifact", "unshare", "proof/index.html"}, "Unpublished proof/index.html; https://share.example/v/abc no longer opens."},
+	} {
+		if out, err := runShare(t, tc.args...); err != nil || !strings.Contains(out, tc.want) {
+			t.Fatalf("%v: %q (%v), want %q", tc.args, out, err, tc.want)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{"POST /api/v1/sessions/w1/artifact-shares", "GET /api/v1/sessions/w1/artifact-shares", "DELETE /api/v1/sessions/w1/artifact-shares?path=proof%2Findex.html"} {
+		if !slices.Contains(calls, want) {
+			t.Fatalf("calls = %q, want %s", calls, want)
+		}
+	}
+}
+
+func TestCloudOnlyCommandsNeedAHostedDaemon(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "w1")
+	poll := repoRequestPoll
+	repoRequestPoll = 0
+	t.Cleanup(func() { repoRequestPoll = poll })
+	commands := [][]string{{"secrets"}, {"skills", "list"}, {"skills", "fetch", "review"}, {"skills", "save", "my-skill"},
+		{"repo-request", "o/r", "--wait"}, {"repo-request", "o/r", "--wait", "--json"}, {"worker", "pause", "child-1"}}
+	for _, args := range commands {
+		if _, _, err := executeCLI(t, Deps{}, args...); err == nil || !strings.Contains(err.Error(), "works only in an Orchestrator Cloud session") {
+			t.Fatalf("%v outside Cloud: %v", args, err)
+		}
+	}
+
+	var mu sync.Mutex
+	var calls []string
+	bodies := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		bodies[r.Method+" "+r.URL.Path] = string(raw)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/sessions/w1/secrets":
+			_, _ = w.Write([]byte(`{"secrets":[{"name":"GH","mode":"proxy","placeholder":"ao-secret-GH","use":"base URL http://relay/GH/api.github.com"}],"note":"A proxy secret's value never reaches this machine."}`))
+		case "GET /api/v1/sessions/w2/secrets":
+			_, _ = w.Write([]byte(`{"secrets":[],"note":"n","withheld":"This session gets no secrets."}`))
+		case "GET /api/v1/sessions/w1/personal-skills":
+			_, _ = w.Write([]byte(`{"skills":[{"folder":"review","preload":true,"description":"Reviews\n  code"}]}`))
+		case "POST /api/v1/sessions/w1/personal-skills/review/fetch":
+			_, _ = w.Write([]byte(`{"path":"/home/u/.claude/skills/review"}`))
+		case "POST /api/v1/sessions/w1/personal-skills":
+			_, _ = w.Write([]byte(`{"name":"My skill","files":2,"folder":"my-skill"}`))
+		case "POST /api/v1/sessions/w1/repo-requests":
+			_, _ = w.Write([]byte(`{"id":"rr1","repository":"o/r","status":"pending","message":"asked"}`))
+		case "POST /api/v1/sessions/w3/repo-requests":
+			_, _ = w.Write([]byte(`{"id":"rr3","repository":"o/r","status":"pending","message":"asked"}`))
+		case "GET /api/v1/sessions/w3/repo-requests/rr3":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden","code":"GRANT_REFUSED","message":"outside this grant"}`))
+		case "GET /api/v1/sessions/w1/repo-requests/rr1":
+			_, _ = w.Write([]byte(`{"id":"rr1","repository":"o/r","status":"approved","message":"Checked out o/r at /w/r"}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	wants := []string{"GH    proxy  ao-secret-GH  base URL http://relay/GH/api.github.com", "review  yes        Reviews code",
+		"/home/u/.claude/skills/review", `saved My skill (2 files) to your skill library as "my-skill"`,
+		"Waiting for the project's owner to decide on o/r...\nChecked out o/r at /w/r", `"status": "approved"`, "worker child-1 pausing"}
+	for i, args := range commands {
+		if out, _, err := executeCLI(t, Deps{}, args...); err != nil || !strings.Contains(out, wants[i]) {
+			t.Fatalf("%v: %q (%v), want %q", args, out, err, wants[i])
+		}
+	}
+	t.Setenv("AO_SESSION_ID", "w3")
+	if _, _, err := executeCLI(t, Deps{}, "repo-request", "o/r", "--wait"); err == nil || ExitCode(err) == exitTimedOut || !strings.Contains(err.Error(), "outside this grant") {
+		t.Fatalf("refused status check: %v (exit %d), want the refusal at once", err, ExitCode(err))
+	}
+	t.Setenv("AO_SESSION_ID", "w2")
+	if out, _, err := executeCLI(t, Deps{}, "secrets"); err != nil || out != "This session gets no secrets.\n" {
+		t.Fatalf("withheld secrets: %q (%v)", out, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Contains(calls, "POST /api/v1/sessions/child-1/pause") || !slices.Contains(calls, "GET /api/v1/sessions/w1/repo-requests/rr1") {
+		t.Fatalf("calls = %q", calls)
+	}
+	var save struct{ Folder, Dir string }
+	if got := bodies["POST /api/v1/sessions/w1/personal-skills"]; json.Unmarshal([]byte(got), &save) != nil || save.Folder != "" || !filepath.IsAbs(save.Dir) {
+		t.Fatalf("save body = %s, want an absolute dir", got)
 	}
 }

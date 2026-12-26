@@ -94,6 +94,13 @@ func TestV2ReportRulesCoverOnlyAnOrchestratorsWorkers(t *testing.T) {
 	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: standalone, State: domain.ReportWaiting, Note: "CI", WaitingFor: time.Hour}); !hasCode(err, "REPORT_WAITING_FOR_INVALID") {
 		t.Fatalf("standalone --for: err = %v, want REPORT_WAITING_FOR_INVALID", err)
 	}
+	mine := f.userWorker()
+	if got := f.v2report(reportsvc.CreateInput{SessionID: mine, State: domain.ReportWaiting, Note: "CI", WaitingFor: time.Hour}); got.State != domain.ReportWaiting {
+		t.Fatalf("user-started --for with no orchestrator stored as %s", got.State)
+	}
+	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: mine, State: domain.ReportCheckpoint, Note: "tests pass"}); !hasCode(err, "REPORT_CHECKPOINT_REMOVED") {
+		t.Fatalf("user-started checkpoint with no orchestrator: err = %v, want REPORT_CHECKPOINT_REMOVED", err)
+	}
 	f.noOrchestrator = false
 	if _, err := f.tryV2Report(reportsvc.CreateInput{SessionID: standalone, State: domain.ReportCheckpoint, Note: "tests pass"}); !hasCode(err, "REPORT_CHECKPOINT_REMOVED") {
 		t.Fatalf("orchestrated checkpoint: err = %v, want REPORT_CHECKPOINT_REMOVED", err)

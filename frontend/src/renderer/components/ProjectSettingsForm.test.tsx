@@ -28,7 +28,7 @@ const { getMock, putMock, patchMock, postMock, navigateMock, closeSettingsMock, 
 	defaultPermissionsGate: { claude: undefined as string | undefined },
 }));
 
-vi.mock("../lib/apply-orchestrator-selection", () => ({ applyOrchestratorSelection: applySelectionMock }));
+vi.mock("../lib/apply-orchestrator-selection", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/apply-orchestrator-selection")>(), applyOrchestratorSelection: applySelectionMock }));
 
 vi.mock("../hooks/useAgentReadinessQuery", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useAgentReadinessQuery")>();
@@ -67,6 +67,7 @@ vi.mock("../lib/api-client", () => ({
 		PATCH: patchMock,
 		POST: postMock,
 	},
+	hasTrustedApiBaseUrl: () => false,
 	apiErrorCode: (error: unknown) =>
 		typeof error === "object" && error !== null && "code" in error
 			? String((error as { code: unknown }).code)
@@ -91,6 +92,7 @@ vi.mock("../lib/api-client", () => ({
 import { ProjectSettingsForm, type ProjectSettingsSaveState, type ProjectSettingsSection } from "./ProjectSettingsForm";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import type { WorkspaceSummary } from "../types/workspace";
+import { OrchestratorBusyError } from "../lib/apply-orchestrator-selection";
 
 async function beginEdit(label: string) {
 	await userEvent.click(await screen.findByRole("button", { name: `Edit ${label}` }));
@@ -443,7 +445,51 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("in Orchestrator V2 turns on the summary for when you are back, off by default", async () => {
+	it("in Orchestrator V2 shows the objective and its rules, edits them and clears it", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+			identity: { name: "Release Bot", nameSet: true, color: "violet", setUp: true, objective: "Keep CI green.", objectiveRules: "- Fix red builds first" },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		patchMock.mockResolvedValue({ data: { project: { identity: { name: "Release Bot", color: "violet", setUp: true, nameSet: true, objective: "Keep CI green.", objectiveRules: "- Fix red builds first\n- Then flaky tests" } } }, error: undefined });
+
+		renderSettings("shop", undefined, undefined, true);
+
+		expect(await screen.findByText("Keep CI green.")).toBeInTheDocument();
+		expect(screen.getByText("- Fix red builds first")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
+		expect(screen.queryByRole("button", { name: "Template" })).toBeNull();
+		await userEvent.type(screen.getByLabelText("How it works toward it"), "\n- Then flaky tests");
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
+
+		await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/identity", {
+			params: { path: { id: "shop" } },
+			body: { objectiveRules: "- Fix red builds first\n- Then flaky tests" },
+		}));
+		await screen.findByRole("button", { name: "Edit objective" });
+		expect(screen.getByText(/- Then flaky tests/)).toBeInTheDocument();
+		expect(putMock).not.toHaveBeenCalled();
+
+		patchMock.mockResolvedValue({ data: { project: { identity: { name: "Release Bot", color: "violet", setUp: true, nameSet: true } } }, error: undefined });
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
+		await userEvent.clear(screen.getByLabelText("Objective"));
+		await userEvent.type(screen.getByLabelText("Objective"), "   ");
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
+		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(patchMock).toHaveBeenCalledTimes(1);
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.getByText("Keep CI green.")).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
+		await userEvent.clear(screen.getByLabelText("Objective"));
+		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
+		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear objective" }));
+		await waitFor(() => expect(patchMock).toHaveBeenLastCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { objective: "" } }));
+		expect(await screen.findByRole("button", { name: "Set objective" })).toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 turns on background updates, off by default", async () => {
 		mockProject({
 			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
 			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
@@ -451,7 +497,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("shop", undefined, undefined, true);
 
-		const summary = await screen.findByRole("switch", { name: "Show a summary when you're back" });
+		const summary = await screen.findByRole("switch", { name: "Show background updates" });
 		expect(summary).not.toBeChecked();
 		await userEvent.click(summary);
 		submitSettings();
@@ -472,11 +518,32 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("shop", undefined, "general", true);
 
 		await screen.findByRole("button", { name: "Edit Name" });
-		expect(screen.getByText("Orchestrator")).toBeInTheDocument();
-		for (const gone of ["Project details", "Project name", "Folder", "Project folder", "Default branch", "Session prefix", "Pull requests", "Sessions start in"]) {
+		expect(screen.getByRole("region", { name: "Orchestrator" })).toBeInTheDocument();
+		for (const gone of ["Project details", "Project name", "Folder", "Project folder", "Default branch", "Worker prefix", "Pull requests", "Workers start in"]) {
 			expect(screen.queryByText(gone)).not.toBeInTheDocument();
 		}
 		expect(screen.queryByRole("switch", { name: "Auto review PRs" })).not.toBeInTheDocument();
+	});
+
+	it("in Orchestrator V2 changes the orchestrator's look at once, and puts it back when the save fails", async () => {
+		mockProject({
+			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
+			identity: { name: "Release Bot", nameSet: true, color: "violet.drummer", setUp: true },
+		} as unknown as Parameters<typeof mockProject>[0]);
+		patchMock.mockResolvedValueOnce({ data: { project: { identity: { name: "Release Bot", color: "teal.drummer", setUp: true, nameSet: true } } }, error: undefined })
+			.mockResolvedValueOnce({ data: undefined, error: { error: "internal", code: "BOOM", message: "The machine is busy" } });
+
+		renderSettings("shop", undefined, "general", true);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Change Release Bot's look" }));
+		await userEvent.click(screen.getByRole("radio", { name: "Teal" }));
+		await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { color: "teal.drummer" } }));
+		await waitFor(() => expect(screen.getByRole("radio", { name: "Teal" })).toBeChecked());
+		await userEvent.click(screen.getByRole("radio", { name: "Pink" }));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The machine is busy"));
+		expect(screen.getByRole("radio", { name: "Teal" })).toBeChecked();
+		expect(putMock).not.toHaveBeenCalled();
 	});
 
 	it("in Orchestrator V2 lists the orchestrator's repositories on General", async () => {
@@ -596,7 +663,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings();
 
 		await screen.findByText("Project One");
-		expect(screen.queryByRole("switch", { name: "Show a summary when you're back" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("switch", { name: "Show background updates" })).not.toBeInTheDocument();
 	});
 
 	it("renders git scp-style remotes as clickable https links", async () => {
@@ -1317,7 +1384,7 @@ describe("ProjectSettingsForm", () => {
 
 		expect(await beginEdit("Default branch")).toHaveValue("develop");
 		await userEvent.keyboard("{Escape}");
-		expect(await beginEdit("Session prefix")).toHaveValue("po");
+		expect(await beginEdit("Worker prefix")).toHaveValue("po");
 	});
 
 	it("shows orchestrator as the session prefix new sessions get when none is set", async () => {
@@ -1336,7 +1403,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("proj-1", undefined, "general");
 
-		const input = await beginEdit("Session prefix");
+		const input = await beginEdit("Worker prefix");
 		expect(input).toHaveValue("");
 		expect(input).toHaveAttribute("placeholder", "orchestrator");
 	});
@@ -1387,7 +1454,7 @@ describe("ProjectSettingsForm", () => {
 
 		renderSettings("proj-1", undefined, "general");
 
-		const startIn = await screen.findByRole("button", { name: "Sessions start in" });
+		const startIn = await screen.findByRole("button", { name: "Workers start in" });
 		expect(startIn).toHaveTextContent("Default profile");
 		await chooseOption(startIn, "Temporary browser");
 		expect(startIn).toHaveTextContent("Temporary browser");
@@ -1414,7 +1481,7 @@ describe("ProjectSettingsForm", () => {
 		const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
 		try {
 			renderSettings("proj-1", undefined, "general");
-			await chooseOption(await screen.findByRole("button", { name: "Sessions start in" }), "Temporary browser");
+			await chooseOption(await screen.findByRole("button", { name: "Workers start in" }), "Temporary browser");
 
 			await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1), { timeout: 3_000 });
 			expect(putMock.mock.calls[0]?.[0]).toBe("/api/v1/projects/{id}");
@@ -2529,7 +2596,7 @@ describe("ProjectSettingsForm", () => {
 
 		expect(await screen.findByText("Project details")).toBeInTheDocument();
 		expect(screen.queryByLabelText("Default branch")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Session prefix")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Worker prefix")).not.toBeInTheDocument();
 		expect(screen.queryByLabelText("Auto-review pull requests")).not.toBeInTheDocument();
 		expect(screen.queryByText("Reviewers")).not.toBeInTheDocument();
 		expect(screen.queryByText("Tracker intake")).not.toBeInTheDocument();
@@ -2692,7 +2759,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "general");
 		expect(await screen.findByText("Pull requests")).toBeInTheDocument();
 
-		const prefix = await beginEdit("Session prefix");
+		const prefix = await beginEdit("Worker prefix");
 		await userEvent.clear(prefix);
 		await userEvent.type(prefix, "gated");
 		submitSettings();
@@ -2914,6 +2981,33 @@ describe("ProjectSettingsForm", () => {
 		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
 		expect(putMock.mock.calls[0][1].body.config.worker).toMatchObject({ agent: "codex", agentConfig: { model: "worker-model" } });
 		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("stops the busy orchestrator and switches when asked to", async () => {
+		mockProject(projectForSync());
+		applySelectionMock.mockRejectedValueOnce(new OrchestratorBusyError(new Error("the provider is still working"))).mockResolvedValueOnce("target-model");
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await userEvent.click(await screen.findByRole("button", { name: "Stop and switch" }));
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(applySelectionMock).toHaveBeenLastCalledWith(expect.objectContaining({ id: "proj-1-orchestrator" }), { agent: "goose", model: "" }, undefined, true);
+		expect(putMock.mock.calls[0][1].body.config.orchestrator).toMatchObject({ agent: "goose", agentConfig: { model: "target-model" } });
+	});
+
+	it("saves the other changes and keeps the agent when the busy orchestrator keeps working", async () => {
+		const project = projectForSync();
+		mockProject({ ...project, config: { ...project.config, orchestrator: { agent: "claude-code", agentConfig: { effort: "max" } } } });
+		applySelectionMock.mockRejectedValue(new OrchestratorBusyError(new Error("the provider is still working")));
+		renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		await userEvent.click(await screen.findByRole("button", { name: "Keep working" }));
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
+		expect(putMock.mock.calls[0][1].body.config.orchestrator).toMatchObject({ agent: "claude-code", agentConfig: { effort: "max" } });
+		await screen.findByText("Saved");
+		expect(applySelectionMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps a failed switch visible and does not save requested defaults", async () => {

@@ -24,7 +24,7 @@ function search(value: string) {
 describe("KeyboardShortcutsDialog", () => {
 	beforeEach(() => {
 		useKeybindingsStore.setState({ overrides: {}, loaded: true });
-		useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" });
+		useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue", dictation: true });
 	});
 
 	it("shows every shortcut grouped by purpose, with Windows/Linux keys", () => {
@@ -44,13 +44,20 @@ describe("KeyboardShortcutsDialog", () => {
 		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac />);
 
 		for (const { id } of APP_SHORTCUTS) {
-			// Dictation and split panes are listed only in Developer mode, which is off here.
-			if (id === "keyboard-shortcuts" || id === "dictate" || isSplitPaneShortcut(id)) continue;
+			// Split panes are listed only when they are enabled.
+			if (id === "keyboard-shortcuts" || isSplitPaneShortcut(id)) continue;
 			const label = enMessages[shortcutLabelKeys[id] as keyof typeof enMessages] as string;
 			expect(screen.getAllByText(label), `${id} (${label})`).toHaveLength(1);
 		}
 		expect(screen.getByText("Jump to session 1–9")).toBeInTheDocument();
-		expect(screen.queryByText("Dictate")).toBeNull();
+		expect(screen.getByText("Dictate")).toBeInTheDocument();
+	});
+
+	it("finds the numbered orchestrator shortcut in V2", () => {
+		render(<KeyboardShortcutsDialog open orchestratorV2 onOpenChange={vi.fn()} isMac />);
+		expect(screen.queryByText("Jump to session 1–9")).toBeNull();
+		search("orchestrator");
+		expect(within(row("Jump to orchestrator 1–9")).getByText("⌘1–9")).toBeInTheDocument();
 	});
 
 	it("draws keys as Cmd+K does, lists alternatives inline, and spells them out for screen readers", () => {

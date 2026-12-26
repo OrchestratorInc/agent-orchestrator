@@ -3,7 +3,7 @@ import type { WorkspaceSession } from "../types/workspace";
 
 const { get, patch, post, clientForSessionHost } = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn(), clientForSessionHost: vi.fn() }));
 vi.mock("./host-clients", () => ({ clientForSessionHost }));
-import { applyOrchestratorSelection } from "./apply-orchestrator-selection";
+import { applyOrchestratorSelection, OrchestratorBusyError } from "./apply-orchestrator-selection";
 
 const session = { id: "orchestrator-1", provider: "codex", mode: "chat" } as WorkspaceSession;
 beforeEach(() => {
@@ -31,6 +31,17 @@ describe("applyOrchestratorSelection", () => {
 		await expect(applyOrchestratorSelection(session, { agent: "pi", model: "" })).rejects.toThrow("target start failed");
 		expect(get).not.toHaveBeenCalled();
 		expect(patch).not.toHaveBeenCalled();
+	});
+	it("reports a busy orchestrator apart from other failures, and forces the switch when asked", async () => {
+		post.mockResolvedValueOnce({ error: { code: "PROVIDER_SWITCH_busy", message: "the provider is still working" } });
+		await expect(applyOrchestratorSelection(session, { agent: "claude-code", model: "" })).rejects.toBeInstanceOf(OrchestratorBusyError);
+		await expect(applyOrchestratorSelection(session, { agent: "claude-code", model: "" }, undefined, true)).resolves.toBe("old-model");
+		expect(post).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/provider-switch", { params: { path: { sessionId: session.id } }, body: { targetHarness: "claude-code", model: undefined, idempotencyKey: expect.any(String), force: true } });
+	});
+	it("fails a forced switch whose running turn did not stop", async () => {
+		post.mockResolvedValueOnce({ data: { status: "ok", warnings: ["the running turn did not stop: interrupt refused"] } });
+		await expect(applyOrchestratorSelection(session, { agent: "claude-code", model: "" }, undefined, true)).rejects.toThrow("the running turn did not stop: interrupt refused");
+		expect(get).not.toHaveBeenCalled();
 	});
 	it("surfaces model failures", async () => {
 		patch.mockResolvedValue({ error: { message: "model refused" } });

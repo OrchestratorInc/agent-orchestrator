@@ -17,8 +17,10 @@ import { MoveWarnings } from "./MoveWarnings";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CLOUD_BRANCH_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveHereResult, type MoveStep } from "../lib/move-session";
+import { artifactDownloader } from "../lib/move-artifacts";
+import { CLOUD_BRANCH_FEATURE, CLOUD_REPOSITORIES_FEATURE, localHarness, MOVE_LOOSE_FILES, MoveError, moveLeftSessionAsItWas, moveSessionHere, stepsReaching, TRANSCRIPT_NOT_CAPTURED, type MoveArtifacts, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
+import { gitHubFullName, gitHubRepositoryNameFromFolder } from "../lib/cloud-project-repos";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
 import { cn } from "../lib/utils";
@@ -64,7 +66,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, carriesTranscript } = move;
+	const { hostLabel, step, steps, result, error, moving, saved, loading, unavailable, access, accessRepos, needsPlan, repoName, repoNames, renamedFolders, project, newProject, branch, target, changes, withheld, transcript, artifacts, copiesArtifacts, artifactsProgress, carriesTranscript } = move;
 	const offering = useCloudOffering();
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const choosePlan = () => {
@@ -157,13 +159,18 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 				<div data-slot="dialog-body" className={cn(settingsDialogBodyClass, "gap-2 px-5 pt-0 pb-3 text-control leading-5 empty:hidden")}>
 					{step === undefined ? (
 						access && !signedOut && !loading ? (
-							<MoveCloudAccess access={access} repos={repoName ? [repoName] : []} />
+							<MoveCloudAccess access={access} repos={accessRepos} />
 						) : ready && !saved ? (
 							<MoveNotes
+								host={hostLabel}
 								agentWorking={agentWorking}
+								repositories={repoNames.length > 1 ? repoName : undefined}
+								renamedFolders={renamedFolders}
 								changes={changes.length}
 								untracked={untracked.map((change) => change.path)}
 								withheld={withheld}
+								artifacts={artifacts}
+								copiesArtifacts={copiesArtifacts}
 								tooLarge={transcript?.unavailable === "too_large"}
 								sidecarTooLarge={carriesTranscript && transcript?.sidecarUnavailable === "too_large"}
 							/>
@@ -175,6 +182,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							error={error}
 							finished={Boolean(result)}
 							lastFailed={Boolean(result?.completeError)}
+							artifactsProgress={artifactsProgress}
 							label={(candidate) =>
 								candidate === "project"
 									? t("move.step.project", { repo: repoName })
@@ -187,7 +195,9 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							{error instanceof MoveError && error.pushed ? (
 								<p className="text-settings-muted">
 									{error.pushed.wip
-										? t("move.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
+										? error.pushed.several
+											? t("move.failedPushedWipSeveral", { branch: error.pushed.branch })
+											: t("move.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
 										: t("move.failedPushed", { branch: error.pushed.branch })}
 								</p>
 							) : null}
@@ -202,7 +212,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 					{result?.completeError ? (
 						<p role="alert" className="text-settings-label">{t("move.completeFailed")}</p>
 					) : null}
-					<MoveWarnings warnings={result?.warnings} />
+					<MoveWarnings sessionId={session.id} host={hostLabel} warnings={result?.warnings} />
 				</div>
 				{/* The buttons sit at the text's 20px inset on the right and bottom too
 				    (Interface v2 sets confirm footers to 12px), so the dialog reads even. */}
@@ -249,24 +259,33 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 /**
  * What the person should know before a move, each line only when it applies:
  * a working agent stops, uncommitted files are pushed (untracked ones named,
- * to check for secrets), secret env files stay here, what of the
- * conversation can't upload, and that the worktree is removed with its
+ * to check for secrets), secret env files stay here, artifacts are
+ * copied or stay here, what of
+ * the conversation can't upload, and that the worktree is removed with its
  * ignored files (unless secret env files keep it here).
  */
-function MoveNotes({ agentWorking, changes, untracked, withheld, tooLarge, sidecarTooLarge }: {
+function MoveNotes({ host, agentWorking, repositories, renamedFolders, changes, untracked, withheld, artifacts, copiesArtifacts, tooLarge, sidecarTooLarge }: {
+	host?: string;
 	agentWorking: boolean;
+	repositories?: string;
+	renamedFolders: { from: string; to: string }[];
 	changes: number;
 	untracked: string[];
 	withheld: string[];
+	artifacts?: MoveArtifacts;
+	copiesArtifacts: boolean;
 	tooLarge: boolean;
 	sidecarTooLarge: boolean;
 }) {
 	const { t } = useTranslation();
 	const notes: { key: string; text: string; warning?: boolean; files?: string[] }[] = [];
 	if (agentWorking) notes.push({ key: "agent", text: t("move.noteAgentWorking") });
+	if (repositories) notes.push({ key: "repositories", text: t("move.noteRepositories", { repos: repositories }) });
+	for (const folder of renamedFolders) notes.push({ key: `folder-${folder.from}`, text: t("move.noteRenamedFolder", folder), warning: true });
 	if (changes > 0) notes.push({ key: "changes", text: t("move.noteUncommitted", { count: changes }) });
 	if (untracked.length > 0) notes.push({ key: "untracked", text: t("move.noteUntracked", { count: untracked.length }), warning: true, files: untracked });
 	if (withheld.length > 0) notes.push({ key: "withheld", text: t("move.noteWithheld", { count: withheld.length, file: withheld[0] }) });
+	if (artifacts?.files) notes.push({ key: "artifacts", text: t(copiesArtifacts ? "move.noteArtifactsCopied" : host ? "move.noteArtifactsOnHost" : "move.noteArtifacts", { count: artifacts.files, size: formatBytes(artifacts.bytes), host }), warning: !copiesArtifacts });
 	if (tooLarge) notes.push({ key: "too-large", text: t("move.noteTooLarge"), warning: true });
 	if (sidecarTooLarge) notes.push({ key: "sidecar", text: t("move.sidecarTooLarge"), warning: true });
 	// The archive keeps a worktree that still holds files (the withheld ones), so it is removed only when none stay.
@@ -275,7 +294,7 @@ function MoveNotes({ agentWorking, changes, untracked, withheld, tooLarge, sidec
 	return (
 		<ul className="flex flex-col gap-1.5" data-testid="move-notes">
 			{notes.map((note) => (
-				<li key={note.key} className={note.warning ? "text-warning" : "text-settings-muted"}>
+				<li key={note.key} className={cn("break-words", note.warning ? "text-warning" : "text-settings-muted")}>
 					{note.text}
 					{note.files ? (
 						<ul className="settings-thin-scrollbar mt-0.5 flex max-h-16 flex-wrap gap-x-2 overflow-y-auto text-caption text-settings-muted" aria-label={t("move.untracked")}>
@@ -331,17 +350,43 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 		</>
 	);
 }
-
+/** The files a move to this computer leaves behind, to be deleted with the Cloud session. */
+function LooseFileList({ files }: { files?: { total: number; paths: string[] } }) {
+	const { t } = useTranslation();
+	if (!files) return null;
+	const more = files.total - files.paths.length;
+	return (
+		<>
+			<p className="text-sm text-warning">{t("moveHere.looseFiles", { count: files.total })}</p>
+			<ul
+				className="settings-thin-scrollbar flex max-h-40 flex-col gap-0.5 overflow-y-auto font-mono text-xs text-muted-foreground"
+				aria-label={t("moveHere.looseFiles", { count: files.total })}
+			>
+				{files.paths.map((path) => (
+					<li key={path} className="break-all">{path}</li>
+				))}
+				{more > 0 ? <li>{t("bots.repoSetup.more", { count: more })}</li> : null}
+			</ul>
+		</>
+	);
+}
 
 /** The move's four steps; finished is set once the session runs at its destination. */
-function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, label }: {
+/** A few file names for a notice, and that there are more. */
+function nameFiles(paths: readonly string[]): string {
+	return paths.slice(0, 5).join(", ") + (paths.length > 5 ? ", …" : "");
+}
+
+function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifactsProgress, label }: {
 	steps?: MoveStep[];
 	step: MoveStep;
 	error?: Error;
 	finished: boolean;
 	lastFailed: boolean;
+	artifactsProgress?: { doneBytes: number; totalBytes: number };
 	label: (step: MoveStep) => string;
 }) {
+	const { t } = useTranslation();
 	const current = steps.indexOf(step);
 	const stepState = (candidate: MoveStep): "done" | "running" | "failed" | "pending" => {
 		const index = steps.indexOf(candidate);
@@ -366,6 +411,12 @@ function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, label 
 							<span className="size-icon-sm" aria-hidden="true" />
 						)}
 						<span className={state === "pending" ? "text-settings-muted" : "text-settings-label"}>{label(candidate)}</span>
+						{candidate === "artifacts" && state === "running" && artifactsProgress?.totalBytes ? (
+							// Read out once per step, not at every chunk.
+							<span aria-live="off" className="text-settings-muted tabular-nums">
+								{t("move.artifactsProgress", { done: formatBytes(artifactsProgress.doneBytes), total: formatBytes(artifactsProgress.totalBytes) })}
+							</span>
+						) : null}
 					</li>
 				);
 			})}
@@ -375,11 +426,11 @@ function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, label 
 
 /** Moves an AO Cloud session to a project on this computer. */
 function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSession; orgId: string; onClose: () => void }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const queryClient = useQueryClient();
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const { client: cloudClient, userId } = useCloudCp();
+	const { client: cloudClient, baseUrl: cloudBaseUrl, userId } = useCloudCp();
 	const offering = useCloudOffering(true, orgId);
 	const cloudProjects = useCloudProjectsQuery();
 	const localProjects = useQuery(workspaceQueryOptions);
@@ -407,6 +458,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	// reconciles it.
 	const importUnsettled = useRef(storedHere?.importUnsettled === true || Boolean(storedHere?.projectId));
 	const [exportRunning, setExportRunning] = useState(false);
+	const [artifactsProgress, setArtifactsProgress] = useState<{ doneBytes: number; totalBytes: number }>();
 	// One move per dialog: Try again reuses its id, so this computer returns
 	// the session it already started instead of starting a second one.
 	const moveId = useRef(storedHere?.moveId ?? crypto.randomUUID()).current;
@@ -416,12 +468,14 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 	// The folder the New project flow last cloned into, as it defaults to.
 	const cloneParent = useRef(window.localStorage.getItem(LAST_CLONE_DESTINATION_KEY) || "~/ao/projects").current;
 
-	const repositoryUrl = cloudProjects.data?.find((project) => project.id === session.workspaceId)?.repositoryUrl ?? "";
-	const repo = repoKey(repositoryUrl);
-	const repoName = repo.split("/").slice(1).join("/");
+	const cloudProject = cloudProjects.data?.find((project) => project.id === session.workspaceId);
+	const repositoryUrl = cloudProject?.repositoryUrl ?? "";
+	const carriesRepositories = offering.features.includes(CLOUD_REPOSITORIES_FEATURE);
+	const previewKey = ["move-here-preview", orgId, session.id, carriesRepositories];
+	const readPreviewAgain = () => void queryClient.resetQueries({ queryKey: previewKey });
 	const preview = useQuery({
-		queryKey: ["move-here-preview", orgId, session.id],
-		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id).catch((error: unknown) => {
+		queryKey: previewKey,
+		queryFn: () => cloudClient!.previewSessionMove(orgId, session.id, { looseFiles: true, ...(carriesRepositories ? { repositories: true } : {}) }).catch((error: unknown) => {
 			throw withMoveStateText(error);
 		}),
 		enabled: Boolean(cloudClient),
@@ -429,15 +483,24 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		gcTime: 0,
 	});
 	const branch = preview.data?.branch ?? "";
+	const repositories = preview.data?.repositories ?? [];
+	const several = repositories.length > 1;
+	const repoKeys = several ? repositories.map((candidate) => candidate.repoKey) : [repoKey(repositoryUrl)].filter(Boolean);
+	const repo = repoKeys.join(" ");
+	const repoName = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(
+		several ? repositories.map((candidate) => gitHubFullName(candidate.url) ?? candidate.repoKey) : repoKeys.map((key) => key.split("/").slice(1).join("/")),
+	);
+	const cloneName = several ? gitHubRepositoryNameFromFolder(cloudProject?.displayName ?? session.workspaceName) : repoName.split("/").at(-1) ?? repoName;
 	// Refetched when a project is added here.
 	const localProjectIds = (localProjects.data ?? []).map((project) => project.id).sort().join(",");
 	const targets = useQuery({
 		queryKey: ["move-here-targets", repo, branch, localProjectIds],
 		queryFn: async () => {
 			const { data, error: failure } = await clientForSessionHost(LOCAL_HOST).GET("/api/v1/sessions/move/targets", {
-				params: { query: { repoKey: repo, branch } },
+				params: { query: { repoKey: repoKeys, branch } },
 			});
 			if (failure || !data) throw apiErrorException(failure, "Could not look for a project here");
+			if (several && !data.repositories) throw new AoError("SESSION_MOVE_DAEMON_OUTDATED", t("moveHere.repositoriesNeedUpdate"));
 			return data.targets;
 		},
 		enabled: Boolean(repo && branch) && step === undefined,
@@ -473,13 +536,22 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 									: target?.refusal?.message;
 	// Try again moves into the project the first attempt chose or cloned, so it needs neither.
 	const ready = !loading && !unavailable && (step !== undefined || savedHere !== undefined || target !== undefined || cloneInto !== undefined);
-	const changes = preview.data?.changes ?? [];
+	const previewFailed = step === undefined && !loading && Boolean(preview.error);
+	const changes = (preview.data?.changes ?? []).map((change) => (change.repository ? { ...change, path: `${change.repository}/${change.path}` } : change));
+	const looseFiles = preview.data?.looseFiles;
+	// The files shown when the person confirmed: the preview can be read again behind a running move.
+	const agreedFiles = useRef<string | undefined>(undefined);
 	const transcript = ["claude-code", "codex", "opencode", "cursor"].includes(session.provider) ? preview.data?.transcript : undefined;
 
 	const start = async () => {
 		if (!ready || !cloudClient) return;
-		const projectId = cloned.current ?? target?.projectId;
-		if (!projectId && step === undefined) setSteps(["clone", ...STEPS]);
+		const picked = chosen && !importUnsettled.current ? target?.projectId : undefined;
+		const projectId = picked ?? cloned.current ?? target?.projectId;
+		if (step === undefined) {
+			agreedFiles.current = looseFiles?.id;
+			setSteps([...(projectId ? [] : ["clone" as const]), ...STEPS.flatMap((item) => (item === "import" && preview.data?.artifacts?.files ? ["artifacts" as const, item] : [item]))]);
+		}
+		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);
 		setExportRunning(false);
@@ -494,9 +566,15 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 				{
 					orgId,
 					cloudSessionId: session.id,
-					...(projectId ? { projectId } : { clone: { remoteUrl: repositoryUrl, destinationParent: cloneParent, repoKey: repo } }),
+					...(projectId ? { projectId } : { clone: {
+						remoteUrl: several ? repositories[0].url : repositoryUrl, destinationParent: cloneParent, repoKey: repo,
+						...(several ? { workspace: { name: cloneName, remoteUrls: repositories.slice(1).map((candidate) => candidate.url) } } : {}),
+					} }),
+					...(several ? { repositories: true } : {}),
+					...(agreedFiles.current ? { looseFilesId: agreedFiles.current } : {}),
 					moveId,
 					expectTranscript: Boolean(preview.data?.transcript),
+					cloudKeepsArtifacts: offering.artifacts || Boolean(preview.data?.artifacts),
 					...(exportMove.current ? { exportMoveId: exportMove.current } : {}),
 					...(branch ? { branch } : {}),
 					...(importUnsettled.current ? { importUnsettled: true } : {}),
@@ -510,7 +588,11 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 				{
 					daemon: clientForSessionHost(LOCAL_HOST),
 					cloud: cloudClient,
-					onStep: setStep,
+					onStep: (next) => {
+						setSteps((current) => stepsReaching(current, next));
+						setStep(next);
+					},
+					downloadArtifacts: artifactDownloader({ baseUrl: cloudBaseUrl, orgId, account: userId, sessionId: session.id, moveId, onProgress: setArtifactsProgress }),
 					onCloned: (id) => {
 						cloned.current = id;
 					},
@@ -519,6 +601,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 					onImport: (projectId) => keep({ projectId, importUnsettled: true }),
 					onImportUnsettled: () => {
 						importUnsettled.current = true;
+						cloned.current = useUnsettledMoveHereStore.getState().moves[hereKey]?.projectId ?? cloned.current;
 						keep({ importUnsettled: true });
 					},
 					onExportMove: (id) => {
@@ -542,14 +625,24 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			}
 			onClose();
 			navigateToSession(moved.projectId, moved.sessionId);
-			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? repoName.split("/").at(-1) }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []), ...moved.warnings];
-			showGlobalToast(t("moveHere.done"), body.join(" "), { tone: "success" });
+			const body = [t("moveHere.doneBody", { title: session.title, project: target?.name ?? cloneName }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
+				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
+				...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
+				...(moved.artifactsUnlisted ? [t("moveHere.artifactsUnlisted")] : []),
+				...moved.warnings];
+			// Files that are only in Cloud are said until the person has read it.
+			showGlobalToast(t("moveHere.done"), body.join(" "), { tone: "success", ...(moved.artifactsLeft || moved.artifactsUnconfirmed || moved.artifactsUnlisted ? { durationMs: 0, dismissible: true } : {}) });
 		} catch (failure) {
 			// Kept only while the import here may have started a session, or
 			// Orchestrator Cloud may still be running the export.
 			const unsettled = failure instanceof MoveError && (failure.step === "import" || failure.step === "export") && failure.followUp !== undefined;
 			if (!unsettled) useUnsettledMoveHereStore.getState().set(hereKey, undefined);
 			setExportRunning(false);
+			if (failure instanceof MoveError && failure.code === MOVE_LOOSE_FILES) {
+				readPreviewAgain();
+				if (cloned.current) setChosen((current) => current ?? cloned.current);
+				setStep(undefined);
+			}
 			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
 		} finally {
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(LOCAL_HOST) });
@@ -617,9 +710,15 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 											<>
 												<dt className="text-settings-muted">{t("moveHere.project")}</dt>
 												<dd className="flex min-w-0 gap-2">
-													<span className="truncate text-settings-label">{repoName.split("/").at(-1)}</span>
+													<span className="truncate text-settings-label">{cloneName}</span>
 													<span className="truncate text-settings-muted">{t("moveHere.cloneInto", { path: homePath(cloneParent) })}</span>
 												</dd>
+											</>
+										) : null}
+										{several ? (
+											<>
+												<dt className="text-settings-muted">{t("moveHere.repositories")}</dt>
+												<dd className="min-w-0 break-words text-settings-label">{repoName}</dd>
 											</>
 										) : null}
 										<dt className="text-settings-muted">{t("move.conversation")}</dt>
@@ -630,6 +729,12 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 													: t("move.conversationTranscript", { size: formatBytes(transcript.bytes) })
 												: t("move.conversationNote")}
 										</dd>
+										{preview.data.artifacts?.files ? (
+											<>
+												<dt className="text-settings-muted">{t("move.artifacts")}</dt>
+												<dd className="text-settings-label">{t("move.artifactFiles", { count: preview.data.artifacts.files, size: formatBytes(preview.data.artifacts.bytes) })}</dd>
+											</>
+										) : null}
 										{ready ? (
 											<>
 												<AgentRow session={session} />
@@ -642,13 +747,17 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 								{unavailable ? (
 									<p className="text-sm text-settings-muted">{unavailable}</p>
 								) : savedHere ? (
-									<p className="text-sm text-settings-muted">{t("moveHere.finishEarlier")}</p>
+									<>
+										<p className="text-sm text-settings-muted">{t("moveHere.finishEarlier")}</p>
+										<LooseFileList files={looseFiles} />
+									</>
 								) : (
 									<>
 										<UncommittedList changes={changes} />
 										<p className="text-sm text-settings-muted">
-											{changes.length > 0 ? t("moveHere.consequence", { branch }) : t("moveHere.consequenceClean", { branch })}
+											{changes.length > 0 ? t(several ? "moveHere.consequenceSeveral" : "moveHere.consequence", { branch }) : t("moveHere.consequenceClean", { branch })}
 										</p>
+										<LooseFileList files={looseFiles} />
 									</>
 								)}
 							</>
@@ -660,12 +769,15 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							error={error}
 							finished={Boolean(result)}
 							lastFailed={Boolean(result?.deleteError)}
+							artifactsProgress={artifactsProgress}
 							label={(candidate) =>
 								candidate === "export"
 									? t("move.step.export", { branch })
 									: candidate === "clone"
 										? t("moveHere.step.clone", { repo: repoName, path: homePath(cloneParent) })
-										: t(`moveHere.step.${candidate as Exclude<MoveStep, "clone" | "export" | "project">}`)}
+										: candidate === "artifacts"
+											? t("move.step.artifacts")
+											: t(`moveHere.step.${candidate as Exclude<MoveStep, "artifacts" | "clone" | "export" | "project">}`)}
 						/>
 					)}
 					{exportRunning && moving ? (
@@ -683,7 +795,9 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							{error instanceof MoveError && error.pushed ? (
 								<p className="text-settings-muted">
 									{error.pushed.wip
-										? t("moveHere.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
+										? error.pushed.several
+											? t("move.failedPushedWipSeveral", { branch: error.pushed.branch })
+											: t("moveHere.failedPushedWip", { commit: error.pushed.tip.slice(0, 7), branch: error.pushed.branch })
 										: t("move.failedPushed", { branch: error.pushed.branch })}
 								</p>
 							) : null}
@@ -715,8 +829,8 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 							<Button type="button" variant="secondary" onClick={onClose} disabled={moving}>
 								{t("confirm.cancel")}
 							</Button>
-							<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => void start()} disabled={!ready}>
-								{error ? t("move.retry") : t("moveHere.submit")}
+							<Button loading={moving} loadingLabel={t("move.moving")} type="button" variant="primary" onClick={() => (previewFailed ? readPreviewAgain() : void start())} disabled={!ready && !previewFailed}>
+								{error || previewFailed ? t("move.retry") : t("moveHere.submit")}
 							</Button>
 						</>
 					)}

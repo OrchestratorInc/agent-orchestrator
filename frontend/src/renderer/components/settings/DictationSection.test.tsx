@@ -18,6 +18,14 @@ vi.mock("../../lib/dictation-client", () => ({
 		stop: client.stop,
 	},
 }));
+const preflight = vi.hoisted(() => ({
+	input: vi.fn(async (): Promise<{ ok: boolean; message?: string }> => ({ ok: true })),
+	mic: vi.fn(async (): Promise<{ ok: boolean; message?: string }> => ({ ok: true })),
+}));
+vi.mock("../../lib/dictation-preflight", () => ({
+	checkDictationInput: preflight.input,
+	probeMicrophone: preflight.mic,
+}));
 const initial = {
 	selected: "native-macos",
 	installing: "",
@@ -38,16 +46,18 @@ afterEach(() => {
 	cleanup();
 	resetDictationInstall();
 });
-function show() {
-	return render(
+async function show() {
+	const view = render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
 			<DictationSection />
 		</QueryClientProvider>,
 	);
+	await userEvent.click(screen.getByRole("button", { name: "Advanced: models" }));
+	return view;
 }
 it("downloads a model and shows cancellable installation progress", async () => {
 	api.POST.mockResolvedValue({ data: { ...initial, installing: "phonon-2.5", stage: "Downloading and verifying" } });
-	show();
+	await show();
 	await userEvent.click(await screen.findByRole("button", { name: "Download" }));
 	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "install", model: "phonon-2.5" } });
 	expect(await screen.findByRole("status")).toHaveTextContent("Downloading and verifying");
@@ -58,7 +68,7 @@ it("switches to an installed model and prevents deleting the selected model", as
 	const installed = { ...initial, models: initial.models.map((model) => ({ ...model, installed: true })) };
 	api.GET.mockResolvedValue({ data: installed });
 	api.POST.mockResolvedValue({ data: { ...installed, selected: "phonon-2.5" } });
-	show();
+	await show();
 	await userEvent.click(await screen.findByRole("button", { name: "Use model" }));
 	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "select", model: "phonon-2.5" } });
 	await waitFor(() => expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled());
@@ -68,14 +78,14 @@ it("deletes an unselected downloaded model", async () => {
 		data: { ...initial, models: initial.models.map((model) => ({ ...model, installed: true })) },
 	});
 	api.POST.mockResolvedValue({ data: initial });
-	show();
+	await show();
 	await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
 	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "delete", model: "phonon-2.5" } });
 	expect(await screen.findByRole("button", { name: "Download" })).toBeEnabled();
 });
 it("shows failed installs and allows retry", async () => {
 	api.GET.mockResolvedValue({ data: { ...initial, error: "Download failed checksum verification" } });
-	show();
+	await show();
 	expect(await screen.findByRole("alert")).toHaveTextContent("checksum verification");
 	expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
 });
@@ -106,7 +116,7 @@ it("filters the expanded catalog by model name and language", async () => {
 			],
 		},
 	});
-	show();
+	await show();
 	await screen.findByText("Whisper Tiny English");
 	const search = screen.getByRole("textbox", { name: "Search models or languages" });
 	await userEvent.type(search, "whisper");
@@ -118,6 +128,41 @@ it("filters the expanded catalog by model name and language", async () => {
 	expect(screen.queryByText("Whisper Tiny English")).not.toBeInTheDocument();
 });
 
+it("says when the selected engine cannot be forced to a language", async () => {
+	api.GET.mockResolvedValue({
+		data: {
+			...initial,
+			selected: "phonon-2.5",
+			models: initial.models.map((model) => (model.id === "phonon-2.5" ? { ...model, languageControl: false } : model)),
+		},
+	});
+	await show();
+	expect(await screen.findByText(/recognizes its languages automatically/)).toBeInTheDocument();
+});
+
+it("explains a platform limit and unloads the loaded model", async () => {
+	api.GET.mockResolvedValue({ data: { ...initial, platformReason: "Needs glibc 2.28 or later", loaded: true } });
+	api.POST.mockResolvedValue({ data: { ...initial, platformReason: "Needs glibc 2.28 or later", loaded: false } });
+	await show();
+	expect(await screen.findByRole("alert")).toHaveTextContent("Needs glibc 2.28 or later");
+	await userEvent.click(screen.getByRole("button", { name: "Unload model" }));
+	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "unload", model: "" } });
+});
+
+it("shows why the microphone test cannot start instead of recording", async () => {
+	const installed = {
+		...initial,
+		selected: "phonon-2.5",
+		models: initial.models.map((model) => ({ ...model, installed: true })),
+	};
+	api.GET.mockResolvedValue({ data: installed });
+	preflight.input.mockResolvedValueOnce({ ok: false, message: "No microphone was found. Connect one and try again." });
+	await show();
+	await userEvent.click(await screen.findByRole("button", { name: "Test microphone" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("No microphone was found");
+	expect(client.start).not.toHaveBeenCalled();
+});
+
 it("tests the selected model directly, without reopening the first-use chooser", async () => {
 	const installed = {
 		...initial,
@@ -125,10 +170,48 @@ it("tests the selected model directly, without reopening the first-use chooser",
 		models: initial.models.map((model) => ({ ...model, installed: true })),
 	};
 	api.GET.mockResolvedValue({ data: installed });
-	show();
+	await show();
 	const test = await screen.findByRole("button", { name: "Test microphone" });
 	await waitFor(() => expect(test).toBeEnabled());
 	await userEvent.click(test);
 	await waitFor(() => expect(client.start).toHaveBeenCalledOnce());
 	expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
+
+it("scopes language choices to the selected engine and saves through the daemon", async () => {
+	const whisper = {
+		...initial,
+		selected: "handy-computer/whisper-small-gguf",
+		language: "de",
+		models: [
+			{
+				id: "handy-computer/whisper-small-gguf",
+				name: "Whisper Small",
+				installed: true,
+				available: true,
+				downloadBytes: 269751136,
+				languageControl: true,
+				languages: ["fr", "en", "de"],
+			},
+			{
+				id: "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+				name: "Parakeet v3",
+				installed: false,
+				available: true,
+				downloadBytes: 739508576,
+				languageControl: true,
+				languages: ["it"],
+			},
+		],
+	};
+	api.GET.mockResolvedValue({ data: whisper });
+	api.POST.mockResolvedValue({ data: { ...whisper, language: "fr" } });
+	await show();
+	await screen.findByText("Phone recognizer");
+	await userEvent.click(screen.getByRole("combobox", { name: "Language" }));
+	const options = await screen.findAllByRole("option");
+	expect(options.map((el) => el.textContent)).toEqual(["Same as the app", "English", "French", "German"]);
+	await userEvent.click(screen.getByRole("option", { name: "French" }));
+	expect(api.POST).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "fr" } });
+});
+

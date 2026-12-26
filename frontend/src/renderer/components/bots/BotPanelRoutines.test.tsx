@@ -8,7 +8,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { BotPanel } from "./BotPanel";
 import { type BotOps, BotOpsProvider, type BotView, type ProjectRoutine } from "./bot-ops";
 
-const bot: BotView = { id: "proj", name: "Orchestrator", color: "blue", repos: [], orchestrator: true };
+const bot: BotView = { id: "proj", name: "Orchestrator", color: "blue", repos: [] };
 
 function ops(routines?: ProjectRoutine[], setPaused?: (id: string, paused: boolean) => void): BotOps {
 	return {
@@ -94,5 +94,25 @@ describe("BotPanel routines", () => {
 	it("hides the section when there are no routines", () => {
 		show([]);
 		expect(screen.queryByRole("list", { name: "Routines" })).toBeNull();
+	});
+});
+
+describe("BotPanel subagents", () => {
+	it("lists those at work first, then the newest, and opens one from its row", () => {
+		const onOpen = vi.fn();
+		const agent = (id: string, startedAt: number, state: "working" | "done" | "failed") => ({ id, title: id, harness: "codex", state, startedAt, endedAt: state === "working" ? undefined : startedAt + 5_000 });
+		render(
+			<TooltipProvider>
+				<BotOpsProvider ops={ops()}>
+					<BotPanel bot={bot} subagents={[agent("busy", 1, "working"), agent("old", 2, "failed"), agent("new", 3, "done")]} onOpenSubagent={onOpen} />
+				</BotOpsProvider>
+			</TooltipProvider>,
+		);
+		const rows = screen.getByRole("list", { name: "Subagents" }).querySelectorAll("li");
+		expect([...rows].map((row) => row.querySelector(".truncate")!.textContent)).toEqual(["busy", "new", "old"]);
+		expect(rows[1]).toHaveTextContent("Done");
+		expect(rows[2]).toHaveTextContent("Failed");
+		fireEvent.click(screen.getByRole("button", { name: /old/ }));
+		expect(onOpen).toHaveBeenCalledWith("old");
 	});
 });

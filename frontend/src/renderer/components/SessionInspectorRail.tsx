@@ -3,7 +3,7 @@ import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, inspectorMaxWidthPx } from "../lib/inspector-width";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
-import { isBrowserInspectorView, type InspectorView } from "../stores/ui-store";
+import type { InspectorView } from "../stores/ui-store";
 import { ResizeHandle } from "./ResizeHandle";
 
 const inspectorWidthVar = "--ao-inspector-w";
@@ -16,19 +16,11 @@ export type InspectorSizing = {
 	defaultWidth: number;
 	minWidth: number;
 	maxPercent: number;
-	mode: "utility" | "browser" | "files";
+	mode: "utility" | "files";
 	storageKey: string;
 };
 
-export function inspectorSizing(view: InspectorView, modularSidebar = false): InspectorSizing {
-	if (isBrowserInspectorView(view) && !modularSidebar) return {
-		chatMinWidth: 440,
-		defaultWidth: 900,
-		minWidth: 460,
-		maxPercent: 68,
-		mode: "browser",
-		storageKey: "ao.workspace.browser.canvasWidthPx",
-	};
+export function inspectorSizing(view: InspectorView): InspectorSizing {
 	return {
 		chatMinWidth: 560,
 		defaultWidth: 500,
@@ -64,7 +56,6 @@ export function SessionInspectorRail({
 	isOpen,
 	onCloseAnimationComplete,
 	quickDetails,
-	restoreMinWidth,
 	sizing,
 	settledClosed,
 	splitRef,
@@ -75,7 +66,6 @@ export function SessionInspectorRail({
 	onCloseAnimationComplete?: () => void;
 	/** The floating Quick Details card, rendered under the rail so the sidebar opens over it. */
 	quickDetails?: ReactNode;
-	restoreMinWidth?: number;
 	sizing: InspectorSizing;
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
@@ -133,7 +123,6 @@ export function SessionInspectorRail({
 		min: minWidth,
 		max: maxWidth,
 		edge: "left",
-		restoreMin: restoreMinWidth,
 		// Restore the preferred width after a narrow window or zoom level widens again.
 		reclampOnWindowResize: true,
 	});

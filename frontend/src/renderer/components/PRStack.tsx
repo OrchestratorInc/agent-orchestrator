@@ -56,7 +56,7 @@ function LayerName({ layer }: { layer: PRStackLayer }) {
 
 /**
  * One layer of the stack. This PR is plain text, a layer with an AO session opens
- * in that session (its right sidebar with the modular sidebar on, else a tab), and
+ * in that session’s right sidebar, and
  * the rest open on GitHub.
  */
 function LayerRow({ current, hostId, layer, session }: { current: boolean; hostId?: string; layer: PRStackLayer; session: WorkspaceSession }) {

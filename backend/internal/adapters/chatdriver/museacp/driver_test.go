@@ -4,87 +4,128 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/muse"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-func TestDriverIsMuse(t *testing.T) {
-	if got := New(muse.New(), nil).Harness(); got != domain.HarnessMuse {
-		t.Fatalf("harness = %q, want %q", got, domain.HarnessMuse)
-	}
-}
-
-// muse acp refuses approval flags, so approval travels as the session mode;
-// bypass also drops the sandbox, as --yolo does in the terminal UI.
-func TestConfigureLaunchesMuseACP(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		cfg  acpdriver.LaunchConfig
-		args []string
-		env  map[string]string
+func TestConfigureLaunchArgsAndEnv(t *testing.T) {
+	tests := []struct {
+		name     string
+		cfg      acpdriver.LaunchConfig
+		wantArgs []string
 	}{
 		{
-			name: "default",
-			cfg:  acpdriver.LaunchConfig{Permissions: ports.PermissionModeDefault},
-			args: []string{"acp", "--trust-workspace"},
-			env:  map[string]string{"MUSE_EXPERIMENTAL_ACP": "on"},
+			name:     "default mode",
+			cfg:      acpdriver.LaunchConfig{Permissions: ports.PermissionModeDefault},
+			wantArgs: []string{"acp", "--trust-workspace"},
 		},
 		{
-			name: "model and instructions",
-			cfg:  acpdriver.LaunchConfig{Permissions: ports.PermissionModeAuto, Model: " muse-model ", SystemPrompt: " Be brief. "},
-			args: []string{"acp", "--trust-workspace", "--model", "muse-model"},
-			env:  map[string]string{"MUSE_EXPERIMENTAL_ACP": "on", muse.DeveloperPromptEnvVar: "Be brief."},
+			name:     "auto keeps sandbox enabled",
+			cfg:      acpdriver.LaunchConfig{Permissions: ports.PermissionModeAuto},
+			wantArgs: []string{"acp", "--trust-workspace"},
 		},
 		{
-			name: "bypass",
-			cfg:  acpdriver.LaunchConfig{Permissions: ports.PermissionModeBypassPermissions},
-			args: []string{"acp", "--trust-workspace", "--disable-sandbox"},
-			env:  map[string]string{"MUSE_EXPERIMENTAL_ACP": "on"},
+			name:     "bypass disables sandbox",
+			cfg:      acpdriver.LaunchConfig{Permissions: ports.PermissionModeBypassPermissions},
+			wantArgs: []string{"acp", "--trust-workspace", "--disable-sandbox"},
 		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			args, env, err := configure(context.Background(), tc.cfg)
+		{
+			name:     "trims and forwards model",
+			cfg:      acpdriver.LaunchConfig{Permissions: ports.PermissionModeAcceptEdits, Model: " muse-ember-1.1 ", SystemPrompt: " AO standing instructions "},
+			wantArgs: []string{"acp", "--trust-workspace", "--model", "muse-ember-1.1"},
+		},
+		{
+			name:     "bypass with model",
+			cfg:      acpdriver.LaunchConfig{Permissions: ports.PermissionModeBypassPermissions, Model: "muse-spark-1.3"},
+			wantArgs: []string{"acp", "--trust-workspace", "--disable-sandbox", "--model", "muse-spark-1.3"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args, env, err := launch(context.Background(), tt.cfg)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("launch() error = %v", err)
 			}
-			if !reflect.DeepEqual(args, tc.args) || !reflect.DeepEqual(env, tc.env) {
-				t.Fatalf("configure = %v %v, want %v %v", args, env, tc.args, tc.env)
+			if !reflect.DeepEqual(args, tt.wantArgs) {
+				t.Fatalf("args = %v, want %v", args, tt.wantArgs)
 			}
-			for _, arg := range args {
-				if arg == "--yolo" || arg == "--approval-mode" {
-					t.Fatalf("muse acp refuses %s: %v", arg, args)
-				}
+			if got := env[muse.DeveloperPromptEnvVar]; got != strings.TrimSpace(tt.cfg.SystemPrompt) {
+				t.Fatalf("developer prompt = %q, want %q", got, tt.cfg.SystemPrompt)
+			}
+			if got := env[experimentalACPEnv]; got != "on" {
+				t.Fatalf("env[%s] = %q, want %q", experimentalACPEnv, got, "on")
 			}
 		})
 	}
 }
 
-func TestSessionModeMatchesTheTerminal(t *testing.T) {
-	for permission, want := range map[ports.PermissionMode]string{
-		ports.PermissionModeDefault:           "onRequest",
-		ports.PermissionModeAcceptEdits:       "allowAll",
-		ports.PermissionModeAuto:              "allowAll",
-		ports.PermissionModeBypassPermissions: "allowAll",
-	} {
-		if got := sessionMode(permission); got != want {
-			t.Errorf("sessionMode(%q) = %q, want %q", permission, got, want)
+func TestSessionModeMapping(t *testing.T) {
+	tests := []struct {
+		mode ports.PermissionMode
+		want string
+	}{
+		{"", modeOnRequest},
+		{ports.PermissionModeDefault, modeOnRequest},
+		{ports.PermissionModeAcceptEdits, modeOnRequest},
+		{ports.PermissionModeAuto, modeAllowAll},
+		{ports.PermissionModeBypassPermissions, modeAllowAll},
+	}
+	for _, tt := range tests {
+		if got := sessionMode(tt.mode); got != tt.want {
+			t.Errorf("sessionMode(%q) = %q, want %q", tt.mode, got, tt.want)
+		}
+	}
+}
+
+func TestSandboxBoundaryRequiresRestart(t *testing.T) {
+	validate := acpdriver.ApprovalFixedAtLaunch("Muse ACP sandbox", sandboxState)
+
+	allowed := [][2]ports.PermissionMode{
+		{ports.PermissionModeDefault, ports.PermissionModeAcceptEdits},
+		{ports.PermissionModeDefault, ports.PermissionModeAuto},
+		{ports.PermissionModeAcceptEdits, ports.PermissionModeAuto},
+		{ports.PermissionModeAuto, ports.PermissionModeDefault},
+		{ports.PermissionModeBypassPermissions, ports.PermissionModeBypassPermissions},
+		{ports.PermissionModeDefault, ""},
+	}
+	for _, pair := range allowed {
+		if err := validate(pair[0], ports.ChatTurnSettings{Approval: pair[1]}); err != nil {
+			t.Errorf("validate(%q -> %q) = %v, want nil", pair[0], pair[1], err)
+		}
+	}
+
+	refused := [][2]ports.PermissionMode{
+		{ports.PermissionModeDefault, ports.PermissionModeBypassPermissions},
+		{ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions},
+		{ports.PermissionModeAuto, ports.PermissionModeBypassPermissions},
+		{ports.PermissionModeBypassPermissions, ports.PermissionModeDefault},
+		{ports.PermissionModeBypassPermissions, ports.PermissionModeAcceptEdits},
+		{ports.PermissionModeBypassPermissions, ports.PermissionModeAuto},
+	}
+	for _, pair := range refused {
+		err := validate(pair[0], ports.ChatTurnSettings{Approval: pair[1]})
+		if !errors.Is(err, acpdriver.ErrACPSetterUnsupported) {
+			t.Errorf("validate(%q -> %q) = %v, want ErrACPSetterUnsupported", pair[0], pair[1], err)
 		}
 	}
 }
 
 func TestHiddenCommands(t *testing.T) {
-	for name, hidden := range map[string]bool{
-		"manage-settings": true, "import": true, "migrate": true, "resume-claude": true, "resume-codex": true,
-		"compact": false, "doctor": false, "plan": false, "my-skill": false,
-	} {
-		if got := hiddenCommand(acpsdk.AvailableCommand{Name: name}); got != hidden {
-			t.Errorf("hiddenCommand(%q) = %v, want %v", name, got, hidden)
+	for _, name := range []string{"manage-settings", "import", "migrate", "resume-claude", "resume-codex"} {
+		if !hiddenCommands(acpsdk.AvailableCommand{Name: name}) {
+			t.Errorf("command %q was not hidden", name)
+		}
+	}
+	for _, name := range []string{"compact", "plan"} {
+		if hiddenCommands(acpsdk.AvailableCommand{Name: name}) {
+			t.Errorf("command %q should stay visible", name)
 		}
 	}
 }
@@ -99,37 +140,6 @@ func TestVersionFloor(t *testing.T) {
 	} {
 		if err := validateVersionOutput(output); (err == nil) != ok {
 			t.Errorf("validateVersionOutput(%q) = %v, want ok=%v", output, err, ok)
-		}
-	}
-}
-
-// Bypass launches muse acp without its sandbox and the other modes with it, so
-// a running chat refuses a change across that line in either direction and
-// takes one within a side. Every mode can still start a chat.
-func TestPermissionChangesStayOnTheirSandboxSide(t *testing.T) {
-	modes := []ports.PermissionMode{
-		ports.PermissionModeDefault, ports.PermissionModeAcceptEdits,
-		ports.PermissionModeAuto, ports.PermissionModeBypassPermissions,
-	}
-	for _, initial := range modes {
-		if err := validateTurnSettings(initial, ports.ChatTurnSettings{}); err != nil {
-			t.Errorf("%q with no change: %v", initial, err)
-		}
-		for _, requested := range modes {
-			err := validateTurnSettings(initial, ports.ChatTurnSettings{Approval: requested})
-			crosses := (initial == ports.PermissionModeBypassPermissions) != (requested == ports.PermissionModeBypassPermissions)
-			if crosses && !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
-				t.Errorf("%q -> %q = %v, want refused", initial, requested, err)
-			}
-			if !crosses && err != nil {
-				t.Errorf("%q -> %q = %v, want allowed", initial, requested, err)
-			}
-		}
-	}
-	checker := New(muse.New(), nil).(ports.ChatPermissionModeChecker)
-	for _, mode := range modes {
-		if !checker.SupportsPermissionMode(mode) {
-			t.Errorf("SupportsPermissionMode(%q) = false, want true", mode)
 		}
 	}
 }
