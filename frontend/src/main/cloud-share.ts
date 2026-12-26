@@ -746,6 +746,7 @@ async function callApi<T>(
 			headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
 			body: body === undefined ? undefined : JSON.stringify(body),
 			signal: limited,
+			redirect: "error",
 		});
 		if (response.status === 401) throw new CloudShareError("signed_out", "Sign in to share.", 401);
 		if (!response.ok) {
@@ -785,6 +786,7 @@ export async function shareLinksAvailable(api: CloudShareApi, baseUrl: string): 
 			method: "GET",
 			headers: token ? { Authorization: `Bearer ${token}` } : {},
 			signal: limited,
+			redirect: "error",
 		});
 		await response.body?.cancel().catch(() => undefined);
 		return response.status !== 404;
