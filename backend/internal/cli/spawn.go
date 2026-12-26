@@ -65,8 +65,12 @@ type spawnRequest struct {
 	BaseBranch          string `json:"baseBranch,omitempty"`
 	Prompt              string `json:"prompt,omitempty"`
 	Model               string `json:"model,omitempty"`
+	DefaultModel        bool   `json:"defaultModel,omitempty"`
+	AgentMode           string `json:"agentMode,omitempty"`
 	Effort              string `json:"effort,omitempty"`
+	EffortOverride      *bool  `json:"effortOverride,omitempty"`
 	ApprovalMode        string `json:"approvalMode,omitempty"`
+	Review              bool   `json:"review,omitempty"`
 	AccountID           string `json:"accountId,omitempty"`
 	RequestedOutput     string `json:"requestedOutput,omitempty"`
 	DisplayName         string `json:"displayName"`
@@ -117,6 +121,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.review && ctx.host != "" {
 				return usageError{fmt.Errorf("--host doesn't take --review")}
 			}
+			if opts.review && opts.kind != "" && opts.kind != "worker" {
+				return usageError{fmt.Errorf("--review sessions must be workers; --kind orchestrator is not supported with --review")}
+			}
+			if opts.review && strings.TrimSpace(opts.permission) != "" {
+				return usageError{fmt.Errorf("--permission cannot be used with --review; review sessions use an Orchestrator-managed permission mode")}
+			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
 				return usageError{fmt.Errorf("--name is required")}
@@ -143,7 +153,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				return usageError{errRepoFlagRemoved}
 			}
 			if opts.standalone {
-				if opts.kind == "orchestrator" {
+				if opts.kind != "" && opts.kind != "worker" {
 					return usageError{fmt.Errorf("standalone sessions must be workers")}
 				}
 				if strings.TrimSpace(opts.branch) != "" || strings.TrimSpace(opts.baseBranch) != "" || strings.TrimSpace(opts.issue) != "" || strings.TrimSpace(opts.claimPR) != "" {
@@ -152,6 +162,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if strings.TrimSpace(opts.harness) == "" {
 					return usageError{fmt.Errorf("--agent is required with --standalone")}
 				}
+				opts.kind = "worker"
+			}
+			if opts.kind == "" {
 				opts.kind = "worker"
 			}
 
@@ -174,8 +187,70 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.project = project.ID
 			}
 
+			role := opts.kind
+			if opts.review && opts.kind == "worker" {
+				role = "reviewer"
+			}
+			var reviewer *reviewerConfig
+			reviewerHarnessMatches := false
+			approvalMode := strings.TrimSpace(opts.permission)
+			defaultModel := false
+			agentMode := ""
+			inheritedEffort := false
 			namedHarness := strings.TrimSpace(opts.harness)
-			opts.harness = resolveSpawnHarness(opts.harness, opts.kind, project)
+			explicitModel := strings.TrimSpace(opts.model) != ""
+			opts.harness = resolveSpawnHarness(opts.harness, role, project)
+			if role == "reviewer" && project.Config != nil {
+				if len(project.Config.Reviewers) > 0 {
+					reviewer = &project.Config.Reviewers[0]
+				} else if worker := strings.TrimSpace(project.Config.Worker.Agent); worker != "" &&
+					string((domain.ProjectConfig{}).ResolveReviewerHarness(domain.AgentHarness(worker))) == worker {
+					cfg := agentConfig{
+						Model:  strings.TrimSpace(project.Config.AgentConfig.Model),
+						Effort: strings.TrimSpace(project.Config.AgentConfig.Effort),
+					}
+					if m := strings.TrimSpace(project.Config.Worker.AgentConfig.Model); m != "" {
+						cfg.Model = m
+					}
+					if e := strings.TrimSpace(project.Config.Worker.AgentConfig.Effort); e != "" {
+						cfg.Effort = e
+					}
+					reviewer = &reviewerConfig{Harness: worker, AgentConfig: &cfg}
+				}
+			}
+			if reviewer != nil {
+				if pinned := strings.TrimSpace(reviewer.Harness); pinned == "" {
+					reviewerHarnessMatches = namedHarness == "" || opts.harness == resolveSpawnHarness("", "reviewer", project)
+				} else {
+					reviewerHarnessMatches = pinned == opts.harness
+				}
+			}
+			if role == "reviewer" {
+				if reviewerHarnessMatches && !explicitModel && reviewer != nil && reviewer.AgentConfig != nil {
+					opts.model = strings.TrimSpace(reviewer.AgentConfig.Model)
+					agentMode = strings.TrimSpace(reviewer.AgentConfig.Mode)
+				} else if !explicitModel && namedHarness != "" && project.Config != nil &&
+					strings.TrimSpace(project.Config.Worker.Agent) == opts.harness {
+					if m := strings.TrimSpace(project.Config.Worker.AgentConfig.Model); m != "" {
+						opts.model = m
+					} else {
+						opts.model = strings.TrimSpace(project.Config.AgentConfig.Model)
+					}
+				}
+				if strings.TrimSpace(opts.model) == "" {
+					defaultModel = true
+				}
+				reviewerModel := ""
+				if reviewer != nil && reviewer.AgentConfig != nil {
+					reviewerModel = strings.TrimSpace(reviewer.AgentConfig.Model)
+				}
+				modelMatchesReviewer := !explicitModel || strings.TrimSpace(opts.model) == reviewerModel
+				if reviewerHarnessMatches && strings.TrimSpace(opts.effort) == "" && modelMatchesReviewer &&
+					reviewer != nil && reviewer.AgentConfig != nil {
+					opts.effort = strings.TrimSpace(reviewer.AgentConfig.Effort)
+					inheritedEffort = opts.effort != ""
+				}
+			}
 
 			if isScratchProject(project) {
 				if strings.TrimSpace(opts.branch) != "" {
@@ -194,7 +269,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
-			if namedHarness == "" && domain.OtherOpenCode(domain.AgentHarness(opts.harness)) != "" {
+			if role != "reviewer" && namedHarness == "" && domain.OtherOpenCode(domain.AgentHarness(opts.harness)) != "" {
 				opts.harness = ""
 			}
 			claimRef := ""
@@ -203,6 +278,14 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if err != nil {
 					return err
 				}
+			}
+			var effortOverride *bool
+			if inheritedEffort {
+				override := false
+				effortOverride = &override
+			} else if strings.TrimSpace(opts.effort) != "" {
+				override := true
+				effortOverride = &override
 			}
 			req := spawnRequest{
 				ProjectID:           opts.project,
@@ -217,8 +300,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				BaseBranch:          strings.TrimSpace(opts.baseBranch),
 				Prompt:              opts.prompt,
 				Model:               strings.TrimSpace(opts.model),
+				DefaultModel:        defaultModel,
+				AgentMode:           agentMode,
 				Effort:              strings.TrimSpace(opts.effort),
-				ApprovalMode:        strings.TrimSpace(opts.permission),
+				EffortOverride:      effortOverride,
+				ApprovalMode:        approvalMode,
+				Review:              opts.review,
 				AccountID:           strings.TrimSpace(opts.account),
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
@@ -310,7 +397,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringArrayVar(&opts.removedRepo, "repo", nil, "Removed: a worker gets every one of its project's repos")
 	_ = f.MarkHidden("repo")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent)")
-	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau, perplexity, freebuff (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; when the project has none, the daemon selects a default agent)")
+	f.StringVar(&opts.harness, "harness", "", "Agent harness / --agent: claude-code, codex, aider, opencode, opencode-v2, grok, droid, amp, agy, crush, cursor, qwen, gemini, copilot, goose, auggie, continue, devin, cline, kimi, muse, kiro, kilocode, vibe, pi, kimchi, prime-agent, autohand, omp, fx, unreal-agent, codewhale, mimo-code, deepseek-harness, openhands, command-code, mastra-code, docker-agent, minimax-code, memcode, hermes, stakpak, open-interpreter, tau, perplexity, freebuff (default: project worker.agent; orchestrator spawns default to project orchestrator.agent; reviewer spawns default to project reviewer; when the project has none, the daemon selects a default agent)")
 	f.StringVar(&opts.kind, "kind", "", "Session role: worker or orchestrator (default: worker)")
 	f.StringVar(&opts.mode, "mode", "", "Initial session interface: chat (structured agent connection) or tui (the agent's native terminal). Omitted uses the daemon default; compatible sessions can switch later.")
 	f.StringVar(&opts.branch, "branch", "", "Branch for git project sessions (default: orchestrator/<session-id>/root; unsupported for standalone or Scratch sessions)")
@@ -505,19 +592,30 @@ func resolveSpawnHarness(explicit, kind string, project projectDetails) string {
 	if harness := strings.TrimSpace(explicit); harness != "" {
 		return harness
 	}
+	if kind == "reviewer" {
+		worker := ""
+		if project.Config != nil {
+			if len(project.Config.Reviewers) > 0 {
+				if harness := strings.TrimSpace(project.Config.Reviewers[0].Harness); harness != "" {
+					return harness
+				}
+			}
+			worker = strings.TrimSpace(project.Config.Worker.Agent)
+		}
+		return string((domain.ProjectConfig{}).ResolveReviewerHarness(domain.AgentHarness(worker)))
+	}
 	if project.Config != nil {
-		if kind == "orchestrator" {
+		switch kind {
+		case "orchestrator":
 			if harness := strings.TrimSpace(project.Config.Orchestrator.Agent); harness != "" {
 				return harness
 			}
-		} else {
+		default:
 			if harness := strings.TrimSpace(project.Config.Worker.Agent); harness != "" {
 				return harness
 			}
 		}
 	}
-	// The project names no agent for this role. The daemon gives the project
-	// its most preferred agent for every empty role and spawns on it.
 	return ""
 }
 

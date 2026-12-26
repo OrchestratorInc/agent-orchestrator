@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1555,6 +1556,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// project may request a stricter mode, but cannot exceed the project ceiling.
 	resolvedHarness := effectiveHarness(cfg.Harness, cfg.Kind, project.Config)
 	NoteSpawnHarness(ctx, resolvedHarness)
+	if cfg.Review && cfg.AgentConfig.Permissions != "" {
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: review sessions use an Orchestrator-managed permission mode", ErrSpawnPermissionExceedsPolicy)
+	}
+	if cfg.Review {
+		switch resolvedHarness {
+		case domain.HarnessUnreal, domain.HarnessAmp, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessTau:
+			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s ignores permission modes and cannot be used for review sessions",
+				ErrSpawnPermissionExceedsPolicy, resolvedHarness)
+		}
+	}
 	// Only saved project/role permissions form a ceiling. Harness defaults such
 	// as Mastra Code's native "default" mode are applied later at launch.
 	projectPermission := project.Config.AgentConfig.Permissions
@@ -1626,6 +1637,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if cfg.AgentConfig.Permissions == "" && !inheritsOrchestrator {
 		cfg.AgentConfig.Permissions = appPermissions
+	}
+	if cfg.Review {
+		ceiling := cfg.AgentConfig.Permissions
+		if ceiling == "" {
+			ceiling = projectPermission
+		}
+		cfg.AgentConfig.Permissions = stricterReviewPermission(resolvedHarness, reviewPermissionMode(resolvedHarness), ceiling, nil)
 	}
 	// A per-project role override picks the harness when the spawn names none,
 	// so a project can default workers to one agent and orchestrators to another.
@@ -1707,6 +1725,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// A V2 orchestrator never falls back to TUI: it runs in Chat or does not start.
 	modeExplicitlyRequested := cfg.RequestedMode.Valid() || m.chatOnlyOrchestrator(ctx, cfg.Kind)
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
+	if cfg.Review {
+		var supported []ports.PermissionMode
+		if mode == domain.SessionModeChat && m.chat != nil {
+			supported = m.chatPermissionModes(ctx, cfg.Harness)
+		}
+		reviewPerm := stricterReviewPermission(cfg.Harness, reviewPermissionModeForMode(cfg.Harness, mode), cfg.AgentConfig.Permissions, supported)
+		cfg.AgentConfig.Permissions = reviewPerm
+		agentConfig.Permissions = reviewPerm
+	}
 	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
 		// Auto is AO's generic default, not a provider capability. An agent
@@ -2620,8 +2647,8 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
 	requested := cfg.AgentConfig
 	resolved := applySpawnAgentConfig(base, requested)
-	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
-		!cfg.EffortOverride && requested.Effort == ""
+	modelChanged := (requested.Model != "" && requested.Model != base.Model) || (requested.DefaultModel && base.Model != "")
+	modelChangedWithoutExplicitEffort := modelChanged && !cfg.EffortOverride && requested.Effort == ""
 	// Role or project settings may carry a stale Pi, Prime Agent, OMP, Open
 	// Interpreter, OpenCode, or Freebuff effort that the selected model does not
 	// advertise.
@@ -2629,7 +2656,8 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	// the catalog cannot confirm. A level the request carries itself (a flagged
 	// override, or a nonempty effort in the spawn request) is explicit and still
 	// validated, so an unsupported choice is rejected rather than silently dropped.
-	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
+	inheritedEffort := cfg.EffortInherited || (!cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "")
+	inheritedCatalogEffort := inheritedEffort &&
 		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
 			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessPerplexity || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2 ||
 			cfg.Harness == domain.HarnessFreebuff)
@@ -2641,9 +2669,8 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	}
 	if cfg.Harness == domain.HarnessGrok && cfg.RequestedMode == domain.SessionModeChat {
 		// Project/role effort may be tuned for another harness or Grok model.
-		// Only an explicit request should override the live ACP model's default;
-		// its advertised reasoning_effort catalog validates that request.
-		if !cfg.EffortOverride {
+		// Keep effort from an explicit override or a matching review spawn.
+		if !cfg.EffortOverride && (!cfg.Review || strings.TrimSpace(requested.Effort) == "") {
 			resolved.Effort = ""
 		}
 		return resolved, nil
@@ -2775,12 +2802,16 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 			return resolved, nil
 		}
 		if cfg.Harness == domain.HarnessClaudeCode && !containsString(claudeEffortLevels, resolved.Effort) {
+			if cfg.EffortInherited {
+				resolved.Effort = ""
+				return resolved, nil
+			}
 			return ports.AgentConfig{}, errors.Errorf("%w %q for model %q", ports.ErrUnsupportedEffort, resolved.Effort, modelID)
 		}
 		return resolved, nil
 	}
 	if !containsString(selected.Efforts, resolved.Effort) {
-		if inheritedCatalogEffort {
+		if inheritedCatalogEffort || cfg.EffortInherited {
 			resolved.Effort = ""
 			return resolved, nil
 		}
@@ -3665,7 +3696,7 @@ func roleConfigName(kind domain.SessionKind) string {
 // or role level, which may be meant for another agent (for example Codex's
 // "minimal"), is dropped as it was before Kiro supported effort.
 func (m *Manager) resolveKiroEffort(ctx context.Context, cfg ports.SpawnConfig, requested, resolved ports.AgentConfig) (ports.AgentConfig, error) {
-	explicit := cfg.EffortOverride || strings.TrimSpace(requested.Effort) != ""
+	explicit := cfg.EffortOverride || (!cfg.EffortInherited && strings.TrimSpace(requested.Effort) != "")
 	effort, ok := kiroagent.NormalizeEffort(resolved.Effort)
 	if !ok {
 		if explicit {
@@ -3782,8 +3813,15 @@ func EffectiveSpawnAgentConfig(cfg ports.SpawnConfig, project domain.ProjectConf
 }
 
 func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
-	if override.Model != "" {
+	if override.DefaultModel {
 		base.Model = override.Model
+		base.DefaultModel = override.Model == ""
+		if override.Mode == "" {
+			base.Mode = ""
+		}
+	} else if override.Model != "" {
+		base.Model = override.Model
+		base.DefaultModel = false
 	}
 	if override.Effort != "" {
 		base.Effort = override.Effort
@@ -3801,6 +3839,66 @@ func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
 		base.Permissions = ports.PermissionModeAuto
 	}
 	return base
+}
+
+func reviewPermissionMode(harness domain.AgentHarness) ports.PermissionMode {
+	return reviewPermissionModeForMode(harness, domain.SessionModeTUI)
+}
+
+func reviewPermissionModeForMode(harness domain.AgentHarness, mode domain.SessionMode) ports.PermissionMode {
+	if mode == domain.SessionModeChat && harness == domain.HarnessAgy {
+		return ports.PermissionModeDefault
+	}
+	switch harness {
+	case domain.HarnessClaudeCode,
+		domain.HarnessCodex,
+		domain.HarnessAgy,
+		domain.HarnessCodewhale,
+		domain.HarnessCommandCode,
+		domain.HarnessDevin,
+		domain.HarnessDroid,
+		domain.HarnessFX,
+		domain.HarnessGemini,
+		domain.HarnessGrok,
+		domain.HarnessKimchi,
+		domain.HarnessKimi,
+		domain.HarnessMemcode,
+		domain.HarnessMuse,
+		domain.HarnessOMP,
+		domain.HarnessOpenHands,
+		domain.HarnessOpenInterpreter,
+		domain.HarnessQwen:
+		return ports.PermissionModeAuto
+	case domain.HarnessOpenCodeV2:
+		return ports.PermissionModeAcceptEdits
+	default:
+		return ports.PermissionModeDefault
+	}
+}
+
+func stricterReviewPermission(harness domain.AgentHarness, reviewMode, ceiling ports.PermissionMode, supported []ports.PermissionMode) ports.PermissionMode {
+	picked := reviewMode
+	if ceiling != "" {
+		portableCeiling := domain.PortablePermissionMode(harness, ceiling)
+		portableReview := domain.PortablePermissionMode(harness, reviewMode)
+		if rank := permissionRank(portableCeiling); rank >= 0 && rank < permissionRank(portableReview) {
+			picked = ceiling
+		}
+	}
+	if harness == domain.HarnessMemcode && picked == ports.PermissionModeAcceptEdits {
+		picked = ports.PermissionModeDefault
+	}
+	if len(supported) > 0 {
+		portablePicked := domain.PortablePermissionMode(harness, picked)
+		for rank := permissionRank(portablePicked); rank >= 0; rank-- {
+			candidate := ports.PermissionModesStrictestFirst[rank]
+			if slices.Contains(supported, candidate) {
+				return candidate
+			}
+		}
+		return ports.PermissionModeDefault
+	}
+	return picked
 }
 
 // normalizeAgentConfigForHarness returns a copy of cfg with any effective
