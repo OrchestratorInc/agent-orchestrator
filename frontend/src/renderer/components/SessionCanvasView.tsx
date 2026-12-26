@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { MessageSquarePlus, Minus, MousePointer2, Plus } from "@/components/app-icons";
@@ -44,6 +44,7 @@ import {
 } from "../lib/canvas-camera";
 import { usePendingCanvasDraws } from "../hooks/usePendingCanvasDraws";
 import type { PendingCanvasFrame } from "../lib/canvas-pending-draws";
+import { sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
@@ -67,6 +68,7 @@ type ViewMemory = { camera: Camera; follow: boolean };
 type ElementMark = { frameId: string; element: PickedElement };
 /** A comment being written, pinned at a point of a frame. */
 type CommentDraft = { frameId: string; x: number; y: number; width?: number; height?: number; element: PickedElement | null };
+type DraftMemory = { anchor: CommentDraft; text: string; posting: boolean; token: number };
 /** An area being dragged out, in board pixels: it may start off any frame. */
 type Sketch = { x0: number; y0: number; x1: number; y1: number };
 /** A drag shorter than this, in frame pixels, is a click on an element rather than an area. */
@@ -84,6 +86,31 @@ const BOARD_ORIGIN = { x: 0, y: 0 };
 
 /** Where each session's canvas was left, so switching tabs or sessions comes back to the same view. */
 const viewMemory = new Map<string, ViewMemory>();
+/** Open comment drafts and in-flight POST state, keyed by session + host across view remounts. */
+const draftMemory = new Map<string, DraftMemory>();
+const draftListeners = new Map<string, Set<() => void>>();
+let nextDraftToken = 0;
+
+function subscribeDraft(key: string, listener: () => void) {
+	let listeners = draftListeners.get(key);
+	if (!listeners) {
+		listeners = new Set();
+		draftListeners.set(key, listeners);
+	}
+	listeners.add(listener);
+	return () => {
+		listeners?.delete(listener);
+		if (listeners?.size === 0) draftListeners.delete(key);
+	};
+}
+
+function setStoredDraft(key: string, entry: DraftMemory | null) {
+	if (entry) draftMemory.set(key, entry);
+	else draftMemory.delete(key);
+	const listeners = draftListeners.get(key);
+	if (!listeners) return;
+	for (const listener of listeners) listener();
+}
 
 function exportFrame(sessionId: string, frameId: string) {
 	return apiClient.POST("/api/v1/sessions/{sessionId}/canvas/export", {
@@ -164,10 +191,29 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const [hoverMark, setHoverMark] = useState<ElementMark | null>(null);
 	const [modHeld, setModHeld] = useState(false);
 	const [commenting, setCommenting] = useState(false);
-	const [draft, setDraft] = useState<CommentDraft | null>(null);
+	const draftKey = sessionUiKey(sessionId, hostId);
+	const subscribeSessionDraft = useCallback((listener: () => void) => subscribeDraft(draftKey, listener), [draftKey]);
+	const getSessionDraft = useCallback(() => draftMemory.get(draftKey) ?? null, [draftKey]);
+	const draftEntry = useSyncExternalStore(subscribeSessionDraft, getSessionDraft, () => null);
+	const draft = draftEntry?.anchor ?? null;
+	const createdDraftTokenRef = useRef<number | null>(null);
+	const setDraft = useCallback((anchor: CommentDraft | null) => {
+		if (!anchor) {
+			createdDraftTokenRef.current = null;
+			setStoredDraft(draftKey, null);
+			return;
+		}
+		if (draftMemory.get(draftKey)?.posting) return;
+		const token = ++nextDraftToken;
+		createdDraftTokenRef.current = token;
+		setStoredDraft(draftKey, { anchor, text: "", posting: false, token });
+	}, [draftKey]);
+	const updateDraftText = useCallback((token: number, text: string) => {
+		const current = draftMemory.get(draftKey);
+		if (!current || current.token !== token || current.posting) return;
+		current.text = text;
+	}, [draftKey]);
 	const [sketch, setSketch] = useState<Sketch | null>(null);
-	// What the open draft card holds, so a drag never throws away a comment being written.
-	const draftText = useRef("");
 	const [spaceHeld, setSpaceHeld] = useState(false);
 	const [panning, setPanning] = useState(false);
 	const selectedRef = useRef(selectedId);
@@ -308,8 +354,11 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		setSelectedId((id) => (id && !next.has(id) ? null : id));
 		setSelectedMark((mark) => (mark && stale(mark.frameId) ? null : mark));
 		setHoverMark((mark) => (mark && stale(mark.frameId) ? null : mark));
-		setDraft((current) => (current && !next.has(current.frameId) ? null : current));
-	}, [frames]);
+		if (canvas) {
+			const current = draftMemory.get(draftKey);
+			if (current && !next.has(current.anchor.frameId)) setStoredDraft(draftKey, null);
+		}
+	}, [canvas, draftKey, frames]);
 
 	// Frames are drawn in this page (canvas-frame-document.ts), so picking and
 	// design previews read and change their DOM directly. Both answer with the
@@ -517,7 +566,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		setSelectedId(frameId);
 		setSelectedMark(null);
 		setDraft({ frameId, x: Math.round(point.x), y: Math.round(point.y), element });
-	}, [probeAt]);
+	}, [probeAt, setDraft]);
 	const startComment = useCallback(() => {
 		// With an element selected, C comments on it straight away.
 		const mark = selectedMark;
@@ -538,29 +587,37 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const frame = framesRef.current.find((item) => item.id === selectedRef.current);
 		if (!frame) return;
 		setDraft({ frameId: frame.id, x: 0, y: 0, width: frame.width, height: frame.height, element: null });
-	}, [selectedMark, startComment]);
+	}, [selectedMark, setDraft, startComment]);
 
-	const postDraft = useCallback(async (text: string): Promise<boolean> => {
-		const current = draft;
-		if (!current || !text.trim()) return false;
+	const postDraft = useCallback(async (token: number, text: string): Promise<boolean> => {
+		const current = draftMemory.get(draftKey);
+		if (!current || current.token !== token || current.posting || !text.trim()) return false;
+		const submitted: DraftMemory = { ...current, text, posting: true };
+		setStoredDraft(draftKey, submitted);
 		try {
 			const next = await addCanvasComment(sessionId, {
-				frameId: current.frameId,
-				x: current.x,
-				y: current.y,
-				...(current.width && current.height ? { width: current.width, height: current.height } : {}),
+				frameId: submitted.anchor.frameId,
+				x: submitted.anchor.x,
+				y: submitted.anchor.y,
+				...(submitted.anchor.width && submitted.anchor.height ? { width: submitted.anchor.width, height: submitted.anchor.height } : {}),
 				text,
-				...(current.element ? { element: { selector: current.element.selector, tag: current.element.tag, text: current.element.text } } : {}),
+				...(submitted.anchor.element ? { element: { selector: submitted.anchor.element.selector, tag: submitted.anchor.element.tag, text: submitted.anchor.element.text } } : {}),
 			});
 			storeCanvas(queryClient, sessionId, next);
-			setDraft(null);
-			viewportRef.current?.focus({ preventScroll: true });
+			if (draftMemory.get(draftKey)?.token === submitted.token) {
+				setStoredDraft(draftKey, null);
+				viewportRef.current?.focus({ preventScroll: true });
+			}
 			return true;
 		} catch (cause) {
+			const latest = draftMemory.get(draftKey);
+			if (latest?.token === submitted.token) {
+				setStoredDraft(draftKey, { ...latest, text: submitted.text, posting: false });
+			}
 			useUiStore.getState().showGlobalToast(t("canvas.commentFailed"), cause instanceof Error ? cause.message : undefined, "error");
 			return false;
 		}
-	}, [draft, queryClient, sessionId, t]);
+	}, [draftKey, queryClient, sessionId, t]);
 	const resolveComment = useCallback(async (commentId: string) => {
 		try {
 			storeCanvas(queryClient, sessionId, await resolveCanvasComments(sessionId, [commentId]));
@@ -687,7 +744,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			setSketch(null);
 			if (!drawn || event.type === "pointercancel") return;
 			const landed = areaOnFrame(framesRef.current, sketchRect(drawn));
-			if (!landed || (draft && draftText.current.trim())) return;
+			if (!landed || (draftEntry && (draftEntry.posting || draftEntry.text.trim()))) return;
 			const { frame, rect } = landed;
 			if (rect.width >= MIN_AREA_PX && rect.height >= MIN_AREA_PX) {
 				setSelectedId(frame.id);
@@ -928,21 +985,22 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								/>
 							);
 						})}
-						{draft && draftFrame ? (
+						{draftEntry && draftFrame ? (
 							<CommentDraftCard
-								draft={draft}
+								autoFocus={createdDraftTokenRef.current === draftEntry.token}
+								draft={draftEntry.anchor}
 								frame={draftFrame}
-								offset={draftCardOffset(draftFrame, draft, cameraRef.current, viewportSize())}
-								key={`${draft.frameId}:${draft.x},${draft.y}`}
+								initialText={draftEntry.text}
+								key={`${draftEntry.anchor.frameId}:${draftEntry.anchor.x},${draftEntry.anchor.y}:${draftEntry.token}`}
 								number={comments.length + 1}
-								onTextChange={(text) => {
-									draftText.current = text;
-								}}
+								offset={draftCardOffset(draftFrame, draftEntry.anchor, cameraRef.current, viewportSize())}
+								onTextChange={(text) => updateDraftText(draftEntry.token, text)}
 								onCancel={() => {
 									setDraft(null);
 									viewportRef.current?.focus({ preventScroll: true });
 								}}
-								onPost={postDraft}
+								onPost={(text) => postDraft(draftEntry.token, text)}
+								posting={draftEntry.posting}
 							/>
 						) : null}
 					</div>
@@ -1365,33 +1423,33 @@ function draftCardOffset(frame: CanvasFrame, draft: CommentDraft, camera: Camera
 
 /** The card a new comment is written in, beside its pin. Enter posts, Esc cancels. */
 function CommentDraftCard({
+	autoFocus,
 	draft,
 	frame,
+	initialText,
 	offset,
 	number,
 	onPost,
 	onCancel,
 	onTextChange,
+	posting,
 }: {
+	autoFocus: boolean;
 	draft: CommentDraft;
 	frame: CanvasFrame;
+	initialText: string;
 	offset: Point;
 	number: number;
 	onPost: (text: string) => Promise<boolean>;
 	onCancel: () => void;
 	onTextChange: (text: string) => void;
+	posting: boolean;
 }) {
 	const { t } = useTranslation();
-	const [text, setText] = useState("");
-	useEffect(() => {
-		onTextChange(text);
-	}, [onTextChange, text]);
-	const [posting, setPosting] = useState(false);
-	const post = async () => {
+	const [text, setText] = useState(initialText);
+	const post = () => {
 		if (posting || !text.trim()) return;
-		setPosting(true);
-		const posted = await onPost(text);
-		if (!posted) setPosting(false);
+		void onPost(text);
 	};
 	return (
 		<div className="absolute" data-canvas-chrome="" data-canvas-overlay="" style={pinStyle(frame, pinPoint(draft).x, pinPoint(draft).y)}>
@@ -1407,11 +1465,15 @@ function CommentDraftCard({
 					{draft.element ? <p className="mb-1.5 truncate px-1 text-caption text-muted-foreground">{describeElement(draft.element)}</p> : null}
 					<textarea
 						aria-label={t("canvas.commentPlaceholder")}
-						autoFocus
+						autoFocus={autoFocus}
 						className="min-h-16 w-full resize-none rounded-md border border-transparent bg-input/50 px-2 py-1.5 text-sm leading-5 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
 						disabled={posting}
 						maxLength={4000}
-						onChange={(event) => setText(event.target.value)}
+						onChange={(event) => {
+							const next = event.target.value;
+							setText(next);
+							onTextChange(next);
+						}}
 						onKeyDown={(event) => {
 							if (event.key === "Escape") {
 								event.preventDefault();
