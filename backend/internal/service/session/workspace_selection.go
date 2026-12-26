@@ -368,8 +368,8 @@ func resolveCommitSelection(ctx context.Context, view resolvedWorkspaceView, sha
 		}
 		selection.before = runs[0].base
 		if selection.before == "" {
-			tree, ok := workspaceEmptyTree(ctx, view.root)
-			if !ok {
+			tree, err := workspaceEmptyTree(ctx, view.root)
+			if err != nil {
 				return WorkspaceCommitSelection{}, errors.Errorf("resolve the empty tree in %s", view.root)
 			}
 			selection.before = tree
