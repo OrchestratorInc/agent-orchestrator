@@ -639,7 +639,7 @@ describe("Sessions and orchestrators", () => {
 		expect(order(true)).toEqual(["solo-a", "solo-b"]);
 
 		act(() => dragEnds.get(`sidebar-folders:${STANDALONE_WORKSPACE_ID}`)?.({ active: { id: "solo-b" }, over: { id: "notes" } }));
-		expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { folderId: "notes", sessionIds: ["solo-b"] } });
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/projects/{id}/session-folders/assign", { params: { path: { id: STANDALONE_WORKSPACE_ID } }, body: { folderId: "notes", sessionIds: ["solo-b"] } }));
 	});
 
 	it("keeps a new empty thread below pins and above streaming workers in the flat list", () => {
