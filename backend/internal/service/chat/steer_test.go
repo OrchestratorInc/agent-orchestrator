@@ -1686,14 +1686,20 @@ func TestAnAnswerToAQuestionAskedMidTurnSteersThatTurn(t *testing.T) {
 	if len(steers) != 1 || steers[0].turnID != "provider-turn-1" || !strings.Contains(steers[0].msg.Text, "done") {
 		t.Fatalf("steers = %+v, want the answer in the running turn", steers)
 	}
-	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	answer, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), ports.ChatInputAnswerPrefix+"q1")
+	if err != nil || !found {
+		t.Fatalf("answer message found=%v err=%v", found, err)
+	}
+	source, err := h.st.TurnByID(ctx, answer.TurnID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, turn := range snapshot.Turns {
-		if turn.State == domain.TurnStateQueued {
-			t.Fatalf("turn %s still queued, want the answer taken into the running turn", turn.ID)
-		}
+	if source.State != domain.TurnStateCompleted {
+		t.Fatalf("answer turn state = %q, want it taken into the running turn", source.State)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
 	}
 	markers := steerMarkers(snapshot)
 	if len(markers) != 1 || markers[0].detail.ClientMessageID != ports.ChatInputAnswerPrefix+"q1" {

@@ -373,6 +373,11 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 		SenderDisplayName: queued.SenderDisplayName,
 		SenderHost:        queued.SenderHost,
 	}
+	edited, err := c.answerEdited(ctx, queued.ClientMessageID)
+	if err != nil {
+		release()
+		return PromoteQueuedTurnResult{}, err
+	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	providerMessage.Text = reportsvc.AppendNoteToUserMessage(providerMessage.Text, note)
 	sentAt := c.now()
@@ -404,11 +409,11 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID}, SentAt: sentAt, Taken: ref.Taken,
+		AnswerEdited: edited,
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
 	}
-	c.markEditedAnswer(ctx, queued.ClientMessageID, &activity)
 	if err := c.store.CompleteQueuedTurnPromotion(
 		ctx, c.conversation.ID, turnID, landed, activity, c.now()); err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -1041,8 +1046,9 @@ type steerProviderInput struct {
 	SourceTurnIDs []string
 	StoredOnTurn  bool
 	// SentAt is when it went to the provider, which may answer before the steer is recorded.
-	SentAt time.Time
-	Taken  bool
+	SentAt       time.Time
+	Taken        bool
+	AnswerEdited bool
 }
 
 func makeSteerActivity(
@@ -1089,6 +1095,9 @@ func makeSteerActivity(
 		if providerInputs[0].Taken {
 			detail["taken"] = true
 		}
+		if providerInputs[0].AnswerEdited {
+			detail["answerEdited"] = true
+		}
 	}
 	if len(msg.Content) > 0 {
 		detail["content"] = msg.Content
@@ -1111,24 +1120,17 @@ func makeSteerActivity(
 	}, nil
 }
 
-// markEditedAnswer flags the steer of a question's answer the user edited in the
-// queue: the question still shows the first answer, so the chat keeps this one too.
-func (c *Controller) markEditedAnswer(ctx context.Context, clientMessageID string, activity *domain.ConversationActivity) {
+// answerEdited reports a question's answer the user edited in the queue: the
+// question still shows the first answer, so the chat keeps this one too.
+func (c *Controller) answerEdited(ctx context.Context, clientMessageID string) (bool, error) {
 	if !strings.HasPrefix(clientMessageID, ports.ChatInputAnswerPrefix) {
-		return
+		return false, nil
 	}
 	message, found, err := c.store.ConversationMessageByClientID(ctx, c.conversation.ID, clientMessageID)
-	if err != nil || !found || message.Revision == 0 {
-		return
+	if err != nil {
+		return false, errors.Errorf("read queued answer %s: %w", clientMessageID, err)
 	}
-	var detail map[string]any
-	if json.Unmarshal(activity.Detail, &detail) != nil {
-		return
-	}
-	detail["answerEdited"] = true
-	if encoded, err := json.Marshal(detail); err == nil {
-		activity.Detail = encoded
-	}
+	return found && message.Revision > 0, nil
 }
 
 // steerItemID is the dedupe key for a recorded steer, or empty when the caller
