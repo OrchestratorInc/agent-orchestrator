@@ -29,7 +29,6 @@ const (
 	deliveryGrace    = time.Minute
 	deliveryTimeout  = 30 * time.Second
 	maxReplyInPrompt = 4000
-	deliveryIDPrefix = "bot-mention:"
 )
 
 // Store is what the service reads and records.
@@ -278,7 +277,7 @@ func (s *Service) relay(ctx context.Context, mention domain.BotMention, text str
 
 // deliveryID includes the origin, since two chats may send with the same client message id.
 func deliveryID(m domain.BotMention) string {
-	return deliveryIDPrefix + string(m.OriginSessionID) + ":" + m.ClientMessageID
+	return domain.BotMentionClientIDPrefix + string(m.OriginSessionID) + ":" + m.ClientMessageID
 }
 
 func sharedText(mention domain.BotMention, all []domain.BotMention, text string) string {

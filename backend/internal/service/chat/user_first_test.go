@@ -716,3 +716,77 @@ func TestWorkerMessageStillQueuesBehindARunningTurn(t *testing.T) {
 		t.Fatalf("provider got %q, want one batch with everything waiting", sent)
 	}
 }
+
+func TestARelayedMessageWaitsForTheRunningTurn(t *testing.T) {
+	const relayed = "[via claude-code on laptop] " + questionText
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		send  func(*chatsvc.Service) error
+		joins bool
+	}{
+		"send": {send: func(svc *chatsvc.Service) error {
+			_, err := svc.RelaySessionChatTurn(ctx, testSession, relayed, "", ports.MessageDeliveryOptions{AuthoredByUser: true, SenderName: "claude-code on laptop"})
+			return err
+		}},
+		"steer": {joins: true, send: func(svc *chatsvc.Service) error {
+			_, err := svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
+				Text: relayed, ClientMessageID: "steer-1", Origin: domain.MessageOriginHuman, SenderDisplayName: "claude-code on laptop",
+			}, false)
+			return err
+		}},
+	} {
+		for _, steers := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: "/agent steers", false: "/agent cannot steer"}[steers], func(t *testing.T) {
+				r := newUserFirstRig(t, steers)
+				r.hold(t, 40*time.Millisecond)
+				r.tool(1, domain.ActivityStatusRunning)
+				r.awaitTool(t, 1, domain.ActivityStatusRunning)
+
+				if err := tc.send(r.svc); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(200 * time.Millisecond)
+				if got := r.interrupts(); len(got) != 0 {
+					t.Fatalf("interrupted %v, want the running turn left alone", got)
+				}
+				r.tool(1, domain.ActivityStatusCompleted)
+				r.end(t, 1, domain.TurnStateCompleted)
+
+				if tc.joins && steers {
+					if calls := r.provider.steers(); len(calls) != 1 || !strings.Contains(calls[0].msg.Text, relayed) {
+						t.Fatalf("steers = %+v, want the message once", calls)
+					}
+					return
+				}
+				if sent := r.awaitSent(t, 2); strings.Count(strings.Join(sent, "\n"), relayed) != 1 || len(r.provider.steers()) != 0 {
+					t.Fatalf("provider got %q, want the message once after the turn", sent)
+				}
+			})
+		}
+	}
+}
+
+func TestTheUsersMessagePassesARelayedOne(t *testing.T) {
+	r := newUserFirstRig(t, false)
+	r.provider.onInterrupt = nil
+	if _, err := r.svc.RelaySessionChatTurn(context.Background(), testSession, "from a bot", "", ports.MessageDeliveryOptions{AuthoredByUser: true, SenderName: "bot"}); err != nil {
+		t.Fatal(err)
+	}
+	r.send(t, questionText, domain.MessageOriginHuman)
+	r.end(t, 1, domain.TurnStateCompleted)
+
+	if sent := r.awaitSent(t, 2); sent[1] != questionText {
+		t.Fatalf("provider got %q, want only the user's message next", sent)
+	}
+}
+
+func TestAMentionFromAnotherChatStillGoesFirst(t *testing.T) {
+	r := newUserFirstRig(t, true)
+
+	if err := r.svc.RelaySharedChatTurn(context.Background(), testSession, questionText, domain.BotMentionClientIDPrefix+"other:1", "Other bot"); err != nil {
+		t.Fatal(err)
+	}
+	if calls := r.provider.steers(); len(calls) != 1 {
+		t.Fatalf("steers = %+v, want the user's mention to join the running turn", calls)
+	}
+}

@@ -78,7 +78,7 @@ func (s *Service) Call(ctx context.Context, key string, in CallInput) (CallResul
 	dedupe := hookcall.DedupeKey(rec.HookDedupeKey, data)
 	now := s.clock().UTC()
 	run := domain.AutomationRun{
-		ID: domain.AutomationRunID("automation-run-" + s.newID()), AutomationID: rec.ID,
+		ID: domain.AutomationRunID(domain.AutomationRunIDPrefix + s.newID()), AutomationID: rec.ID,
 		ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
 		Prompt: prompt, DedupeKey: dedupe,
 	}

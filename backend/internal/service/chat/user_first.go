@@ -54,11 +54,25 @@ func (c *Controller) putsUserFirst(ctx context.Context) bool {
 }
 
 func (c *Controller) goesFirst(ctx context.Context, msg ports.ChatUserMessage) bool {
-	return domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) && c.putsUserFirst(ctx)
+	return typedByUser(domain.QueuedTurn{
+		Origin: normalizeOrigin(msg.Origin), SenderSessionID: msg.SenderSessionID, AuthoredByUser: msg.AuthoredByUser,
+		SenderDisplayName: msg.SenderDisplayName, ClientMessageID: msg.ClientMessageID,
+	}) && c.putsUserFirst(ctx)
 }
 
+// typedByUser leaves out what `ao send` relayed for the user: a script or another computer's agent, which only a
+// sender name tells apart. A mention from another chat and an automation's opening prompt carry a name too.
 func typedByUser(q domain.QueuedTurn) bool {
-	return domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser)
+	relayed := q.SenderDisplayName != "" && q.SenderSessionID == "" &&
+		!strings.HasPrefix(q.ClientMessageID, domain.BotMentionClientIDPrefix) &&
+		!strings.HasPrefix(q.ClientMessageID, domain.AutomationRunIDPrefix)
+	return !relayed && domain.UserSentMessage(q.Origin, q.SenderSessionID, q.AuthoredByUser)
+}
+
+// relayedSteerQueues reports a relayed steer that must wait: the user's own message does, or the agent takes no steers.
+func (c *Controller) relayedSteerQueues(ctx context.Context) bool {
+	_, steers := c.steerer()
+	return c.putsUserFirst(ctx) && (!steers || c.userWaits(ctx))
 }
 
 // resumesUser reports the user's earlier request, sent again after a newer message stopped it.

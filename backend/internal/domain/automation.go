@@ -8,6 +8,9 @@ type AutomationID string
 // AutomationRunID identifies one logical scheduled occurrence.
 type AutomationRunID string
 
+// AutomationRunIDPrefix starts every run id, which is also its prompt's client message id.
+const AutomationRunIDPrefix = "automation-run-"
+
 // AutomationRunStatus is the durable lifecycle of a scheduled occurrence.
 type AutomationRunStatus string
 
