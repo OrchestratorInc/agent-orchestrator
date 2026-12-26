@@ -250,7 +250,10 @@ export function useInterfaceTransitionWith(
 	/** Shows a transition another request started, so it is followed even when the next status read fails. */
 	const adopt = useCallback((transition: SessionInterfaceTransition) => {
 		noteRequestLanded();
-		setStatus((current) => ({ supported: true, targetMode: transition.targetMode, ...current, transition }));
+		// A poll that already saw this transition saw it later than the request that started it.
+		setStatus((current) => current?.transition?.id === transition.id
+			? current
+			: { supported: true, targetMode: transition.targetMode, ...current, transition });
 	}, [noteRequestLanded]);
 
 	const start = useCallback(

@@ -263,6 +263,15 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 	// Read by a result when it lands, so it knows whether its scope is still the one shown.
 	const scopeRef = useRef(scope);
 	scopeRef.current = scope;
+	// Reads overlap (opening the picker, a move settling): one that lands after a newer one is dropped.
+	const started = useRef(0);
+	const landed = useRef(0);
+	const land = useCallback((order: number, next: NonNullable<typeof loaded>) => {
+		if (order < landed.current) return false;
+		landed.current = order;
+		setLoaded(next);
+		return true;
+	}, []);
 	useEffect(() => {
 		const cfg = cfgRef.current;
 		if (!cfg || !harness || agentAccountProviderFor(cfg, harness) === null) return;
@@ -270,12 +279,13 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 		if (read.fresh(key) && loadedRef.current?.scope === scope) return;
 		let cancelled = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
+		const order = ++started.current;
 		readHarnessAccounts(cfg, harness, sessionId)
 			.then(({ accounts, current }) => {
 				if (cancelled) return;
 				failures.current = 0;
 				read.mark(key);
-				setLoaded({ scope, accounts, current });
+				land(order, { scope, accounts, current });
 			})
 			.catch((error) => {
 				if (cancelled || !accountReadRetryable(error)) return;
@@ -283,17 +293,17 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 				retry = setTimeout(() => setAttempt((n) => n + 1), delay);
 			});
 		return () => { cancelled = true; clearTimeout(retry); };
-	}, [attempt, harness, read, reloadKey, scope, sessionId]);
+	}, [attempt, harness, land, read, reloadKey, scope, sessionId]);
 	/** Undefined when there is nothing to read, or the scope changed while it read. */
 	const reload = useCallback(async () => {
 		const cfg = cfgRef.current;
 		const startedFor = scopeRef.current;
 		if (!cfg || !harness) return undefined;
+		const order = ++started.current;
 		const fresh = await readHarnessAccounts(cfg, harness, sessionId);
 		if (scopeRef.current !== startedFor) return undefined;
-		setLoaded({ scope: startedFor, ...fresh });
-		return fresh;
-	}, [harness, sessionId]);
+		return land(order, { scope: startedFor, ...fresh }) ? fresh : loadedRef.current;
+	}, [harness, land, sessionId]);
 	const mine = loaded?.scope === scope ? loaded : undefined;
 	return { accounts: mine?.accounts ?? NO_ACCOUNTS, current: mine?.current, reload };
 }

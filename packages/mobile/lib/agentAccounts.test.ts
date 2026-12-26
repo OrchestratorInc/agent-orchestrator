@@ -264,6 +264,27 @@ describe("useAgentAccounts", () => {
 		probe.unmount();
 	});
 
+	it("keeps the newer binding when an earlier reload lands after it", async () => {
+		const bindings: ((id: string) => void)[] = [];
+		vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("/sessions/")
+			? json({ claude: await new Promise<string>((resolve) => { bindings.push(resolve); }) })
+			: json({ accounts: [
+				{ id: "c1", provider: "claude", email: "a@x.dev", signedIn: true, default: true },
+				{ id: "c2", provider: "claude", email: "b@x.dev", signedIn: true, default: false },
+			] }));
+		const land = (index: number, id: string) => act(async () => { bindings[index](id); await vi.advanceTimersByTimeAsync(0); });
+		const probe = mount();
+		await land(0, "c1");
+		expect(probe.get().current).toBe("c1");
+		const older = probe.get().reload();
+		const newer = probe.get().reload();
+		await land(2, "c2");
+		await land(1, "c1");
+		expect(probe.get().current).toBe("c2");
+		expect([(await older)?.current, (await newer)?.current]).toEqual(["c2", "c2"]);
+		probe.unmount();
+	});
+
 	it("drops a reload that lands after the agent changed, and hides the last agent's accounts at once", async () => {
 		// The Claude list answers at once; a reload's list waits on `releaseLate`.
 		let releaseLate!: () => void;
