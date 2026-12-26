@@ -279,6 +279,21 @@ const card = () => find("InterfaceSwitchCard")[0];
 const bannerTitles = () => find("InlineBanner").map((banner) => banner.props.title);
 const composer = () => find("ChatComposer")[0];
 
+it("replaces Retry and Discard with progress while Send checks the same failed message", async () => {
+	fixtures.conversation.pendingSends = [{ id: "uncertain", state: "failed", restored: true, hasAttachments: true }];
+	await mount();
+	expect(find("InlineBanner")[0].props).toMatchObject({ action: "Retry", secondary: "Discard" });
+	Object.assign(fixtures.conversation, { resolvingSendId: "uncertain" });
+	await rerender();
+	const [progress] = find("InlineBanner");
+	expect(progress.props.title).toBe("Checking message delivery…");
+	expect(progress.props.onPress).toBeUndefined();
+	expect(progress.props.onSecondary).toBeUndefined();
+	Object.assign(fixtures.conversation, { resolvingSendId: undefined });
+	await rerender();
+	expect(find("InlineBanner")[0].props).toMatchObject({ action: "Retry", secondary: "Discard" });
+});
+
 describe("Chat while it switches to Terminal", () => {
 	it("keeps the conversation readable behind a banner while the turn drains", async () => {
 		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "draining", targetMode: "tui" };

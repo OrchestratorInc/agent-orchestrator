@@ -19,6 +19,13 @@ const EMPTY: ComposerAttachmentState = { items: [] };
 const states = new Map<string, ComposerAttachmentState>();
 const listeners = new Map<string, Set<() => void>>();
 
+const submitted = new WeakMap<ChatImage | ChatResource, string>();
+
+export function rememberSubmittedAttachments(id: string, images?: ChatImage[], resources?: ChatResource[]): void {
+	for (const image of images ?? []) submitted.set(image, id);
+	for (const resource of resources ?? []) submitted.set(resource, id);
+}
+
 export function readComposerAttachments(key: string): ComposerAttachmentState {
 	return states.get(key) ?? EMPTY;
 }
@@ -64,8 +71,16 @@ export function composerTrayItems(items: readonly ComposerAttachment[]): Compose
  * composer that started it was replaced, and the new one may have added more.
  */
 export function forgetComposerAttachments(key: string, ids: ReadonlySet<string>): void {
+	dropSubmitted(key, (item) => ids.has(item.id));
+}
+
+export function forgetRetriedAttachments(key: string, id: string): void {
+	dropSubmitted(key, (item) => submitted.get(item.kind === "image" ? item.image : item.resource) === id);
+}
+
+function dropSubmitted(key: string, sent: (item: ComposerAttachment) => boolean): void {
 	updateComposerAttachments(key, (current) => {
-		const items = current.items.filter((item) => !ids.has(item.id));
+		const items = current.items.filter((item) => !sent(item));
 		return items.length === current.items.length ? current : { items, notice: current.notice };
 	});
 }
