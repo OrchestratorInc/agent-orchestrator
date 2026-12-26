@@ -1,5 +1,6 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LOST_SEND_RESEND_WINDOW_MS } from "../chat/pendingSend";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
 import { NOT_REPORTED, turnSettingsRows } from "../chat/turnSettingsModel";
@@ -10,6 +11,7 @@ import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./
 import { CloudError } from "./errors";
 import { isAbortError } from "../request";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
+import { cloudDraftKey, forgetUnansweredSend } from "./unansweredSend";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
 const storage = vi.hoisted(() => ({
@@ -53,6 +55,7 @@ const range = (from: number, to: number) => Array.from({ length: to - from + 1 }
 const page = (events: CloudClientEvent[], extra: Partial<CloudChatEventsPage> = {}): CloudChatEventsPage => ({ events, hasMore: false, nextAfter: events.at(-1)?.sequence ?? 0, ...extra });
 
 type Query = { after?: number; before?: number; since?: string; limit?: number };
+let keys = 0;
 /** A control plane holding events 1–450 that reads back. */
 function cloud(newest = 450) {
 	const listChatEvents = vi.fn(async (_org: string, _session: string, query: Query): Promise<CloudChatEventsPage> => {
@@ -63,6 +66,7 @@ function cloud(newest = 450) {
 	});
 	return {
 		baseUrl: "https://cloud",
+		newKey: () => `key-${++keys}`,
 		listChatEvents,
 		getSession: vi.fn(async () => ({ session: SESSION })),
 		touchPresence: vi.fn(async () => undefined),
@@ -88,6 +92,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	close(); vi.unstubAllGlobals(); vi.useRealTimers();
+	forgetCloudAccountCaches();
 	storage.getItem = async () => null;
 	storage.setItem = async () => undefined;
 	storage.removeItem = async () => undefined;
@@ -554,7 +559,7 @@ describe("a shared session's owner-set settings", () => {
 			expect(effort?.choices.map((choice) => choice.value).sort(), stage).toEqual(models.map((item) => item.id));
 			expect(chat.session?.currentModel).toBe(model);
 			await act(async () => { await chat.send(stage); });
-			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage });
+			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage }, expect.any(String));
 		}
 		await act(async () => { await chat.chooseSettings({ model }); });
 		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
@@ -1130,5 +1135,174 @@ describe("queued messages", () => {
 		await act(async () => { await chat.cancelQueuedTurn("later"); });
 		expect(queuedIds()).toEqual([]);
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
+	});
+});
+
+describe("a message whose answer is lost", () => {
+	const lost = () => new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0 });
+	const setup = async () => {
+		const saved = new Map<string, string>();
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object, _id: string) => ({ event: {} }));
+		const client = Object.assign(cloud(), { sendMessage });
+		await open(client);
+		await settle();
+		vi.useFakeTimers();
+		return { client, sendMessage, ids: () => sendMessage.mock.calls.map((call) => call[3]) };
+	};
+	/** Sends and lets every resend run; the failure, or undefined once sent. */
+	const send = async (text: string) => {
+		let failure: unknown;
+		await act(async () => {
+			const sent = chat.send(text).catch((cause: unknown) => { failure = cause; });
+			await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS);
+			await sent;
+		});
+		return failure;
+	};
+
+	it("goes again as the same message until it is answered", async () => {
+		const { sendMessage, ids } = await setup();
+		sendMessage.mockRejectedValueOnce(lost()).mockRejectedValueOnce(new CloudError("Bad gateway", { status: 502 }));
+		expect(await send("fix it")).toBeUndefined();
+		expect(ids()).toHaveLength(3);
+		expect(new Set(sendMessage.mock.calls.map((call) => JSON.stringify(call))).size).toBe(1);
+	});
+
+	it("keeps its id for a later try, even after the app was closed, and gives other text its own", async () => {
+		const { client, sendMessage, ids } = await setup();
+		sendMessage.mockImplementation(async () => { throw lost(); });
+		expect(await send("fix it")).toMatchObject({ status: 0 });
+		vi.useRealTimers();
+		close();
+		// Drops what is held in memory, as closing the app does.
+		forgetCloudAccountCaches();
+		await open(client);
+		await settle();
+		vi.useFakeTimers();
+		// The first one had arrived, with other settings: Cloud refuses its id for this one.
+		const before = ids().length;
+		sendMessage.mockImplementation(async () => { throw new CloudError("Used", { status: 409, code: "IDEMPOTENCY_CONFLICT" }); });
+		expect(await send("fix it")).toBeUndefined();
+		expect(ids().slice(before)).toEqual([ids()[0]]);
+		sendMessage.mockImplementation(async () => { throw new CloudError("Archived", { status: 409, code: "SESSION_TERMINATED" }); });
+		expect(await send("other")).toMatchObject({ code: "SESSION_TERMINATED" });
+		expect(ids()).toHaveLength(before + 2);
+		expect(ids().at(-1)).not.toBe(ids()[0]);
+	});
+
+	it("keeps its id until the composer has dropped the draft, or the draft is cleared", async () => {
+		const { ids } = await setup();
+		await send("fix it");
+		await send("fix it");
+		expect(ids()[1]).toBe(ids()[0]);
+		await act(async () => { await chat.acknowledgeSend("another send"); });
+		await send("fix it");
+		expect(ids()[2]).toBe(ids()[0]);
+		await act(async () => { await chat.acknowledgeSend(ids()[0]); });
+		await send("fix it");
+		expect(ids()[3]).not.toBe(ids()[0]);
+		await act(async () => { await forgetUnansweredSend(cloudDraftKey("s1")); });
+		await send("fix it");
+		expect(ids()[4]).not.toBe(ids()[3]);
+	});
+
+	it("tells files by their contents", async () => {
+		const { sendMessage } = await setup();
+		const keys: string[] = [];
+		for (const files of ["a", "a", "b"]) {
+			await act(async () => { await chat.send("look", ["upload"], { files }); });
+			keys.push(sendMessage.mock.calls.at(-1)![3]);
+		}
+		expect(keys[1]).toBe(keys[0]);
+		expect(keys[2]).not.toBe(keys[0]);
+	});
+
+	it("keeps its id while the phone's storage fails", async () => {
+		const { sendMessage, ids } = await setup();
+		storage.getItem = async () => { throw new Error("storage"); };
+		storage.setItem = async () => { throw new Error("storage"); };
+		sendMessage.mockImplementation(async () => { throw lost(); });
+		expect(await send("fix it")).toMatchObject({ status: 0 });
+		await send("fix it");
+		expect(new Set(ids()).size).toBe(1);
+	});
+
+	it("keeps its id when a later try is refused, as the first may have arrived", async () => {
+		const { sendMessage, ids } = await setup();
+		sendMessage.mockRejectedValueOnce(lost()).mockRejectedValueOnce(new CloudError("Slow down", { status: 429, code: "RATE_LIMITED" }));
+		expect(await send("fix it")).toMatchObject({ status: 429 });
+		await send("fix it");
+		expect(new Set(ids()).size).toBe(1);
+	});
+
+	it("shares the id of the same send made while the phone's storage is read", async () => {
+		const { ids } = await setup();
+		const reads: Array<(value: string | null) => void> = [];
+		storage.getItem = () => new Promise((resolve) => { reads.push(resolve); });
+		await act(async () => {
+			const both = [chat.send("fix it"), chat.send("fix it")];
+			for (const answer of reads) { answer(null); await vi.advanceTimersByTimeAsync(0); }
+			await Promise.all(both);
+		});
+		expect(ids()).toHaveLength(2);
+		expect(ids()[1]).toBe(ids()[0]);
+	});
+
+	it("leaves a newer send's id alone when an older one fails", async () => {
+		const { sendMessage, ids } = await setup();
+		let failOlder!: () => void;
+		sendMessage.mockImplementationOnce(() => new Promise((_, reject) => { failOlder = () => reject(new CloudError("Archived", { status: 409, code: "SESSION_TERMINATED" })); }));
+		let older!: Promise<unknown>;
+		await act(async () => { older = chat.send("older").catch(() => {}); await vi.advanceTimersByTimeAsync(0); });
+		await send("newer");
+		await act(async () => { failOlder(); await older; });
+		await send("newer");
+		expect(ids()[2]).toBe(ids()[1]);
+	});
+
+	it("gives a steer sent as a message its own id, as the agent may have declined the steer", async () => {
+		const { client, sendMessage, ids } = await setup();
+		const steerTurn = vi.fn(async (..._args: unknown[]) => { throw lost(); });
+		Object.assign(client, { steerTurn });
+		await act(async () => { streams.onEvents?.([
+			{ ...event(451), type: "chat.user_message", payload: { turnId: "run", text: "Long job" } },
+			{ ...event(452), type: "chat.turn_started", payload: { turnId: "run" } },
+			{ ...event(453), type: "chat.turn_capabilities", payload: { turnId: "run", steering: true } },
+		]); });
+		await act(async () => {
+			const steered = chat.steer("fix it").catch(() => {});
+			await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS);
+			await steered;
+		});
+		expect(steerTurn).toHaveBeenCalled();
+		expect(new Set(steerTurn.mock.calls.map((call) => call[4])).size).toBe(1);
+		await send("fix it");
+		expect(sendMessage).toHaveBeenCalledOnce();
+		expect(ids()[0]).not.toBe(steerTurn.mock.calls[0][4]);
+	});
+
+	it("does not go again under another account", async () => {
+		const { sendMessage, ids } = await setup();
+		sendMessage.mockImplementationOnce(async () => { forgetCloudAccountCaches(); throw lost(); });
+		expect(await send("fix it")).toMatchObject({ code: "no_token" });
+		expect(ids()).toHaveLength(1);
+	});
+
+	it("does not go again once the phone slept past the window", async () => {
+		const { sendMessage, ids } = await setup();
+		sendMessage.mockImplementation(async () => { throw lost(); });
+		let failure: unknown;
+		await act(async () => {
+			const sent = chat.send("fix it").catch((cause: unknown) => { failure = cause; });
+			await vi.advanceTimersByTimeAsync(0);
+			vi.setSystemTime(Date.now() + LOST_SEND_RESEND_WINDOW_MS);
+			await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_WINDOW_MS);
+			await sent;
+		});
+		expect(failure).toMatchObject({ status: 0 });
+		expect(ids()).toHaveLength(1);
 	});
 });

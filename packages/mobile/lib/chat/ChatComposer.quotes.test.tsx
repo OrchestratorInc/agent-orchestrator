@@ -55,6 +55,10 @@ vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullReques
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
 import { ChatComposer } from "./ChatComposer";
+import { forgetCloudAccountCaches } from "../cloud/accountCaches";
+import { CLOUD_HOST_ID } from "../cloud/mapping";
+import { cloudDraftKey, keepUnansweredSend, readUnansweredSend } from "../cloud/unansweredSend";
+import { updateComposerAttachments } from "./composerAttachments";
 import { ComposerGlass } from "./composer-glass";
 import { decodeResponseDraft, encodeResponseDraft } from "./responseQuotes";
 import { useMobileConversation } from "./useConversation";
@@ -485,4 +489,61 @@ it("offers the switch's own Fast mode while a switch is picked, never the runnin
 	// A model of the switch with no Fast mode: no bolt, and not the running agent's either.
 	await act(async () => renderer.update(<ChatComposer {...withPick({ harness: "codex", model: "gpt-5.1-mini", modelLabel: "mini" })} />));
 	expect(sliderHost().props.fast).toBeUndefined();
+});
+
+it("forgets a Cloud send without an answer once its draft is cleared by hand", async () => {
+	const unanswered = { id: "sent-1", text: "fix it" };
+	const draftKey = cloudDraftKey("s1");
+	await keepUnansweredSend(draftKey, unanswered);
+	vi.useFakeTimers();
+	await act(async () => { renderer = create(<ChatComposer {...props()} machine={CLOUD_HOST_ID} sessionId="cloud.s1" cloud />); });
+	const saved = () => act(async () => { await vi.advanceTimersByTimeAsync(300); });
+	const type = async (text: string) => {
+		await act(async () => { renderer.root.findByType(TextInput).props.onChangeText(text); });
+		await saved();
+	};
+	// Its draft is gone, so the send was answered: the app closed before forgetting it.
+	expect(await readUnansweredSend(draftKey)).toBeUndefined();
+	act(() => renderer.unmount());
+	await keepUnansweredSend(draftKey, unanswered);
+	storage.getItem.mockImplementationOnce(async () => "fix it");
+	await act(async () => { renderer = create(<ChatComposer {...props()} machine={CLOUD_HOST_ID} sessionId="cloud.s1" cloud />); });
+	await saved();
+	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
+	await type("");
+	expect(await readUnansweredSend(draftKey)).toBeUndefined();
+
+	await keepUnansweredSend(draftKey, unanswered);
+	const file = { id: "f", kind: "resource" as const, name: "notes.md", bytes: 1, resource: { uri: "file:///notes.md", mimeType: "text/markdown", name: "notes.md" } };
+	const attach = (items: typeof file[]) => act(async () => { updateComposerAttachments(`${CLOUD_HOST_ID}.cloud.s1`, () => ({ items })); });
+	await attach([file]);
+	expect(await readUnansweredSend(draftKey)).toEqual(unanswered);
+	await attach([]);
+	expect(await readUnansweredSend(draftKey)).toBeUndefined();
+
+	// Reopened, and the file removed before the stored draft is read.
+	act(() => renderer.unmount());
+	await keepUnansweredSend(draftKey, unanswered);
+	await attach([file]);
+	let loaded!: (draft: string | null) => void;
+	storage.getItem.mockImplementationOnce(() => new Promise((resolve) => { loaded = resolve; }));
+	await act(async () => { renderer = create(<ChatComposer {...props()} machine={CLOUD_HOST_ID} sessionId="cloud.s1" cloud />); });
+	await attach([]);
+	await act(async () => { loaded(""); });
+	expect(await readUnansweredSend(draftKey)).toBeUndefined();
+});
+
+it("gives a failed Cloud send's text back, but not to another account", async () => {
+	for (const switched of [false, true]) {
+		const p = props();
+		let fail!: (cause: Error) => void;
+		p.onSend = vi.fn(() => new Promise<string>((_, reject) => { fail = reject; }));
+		await act(async () => { renderer = create(<ChatComposer {...p} machine={CLOUD_HOST_ID} sessionId="cloud.s2" cloud />); });
+		act(() => renderer.root.findByType(TextInput).props.onChangeText("private"));
+		await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
+		if (switched) forgetCloudAccountCaches();
+		await act(async () => { fail(new Error("Couldn't reach Orchestrator Cloud.")); });
+		expect(renderer.root.findByType(TextInput).props.value).toBe(switched ? "" : "private");
+		act(() => renderer.unmount());
+	}
 });

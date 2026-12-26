@@ -59,20 +59,12 @@ import { MachineUnreachableError } from "../machineConnection";
 const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it waited for the connection.";
 /** A send whose connection dropped before the machine answered. */
 export const SEND_CONNECTION_LOST_COPY = "The connection dropped while sending.";
-/** Waits before each automatic resend of a send whose connection dropped. */
-export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
-/**
- * How long a send whose connection dropped keeps going again by itself, from
- * its first try: the desktop's SEND_ANSWER_TIMEOUT_MS, after which a send with
- * no answer is treated as unanswered. Past it, the last delay repeats.
- */
-export const LOST_SEND_RESEND_WINDOW_MS = 60_000;
 const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
 import { mentionRefused, type BotMention } from "./botMentions";
-import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
+import { attachmentFingerprint, clearPendingSend, LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
 /**
  * How long after a read the machine did not answer, with the transcript shown,
@@ -87,7 +79,7 @@ export const QUIET_READ_RETRY_MS = 10_000;
 export const QUIET_READ_FAILURES_BEFORE_ERROR = 3;
 
 // The base pace lives with the pacing rule; tests read it from here.
-export { REFRESH_INTERVAL_MS };
+export { LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS, REFRESH_INTERVAL_MS };
 const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);

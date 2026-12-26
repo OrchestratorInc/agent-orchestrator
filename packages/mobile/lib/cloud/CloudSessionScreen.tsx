@@ -66,6 +66,7 @@ import { useCloudAgentSwitchMenu } from "./useCloudAgentSwitchMenu";
 import { agentModelCatalog, cloudCatalogModels } from "./modelCatalog";
 import { cloudModelCatalog } from "./spawnSource";
 import { cloudAttachmentUri, cloudUploadDeps } from "./attachmentFiles";
+import { runningCloudTurnId } from "./conversation";
 import { composerUploadSources, sessionAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource } from "./attachments";
 import { useCloud } from "./CloudProvider";
 import { rememberSessionOrg, useCloudSessionOrg } from "./sessionOrg";
@@ -544,13 +545,47 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
 		: null, [client, orgId, sessionId]);
 	const { send: sendMessage, steer: steerTurn } = conversation;
+	// The send under way, which the timeline shows until the chat has it
+	// (ChatTimeline's `sendAnchor`). One with files, or that will wait in the
+	// queue, appears once the chat has it, as in a paired chat.
+	const [sendAnchor, setSendAnchor] = useState<SendAnchor>();
+	useEffect(() => { setSendAnchor(undefined); }, [sessionId]);
+	const latestSnapshot = useRef(snapshot);
+	latestSnapshot.current = snapshot;
+	const sendClosesKeyboard = useRef(false);
+	const noteSendStart = useCallback((closes: boolean) => {
+		sendClosesKeyboard.current = closes;
+		leaseRef.current.beginSend();
+	}, []);
+	const showWhileSending = useCallback(async (sentText: string, waits: boolean, turnId: string | undefined, deliver: () => Promise<string | undefined>): Promise<string> => {
+		const current = latestSnapshot.current;
+		const at = Date.now();
+		const text = waits ? undefined : sentText;
+		if (current) setSendAnchor({
+			conversationId: current.conversationId, after: newestSequence(current.items), at, text, sentText: sentText || undefined,
+			kind: turnId ? "steer" : "send", turnId, closesKeyboard: sendClosesKeyboard.current,
+		});
+		try {
+			const id = await deliver();
+			setTimeout(() => setSendAnchor((shown) => shown?.at === at ? { ...shown, text: undefined } : shown), OPTIMISTIC_SETTLED_MS);
+			return id ?? "";
+		} catch (cause) {
+			setSendAnchor((shown) => shown?.at === at ? undefined : shown);
+			throw cause;
+		}
+	}, []);
 	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
 		const attachmentIds: string[] = [];
+		const files: string[][] = [];
 		for (const source of sources) {
-			const uploaded = await uploadCloudSource(client, { orgId: orgId!, sessionId }, source, attachmentLimit!, cloudUploadDeps.sha256);
+			const uploaded = await uploadCloudSource(client, { orgId: orgId!, sessionId }, source, attachmentLimit!, async (bytes) => {
+				const digest = await cloudUploadDeps.sha256(bytes);
+				files.push([source.name, digest]);
+				return digest;
+			});
 			attachmentIds.push(uploaded.id);
 		}
 		// A picked agent takes over first; the message waits for it. One sent
@@ -558,40 +593,16 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// before the switched session is read, is the new agent's too.
 		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
-		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
+		const id = await showWhileSending(text, sources.length > 0 || sendWaitsInQueue(latestSnapshot.current ?? undefined), undefined, () =>
+			sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(files.length ? { files: JSON.stringify(files) } : {}) }));
 		leaseRef.current.sent();
-		return `${Date.now()}`;
-	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
+		return id;
+	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, showWhileSending, startAgentSwitch, switchedTo]);
 	// Each message from the composer counts once, delivered or not (messagesSent.ts).
 	const send = useCallback(
 		(...args: Parameters<typeof sendUntracked>) => trackMessageSent("chat", () => sendUntracked(...args)),
 		[sendUntracked],
 	);
-	// An orchestrator's chat shows a sent message before the Cloud has it, as a machine's does.
-	const [sendAnchor, setSendAnchor] = useState<SendAnchor | undefined>(undefined);
-	const sendClosesKeyboard = useRef(false);
-	const beginLeaseSend = lease.beginSend;
-	const noteSendStart = useCallback((closes: boolean) => {
-		sendClosesKeyboard.current = closes;
-		beginLeaseSend();
-	}, [beginLeaseSend]);
-	const hasFace = Boolean(orchestratorFace);
-	const sendFromComposer = useCallback(async (...args: Parameters<typeof send>) => {
-		if (!hasFace || !snapshot) return send(...args);
-		const [text, images, resources] = args;
-		const shown = !images?.length && !resources?.length && !sendWaitsInQueue(snapshot) ? text : undefined;
-		const at = Date.now();
-		const change = (next: (anchor: SendAnchor) => SendAnchor | undefined) => setSendAnchor((anchor) => anchor?.at === at ? next(anchor) : anchor);
-		setSendAnchor({ conversationId: snapshot.conversationId, after: newestSequence(snapshot.items), at, kind: "send", text: shown, closesKeyboard: sendClosesKeyboard.current });
-		try {
-			const id = await send(...args);
-			setTimeout(() => change((anchor) => ({ ...anchor, text: undefined })), OPTIMISTIC_SETTLED_MS);
-			return id;
-		} catch (error) {
-			change(() => undefined);
-			throw error;
-		}
-	}, [hasFace, send, snapshot]);
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
@@ -620,11 +631,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// A steer with no turn left to join is sent as a message: the new agent's, after a switch.
 		const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		return trackMessageSent("chat", async () => {
-			await steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
+			const id = await showWhileSending(text, false, latestSnapshot.current ? runningCloudTurnId(latestSnapshot.current) : undefined, () => steerTurn(text, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) }));
 			leaseRef.current.sent();
-			return `${Date.now()}`;
+			return id;
 		});
-	}, [agentSwitchRunning, pendingSwitch, send, steerTurn, switchedTo]);
+	}, [agentSwitchRunning, pendingSwitch, send, showWhileSending, steerTurn, switchedTo]);
 
 	// The worker's Plan mode (Claude Code), as a switch among the composer's settings.
 	const planOn = Boolean(conversation.settings.plan);
@@ -1195,8 +1206,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					// Held while the switch stops this interface: the next one takes the message.
 					pending={conversation.sending || mobileInterfaceTransitionIsBusy(transition)}
 					interrupting={conversation.stopping}
-					onSend={sendFromComposer}
-					onAcknowledgeSend={acknowledge}
+					onSend={send}
+					onAcknowledgeSend={conversation.acknowledgeSend}
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
 					steerUnavailable={!turnLifecycle?.runningTurnId}
@@ -1240,7 +1251,6 @@ function leaseGrant(lease: { shared: boolean; holding: boolean; epoch?: number }
 }
 const NO_IDS: string[] = [];
 const NO_PATHS: string[] = [];
-async function acknowledge() {}
 async function loadNoSkills() { return NO_SKILLS; }
 async function loadNoFiles() { return { paths: NO_PATHS, truncated: false }; }
 

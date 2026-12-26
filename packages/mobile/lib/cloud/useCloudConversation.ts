@@ -17,6 +17,7 @@ import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
 import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
+import { cloudDraftKey, forgetUnansweredSend, keepUnansweredSend, readUnansweredSend, sendUntilAnswered, watchAccount, type UnansweredSend } from "./unansweredSend";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
 
 // Chat events arrive over the session's event stream as they are committed.
@@ -93,6 +94,8 @@ export type CloudSendOptions = {
 	 * mode, approvals) don't go with it, as on the desktop.
 	 */
 	afterSwitch?: boolean;
+	/** The names and content hashes of its files, so a retry with the same ones is the same message. */
+	files?: string;
 };
 
 /**
@@ -213,13 +216,15 @@ export type CloudConversation = {
 	planAvailable: boolean;
 	sending: boolean;
 	stopping: boolean;
+	/** The composer dropped a sent draft: the same words again are a new message. */
+	acknowledgeSend(id: string): Promise<void>;
 	/**
 	 * Appends a message. While a turn runs it waits behind it: the control plane
 	 * keeps the session's messages in order, as the composer's "Send after this" says.
 	 */
-	send(text: string, attachmentIds?: readonly string[], options?: CloudSendOptions): Promise<void>;
+	send(text: string, attachmentIds?: readonly string[], options?: CloudSendOptions): Promise<string | undefined>;
 	/** Adds the text to the running turn; with no turn running it is sent as a message. */
-	steer(text: string, options?: CloudSendOptions): Promise<void>;
+	steer(text: string, options?: CloudSendOptions): Promise<string | undefined>;
 	stop(): Promise<void>;
 	/** Steers a queued message into the running turn; settles once the agent takes it, and throws why it didn't. */
 	promoteQueuedTurn(turnId: string, options?: CloudSendOptions): Promise<void>;
@@ -731,12 +736,28 @@ export function useCloudConversation(input: {
 	}, [chatKey, holdsConversation, loadOlder, readBackReady]);
 	const snapshot = readingBack ? null : conversation;
 
+	// A message or steer goes again by itself when its answer is lost, as a
+	// paired chat's does, until the chat closes (see unansweredSend.ts). Returns
+	// its id, which the composer acknowledges once it has dropped the draft.
+	const draftKey = cloudDraftKey(sessionId);
+	const post = useCallback(async (message: Omit<UnansweredSend, "id">, request: (id: string) => Promise<unknown>) => {
+		const { signal } = checkoutAbort.current;
+		const accountChanged = watchAccount();
+		const earlier = await readUnansweredSend(draftKey);
+		const same = earlier && earlier.text === message.text && earlier.files === message.files && earlier.turnId === message.turnId;
+		const id = same ? earlier.id : client.newKey();
+		if (!accountChanged()) await keepUnansweredSend(draftKey, { ...message, id });
+		await sendUntilAnswered(() => request(id), signal, accountChanged);
+		return id;
+	}, [client, draftKey]);
+	const acknowledgeSend = useCallback((id: string) => forgetUnansweredSend(draftKey, id), [draftKey]);
+
 	const send = useCallback(async (text: string, attachmentIds: readonly string[] = [], sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
-		if (!orgId || !session || (!body && !attachmentIds.length)) return;
+		if (!orgId || !session || (!body && !attachmentIds.length)) return undefined;
 		setSending(true);
 		try {
-			await client.sendMessage(orgId, sessionId, {
+			const message = {
 				text: body,
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
@@ -745,8 +766,10 @@ export function useCloudConversation(input: {
 				...(settings.plan && !sendOptions.afterSwitch ? { mode: "read-only" as const } : {}),
 				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
-			});
+			};
+			const id = await post({ text: body, files: sendOptions.files }, (key) => client.sendMessage(orgId, sessionId, message, key));
 			await loadEvents();
+			return id;
 		} catch (cause) {
 			// A message to a paused session wakes it, so it meets the same plan
 			// limit; one that connected meanwhile takes messages, so it is not kept.
@@ -755,22 +778,23 @@ export function useCloudConversation(input: {
 		} finally {
 			setSending(false);
 		}
-	}, [client, loadEvents, models, orgId, session, sessionId, settings, snapshot]);
+	}, [client, loadEvents, models, orgId, post, session, sessionId, settings]);
 
 	const steer = useCallback(async (text: string, sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
 		const running = snapshot ? runningCloudTurnId(snapshot) : undefined;
-		if (!orgId || !body) return;
+		if (!orgId || !body) return undefined;
 		// The turn ended while the steer was being typed: it becomes the next message.
 		if (!running || !snapshot?.capabilities?.includes("steer")) return send(body, [], sendOptions);
 		setSending(true);
 		try {
-			await client.steerTurn(orgId, sessionId, running, body, undefined, sendOptions.composerEpoch);
+			const id = await post({ text: body, turnId: running }, (key) => client.steerTurn(orgId, sessionId, running, body, key, sendOptions.composerEpoch));
 			await loadEvents();
+			return id;
 		} finally {
 			setSending(false);
 		}
-	}, [client, loadEvents, orgId, send, sessionId, snapshot]);
+	}, [client, loadEvents, orgId, post, send, sessionId, snapshot]);
 
 	const stop = useCallback(async () => {
 		const running = snapshot ? runningCloudTurnId(snapshot) : undefined;
@@ -974,6 +998,7 @@ export function useCloudConversation(input: {
 		planAvailable: harness === "claude-code" && modes.includes("plan"),
 		sending,
 		stopping,
+		acknowledgeSend,
 		send,
 		steer,
 		stop,

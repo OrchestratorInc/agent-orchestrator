@@ -5,6 +5,15 @@ import type { ChatExcerpt } from "./types";
 import type { ProviderSwitchInput } from "./api";
 import { excerptDraftText, isChatExcerpt } from "./responseQuotes";
 
+/** Waits before each automatic resend of a send whose connection dropped. */
+export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
+/**
+ * How long a send whose connection dropped keeps going again by itself, from
+ * its first try: the desktop's SEND_ANSWER_TIMEOUT_MS, after which a send with
+ * no answer is treated as unanswered. Past it, the last delay repeats.
+ */
+export const LOST_SEND_RESEND_WINDOW_MS = 60_000;
+
 export type PendingSendRecord = {
 	id: string;
 	draftText: string;
@@ -51,6 +60,11 @@ export function afterDraftWrites(key: string, write: () => Promise<void>): Promi
 	draftWrites.set(key, next);
 	void next.finally(() => { if (draftWrites.get(key) === next) draftWrites.delete(key); }).catch(() => {});
 	return next;
+}
+
+/** Resolves once the draft writes under way are done. */
+export async function draftWritesDone(): Promise<void> {
+	await Promise.allSettled(draftWrites.values());
 }
 
 export async function readPendingSend(key: string): Promise<PendingSendRecord | null> {

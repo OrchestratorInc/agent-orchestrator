@@ -81,6 +81,7 @@ import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
+import { forgetUnansweredSend, watchAccount } from "../cloud/unansweredSend";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
@@ -571,6 +572,9 @@ function Composer({
 		void AsyncStorage.getItem(draftKey)
 			.then((value) => {
 				if (!mounted) return;
+				// The app closed after a send dropped its draft and before it dropped
+				// the send: the same words now are a new message.
+				if (cloud && value === null && !sendsInFlight.has(draftKey) && !readComposerAttachments(attachmentKey).items.length) void forgetUnansweredSend(draftKey);
 				const draft = decodeResponseDraft(value);
 				// The stored copy of a send still in flight is not a draft (see `sendsInFlight`).
 				const sending = draft.text === sendsInFlight.get(draftKey);
@@ -587,7 +591,7 @@ function Composer({
 			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
-	}, [draftKey]);
+	}, [draftKey, attachmentKey, cloud]);
 	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
 		if (!draftKey) return;
@@ -621,6 +625,18 @@ function Composer({
 		}, 250);
 		return () => { if (draftTimer.current) clearTimeout(draftTimer.current); };
 	}, [draftKey, draftLoaded, text, quotes]);
+	// A Cloud draft cleared by hand: the same words or files later are a new
+	// message. The stored draft goes with its send at once, so leaving now
+	// brings back neither.
+	const heldDraft = useRef(false);
+	useEffect(() => {
+		if (text || quotes.length || attachments.length) heldDraft.current = true;
+		else if (cloud && draftKey && draftLoaded && heldDraft.current && !sendsInFlight.has(draftKey)) {
+			heldDraft.current = false;
+			void afterDraftWrites(draftKey, () => AsyncStorage.removeItem(draftKey)).catch(() => {});
+			void forgetUnansweredSend(draftKey);
+		}
+	}, [cloud, draftKey, draftLoaded, text, quotes, attachments]);
 	useEffect(() => {
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);
@@ -694,6 +710,7 @@ function Composer({
 		// This send owns these attachments and no others: it can finish after the
 		// conversation was left and reopened, and the new composer may have added more.
 		const sentKey = attachmentKey;
+		const accountChanged = watchAccount();
 		const sent = new Set(attachments.map((item) => item.id));
 		// Dismissed on the tap, not after the send lands. Waiting for the request
 		// tied the keyboard's exit to the network, so it dropped whenever the
@@ -784,6 +801,8 @@ function Composer({
 						if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
 					}).catch(() => {});
 				}
+			} else if (clearedAtSend && cloud && accountChanged()) {
+				// One account's words never go to the next one's field.
 			} else if (clearedAtSend && draftKey) {
 				// Unless something new was typed meanwhile; a composer opened since gets it instead.
 				// Only this send's entry: a composer opened since may have one in flight.
