@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -191,6 +192,7 @@ type ACPState struct {
 
 // Transport is one authenticated attachment to a persistent provider host.
 type Transport struct {
+	ownerID           string
 	SharedCodex       bool
 	SharedClaude      bool
 	Stdin             io.WriteCloser
@@ -214,6 +216,7 @@ type hello struct {
 }
 
 type helloResponse struct {
+	SessionOwner      string    `json:"sessionOwner,omitempty"`
 	SharedClaude      bool      `json:"sharedClaude,omitempty"`
 	SharedCodex       bool      `json:"sharedCodex,omitempty"`
 	OK                bool      `json:"ok"`
@@ -360,6 +363,10 @@ func randomToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b[:]), nil
+}
+
+func sessionOwnerID(token string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
 }
 
 func validateDescriptor(cfg Config, d Descriptor) error {
@@ -588,7 +595,13 @@ func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSessi
 			return nil, errors.New(response.Error)
 		}
 	}
+	ownerID := sessionOwnerID(d.Token)
+	if newSession != nil {
+		// The initial attach addressed the pool. Each session gets its own owner.
+		ownerID = response.SessionOwner
+	}
 	return &Transport{
+		ownerID:      ownerID,
 		SharedClaude: response.SharedClaude, SharedCodex: response.SharedCodex,
 		Stdin: conn, Stdout: reader, Reconnected: reconnected && newSession == nil,
 		NextRequestID: response.NextRequestID, AOMCPURL: response.AOMCPURL,
@@ -625,13 +638,18 @@ func HostPID(dataDir, sessionID string) (int, bool) {
 // Missing/dead hosts are harmless; unknown live owners fail closed.
 // The protocol acknowledgement only confirms that shutdown was requested.
 func Shutdown(ctx context.Context, dataDir, sessionID string) error {
-	return shutdown(ctx, dataDir, sessionID, false)
+	return shutdown(ctx, dataDir, sessionID, false, nil)
+}
+
+// Shutdown stops only the owner this transport attached to.
+func (t *Transport) Shutdown(ctx context.Context, dataDir, sessionID string) error {
+	return shutdown(ctx, dataDir, sessionID, false, t)
 }
 
 // ShutdownQuick is Shutdown for a provider that gains nothing from the stdin
 // grace (session closed, or deaf to stdin). An older host waits the full grace.
 func ShutdownQuick(ctx context.Context, dataDir, sessionID string) error {
-	return shutdown(ctx, dataDir, sessionID, true)
+	return shutdown(ctx, dataDir, sessionID, true, nil)
 }
 
 func readDescriptor(dataDir, sessionID string) (Descriptor, error) {
@@ -666,13 +684,21 @@ func readShutdownDescriptor(ctx context.Context, dataDir, sessionID string) (Des
 	return readDescriptorContext(ctx, dataDir, sessionID)
 }
 
-func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error {
+func shutdown(ctx context.Context, dataDir, sessionID string, quick bool, attached *Transport) error {
 	d, err := readShutdownDescriptor(ctx, dataDir, sessionID)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if attached != nil {
+		if attached.ownerID == "" {
+			return ErrOwnershipInconclusive
+		}
+		if attached.ownerID != sessionOwnerID(d.Token) {
+			return nil // The original owner already released the session.
+		}
 	}
 	if d.Version != ProtocolVersion {
 		return ErrIncompatible
@@ -1030,6 +1056,9 @@ func (h *host) handle(conn net.Conn) {
 		ActiveTurnThreads: activeTurnThreads,
 		HasDetachedReplay: len(h.detached) > 0,
 		SharedCodex:       shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
+	}
+	if request.NewSession != nil && response.SharedCodex {
+		response.SessionOwner = sessionOwnerID(h.token)
 	}
 	if h.acp != nil {
 		response.ACPState = h.acp.snapshot()
