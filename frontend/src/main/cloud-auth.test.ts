@@ -125,7 +125,7 @@ describe("native WorkOS authentication", () => {
     mocks.encryptionAvailable = true;
     mocks.selectedStorageBackend = "gnome_libsecret";
     dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
-    installCloudIPC(() => dataDir, mocks.notifyRenderers);
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, undefined, async () => "https://cloud.example");
     mocks.getAuthorizationUrlWithPKCE.mockResolvedValue({
       url: "https://workos.example/authorize",
       state: "state_123",
@@ -457,6 +457,20 @@ describe("native WorkOS authentication", () => {
         provider: "codex",
       }),
     ).rejects.toThrow("Sign in to Orchestrator Cloud before connecting a provider.");
+  });
+
+  it("starts provider login only for the configured control plane", async () => {
+    await beginCloudSignIn(dataDir);
+    await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const handler = mocks.ipcHandle.mock.calls.find(
+      ([channel]) => channel === "cloud:connectProviderAuth",
+    )?.[1] as (event: unknown, input: unknown) => Promise<void>;
+    for (const baseUrl of ["https://other.example", "https://cloud.example.other.example", "https://cloud.example:8443", "https://cloud.example/elsewhere"]) {
+      await expect(handler({}, { baseUrl, provider: "codex" }), baseUrl).rejects.toThrow("not the configured Orchestrator Cloud control plane");
+    }
+    expect(mocks.providerAuthenticate).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   describe("Claude browser login local fallback token", () => {

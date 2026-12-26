@@ -13,6 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
 import type { CloudShareAccess, CloudShareGrant, CloudShareGrants, CloudShareInvite, CloudShareLink, CloudShareLinks, CloudShareSubjectGrant } from "../shared/cloud-share";
+import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 import { withAppOrigin } from "./fetch-origin";
 
@@ -658,10 +659,21 @@ export interface CloudShareApi {
 	fetch: (url: string, init: RequestInit) => Promise<Response>;
 	/** The sign-in token, or null when signed out. */
 	getToken: () => Promise<string | null>;
+	/** The configured control plane: the only server the sign-in token is sent to. */
+	controlPlaneUrl: ControlPlaneUrlResolver;
 }
 
-function apiUrl(baseUrl: string, apiPath: string): string {
+/** The control plane a caller names as its baseUrl, which must be the configured one: any other is refused. */
+export async function configuredControlPlane(api: Pick<CloudShareApi, "controlPlaneUrl">, baseUrl: string): Promise<URL> {
 	const base = parseCloudBaseUrl(baseUrl);
+	const configured = await api.controlPlaneUrl();
+	if (!configured) throw new CloudShareError("invalid_request", "No Orchestrator Cloud control plane is configured.");
+	if (!sameControlPlaneUrl(baseUrl, configured)) throw new CloudShareError("invalid_request", "Not the configured Orchestrator Cloud control plane.");
+	return base;
+}
+
+async function apiUrl(api: CloudShareApi, baseUrl: string, apiPath: string): Promise<string> {
+	const base = await configuredControlPlane(api, baseUrl);
 	return base.origin + base.pathname.replace(/\/+$/, "") + API_PREFIX + apiPath;
 }
 
@@ -726,9 +738,10 @@ async function callApi<T>(
 	timeoutMs: number = SHARE_TIMEOUTS.api,
 ): Promise<T> {
 	return fetchWithin(timeoutMs, signal, async (limited) => {
+		const url = await untilAborted(apiUrl(api, baseUrl, apiPath), limited);
 		const token = await untilAborted(api.getToken(), limited);
 		if (!token) throw new CloudShareError("signed_out", "Sign in to share.");
-		const response = await api.fetch(apiUrl(baseUrl, apiPath), {
+		const response = await api.fetch(url, {
 			method,
 			headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
 			body: body === undefined ? undefined : JSON.stringify(body),
@@ -766,8 +779,9 @@ export async function shareLinksAvailable(api: CloudShareApi, baseUrl: string): 
 	// The token read (which may refresh it) and the request share one limit.
 	const limited = AbortSignal.timeout(SHARE_TIMEOUTS.probe);
 	try {
+		const url = await untilAborted(apiUrl(api, baseUrl, "/me/artifact-shares"), limited);
 		const token = await untilAborted(api.getToken(), limited);
-		const response = await api.fetch(apiUrl(baseUrl, "/me/artifact-shares"), {
+		const response = await api.fetch(url, {
 			method: "GET",
 			headers: token ? { Authorization: `Bearer ${token}` } : {},
 			signal: limited,

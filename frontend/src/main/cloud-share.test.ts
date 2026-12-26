@@ -215,6 +215,7 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 	const files = new Map<string, string>();
 	const api: CloudShareApi = {
 		getToken: async () => token.value,
+		controlPlaneUrl: async () => "https://cp.test",
 		fetch: vi.fn(async (url: string, init: RequestInit) => {
 			const headers = Object.fromEntries(new Headers(init.headers).entries());
 			const body = init.body as string | Uint8Array | undefined;
@@ -327,6 +328,7 @@ async function snapshotOf(content: string, name = "upload.txt") {
 function silentControlPlane(): CloudShareApi {
 	return {
 		getToken: async () => "token-1",
+		controlPlaneUrl: async () => "https://cp.test",
 		fetch: vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
 			const fail = () => reject(init.signal?.reason ?? new DOMException("Aborted", "AbortError"));
 			// Like fetch, a request cancelled before it starts fails at once.
@@ -347,6 +349,7 @@ describe("readCloudSessionArtifactText", () => {
 		let pulled = 0;
 		const api: CloudShareApi = {
 			getToken: async () => "token-1",
+			controlPlaneUrl: async () => "https://cp.test",
 			fetch: vi.fn(async (url: string) => {
 				if (url.endsWith("/artifacts/access")) return new Response(JSON.stringify({ filesPrefix: "/api/cloud/v1/artifact-files/acc-tok/" }));
 				return new Response(new ReadableStream<Uint8Array>({
@@ -391,7 +394,7 @@ describe("share request time limits", () => {
 
 	it("counts a token refresh that stalls against the request's limit", async () => {
 		const fetch = vi.fn();
-		const stalledToken: CloudShareApi = { getToken: () => new Promise<string | null>(() => undefined), fetch };
+		const stalledToken: CloudShareApi = { getToken: () => new Promise<string | null>(() => undefined), controlPlaneUrl: async () => "https://cp.test", fetch };
 		await expect(listShareLinks(stalledToken, "https://cp.test")).rejects.toMatchObject({ code: "timeout" });
 		await expect(shareLinksAvailable(stalledToken, "https://cp.test")).resolves.toBeNull();
 		expect(fetch).not.toHaveBeenCalled();
@@ -744,10 +747,31 @@ describe("cloud control-plane proxy", () => {
 	});
 });
 
+it("sends the sign-in token only to the configured control plane", async () => {
+	const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ shares: [], limit: 3, used: 0 })));
+	const getToken = vi.fn(async () => "token-1");
+	const configured = (url: string | null): CloudShareApi => ({ getToken, fetch, controlPlaneUrl: async () => url });
+	const snapshot = await snapshotOf("hello");
+
+	const api = configured("https://cp.test");
+	for (const baseUrl of ["https://other.test", "https://cp.test.other.test", "https://cp.test:8443", "https://cp.test/elsewhere"]) {
+		await expect(listShareLinks(api, baseUrl), baseUrl).rejects.toMatchObject({ code: "invalid_request" });
+		await expect(uploadShare(api, { baseUrl, snapshot, name: "upload.txt", project: "p", feature: "f" }, () => undefined), baseUrl).rejects.toMatchObject({ code: "invalid_request" });
+		await expect(shareLinksAvailable(api, baseUrl), baseUrl).resolves.toBeNull();
+	}
+	await expect(listShareLinks(configured(null), "https://cp.test")).rejects.toMatchObject({ code: "invalid_request", message: "No Orchestrator Cloud control plane is configured." });
+	expect(getToken).not.toHaveBeenCalled();
+	expect(fetch).not.toHaveBeenCalled();
+
+	await expect(listShareLinks(configured("https://cp.test/"), "https://cp.test")).resolves.toMatchObject({ shares: [] });
+	expect(fetch).toHaveBeenCalledTimes(1);
+	expect(fetch.mock.calls[0]?.[0]).toBe("https://cp.test/api/cloud/v1/me/artifact-shares");
+});
+
 it("rethrows a Chromium network failure from the share request that made it", async () => {
 	const original = new Error("net::ERR_CONNECTION_CLOSED");
 	original.stack = "Error: net::ERR_CONNECTION_CLOSED\n    at node:electron/js2c/browser_init:2:113";
-	const api: CloudShareApi = { getToken: async () => "token-1", fetch: async () => { throw original; } };
+	const api: CloudShareApi = { getToken: async () => "token-1", controlPlaneUrl: async () => "https://cp.test", fetch: async () => { throw original; } };
 	const thrown = await listShareLinks(api, "https://cp.test").catch((error: unknown) => error);
 	expect(thrown).toMatchObject({ name: "Error", message: original.message, cause: original });
 	expect((thrown as Error).stack).toContain("cloud-share");
