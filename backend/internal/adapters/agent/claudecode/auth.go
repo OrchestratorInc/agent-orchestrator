@@ -607,8 +607,9 @@ var claudeModelAuthReport = func(ctx context.Context, binary, workingDir string,
 var claudeModelProbeTimeout = agentcreds.DefaultTimeout
 
 // ProviderCatalogFingerprint returns the local identity inputs that scope a
-// Claude provider catalog. It includes the CLI-reported provider and the
-// resolved credential identity without exposing the credential itself.
+// Claude provider catalog. It includes the provider and the resolved
+// credential identity without exposing the credential itself. A stored login
+// keeps its fingerprint while its access token expires and is renewed.
 //
 // The CLI report and the credential lookup each bound themselves, so a slow
 // `claude auth status` cannot leave the lookup an expired deadline and drop
@@ -617,14 +618,42 @@ var claudeModelProbeTimeout = agentcreds.DefaultTimeout
 func ProviderCatalogFingerprint(ctx context.Context, binary, workingDir string, env map[string]string) string {
 	resolved := (&Plugin{}).resolveProviderContext(ctx, binary, workingDir, env, claudeModelAuthReport)
 	reported := ""
-	if resolved.cliOK {
+	// The CLI is not asked about an expired login, so its report must not tell two states of one login apart.
+	if resolved.cliOK && !resolved.providerOK {
 		reported = strings.TrimSpace(resolved.report.APIProvider)
 	}
 	credential := ""
 	if resolved.found {
-		credential = resolved.credential.Fingerprint()
+		credential = catalogCredentialFingerprint(resolved, workingDir)
 	}
 	return string(resolved.provider) + "\x00" + reported + "\x00" + credential
+}
+
+// catalogCredentialFingerprint names a stored login by its account, because Claude Code replaces the access token every few hours.
+func catalogCredentialFingerprint(resolved claudeProviderContext, workingDir string) string {
+	credential := resolved.credential
+	if !credential.Renewable {
+		return credential.Fingerprint()
+	}
+	_, configPath, err := claudeLaunchConfigPaths(resolved.opts.CommandEnv, workingDir)
+	if err != nil {
+		return credential.Fingerprint()
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return credential.Fingerprint()
+	}
+	var config struct {
+		OAuthAccount struct {
+			AccountUUID      string `json:"accountUuid"`
+			OrganizationUUID string `json:"organizationUuid"`
+		} `json:"oauthAccount"`
+	}
+	if json.Unmarshal(data, &config) != nil || strings.TrimSpace(config.OAuthAccount.AccountUUID) == "" {
+		return credential.Fingerprint()
+	}
+	credential.Secret = config.OAuthAccount.AccountUUID + "\x00" + config.OAuthAccount.OrganizationUUID
+	return credential.Fingerprint()
 }
 
 // ProviderModels returns the Claude model IDs the configured provider actually
