@@ -112,6 +112,31 @@ describe("startRemoteProxy", () => {
 		expect(response.headers.get("access-control-allow-origin")).toBe("app://renderer");
 	});
 
+	// The renderer's HTTP cache revalidates the session list through this proxy.
+	it("passes If-None-Match to the host and its 304 with the ETag back unchanged", async () => {
+		const tag = '"list-1"';
+		const headers: Record<string, string> = { etag: tag, "cache-control": "private, no-cache", "access-control-expose-headers": "ETag" };
+		const { port } = await startUpstream((req) => req.headers["if-none-match"] === tag
+			? { status: 304, body: "", headers }
+			: { status: 200, body: '{"sessions":[]}', headers });
+		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
+
+		const preflight = await fetch(`${proxy.base}/api/v1/sessions`, { method: "OPTIONS", headers: { "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "if-none-match" } });
+		expect(preflight.headers.get("access-control-allow-headers")).toContain("if-none-match");
+
+		const first = await fetch(`${proxy.base}/api/v1/sessions`);
+		expect(first.status).toBe(200);
+		expect(first.headers.get("etag")).toBe(tag);
+		expect(first.headers.get("access-control-expose-headers")).toBe("ETag");
+		expect(await first.text()).toBe('{"sessions":[]}');
+
+		const again = await fetch(`${proxy.base}/api/v1/sessions`, { headers: { "If-None-Match": tag } });
+		expect(again.status).toBe(304);
+		expect(again.headers.get("etag")).toBe(tag);
+		expect(again.headers.get("access-control-allow-origin")).toBe("app://renderer");
+		expect(await again.text()).toBe("");
+	});
+
 	it("allows only no-Origin GET/HEAD render documents through the control proxy", async () => {
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: "<p>render</p>" }));
 		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
@@ -1183,6 +1208,10 @@ describe("startRemoteProxy over HTTP/2", () => {
 	let h2upstream: Http2Server | undefined;
 
 	afterEach(async () => {
+		// This nested hook runs before the outer proxy cleanup. Stop the proxy's
+		// persistent upstream session before waiting for the HTTP/2 server to close.
+		await proxy?.close();
+		proxy = undefined;
 		await new Promise<void>((resolve) => (h2upstream ? h2upstream.close(() => resolve()) : resolve()));
 		h2upstream = undefined;
 	});
@@ -1855,6 +1884,32 @@ describe("startRemoteProxy when the upstream fails", () => {
 		const retried = await within(fetch(`${proxy.base}/api/v1/projects`));
 		expect(retried === "hung" ? "hung" : retried.status).toBe(200);
 		expect(warned).toContainEqual(expect.stringContaining("on GET /api/v1/projects (upstream stopped answering pings); sending it again"));
+	});
+
+	it("reports a host as heard while its own daemon answers, but not over direct HTTPS", async () => {
+		const host = await startTunnelDaemon((_req, res) => res.end("{}"));
+		const relay = await startRelay(host.port);
+		const heard = vi.fn();
+		proxy = await startRemoteProxy(daemonEntry(`https://127.0.0.1:${relay.port}`), undefined, fast, heard);
+		expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(200);
+		await vi.waitFor(() => expect(heard.mock.calls.length).toBeGreaterThan(2), { timeout: 3_000 });
+		relay.silence();
+		heard.mockClear();
+		await new Promise((resolve) => setTimeout(resolve, 4 * fast.pingMs));
+		expect(heard.mock.calls.length).toBeLessThanOrEqual(1);
+		await proxy.close();
+		heard.mockClear();
+		const port = await startH2Daemon((_req, res) => res.end("{}"));
+		proxy = await startRemoteProxy(daemonEntry(`http://127.0.0.1:${port}`), undefined, fast, heard);
+		expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(200);
+		await vi.waitFor(() => expect(heard.mock.calls.length).toBeGreaterThan(2), { timeout: 3_000 });
+		await proxy.close();
+		heard.mockClear();
+		const untunneled = await startTunnelDaemon((_req, res) => res.end("{}"), { failUpgrades: Number.POSITIVE_INFINITY });
+		proxy = await startRemoteProxy(daemonEntry(`https://127.0.0.1:${untunneled.port}`), undefined, fast, heard);
+		expect(await (await fetch(`${proxy.base}/api/v1/projects`)).json()).toEqual({ direct: "2.0" });
+		await new Promise((resolve) => setTimeout(resolve, 3 * fast.pingMs));
+		expect(heard).not.toHaveBeenCalled();
 	});
 
 	it("keeps HTTP/2 for a LAN host whose restart refused a GET's retry", async () => {

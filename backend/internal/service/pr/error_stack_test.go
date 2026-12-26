@@ -12,8 +12,8 @@ import (
 func TestErrorCarriesOriginStack(t *testing.T) {
 	_, err := requestedThreadIDs(ports.SCMReviewObservation{}, []string{"comment-1"})
 	errorstest.RequireOriginStack(t, err, "service/pr")
-	errorstest.RequireStackless(t, ErrPRPreconditions)
-	if !errors.Is(err, ErrPRPreconditions) {
-		t.Fatalf("lost the precondition sentinel: %v", err)
+	errorstest.RequireStackless(t, ErrThreadNotFound)
+	if !errors.Is(err, ErrThreadNotFound) {
+		t.Fatalf("lost the thread-not-found sentinel: %v", err)
 	}
 }

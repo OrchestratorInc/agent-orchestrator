@@ -42,6 +42,7 @@ type ProviderSwitchState struct {
 type ProviderSwitchRequest struct {
 	TargetHarness  AgentHarness
 	IdempotencyKey string
+	ResetContext   bool
 	// Model and Effort are what the target starts on. Empty keeps its default.
 	Model  string
 	Effort string
@@ -55,6 +56,9 @@ type ProviderSwitchRequest struct {
 	Ultracode         bool
 	AutoCompactWindow string
 	Force             bool
+	// KeepQueue preserves queued messages across a forced branch handoff when
+	// switching agents mid-turn during switch-and-continue.
+	KeepQueue bool
 	// QueueWhenBusy lets a switch sent with a message wait for the agent that is
 	// still working: the message queues, and the switch runs when its turn comes.
 	QueueWhenBusy bool
@@ -80,6 +84,7 @@ type ChatProviderSwitch struct {
 	SourceBranchID string
 	SourceSequence int64
 	Bootstrap      string
+	ResetContext   bool
 	// AutoCompactWindow is the auto-compaction the target starts with: Claude Code's window, or OpenCode's "off".
 	AutoCompactWindow string
 	// KeepQueue says the chat's queued messages are waiting on a failed turn's queue

@@ -80,7 +80,7 @@ function TopMenu({
   );
 }
 
-export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
+export function WindowTitlebar({ onBack, sidebarV2 }: { onBack?: () => void; sidebarV2?: boolean }) {
   const { t } = useTranslation();
   // The person's own binding for the shortcuts list, not a fixed Ctrl+/.
   const shortcutsKeys = useShortcutKeys("keyboard-shortcuts");
@@ -115,35 +115,40 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
 
   if (!isWindows) return null;
 
+  const toggle = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Pressable
+          aria-label={
+            isSidebarOpen
+              ? t("shell.collapseSidebar")
+              : t("shell.expandSidebar")
+          }
+          className="window-titlebar__toggle"
+          onClick={toggleSidebar}
+          type="button"
+        >
+          <PanelLeft
+            aria-hidden="true"
+            className="window-titlebar__toggle-icon"
+          />
+        </Pressable>
+      </TooltipTrigger>
+      <TooltipContent shortcut="toggle-sidebar" side="bottom">
+        {isSidebarOpen
+          ? t("shell.collapseSidebar")
+          : t("shell.expandSidebar")}
+      </TooltipContent>
+    </Tooltip>
+  );
+
   return (
-    <header className="window-titlebar">
-      {/* Sidebar collapse toggle — same ui-store path as the macOS TitlebarNav
-			    cluster, so it stays in sync with the SidebarProvider. The brand
-			    logo + name stay in the sidebar header instead of duplicating here. */}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Pressable
-            aria-label={
-              isSidebarOpen
-                ? t("shell.collapseSidebar")
-                : t("shell.expandSidebar")
-            }
-            className="window-titlebar__toggle"
-            onClick={toggleSidebar}
-            type="button"
-          >
-            <PanelLeft
-              aria-hidden="true"
-              className="window-titlebar__toggle-icon"
-            />
-          </Pressable>
-        </TooltipTrigger>
-        <TooltipContent shortcut="toggle-sidebar" side="bottom">
-          {isSidebarOpen
-            ? t("shell.collapseSidebar")
-            : t("shell.expandSidebar")}
-        </TooltipContent>
-      </Tooltip>
+    <header className="window-titlebar" data-sidebar-titlebar={sidebarV2 ? "" : undefined}>
+      {isSidebarOpen && sidebarV2 ? (
+        <div data-sidebar-controls="plain">
+          {toggle}
+        </div>
+      ) : toggle}
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex">

@@ -2,6 +2,8 @@ Code changes: +<added> -<deleted>\
 Tests: +<added> -<deleted>\
 Others: +<added> -<deleted>
 
+**Impact:** What gets better, by how much, and what it costs.
+
 ## What
 
 Brief description of the change.
@@ -40,7 +42,7 @@ Docs pages updated in this PR, and orchestrator.inc pages that need a change (th
 - [ ] Branched from `main` (or continuing an existing PR branch)
 - [ ] One focused change; links the related issue when applicable
 - [ ] Follows [AGENTS.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/AGENTS.md) conventions and PR hygiene
-- [ ] Before / After filled in; UI changes include screenshots or a recording
+- [ ] Impact and Before / After filled in; UI changes include screenshots or a recording
 - [ ] Verification proof recorded; any permanent tests added clear the `AGENTS.md` keep bar (or `Tests kept: none`)
 - [ ] Site impact filled in; docs updated, site pages listed and maintainers tagged once (or `none`)
 - [ ] Relevant CI checks pass for the area touched (`go`, frontend, etc.)

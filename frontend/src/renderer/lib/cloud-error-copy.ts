@@ -10,6 +10,9 @@ export type CloudErrorCopy = {
 	retryable: boolean;
 };
 
+/** The control plane's refusals for a plan limit reached: full slots, total sessions, usage window or week. */
+export const PLAN_LIMIT_CODES: readonly string[] = ["WORKER_SLOTS_FULL", "ORCHESTRATOR_SLOTS_FULL", "SESSION_LIMIT_REACHED", "NO_RESETS_LEFT", "WEEKLY_LIMIT_REACHED", "WINDOW_LIMIT_REACHED"];
+
 // Known codes identify the reason before the HTTP status does.
 // Anything that is not a CloudCpError keeps its own
 // message: those come from this app and already say what happened.
@@ -28,7 +31,8 @@ export function describeCloudError(error: unknown, t: TFunction, fallback: strin
 	// not the server's reason.
 	const ownMessage = error.message.trim() !== "" && error.message !== statusOnlyCloudCpMessage(error.status);
 	if (error.code === "WORKSPACE_FILE_STALE") return copy(t("cloudError.conflict"), true);
-	if (["WORKER_SLOTS_FULL", "ORCHESTRATOR_SLOTS_FULL", "SESSION_LIMIT_REACHED", "NO_RESETS_LEFT", "WEEKLY_LIMIT_REACHED", "WINDOW_LIMIT_REACHED"].includes(error.code ?? "")) {
+	if (error.code === "TURN_FINISHED" || error.code === "turn_finished" || error.code === "STALE_TURN") return copy(t("cloudError.turnFinished"), false);
+	if (PLAN_LIMIT_CODES.includes(error.code ?? "")) {
 		return copy(ownMessage ? error.message : t("cloud.planLimit.title"), false);
 	}
 	if (["WORKER_STARTING", "WORKER_UNAVAILABLE", "INTERFACE_TRANSITION_IN_PROGRESS"].includes(error.code ?? "") && ownMessage) return copy(error.message, true);

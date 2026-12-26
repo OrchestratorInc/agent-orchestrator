@@ -508,6 +508,37 @@ describe("PostHog identity and opt-out", () => {
 		});
 	});
 
+	it("reports archive_on_merge on ao.app.active once settings were read, and leaves it out before", async () => {
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const unread = await import("./telemetry");
+		expect(await unread.initTelemetry()).toBe(true);
+		await vi.waitFor(() => expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer" })));
+		expect(posthogStub.capture).not.toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ archive_on_merge: expect.anything() }));
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const read = await import("./telemetry");
+		(await import("./archive-on-merge-snapshot")).setArchiveOnMergeSnapshot(false);
+		expect(await read.initTelemetry()).toBe(true);
+		await vi.waitFor(() =>
+			expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer", archive_on_merge: false })),
+		);
+	});
+
+	it("reports the last read orchestrator_mode on ao.app.active when the daemon has not answered", async () => {
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const telemetry = await import("./telemetry");
+		(await import("./orchestrator-mode-snapshot")).setOrchestratorModeSnapshot("v2");
+		expect(await telemetry.initTelemetry()).toBe(true);
+		await vi.waitFor(() =>
+			expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer", orchestrator_mode: "v2" })),
+		);
+	});
+
 	it("refreshes install age on captures from a long-lived renderer", async () => {
 		localStorage.clear();
 		vi.useFakeTimers();

@@ -109,6 +109,28 @@ describe("find in chat interactions", () => {
 		} finally { cleanup(); vi.unstubAllGlobals(); }
 	});
 
+	it("reveals and highlights a daemon occurrence after a <br> in a table cell", async () => {
+		const registry = new Map<string, Set<Range>>();
+		vi.stubGlobal("CSS", { highlights: registry });
+		vi.stubGlobal("Highlight", class extends Set<Range> {});
+		try {
+			// The daemon's find text for "first<br>needle" is "first\nneedle": block 1, after the header.
+			const occurrence = { ...hits[0], block: 1, start: 6, end: 12 };
+			get.mockResolvedValue({ data: { conversationId: "c", transcriptRevision: "br", occurrences: [occurrence], total: 1 }, response: { status: 200 } });
+			const message: ConversationMessage = { ...source.items[0] as ConversationMessage, role: "assistant", origin: "provider", text: "| Notes |\n| --- |\n| first<br>needle |" };
+			render(<Harness markdown snapshot={{ ...source, items: [message] }} />);
+			fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+			await tick(20);
+			fireEvent.change(screen.getByRole("searchbox"), { target: { value: "needle" } });
+			await tick(3500);
+			expect(screen.getByText("1/1")).toBeInTheDocument();
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+			expect(reveal).toHaveBeenCalledWith(occurrence);
+			expect([...registry.get("chat-find-active") ?? []].map((range) => range.toString())).toEqual(["needle"]);
+			expect(HTMLElement.prototype.scrollTo).toHaveBeenCalled();
+		} finally { cleanup(); vi.unstubAllGlobals(); }
+	});
+
 	it("finds both occurrences and navigates, wraps, closes and preserves the draft", async () => {
 		render(<Harness />); const composer = screen.getByRole("textbox", { name: "Composer" }); composer.focus();
 		await openAndSearch();

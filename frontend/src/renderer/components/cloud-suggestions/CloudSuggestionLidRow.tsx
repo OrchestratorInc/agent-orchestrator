@@ -24,8 +24,8 @@ function LidRow({ suggestion }: { suggestion: CloudSuggestion }) {
 	return (
 		// An icon like its neighbours, so its label lines up with Keep this Mac awake above it.
 		<SettingsRow icon={Cloud} label={copy.title} description={copy.reason} data-testid="cloud-suggestion-lid">
-			<Button type="button" variant="secondary" size="sm" onClick={accept} disabled={signingIn} data-testid="cloud-suggestion-accept">
-				{signingIn ? t("cloudSuggest.signingInShort") : copy.accept}
+			<Button type="button" variant="secondary" size="sm" onClick={accept} loading={signingIn} loadingLabel={t("cloudSuggest.signingInShort")} data-testid="cloud-suggestion-accept">
+				{copy.accept}
 			</Button>
 		</SettingsRow>
 	);

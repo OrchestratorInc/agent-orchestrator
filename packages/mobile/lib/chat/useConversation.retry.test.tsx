@@ -135,9 +135,10 @@ it("saves that an image message's files are on the machine, and says a dropped c
 });
 
 /** Each POST /messages answered in turn: a thrown error, or accepted. */
-async function sendWithAnswers(answers: (Error | "ok")[]) {
+async function sendWithAnswers(answers: (Error | "ok")[], botMentions?: { projectId: string; name: string }[]) {
 	await act(async () => { renderer = create(<Harness />); });
 	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/steer-or-send") && recovery !== "sent") throw new ApiError(recovery === "CHAT_MESSAGE_NOT_RECEIVED" ? 404 : 409, "recovery", recovery);
 		if (init?.method === "POST" && path.endsWith("/messages")) {
 			const answer = answers.shift() ?? "ok";
 			if (answer !== "ok") throw answer;
@@ -147,7 +148,7 @@ async function sendWithAnswers(answers: (Error | "ok")[]) {
 	});
 	vi.useFakeTimers();
 	const outcome: { id?: string; failed?: unknown } = {};
-	await act(async () => { void conversation.send("Are you there?").then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
+	await act(async () => { void conversation.send("Are you there?", undefined, undefined, undefined, undefined, undefined, undefined, botMentions).then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
 	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
 	return outcome;
 }
@@ -166,6 +167,28 @@ it("does not send again when the machine answered with an error", async () => {
 	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
 	expect(posts("/messages")).toHaveLength(1);
 	expect(conversation.pendingSends).toMatchObject([{ state: "failed" }]);
+});
+
+it("gives a message back whole when the orchestrator it mentions cannot take it", async () => {
+	const outcome = await sendWithAnswers([new ApiError(409, "Bo is paused. Unpause it, or remove the mention and send again.", "BOT_PAUSED")], [{ projectId: "p-bo", name: "Bo" }]);
+	expect(JSON.parse(String(posts("/messages")[0]![2].body)).botMentions).toEqual([{ projectId: "p-bo", name: "Bo" }]);
+	expect(outcome.failed).toMatchObject({ message: "Bo is paused. Unpause it, or remove the mention and send again." });
+	expect(outcome.failed).not.toHaveProperty("deliveryUncertain");
+	expect(conversation.pendingSends).toEqual([]);
+	expect(stored.has(key)).toBe(false);
+});
+
+it.each([
+	["sent", { sent: true, pending: 0 }],
+	["CHAT_MESSAGE_NOT_RECEIVED", { sent: false, uncertain: false, pending: 0 }],
+	["CHAT_STEER_UNCERTAIN", { sent: false, uncertain: true, pending: 1 }],
+] as const)("asks what became of a mention whose first try went unanswered before the refusal: %s", async (answer, expected) => {
+	recovery = answer;
+	const outcome = await sendWithAnswers([new UnreachableError("offline"), new ApiError(409, "Bo is paused.", "BOT_PAUSED")], [{ projectId: "p-bo", name: "Bo" }]);
+	expect(Boolean(outcome.id)).toBe(expected.sent);
+	if (!expected.sent) expect(Boolean((outcome.failed as { deliveryUncertain?: boolean }).deliveryUncertain)).toBe(expected.uncertain);
+	expect(conversation.pendingSends).toHaveLength(expected.pending);
+	expect(posts("/messages")).toHaveLength(2);
 });
 
 it("sends other images with the same text, even when the machine has the earlier message", async () => {
@@ -193,6 +216,36 @@ function RouteHarness({ cfg, id = "qa-session", wait }: { cfg: ServerConfig | nu
 	conversation = useMobileConversation(cfg, "qa-host", id, { waitForConnection: wait });
 	return null;
 }
+
+it("keeps a switch's Ultracode for its retry, even when the draft already named it", async () => {
+	await mountWithFailedSend({ id: "switch-1", draftText: "Ultracode: fix it", text: "Ultracode: fix it", hasAttachments: false, kind: "send", providerSwitch: { targetHarness: "claude-code", ultracode: true } });
+	await act(async () => { await conversation.retrySend("switch-1"); });
+	const switched = posts("/provider-switch");
+	expect(switched).toHaveLength(1);
+	expect(JSON.parse(String(switched[0][2].body))).not.toHaveProperty("ultracode");
+	expect(conversation.completedRetry).toEqual({ id: "switch-1", draftText: "Ultracode: fix it", switchUltracode: true });
+});
+
+it("does not hand a retry's completion to the chat opened while it was delivered", async () => {
+	stored.set(key, JSON.stringify({ id: "switch-2", draftText: "Ultracode:\nfix it", typedDraft: "fix it", text: "Ultracode:\nfix it", hasAttachments: false, kind: "send", providerSwitch: { targetHarness: "claude-code", ultracode: true } }));
+	const wait = vi.fn(async () => config);
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	let answer!: () => void;
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/provider-switch")) {
+			await new Promise<void>((resolve) => { answer = resolve; });
+			return { json: async () => ({}) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: [], messages: [] }) };
+	});
+	let retried!: Promise<void>;
+	await act(async () => { retried = conversation.retrySend("switch-2"); });
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={wait} />));
+	await act(async () => { answer(); await retried; });
+	expect(posts("/provider-switch")).toHaveLength(1);
+	expect(conversation.completedRetry).toBeUndefined();
+	expect(stored.has(key)).toBe(false);
+});
 
 it("does not send again when the chat was left while the resend waited for a route", async () => {
 	let release!: (found: ServerConfig) => void;

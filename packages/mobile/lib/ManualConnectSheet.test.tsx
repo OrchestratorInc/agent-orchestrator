@@ -10,10 +10,12 @@ const fixtures = vi.hoisted(() => ({
 	probeIdentity: vi.fn(async () => "host-new"),
 	probeEndpoint: vi.fn(async () => ({ hostId: "host-1" })),
 	pair: vi.fn(async (): Promise<import("./deviceToken").PairDeviceResult> => ({ kind: "unsupported" })),
+	accountId: "user-a",
 	saveConfig: vi.fn(async () => {}),
 	saveHost: vi.fn(async () => {}),
 	setActiveHost: vi.fn(async () => {}),
-	renameHost: vi.fn(async () => {}),
+	saveHeldHost: vi.fn(async (): Promise<string | null> => "host-1"),
+	renameHeldHost: vi.fn(async (): Promise<string | null> => "host-1"),
 	openSettings: vi.fn(async () => {}),
 	announce: vi.fn(),
 	haptics: { success: vi.fn(), warning: vi.fn(), tap: vi.fn(), select: vi.fn() },
@@ -29,7 +31,12 @@ vi.mock("react-native", () => ({
 	Text: "Text",
 	View: "View",
 }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
+vi.mock("react-native-keyboard-controller", () => ({
+	KeyboardAvoidingView: "KeyboardAvoidingView",
+	KeyboardControllerNative: { viewPositionInWindow: vi.fn() },
+	useKeyboardState: (select: (state: { isVisible: boolean; height: number }) => unknown) => select({ isVisible: false, height: 0 }),
+	useWindowDimensions: () => ({ width: 390, height: 844 }),
+}));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }) }));
 vi.mock("@expo/ui", () => ({ Host: "Host" }));
 vi.mock("@expo/ui/swift-ui", async () => (await import("./nativeFormTestDoubles")).swiftUIDouble());
@@ -54,7 +61,8 @@ vi.mock("./config", () => ({
 	DEFAULT_CONFIG: { host: "", httpPort: "3011", muxPort: "14801", secure: false, password: "" },
 	saveConfig: fixtures.saveConfig,
 }));
-vi.mock("./hosts", () => ({ saveHost: fixtures.saveHost, setActiveHost: fixtures.setActiveHost, renameHost: fixtures.renameHost }));
+vi.mock("./hosts", () => ({ saveHost: fixtures.saveHost, setActiveHost: fixtures.setActiveHost, saveHeldHost: fixtures.saveHeldHost, renameHeldHost: fixtures.renameHeldHost }));
+vi.mock("./account", () => ({ loadAccount: async () => ({ id: fixtures.accountId, email: "person@example.com" }) }));
 vi.mock("./connectRuntime", () => ({ probeEndpoint: fixtures.probeEndpoint, probeIdentity: fixtures.probeIdentity }));
 vi.mock("./deviceTokenRuntime", () => ({ pairThisDevice: fixtures.pair }));
 vi.mock("./localNetworkStore", () => ({ setLocalNetworkConfirmed: vi.fn(async () => {}) }));
@@ -85,7 +93,7 @@ let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
 	fixtures.platform.OS = "ios";
-	for (const mock of [fixtures.ping, fixtures.probeIdentity, fixtures.probeEndpoint, fixtures.saveConfig, fixtures.saveHost, fixtures.setActiveHost, fixtures.renameHost, fixtures.announce]) mock.mockClear();
+	for (const mock of [fixtures.ping, fixtures.probeIdentity, fixtures.probeEndpoint, fixtures.saveConfig, fixtures.saveHost, fixtures.setActiveHost, fixtures.saveHeldHost, fixtures.renameHeldHost, fixtures.announce]) mock.mockClear();
 	fixtures.ping.mockImplementation(async () => ({}));
 	fixtures.probeEndpoint.mockImplementation(async () => ({ hostId: "host-1" }));
 });
@@ -127,6 +135,10 @@ function connectionFooter(): { drawn: boolean; modifiers: Modifier[] } {
 	const result = { drawn: footer!.toJSON() !== null, modifiers: text ? (text.props.modifiers as Modifier[]) : [] };
 	act(() => footer!.unmount());
 	return result;
+}
+
+function connectionFooterText(): unknown {
+	return renderer!.root.findAllByType("Section" as never)[1].props.footer.props.children;
 }
 
 describe("ManualConnectSheet on iOS", () => {
@@ -316,6 +328,73 @@ describe("ManualConnectSheet on iOS", () => {
 		expect(field("manual-connect-password").type).toBe("SecureField");
 	});
 
+	it("hands a new pairing's connection, with the machine's id, to onConnected", async () => {
+		const { onConnected } = render();
+		await type("manual-connect-name", "Office PC");
+		await type("manual-connect-host", "192.168.1.30");
+		await type("manual-connect-password", "pw");
+		await act(async () => confirm().props.onPress());
+		expect(onConnected).toHaveBeenCalledWith(expect.objectContaining({ host: "192.168.1.30", password: "pw", hostId: "host-new" }));
+	});
+
+	it("marks a new pairing's name for the account it was started under", async () => {
+		fixtures.ping.mockImplementationOnce(async () => { fixtures.accountId = "user-b"; return {}; });
+		render();
+		await type("manual-connect-name", "Office PC");
+		await type("manual-connect-host", "192.168.1.30");
+		await act(async () => confirm().props.onPress());
+		fixtures.accountId = "user-a";
+		expect(fixtures.saveHost).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Office PC", nameUnsentTo: "user-a" }));
+	});
+
+	it("hands an edit nothing: the machine was paired before", async () => {
+		const { onConnected } = render({ editingHost: paired });
+		await type("manual-connect-password", "new");
+		await act(async () => confirm().props.onPress());
+		expect(onConnected).toHaveBeenCalledWith();
+		expect(fixtures.saveHeldHost).toHaveBeenLastCalledWith(paired, expect.objectContaining({ token: "new" }), "user-a");
+		expect(fixtures.saveHost).not.toHaveBeenCalled();
+	});
+
+	it("marks an edited name for the account, and says when the machine is no longer saved", async () => {
+		fixtures.saveHeldHost.mockResolvedValueOnce(null);
+		const { onConnected } = render({ editingHost: paired });
+		await type("manual-connect-name", "Desk Mac");
+		await type("manual-connect-password", "new");
+		await act(async () => confirm().props.onPress());
+		expect(fixtures.saveHeldHost).toHaveBeenLastCalledWith(paired, expect.objectContaining({ name: "Desk Mac" }), "user-a");
+		expect(onConnected).not.toHaveBeenCalled();
+		expect(connectionFooterText()).toBe("This machine changed since its page opened. Go back and open it again.");
+	});
+
+	// Each step waits out its own 12 s bound on an address that never answers:
+	// identity, then the password check, about half a minute before the footer.
+	it("says it reached nothing as soon as the identity probe times out", async () => {
+		const { TimeoutError } = await import("./request");
+		fixtures.probeIdentity.mockRejectedValueOnce(new TimeoutError());
+		fixtures.pair.mockClear();
+		const { onConnected } = render();
+		await type("manual-connect-name", "Office PC");
+		await type("manual-connect-host", "10.9.9.9");
+		await type("manual-connect-password", "pw");
+		await act(async () => confirm().props.onPress());
+		expect(fixtures.ping).not.toHaveBeenCalled();
+		expect(fixtures.pair).not.toHaveBeenCalled();
+		expect(onConnected).not.toHaveBeenCalled();
+		expect(connectionFooterText()).toMatch(/^Reached nothing at 10\.9\.9\.9:3011\./);
+	});
+
+	it("still checks the password when the address answered identity with an error", async () => {
+		fixtures.probeIdentity.mockRejectedValueOnce(new Error("identity probe returned 404"));
+		const { onConnected } = render();
+		await type("manual-connect-name", "Office PC");
+		await type("manual-connect-host", "192.168.1.30");
+		await type("manual-connect-password", "pw");
+		await act(async () => confirm().props.onPress());
+		expect(fixtures.ping).toHaveBeenCalledOnce();
+		expect(onConnected).toHaveBeenCalledOnce();
+	});
+
 	it("offers Local Network settings when a LAN address does not answer", async () => {
 		fixtures.ping.mockRejectedValueOnce(new Error("unreachable"));
 		render();
@@ -367,8 +446,8 @@ describe("ManualConnectSheet on Android", () => {
 		const connect = renderer!.root.findByType("RNButton" as never);
 		expect(connect.props.title).toBe("Connect");
 		expect(connect.props.disabled).toBe(true);
-		const page = renderer!.root.findByType("KeyboardAvoidingView" as never);
-		expect(page.props.behavior).toBe("padding");
+		// The page keeps the focused field above the keyboard (a fresh module here, so by name).
+		expect(renderer!.root.findAll((node) => typeof node.type === "function" && node.type.name === "FormKeyboardScrollView")).toHaveLength(1);
 		const scroll = renderer!.root.findByType("ScrollView" as never);
 		expect(scroll.findAll((node) => node === connect)).toHaveLength(1);
 		// The last field clears the gesture bar when scrolled to the end.
