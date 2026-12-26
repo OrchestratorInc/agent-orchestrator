@@ -497,6 +497,8 @@ function useDockEntrance(shown: string | null): boolean {
 
 /** A draft at least this long, erased by hand, counts as discarded. */
 const DISCARDED_DRAFT_MIN_CHARS = 10;
+/** What a person can act on in an approval card or its menu. */
+const APPROVAL_CONTROLS = "button, a, input, textarea, select, [role^='menu']";
 
 const HELD_STEER_UNKNOWN_MS = 90_000;
 const HELD_STEER_RETRY_MS = 1_000;
@@ -2599,6 +2601,47 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [discardedUnsent, releaseStagedPaths]);
 
 	const approvalActive = Boolean(approval);
+	// Keys typed when an approval takes the composer's place belong to the draft until one of its buttons has focus.
+	const composerInUse = useRef(false);
+	const attachForm = useCallback((form: HTMLFormElement) => {
+		formRef.current = form;
+		return () => {
+			const active = document.activeElement;
+			composerInUse.current = Boolean(active?.matches("[contenteditable='true']") && form.contains(active) && active.textContent?.trim());
+			formRef.current = null;
+		};
+	}, []);
+	const [typingOverApproval, setTypingOverApproval] = useState(false);
+	useLayoutEffect(() => {
+		setTypingOverApproval(approvalActive && composerInUse.current);
+		composerInUse.current = false;
+	}, [approvalActive]);
+	function keepTyped(text: string) {
+		historyBrowse.current = null;
+		textRef.current = text;
+		hasTextRef.current = text.trim().length > 0;
+		setHasText(hasTextRef.current);
+		onQueuedDraftChange?.(text);
+		persistComposerText(text);
+	}
+	function onApprovalKeyDown(event: KeyboardEvent<HTMLFormElement>) {
+		if (event.target instanceof Element && event.target.closest(APPROVAL_CONTROLS)) return;
+		if ((event.ctrlKey || event.metaKey) && !event.getModifierState("AltGraph")) return;
+		if (event.key.length === 1 && (typingOverApproval || event.key !== " ")) {
+			setTypingOverApproval(true);
+			keepTyped(textRef.current + event.key);
+		} else if (!typingOverApproval) {
+			return;
+		} else if (event.key === "Backspace") {
+			keepTyped([...textRef.current].slice(0, -1).join(""));
+		} else if (event.key === "Enter") {
+			if (event.shiftKey || !enterSends) keepTyped(`${textRef.current}\n`);
+		} else if (event.key !== "Escape") {
+			return;
+		}
+		event.preventDefault();
+		event.stopPropagation();
+	}
 	const previousApprovalActive = useRef(approvalActive);
 	useEffect(() => {
 		const wasActive = previousApprovalActive.current;
@@ -4289,8 +4332,14 @@ export const ChatComposer = memo(function ChatComposer({
 	if (approval) {
 		return withQueueStack(
 			<form
+				key="approval"
 				onSubmit={(event) => event.preventDefault()}
-				className="cursor-chat-composer relative flex flex-col gap-1.5 px-3 py-3"
+				onKeyDownCapture={onApprovalKeyDown}
+				onFocusCapture={(event) => {
+					if (event.target.closest(APPROVAL_CONTROLS)) setTypingOverApproval(false);
+				}}
+				data-typing={typingOverApproval || undefined}
+				className="group/approval cursor-chat-composer relative flex flex-col gap-1.5 px-3 py-3"
 			>
 				{approval}
 				{commandError ? (
@@ -4305,7 +4354,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 	return withQueueStack(
 		<form
-			ref={formRef}
+			ref={attachForm}
 			// Cmd/Ctrl steering remains available as a quiet power-user action.
 			onSubmit={(event) => {
 				const submitSteers = canSteerDraft && (!sendsDirectly && enterSends && modifierHeldRef.current ? !defaultSteers : defaultSteers);
