@@ -53,7 +53,7 @@ type movedQueue struct {
 }
 
 func (m *Manager) movedQueuePath(id domain.SessionID) string {
-	return filepath.Join(m.dataDir, "transfer-queues", string(id)+".json")
+	return filepath.Join(m.dataDir, "transfer-queues", filepath.Clean("/"+string(id)+".json"))
 }
 
 func (m *Manager) readMovedQueue(id domain.SessionID) (movedQueue, error) {

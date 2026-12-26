@@ -178,7 +178,7 @@ export function Row({ icon, title, detail, alert = false, children }: { icon: Re
 	const [row, setRow] = useState<HTMLElement | null>(null);
 	const clearance = useHarnessUpdateNoticeClearance(row);
 	return (
-		<div ref={setRow} role={alert ? "alert" : "status"} aria-atomic="true" style={clearance ? { paddingRight: clearance + 16 } : undefined} className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4 py-2" data-slot="session-banner" data-testid="move-banner">
+		<div ref={setRow} role={alert ? "alert" : "status"} aria-atomic="true" style={clearance ? { paddingRight: clearance + 16 } : undefined} className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4 py-2" data-session-banner="" data-testid="move-banner">
 			{icon}
 			<p className={alert ? "min-w-0 flex-1 text-xs leading-snug" : "min-w-0 flex-1 truncate text-xs"}>
 				<span className={alert ? "font-medium text-destructive" : "font-medium"}>{title}</span>

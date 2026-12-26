@@ -3586,7 +3586,7 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
-[data-slot="session-panel-body"]:has(> [data-quick-details-docked][data-quick-details-shown]) > [data-slot="session-banner"] {
+[data-slot="session-panel-body"]:has(> [data-quick-details-docked][data-quick-details-shown]) > [data-session-banner] {
 	padding-right: calc(var(--quick-details-reserve) + var(--space-4));
 }
 
