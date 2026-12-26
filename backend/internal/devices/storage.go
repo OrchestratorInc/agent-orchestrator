@@ -95,7 +95,7 @@ type StorageSweep struct {
 	Removed []string
 }
 
-// sweepStorageLoop runs the sweep, and the one of made devices (made.go), once after sweepDelay and then every
+// sweepStorageLoop runs the sweep, and those of made devices (made.go) and saved builds (builds.go), once after sweepDelay and then every
 // sweepEvery until ctx ends.
 func (s *Service) sweepStorageLoop(ctx context.Context) {
 	defer s.background.Done()
@@ -109,6 +109,7 @@ func (s *Service) sweepStorageLoop(ctx context.Context) {
 		}
 		s.sweepStorage(ctx)
 		s.sweepMade(ctx)
+		s.sweepBuilds(ctx)
 		timer.Reset(sweepEvery)
 	}
 }
@@ -152,11 +153,7 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 			}
 		}
 	}
-	derived := s.cfg.DerivedDataDir
-	if derived == "" {
-		derived = defaultDerivedDataDir()
-	}
-	if derived != "" {
+	if derived := s.derivedDataDir(); derived != "" {
 		entries, _ := os.ReadDir(derived)
 		for _, entry := range entries {
 			if ctx.Err() != nil {
@@ -548,6 +545,13 @@ func dirSize(dir string) int64 {
 		return nil
 	})
 	return size
+}
+
+func (s *Service) derivedDataDir() string {
+	if s.cfg.DerivedDataDir != "" {
+		return s.cfg.DerivedDataDir
+	}
+	return defaultDerivedDataDir()
 }
 
 // defaultDerivedDataDir is Xcode's default build folder, on macOS only.

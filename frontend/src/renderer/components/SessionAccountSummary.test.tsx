@@ -241,3 +241,52 @@ it("keeps the card's account row for a bound account that is no longer listed, a
 	queryClient.clear();
 	await new Promise((resolve) => setTimeout(resolve, 0));
 });
+
+it("disambiguates same-email org moves and hides moved status when source and target labels match", async () => {
+	const updatedAt = new Date().toISOString();
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "device-claude", provider: "claude", device: true, email: "a@example.com", orgId: "org-1", orgName: "Acme", signedIn: true, sameLoginAs: "acct-a" },
+			{ id: "acct-a", provider: "claude", email: "a@example.com", orgId: "org-1", orgName: "Acme", signedIn: true },
+			{ id: "acct-b", provider: "claude", email: "a@example.com", orgId: "org-2", orgName: "Personal", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-b" }
+		: path === "/api/v1/sessions/{sessionId}/interface-transition" ? { supported: true, targetMode: "chat", transition: {
+			id: "move-org", sessionId: "s-orgs", phase: "completed", sourceAccountId: "acct-a", targetAccountId: "acct-b", updatedAt,
+		} }
+		: {} }));
+	const orgClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const first = renderHook(() => useSessionAccountSwitch(session("s-orgs")), {
+		wrapper: ({ children }) => <QueryClientProvider client={orgClient}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(first.result.current.status).toBe("Moved from a@example.com · Acme to a@example.com · Personal"));
+	await waitFor(() => expect(orgClient.isFetching()).toBe(0));
+	first.unmount();
+	orgClient.clear();
+
+	getMock.mockClear();
+	getMock.mockImplementation((path: string) => Promise.resolve({ data:
+		path === "/api/v1/agents/accounts" ? { accounts: [
+			{ id: "device-claude", provider: "claude", device: true, email: "a@example.com", orgId: "org-1", signedIn: true, sameLoginAs: "acct-a" },
+			{ id: "acct-a", provider: "claude", email: "a@example.com", orgId: "org-1", signedIn: true },
+		] }
+		: path === "/api/v1/agents/accounts/sessions/{sessionId}" ? { claude: "acct-a" }
+		: path === "/api/v1/sessions/{sessionId}/interface-transition" ? { supported: true, targetMode: "chat", transition: {
+			id: "move-same", sessionId: "s-same", phase: "completed", sourceAccountId: "device-claude", targetAccountId: "acct-a", updatedAt,
+		} }
+		: {} }));
+	const sameClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const second = renderHook(() => useSessionAccountSwitch(session("s-same")), {
+		wrapper: ({ children }) => <QueryClientProvider client={sameClient}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => {
+		expect(getMock.mock.calls.some(([path, options]) =>
+			path === "/api/v1/sessions/{sessionId}/interface-transition" && sessionIdOf(options) === "s-same")).toBe(true);
+		expect(sameClient.isFetching()).toBe(0);
+	});
+	expect(second.result.current.choice?.value).toBe("acct-a");
+	expect(second.result.current.status).toBe("");
+	second.unmount();
+	sameClient.clear();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+});

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
@@ -847,5 +848,112 @@ func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
 	}
 	if want := (sendAPIRequest{Message: "/compact", SenderName: "ao send", UserAuthored: true}); req != want {
 		t.Fatalf("request = %+v, want %+v", req, want)
+	}
+}
+
+func TestHostFlagGoesToAHostedDaemon(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	var hosts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/send") {
+			hosts = append(hosts, r.Header.Get(caller.HostHeader))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1"}`)
+	}))
+	t.Cleanup(srv.Close)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	for _, hosted := range []bool{true, false} {
+		hosts = nil
+		if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: hosted}); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := executeCLI(t, deps, "send", "--session", "demo-1", "--message", "hi", "--host", "build")
+		if hosted && (err != nil || len(hosts) != 1 || hosts[0] != "build") {
+			t.Fatalf("hosted daemon: err = %v, host headers = %q; want one send carrying build", err, hosts)
+		}
+		if !hosted && (err == nil || len(hosts) != 0) {
+			t.Fatalf("plain daemon: err = %v, host headers = %q; want the sign-in error and nothing sent to this daemon", err, hosts)
+		}
+	}
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	hosts = nil
+	_, _, err := executeCLI(t, deps, "send", "--session", "demo-1", "--message", "hi", "--host", "build", "--wait")
+	if ExitCode(err) != 2 || err.Error() != "--host doesn't take --wait" || len(hosts) != 0 {
+		t.Fatalf("send --wait --host: err = %v (exit %d), sends = %d; want the usage error and no send", err, ExitCode(err), len(hosts))
+	}
+}
+
+func TestHostFlagInACloudSessionNeverReadsTheComputersProjectFromCloud(t *testing.T) {
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "orch-1")
+	t.Setenv("AO_PROJECT_ID", "proj-1")
+	var reads, claims []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Header.Get(caller.HostHeader)
+		raw, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/v1/projects/"):
+			reads = append(reads, strings.TrimPrefix(r.URL.Path, "/api/v1/projects/")+" host="+host)
+			if r.URL.Path != "/api/v1/projects/proj-1" || host != "" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":"PROJECT_NOT_FOUND","message":"A session reaches only its own project."}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"project":{"id":"proj-1","repo":"https://github.com/o/r"}}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/m-1":
+			_, _ = io.WriteString(w, `{"session":{"id":"m-1","projectId":"t765-mac","kind":"worker"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			_, _ = io.WriteString(w, `{"session":{"id":"m-1","status":"working","provisionState":"ready"}}`)
+		case strings.HasSuffix(r.URL.Path, "/pr/claim"):
+			claims = append(claims, string(raw)+" host="+host)
+			if strings.Contains(string(raw), "/pull/13") {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(w, `{"error":"HOST_UNREACHABLE","message":"The computer could not be reached."}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"m-1","prs":[]}`)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":"HOST_NOT_SUPPORTED","message":"not here"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	for _, tc := range []struct {
+		args              []string
+		wantErr, wantOut  string
+		wantReads, wantPR string
+	}{
+		{[]string{"session", "claim-pr", "m-1", "https://github.com/o/web/pull/9"}, "", "asked session m-1 to claim PR https://github.com/o/web/pull/9", "", `"pr":"https://github.com/o/web/pull/9"`},
+		{[]string{"session", "claim-pr", "m-1", "9"}, "", "asked session m-1 to claim PR 9", "", `"pr":"9"`},
+		{[]string{"spawn", "--skip-agent-check", "--name", "fix", "--prompt", "fix it", "--claim-pr", "9"}, "", "spawned session m-1", "proj-1 host=", `"pr":"https://github.com/o/r/pull/9"`},
+		{[]string{"spawn", "--skip-agent-check", "--name", "fix", "--prompt", "fix it", "--claim-pr", "13"}, "worker m-1 keeps running on build, maybe without it: claim it with `ao session claim-pr --host 'build' m-1 'https://github.com/o/r/pull/13'`, which is safe to repeat", "", "proj-1 host=", `"pr":"https://github.com/o/r/pull/13"`},
+		{[]string{"spawn", "--skip-agent-check", "--name", "fix", "--prompt", "fix it", "--claim-pr", "13", "--no-takeover"}, "claim it with `ao session claim-pr --host 'build' m-1 'https://github.com/o/r/pull/13' --no-takeover`", "", "proj-1 host=", `"pr":"https://github.com/o/r/pull/13"`},
+		{[]string{"task", "start", "--project", "proj-1", "fix it"}, "not here", "", "proj-1 host=", ""},
+	} {
+		reads, claims = nil, nil
+		out, _, err := executeCLI(t, deps, append(tc.args, "--host", "build")...)
+		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Fatalf("%v --host build: err = %v, want %q", tc.args, err, tc.wantErr)
+		}
+		if !strings.Contains(out, tc.wantOut) {
+			t.Fatalf("%v --host build printed %q, want %q", tc.args, out, tc.wantOut)
+		}
+		if strings.Join(reads, ",") != tc.wantReads {
+			t.Fatalf("%v --host build read projects %q, want %q", tc.args, reads, tc.wantReads)
+		}
+		if tc.wantPR != "" && (len(claims) != 1 || !strings.Contains(claims[0], tc.wantPR) || !strings.HasSuffix(claims[0], "host=build")) {
+			t.Fatalf("%v --host build claimed %q, want one claim on build with %s", tc.args, claims, tc.wantPR)
+		}
 	}
 }

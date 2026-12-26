@@ -1,3 +1,4 @@
+import { fitHostLabel } from "../../../packages/shared/hosts/host-label";
 import { AoError, sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
 import { execFile } from "node:child_process";
 import os from "node:os";
@@ -50,8 +51,8 @@ export type RemotesIpcDeps = {
 	requireAccount: () => Promise<void>;
 	getAccountId: () => Promise<string>;
 	localIdentity: () => Promise<string | null>;
-	/** An AO Cloud request made with the signed-in session; paths start with /api/cloud/v1. */
-	cloudRequest: (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal }) => Promise<{ status: number; body: string }>;
+	/** An AO Cloud request made with the signed-in session, and only while it is account's; paths start with /api/cloud/v1. */
+	cloudRequest: (method: string, path: string, options?: { body?: unknown; signal?: AbortSignal; account?: string }) => Promise<{ status: number; body: string }>;
 	/** How long reading the account's machines from AO Cloud may take. */
 	accountDirectoryTimeoutMs?: number;
 	/** Called after a lend row is saved, so the lent links follow it. */
@@ -463,11 +464,11 @@ export function registerRemotesIpc(
 	}));
 	// AO Cloud calls run outside the ordered queue: a slow answer must not hold
 	// up list, connect and the other handlers for locally paired hosts.
-	const accountHosts = async <T>(method: string, path: string, options: { body?: unknown; timeoutMs?: number } = {}): Promise<T> => {
+	const accountHosts = async <T>(method: string, path: string, options: { body?: unknown; timeoutMs?: number; account?: string } = {}): Promise<T> => {
 		const signal = options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
 		let response: { status: number; body: string };
 		try {
-			const pending = cloudRequest(method, `/api/cloud/v1/me/hosts${path}`, { body: options.body, signal });
+			const pending = cloudRequest(method, `/api/cloud/v1/me/hosts${path}`, { body: options.body, signal, account: options.account });
 			// The signal cancels the fetch; the race also ends a wait that never
 			// reaches the fetch, such as a stalled sign-in refresh.
 			response = signal
@@ -525,6 +526,26 @@ export function registerRemotesIpc(
 			await hostsChanged();
 		});
 	});
+	ipcMain.handle("remotes:rename", async (_event, url: string, name: string) => {
+		const account = await accountID();
+		const entry = (await owned()).find((saved) => saved.url === url);
+		if (!entry?.hostId) throw new ExpectedIpcError("Host does not belong to this account.");
+		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
+		const listed = hosts.find((host) => host.hostId === entry.hostId);
+		if (!listed) return false;
+		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during host sync.");
+		const label = fitHostLabel(name);
+		// A changed token would make AO Cloud replace the machine's tunnel.
+		await accountHosts("PUT", `/${encodeURIComponent(listed.hostId)}`, { body: { label, url: listed.url, token: listed.token }, timeoutMs: accountDirectoryTimeoutMs, account });
+		await ordered(async () => {
+			if (await accountID() !== account) return;
+			appliedSync = ++startedSyncs;
+			const saved = (await owned()).find((host) => host.hostId === entry.hostId);
+			if (saved) await updateRemote(file, saved.url, { label });
+			await hostsChanged();
+		});
+		return true;
+	});
 	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
 		await accountID();
 		// Read before issuing: issuing the token moves it from any other account.
@@ -556,7 +577,7 @@ export function registerRemotesIpc(
 		if (await accountID() !== issued.account) throw new ExpectedIpcError("Account changed during remote connection.");
 		// No time limit: AO Cloud may first make the machine's tunnel, which can
 		// take more than a minute.
-		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration });
+		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration, account: issued.account });
 	});
 	ipcMain.handle("remotes:setLend", (_event, hostId: string, kind: LendKind, on: boolean) => ordered(() => setLend(hostId, kind, on === true)));
 	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown }) => {

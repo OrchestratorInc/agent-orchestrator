@@ -105,6 +105,7 @@ func (c *FollowUpsController) create(w http.ResponseWriter, r *http.Request) {
 		WorkerID: domain.SessionID(req.WorkerID), State: req.State, Instruction: req.Instruction,
 		Timeout: time.Duration(req.TimeoutSeconds) * time.Second,
 		User:    req.User, Unless: req.Unless, MaxAttempts: req.MaxAttempts, RelatedRef: req.RelatedRef, PR: req.PR,
+		RequestedBy: domain.FollowUpRequester(req.RequestedBy),
 	})
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "FOLLOW_UP_CREATE_FAILED", "Unable to set the follow-up")
@@ -132,7 +133,7 @@ func followUpResponse(f domain.OrchestratorFollowUp) FollowUpResponse {
 		State: f.MatchState, Instruction: f.Instruction, CreatedAt: f.CreatedAt, FiredReportID: f.FiredReportID,
 		TargetKind: string(f.TargetKind), Event: string(f.MatchEvent), FireMode: string(f.FireMode), RelatedRef: f.RelatedRef,
 		Attempts: f.Attempts, MaxAttempts: f.MaxAttempts, Outcome: f.Outcome,
-		CreatedTurnID: f.CreatedTurnID, FiredTurnID: f.FiredTurnID,
+		CreatedTurnID: f.CreatedTurnID, FiredTurnID: f.FiredTurnID, RequestedBy: string(f.RequestedBy),
 	}
 	if !f.DueAt.IsZero() {
 		due := f.DueAt
