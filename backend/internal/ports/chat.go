@@ -1373,9 +1373,16 @@ const (
 	ChatControllerStopped    ChatControllerState = "stopped"
 )
 
+// ChatProviderReason is safe to count: Code is a fixed value the adapter chose, never provider text.
+type ChatProviderReason struct {
+	Code       string
+	HTTPStatus int
+}
+
 type chatProviderFailure struct {
 	message string
 	cause   error
+	reason  ChatProviderReason
 	// pcs is where the adapter built the failure, for crash reports.
 	pcs []uintptr
 }
@@ -1401,6 +1408,24 @@ func NewChatProviderFailure(title, detail string, cause error) error {
 	pcs := make([]uintptr, 64)
 	pcs = pcs[:runtime.Callers(2, pcs)]
 	return &chatProviderFailure{message: title, cause: cause, pcs: pcs}
+}
+
+// WithChatProviderReason sets the reason on a failure NewChatProviderFailure just built.
+func WithChatProviderReason(err error, reason ChatProviderReason) error {
+	var failure *chatProviderFailure
+	if errors.As(err, &failure) {
+		failure.reason = reason
+	}
+	return err
+}
+
+// ChatProviderReasonOf returns the typed reason attached to err, if any.
+func ChatProviderReasonOf(err error) (ChatProviderReason, bool) {
+	var failure *chatProviderFailure
+	if !errors.As(err, &failure) || failure.reason.Code == "" {
+		return ChatProviderReason{}, false
+	}
+	return failure.reason, true
 }
 
 func (f *chatProviderFailure) Error() string         { return f.message }

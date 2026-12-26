@@ -45,6 +45,9 @@ func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
 	sink, _ := installCapture(t)
 	secret := errors.New("open /Users/alice/secret-project: token sk-abc")
 	ChatFault(context.Background(), domain.AgentHarness("my-private-agent"), "made_up_op", "made_up_reason", secret)
+	ChatFault(context.Background(), domain.HarnessCodex, "chat_provider_error", "", ports.WithChatProviderReason(
+		ports.NewChatProviderFailure("unexpected status 401 for alice@example.com", "", nil),
+		ports.ChatProviderReason{Code: "http_connection_failed", HTTPStatus: 401}))
 	ACP(domain.HarnessCodex, "session_load", -32603, errors.Errorf("load: %w", ports.ErrChatHistoryLoadFailed))
 	ACPStop(domain.HarnessCodex, "session_prompt", "refusal")
 	ACPStop(domain.HarnessCodex, "session_prompt", "made up reason")
@@ -59,6 +62,7 @@ func TestEventsCarryOnlyClosedVocabularyValues(t *testing.T) {
 		payload map[string]any
 	}{
 		{ChatTurnFailed, map[string]any{"harness": "other", "operation": "other", "reason": "other", "error_code": "unknown"}},
+		{ChatTurnFailed, map[string]any{"harness": "codex", "operation": "chat_provider_error", "reason": "none", "error_code": "http_connection_failed", "http_status": 401}},
 		{ACPFailed, map[string]any{"harness": "codex", "stage": "session_load", "error_code": "history_load_failed", "rpc_code": -32603}},
 		{ACPFailed, map[string]any{"harness": "codex", "stage": "session_prompt", "error_code": "stop_refusal"}},
 		{ACPFailed, map[string]any{"harness": "codex", "stage": "session_prompt", "error_code": "stop_other"}},

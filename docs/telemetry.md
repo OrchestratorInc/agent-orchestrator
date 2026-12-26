@@ -1064,7 +1064,7 @@ is no longer running sends nothing.
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
-| `ao.chat.turn_failed` | A Chat turn, event projection, provider error or hibernation wake fails. The same failures go to Sentry | `harness`, `operation`, `reason`, `error_code` |
+| `ao.chat.turn_failed` | A Chat turn, event projection, provider error or hibernation wake fails. The same failures go to Sentry | `harness`, `operation`, `reason`, `error_code`, `http_status` |
 | `ao.acp.failed` | An ACP agent fails a start stage or a prompt | `harness`, `stage`, `error_code`, `rpc_code` |
 | `ao.agents.login_failed` | A sign-in started from AO ends failed or timed out | `harness`, `method`, `outcome`, `account` |
 | `ao.agents.check_failed` | An agent's installation or sign-in check could not finish, or the agent's CLI is signed in but its provider rejected the login | `harness`, `check`, `error_code` |
@@ -1075,6 +1075,15 @@ is no longer running sends nothing.
   `unknown` when the failure happened before an agent was known.
 - `operation` is `chat_turn`, `chat_projection`, `chat_provider_error` or
   `chat_wake`; `reason` is `send`, `stop`, `wake`, `drain` or `none`.
+- On a Codex `chat_provider_error`, `error_code` is the reason Codex itself gave,
+  in snake case: for example `context_window_exceeded`, `server_overloaded`,
+  `rate_limit_exceeded`, `organization_spend_limit_exceeded`,
+  `http_connection_failed` or `response_stream_disconnected`. It is
+  `model_unavailable` for a model the ChatGPT account cannot use,
+  `provider_other` when Codex did not categorize the error,
+  `provider_unrecognized` for a reason AO does not know yet, and `unknown` when
+  Codex sent no reason. `http_status` is the upstream HTTP status, when Codex
+  gave one. Builds before this reported all of these as `unknown`.
 - `stage` is `process_open`, `connect`, `initialize`, `initialize_replaced`,
   `initialize_retry`, `session_new`, `session_load`, `session_resume`,
   `initial_settings` or `session_prompt`. `rpc_code` is the JSON-RPC error code
