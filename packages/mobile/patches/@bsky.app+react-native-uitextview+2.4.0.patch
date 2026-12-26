@@ -221,6 +221,26 @@ index 15b5c6b..e7f8e76 100644
    shadowView.state = nullptr;
    return shadowView;
  }
+diff --git a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.h b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.h
+index fdc8592..0c872d3 100644
+--- a/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.h
++++ b/node_modules/@bsky.app/react-native-uitextview/ios/RNUITextViewShadowNode.h
+@@ -42,6 +42,15 @@ public:
+       const LayoutContext& layoutContext,
+       const LayoutConstraints& layoutConstraints) const override;
+ 
++protected:
++  // As ParagraphShadowNode does. Otherwise every copy made because something
++  // next to it changed is measured again. New children always are.
++  bool shouldNewRevisionDirtyMeasurement(
++      const ShadowNode& /*sourceShadowNode*/,
++      const ShadowNodeFragment& fragment) const override {
++    return fragment.props != nullptr;
++  }
++
+ private:
+   AttributedString getAttributedString(const LayoutContext& layoutContext) const;
+ };
 diff --git a/node_modules/@bsky.app/react-native-uitextview/lib/commonjs/RNUITextViewNativeComponent.ts b/node_modules/@bsky.app/react-native-uitextview/lib/commonjs/RNUITextViewNativeComponent.ts
 index 30b49b0..85e7686 100644
 --- a/node_modules/@bsky.app/react-native-uitextview/lib/commonjs/RNUITextViewNativeComponent.ts

@@ -104,6 +104,7 @@ import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./
 import { createSentRoomLift } from "./sentRoomLift";
 import type { CardGlide } from "./cardGlide";
 import { useReducedMotion } from "../useReducedMotion";
+import { useScreenReaderEnabled } from "../useScreenReaderEnabled";
 
 /** The jump back to the newest message fades in and out rather than popping. */
 const JUMP_FADE_MS = 160;
@@ -417,6 +418,7 @@ function Timeline({
 	};
 	const followRef = glide.scrollRef;
 	const reduceMotion = useReducedMotion();
+	const screenReader = useScreenReaderEnabled();
 	const roomCovered = useSharedValue(0);
 	useEffect(() => roomLift.subscribe(() => { roomCovered.value = roomLift.covered(); }), [roomCovered, roomLift]);
 	useEffect(() => {
@@ -1152,6 +1154,12 @@ function Timeline({
 							maxToRenderPerBatch={4}
 							updateCellsBatchingPeriod={32}
 							windowSize={5}
+							// iOS updates every text view in the list on each new line of a reply, on
+							// screen or not. Off while the list holds its place, which React Native
+							// 0.88 cannot do once it has removed that row, while editing, so the
+							// field keeps its focus off screen, and for VoiceOver, which can only
+							// swipe to rows that are there.
+							removeClippedSubviews={Platform.OS !== "ios" || (following && !editing && screenReader === false)}
 							// Content off screen can resize (a page measured ahead, earlier history
 							// loading in); what is on screen stays put on both platforms, on
 							// iOS once the chat has opened (see `visibleContentAnchor`).
