@@ -139,6 +139,9 @@ export const aoBridge: AoBridge =
 			writeImage: async (bytes: Uint8Array) => {
 				await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(bytes)], { type: "image/png" }) })]);
 			},
+			writeFile: async (_input: { name: string; bytes: Uint8Array }) => {
+				throw new Error("Copying a file needs the Orchestrator desktop app.");
+			},
 		},
 		chatImage: {
 			fetch: async (url: string) => {

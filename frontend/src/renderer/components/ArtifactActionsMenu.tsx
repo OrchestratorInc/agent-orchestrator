@@ -1,6 +1,7 @@
 import { issueArtifactType } from "../../shared/github-issue-artifact";
 import { GitHubIssueArtifactDialog } from "./GitHubIssueArtifactDialog";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { fetchWithIdleTimeout, MAX_READ_ARTIFACT_BYTES, readLimitedBody } from "../../shared/limited-body";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -36,6 +37,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
 
 const ERROR_CLEAR_MS = 5_000;
+
+let latestFileCopy = 0;
 
 export function fileManagerName(): string {
 	return isMacPlatform() ? "Finder" : isWindowsPlatform() ? "File Explorer" : "File Manager";
@@ -76,7 +79,8 @@ export async function openCloudArtifactsFolder(
 
 /**
  * The open artifact's name, as a menu: show it in the file manager or a
- * terminal (local sessions only), copy its contents, or delete it. Another
+ * terminal (local sessions only), copy its contents or the file itself,
+ * download it, or delete it. Another
  * member's cloud session files are view only: the menu then offers none of
  * the actions that change or copy them, and says why.
  */
@@ -248,16 +252,37 @@ export function ArtifactActionsMenu({
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
 	};
-	const download = async () => {
+	const fileName = artifact.path.split("/").pop() || artifact.name;
+	const readBytes = async (): Promise<Uint8Array> => {
+		if (session.cloud) {
+			if (!cloudFileUrl) throw new Error(t("artifacts.accessError"));
+			return aoBridge.cloudArtifact.fetch(cloudFileUrl, MAX_READ_ARTIFACT_BYTES);
+		}
+		const url = artifactContentUrl(session.id, artifact.path, artifact.rawUrl ?? downloadUrl, undefined, hostId);
+		if (!url) throw new Error(t("files.error.loadArtifact"));
+		const response = await fetchWithIdleTimeout((target, init) => fetch(target, init), url);
+		if (!response.ok) throw new Error(t("files.error.loadArtifact"));
+		return readLimitedBody(response, MAX_READ_ARTIFACT_BYTES);
+	};
+	const transfer = async (send: (input: { name: string; bytes: Uint8Array }) => Promise<unknown>, superseded = () => false) => {
 		open.reset();
 		setCopyError("");
 		try {
-			if (!cloudFileUrl) throw new Error(t("artifacts.accessError"));
-			const bytes = await aoBridge.cloudArtifact.fetch(cloudFileUrl);
-			await aoBridge.chatImage.save({ name: artifact.name, bytes });
+			const bytes = await readBytes();
+			if (superseded()) return;
+			await send({ name: fileName, bytes });
 		} catch (error) {
+			if (error instanceof Error && error.message.includes("Artifact is too large")) {
+				setCopyError(t("artifacts.tooLargeToTransfer", { size: MAX_READ_ARTIFACT_BYTES / (1024 * 1024) }));
+				return;
+			}
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
+	};
+	const download = () => transfer(aoBridge.chatImage.save);
+	const copyFile = () => {
+		const order = ++latestFileCopy;
+		return transfer(aoBridge.clipboard.writeFile, () => order !== latestFileCopy);
 	};
 	const issueActionLabel = t(viewingHistoricalVersion ? "issueArtifact.addLatest" : "issueArtifact.add");
 	const canAddToIssue = !iconOnly && owner && !session.cloud?.shared && Boolean(issueArtifactType(artifact.path));
@@ -268,7 +293,11 @@ export function ArtifactActionsMenu({
 		if (!response.ok) throw new Error(t("files.error.loadArtifact"));
 		return new TextDecoder("utf-8", { fatal: true }).decode(await response.arrayBuffer());
 	};
-	const copyable = owner && !fileMediaKind(artifact.path);
+	const mediaKind = fileMediaKind(artifact.path);
+	const copyable = owner && !mediaKind;
+	const readable = Boolean(session.cloud || artifact.rawUrl || downloadUrl);
+	const downloadable = owner && readable;
+	const fileCopyable = downloadable && (mediaKind === "image" || mediaKind === "video") && Boolean(window.ao?.clipboard.writeFile);
 	/** Copies the artifact's public link, showing why below the menu if the clipboard refuses. */
 	const copyPublicLink = async (url: string) => {
 		setCopyError("");
@@ -362,7 +391,7 @@ export function ArtifactActionsMenu({
 					<TooltipContent side="bottom">{openLabel}</TooltipContent>
 				</Tooltip>
 			) : null}
-			{!sidebar || local || session.cloud ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+			<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 				{iconOnly ? (
 					canShare && share ? (
 						<ShareArtifactMenuPopover file={share} intent={shareIntent} name={artifact.name} onOpenChange={setShareOpen} open={shareOpen} revision={artifact.updatedAt}>
@@ -442,7 +471,6 @@ export function ArtifactActionsMenu({
 											{t("artifacts.openInBrowser")}
 										</DropdownMenuItem>
 									) : null}
-									{copyable || session.cloud ? <DropdownMenuSeparator /> : null}
 								</>
 							) : null}
 						</>
@@ -459,24 +487,34 @@ export function ArtifactActionsMenu({
 									{t("artifacts.openInBrowser")}
 								</DropdownMenuItem>
 							) : null}
-							{!sidebar ? <DropdownMenuSeparator /> : null}
 						</>
 					) : null}
-					{!sidebar && copyable ? (
-						<DropdownMenuItem onSelect={() => void copy()}>
-							<Copy aria-hidden="true" />
-							{t(markdown ? "artifacts.copyMarkdown" : "artifacts.copyContents")}
-						</DropdownMenuItem>
+					{owner ? (
+						<>
+							{(local || session.cloud) && ((!sidebar && copyable) || downloadable) ? <DropdownMenuSeparator /> : null}
+							{!sidebar && copyable ? (
+								<DropdownMenuItem onSelect={() => void copy()}>
+									<Copy aria-hidden="true" />
+									{t(markdown ? "artifacts.copyMarkdown" : "artifacts.copyContents")}
+								</DropdownMenuItem>
+							) : null}
+							{fileCopyable ? (
+								<DropdownMenuItem onSelect={() => void copyFile()}>
+									<Copy aria-hidden="true" />
+									{t(viewingHistoricalVersion ? "artifacts.copyLatestFile" : "artifacts.copyFile")}
+								</DropdownMenuItem>
+							) : null}
+							{downloadable ? (
+								<DropdownMenuItem onSelect={() => void download()}>
+									<Download aria-hidden="true" />
+									{t(viewingHistoricalVersion ? "artifacts.downloadLatest" : "artifacts.download")}
+								</DropdownMenuItem>
+							) : null}
+						</>
 					) : null}
 					{!sidebar && owner ? (
 						<>
-							{session.cloud ? (
-								<DropdownMenuItem onSelect={() => void download()}>
-									<Download aria-hidden="true" />
-									{t("artifacts.download")}
-								</DropdownMenuItem>
-							) : null}
-							{local || copyable || session.cloud ? <DropdownMenuSeparator /> : null}
+							<DropdownMenuSeparator />
 							<DropdownMenuItem
 								onSelect={confirmDelete}
 								variant="destructive"
@@ -490,8 +528,8 @@ export function ArtifactActionsMenu({
 						<DropdownMenuLabel className="max-w-64 whitespace-normal font-normal text-muted-foreground">{t("artifacts.viewOnly")}</DropdownMenuLabel>
 					)}
 				</DropdownMenuContent>
-			</DropdownMenu> : null}
-			{issueOpener && <GitHubIssueArtifactDialog actionLabel={issueActionLabel} returnFocus={issueOpener} name={artifact.path.split("/").pop() || artifact.name} readContent={readIssueContent} onClose={() => setIssueOpener(null)} />}
+			</DropdownMenu>
+			{issueOpener && <GitHubIssueArtifactDialog actionLabel={issueActionLabel} returnFocus={issueOpener} name={fileName} readContent={readIssueContent} onClose={() => setIssueOpener(null)} />}
 			<ConfirmDialog
 				busy={remove.isPending}
 				confirmLabel={t("artifacts.delete")}

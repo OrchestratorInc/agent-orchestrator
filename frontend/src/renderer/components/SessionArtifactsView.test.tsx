@@ -397,10 +397,29 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: "report.pdf" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Download" }));
 
-		expect(fetchFile).toHaveBeenCalledWith(`${CLOUD_ROOT}report.pdf?v=2026-09-24T00%3A00%3A00Z`);
+		expect(fetchFile).toHaveBeenCalledWith(`${CLOUD_ROOT}report.pdf?v=2026-09-24T00%3A00%3A00Z`, 100 * 1024 * 1024);
 		expect(save).toHaveBeenCalledWith({ name: "report.pdf", bytes: new Uint8Array([1, 2]) });
 		fetchFile.mockRestore();
 		save.mockRestore();
+	});
+
+	it("downloads and copies a local GIF's original bytes from the card menu", async () => {
+		const gif = new Uint8Array([71, 73, 70, 56, 57, 97]);
+		const fetchFile = vi.fn().mockImplementation(async () => new Response(gif));
+		vi.stubGlobal("fetch", fetchFile);
+		const save = vi.spyOn(aoBridge.chatImage, "save").mockResolvedValue(true);
+		const writeFile = vi.spyOn(aoBridge.clipboard, "writeFile").mockResolvedValue(undefined);
+		renderView(<SessionArtifactsView session={session([{ kind: "file", name: "demo.gif", path: "media/demo.gif", rawUrl: "http://127.0.0.1:3002/demo.gif?raw=true", size: 6, updatedAt: "2026-09-24T00:00:00Z" }])} />);
+
+		for (const [action, spy] of [["Download", save], ["Copy file", writeFile]] as const) {
+			await userEvent.click(screen.getByRole("button", { name: "More actions: demo.gif" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: action }));
+			await vi.waitFor(() => expect(spy).toHaveBeenCalledWith({ name: "demo.gif", bytes: gif }));
+		}
+		expect(fetchFile).toHaveBeenCalledWith("http://127.0.0.1:3002/demo.gif?raw=true", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+		vi.unstubAllGlobals();
+		save.mockRestore();
+		writeFile.mockRestore();
 	});
 
 	it("opens a cloud session's artifacts in a folder, with no terminal action", async () => {
@@ -1618,14 +1637,14 @@ describe("SessionArtifactsView", () => {
 	});
 
 	it.each([
-		{ location: "local", hostId: undefined, cloud: false, path: "chart.png", separators: 1, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Open in browser", "Delete artifact"] },
-		{ location: "remote", hostId: "remote-1", cloud: false, path: "chart.png", separators: 0, actions: ["Delete artifact"] },
-		{ location: "cloud", hostId: undefined, cloud: true, path: "chart.png", separators: 2, actions: [expect.stringMatching(/^Show in /), "Open in browser", "Download", "Delete artifact"] },
-		{ location: "local", hostId: undefined, cloud: false, path: "notes.md", separators: 3, actions: ["Add to GitHub issue", expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Delete artifact"] },
-		{ location: "remote", hostId: "remote-1", cloud: false, path: "notes.md", separators: 2, actions: ["Add to GitHub issue", "Copy as Markdown", "Delete artifact"] },
+		{ location: "local", hostId: undefined, cloud: false, path: "chart.png", separators: 2, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Open in browser", "Copy file", "Download", "Delete artifact"] },
+		{ location: "remote", hostId: "remote-1", cloud: false, path: "chart.png", separators: 1, actions: ["Copy file", "Download", "Delete artifact"] },
+		{ location: "cloud", hostId: undefined, cloud: true, path: "chart.png", separators: 2, actions: [expect.stringMatching(/^Show in /), "Open in browser", "Copy file", "Download", "Delete artifact"] },
+		{ location: "local", hostId: undefined, cloud: false, path: "notes.md", separators: 3, actions: ["Add to GitHub issue", expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Download", "Delete artifact"] },
+		{ location: "remote", hostId: "remote-1", cloud: false, path: "notes.md", separators: 2, actions: ["Add to GitHub issue", "Copy as Markdown", "Download", "Delete artifact"] },
 		{ location: "cloud", hostId: undefined, cloud: true, path: "notes.md", separators: 3, actions: ["Add to GitHub issue", expect.stringMatching(/^Show in /), "Copy as Markdown", "Download", "Delete artifact"] },
 	])("separates only populated action groups for $location $path", async ({ hostId, cloud, path, separators, actions }) => {
-		const artifact: SessionArtifact = { kind: "file", name: path, path, size: 2, updatedAt: "2026-09-24T00:00:00Z" };
+		const artifact: SessionArtifact = { kind: "file", name: path, path, rawUrl: `http://127.0.0.1:3002/${path}?raw=true`, size: 2, updatedAt: "2026-09-24T00:00:00Z" };
 		const currentSession = { ...session([artifact]), ...(cloud ? { cloud: { orgId: "org-1" } } : {}) } as WorkspaceSession;
 		renderView(<SessionArtifactsView hostId={hostId} request={{ key: 1, path }} session={currentSession} />);
 
@@ -1645,11 +1664,11 @@ describe("SessionArtifactsView", () => {
 
 	it("copies other artifact contents on a remote host without local reveal actions", async () => {
 		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
-		const other: SessionArtifact = { kind: "file", name: "data.json", path: "data.json", size: 2, updatedAt: "2026-09-24T00:00:00Z" };
+		const other: SessionArtifact = { kind: "file", name: "data.json", path: "data.json", rawUrl: "http://127.0.0.1:3002/data.json?raw=true", size: 2, updatedAt: "2026-09-24T00:00:00Z" };
 		renderView(<SessionArtifactsView hostId="remote-1" request={{ key: 1, path: "data.json" }} session={session([other])} />);
 
 		await userEvent.click(screen.getByRole("button", { name: "data.json" }));
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history", "Copy contents", "Delete artifact"]);
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history", "Copy contents", "Download", "Delete artifact"]);
 		await userEvent.click(screen.getByRole("menuitem", { name: "Copy contents" }));
 
 		await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("contents of data.json"));
