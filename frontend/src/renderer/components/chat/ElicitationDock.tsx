@@ -580,7 +580,7 @@ function FormRequest({
 								// field borrows it as its accessible name instead of printing it.
 								labelledBy={questionGroups && index === 0 ? headerId : undefined}
 								rows={Boolean(questionGroups)}
-								otherOf={questionGroups && index > 0 ? (visibleProperties[0]?.[1].type === "array" ? "checkbox" : "radio") : undefined}
+								otherOf={questionGroups && index > 0 ? otherKind(visibleProperties[0], name, otherAnswers) : undefined}
 								onChange={(value) => {
 									// A choice and its marked "Other" answer are alternatives: picking
 									// one clears the other so it is always clear which one is sent.
@@ -708,8 +708,8 @@ function FormField({
 	labelledBy?: string;
 	/** Draw choices and free text as dock rows rather than a labelled form field. */
 	rows?: boolean;
-	/** A question's "Other" answer, marked like that question's choices. */
-	otherOf?: "radio" | "checkbox";
+	/** A question's "Other" answer: marked like its choices when it replaces them, unmarked when it is kept beside them. */
+	otherOf?: OtherKind;
 	onChange: (value: InputValue) => void;
 }) {
 	const label = propertyLabel([name, property]);
@@ -883,16 +883,16 @@ function FormField({
 			);
 		}
 
-		const written = String(text).trim() !== "";
+		const picked = otherOf !== "independent" && String(text).trim() !== "";
 		return (
 			<>
 				<div
 					className={cn(
 						"mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
-						written && "bg-logo-accent/[0.1]",
+						picked && "bg-logo-accent/[0.1]",
 					)}
 				>
-					<ChoiceMark kind={otherOf} checked={written} />
+					{otherOf === "independent" ? <span aria-hidden="true" className="size-4 shrink-0" /> : <ChoiceMark kind={otherOf} checked={picked} />}
 					<label htmlFor={id} className="sr-only">
 						{label}
 						{required ? " *" : ""}
@@ -962,11 +962,16 @@ function ChoiceMark({ kind, checked }: { kind: "radio" | "checkbox"; checked: bo
 	);
 }
 
+type OtherKind = "radio" | "checkbox" | "independent";
+
+function otherKind(question: PropertyEntry | undefined, field: string, otherAnswers: Map<string, string>): OtherKind {
+	if (!question || otherAnswers.get(question[0]) !== field) return "independent";
+	return question[1].type === "array" ? "checkbox" : "radio";
+}
+
 function focusIsFree(form: HTMLElement): boolean {
 	const active = document.activeElement;
-	if (!active || active === document.body || form.contains(active)) return true;
-	if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return active.value === "";
-	return active instanceof HTMLElement && active.isContentEditable && !active.textContent?.trim();
+	return !active || active === document.body || form.contains(active);
 }
 
 function questionPrompt(question: PropertyEntry, message?: string): string {
