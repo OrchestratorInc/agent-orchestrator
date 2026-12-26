@@ -1606,6 +1606,12 @@ type ChatTurnSettingsValidator interface {
 	ValidateTurnSettings(settings ChatTurnSettings) error
 }
 
+// ChatApprovalModeReporter is optionally implemented by a live conversation
+// whose provider can run an approval mode under another mode's id.
+type ChatApprovalModeReporter interface {
+	ProviderModeFor(mode PermissionMode) string
+}
+
 // ChatApprovalModeSetter is optionally implemented by a live conversation so an
 // approval-mode change saved mid-turn takes effect before the next permission request.
 type ChatApprovalModeSetter interface {

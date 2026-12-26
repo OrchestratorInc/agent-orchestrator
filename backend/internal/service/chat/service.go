@@ -3535,6 +3535,9 @@ func (s *Service) setConfigOptionLocked(
 	}
 	options = permissionConfigOptions(record.Harness, options)
 	settings, _ := settingsFromConfigOptions(record.Harness, previous, options, approvalFixed)
+	if configID != "mode" && runsApprovalMode(controller.conv, options, previous.ApprovalMode) {
+		settings.ApprovalMode = previous.ApprovalMode
+	}
 	if configID == "mode" && !approvalFixed {
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
 			settings.ApprovalMode = mode
@@ -3616,6 +3619,19 @@ func restoreOpenCodeMode(ctx context.Context, conv ports.ChatConversation, mode 
 		}
 	}
 	return errors.Errorf("restore OpenCode mode %q: provider did not confirm selected mode", mode)
+}
+
+// runsApprovalMode reports whether the provider's mode is the one it uses for approval, which can carry another
+// mode's name: Claude runs Full access as acceptEdits when it is root.
+func runsApprovalMode(conv ports.ChatConversation, options []ports.ChatConfigOption, approval domain.PermissionMode) bool {
+	reporter, ok := conv.(ports.ChatApprovalModeReporter)
+	if !ok || approval == "" {
+		return false
+	}
+	mode := reporter.ProviderModeFor(approval)
+	return mode != "" && slices.ContainsFunc(options, func(option ports.ChatConfigOption) bool {
+		return option.ID == "mode" && option.Current.Select == mode
+	})
 }
 
 // explicitModeApproval applies a mode the user picked through the config-option

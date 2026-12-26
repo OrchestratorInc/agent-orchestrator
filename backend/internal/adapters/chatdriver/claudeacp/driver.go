@@ -219,9 +219,16 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
 			return claudecode.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
 		},
-		ServedModel:    aliases.servedModel,
-		SessionMeta:    claudeSessionMeta,
-		SessionMode:    claudeSessionMode,
+		ServedModel: aliases.servedModel,
+		SessionMeta: claudeSessionMeta,
+		PermissionNotice: func(cfg acpdriver.LaunchConfig, permission ports.PermissionMode) string {
+			return claudecode.RootPermissionNotice(permission, cfg.Env)
+		},
+		SessionModeForAgent: func(cfg acpdriver.LaunchConfig, _ acpsdk.InitializeResponse) func(ports.PermissionMode) string {
+			return func(permission ports.PermissionMode) string {
+				return claudeSessionMode(claudecode.EffectivePermissions(permission, cfg.Env))
+			}
+		},
 		SessionOptions: claudeSessionOptions,
 		ValidateModel: func(ctx context.Context, _ acpdriver.LaunchConfig, model string) error {
 			return claudeValidateModel(ctx, plugin, model)

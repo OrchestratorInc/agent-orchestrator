@@ -136,6 +136,29 @@ func TestEmptyTurnNoticeOnlyOnSuccessfulEmptyTurn(t *testing.T) {
 	}
 }
 
+func TestPermissionNoticeShowsOnceForTheAffectedMode(t *testing.T) {
+	conv := &conversation{
+		sessionID: "session-1", permissionMode: ports.PermissionModeAuto,
+		permissionNotice: func(mode ports.PermissionMode) string {
+			if mode == ports.PermissionModeBypassPermissions {
+				return "Full access is unavailable."
+			}
+			return ""
+		},
+		events: make(chan ports.ChatEvent, 8), log: slog.New(slog.DiscardHandler),
+	}
+	conv.emitPermissionNotice("turn-1")
+	conv.permissionMode = ports.PermissionModeBypassPermissions
+	conv.emitPermissionNotice("turn-2")
+	conv.emitPermissionNotice("turn-3")
+	if len(conv.events) != 1 {
+		t.Fatalf("notices = %d, want 1", len(conv.events))
+	}
+	if event := <-conv.events; event.ProviderTurnID != "turn-2" || event.ActivityKind != domain.ActivityKindSystem || event.Summary != "Full access is unavailable." {
+		t.Fatalf("notice = %#v", event)
+	}
+}
+
 func TestEmptyTurnNoticeRequiresConfiguredBinding(t *testing.T) {
 	conv := &conversation{
 		sessionID: "session-1", activeTurn: "turn-1",

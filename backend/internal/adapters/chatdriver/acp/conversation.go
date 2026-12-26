@@ -329,6 +329,8 @@ type conversation struct {
 	legacyMode         bool
 	fixedAgentMode     bool
 	emptyTurnNotice    string
+	permissionNotice   func(ports.PermissionMode) string
+	permissionNoticed  bool
 	turnHadOutput      bool
 	liveState          *persistenthost.ACPState
 	hasDurableTurns    bool
@@ -485,6 +487,7 @@ var _ ports.ChatProviderEventAcknowledger = (*conversation)(nil)
 var _ ports.ChatEndpointRefresher = (*conversation)(nil)
 var _ ports.ChatCompactor = (*conversation)(nil)
 var _ ports.ChatTurnSettingsValidator = (*conversation)(nil)
+var _ ports.ChatApprovalModeReporter = (*conversation)(nil)
 var _ acpsdk.Client = (*conversation)(nil)
 var _ acpsdk.ClientExperimental = (*conversation)(nil)
 var _ acpsdk.ExtensionMethodHandler = (*conversation)(nil)
@@ -1041,6 +1044,16 @@ func (c *conversation) ValidateTurnSettings(settings ports.ChatTurnSettings) err
 	return validateSettings(initialPermission, settings)
 }
 
+func (c *conversation) ProviderModeFor(mode ports.PermissionMode) string {
+	c.mu.Lock()
+	modeFor := c.modeFor
+	c.mu.Unlock()
+	if modeFor == nil {
+		return ""
+	}
+	return modeFor(mode)
+}
+
 func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint64) {
 	if mode == "" {
 		return
@@ -1410,9 +1423,34 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 	return nil
 }
 
+func (c *conversation) emitPermissionNotice(turnID string) {
+	if c.permissionNotice == nil {
+		return
+	}
+	c.mu.Lock()
+	notice := ""
+	if !c.permissionNoticed {
+		notice = c.permissionNotice(c.permissionMode)
+		c.permissionNoticed = notice != ""
+	}
+	c.mu.Unlock()
+	if notice == "" {
+		return
+	}
+	detail, _ := json.Marshal(map[string]string{"text": notice})
+	c.emit(ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+		// One id per session, so a relaunch updates the same row.
+		ProviderItemID: c.providerItemID("permission-notice"),
+		ActivityKind:   domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusCompleted,
+		Summary: notice, Detail: detail,
+	})
+}
+
 func (c *conversation) runTurn(ctx context.Context, sessionID string, turn preparedTurn) {
 	c.settleEndedCycle(turn.endedCycle)
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.id})
+	c.emitPermissionNotice(turn.id)
 	// A subagent an earlier turn launched can take more work in this one.
 	c.pollSubagentRecords()
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerBusy})

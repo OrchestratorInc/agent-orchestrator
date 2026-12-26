@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -128,10 +130,10 @@ type Config struct {
 	// SessionMode maps AO's approval vocabulary onto this ACP agent's mode ids.
 	// Empty means "leave the provider/user default unchanged".
 	SessionMode func(ports.PermissionMode) string
-	// SessionModeForAgent picks the mode mapping from the handshake, for a
-	// harness whose ACP servers name their modes differently. It overrides
+	// SessionModeForAgent picks the mode mapping from the launch and handshake,
+	// for a harness whose modes depend on either. It overrides
 	// SessionMode when it returns a mapping.
-	SessionModeForAgent func(acpsdk.InitializeResponse) func(ports.PermissionMode) string
+	SessionModeForAgent func(LaunchConfig, acpsdk.InitializeResponse) func(ports.PermissionMode) string
 	// SuppressSessionModes drops the agent's mode surfaces from the
 	// config-option catalog: the legacy session-mode list and any
 	// mode-category config option. It is for agents whose modes are pure
@@ -165,6 +167,8 @@ type Config struct {
 	// turn that completes without visible output. It does not infer a failure or
 	// demand reauthentication from an ambiguous empty response.
 	EmptyTurnNotice string
+	// PermissionNotice explains a permission the agent cannot honor; the chat shows it once.
+	PermissionNotice func(LaunchConfig, ports.PermissionMode) string
 	// SplitModelVariant maps a model id the session does not offer onto the base
 	// model it may offer instead, plus the option that selects the variant. Set
 	// it for agents that moved a suffix of their model ids into its own option.
@@ -749,6 +753,29 @@ func withoutModeOptions(options []acpsdk.SessionConfigOption) []acpsdk.SessionCo
 // Harness identifies the AO harness this ACP transport adapts.
 func (d *Driver) Harness() domain.AgentHarness { return d.cfg.Harness }
 
+func sandboxValue(env map[string]string) string {
+	value, ok := env["IS_SANDBOX"]
+	if !ok {
+		value = os.Getenv("IS_SANDBOX")
+	}
+	if value == "" {
+		return "0"
+	}
+	return value
+}
+
+// launchedConfig restores the IS_SANDBOX value the provider started with; hosts from before it was recorded keep cfg's.
+func (p *process) launchedConfig(cfg LaunchConfig) LaunchConfig {
+	if p.sandbox == "" {
+		return cfg
+	}
+	env := map[string]string{}
+	maps.Copy(env, cfg.Env)
+	env["IS_SANDBOX"] = p.sandbox
+	cfg.Env = env
+	return cfg
+}
+
 // sessionPolicy picks the mode mapping and permission policy for a launch.
 func (d *Driver) sessionPolicy(
 	cfg LaunchConfig,
@@ -758,7 +785,7 @@ func (d *Driver) sessionPolicy(
 		session := d.cfg.ReadOnly(cfg)
 		return func(ports.PermissionMode) string { return session.Mode }, d.cfg.SessionOptions, session.PermissionPolicy
 	}
-	modeFor, optionsFor := d.sessionMode(init), d.cfg.SessionOptions
+	modeFor, optionsFor := d.sessionMode(cfg, init), d.cfg.SessionOptions
 	if !d.asksForEdits(cfg) {
 		return modeFor, optionsFor, d.cfg.PermissionPolicy
 	}
@@ -963,7 +990,7 @@ func (d *Driver) openNewSession(
 	if resp.SessionId == "" {
 		return errors.New("ACP session/new returned no session id")
 	}
-	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	modeFor, optionsFor, permissionFor := d.sessionPolicy(conv.proc.launchedConfig(launchCfg), init)
 	conv.start(
 		string(resp.SessionId), d.sessionCapabilities(init),
 		modeFor, optionsFor, permissionFor,
@@ -1139,7 +1166,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// frames still file under their launches. Restored before the reader
 		// gate opens, ahead of any frame.
 		conv.restoreAnnouncedSubagents(live.ClientState)
-		modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
+		modeFor, optionsFor, permissionFor := d.sessionPolicy(conv.proc.launchedConfig(launchCfg), init)
 		conv.start(
 			cfg.ProviderConversationID, d.sessionCapabilities(init),
 			modeFor, optionsFor, permissionFor,
@@ -1298,7 +1325,7 @@ func (d *Driver) resumeSession(
 		}
 	}
 	conv.hasDurableTurns = cfg.HasPriorTurns
-	modeFor, optionsFor, permissionFor := d.sessionPolicy(launchCfg, init)
+	modeFor, optionsFor, permissionFor := d.sessionPolicy(conv.proc.launchedConfig(launchCfg), init)
 	conv.start(
 		cfg.ProviderConversationID, d.sessionCapabilities(init),
 		modeFor, optionsFor, permissionFor,
@@ -1457,6 +1484,10 @@ func (d *Driver) initialize(
 	conv.promptResponseFailure = d.cfg.PromptResponseFailure
 	conv.fixedAgentMode = d.cfg.FixedAgentMode
 	conv.emptyTurnNotice = d.cfg.EmptyTurnNotice
+	if d.cfg.PermissionNotice != nil && !cfg.ReadOnly && !d.asksForEdits(cfg) {
+		launched := proc.launchedConfig(cfg)
+		conv.permissionNotice = func(mode ports.PermissionMode) string { return d.cfg.PermissionNotice(launched, mode) }
+	}
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
@@ -1568,6 +1599,7 @@ func (d *Driver) initialize(
 	init, err := conv.conn.Initialize(initCtx, acpsdk.InitializeRequest{
 		Meta: map[string]any{
 			persistenthost.ACPInitialPermissionsMetaKey: string(ports.NormalizePermissionMode(cfg.Permissions)),
+			persistenthost.ACPSandboxMetaKey:            proc.sandbox,
 		},
 		ProtocolVersion: acpsdk.ProtocolVersionNumber,
 		ClientInfo: &acpsdk.Implementation{
@@ -1632,7 +1664,7 @@ func (d *Driver) connectProcess(
 	}
 	owner, _ := json.Marshal(ownerParts)
 	identity := fmt.Sprintf("%x", sha256.Sum256(owner))
-	var preparedBrowserCapability string
+	var preparedBrowserCapability, sandbox string
 	var initialLaunch *Launch
 	hostConfig := persistenthost.Config{
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath,
@@ -1656,6 +1688,7 @@ func (d *Driver) connectProcess(
 			if launch.Command == "" {
 				return persistenthost.PreparedProvider{}, errors.Errorf("%w: ACP launch command is empty", ports.ErrChatDriverUnavailable)
 			}
+			sandbox = sandboxValue(launch.Env)
 			if d.cfg.AfterInitialize != nil {
 				initialLaunch = &launch
 			}
@@ -1690,10 +1723,17 @@ func (d *Driver) connectProcess(
 	if browserCapability == "" {
 		browserCapability = cfg.Env["AO_BROWSER_CAPABILITY"]
 	}
+	if transport.Reconnected {
+		sandbox = ""
+		if transport.ACPState != nil {
+			sandbox = transport.ACPState.Sandbox
+		}
+	}
 	proc := &process{
 		stdin: transport.Stdin, stdout: gate, gate: gate,
 		shared: transport.SharedClaude, reconnected: transport.Reconnected,
 		browserCapability: browserCapability,
+		sandbox:           sandbox,
 		initialLaunch:     initialLaunch,
 		acpState:          transport.ACPState,
 	}
@@ -1720,9 +1760,9 @@ func cloneCapabilities(in ports.ChatCapabilities) ports.ChatCapabilities {
 
 // sessionMode returns the binding's mode mapping for the agent that answered
 // the handshake.
-func (d *Driver) sessionMode(init acpsdk.InitializeResponse) func(ports.PermissionMode) string {
+func (d *Driver) sessionMode(cfg LaunchConfig, init acpsdk.InitializeResponse) func(ports.PermissionMode) string {
 	if d.cfg.SessionModeForAgent != nil {
-		if modeFor := d.cfg.SessionModeForAgent(init); modeFor != nil {
+		if modeFor := d.cfg.SessionModeForAgent(cfg, init); modeFor != nil {
 			return modeFor
 		}
 	}

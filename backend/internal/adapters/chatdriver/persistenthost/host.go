@@ -78,6 +78,8 @@ const (
 	// ACPInitialPermissionsMetaKey records the process-launch approval policy,
 	// which can differ from mutable session settings after reconnect.
 	ACPInitialPermissionsMetaKey = "ao.initialPermissions"
+	// ACPSandboxMetaKey records the IS_SANDBOX value the provider was launched with.
+	ACPSandboxMetaKey = "ao.sandbox"
 	// ACPSteerPromptMetaKey marks a session/prompt that steers the running turn
 	// (acp.SteerPrompt). The host admits it while the turn's prompt is active,
 	// and the turn's result is the answer of the last of its prompts to return.
@@ -165,6 +167,7 @@ type PreparedProvider struct {
 // without initializing or resuming the same live provider a second time.
 type ACPState struct {
 	InitialPermissions   string          `json:"initialPermissions,omitempty"`
+	Sandbox              string          `json:"sandbox,omitempty"`
 	InitializeResult     json.RawMessage `json:"initializeResult,omitempty"`
 	SessionResult        json.RawMessage `json:"sessionResult,omitempty"`
 	SessionID            string          `json:"sessionId,omitempty"`

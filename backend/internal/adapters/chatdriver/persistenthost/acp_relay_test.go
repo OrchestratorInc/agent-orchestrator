@@ -134,7 +134,7 @@ func TestACPRelayKeepsClientStateForReconnect(t *testing.T) {
 func TestACPRelayReclaimsPromptAcrossAttachment(t *testing.T) {
 	relay := newTestACPRelay(t)
 
-	providerInit := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`+"\n"), 1)
+	providerInit := relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"_meta":{"ao.sandbox":"1"}}}`+"\n"), 1)
 	initID := frameID(t, providerInit)
 	clientInit, journaled := relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+initID+`,"result":{"protocolVersion":1,"agentCapabilities":{},"agentInfo":{"name":"fake","version":"1"}}}`+"\n"), 1, true)
 	if journaled || frameID(t, clientInit) != "1" {
@@ -159,7 +159,7 @@ func TestACPRelayReclaimsPromptAcrossAttachment(t *testing.T) {
 	}
 
 	state := relay.snapshot()
-	if state.SessionID != "session-live" || state.ActivePrompt ||
+	if state.SessionID != "session-live" || state.ActivePrompt || state.Sandbox != "1" ||
 		state.PendingResultEventID == "" || len(state.InitializeResult) == 0 {
 		t.Fatalf("reconnect state = %+v", state)
 	}
