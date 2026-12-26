@@ -55,3 +55,31 @@ func TestPasswordMatches(t *testing.T) {
 		t.Fatal("expected mismatch")
 	}
 }
+
+// A status read opens the file while a save replaces it. On Windows the replace
+// failed with "Access is denied" until Save tried the move again.
+func TestSaveWhileAnotherGoroutineLoads(t *testing.T) {
+	path := Path(t.TempDir())
+	if err := Save(path, State{Enabled: true, Password: "pw", LastPort: 3011}); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_, _ = Load(path)
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := range 300 {
+		if err := Save(path, State{Enabled: true, Password: "pw", LastPort: 3000 + i}); err != nil {
+			t.Fatalf("save %d: %v", i, err)
+		}
+	}
+}

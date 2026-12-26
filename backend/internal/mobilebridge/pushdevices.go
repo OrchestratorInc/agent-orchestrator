@@ -388,5 +388,5 @@ func (r *DeviceRegistry) persistLocked() error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, r.path)
+	return replaceFile(tmpName, r.path)
 }

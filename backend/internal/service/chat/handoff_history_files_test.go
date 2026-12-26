@@ -3,6 +3,7 @@ package chat
 import (
 	"crypto/md5" //nolint:gosec // matches Cursor's folder naming.
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,12 +29,25 @@ func TestHandoffHistoryFilesPointAtAgentsAOHasNoAnswersFor(t *testing.T) {
 	}
 	kimiDir := filepath.Join(data, "kimi", "sessions", "wd_scratch-1_x", "session_a")
 	write(filepath.Join(kimiDir, "agents", "main", "wire.jsonl"), "{}\n")
+	// The index is JSON, so a Windows path needs its backslashes escaped.
+	index := func(entry map[string]any) string {
+		line, err := json.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(line) + "\n"
+	}
 	write(filepath.Join(data, "kimi", "session_index.jsonl"),
-		`{"sessionId":"session_gone","sessionDir":"`+filepath.Join(data, "kimi", "gone")+`","workDir":"`+workspace+`"}`+"\n"+
-			`{"sessionId":"session_gone","deleted":true}`+"\n"+
-			`{"sessionId":"session_a","sessionDir":"`+kimiDir+`","workDir":"`+workspace+`"}`+"\n"+
-			`{"sessionId":"session_b","sessionDir":"`+filepath.Join(data, "other")+`","workDir":"/elsewhere"}`+"\n")
-	write(filepath.Join(home, ".factory", "sessions", strings.ReplaceAll(workspace, "/", "-"), "d1.jsonl"), "{}\n")
+		index(map[string]any{"sessionId": "session_gone", "sessionDir": filepath.Join(data, "kimi", "gone"), "workDir": workspace})+
+			index(map[string]any{"sessionId": "session_gone", "deleted": true})+
+			index(map[string]any{"sessionId": "session_a", "sessionDir": kimiDir, "workDir": workspace})+
+			index(map[string]any{"sessionId": "session_b", "sessionDir": filepath.Join(data, "other"), "workDir": "/elsewhere"}))
+	// Droid names the folder from the workspace path. A Windows drive path gives a
+	// name with a colon. That folder cannot exist on Windows, so the check that a
+	// Droid chat is skipped when Droid answered has nothing to skip there.
+	if folder := droidFolder(workspace); !strings.Contains(folder, ":") {
+		write(filepath.Join(home, ".factory", "sessions", folder, "d1.jsonl"), "{}\n")
+	}
 	key := md5.Sum([]byte(workspace)) //nolint:gosec // matches Cursor's folder naming.
 	write(filepath.Join(home, ".cursor", "chats", hex.EncodeToString(key[:]), "c1", "store.db"), "db")
 
@@ -65,7 +79,11 @@ func TestHandoffHistoryFilesSkipChatsOlderThanTheSession(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	workspace := filepath.Join(home, "worktrees", "scratch-1")
-	old := filepath.Join(home, ".factory", "sessions", strings.ReplaceAll(workspace, "/", "-"), "old.jsonl")
+	folder := droidFolder(workspace)
+	if strings.Contains(folder, ":") {
+		t.Skip("Droid's folder name for a Windows drive path holds a colon, so the old chat cannot exist")
+	}
+	old := filepath.Join(home, ".factory", "sessions", folder, "old.jsonl")
 	if err := os.MkdirAll(filepath.Dir(old), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -81,4 +99,9 @@ func TestHandoffHistoryFilesSkipChatsOlderThanTheSession(t *testing.T) {
 	if files := s.handoffHistoryFiles(record, nil); len(files) != 0 {
 		t.Fatalf("files = %+v, want none: Droid never ran in this session", files)
 	}
+}
+
+// droidFolder is the folder name that the product looks for.
+func droidFolder(workspace string) string {
+	return strings.ReplaceAll(workspace, string(filepath.Separator), "-")
 }
