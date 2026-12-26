@@ -156,6 +156,7 @@ function MoveRequestCard({ session, request, start }: { session: WorkspaceSessio
 		<Row
 			icon={<ArrowRightLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 			title={orchestrator ? t("moveRequest.titleProject", { project: session.workspaceName }) : t("moveRequest.title")}
+			wrap={targets.length === 0}
 			detail={targets.length === 0 ? reason ?? t("moveRequest.noTarget") : request.reason || undefined}
 		>
 			{targets.length > 1 && choice ? (
@@ -174,13 +175,13 @@ function MoveRequestCard({ session, request, start }: { session: WorkspaceSessio
 	);
 }
 
-export function Row({ icon, title, detail, alert = false, children }: { icon: ReactNode; title: string; detail?: string; alert?: boolean; children?: ReactNode }) {
+export function Row({ icon, title, detail, alert = false, wrap = alert, children }: { icon: ReactNode; title: string; detail?: string; alert?: boolean; wrap?: boolean; children?: ReactNode }) {
 	const [row, setRow] = useState<HTMLElement | null>(null);
 	const clearance = useHarnessUpdateNoticeClearance(row);
 	return (
 		<div ref={setRow} role={alert ? "alert" : "status"} aria-atomic="true" style={clearance ? { paddingRight: clearance + 16 } : undefined} className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4 py-2" data-session-banner="" data-testid="move-banner">
 			{icon}
-			<p className={alert ? "min-w-0 flex-1 text-xs leading-snug" : "min-w-0 flex-1 truncate text-xs"}>
+			<p className={wrap ? "min-w-0 flex-1 text-xs leading-snug" : "min-w-0 flex-1 truncate text-xs"}>
 				<span className={alert ? "font-medium text-destructive" : "font-medium"}>{title}</span>
 				{detail ? <span className="text-muted-foreground"> · {detail}</span> : null}
 			</p>
