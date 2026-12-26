@@ -74,3 +74,33 @@ export function limitWindowPace(window: Pick<AgentAccountLimitWindow, "resetsAt"
 	const reset = Date.parse(window.resetsAt);
 	return paceToReset(reset - window.durationMinutes * 60_000, reset, Date.parse(fetchedAt), window.usedPercent);
 }
+
+/** Share of a limit window still available, clamped to 0-100. */
+export function headroomPercent(value: number): number {
+	return 100 - usedPercent(value);
+}
+
+export type WindowPool = {
+	/** The window's name, the same across a provider's accounts ("5-hour", "Weekly"). */
+	label: string;
+	/** Room left across the accounts that report this window. */
+	left: number;
+	/** 100 for each of those accounts. */
+	total: number;
+};
+
+/**
+ * Pools a provider's accounts per window name, each account worth 100%, so an
+ * empty account is never averaged away and 5-hour and weekly room never mix.
+ * In the order the accounts report them; empty when no account reports a window.
+ */
+export function providerPool(accounts: readonly AgentAccount[]): WindowPool[] {
+	const pools: WindowPool[] = [];
+	for (const window of accounts.flatMap((account) => account.limits?.windows ?? [])) {
+		let pool = pools.find((candidate) => candidate.label === window.label);
+		if (!pool) pools.push((pool = { label: window.label, left: 0, total: 0 }));
+		pool.left += 100 - usedPercent(window.usedPercent);
+		pool.total += 100;
+	}
+	return pools;
+}
