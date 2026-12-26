@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 	"io"
 	"os"
 	"os/exec"
@@ -11,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestManagedCleanupRetainsDetachedNativeProcessRelease(t *testing.T) {

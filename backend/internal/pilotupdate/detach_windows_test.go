@@ -6,8 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"time"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"

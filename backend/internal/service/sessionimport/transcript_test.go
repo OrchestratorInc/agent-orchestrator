@@ -88,7 +88,7 @@ func TestCodexResponseOnlyRolloutDropsInjectedContext(t *testing.T) {
 
 func TestCodexRolloutIdentity(t *testing.T) {
 	meta := func(id, source string) string {
-		return `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"`+workRepoJSON+`","source":` + source + `}}` + "\n"
+		return `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"` + workRepoJSON + `","source":` + source + `}}` + "\n"
 	}
 	prompt := `{"type":"event_msg","payload":{"type":"user_message","message":"hello"}}` + "\n"
 	ancestor := "01a00000-0000-7000-8000-000000000000"
@@ -168,8 +168,8 @@ func TestCodexCompressedAndSegmentedThread(t *testing.T) {
 func TestClaudeTranscriptShapes(t *testing.T) {
 	id := "6d842f77-b1fe-49f3-8585-8946df267bae"
 	big := strings.Repeat("x", 4<<20) // parsed, never retained
-	body := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"` + id + `","cwd":"`+workRepoJSON+`","message":{"role":"user","content":"start the refactor"}}
-{"type":"assistant","uuid":"a1","parentUuid":"u1","cwd":"`+workRepoJSON+`","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":"hidden"}]}}
+	body := `{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"` + id + `","cwd":"` + workRepoJSON + `","message":{"role":"user","content":"start the refactor"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","cwd":"` + workRepoJSON + `","message":{"id":"m1","role":"assistant","content":[{"type":"thinking","thinking":"hidden"}]}}
 {"type":"assistant","uuid":"a1b","parentUuid":"a1","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Working on it."}]}}
 {"type":"assistant","uuid":"a1c","parentUuid":"a1b","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{}}]}}
 {"type":"user","uuid":"tool","parentUuid":"a1c","message":{"role":"user","content":[{"type":"tool_result","content":"` + big + `"}]}}

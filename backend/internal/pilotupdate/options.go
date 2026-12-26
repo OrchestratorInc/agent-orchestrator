@@ -25,7 +25,7 @@ type Options struct {
 	GUI bool
 	// NodeDir holds a supported Node (22 to 24) for the app build. Empty uses PATH.
 	NodeDir string
-	Exec               Exec
+	Exec    Exec
 	// Smoke starts the staged build and checks that it is healthy. nil uses the
 	// real check.
 	Smoke func(ctx context.Context, o Options, stagedBin, sha string) error
