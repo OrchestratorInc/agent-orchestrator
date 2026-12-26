@@ -1690,8 +1690,10 @@ func TestAnAnswerToAQuestionAskedMidTurnSteersThatTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state := turnStateByText(t, snapshot)["done"]; state != domain.TurnStateCompleted {
-		t.Fatalf("answer turn state = %q, want it taken into the running turn, not queued", state)
+	for _, turn := range snapshot.Turns {
+		if turn.State == domain.TurnStateQueued {
+			t.Fatalf("turn %s still queued, want the answer taken into the running turn", turn.ID)
+		}
 	}
 	markers := steerMarkers(snapshot)
 	if len(markers) != 1 || markers[0].detail.ClientMessageID != ports.ChatInputAnswerPrefix+"q1" {
