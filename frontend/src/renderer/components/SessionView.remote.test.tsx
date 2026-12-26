@@ -732,10 +732,10 @@ it("resolves an approval and interrupts Box B despite equal IDs on Box A and loc
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	queryClient.setQueryData(conversationQueryKey("session-1"), "local-sentinel");
 	renderRemoteSession(queryClient, "box-b");
-	const approval = await screen.findByRole("group", { name: "Approval request acp:host:1" });
+	const approval = await screen.findByRole("group", { name: "Do you want to run this command?" });
 	await userEvent.click(within(approval).getByRole("button", { name: /Allow once/ }));
 	await waitFor(() => expect(posts.some((url) => url.endsWith("/conversation/approvals/acp%3Ahost%3A1/resolve"))).toBe(true));
-	await waitFor(() => expect(screen.queryByRole("group", { name: "Approval request acp:host:1" })).not.toBeInTheDocument());
+	await waitFor(() => expect(screen.queryByRole("group", { name: "Do you want to run this command?" })).not.toBeInTheDocument());
 	await userEvent.click(screen.getByRole("button", { name: "Stop turn" }));
 	await waitFor(() => expect(posts).toContain("http://127.0.0.1:4001/api/v1/sessions/session-1/conversation/interrupt"));
 	expect(posts.every((url) => url.startsWith("http://127.0.0.1:4001/"))).toBe(true);
@@ -1205,14 +1205,14 @@ it("refreshes a remote approval after an already-answered 409", async () => {
 	await connectHost("http://box-a:3001");
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	renderRemoteSession(queryClient);
-	const approval = await screen.findByRole("group", { name: "Approval request acp:host:1" });
+	const approval = await screen.findByRole("group", { name: "Do you want to run this command?" });
 	expect(screen.queryByRole("combobox", { name: "Message the agent" })).not.toBeInTheDocument();
 	fireEvent.click(within(approval).getByRole("button", { name: /Allow once/ }));
 	await waitFor(() => expect(decisions).toEqual([{
 		url: "http://127.0.0.1:4000/api/v1/sessions/session-1/conversation/approvals/acp%3Ahost%3A1/resolve",
 		decisionId: "allow-once",
 	}]));
-	await waitFor(() => expect(screen.queryByRole("group", { name: "Approval request acp:host:1" })).not.toBeInTheDocument());
+	await waitFor(() => expect(screen.queryByRole("group", { name: "Do you want to run this command?" })).not.toBeInTheDocument());
 	expect(localPost).not.toHaveBeenCalled();
 	expect(localGet).not.toHaveBeenCalled();
 });

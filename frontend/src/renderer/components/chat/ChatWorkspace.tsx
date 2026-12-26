@@ -166,6 +166,7 @@ import { TerminalPane } from "../TerminalPane";
 import {
 	ActivityRow,
 	ApprovalCard,
+	approvalAnnouncement,
 	AssistantMessage,
 	CompactionMarker,
 	LiveWorkingMarkOverride,
@@ -287,7 +288,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory, questionAnnouncement } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
@@ -8070,7 +8071,7 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): {
 				.reverse()
 				.find(
 					(candidate) =>
-						candidate.status === "running" || (candidate.status === "pending" && !group.blocked && !waiting.has(candidate.id)),
+						candidate.status === "running" || (candidate.status === "pending" && !group.waitingOn && !waiting.has(candidate.id)),
 				);
 	const latest = steps.at(-1);
 	if (!paused && !step && latest?.status === "completed" && !memory.current.doneAtMount.has(latest.id)) {
@@ -8589,7 +8590,7 @@ const TurnGroup = memo(function TurnGroup({
 	const showsLiveRow = Boolean(group.live) && (!quiet || typing || Boolean(group.liveStartupLabel || group.liveProviderFailure));
 	const planStep = group.live && !quiet ? group.plan?.steps.find((step) => step.status === "in_progress")?.text?.trim() || undefined : undefined;
 	const replyReplacesStatus = !quiet && bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
-		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
+		!liveRowTaken && !liveCompaction && !group.waitingOn && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
 	// retry shows in the same row. The setup checklist shares it too, so the handoff
@@ -8607,12 +8608,12 @@ const TurnGroup = memo(function TurnGroup({
 				// says "Thinking" beside the loader rather than only a timer. A turn waiting
 				// on the reader's answer is not thinking, and one writing its reply is
 				// writing, so both keep the timer alone.
-				task={quiet ? undefined : liveTask ? liveTaskLabel(liveTask) : group.live && !group.blocked ? idleTask : undefined}
+				task={quiet ? undefined : liveTask ? liveTaskLabel(liveTask) : group.live && !group.waitingOn ? idleTask : undefined}
 				step={quiet ? undefined : liveStep}
 				call={quiet ? undefined : botCall}
 				planStep={planStep}
 				stepStartedAt={stepStartedAt}
-				blocked={group.live && group.blocked}
+				blocked={Boolean(group.live && group.waitingOn)}
 				compaction={quiet ? undefined : liveCompaction}
 				reconnect={group.liveProviderFailure ? reconnectCopy(group.liveProviderFailure) : undefined}
 				startupPeek={startup && !startup.failed && startup.steps.length > 0 ? <SessionStartup {...startup} /> : undefined}
@@ -8767,7 +8768,7 @@ const TurnGroup = memo(function TurnGroup({
 			    already looking at. */}
 			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live && !quiet} stateKey={group.turnId} /> : null}
 			</TurnResults>
-			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
+			{group.live ? <TurnLiveStatus waitingOn={group.waitingOn} harness={harness} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
 			    turn is not stuck without a way back. A stopped or failed turn carries
 			    it on its outcome's row instead. One whose compaction row already said
@@ -8806,11 +8807,11 @@ const TurnGroup = memo(function TurnGroup({
 });
 
 /** The one live state that has no row of its own: a decision the reader has to make. */
-function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
-	if (!blocked) return null;
+function TurnLiveStatus({ waitingOn, harness }: { waitingOn?: ConversationActivity; harness?: string }) {
+	if (!waitingOn) return null;
 	return (
 		<span role="alert" className="sr-only">
-			The agent is waiting for your decision.
+			The agent is waiting for your decision. {waitingOn.activityKind === "approval" ? approvalAnnouncement(waitingOn) : questionAnnouncement(waitingOn, harness)}
 		</span>
 	);
 }
@@ -9641,7 +9642,8 @@ type TimelineGroup = {
 	liveStartedAt?: string;
 	/** Names the start in place of the timer, such as a Cloud sandbox still coming up. */
 	liveStartupLabel?: string;
-	blocked?: boolean;
+	/** The request this turn is stopped on until the reader answers it. */
+	waitingOn?: ConversationActivity;
 	/** A live provider failure replaces the generic Working label until the turn settles. */
 	liveProviderFailure?: ConversationActivity;
 	/** The provider accepted this turn, so there is history it can be asked to drop. */
@@ -10363,8 +10365,8 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		const orphaned = controllerStopped && turn.state === "running";
 		group.live = turn.state === "running" && !orphaned;
 		group.liveStartedAt = turn.startedAt ?? turn.requestedAt;
-		group.blocked = group.items.some(
-			(item) =>
+		group.waitingOn = group.items.findLast(
+			(item): item is ConversationActivity =>
 				item.kind === "activity" &&
 				(item.activityKind === "approval" || item.activityKind === "user_input") &&
 				item.status === "pending",
@@ -10430,7 +10432,6 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			return [{
 				...segment,
 				live: false,
-				blocked: false,
 				liveProviderFailure: undefined,
 				outcome: undefined,
 				diff: undefined,

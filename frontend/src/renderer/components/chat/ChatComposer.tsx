@@ -4195,7 +4195,16 @@ export const ChatComposer = memo(function ChatComposer({
 	) : discardedUnsent ? (
 		<UnsentMessageStrip discarded onUndo={undoDiscardUnsent} />
 	) : null;
-	const elicitationEnters = useDockEntrance(elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null);
+	const elicitationKey = elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null;
+	const elicitationEnters = useDockEntrance(elicitationKey);
+	const questionHadFocus = useRef(false);
+	const attachQuestion = useCallback((dock: HTMLDivElement) => () => {
+		questionHadFocus.current = dock.contains(document.activeElement);
+	}, []);
+	useEffect(() => {
+		if (questionHadFocus.current) editor.current?.focus();
+		questionHadFocus.current = false;
+	}, [elicitationKey]);
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
 	const suggestMenuOpen = !approval && Boolean(menuShown && trigger);
 	useLayoutEffect(() => {
@@ -4254,6 +4263,8 @@ export const ChatComposer = memo(function ChatComposer({
 					) : null}
 					{elicitation ? (
 						<div
+							key={elicitationKey}
+							ref={attachQuestion}
 							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
 							data-testid="elicitation-composer-dock"
 							data-composer-float-card=""

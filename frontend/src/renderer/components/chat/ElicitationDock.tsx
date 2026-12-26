@@ -43,10 +43,13 @@ export function ElicitationDock({
 	const requestId = activity.requestId;
 	const unavailable = !requestId || !onResolve;
 	const [submitting, setSubmitting] = useState(false);
+	const dockRef = useRef<HTMLDivElement>(null);
 	const [error, setError] = useState<string>();
 
 	async function resolve(action: InputAction, content?: Record<string, unknown>) {
 		if (!requestId || !onResolve || submitting) return;
+		// Sending disables the focused control, which would drop focus to the page.
+		if (dockRef.current?.contains(document.activeElement)) dockRef.current.focus();
 		setSubmitting(true);
 		setError(undefined);
 		try {
@@ -61,10 +64,12 @@ export function ElicitationDock({
 
 	return (
 		<div
+			ref={dockRef}
 			role="group"
+			tabIndex={-1}
 			aria-label="Agent question"
 			data-testid="elicitation-dock"
-			className="elicitation-dock animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
+			className="elicitation-dock outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
@@ -435,14 +440,12 @@ function FormRequest({
 	const formRef = useRef<HTMLFormElement>(null);
 	const shownQuestion = useRef(activeQuestion);
 
-	// Changing question unmounts the focused choice (and Back, on the first
-	// question), which drops focus out of the card. Put it on the new question so
-	// the next number key and Enter still reach it.
+	// A changed question takes focus, so it is read out and the next number key and Enter reach it.
 	useEffect(() => {
 		if (shownQuestion.current === activeQuestion) return;
 		shownQuestion.current = activeQuestion;
 		const form = formRef.current;
-		if (!form || form.contains(document.activeElement)) return;
+		if (!form) return;
 		(form.querySelector<HTMLInputElement>(`${ANSWER}:checked`) ?? form.querySelector<HTMLInputElement>(ANSWER))?.focus();
 	}, [activeQuestion]);
 
@@ -496,7 +499,11 @@ function FormRequest({
 				.map(([name]) => name),
 		);
 		setMissing(absent);
-		if (absent.size > 0) return;
+		if (absent.size > 0) {
+			const answers = [...(formRef.current?.querySelectorAll<HTMLInputElement>(ANSWER) ?? [])];
+			answers.find((input) => absent.has(input.dataset.elicitationAnswer ?? ""))?.focus();
+			return;
+		}
 		if (hasNextQuestion) {
 			setActiveQuestion((current) => current + 1);
 			return;
@@ -743,7 +750,7 @@ function FormField({
 								)}
 							>
 								<input
-									data-elicitation-answer=""
+									data-elicitation-answer={name}
 									type={multi ? "checkbox" : "radio"}
 									name={name}
 									value={option.value}
@@ -780,7 +787,7 @@ function FormField({
 					})}
 				</div>
 				{invalid ? (
-					<p id={errorId} className="px-3 pt-1 text-xs text-destructive">
+					<p id={errorId} role="alert" className="px-3 pt-1 text-xs text-destructive">
 						Choose an answer.
 					</p>
 				) : null}
@@ -798,7 +805,7 @@ function FormField({
 					)}
 				>
 					<input
-						data-elicitation-answer=""
+						data-elicitation-answer={name}
 						type="checkbox"
 						checked={value === true}
 						disabled={disabled}
@@ -818,7 +825,7 @@ function FormField({
 					</span>
 				</label>
 				{invalid ? (
-					<p id={errorId} className={cn("px-3 text-xs text-destructive", rows ? "pb-1" : "pt-1")}>
+					<p id={errorId} role="alert" className={cn("px-3 text-xs text-destructive", rows ? "pb-1" : "pt-1")}>
 						This field is required.
 					</p>
 				) : null}
@@ -829,7 +836,7 @@ function FormField({
 	const numeric = property.type === "number" || property.type === "integer";
 	const control = (
 		<input
-			data-elicitation-answer=""
+			data-elicitation-answer={name}
 			id={id}
 			type={numeric ? "number" : "text"}
 			placeholder={rows ? `${label}…` : undefined}			aria-required={required || undefined}
@@ -873,7 +880,7 @@ function FormField({
 					<span className="min-w-0 flex-1">{control}</span>
 				</div>
 				{invalid ? (
-					<p id={errorId} className="px-3 pb-1 text-xs text-destructive">
+					<p id={errorId} role="alert" className="px-3 pb-1 text-xs text-destructive">
 						This field is required.
 					</p>
 				) : null}
@@ -892,7 +899,7 @@ function FormField({
 			) : null}
 			{control}
 			{invalid ? (
-				<span id={errorId} className="mt-1 block text-xs text-destructive">
+				<span id={errorId} role="alert" className="mt-1 block text-xs text-destructive">
 					This field is required.
 				</span>
 			) : null}
@@ -950,6 +957,14 @@ export function questionForm(properties: PropertyEntry[], harness?: string): Que
 		if (groups) return { groups, promptInTitle: scheme.promptInTitle };
 	}
 	return undefined;
+}
+
+/** The question a pending request shows first, to read aloud. */
+export function questionAnnouncement(activity: ConversationActivity, harness?: string): string {
+	const schema = activity.detail?.schema;
+	const form = questionForm(Object.entries(schema?.properties ?? {}), harness);
+	const first = form?.groups[0]?.[0];
+	return form && first ? questionFormPrompt(form, first, activity.detail?.message) : activity.detail?.message ?? schema?.title ?? activity.summary;
 }
 
 /** The prompt above a question: its description, else a single question's message, else its title. */
