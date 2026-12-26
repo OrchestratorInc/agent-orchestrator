@@ -49,6 +49,7 @@ export function BrowserDownloadsList({
 				const progress = download.totalBytes > 0
 					? Math.min(100, Math.max(0, (download.receivedBytes / download.totalBytes) * 100))
 					: 0;
+				const accessibleProgress = Math.min(Math.round(progress), download.receivedBytes < download.totalBytes ? 99 : 100);
 				const resumableInterrupted = download.status === "interrupted" && Boolean(download.resumable);
 				const active = download.active ?? (
 					download.status === "progressing" || download.status === "paused" || resumableInterrupted
@@ -106,7 +107,7 @@ export function BrowserDownloadsList({
 								</Button>
 							</div>
 						</div>
-						{active ? <div aria-label={t("browser.downloads.progressLabel", { file: download.fileName })} aria-valuemax={100} aria-valuemin={0} aria-valuenow={Math.round(progress)} className="mt-2 h-1 overflow-hidden rounded-full bg-muted" role="progressbar"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${progress}%` }} /></div> : null}
+						{active ? <div aria-label={t("browser.downloads.progressLabel", { file: download.fileName })} aria-valuemax={100} aria-valuemin={0} aria-valuenow={accessibleProgress} className="mt-2 h-1 overflow-hidden rounded-full bg-muted" role="progressbar"><div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${progress}%` }} /></div> : null}
 					</div>
 				);
 			})}
