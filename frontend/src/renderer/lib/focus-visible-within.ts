@@ -99,6 +99,10 @@ export function installFocusVisibleWithin(doc: Document = document): void {
 		keyboard = false;
 		ring(null);
 	}, true);
+	// A menu focuses the item under a moving pointer; a still pointer also gets this event when content moves under it.
+	doc.addEventListener("pointermove", (event) => {
+		if (event.movementX || event.movementY) keyboard = false;
+	}, true);
 	doc.addEventListener("focusin", (event) => ring(keyboard && event.target instanceof Element ? event.target : null), true);
 	const sync = () => syncFocusVisibleWithin(doc);
 	const syncAsync = () => queueMicrotask(sync);

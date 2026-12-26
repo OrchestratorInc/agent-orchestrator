@@ -1150,7 +1150,7 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 }
 
 /* The divider: a 9px hit strip with negative margins, so it takes no room,
- * sitting below the Orchestrators section's bottom margin (mb-2). Its hairline
+ * centred in the Orchestrators section's bottom margin (mb-2). Its hairline
  * (::before) shows while the pointer is anywhere over the sidebar; over the
  * strip itself, the cursor turns to row-resize and the pane split grip
  * (::after) shows. Everything shows at once, with no fade. */
@@ -1163,6 +1163,11 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	flex: none;
 	cursor: row-resize;
 	touch-action: none;
+}
+
+.sidebar-sections-split > .sidebar-section-divider {
+	margin-top: calc(-4.5px - var(--space-1));
+	margin-bottom: calc(-4.5px + var(--space-1));
 }
 
 .notification-row-clear {
@@ -2497,40 +2502,37 @@ textarea,
 	}
 }
 
-/* The same sweep for sidebar rows, where several run at once while a chat is typed in.
-   A masked copy of the title moves with transforms (the inner span cancels the move), so
-   the sweep runs on the compositor instead of repainting each title every frame. The band
-   is 0.75 title widths and its center travels from 1.4 to -0.4 widths, like the gradient. */
-.sidebar-working-shimmer {
+/* Stepped neutral sweep for sidebar rows whose title is still being generated.
+   A masked copy of the fallback title moves with transforms (the inner span cancels
+   the move), so the sweep runs on the compositor instead of repainting every frame. */
+.sidebar-title-shimmer {
 	position: absolute;
 	inset-block: 0;
 	left: -77.5%;
 	width: 180%;
 	pointer-events: none;
 	user-select: none;
-	mask-image: linear-gradient(100deg, transparent 0, black 20.8%, transparent 41.7%);
+	mask-image: linear-gradient(100deg, transparent 0, black 24%, transparent 48%);
 	mask-repeat: no-repeat;
-	animation: sidebar-working-shimmer 2.4s steps(9) infinite;
+	animation: sidebar-title-shimmer 2.2s steps(9) infinite;
 }
 
-.sidebar-working-shimmer > span {
+.sidebar-title-shimmer > span {
 	display: block;
-	animation: sidebar-working-shimmer-counter 2.4s steps(9) infinite;
+	animation: sidebar-title-shimmer-counter 2.2s steps(9) infinite;
 }
 
-.sidebar-working-shimmer > span > span {
+.sidebar-title-shimmer > span > span {
 	display: block;
 	width: calc(100% / 1.8);
 	margin-left: calc(100% * 0.775 / 1.8);
 	overflow: hidden;
 	white-space: nowrap;
-	/* Tinted toward the working blue at low strength, like the row's spinner, so a
-	   working title reads apart from an idle one without a row fill. */
-	color: color-mix(in oklab, var(--color-status-working) 40%, var(--color-foreground));
+	color: var(--color-foreground);
 }
 
-.sidebar-working-shimmer--validating > span > span {
-	color: color-mix(in oklab, var(--color-status-validating) 40%, var(--color-foreground));
+.sidebar-title-reveal {
+	animation: sidebar-title-reveal var(--duration-moderate) var(--ease-out);
 }
 
 .session-spinner {
@@ -2577,33 +2579,42 @@ textarea,
 	}
 }
 
-@keyframes sidebar-working-shimmer {
-	0% { transform: translateX(100%); }
-	12.5% { transform: translateX(95.6%); }
-	25% { transform: translateX(84.4%); }
-	37.5% { transform: translateX(68%); }
+@keyframes sidebar-title-shimmer {
+	0% { transform: translateX(0); }
+	12.5% { transform: translateX(4.4%); }
+	25% { transform: translateX(15.6%); }
+	37.5% { transform: translateX(32%); }
 	50% { transform: translateX(50%); }
-	62.5% { transform: translateX(32%); }
-	75% { transform: translateX(15.6%); }
-	87.5% { transform: translateX(4.4%); }
-	100% { transform: translateX(0); }
+	62.5% { transform: translateX(68%); }
+	75% { transform: translateX(84.4%); }
+	87.5% { transform: translateX(95.6%); }
+	100% { transform: translateX(100%); }
 }
 
-@keyframes sidebar-working-shimmer-counter {
-	0% { transform: translateX(-100%); }
-	12.5% { transform: translateX(-95.6%); }
-	25% { transform: translateX(-84.4%); }
-	37.5% { transform: translateX(-68%); }
+@keyframes sidebar-title-shimmer-counter {
+	0% { transform: translateX(0); }
+	12.5% { transform: translateX(-4.4%); }
+	25% { transform: translateX(-15.6%); }
+	37.5% { transform: translateX(-32%); }
 	50% { transform: translateX(-50%); }
-	62.5% { transform: translateX(-32%); }
-	75% { transform: translateX(-15.6%); }
-	87.5% { transform: translateX(-4.4%); }
-	100% { transform: translateX(0); }
+	62.5% { transform: translateX(-68%); }
+	75% { transform: translateX(-84.4%); }
+	87.5% { transform: translateX(-95.6%); }
+	100% { transform: translateX(-100%); }
+}
+
+@keyframes sidebar-title-reveal {
+	from { opacity: 0; }
+	to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.sidebar-working-shimmer {
+	.sidebar-title-shimmer {
 		display: none;
+	}
+
+	.sidebar-title-reveal {
+		animation: none;
 	}
 }
 
@@ -3077,6 +3088,12 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 @keyframes link-favicon-shimmer {
 	from { mask-position: 100% 0; }
 	to { mask-position: 0% 0; }
+}
+
+/* A word joiner after a link's site icon: a line never breaks between the icon
+   and the link's first letter. Generated, so it is never copied or found. */
+[data-link-favicon]::after {
+	content: "\2060";
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5159,7 +5176,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	& del,
 	& li::marker,
 	& [data-pr-chip] > span.text-muted-foreground,
-	& .bg-chat-file > code {
+	& .bg-chat-file > code,
+	& .chat-human-fold + button {
 		color: inherit;
 	}
 
@@ -5261,10 +5279,10 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	}
 }
 
-/* A bubble arriving in a bubbles chat fades in and scales from 0.96 where it
-   will sit, from the corner nearest its sender: the bot's top left, the
-   user's top right. It does not rise: the view jumps to the end as it lands,
-   so the scale alone says it arrived. */
+/* A reply bubble arriving in a bubbles chat fades in and scales from 0.96
+   where it will sit, from its top left. It does not rise: the view jumps to
+   the end as it lands, so the scale alone says it arrived. The user's own
+   message appears at once. */
 @keyframes chat-bubble-in {
 	from {
 		opacity: 0;
@@ -5277,11 +5295,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
 }
 
-[data-bubble-turn] .chat-human-message-enter {
-	transform-origin: 100% 0;
-	animation: chat-bubble-in var(--duration-moderate) var(--ease-out) both;
-}
-
 /* What the bot is doing sits beside its face, not in a bubble: a reply bubble's
    type and vertical padding with none at the sides, so the line is as tall as a
    line of reply (the padding rule above) and the words start by the face. */
@@ -5291,12 +5304,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 @media (prefers-reduced-motion: reduce) {
 	.chat-reply-enter {
-		animation: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	[data-bubble-turn] .chat-human-message-enter {
 		animation: none;
 	}
 }
@@ -5333,21 +5340,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	}
 	to {
 		opacity: 0;
-	}
-}
-
-.chat-human-message-enter {
-	animation: chat-human-message-in var(--duration-moderate) var(--ease-out) both;
-}
-
-@keyframes chat-human-message-in {
-	from {
-		opacity: 0;
-		transform: translateY(16px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
 	}
 }
 
@@ -5571,10 +5563,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-radius: var(--radius-full);
 	background: color-mix(in srgb, var(--color-text-muted) 40%, transparent);
 	opacity: 0.28;
-	transition:
-		width var(--duration-moderate) var(--ease-out),
-		background-color var(--duration-fast) var(--ease-out),
-		opacity var(--duration-fast) var(--ease-out);
 }
 
 .chat-scroll-marker-hit {
@@ -5629,14 +5617,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-scroll-marker {
-		transition: none;
-	}
-
-	.chat-human-message-enter {
-		animation: none;
-	}
-
 	.chat-human-fold[data-animating] {
 		transition: none;
 	}
@@ -10873,14 +10853,14 @@ html[data-window-hidden="true"] *::after {
 
 [data-working-offscreen] .session-spinner,
 html[data-window-inactive="true"] .session-spinner,
-[data-working-offscreen] :is(.sidebar-working-shimmer, .sidebar-working-shimmer > span),
+[data-working-offscreen] :is(.sidebar-title-shimmer, .sidebar-title-shimmer > span),
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
 	.chat-working-shimmer,
 	.chat-working-sweep,
 	.chat-working-sweep > span,
-	.sidebar-working-shimmer,
-	.sidebar-working-shimmer > span,
+	.sidebar-title-shimmer,
+	.sidebar-title-shimmer > span,
 	.chat-lattice-dot[data-trail-step],
 	.link-favicon-shimmer,
 	.ao-startup-logo,

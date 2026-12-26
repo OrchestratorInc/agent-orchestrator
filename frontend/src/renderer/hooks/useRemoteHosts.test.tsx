@@ -178,10 +178,39 @@ it("keeps healthy hosts visible while rechecking a failed one", async () => {
 	expect(result.current.hosts.find((host) => host.hostId === "box-b")?.status).toBe("connected");
 	await act(async () => {
 		finishB({ hostId: "box-b", label: "Box B", url: "http://box-b:3001", base: "http://127.0.0.1:4000" });
-		failA(new Error("host http://box-a:3001 is offline"));
+		failA(new Error("host http://box-a:3001 is unauthorized"));
 		await refresh;
 	});
 	expect(result.current.hosts.map((host) => [host.hostId, host.status])).toEqual([["box-a", "offline"], ["box-b", "connected"]]);
+});
+
+it("keeps a connected host through unanswered checks, and drops it only after 20 s of them", async () => {
+	vi.useFakeTimers();
+	remotes.list.mockResolvedValue([{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }]);
+	const connect = remotes.connect.getMockImplementation()!;
+	let answering = true;
+	remotes.connect.mockImplementation((url: string, hostId: string) => answering ? connect(url, hostId) : Promise.reject(new Error(`host ${url} is offline`)));
+	useUiStore.setState({ remoteHosts: true });
+	const { result } = renderHook(() => useRemoteHosts());
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(result.current.hosts[0]?.status).toBe("connected");
+	answering = false;
+	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(0); });
+	expect(result.current.hosts[0]).toMatchObject({ status: "connected", missedCheck: true });
+	answering = true;
+	await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+	expect(remotes.connect).toHaveBeenCalledTimes(3);
+	expect(result.current.hosts[0]).not.toHaveProperty("missedCheck");
+	expect(remotes.disconnect).not.toHaveBeenCalled();
+	answering = false;
+	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(19_000); });
+	expect(result.current.hosts[0]?.status).toBe("connected");
+	expect(connectedHosts()).toContain("box-a");
+	await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+	expect(result.current.hosts[0]).toMatchObject({ status: "offline", unreachable: true });
+	expect(result.current.hosts[0]).not.toHaveProperty("missedCheck");
+	expect(remotes.disconnect).toHaveBeenCalledWith("http://box-a:3001");
+	expect(connectedHosts()).not.toContain("box-a");
 });
 
 it("keeps B connected when A's corrupted saved address points at B", async () => {

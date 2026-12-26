@@ -88,6 +88,18 @@ describe("focus-visible-within", () => {
 		other.focus();
 		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
 		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
+		const pointerMove = (movementX: number) => document.dispatchEvent(Object.assign(new Event("pointermove"), { movementX, movementY: 0 }));
+		pointerMove(0);
+		action.focus();
+		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
+		pointerMove(4);
+		expect(action.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
+		other.focus();
+		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown" }));
+		action.focus();
+		other.focus();
+		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(true);
 		document.dispatchEvent(new Event("pointerdown"));
 		expect(other.hasAttribute(KEYBOARD_FOCUS)).toBe(false);
 		action.focus();

@@ -41,6 +41,8 @@ func TestMistypedCommandsAndFlagsSuggestAndHint(t *testing.T) {
 		{args: []string{"session", "lst"}, wantErr: `unknown command "lst" for "ao session"`, suggestion: "ls", hint: "`ao session --help`", code: 2},
 		{args: []string{"session", "ls", "--jsno"}, wantErr: "unknown flag: --jsno", suggestion: "--json", hint: "`ao session ls --help`", code: 2},
 		{args: []string{"session", "-p", "x", "lst"}, wantErr: "unknown shorthand flag: 'p' in -p", hint: "`ao session --help`", code: 2},
+		{args: []string{"kill", "s1"}, wantErr: `unknown command "kill" for "ao"`, suggestion: "session kill", hint: "`ao --help`", code: 1},
+		{args: []string{"list"}, wantErr: `unknown command "list" for "ao"`, suggestion: "session ls", hint: "`ao --help`", code: 1},
 		{args: []string{"help", "session"}},
 		{args: []string{"session", "help"}},
 		{args: []string{"session"}},

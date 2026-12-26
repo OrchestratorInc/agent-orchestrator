@@ -6,9 +6,10 @@ import { botBubbleColorVar } from "../../lib/bot-palette";
 import { botFaceKey, useShareBotFace } from "../../stores/bot-face-store";
 import { useMarkBotChatRead } from "../../stores/session-read-store";
 import type { BotChatStyle } from "../../stores/ui-store";
-import type { SideChatsState } from "../../lib/side-chats";
+import type { SideChatTabs, SideChatsState } from "../../lib/side-chats";
 import type { WorkspaceSession } from "../../types/workspace";
-import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideSubagentLaunches, HideTurnChanges, LiveWorkingMarkOverride, ReportChatSetUp, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import { BubbleReplies, ChatBotIdentity, HideLiveStartup, HideTurnChanges, LiveWorkingMarkOverride, ReportChatSetUp, TurnActionsCopyOnly } from "../chat/ChatTimelineItems";
+import type { SubagentTabsHost } from "../chat/SubagentPanel";
 import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -35,8 +36,11 @@ export type BotChatReaderProps = {
 	connectorsContainer?: HTMLDivElement | null;
 	subagentContainer?: HTMLDivElement | null;
 	onRevealSubagents?: () => void;
+	/** An orchestrator's page: each subagent opens in a tab of its own there. */
+	subagentTabs?: SubagentTabsHost;
 	/** The box in the rail's Side chat tab, where the chat draws its side chats. */
 	sideChatContainer?: HTMLDivElement | null;
+	onSideChatTabsChange?: (tabs: SideChatTabs) => void;
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** Opens the rail's Files tab on what changed. */
 	onOpenFiles?: () => void;
@@ -51,7 +55,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, sideChatContainer, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
+export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, subagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
@@ -70,8 +74,13 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 		openDocked: true,
 		// No composer while the setup questions are open; it comes back once they are answered.
 		hideComposer: setupActive,
+		sideChatContainer,
+		onSideChatsChange,
+		onSideChatTabsChange,
 		onOpenFiles,
 		onOpenArtifact,
+		subagentContainer,
+		onRevealSubagents,
 	};
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
@@ -82,7 +91,6 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 			<TurnActionsCopyOnly.Provider value>
 			<HideTurnChanges.Provider value>
 				<BubbleReplies.Provider value={style === "bubbles"}>
-				<HideSubagentLaunches.Provider value={style === "bubbles" && bot.orchestrator === true && !home.cloud}>
 					<HideLiveStartup.Provider value={hideStartup}>
 					<ReportChatSetUp.Provider value={onSetUp}>
 					{/* Every message goes straight to the bot: none waits in a queue. */}
@@ -102,17 +110,13 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 								{...chat}
 								pullRequestPanelSessions={ops.prSessions ?? ops.sessions.data}
 								connectorsContainer={connectorsContainer}
-								subagentContainer={subagentContainer}
-								onRevealSubagents={onRevealSubagents}
-								sideChatContainer={sideChatContainer}
-								onSideChatsChange={onSideChatsChange}
+								subagentTabs={subagentTabs}
 							/>
 						)}
 						</div>
 					</SendsDirectly.Provider>
 					</ReportChatSetUp.Provider>
 					</HideLiveStartup.Provider>
-				</HideSubagentLaunches.Provider>
 				</BubbleReplies.Provider>
 			</HideTurnChanges.Provider>
 			</TurnActionsCopyOnly.Provider>
