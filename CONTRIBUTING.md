@@ -39,6 +39,8 @@ On fresh Linux setups, prefer `cd frontend && npm run package` unless you have a
 
 ### Bugs and features
 
+For suspected vulnerabilities, follow the [private security reporting instructions](SECURITY.md). Keep details out of public issues and pull requests.
+
 Use the [GitHub issue forms](https://github.com/OrchestratorInc/agent-orchestrator/issues/new/choose) for bugs and feature requests.
 
 Before working on a feature, comment `Can I work on this?` on its issue and
