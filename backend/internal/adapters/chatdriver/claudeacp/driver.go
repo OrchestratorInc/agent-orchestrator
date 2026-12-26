@@ -99,8 +99,9 @@ type claudeLaunchAuthenticator interface {
 func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.ChatDriver {
 	aliases := newClaudeAliasCatalog()
 	return &checkpointDriver{plugin: plugin, ChatDriver: acpdriver.New(acpdriver.Config{
-		Harness:     domain.HarnessClaudeCode,
-		HideCommand: hiddenCommands,
+		Harness:          domain.HarnessClaudeCode,
+		HideCommand:      hiddenCommands,
+		LocateTranscript: claudeTranscriptLocator(plugin),
 		// A live rejection is the ground truth that outranks any cached
 		// verdict, so drop the cache the moment one arrives. This is also the
 		// only auth correction that works for credential sources AO cannot
@@ -240,6 +241,45 @@ func requireClaudeChatVersion(ctx context.Context, binary string) error {
 	return errors.WithStack(&ports.ChatAgentVersionError{
 		Harness: domain.HarnessClaudeCode, Product: "Claude Code", Installed: installed, Minimum: minimumClaudeChatVersion,
 	})
+}
+
+type claudeTranscriptProbe interface {
+	nativeConfigDirResolver
+	NativeConversationExists(context.Context, ports.SessionRef, string, map[string]string) (bool, error)
+}
+
+// claudeTranscriptLocator looks in the folder the launch gave Claude (a walled
+// session has its own), then in the daemon's own and in ~/.claude.
+func claudeTranscriptLocator(plugin claudePlugin) func(context.Context, acpdriver.LaunchConfig) ports.ChatTranscriptLocation {
+	return func(ctx context.Context, cfg acpdriver.LaunchConfig) ports.ChatTranscriptLocation {
+		probe, ok := plugin.(claudeTranscriptProbe)
+		if !ok {
+			return ports.ChatTranscriptUnknown
+		}
+		launched := cfg.Env
+		if root := box.Root(cfg.WorkspacePath); root != "" {
+			launched = map[string]string{"CLAUDE_CONFIG_DIR": filepath.Join(box.State(root), "home", ".claude")}
+		}
+		for i, env := range []map[string]string{launched, nil, {"CLAUDE_CONFIG_DIR": ""}} {
+			dir, err := probe.NativeSessionConfigDir(ctx, env)
+			if err != nil {
+				return ports.ChatTranscriptUnknown
+			}
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(cfg.WorkspacePath, dir)
+			}
+			found, err := probe.NativeConversationExists(ctx, ports.SessionRef{}, cfg.ProviderConversationID, map[string]string{"CLAUDE_CONFIG_DIR": dir})
+			switch {
+			case err != nil:
+				return ports.ChatTranscriptUnknown
+			case found && i == 0:
+				return ports.ChatTranscriptVisible
+			case found:
+				return ports.ChatTranscriptOtherFolder
+			}
+		}
+		return ports.ChatTranscriptAbsent
+	}
 }
 
 func sharesClaudeHost(cfg acpdriver.LaunchConfig, env map[string]string) bool {

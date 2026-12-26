@@ -446,6 +446,20 @@ type ChatStartConfig struct {
 	PromptSuggestions bool
 }
 
+// ChatTranscriptLocation is where a conversation the provider reported missing was found.
+type ChatTranscriptLocation string
+
+const (
+	// ChatTranscriptVisible means it is in the folder the provider was launched with.
+	ChatTranscriptVisible ChatTranscriptLocation = "visible"
+	// ChatTranscriptOtherFolder means it is only in the computer's own folder.
+	ChatTranscriptOtherFolder ChatTranscriptLocation = "other_folder"
+	// ChatTranscriptAbsent means it is in neither.
+	ChatTranscriptAbsent ChatTranscriptLocation = "absent"
+	// ChatTranscriptUnknown means AO could not look.
+	ChatTranscriptUnknown ChatTranscriptLocation = "unknown"
+)
+
 // ChatResumeConfig reattaches to a provider conversation after a restart.
 type ChatResumeConfig struct {
 	// ReconnectOnly forbids launching a replacement provider during a health check.

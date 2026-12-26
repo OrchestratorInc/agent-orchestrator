@@ -1065,7 +1065,7 @@ is no longer running sends nothing.
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.chat.turn_failed` | A Chat turn, event projection, provider error or hibernation wake fails. The same failures go to Sentry | `harness`, `operation`, `reason`, `error_code` |
-| `ao.acp.failed` | An ACP agent fails a start stage or a prompt | `harness`, `stage`, `error_code`, `rpc_code` |
+| `ao.acp.failed` | An ACP agent fails a start stage or a prompt | `harness`, `stage`, `error_code`, `rpc_code`, `had_messages`, `transcript` |
 | `ao.agents.login_failed` | A sign-in started from AO ends failed or timed out | `harness`, `method`, `outcome`, `account` |
 | `ao.agents.check_failed` | An agent's installation or sign-in check could not finish, or the agent's CLI is signed in but its provider rejected the login | `harness`, `check`, `error_code` |
 | `ao.models.failed` | An agent's model list could not be loaded | `harness`, `error_code`, `stale_fallback`, `explicit_refresh` |
@@ -1079,6 +1079,14 @@ is no longer running sends nothing.
   `initialize_retry`, `session_new`, `session_load`, `session_resume`,
   `initial_settings` or `session_prompt`. `rpc_code` is the JSON-RPC error code
   the agent answered with, when it answered with one.
+- A saved session the agent no longer finds (`rpc_code` -32002 on
+  `session_load` or `session_resume`) is sent only when AO cannot recover. A
+  chat that never had a message starts fresh and sends nothing, unless that
+  start fails too. The event then also carries `had_messages`, true when AO
+  knows of earlier messages of the chat and left out otherwise, and `transcript`, where the agent's saved
+  conversation is: `visible` (in the folder the agent was started with),
+  `other_folder` (only in the computer's own folder), `absent` (in neither) or
+  `unknown` (AO did not or could not look; only Claude Code is checked).
 - `error_code` on the Chat, ACP and model events is `prompt_stalled`,
   `history_load_failed`, `resume_failed`, `timeout`, `auth_required`,
   `auth_expired`, `config_missing` (an agent that lists models only from its
