@@ -104,6 +104,7 @@ export function buildStateReport(
 	if (signals.thermal) out.thermal = signals.thermal;
 	if (signals.lidClosedKeepAwake !== undefined) out.lidClosedKeepAwake = signals.lidClosedKeepAwake;
 	if (signals.entitlement) out.entitled = signals.entitlement.entitled;
-	if (signals.entitlement?.freeCloud?.enabled) out.freeCloudMinutesLeft = signals.entitlement.freeCloud.minutesLeft;
+	const free = signals.entitlement?.entitled ? null : signals.entitlement?.freeCloud;
+	if (free?.enabled && (free.eligible || free.exhausted)) out.freeCloudMinutesLeft = free.exhausted ? 0 : free.minutesLeft;
 	return report;
 }

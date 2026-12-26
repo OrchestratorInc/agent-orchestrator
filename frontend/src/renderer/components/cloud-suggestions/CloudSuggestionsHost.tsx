@@ -4,6 +4,7 @@ import { useParams } from "@tanstack/react-router";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGate } from "../../hooks/useCloudGate";
+import { useCloudMeUserId } from "../../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
@@ -12,6 +13,7 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
 import { useFreeCloud, usePublicFreeCloud } from "../../lib/cloud-free";
 import { useCloudSession } from "../../lib/cloud-session";
+import { cloudBillingReport } from "../../lib/cloud-suggestions/cloud-billing";
 import { cloudSuggestionsConfigFor } from "../../lib/cloud-suggestions/config";
 import { agentRequestsQueryKey, fetchAgentRequests, reportRequestOutcome, reportState } from "../../lib/cloud-suggestions/daemon";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
@@ -221,6 +223,10 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	};
 	const envRef = useRef(env);
 	envRef.current = env;
+	const me = useCloudMeUserId(cloudEnabled && signedIn);
+	const plan = { signedIn, selfServeBilling: offering.loaded ? offering.selfServeBilling : undefined, billing: billing.data, readAt: billing.dataUpdatedAt, me };
+	const planRef = useRef(plan);
+	planRef.current = plan;
 
 	const cache = useRef<SignalCache>(new Map());
 	const lastReport = useRef<{ json: string; at: number }>({ json: "", at: 0 });
@@ -268,7 +274,8 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		const json = JSON.stringify(report);
 		if (json !== lastReport.current.json || now - lastReport.current.at > REPORT_EVERY_MS) {
 			lastReport.current = { json, at: now };
-			void reportState(report);
+			const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey);
+			void reportState({ ...report, cloudBilling: cloudBillingReport({ ...planRef.current, now, workspaces }) });
 		}
 		return true;
 	}, []);

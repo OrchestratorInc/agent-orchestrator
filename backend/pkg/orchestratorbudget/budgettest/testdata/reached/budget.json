@@ -1,0 +1,186 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "logins": [
+    {
+      "accountId": "work",
+      "provider": "claude",
+      "label": "work@example.com",
+      "default": true,
+      "status": "known",
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "state": "reached",
+          "usedPercent": 100,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "state": "reached",
+          "usedPercent": 100,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "accountId": "home",
+      "provider": "claude",
+      "label": "home@example.com",
+      "default": false,
+      "status": "known",
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "state": "ok",
+          "usedPercent": 40,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "state": "near",
+          "usedPercent": 91,
+          "resetsAt": "2026-03-07T09:00:00Z",
+          "runsOutAt": "2026-03-04T21:44:00Z"
+        }
+      ]
+    },
+    {
+      "accountId": "codex-main",
+      "provider": "codex",
+      "label": "codex-main@example.com",
+      "default": false,
+      "status": "known",
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "state": "reached",
+          "usedPercent": 97,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "state": "ok",
+          "usedPercent": 12,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    }
+  ],
+  "cloud": {
+    "status": "known",
+    "source": "app",
+    "readAt": "2026-03-04T11:58:00Z",
+    "plan": "pro",
+    "entitled": true,
+    "limited": true,
+    "windows": [
+      {
+        "id": "window",
+        "label": "5-hour",
+        "durationMinutes": 300,
+        "state": "reached",
+        "usedPercent": 100,
+        "usedMinutes": 600,
+        "limitMinutes": 600,
+        "resetsAt": "2026-03-04T14:30:00Z"
+      },
+      {
+        "id": "week",
+        "label": "Weekly",
+        "durationMinutes": 10080,
+        "state": "ok",
+        "usedPercent": 23,
+        "usedMinutes": 700,
+        "limitMinutes": 3000,
+        "resetsAt": "2026-03-08T00:00:00Z"
+      }
+    ],
+    "creditMinutesLeft": 0,
+    "creditsPastLimit": true
+  },
+  "usage": {
+    "since": "2026-03-03T12:00:00Z",
+    "sessions": [
+      {
+        "sessionId": "app-4",
+        "projectId": "app",
+        "title": "Move the importer to streams",
+        "kind": "worker",
+        "harness": "claude-code",
+        "tokens": 2400000,
+        "workedMinutes": 105
+      }
+    ],
+    "others": 0
+  },
+  "quiet": [],
+  "advice": [
+    {
+      "code": "agent_limit_reached",
+      "accountId": "work",
+      "windowId": "seven_day",
+      "options": [
+        {
+          "code": "wait_for_reset",
+          "at": "2026-03-07T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "code": "agent_limit_reached",
+      "accountId": "codex-main",
+      "windowId": "five_hour",
+      "options": [
+        {
+          "code": "wait_for_reset",
+          "at": "2026-03-04T14:00:00Z"
+        }
+      ]
+    },
+    {
+      "code": "cloud_limit_reached",
+      "windowId": "window",
+      "options": [
+        {
+          "code": "run_locally"
+        },
+        {
+          "code": "wait_for_reset",
+          "at": "2026-03-04T14:30:00Z"
+        },
+        {
+          "code": "change_plan",
+          "needsYes": true
+        }
+      ]
+    },
+    {
+      "code": "agent_limit_near",
+      "accountId": "home",
+      "windowId": "seven_day",
+      "options": [
+        {
+          "code": "wait_for_reset",
+          "at": "2026-03-07T09:00:00Z"
+        }
+      ]
+    }
+  ],
+  "unknown": []
+}

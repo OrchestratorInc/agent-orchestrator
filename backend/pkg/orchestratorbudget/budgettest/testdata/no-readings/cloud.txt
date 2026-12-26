@@ -1,0 +1,25 @@
+Budget at Wed Mar 4 12:00 UTC
+
+Agent logins
+  Claude Code: work@example.com (default)
+    unknown, no reading: the provider refused the last check for now
+  Cursor: Team
+    unknown, no reading
+  OpenCode: Router
+    unknown, no reading
+  Claude Code: CI key
+    billed for each token, so it has no limits
+
+Orchestrator Cloud
+  Unknown: the desktop app is signed in but has not sent the plan yet.
+    free time: 42m left
+    read under a minute ago
+
+What used it since Tue 12:00
+  SESSION  TITLE                     AGENT  TOKENS   WORKED
+  app-5    Fix the flaky login test  codex  unknown  40m
+
+Could not be checked: which Cloud machines run.
+
+Advice
+  No known limit is near.

@@ -4,6 +4,7 @@
 
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiClient } from "../api-client";
+import type { CloudBillingReport } from "./cloud-billing";
 import type { StateReport } from "./report";
 import type { AgentSuggestionRequest } from "./types";
 
@@ -41,8 +42,8 @@ export async function reportRequestOutcome(id: string, outcome: RequestOutcome, 
 	}
 }
 
-/** Reports the app's state for `ao cloud advise`; best effort. */
-export async function reportState(report: StateReport): Promise<void> {
+/** Reports the app's state for `ao cloud advise` and `ao budget`; best effort. */
+export async function reportState(report: StateReport & { cloudBilling?: CloudBillingReport }): Promise<void> {
 	try {
 		await apiClient.PUT("/api/v1/desktop/cloud-suggestions/state", { body: report });
 	} catch {

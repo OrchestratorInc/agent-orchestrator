@@ -1,0 +1,125 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "since": "2026-03-03T12:00:00Z",
+  "logins": [
+    {
+      "accountId": "work",
+      "provider": "claude",
+      "label": "work@example.com",
+      "plan": "Max",
+      "default": true,
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "usedPercent": 31,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "usedPercent": 42.4,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "accountId": "codex-main",
+      "provider": "codex",
+      "label": "codex-main@example.com",
+      "plan": "Plus",
+      "default": true,
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "usedPercent": 8,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "usedPercent": 12,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    }
+  ],
+  "cloud": {
+    "source": "login",
+    "plan": {
+      "readAt": "2026-03-04T11:58:00Z",
+      "plan": "pro",
+      "entitled": true,
+      "limited": true,
+      "windowHours": 5,
+      "windowUsedMinutes": 95,
+      "windowLimitMinutes": 600,
+      "windowResetsAt": "2026-03-04T14:30:00Z",
+      "weekUsedMinutes": 700,
+      "weekLimitMinutes": 3000,
+      "weekResetsAt": "2026-03-08T00:00:00Z",
+      "creditMinutesLeft": 240
+    }
+  },
+  "sessions": [
+    {
+      "sessionId": "app-orchestrator",
+      "projectId": "app",
+      "title": "App",
+      "kind": "orchestrator",
+      "harness": "claude-code",
+      "tokens": 90500,
+      "turns": [
+        {
+          "startedAt": "2026-03-04T11:50:00Z",
+          "endedAt": "2026-03-04T11:52:00Z"
+        }
+      ],
+      "activity": "idle",
+      "lastActiveAt": "2026-03-04T08:00:00Z"
+    },
+    {
+      "sessionId": "app-4",
+      "projectId": "app",
+      "title": "Move the importer to streams",
+      "kind": "worker",
+      "harness": "claude-code",
+      "tokens": 2400000,
+      "turns": [
+        {
+          "startedAt": "2026-03-04T09:00:00Z",
+          "endedAt": "2026-03-04T10:15:00Z"
+        },
+        {
+          "startedAt": "2026-03-04T11:30:00Z"
+        }
+      ],
+      "activity": "active",
+      "lastActiveAt": "2026-03-04T11:59:00Z"
+    },
+    {
+      "sessionId": "app-5",
+      "projectId": "app",
+      "title": "Fix the flaky login test",
+      "kind": "worker",
+      "harness": "codex",
+      "tokens": 318000,
+      "turns": [
+        {
+          "startedAt": "2026-03-04T08:00:00Z",
+          "endedAt": "2026-03-04T08:40:00Z"
+        }
+      ],
+      "activity": "idle",
+      "lastActiveAt": "2026-03-04T11:10:00Z"
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "logins": [
+    {
+      "accountId": "work",
+      "provider": "claude",
+      "label": "work@example.com",
+      "default": true,
+      "status": "known",
+      "readAt": "2026-03-04T11:57:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "state": "ok",
+          "usedPercent": 31,
+          "resetsAt": "2026-03-04T14:00:00Z"
+        }
+      ]
+    }
+  ],
+  "cloud": {
+    "status": "known",
+    "source": "cloud",
+    "readAt": "2026-03-04T11:58:00Z",
+    "plan": "pro",
+    "entitled": true,
+    "limited": true,
+    "windows": [
+      {
+        "id": "window",
+        "label": "5-hour",
+        "durationMinutes": 300,
+        "state": "ok",
+        "usedPercent": 15,
+        "usedMinutes": 95,
+        "limitMinutes": 600,
+        "resetsAt": "2026-03-04T14:30:00Z"
+      },
+      {
+        "id": "week",
+        "label": "Weekly",
+        "durationMinutes": 10080,
+        "state": "reached",
+        "usedPercent": 100,
+        "usedMinutes": 3010,
+        "limitMinutes": 3000,
+        "resetsAt": "2026-03-08T00:00:00Z"
+      }
+    ],
+    "creditMinutesLeft": 150,
+    "creditsPastLimit": true
+  },
+  "usage": {
+    "since": "2026-03-03T12:00:00Z",
+    "sessions": [],
+    "others": 0
+  },
+  "quiet": [],
+  "advice": [
+    {
+      "code": "cloud_limit_reached",
+      "windowId": "week",
+      "options": [
+        {
+          "code": "run_locally"
+        },
+        {
+          "code": "wait_for_reset",
+          "at": "2026-03-08T00:00:00Z"
+        },
+        {
+          "code": "use_credits",
+          "needsYes": true
+        },
+        {
+          "code": "change_plan",
+          "needsYes": true
+        }
+      ]
+    }
+  ],
+  "unknown": []
+}

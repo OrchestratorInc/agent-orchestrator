@@ -1,0 +1,56 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "since": "2026-03-03T12:00:00Z",
+  "logins": [
+    {
+      "accountId": "work",
+      "provider": "claude",
+      "label": "work@example.com",
+      "default": true,
+      "problem": "rate_limited"
+    },
+    {
+      "accountId": "team",
+      "provider": "cursor",
+      "label": "Team"
+    },
+    {
+      "accountId": "router",
+      "provider": "opencode",
+      "label": "Router"
+    },
+    {
+      "accountId": "key",
+      "provider": "claude",
+      "label": "CI key",
+      "perToken": true
+    }
+  ],
+  "cloud": {
+    "source": "app",
+    "status": "not_reported",
+    "readAt": "2026-03-04T11:59:30Z",
+    "freeMinutesLeft": 42
+  },
+  "sessions": [
+    {
+      "sessionId": "app-5",
+      "projectId": "app",
+      "title": "Fix the flaky login test",
+      "kind": "worker",
+      "harness": "codex",
+      "turns": [
+        {
+          "startedAt": "2026-03-04T08:00:00Z",
+          "endedAt": "2026-03-04T08:40:00Z"
+        }
+      ],
+      "activity": "idle",
+      "lastActiveAt": "2026-03-04T11:10:00Z"
+    }
+  ],
+  "unknown": [
+    "cloud_machines"
+  ]
+}

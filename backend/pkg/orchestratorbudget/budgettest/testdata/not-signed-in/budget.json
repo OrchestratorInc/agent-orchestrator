@@ -1,0 +1,27 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "logins": [
+    {
+      "accountId": "work",
+      "provider": "claude",
+      "label": "work@example.com",
+      "default": true,
+      "status": "signed_out",
+      "windows": []
+    }
+  ],
+  "cloud": {
+    "status": "not_signed_in",
+    "source": "app",
+    "readAt": "2026-03-04T11:59:30Z",
+    "windows": []
+  },
+  "usage": {
+    "since": "2026-03-03T12:00:00Z",
+    "sessions": [],
+    "others": 0
+  },
+  "quiet": [],
+  "advice": [],
+  "unknown": []
+}

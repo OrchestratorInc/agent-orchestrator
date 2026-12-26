@@ -39,6 +39,8 @@ signals/*  ->  readSignals()  ->  rules/*  ->  gates.ts  ->  engine.ts  ->  stor
 - **Agents** (`daemon.ts`, `report.ts`): `ao cloud advise` returns the state
   the app last reported; `ao cloud suggest` queues a request the
   `agent_requested` rule turns into a card, under the same gates and caps.
+  The report also carries the Cloud plan the app last read
+  (`cloud-billing.ts`), which `ao budget` shows; it never reads more for it.
 - **Telemetry** (`telemetry.ts`, `emit.ts`):
   `ao.renderer.cloud_suggestion_{shown,accepted,dismissed,snoozed}` with the
   rule, surface and coarse buckets only.

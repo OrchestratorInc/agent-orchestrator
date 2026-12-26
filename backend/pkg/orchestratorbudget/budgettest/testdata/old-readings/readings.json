@@ -1,0 +1,52 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "since": "2026-03-03T12:00:00Z",
+  "logins": [
+    {
+      "accountId": "work",
+      "provider": "claude",
+      "label": "work@example.com",
+      "default": true,
+      "problem": "slow",
+      "readAt": "2026-03-04T08:00:00Z",
+      "windows": [
+        {
+          "id": "five_hour",
+          "label": "Session (5h)",
+          "durationMinutes": 300,
+          "usedPercent": 100,
+          "resetsAt": "2026-03-04T10:00:00Z"
+        },
+        {
+          "id": "seven_day",
+          "label": "Weekly",
+          "durationMinutes": 10080,
+          "usedPercent": 64,
+          "resetsAt": "2026-03-07T09:00:00Z"
+        }
+      ]
+    }
+  ],
+  "cloud": {
+    "source": "app",
+    "plan": {
+      "readAt": "2026-03-04T07:00:00Z",
+      "plan": "pro",
+      "entitled": true,
+      "limited": true,
+      "windowHours": 5,
+      "windowUsedMinutes": 600,
+      "windowLimitMinutes": 600,
+      "windowResetsAt": "2026-03-04T11:00:00Z",
+      "weekUsedMinutes": 700,
+      "weekLimitMinutes": 3000,
+      "weekResetsAt": "2026-03-08T00:00:00Z",
+      "creditMinutesLeft": 240
+    }
+  },
+  "sessions": [],
+  "unknown": [
+    "cloud_machines"
+  ]
+}

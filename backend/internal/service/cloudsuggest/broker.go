@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -130,6 +131,9 @@ type Report struct {
 	Signals  Signals        `json:"signals"`
 	Config   Config         `json:"config"`
 	Sessions []SessionState `json:"sessions"`
+	// Billing is the Cloud plan as the app last read it, for `ao budget`.
+	// Nil while signed out, before the first read, and from an older app.
+	Billing *domain.CloudBilling `json:"cloudBilling,omitempty"`
 }
 
 // Advice answers `ao cloud advise` for one session.
@@ -331,6 +335,17 @@ func (b *Broker) SetReport(report Report) error {
 	b.report = &report
 	b.reportedAt = b.now()
 	return nil
+}
+
+// LastReport is the app's latest report and when it came, however old. False
+// before the first report since the daemon started.
+func (b *Broker) LastReport() (Report, time.Time, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.report == nil {
+		return Report{}, time.Time{}, false
+	}
+	return *b.report, b.reportedAt, true
 }
 
 // Advice combines the app's latest report for a session with the number of

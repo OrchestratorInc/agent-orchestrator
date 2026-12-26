@@ -86,6 +86,7 @@ type CloudSuggestionStateRequest struct {
 	Signals  CloudSuggestionSignals        `json:"signals"`
 	Config   CloudSuggestionConfig         `json:"config"`
 	Sessions []CloudSuggestionSessionState `json:"sessions"`
+	Billing  *domain.CloudBilling          `json:"cloudBilling,omitempty" description:"The Cloud plan as the app last read it. Absent while signed out or not read yet."`
 }
 
 // CloudSuggestionRequest is an agent's ask to show the suggestion.
@@ -335,5 +336,6 @@ func cloudReport(in CloudSuggestionStateRequest) cloudsuggest.Report {
 		Signals:  cloudsuggest.Signals(in.Signals),
 		Config:   cloudsuggest.Config(in.Config),
 		Sessions: sessions,
+		Billing:  in.Billing,
 	}
 }

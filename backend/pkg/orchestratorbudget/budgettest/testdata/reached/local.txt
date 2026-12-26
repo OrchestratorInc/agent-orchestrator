@@ -1,0 +1,37 @@
+Budget at Wed Mar 4 12:00 UTC
+
+Agent logins
+  Claude Code: work@example.com (default)
+    Session (5h)  100% used  resets today 14:00 (in 2h)  used up
+    Weekly        100% used  resets Sat 09:00 (in 69h)   used up
+    read 3m ago
+  Claude Code: home@example.com
+    Session (5h)  40% used  resets today 14:00 (in 2h)
+    Weekly        91% used  resets Sat 09:00 (in 69h)  at this pace it runs out about today 21:44
+    read 3m ago
+  Codex: codex-main@example.com
+    Session (5h)  97% used  resets today 14:00 (in 2h)  used up
+    Weekly        12% used  resets Sat 09:00 (in 69h)
+    read 3m ago
+
+Orchestrator Cloud
+  Plan: pro
+    5-hour  10h of 10h used, 0m left           resets today 14:30 (in 2h 30m)  used up
+    Weekly  11h 40m of 50h used, 38h 20m left  resets Sun 00:00 (in 84h)
+    credits: 0m left, running past the plan's limits on them is on
+    read 2m ago
+
+What used it since Tue 12:00
+  SESSION  TITLE                         AGENT        TOKENS  WORKED
+  app-4    Move the importer to streams  claude-code  2.4M    1h 45m
+
+Advice
+  - Your Claude quota (work@example.com, Weekly) is used up.
+    free: wait for the reset, Sat 09:00 (in 69h)
+  - Your Codex quota (codex-main@example.com, Session (5h)) is used up.
+    free: wait for the reset, today 14:00 (in 2h)
+  - Your plan hours (5-hour) are used up.
+    free: run work on this computer instead of in Cloud; wait for the reset, today 14:30 (in 2h 30m)
+    costs money, ask first: change the plan
+  - Your Claude quota (home@example.com, Weekly) is 91% used.
+    free: wait for the reset, Sat 09:00 (in 69h)

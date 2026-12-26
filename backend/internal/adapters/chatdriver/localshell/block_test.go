@@ -47,6 +47,7 @@ func TestOrchestratorCommandsThatRun(t *testing.T) {
 		"sed -n 1,80p /REPO/routine.md; date",
 		"uptime; memory_pressure -Q; du -sh /REPO; ls -la /REPO/",
 		"grep -E x /REPO/daemon.log | grep -oE '^time=[^ ]+' | paste - - - - | tail -80",
+		"ao budget --orchestrator mer --json | head -c 14000",
 		"ao project repo --help; for d in a b; do echo \"== $d\"; git -C /REPO/$d remote -v; done",
 		"gh repo list o --limit 40 --json nameWithOwner --jq '.[]|@tsv'",
 		// Looking things up, however it is written.

@@ -1,0 +1,14 @@
+{
+  "at": "2026-03-04T12:00:00Z",
+  "projectId": "app",
+  "since": "2026-03-03T12:00:00Z",
+  "cloud": {
+    "status": "open_app",
+    "problem": "sign_in_expired"
+  },
+  "unknown": [
+    "logins",
+    "processes",
+    "cloud_machines"
+  ]
+}

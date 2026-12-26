@@ -15,6 +15,7 @@ func orchestratorV2SystemPrompt(project promptProject) string {
 	return orchestratorv2.SystemPrompt(orchestratorv2.PromptInput{
 		Host: orchestratorv2.Local, Name: projectName(project), ID: project.ID,
 		Repo: projectValue(project.Repo), Branch: projectValue(project.DefaultBranch), Path: projectValue(project.Path),
+		Tools: true,
 	})
 }
 
