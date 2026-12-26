@@ -6404,6 +6404,7 @@
 	"bots.setup.ready": "Let's get started. What should I work on?",
 	"bots.repos.title": "Repos",
 	"bots.question.somethingElse": "Something else",
+	"bots.question.ownAnswer": "Or type your own answer",
 	"bots.question.skip": "Skip",
 	"bots.question.back": "Back",
 	"bots.question.next": "Next",

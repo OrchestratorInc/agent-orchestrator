@@ -6664,6 +6664,7 @@
 	"bots.setup.ready": "Начнём. Над чем мне поработать?",
 	"bots.repos.title": "Репозитории",
 	"bots.question.somethingElse": "Другое",
+	"bots.question.ownAnswer": "Или введите свой ответ",
 	"bots.question.skip": "Пропустить",
 	"bots.question.back": "Назад",
 	"bots.question.next": "Далее",

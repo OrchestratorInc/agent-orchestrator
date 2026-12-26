@@ -6543,6 +6543,7 @@
 	"bots.setup.ready": "Empecemos. ¿En qué debo trabajar?",
 	"bots.repos.title": "Repos",
 	"bots.question.somethingElse": "Otra cosa",
+	"bots.question.ownAnswer": "O escribe tu propia respuesta",
 	"bots.question.skip": "Omitir",
 	"bots.question.back": "Atrás",
 	"bots.question.next": "Siguiente",

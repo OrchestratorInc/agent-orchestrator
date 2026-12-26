@@ -6331,6 +6331,7 @@
 	"bots.setup.ready": "Legen wir los. Woran soll ich arbeiten?",
 	"bots.repos.title": "Repos",
 	"bots.question.somethingElse": "Etwas anderes",
+	"bots.question.ownAnswer": "Oder eigene Antwort eingeben",
 	"bots.question.skip": "Überspringen",
 	"bots.question.back": "Zurück",
 	"bots.question.next": "Weiter",

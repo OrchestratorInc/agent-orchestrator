@@ -6331,6 +6331,7 @@
 	"bots.setup.ready": "시작해 볼까요. 무엇을 작업할까요?",
 	"bots.repos.title": "저장소",
 	"bots.question.somethingElse": "다른 답변",
+	"bots.question.ownAnswer": "또는 직접 답변 입력",
 	"bots.question.skip": "건너뛰기",
 	"bots.question.back": "뒤로",
 	"bots.question.next": "다음",

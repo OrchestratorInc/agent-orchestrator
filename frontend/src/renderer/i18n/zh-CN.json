@@ -6313,6 +6313,7 @@
 	"bots.setup.ready": "开始吧。我该处理什么？",
 	"bots.repos.title": "仓库",
 	"bots.question.somethingElse": "其他",
+	"bots.question.ownAnswer": "或输入你自己的回答",
 	"bots.question.skip": "跳过",
 	"bots.question.back": "返回",
 	"bots.question.next": "下一步",

@@ -6331,6 +6331,7 @@
 	"bots.setup.ready": "始めましょう。何に取り組みますか？",
 	"bots.repos.title": "リポジトリ",
 	"bots.question.somethingElse": "その他",
+	"bots.question.ownAnswer": "または自分で回答を入力",
 	"bots.question.skip": "スキップ",
 	"bots.question.back": "戻る",
 	"bots.question.next": "次へ",
