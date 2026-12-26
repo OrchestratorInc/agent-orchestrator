@@ -897,7 +897,9 @@ function FormField({
 						{label}
 						{required ? " *" : ""}
 					</label>
-					<Input {...answer} {...bounds} className="min-w-0 flex-1" />
+					<span className="min-w-0 flex-1">
+						<Input {...answer} {...bounds} />
+					</span>
 					<ShortcutCaps keys={["0"]} />
 				</div>
 				{error}
