@@ -2729,7 +2729,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	if (!hasFolderRows) {
 		return (
 			<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"}>
-				<SessionReorderList className={FLAT_LIST_CLASS} dndId={dndId} entries={workers} onReorder={onReorder}>
+				<SessionReorderList dndId={dndId} entries={workers} onReorder={onReorder}>
 					{(entry, consumeDragClick) => (
 						<ListSessionRow
 							active={entry.key === activeKey}
@@ -2760,7 +2760,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 	);
 	const list = (dragging: boolean, dropId: string | null) => (
 		<div className={cn("sidebar-tree", detailed && "-mt-1.5")} data-orchestrator-workers={detailed ? "detailed" : "compact"} data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}>
-			<SidebarMenuSub className={cn(FLAT_LIST_CLASS, dragging && "pointer-events-none")}>
+			<FlatSessionList dragging={dragging}>
 				{arranged.pinned.map(renderRow)}
 				{folderScope ? arranged.folders.map(({ folder, entries }) => (
 					<ProjectFolder
@@ -2777,7 +2777,7 @@ function OrchestratorSessions({ folderScope, workers, activeKey, detailed, dndId
 				)) : null}
 				{folderScope ? <FolderDraftRow folders={folders} projectRef={projectRef} scope={folderScope} /> : null}
 				{arranged.rest.map(renderRow)}
-			</SidebarMenuSub>
+			</FlatSessionList>
 		</div>
 	);
 	return folderScope && folders.length > 0
@@ -3267,6 +3267,11 @@ function ProjectOrchestratorOpener({ workspace }: { workspace: WorkspaceSummary 
 
 const FLAT_LIST_CLASS = "mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5";
 
+/** A session list without the sub-menu's indent and rail. */
+function FlatSessionList({ dragging = false, testId, ref, children }: { dragging?: boolean; testId?: string; ref?: RefObject<HTMLUListElement | null>; children: ReactNode }) {
+	return <SidebarMenuSub className={cn(FLAT_LIST_CLASS, dragging && "pointer-events-none")} data-testid={testId} ref={ref}>{children}</SidebarMenuSub>;
+}
+
 const STANDALONE_FOLDER_SCOPE: FolderScope = { key: sessionUiKey(STANDALONE_WORKSPACE_ID), projectId: STANDALONE_WORKSPACE_ID };
 
 /** Only this computer's own standalone sessions go in its folders: not another computer's, a Cloud agent or a project's worker. */
@@ -3281,14 +3286,12 @@ const SESSION_LIST_MODIFIERS = [restrictToListBounds];
 function SessionReorderList({
 	dndId,
 	entries,
-	className,
 	testId,
 	onReorder,
 	children: renderRow,
 }: {
 	dndId: string;
 	entries: readonly SidebarListEntry[];
-	className: string;
 	testId?: string;
 	onReorder: (next: string[]) => void;
 	children: (entry: SidebarListEntry, consumeDragClick: (key: string) => boolean) => ReactNode;
@@ -3337,9 +3340,9 @@ function SessionReorderList({
 		>
 			<SortableDropLine order={dropOrder} />
 			<SortableContext items={ids} strategy={verticalListSortingStrategy}>
-				<SidebarMenuSub className={className} data-testid={testId} ref={listRef}>
+				<FlatSessionList ref={listRef} testId={testId}>
 					{entries.map((entry) => renderRow(entry, dragClickGuard.consumeClick))}
-				</SidebarMenuSub>
+				</FlatSessionList>
 			</SortableContext>
 		</DndContext>
 	);
@@ -3388,7 +3391,7 @@ function SessionListView({
 			data-tree-folders={hasFolderRows ? (detailed ? "detailed" : "compact") : undefined}
 			ref={listRef}
 		>
-			<SidebarMenuSub className={cn(FLAT_LIST_CLASS, dragging && "pointer-events-none")} data-testid="session-list-flat">
+			<FlatSessionList dragging={dragging} testId="session-list-flat">
 				{arranged.pinned.map((entry) => renderRow(entry))}
 				{arranged.folders.map(({ folder, entries: filed }) => (
 					<ProjectFolder
@@ -3406,7 +3409,7 @@ function SessionListView({
 				))}
 				<FolderDraftRow flat folders={folders} projectRef={listRef} scope={STANDALONE_FOLDER_SCOPE} />
 				{arranged.rest.map((entry) => renderRow(entry))}
-			</SidebarMenuSub>
+			</FlatSessionList>
 		</div>
 	);
 	return (
@@ -3421,7 +3424,7 @@ function SessionListView({
 				{entries.length === 0 && !startingTitle && !hasFolderRows ? (
 					<p className="px-2.5 py-1.5 text-sm text-passive" data-sidebar-sessions-empty="">{t("shell.noSessions")}</p>
 				) : !hasFolderRows ? (
-					<SessionReorderList className={FLAT_LIST_CLASS} dndId="sidebar-sessions" entries={entries} onReorder={onReorder} testId="session-list-flat">
+					<SessionReorderList dndId="sidebar-sessions" entries={entries} onReorder={onReorder} testId="session-list-flat">
 						{(entry, consumeDragClick) => (
 							<FolderScopeContext.Provider key={entry.key} value={isStandaloneFolderEntry(entry) ? STANDALONE_FOLDER_SCOPE : null}>
 								<ListSessionRow active={entry.key === activeKey} consumeDragClick={consumeDragClick} entry={entry} onKilled={onKilled} onOpenEntry={onOpenEntry} />
