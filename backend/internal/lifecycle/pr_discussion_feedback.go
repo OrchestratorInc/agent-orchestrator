@@ -16,7 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
-// prDetailsReader reads a PR's stored conversation comments. It is optional
+// prDetailsReader reads a PR's stored body and conversation comments. It is optional
 // on the lifecycle store so focused reducer fakes need not implement it.
 type prDetailsReader interface {
 	GetPRDetails(ctx context.Context, prURL string) (domain.PullRequestDetails, bool, error)

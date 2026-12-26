@@ -381,6 +381,50 @@ SELECT
           AND pr_comment.resolved = 0
           AND pr_comment.is_bot = 0
     ) AS review_comments,
+    -- Any unresolved review thread, whoever wrote it: a bot's open thread
+    -- still blocks the merge and still needs a decision.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads
+        WHERE pr_review_threads.pr_url = pr.url
+          AND pr_review_threads.resolved = 0
+    ) AS unresolved_threads,
+    -- An unresolved review thread the agent has not answered: its newest
+    -- comment is not the PR author's, the account the agent posts with.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads t
+        WHERE t.pr_url = pr.url
+          AND t.resolved = 0
+          AND NOT EXISTS (
+              SELECT 1
+              FROM pr_comment c
+              WHERE c.pr_url = t.pr_url
+                AND c.thread_id = t.thread_id
+                AND pr.author != ''
+                AND lower(c.author) = lower(pr.author)
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM pr_comment later
+                    WHERE later.pr_url = c.pr_url
+                      AND later.thread_id = c.thread_id
+                      AND later.created_at > c.created_at
+                )
+          )
+    ) AS threads_awaiting_agent,
+    -- A check is recorded for the PR's current head. Without one the rollup
+    -- is empty, which is how a repository with no checks reads; a cancelled
+    -- run still lists its checks. Checks of earlier heads are kept, so they
+    -- are left out here, as the merge action reads only the head's.
+    EXISTS (
+        SELECT 1
+        FROM pr_checks
+        WHERE pr_checks.pr_url = pr.url
+          AND (pr.head_sha = '' OR pr_checks.commit_hash = pr.head_sha)
+    ) AS has_checks,
+    -- Lifecycle's nudge record (domain.NudgeLog): when the agent was told
+    -- about the conflict on the current head.
+    pr.last_nudge_signature,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -422,8 +466,9 @@ SELECT
           WHERE current_request.pr_url = pr.url
             AND (current_request.target_sha = '' OR current_request.target_sha = pr.head_sha)
       )) AS INTEGER) AS stale_changes_requested,
-    -- The open PR whose source branch this PR targets, in any session, so a
-    -- PR stacked on it is not read as ready to merge. A PR whose source and
+    -- The open PR whose source branch this PR targets, in any session, as
+    -- {"number","url","session"} JSON ('' when none), so a PR stacked on it is
+    -- not read as ready to merge and its card can link the PR and its session. A PR whose source and
     -- target branch are the same (a fork PR opened from its own main) can
     -- never be a parent, and neither can one whose head is a fork's branch
     -- (its name says nothing about this repository's branches) or the
@@ -432,7 +477,7 @@ SELECT
     -- counts: an archived session's or project's PR keeps whatever state it
     -- had when polling stopped, so its "open" may be long stale.
     CAST(COALESCE((
-        SELECT parent.number
+        SELECT json_object('number', parent.number, 'url', parent.url, 'session', parent.session_id)
         FROM pr parent
         JOIN sessions parent_session ON parent_session.id = parent.session_id
         JOIN projects parent_project ON parent_project.id = parent_session.project_id
@@ -450,7 +495,7 @@ SELECT
           AND parent_project.archived_at IS NULL
         ORDER BY parent.updated_at DESC
         LIMIT 1
-    ), 0) AS INTEGER) AS stack_parent_number
+    ), '') AS TEXT) AS stack_parent
 FROM pr
 LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
     -- The newest review by provider submission time, so re-fetching a review
@@ -571,6 +616,50 @@ SELECT
           AND pr_comment.resolved = 0
           AND pr_comment.is_bot = 0
     ) AS review_comments,
+    -- Any unresolved review thread, whoever wrote it: a bot's open thread
+    -- still blocks the merge and still needs a decision.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads
+        WHERE pr_review_threads.pr_url = pr.url
+          AND pr_review_threads.resolved = 0
+    ) AS unresolved_threads,
+    -- An unresolved review thread the agent has not answered: its newest
+    -- comment is not the PR author's, the account the agent posts with.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads t
+        WHERE t.pr_url = pr.url
+          AND t.resolved = 0
+          AND NOT EXISTS (
+              SELECT 1
+              FROM pr_comment c
+              WHERE c.pr_url = t.pr_url
+                AND c.thread_id = t.thread_id
+                AND pr.author != ''
+                AND lower(c.author) = lower(pr.author)
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM pr_comment later
+                    WHERE later.pr_url = c.pr_url
+                      AND later.thread_id = c.thread_id
+                      AND later.created_at > c.created_at
+                )
+          )
+    ) AS threads_awaiting_agent,
+    -- A check is recorded for the PR's current head. Without one the rollup
+    -- is empty, which is how a repository with no checks reads; a cancelled
+    -- run still lists its checks. Checks of earlier heads are kept, so they
+    -- are left out here, as the merge action reads only the head's.
+    EXISTS (
+        SELECT 1
+        FROM pr_checks
+        WHERE pr_checks.pr_url = pr.url
+          AND (pr.head_sha = '' OR pr_checks.commit_hash = pr.head_sha)
+    ) AS has_checks,
+    -- Lifecycle's nudge record (domain.NudgeLog): when the agent was told
+    -- about the conflict on the current head.
+    pr.last_nudge_signature,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -613,8 +702,9 @@ SELECT
           WHERE current_request.pr_url = pr.url
             AND (current_request.target_sha = '' OR current_request.target_sha = pr.head_sha)
       )) AS INTEGER) AS stale_changes_requested,
-    -- The open PR whose source branch this PR targets, in any session, so a
-    -- PR stacked on it is not read as ready to merge. A PR whose source and
+    -- The open PR whose source branch this PR targets, in any session, as
+    -- {"number","url","session"} JSON ('' when none), so a PR stacked on it is
+    -- not read as ready to merge and its card can link the PR and its session. A PR whose source and
     -- target branch are the same (a fork PR opened from its own main) can
     -- never be a parent, and neither can one whose head is a fork's branch
     -- (its name says nothing about this repository's branches) or the
@@ -623,7 +713,7 @@ SELECT
     -- counts: an archived session's or project's PR keeps whatever state it
     -- had when polling stopped, so its "open" may be long stale.
     CAST(COALESCE((
-        SELECT parent.number
+        SELECT json_object('number', parent.number, 'url', parent.url, 'session', parent.session_id)
         FROM pr parent
         JOIN sessions parent_session ON parent_session.id = parent.session_id
         JOIN projects parent_project ON parent_project.id = parent_session.project_id
@@ -641,7 +731,7 @@ SELECT
           AND parent_project.archived_at IS NULL
         ORDER BY parent.updated_at DESC
         LIMIT 1
-    ), 0) AS INTEGER) AS stack_parent_number
+    ), '') AS TEXT) AS stack_parent
 FROM pr
 JOIN wanted_session ON wanted_session.session_id = pr.session_id
 LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
