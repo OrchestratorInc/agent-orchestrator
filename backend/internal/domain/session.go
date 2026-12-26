@@ -267,9 +267,11 @@ type SessionArtifactFileUpdate struct {
 }
 
 // SessionArtifactVersion is one immutable snapshot of a session artifact file.
+// It belongs to the artifact, whose path when it was read is Path.
 // Its content is the blob named by SHA256 in the session's version store;
 // ModTime is the file's observed modification time when it was captured.
 type SessionArtifactVersion struct {
+	ArtifactID  string
 	SessionID   SessionID
 	Path        string
 	Version     int64
@@ -491,8 +493,10 @@ type SessionRecord struct {
 	StartedByUser bool `json:"-"`
 	// CloudOrigin is the Cloud session that started this one on this computer.
 	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
-	OwnerID     string       `json:"-"`
-	OwnerName   string       `json:"ownerName,omitempty"`
+	// BrowserTemporary opens this session's browser signed out, with its own data.
+	BrowserTemporary bool   `json:"browserTemporary,omitempty"`
+	OwnerID          string `json:"-"`
+	OwnerName        string `json:"ownerName,omitempty"`
 	// WorkspaceLayout is the folder shape the session was created with.
 	WorkspaceLayout SessionWorkspaceLayout `json:"-"`
 	// IdentityRevisionTold is the identity revision this orchestrator was last told of.
@@ -777,6 +781,13 @@ func (s SessionRecord) BorrowsWorkspace() bool {
 func (s SessionRecord) RuntimeReleased() bool {
 	launch := s.Metadata.RuntimeLaunchID
 	return s.Activity.State == ActivityExited && launch != "" && s.Metadata.RuntimeReleasedLaunchID == launch
+}
+
+// MidTurnForMergeArchive distinguishes a finished turn from an unanswered prompt.
+func (r SessionRecord) MidTurnForMergeArchive() bool {
+	return r.Activity.State == ActivityActive || r.Activity.State == ActivityBlocked ||
+		(r.Activity.State == ActivityWaitingInput &&
+			r.Metadata.ConversationCheckpointState == ConversationCheckpointPrompt && !r.Metadata.ConversationCheckpointUnsettled)
 }
 
 // SessionControllerOwner is the durable identity of the process/controller

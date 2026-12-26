@@ -537,11 +537,6 @@ func (f *fakeStore) RemoveSessionArtifact(_ context.Context, id domain.SessionID
 	return nil
 }
 
-func (f *fakeStore) ClearSessionArtifacts(_ context.Context, id domain.SessionID) error {
-	delete(f.artifacts, id)
-	return nil
-}
-
 func (f *fakeStore) GetSessionByClientRequestID(_ context.Context, id string) (domain.SessionRecord, bool, error) {
 	for _, rec := range f.sessions {
 		if id != "" && rec.ClientRequestID == id {
@@ -6330,7 +6325,7 @@ func TestToSessionWithFactsRemapsTransferredAliasReviewRuns(t *testing.T) {
 		CreatedAt: rec.UpdatedAt,
 	}}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, time.Time{}, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, time.Time{}, nil, domain.SessionCleanupRecord{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6388,7 +6383,7 @@ func TestToSessionWithFactsCanonicalAliasRunSupersedesOlderAliasRun(t *testing.T
 		},
 	}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, time.Time{}, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, domain.ReportClaims{}, time.Time{}, nil, domain.SessionCleanupRecord{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

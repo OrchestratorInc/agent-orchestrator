@@ -1038,7 +1038,7 @@ func (f *fakeSessionLifecycle) Send(_ context.Context, _ domain.SessionID, messa
 	return nil
 }
 
-func (f *fakeSessionLifecycle) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _ string) error {
+func (f *fakeSessionLifecycle) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _, _ string) error {
 	return f.SendWithClientMessageID(ctx, id, message, clientMessageID)
 }
 
@@ -1072,6 +1072,10 @@ func (*fakeSessionLifecycle) ResumeAgentAutomatically(context.Context, domain.Se
 }
 
 func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
+func (f *fakeSessionLifecycle) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
+	return f.Kill(ctx, id)
+}
 
 func (f *fakeSessionLifecycle) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
 	return false, nil

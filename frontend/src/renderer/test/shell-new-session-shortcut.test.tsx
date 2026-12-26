@@ -224,6 +224,7 @@ vi.mock("../lib/bridge", () => ({
 		remotes: { list: shellMocks.listRemoteHosts },
 		updates: { shellShown: shellMocks.shellShown },
 		cloud: { signIn: shellMocks.cloudSignIn },
+		terminal: { setFocused: () => undefined },
 	},
 }));
 
@@ -495,7 +496,7 @@ import { Route } from "../routes/_shell";
 import { apiClient, setApiDaemonStatus } from "../lib/api-client";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { setEventsConnectionState } from "../lib/events-connection";
-const ShellRouteComponent = Route.options.component as ComponentType;
+const ShellRouteComponent = Route.options.component as ComponentType & { preload?: () => Promise<void> };
 
 /**
  * The mocked hooks read plain mutable state, so nothing tells a memoized
@@ -663,6 +664,7 @@ describe("shell workspace startup", () => {
 	// The shell lazy-loads the starting chat; warm the module so the first render
 	// that needs it resolves within findBy's default timeout.
 	beforeAll(async () => {
+		await ShellRouteComponent.preload?.();
 		await import("../components/chat/OrchestratorStartingChat");
 	}, 120_000);
 	it("reports the first frame that shows the workspace, for launch timing", async () => {
@@ -739,9 +741,6 @@ describe("shell workspace startup", () => {
 		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/usage/limit-history", {
 			body: { enabled: true },
 		}));
-		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/devices/availability", {
-			body: { enabled: true },
-		}));
 
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 202 };
 		view.rerender(
@@ -796,20 +795,7 @@ describe("shell workspace startup", () => {
 		}
 	});
 
-	it("sends device availability even while another Developer Mode setting fails", async () => {
-		useUiStore.setState({ developerMode: true });
-		vi.mocked(apiClient.PUT).mockImplementation(async (path: string) =>
-			(path === "/api/v1/usage/limit-history" ? { error: { code: "STORE_UNAVAILABLE", message: "disk full" } } : { error: undefined }) as never);
-		shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
-		await renderShell();
-
-		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/devices/availability", {
-			body: { enabled: true },
-		}));
-		expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/usage/limit-history", { body: { enabled: true } });
-	});
-
-	it("keeps chat hibernation and devices disabled when Developer Mode is off", async () => {
+	it("keeps chat hibernation disabled when Developer Mode is off", async () => {
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
 		await renderShell();
 
@@ -817,9 +803,6 @@ describe("shell workspace startup", () => {
 			body: { enabled: false },
 		}));
 		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/usage/limit-history", {
-			body: { enabled: false },
-		}));
-		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/devices/availability", {
 			body: { enabled: false },
 		}));
 	});
@@ -1431,6 +1414,27 @@ describe("shell new-session shortcut subscription", () => {
 		expect(shellMocks.navigate).toHaveBeenCalledWith({
 			to: "/new",
 			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
+	it.each([
+		{ sessionId: "standalone-1", project: undefined },
+		{ sessionId: "automation-worker", project: "proj-2" },
+	])("uses the session's own scope for Cmd+N before $sessionId appears in the workspace list", async ({ sessionId, project }) => {
+		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		shellMocks.state.routeParams = { sessionId };
+		shellMocks.state.matchRouteTarget = `/sessions/${sessionId}`;
+		await renderShell();
+		shellMocks.queryClient.getQueryData.mockImplementation((key: readonly unknown[]) =>
+			key[0] === "session" && key[1] === sessionId ? (project ? { id: sessionId, workspaceId: project } : undefined) : workspaces,
+		);
+
+		emitShortcut();
+
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project, host: undefined, report: undefined },
 			replace: false,
 		});
 	});

@@ -6591,38 +6591,6 @@ paths:
         emulators, and leases'
       tags:
       - devices
-  /api/v1/devices/availability:
-    put:
-      operationId: setDeviceAvailability
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DeviceAvailabilityRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DeviceAvailabilityResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Turn devices on or off for every client; the desktop app sends its
-        Developer mode, and devices start off on every daemon boot
-      tags:
-      - devices
   /api/v1/devices/setup:
     post:
       operationId: setupDevices
@@ -8422,6 +8390,111 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
       summary: Replace a project's per-project config
+      tags:
+      - projects
+  /api/v1/projects/{id}/follow-ups:
+    get:
+      operationId: listProjectFollowUps
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListFollowUpsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List a project's open orchestrator follow-ups and those that fired
+        into its chat in the last 30 days (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/follow-ups/{followUpId}/cancel:
+    post:
+      operationId: cancelProjectFollowUp
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Follow-up identifier.
+        in: path
+        name: followUpId
+        required: true
+        schema:
+          description: Follow-up identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Cancel one of a project's open orchestrator follow-ups for the user
+        (V2)
       tags:
       - projects
   /api/v1/projects/{id}/identity:
@@ -23866,6 +23939,72 @@ paths:
       summary: ""
       tags:
       - conversations
+  /api/v1/storage:
+    get:
+      operationId: getStorage
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageResponse'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List what simulators, emulators and session packages take on this computer's
+        disk
+      tags:
+      - storage
+  /api/v1/storage/delete:
+    post:
+      operationId: deleteStorageItem
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StorageDeleteRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Delete one simulator, emulator, or session's installed packages and
+        app builds
+      tags:
+      - storage
   /api/v1/system/github-auth:
     get:
       operationId: getGitHubAuthRequirement
@@ -25161,6 +25300,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         refreshing:
           type: boolean
@@ -25447,6 +25587,10 @@ components:
           - unknown
           - configured
           type: string
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         id:
           type: string
         label:
@@ -25897,6 +26041,10 @@ components:
       properties:
         authentication:
           $ref: '#/components/schemas/AgentAuthenticationObservation'
+        builtIn:
+          description: The agent is compiled into Orchestrator, so there is no separate
+            CLI to install.
+          type: boolean
         canStopTurn:
           type: boolean
         effectiveReadiness:
@@ -30506,6 +30654,8 @@ components:
           type: boolean
         branchState:
           $ref: '#/components/schemas/SessionBranchState'
+        browserTemporary:
+          type: boolean
         chatProviderPreserved:
           type: boolean
         cloudOrigin:
@@ -31893,6 +32043,8 @@ components:
           type: boolean
         supportsFileReferences:
           type: boolean
+        supportsSteerExcerpts:
+          type: boolean
         threadState:
           $ref: '#/components/schemas/ConversationThreadStatePayload'
         title:
@@ -32625,21 +32777,37 @@ components:
       - command
       - args
       type: object
-    DeviceAvailabilityRequest:
+    DeviceBuild:
       properties:
-        enabled:
+        notShared:
+          description: Why an app that could have been saved was not.
+          type: string
+        reused:
+          description: The app was one saved from an earlier install.
+          type: boolean
+        savedAt:
+          description: When the reused app was saved.
+          format: date-time
           type:
           - "null"
-          - boolean
-      required:
-      - enabled
-      type: object
-    DeviceAvailabilityResponse:
-      properties:
-        enabled:
+          - string
+        shared:
+          description: The app was saved for the project's other sessions.
           type: boolean
       required:
-      - enabled
+      - reused
+      - shared
+      type: object
+    DeviceDevServer:
+      properties:
+        answering:
+          description: Something listens on the port.
+          type: boolean
+        port:
+          type: integer
+      required:
+      - port
+      - answering
       type: object
     DeviceLease:
       properties:
@@ -32700,9 +32868,8 @@ components:
     DeviceStatusResponse:
       properties:
         available:
-          description: 'Whether devices are available: the desktop app''s Developer
-            mode is on. While false, only status, a session''s lease and releasing
-            a device are served.'
+          description: Always true. Phone apps released before devices left Developer
+            mode show them only when it is.
           type: boolean
         devices:
           items:
@@ -33345,6 +33512,10 @@ components:
         createdAt:
           format: date-time
           type: string
+        createdTurnId:
+          description: The orchestrator chat turn whose reply set it up. Empty when
+            it was set outside a turn or before the daemon recorded it.
+          type: string
         dueAt:
           format: date-time
           type:
@@ -33368,6 +33539,10 @@ components:
           - unless_event_by
           type: string
         firedReportId:
+          type: string
+        firedTurnId:
+          description: The orchestrator chat turn its last firing was delivered into,
+            so that reply can say what woke it.
           type: string
         id:
           type: string
@@ -33976,9 +34151,13 @@ components:
       type: object
     InstallSessionDeviceRequest:
       properties:
+        fingerprint:
+          description: Expo fingerprint of the app's native code for the device's
+            platform. Required without a path.
+          type: string
         path:
-          description: Absolute path to a .app bundle (iOS) or .apk (Android).
-          minLength: 1
+          description: Absolute path to a .app bundle (iOS) or .apk (Android). Without
+            it, the build saved for this fingerprint is installed.
           type: string
         platform:
           description: Which of the session's devices; required when it holds one
@@ -33987,8 +34166,13 @@ components:
           - ios
           - android
           type: string
-      required:
-      - path
+        private:
+          description: Do not save this build for the project's other sessions.
+          type: boolean
+        toolchain:
+          description: Xcode build version that makes the session's iOS apps, such
+            as 27C47.
+          type: string
       type: object
     KillReviewResponse:
       properties:
@@ -34031,6 +34215,11 @@ components:
           description: Bundle identifier (iOS) or package name (Android).
           minLength: 1
           type: string
+        devServerPort:
+          description: Port of the app's dev server on this machine, for a debug app.
+          maximum: 65535
+          minimum: 1
+          type: integer
         platform:
           description: Which of the session's devices; required when it holds one
             of each.
@@ -35324,6 +35513,12 @@ components:
       type: object
     OpenShellTerminalRequest:
       properties:
+        agent:
+          description: 'Coding agent (harness id, such as claude-code or codex) to
+            start in the new shell once it reaches its first prompt. Quitting the
+            agent leaves the shell open. Needs bash, zsh, sh or fish (on Windows:
+            PowerShell, Command Prompt, bash or sh). Chat-only agents are refused.'
+          type: string
         cols:
           description: Initial terminal columns. With rows, the shell starts immediately
             at this grid instead of waiting for the client to attach (startOnAttach
@@ -35390,6 +35585,8 @@ components:
         objective:
           type: string
         objectiveRules:
+          type: string
+        objectiveTemplate:
           type: string
         orchestratorId:
           type: string
@@ -35463,6 +35660,8 @@ components:
         runAs:
           type: string
         schedule:
+          type: string
+        timezone:
           type: string
       required:
       - id
@@ -36341,6 +36540,25 @@ components:
       required:
       - device
       type: object
+    PushDeviceNotifications:
+      properties:
+        enabled:
+          description: 'False when the phone has muted this machine: none of its notifications
+            are pushed.'
+          type: boolean
+        mutedKinds:
+          description: Notification kinds the phone does not want pushed, such as
+            pr_merged or other. Unknown kinds are ignored. At most 32, each at most
+            64 characters.
+          items:
+            maxLength: 64
+            minLength: 1
+            type: string
+          maxItems: 32
+          type: array
+      required:
+      - enabled
+      type: object
     PushDeviceResponse:
       properties:
         createdAt:
@@ -36518,6 +36736,13 @@ components:
             push token updates the same row. Optional: older app builds omit it and
             the daemon synthesizes one.'
           type: string
+        notifications:
+          $ref: '#/components/schemas/PushDeviceNotifications'
+          description: 'Which of this daemon''s notifications the phone wants pushed,
+            from the phone''s own settings. Omitted: the choice the phone last sent
+            stands (every notification for a phone that never sent one). The choice
+            is kept with the installId: a registration without one is matched only
+            by its token, so after the token rotates it starts again from every notification.'
         onlyHost:
           description: This phone is paired with no other host, so its push notifications
             leave the host's name out.
@@ -37730,6 +37955,8 @@ components:
           type: boolean
         branchState:
           $ref: '#/components/schemas/SessionBranchState'
+        browserTemporary:
+          type: boolean
         chatProviderPreserved:
           type: boolean
         cloudOrigin:
@@ -37991,6 +38218,8 @@ components:
           type: string
         codex:
           type: string
+        opencode:
+          type: string
       type: object
     SessionArchiveSummary:
       properties:
@@ -38128,6 +38357,13 @@ components:
       type: object
     SessionDeviceResponse:
       properties:
+        build:
+          $ref: '#/components/schemas/DeviceBuild'
+          description: The build an install used. Set when installing.
+        devServer:
+          $ref: '#/components/schemas/DeviceDevServer'
+          description: The dev server a launch pointed the app at. Set when launching
+            with devServerPort.
         lease:
           anyOf:
           - type: "null"
@@ -39190,6 +39426,8 @@ components:
           $ref: '#/components/schemas/ArtifactTotals'
         branch:
           type: string
+        browserTemporary:
+          type: boolean
         bundle:
           type: boolean
         currentRepoKey:
@@ -39547,6 +39785,10 @@ components:
           - "null"
           - string
         objectiveRules:
+          type:
+          - "null"
+          - string
+        objectiveTemplate:
           type:
           - "null"
           - string
@@ -40555,6 +40797,8 @@ components:
           type: string
         branch:
           type: string
+        browserTemporary:
+          type: boolean
         clientRequestId:
           maxLength: 128
           type: string
@@ -40728,6 +40972,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         secret:
           type: string
@@ -40747,6 +40992,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'
@@ -40940,6 +41186,10 @@ components:
           type: array
         clientMessageId:
           type: string
+        excerpts:
+          items:
+            $ref: '#/components/schemas/ConversationExcerptReferenceRequest'
+          type: array
         recoverOnly:
           type: boolean
         senderName:
@@ -40988,6 +41238,106 @@ components:
       required:
       - outcome
       - duplicate
+      type: object
+    StorageDeleteRequest:
+      properties:
+        id:
+          type: string
+        kind:
+          enum:
+          - simulator
+          - emulator
+          - session
+          type: string
+      required:
+      - kind
+      - id
+      type: object
+    StorageItem:
+      properties:
+        bytes:
+          description: What deleting it frees. Absent until measured.
+          type:
+          - "null"
+          - integer
+        deletesAt:
+          description: When Orchestrator deletes a device it made for a session that
+            ended.
+          format: date-time
+          type:
+          - "null"
+          - string
+        detail:
+          description: A device's OS version, or the id of a session's project.
+          type: string
+        ended:
+          description: The files of a session that ended.
+          type: boolean
+        id:
+          type: string
+        kind:
+          description: session is the installed packages and app builds in a session's
+            folder.
+          enum:
+          - simulator
+          - emulator
+          - session
+          type: string
+        name:
+          type: string
+        sessionId:
+          description: The session that holds the device, else the one it was made
+            for.
+          type: string
+        sessionTitle:
+          type: string
+        state:
+          description: Only a free item can be deleted.
+          enum:
+          - free
+          - in_use
+          - running
+          type: string
+        usedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - kind
+      - id
+      - name
+      - state
+      type: object
+    StorageResponse:
+      properties:
+        errors:
+          additionalProperties:
+            type: string
+          description: Why the items of a kind could not be read, by kind.
+          type:
+          - object
+          - "null"
+        freeBytes:
+          description: 0 when it cannot be read.
+          format: int64
+          type: integer
+        items:
+          items:
+            $ref: '#/components/schemas/StorageItem'
+          type: array
+        measuring:
+          description: 'Session folders are still being measured: read again shortly.'
+          type: boolean
+        totalBytes:
+          format: int64
+          type: integer
+      required:
+      - freeBytes
+      - totalBytes
+      - measuring
+      - items
+      - errors
       type: object
     SubagentResultResponse:
       properties:
@@ -41906,6 +42256,7 @@ components:
           - claude
           - codex
           - agy
+          - opencode
           type: string
         windows:
           items:

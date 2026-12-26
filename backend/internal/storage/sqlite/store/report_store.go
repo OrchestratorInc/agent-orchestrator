@@ -195,20 +195,35 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, lane domain.ReportL
 	return s.reportsWithOutputs(ctx, orderedReportRows(rows))
 }
 
-// AcknowledgeReportBatch completes only the project batch holding token.
+// AcknowledgeReportBatch completes only the project batch holding token, and records turnID on the watches its reports fired.
 func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, turnID string) (int, error) {
 	if token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
+	acknowledged := 0
+	err := s.inTx(ctx, "acknowledge project report batch", func(q *gen.Queries) error {
+		rows, err := q.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
+			ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
+		})
+		if err != nil {
+			return err
+		}
+		acknowledged = len(rows)
+		if turnID == "" || len(rows) == 0 {
+			return nil
+		}
+		ids := make([]string, len(rows))
+		for i, row := range rows {
+			ids[i] = row.ID
+		}
+		return q.SetReportWatchesFiredTurn(ctx, gen.SetReportWatchesFiredTurnParams{FiredTurnID: turnID, ReportIds: ids})
 	})
 	if err != nil {
-		return 0, errors.Errorf("acknowledge project report batch: %w", err)
+		return 0, err
 	}
-	return len(rows), nil
+	return acknowledged, nil
 }
 
 // ReleaseReportBatch returns the matching project batch to pending without

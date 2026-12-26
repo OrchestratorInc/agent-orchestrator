@@ -22,6 +22,7 @@ const fixtures = vi.hoisted(() => ({
 	saveHeldHost: vi.fn(async (held: { id: string }, _edited: Host): Promise<string | null> => held.id),
 }));
 
+vi.mock("./account", () => ({ loadAccount: async () => ({ id: "user-a", email: "person@example.com" }) }));
 vi.mock("./api", () => ({
 	ApiError: class ApiError extends Error {
 		constructor(readonly status: number) { super(`HTTP ${status}`); }
@@ -174,8 +175,8 @@ describe("saving a machine", () => {
 			await deps!.saveHost(host);
 			return host;
 		});
-		await expect(saveEnvironmentMachine({ ...a, id: "" }, draft({ host: "10.0.0.9" }), "ios")).rejects.toEqual(new MachineSaveError("This machine changed since its page opened. Go back and open it again.", "host"));
-		expect(fixtures.saveHeldHost).toHaveBeenCalledWith({ ...a, id: "" }, { ...a, id: "" });
+		await expect(saveEnvironmentMachine({ ...a, id: "" }, { ...draft({ host: "10.0.0.9" }), machineName: "Travel" }, "ios")).rejects.toEqual(new MachineSaveError("This machine changed since its page opened. Go back and open it again.", "host"));
+		expect(fixtures.saveHeldHost).toHaveBeenCalledWith({ ...a, id: "" }, { ...a, id: "" }, "user-a");
 	});
 
 	it("stores a new icon and says whether the route changed", async () => {

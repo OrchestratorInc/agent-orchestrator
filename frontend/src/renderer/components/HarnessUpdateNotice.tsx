@@ -215,7 +215,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	const inSidebar = (agentId: AgentId) => isActiveInstallJob(jobs.data?.find((job) => job.target === agentId))
 		|| settling.has(agentId) || failedOutcomes[agentId]?.status === "failed";
 	const localUpdate = (agentId: AgentId) => {
-		if (inSidebar(agentId)) return undefined;
+		if (inSidebar(agentId) || (agentId === "opencode" && installed.has("opencode-v2"))) return undefined;
 		const query = advisories.get(agentId);
 		const confirmed = installed.has(agentId) && !query?.isError && hasConfirmedHarnessUpdate(query?.data) ? query?.data : undefined;
 		const advisory = confirmed ?? failedUpdateAdvisory(agentId);

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
@@ -866,5 +867,42 @@ func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
 	}
 	if want := (sendAPIRequest{Message: "/compact", SenderName: "ao send", UserAuthored: true}); req != want {
 		t.Fatalf("request = %+v, want %+v", req, want)
+	}
+}
+
+func TestHostFlagGoesToAHostedDaemon(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	var hosts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/send") {
+			hosts = append(hosts, r.Header.Get(caller.HostHeader))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1"}`)
+	}))
+	t.Cleanup(srv.Close)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	for _, hosted := range []bool{true, false} {
+		hosts = nil
+		if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: hosted}); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := executeCLI(t, deps, "send", "--session", "demo-1", "--message", "hi", "--host", "build")
+		if hosted && (err != nil || len(hosts) != 1 || hosts[0] != "build") {
+			t.Fatalf("hosted daemon: err = %v, host headers = %q; want one send carrying build", err, hosts)
+		}
+		if !hosted && (err == nil || len(hosts) != 0) {
+			t.Fatalf("plain daemon: err = %v, host headers = %q; want the sign-in error and nothing sent to this daemon", err, hosts)
+		}
+	}
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	hosts = nil
+	_, _, err := executeCLI(t, deps, "send", "--session", "demo-1", "--message", "hi", "--host", "build", "--wait")
+	if ExitCode(err) != 2 || err.Error() != "--host doesn't take --wait" || len(hosts) != 0 {
+		t.Fatalf("send --wait --host: err = %v (exit %d), sends = %d; want the usage error and no send", err, ExitCode(err), len(hosts))
 	}
 }

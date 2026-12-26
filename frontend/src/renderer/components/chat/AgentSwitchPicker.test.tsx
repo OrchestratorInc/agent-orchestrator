@@ -45,7 +45,7 @@ vi.mock("../../hooks/useAgentModelsQuery", async (importOriginal) => ({
 							{ id: "gemini-3-pro-high", label: "gemini-3-pro-high" },
 							{ id: "gemini-3-pro-low", label: "gemini-3-pro-low", unavailableReason: "Needs a newer AGY" },
 						]
-					: agent === "opencode"
+					: agent === "opencode-v2"
 						? [
 							{ id: "fireworks/accounts/fireworks/models/kimi", label: "kimi" },
 							{ id: "fireworks/accounts/team/models/kimi", label: "team/kimi" },
