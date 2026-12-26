@@ -7,7 +7,7 @@
  */
 
 import type { CloudCpBillingSummary, CloudCpPlanOffer } from "../cloud-cp/types";
-import { runningSlots, usageLimitReached, windowApplies } from "../plan-usage";
+import { runningSlots, runsOnCredits, usageLimitReached, windowApplies } from "../plan-usage";
 import type { NudgesConfig } from "./config";
 
 
@@ -235,12 +235,6 @@ export function upgradeNudge(summary: CloudCpBillingSummary | undefined, config:
  * plan's limits on yet, and it has credits to run on. Admission still checks
  * the balance and the concurrent-VM limit; this only decides the button.
  */
-/** Running past the plan's limits on credits: turned on, with credits left to run on. */
-export function runsOnCredits(summary: CloudCpBillingSummary | undefined): boolean {
-	const credits = summary?.credits;
-	return Boolean(credits?.enabled && credits.overflowEnabled && credits.balanceMinutes > 0);
-}
-
 export function canContinueOnCredits(summary: CloudCpBillingSummary | undefined): boolean {
 	const credits = summary?.credits;
 	return Boolean(credits?.enabled && !credits.overflowEnabled && credits.balanceMinutes > 0);
