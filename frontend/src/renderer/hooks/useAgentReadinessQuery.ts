@@ -6,7 +6,7 @@ import { defaultProjectAgents, hasInstalledAgent, preferredAgentNeedsChecks, typ
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
-import { awaitsFirstCheck } from "../lib/known-agents";
+import { awaitsFirstCheck, lacksFirstAnswer } from "../lib/known-agents";
 import { readProjectDefaults, withChosenAgents } from "../lib/project-defaults";
 
 export type AgentReadiness = components["schemas"]["AgentReadinessResponse"];
@@ -150,6 +150,12 @@ export async function loadProjectAgentDefaults(queryClient: QueryClient, hostId?
 }
 
 const FIRST_CHECKS_POLL_MS = 1000;
+const FAILED_CHECKS_POLL_MS = 5000;
+
+function firstChecksPollMs(agents: readonly AgentReadinessSnapshot[] = []): number | false {
+	if (agents.some(awaitsFirstCheck)) return FIRST_CHECKS_POLL_MS;
+	return agents.some(lacksFirstAnswer) ? FAILED_CHECKS_POLL_MS : false;
+}
 
 export function useAgentReadinessQuery(enabled = true, hostId?: string, { followFirstChecks = false }: { followFirstChecks?: boolean } = {}) {
 	return useQuery({
@@ -157,7 +163,7 @@ export function useAgentReadinessQuery(enabled = true, hostId?: string, { follow
 		queryKey: agentReadinessQueryKeyForHost(hostId),
 		queryFn: () => fetchAgentReadiness(hostId),
 		enabled,
-		refetchInterval: (query) => followFirstChecks && query.state.data?.agents.some(awaitsFirstCheck) ? FIRST_CHECKS_POLL_MS : false,
+		refetchInterval: (query) => followFirstChecks ? firstChecksPollMs(query.state.data?.agents) : false,
 	});
 }
 

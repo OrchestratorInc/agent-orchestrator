@@ -59,3 +59,9 @@ export function awaitsFirstCheck(agent: Snapshot): boolean {
 	return agent.installation.attemptedAt === null ||
 		(agent.installation.state === "installed" && agent.authentication.attemptedAt === null);
 }
+
+/** Whether a first check has yet to give an answer: it has not run, or it failed and the daemon will retry it. */
+export function lacksFirstAnswer(agent: Snapshot): boolean {
+	return agent.installation.checkedAt === null ||
+		(agent.installation.state === "installed" && agent.authentication.checkedAt === null);
+}

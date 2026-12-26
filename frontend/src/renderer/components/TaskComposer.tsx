@@ -322,6 +322,9 @@ declare module "@tanstack/history" {
 	}
 }
 
+// One slow agent (Hermes, OpenCode 2) must not hide for minutes that no agent is ready.
+const FIRST_CHECKS_QUIET_MS = 10_000;
+
 export function useTaskLaunch({ projectId, hostId }: {
 	projectId?: string;
 	hostId?: string;
@@ -336,6 +339,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [effort, setEffort] = useState<string | undefined>(undefined);
 	const [agent, setAgent] = useState("");
 	const [agentTouched, setAgentTouched] = useState(false);
+	const [briefTyped, setBriefTyped] = useState(false);
+	const [heldAgent, setHeldAgent] = useState({ agent: "", projectId, scope: "" });
 	const [modelTouched, setModelTouched] = useState(false);
 	const [effortTouched, setEffortTouched] = useState(false);
 	// Only a permission the user picks is sent; otherwise the project's own applies.
@@ -779,6 +784,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 		if (agentsQuery.data && !hostId) rememberKnownAgents(agentsQuery.data.agents);
 	}, [agentsQuery.data, hostId]);
 	const agentsUnchecked = agentsQuery.data?.agents.some(awaitsFirstCheck) ?? false;
+	const [firstChecksOverdue, setFirstChecksOverdue] = useState(false);
+	useEffect(() => {
+		if (!agentsUnchecked) return;
+		const timer = setTimeout(() => setFirstChecksOverdue(true), FIRST_CHECKS_QUIET_MS);
+		return () => {
+			clearTimeout(timer);
+			setFirstChecksOverdue(false);
+		};
+	}, [agentsUnchecked]);
 	const listedAgent = (id = "") => isCloudProject ? id : listedAgentId(id, agentCatalog?.agents);
 	const projectWorkerAgent = listedAgent(projectConfig?.worker?.agent);
 	const globalDefaultAgent = listedAgent(projectQuery.data?.agent);
@@ -830,7 +844,27 @@ export function useTaskLaunch({ projectId, hostId }: {
 		availableAgents?.some((candidate) => candidate.id === id && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
 	);
 	const defaultWorkerAgent = pickStandaloneAgent({ settingsAgent, lastAgent: rememberedAgent, available: agentCanRun, fallback: configuredDefaultAgent });
-	const selectedAgent = agentTouched ? agent : defaultWorkerAgent;
+	// Checks that finish once a brief is typed or a model or effort is picked must not move
+	// the task to another agent. Another project or a changed default is the user's own choice, so it still applies.
+	const agentHoldScope = [projectId, settings?.standaloneDefault?.agent, projectConfig?.worker?.agent, projectQuery.data?.agent].join("\n");
+	const holdsAgent = !isCloudProject && heldAgent.agent !== "" && heldAgent.scope === agentHoldScope &&
+		!agentCatalog?.agents.some((candidate) => candidate.id === heldAgent.agent && !isLaunchableAgent(candidate));
+	const selectedAgent = agentTouched ? agent : holdsAgent ? heldAgent.agent : defaultWorkerAgent;
+	if ((briefTyped || modelTouched || effortTouched) && !isCloudProject && !holdsAgent && selectedAgent !== "" &&
+		(heldAgent.agent !== selectedAgent || heldAgent.scope !== agentHoldScope)) {
+		setHeldAgent({ agent: selectedAgent, projectId, scope: agentHoldScope });
+		// The picks name the held agent's models, which the agent replacing it may not run.
+		if (!agentTouched && heldAgent.agent !== "" && heldAgent.agent !== selectedAgent && heldAgent.projectId === projectId) {
+			setModel("");
+			setMode("");
+			setEffort(undefined);
+			setModelTouched(false);
+			setEffortTouched(false);
+			setFastMode(false);
+			setAutoCompactWindow(undefined);
+		}
+	}
+	const noteBriefTyped = useCallback(() => setBriefTyped(true), []);
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider && !isCloudProject ? accountPicks[accountProvider] : undefined;
 	// The connection a cloud task with this agent runs on; its catalog follows it.
@@ -1476,7 +1510,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Scratchpad has no project agent to fall back to: with no ready agent, or no agent
 	// list at all, a send could never start, so it says why at once.
 	const standaloneAgentError = !isCloudProject && selectedAgent === ""
-		? agentsQuery.error instanceof Error ? agentsQuery.error.message : agentsQuery.isSuccess && !agentsUnchecked ? t("newTask.noReadyAgent") : undefined
+		? agentsQuery.error instanceof Error ? agentsQuery.error.message : agentsQuery.isSuccess && (!agentsUnchecked || firstChecksOverdue) ? t("newTask.noReadyAgent") : undefined
 		: isCloudProject && selectedAgent === "" && cloudConnectionsQuery.isSuccess ? t("newTask.noReadyAgent") : undefined;
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
@@ -2035,6 +2069,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		notePreparationUsed,
+		briefTyped,
+		noteBriefTyped,
 		submitMode,
 		isCloudProject,
 		isCoderCloudProject,
@@ -2219,10 +2255,12 @@ export function TaskComposer({
 	const task = useTaskLaunch({ projectId, hostId });
 	const [isPromptDirty, setIsPromptDirty] = useState(false);
 	const isDirty = isPromptDirty || task.isDirty;
+	const { noteBriefTyped } = task;
 	const handlePromptChange = useCallback((value: string) => {
 		const nextDirty = value.trim() !== "";
+		if (nextDirty) noteBriefTyped();
 		setIsPromptDirty((wasDirty) => (wasDirty === nextDirty ? wasDirty : nextDirty));
-	}, []);
+	}, [noteBriefTyped]);
 	useEffect(() => {
 		onDirtyChange?.(isDirty);
 	}, [isDirty, onDirtyChange]);

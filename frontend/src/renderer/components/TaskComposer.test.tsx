@@ -5495,6 +5495,104 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(task.agent.value).toBe("");
 	});
 
+	it("drops the no-agent error once the retry of a failed first check finds an agent", async () => {
+		const failed = agentReadiness("codex", "Codex", { installation: "unknown", authentication: "unknown", freshness: "stale" });
+		h.agentCatalog = { agents: [{ ...failed, installation: { ...failed.installation, checkedAt: null }, authentication: { ...failed.authentication, attemptedAt: null, checkedAt: null } }] };
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "__standalone__" });
+			return null;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const page = render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(task.remoteLoadError).toBe("No agent is ready. Set one up in Settings."));
+
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		page.rerender(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		expect(task.remoteLoadError).toBeUndefined();
+	});
+
+	it("keeps the selected agent once a brief is typed, while other checks finish", async () => {
+		const pending = agentReadiness("codex", "Codex", { installation: "unknown", authentication: "unknown", freshness: "stale" });
+		const codexUnchecked = { ...pending, installation: { ...pending.installation, attemptedAt: null, checkedAt: null }, authentication: { ...pending.authentication, attemptedAt: null, checkedAt: null } };
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({ __standalone__: { lastAgent: "codex", agents: {} } }));
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "__standalone__" });
+			return null;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const show = (agents: Array<ReturnType<typeof agentReadiness>>) => {
+			h.agentCatalog = { agents };
+			return <Wrap queryClient={queryClient}><Launcher /></Wrap>;
+		};
+		const goose = agentReadiness("goose", "Goose");
+		const codex = agentReadiness("codex", "Codex");
+		const page = render(show([codexUnchecked, goose]));
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(task.agent.value).toBe("goose");
+
+		act(() => task.noteBriefTyped());
+		page.rerender(show([codex, goose]));
+		expect(task.agent.value).toBe("goose");
+
+		page.rerender(show([codex, agentReadiness("goose", "Goose", { authentication: "unauthorized" })]));
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		page.unmount();
+
+		window.localStorage.removeItem("ao.agents.known.v1");
+		const untyped = render(show([codexUnchecked, goose]));
+		expect(task.agent.value).toBe("goose");
+		untyped.rerender(show([codex, goose]));
+		expect(task.agent.value).toBe("codex");
+	});
+
+	it("keeps a picked model with its agent, and drops it when that agent turns out signed out", async () => {
+		const goose = agentReadiness("goose", "Goose");
+		const codex = agentReadiness("codex", "Codex");
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({ __standalone__: { lastAgent: "codex", agents: {} } }));
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() {
+			task = useTaskLaunch({ projectId: "__standalone__" });
+			return null;
+		}
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const show = (agents: Array<ReturnType<typeof agentReadiness>>) => {
+			h.agentCatalog = { agents };
+			return <Wrap queryClient={queryClient}><Launcher /></Wrap>;
+		};
+		const page = render(show([goose]));
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		act(() => task.chooseTurnSettings({ ...task.turnSettings, model: "goose-model" }));
+		page.rerender(show([codex, goose]));
+		expect(task.agent.value).toBe("goose");
+		expect(task.launchSnapshot().model).toBe("goose-model");
+
+		page.rerender(show([codex, agentReadiness("goose", "Goose", { authentication: "unauthorized" })]));
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		expect(task.launchSnapshot().model).not.toBe("goose-model");
+	});
+
+	it("says no agent is ready after ten seconds even if a slow check has not finished", async () => {
+		vi.useFakeTimers();
+		try {
+			const pending = agentReadiness("hermes", "Hermes", { installation: "unknown", authentication: "unknown", freshness: "stale" });
+			h.agentCatalog = { agents: [{ ...pending, installation: { ...pending.installation, attemptedAt: null, checkedAt: null }, authentication: { ...pending.authentication, attemptedAt: null, checkedAt: null } }] };
+			let task!: ReturnType<typeof useTaskLaunch>;
+			function Launcher() {
+				task = useTaskLaunch({ projectId: "__standalone__" });
+				return null;
+			}
+			const page = render(<Wrap><Launcher /></Wrap>);
+			await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+			expect(task.remoteLoadError).toBeUndefined();
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+			expect(task.remoteLoadError).toBe("No agent is ready. Set one up in Settings.");
+			page.unmount();
+		} finally { vi.useRealTimers(); }
+	});
+
 	it("reports no load error for Scratchpad once an agent is ready", async () => {
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		render(<Wrap><LoadError /></Wrap>);

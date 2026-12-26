@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
 	launchFallback: vi.fn(),
 	chooseTurnSettings: vi.fn(),
 	switchAgent: vi.fn(),
+	noteBriefTyped: vi.fn(),
+	briefTyped: false,
 	fallbackAction: undefined as string | undefined,
 	isCloudProject: false,
 	error: undefined as string | undefined,
@@ -95,6 +97,8 @@ vi.mock("./TaskComposer", () => ({
 		approvalModes: h.approvalModes,
 		chooseTurnSettings: h.chooseTurnSettings,
 		switchAgent: h.switchAgent,
+		noteBriefTyped: h.noteBriefTyped,
+		briefTyped: h.briefTyped,
 		autoCompact: h.autoCompact,
 		agent: { value: h.harness },
 		model: {},
@@ -134,6 +138,8 @@ beforeEach(() => {
 	h.launchFallback.mockReset();
 	h.chooseTurnSettings.mockReset();
 	h.switchAgent.mockReset();
+	h.noteBriefTyped.mockReset();
+	h.briefTyped = false;
 	h.fallbackAction = undefined;
 	h.isCloudProject = false;
 	h.error = undefined;
@@ -205,6 +211,18 @@ describe("NewChatPage", () => {
 		h.preparedSessionId = "proj-1-42";
 		page.refresh();
 		expect(h.workspace?.assetSessionId).toBe("proj-1-42");
+	});
+
+	it("counts an edit of the brief as typing, not a restored draft", () => {
+		writeChatComposerText(draftScope, "Fix the build");
+		const page = renderPage();
+		act(() => h.workspace?.onComposerInput?.("Fix the build", 13));
+		expect(h.noteBriefTyped).not.toHaveBeenCalled();
+		act(() => h.workspace?.onComposerInput?.("Fix the builds", 14));
+		expect(h.noteBriefTyped).toHaveBeenCalledTimes(1);
+		h.briefTyped = true;
+		page.refresh();
+		expect(h.workspace?.onComposerInput).toBeUndefined();
 	});
 
 	it("shows a confirmed branch choice as status before the next send", () => {
