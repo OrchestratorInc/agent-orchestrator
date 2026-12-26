@@ -40,8 +40,13 @@ const mathParser = unified().use(remarkParse).use(remarkMath);
 
 type Edit = { start: number; end: number; text: string };
 
-function backslashFormulas(node: Nodes, source: string, edits: Edit[]): void {
+function textDollars(start: number, end: number, source: string): number[] {
+	return [...source.slice(start, end).matchAll(/\\[\s\S]|\$/g)].filter(([match]) => match === "$").map(({ index }) => start + index);
+}
+
+function backslashFormulas(node: Nodes, source: string, edits: Edit[], openDollars: number[] = []): void {
 	if (node.type === "math" || node.type === "inlineMath") {
+		const dollars = openDollars.splice(0);
 		const start = node.position!.start.offset!;
 		const end = node.position!.end.offset!;
 		const raw = source.slice(start, end);
@@ -59,8 +64,14 @@ function backslashFormulas(node: Nodes, source: string, edits: Edit[]): void {
 			: closed && !raw.includes("\n")
 				? `$$\n${indent}${raw.slice(2, -2).trim()}\n${indent}$$`
 				: `$$${raw.slice(2, closed ? -2 : undefined)}${closed ? "$$" : ""}`;
+		// Otherwise the formula's new `$` would close a price's: "$20 (\(x\))".
+		if (/\S/.test(source[start - 1] ?? "")) for (const at of dollars) edits.push({ start: at, end: at + 1, text: "\\$" });
 		edits.push({ start, end, text });
-	} else if ("children" in node) for (const child of node.children) backslashFormulas(child, source, edits);
+	} else if (node.type === "text") openDollars.push(...textDollars(node.position!.start.offset!, node.position!.end.offset!, source));
+	else if ("children" in node) {
+		const dollars = node.type === "paragraph" || node.type === "heading" ? [] : openDollars;
+		for (const child of node.children) backslashFormulas(child, source, edits, dollars);
+	}
 }
 
 export function createDollarDelimiters(): (text: string) => string {

@@ -97,14 +97,15 @@ describe("remarkMath single-dollar rule", () => {
 		["a$$b$", []],
 		["$$E=mc^2$$", ["E=mc^2"]],
 		["\\(x^2\\) and \\[y\\]", ["x^2", "y"]],
+		["$5, **$20** (\\(x\\) units), $20/\\(n\\) or $8", ["x", "n"]],
 	];
 
 	it.each(cases)("reads %j as %j", (markdown, expected) => {
 		expect(formulas(markdown)).toEqual(expected);
 	});
 
-	it.each(cases.filter(([markdown]) => !markdown.includes("\\(")))("agrees with the streaming renderer on %j", (markdown) => {
-		expect(formulas(markdown).map((tex) => tex.trimEnd())).toEqual(wordsFormulas(markdown).map((tex) => tex.trimEnd()));
+	it.each(cases)("agrees with the streaming renderer on %j", (markdown) => {
+		expect(formulas(markdown).map((tex) => tex.trimEnd())).toEqual(wordsFormulas(createDollarDelimiters()(markdown)).map((tex) => tex.trimEnd()));
 	});
 
 	it("keeps the reported plan item's underscores as text", () => {
