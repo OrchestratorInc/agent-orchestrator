@@ -1059,22 +1059,14 @@ func NormalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 		if it.Type == itemError {
 			ev.ActivityStatus = domain.ActivityStatusFailed
 		}
-		// An MCP tool reports failure in its own payload, not through an exit code.
-		// Verified live: a successful call carries error: null and status
-		// "completed"; the schema's McpToolCallError is what a failure sets.
-		if it.Error != nil && it.Error.Message != "" {
+		if it.Error != nil || it.Success != nil && !*it.Success {
 			ev.ActivityStatus = domain.ActivityStatusFailed
 		}
-		if it.Success != nil && !*it.Success {
+		switch deref(it.Status) {
+		case string(codexproto.CommandExecutionStatusFailed), string(codexproto.CommandExecutionStatusDeclined):
 			ev.ActivityStatus = domain.ActivityStatusFailed
-		}
-		if it.Type == itemCollabAgentToolCall && it.Status != nil {
-			switch codexproto.CollabAgentToolCallStatus(*it.Status) {
-			case codexproto.CollabAgentToolCallStatusFailed:
-				ev.ActivityStatus = domain.ActivityStatusFailed
-			case "interrupted":
-				ev.ActivityStatus = domain.ActivityStatusCancelled
-			}
+		case string(codexproto.CollabAgentStatusInterrupted):
+			ev.ActivityStatus = domain.ActivityStatusCancelled
 		}
 	} else {
 		ev.Kind = ports.ChatEventActivityStarted
@@ -1179,11 +1171,10 @@ func CommandSummary(command string) string {
 // truncateLabel caps a one-line label. 120 characters is about where a timeline
 // row stops being scannable.
 func truncateLabel(value string) string {
-	const limit = 120
-	if len(value) <= limit {
-		return value
+	if head := commanddetail.Head(value, 120); head != value {
+		return head + "…"
 	}
-	return value[:limit] + "…"
+	return value
 }
 
 // activityDetail is the provider-neutral payload AO persists for an activity.

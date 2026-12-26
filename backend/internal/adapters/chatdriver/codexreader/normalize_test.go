@@ -207,6 +207,25 @@ func TestNormalizeCommandExitCodeDrivesStatus(t *testing.T) {
 	}
 }
 
+func TestNormalizeItemStatusDecidesFailure(t *testing.T) {
+	for _, tc := range []struct {
+		item string
+		want domain.ActivityStatus
+	}{
+		{`"type":"mcpToolCall","tool":"save","status":"failed","error":null,"result":{"content":[{"type":"text","text":"permission denied"}]}`, domain.ActivityStatusFailed},
+		{`"type":"mcpToolCall","tool":"save","status":"failed","error":{"message":""}`, domain.ActivityStatusFailed},
+		{`"type":"mcpToolCall","tool":"save","status":"completed","error":null`, domain.ActivityStatusCompleted},
+		{`"type":"commandExecution","command":"ls","status":"declined"`, domain.ActivityStatusFailed},
+		{`"type":"commandExecution","command":"ls","status":"completed","exitCode":0`, domain.ActivityStatusCompleted},
+		{`"type":"fileChange","changes":[],"status":"declined"`, domain.ActivityStatusFailed},
+		{`"type":"collabAgentToolCall","tool":"spawnAgent","status":"interrupted"`, domain.ActivityStatusCancelled},
+	} {
+		if got := normalizeOne(t, "item/completed", `{"threadId":"th","turnId":"tu","item":{"id":"it",`+tc.item+`}}`); got.ActivityStatus != tc.want {
+			t.Errorf("%s: status = %s, want %s", tc.item, got.ActivityStatus, tc.want)
+		}
+	}
+}
+
 func TestNormalizeOtherItemKinds(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
