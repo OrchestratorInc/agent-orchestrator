@@ -1657,7 +1657,7 @@ function OrchestratorsSection({
 	const listedIds = useMemo(() => places.flatMap((place) => place.ids), [places]);
 	const placeIds = useMemo(() => places.map((place) => placeSortableId(place.key)), [places]);
 	const setPlaceOrder = useSidebarViewStore((state) => state.setPlaceOrder);
-	const labelled = places.length > 1 || places[0]?.kind === "host";
+	const labelled = pinned.length > 0 || places.length > 1 || places[0]?.kind === "host";
 	const placeOf = useMemo(
 		() => new Map(places.flatMap((place) => place.ids.map((id) => [id, place.key] as const))),
 		[places],
@@ -1818,28 +1818,6 @@ function OrchestratorsSection({
 				onDragStart={onDragStart}
 				sensors={sensors}
 			>
-				{pinned.length ? (
-					<>
-						<SidebarSectionHeader
-							data-pinned-header=""
-							disclosure={{ open: pinnedOpen, toggle: () => setPinnedOpen(!pinnedOpen) }}
-							label={t("shell.pinned")}
-						/>
-						<SectionBody className="mb-2 min-h-0 flex-initial" open={pinnedOpen}>
-							<SidebarSectionScroller
-								className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
-								testId="sidebar-pinned-scroller"
-								wrapperClassName="flex flex-col flex-1"
-							>
-								<SortableContext items={pinnedKeys} strategy={verticalListSortingStrategy}>
-									<div className={rowsClass} data-pinned-orchestrators="" ref={pinnedListRef}>
-										{pinned.map((project) => renderRow(project, true))}
-									</div>
-								</SortableContext>
-							</SidebarSectionScroller>
-						</SectionBody>
-					</>
-				) : null}
 				<SidebarSectionHeader label={t("shell.orchestrators")}>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -1877,25 +1855,43 @@ function OrchestratorsSection({
 					testId="sidebar-orchestrators-scroller"
 					wrapperClassName="flex flex-col grow"
 				>
-					<SortableContext items={placeIds} strategy={verticalListSortingStrategy}>
-						<div className={rowsClass} ref={listRef}>
-							{places.map((place) => (
-								<OrchestratorPlaceGroup
-									consumeDragClick={dragClickGuard.consumeClick}
-									detailed={detailed}
-									host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
-									key={place.key}
-									labelled={labelled}
-									listIsDragging={listDragging}
-									place={place}
-								>
-									<SortableContext items={place.ids} strategy={verticalListSortingStrategy}>
-										{place.projects.map((project) => renderRow(project))}
-									</SortableContext>
-								</OrchestratorPlaceGroup>
-							))}
-						</div>
-					</SortableContext>
+					<div className={rowsClass}>
+						{pinned.length ? (
+							<OrchestratorPlaceGroup
+								consumeDragClick={dragClickGuard.consumeClick}
+								detailed={detailed}
+								fold={{ label: t("shell.pinned"), open: pinnedOpen, toggle: () => setPinnedOpen(!pinnedOpen) }}
+								labelled
+								listIsDragging={listDragging}
+								place={PINNED_PLACE}
+							>
+								<SortableContext items={pinnedKeys} strategy={verticalListSortingStrategy}>
+									<div className={rowsClass} data-pinned-orchestrators="" ref={pinnedListRef}>
+										{pinned.map((project) => renderRow(project, true))}
+									</div>
+								</SortableContext>
+							</OrchestratorPlaceGroup>
+						) : null}
+						<SortableContext items={placeIds} strategy={verticalListSortingStrategy}>
+							<div className={rowsClass} ref={listRef}>
+								{places.map((place) => (
+									<OrchestratorPlaceGroup
+										consumeDragClick={dragClickGuard.consumeClick}
+										detailed={detailed}
+										host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
+										key={place.key}
+										labelled={labelled}
+										listIsDragging={listDragging}
+										place={place}
+									>
+										<SortableContext items={place.ids} strategy={verticalListSortingStrategy}>
+											{place.projects.map((project) => renderRow(project))}
+										</SortableContext>
+									</OrchestratorPlaceGroup>
+								))}
+							</div>
+						</SortableContext>
+					</div>
 				</SidebarSectionScroller>
 			</DndContext>
 		</div>
@@ -1908,25 +1904,29 @@ function clearStuckRows(list: HTMLElement | null, enabled: boolean) {
 }
 
 const PLACE_SORTABLE_DATA = { kind: "place" } as const;
+const PINNED_PLACE: OrchestratorPlace = { key: "pinned", kind: "local", projects: [], ids: [] };
 
-function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDragging, consumeDragClick, children }: {
+function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDragging, consumeDragClick, fold, children }: {
 	place: OrchestratorPlace;
 	host?: RemoteHost;
 	detailed: boolean;
 	labelled: boolean;
 	listIsDragging: boolean;
 	consumeDragClick: (id: string) => boolean;
+	/** A group that is not a place (Pinned): its own name and fold, with no menu and no drag. */
+	fold?: { label: string; open: boolean; toggle: () => void };
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const listSettled = useShellMaybe()?.remoteHostsSettled === true;
 	const retry = useHostRetry(host);
-	const label = place.kind === "local" ? t("remote.thisComputer") : place.kind === "cloud" ? t("shell.cloudProjectBadge") : (place.label ?? "");
-	const remote = place.kind === "host";
+	const label = fold ? fold.label : place.kind === "local" ? t("remote.thisComputer") : place.kind === "cloud" ? t("shell.cloudProjectBadge") : (place.label ?? "");
+	const remote = !fold && place.kind === "host";
 	const away = remote && (host?.status !== "connected" || host.missedCheck === true);
 	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck === true || (!host && !listSettled));
 	const reconnecting = away && (retry.retrying || hostReconnecting(host, listSettled));
-	const collapsed = useSidebarViewStore((state) => labelled && remote && state.collapsedHostIds.includes(place.hostId ?? ""));
+	const hostCollapsed = useSidebarViewStore((state) => labelled && remote && state.collapsedHostIds.includes(place.hostId ?? ""));
+	const collapsed = fold ? !fold.open : hostCollapsed;
 	const setHostCollapsed = useSidebarViewStore((state) => state.setHostCollapsed);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [menuFocused, setMenuFocused] = useState(false);
@@ -1941,8 +1941,8 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 	const cloudBaseUrl = useSettings().settings?.cloudControlPlaneUrl ?? "";
 	const actions = labelled && remote && host ? host : undefined;
 	const placeId = placeSortableId(place.key);
-	const sortable = useSortable({ animateLayoutChanges: noLayoutAnimation, data: PLACE_SORTABLE_DATA, disabled: !labelled || editing, id: placeId });
-	const dragHandle = { ...sortable.attributes, ...sortable.listeners, ref: sortable.setActivatorNodeRef };
+	const sortable = useSortable({ animateLayoutChanges: noLayoutAnimation, data: PLACE_SORTABLE_DATA, disabled: !labelled || editing || Boolean(fold), id: placeId });
+	const dragHandle = fold ? {} : { ...sortable.attributes, ...sortable.listeners, ref: sortable.setActivatorNodeRef };
 	const beginRename = () => {
 		renamingRef.current = true;
 		cancelledRef.current = false;
@@ -2017,15 +2017,35 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 			) : null}
 		</>
 	);
+	const toggle = (
+		<Pressable
+			{...dragHandle}
+			aria-expanded={!collapsed}
+			className="group/place-toggle flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+			data-orchestrator-place-toggle=""
+			onClick={() => {
+				if (consumeDragClick(placeId)) return;
+				if (fold) fold.toggle();
+				else if (place.hostId) setHostCollapsed(place.hostId, !collapsed);
+			}}
+			type="button"
+		>
+			<span className="min-w-0 truncate">{label}</span>
+			<ChevronDown
+				aria-hidden="true"
+				className={cn("invisible size-icon-xs shrink-0 group-hover/place-label:visible group-focus-visible/place-toggle:visible", collapsed && "-rotate-90")}
+			/>
+		</Pressable>
+	);
 	const heading = actions ? (
 		<ContextMenu>
 			<ContextMenuTrigger asChild disabled={editing}>
-				<div className="group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
+				<div className="group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-1.5 pr-1 pt-1 text-label text-passive" data-orchestrator-place-label="">
 					{editing ? (
 						<input
 							aria-label={t("shell.renameSession", { title: label })}
 							autoFocus
-							className="min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-caption text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
+							className="min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-label text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
 							data-orchestrator-place-editor=""
 							maxLength={64}
 							onBlur={commitRename}
@@ -2045,25 +2065,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 							ref={editorRef}
 							value={draft}
 						/>
-					) : (
-						<Pressable
-							{...dragHandle}
-							aria-expanded={!collapsed}
-							className="group/place-toggle flex h-full min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-							data-orchestrator-place-toggle=""
-							onClick={() => {
-								if (consumeDragClick(placeId)) return;
-								if (place.hostId) setHostCollapsed(place.hostId, !collapsed);
-							}}
-							type="button"
-						>
-							<span className="min-w-0 truncate">{label}</span>
-							<ChevronDown
-								aria-hidden="true"
-								className={cn("invisible size-icon-xs shrink-0 group-hover/place-label:visible group-focus-visible/place-toggle:visible", collapsed && "-rotate-90")}
-							/>
-						</Pressable>
-					)}
+					) : toggle}
 					{status}
 					{editing ? null : (
 						<DropdownMenu onOpenChange={setMenuOpen} open={menuOpen}>
@@ -2098,8 +2100,8 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 			</ContextMenuContent>
 		</ContextMenu>
 	) : labelled ? (
-		<div className="flex h-7 shrink-0 items-center gap-1.5 pl-2.5 pr-1 pt-1 text-caption text-passive" data-orchestrator-place-label="">
-			<span {...dragHandle} className="min-w-0 flex-1 truncate rounded-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">{label}</span>
+		<div className="group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-1.5 pr-1 pt-1 text-label text-passive" data-orchestrator-place-label="">
+			{fold ? toggle : <span {...dragHandle} className="min-w-0 flex-1 truncate rounded-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">{label}</span>}
 			{status}
 		</div>
 	) : null;
@@ -2107,7 +2109,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 		<div
 			aria-label={labelled ? label : undefined}
 			className={cn("flex flex-col", sortable.isDragging && "relative z-chrome opacity-60")}
-			data-orchestrator-place={place.kind}
+			data-orchestrator-place={fold ? "pinned" : place.kind}
 			ref={sortable.setNodeRef}
 			role={labelled ? "group" : undefined}
 			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
@@ -2127,7 +2129,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 					title={t("remote.removeTitle", { label })}
 				/>
 			) : null}
-			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", away && !attempting && "opacity-75", collapsed && "hidden")}>{children}</div>
+			<div className={cn("flex flex-col", detailed ? "gap-1.5" : "gap-0.5", away && !attempting && "opacity-75", collapsed && "hidden")}>{fold && collapsed ? null : children}</div>
 		</div>
 	);
 }

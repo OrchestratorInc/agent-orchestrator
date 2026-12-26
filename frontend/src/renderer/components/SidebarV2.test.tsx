@@ -869,7 +869,8 @@ describe("Sessions and orchestrators", () => {
 		const rows = () => Array.from(section.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
 
 		// The pins lead the sidebar in pin order, the remote one naming its machine, and leave their machines' groups.
-		expect(section.querySelector("[data-pinned-header]")!.compareDocumentPosition(within(section).getByText("Orchestrators")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(section.querySelector("[data-orchestrator-place]")).toHaveAttribute("data-orchestrator-place", "pinned");
+		expect(within(section).getByText("Orchestrators").compareDocumentPosition(section.querySelector('[data-orchestrator-place="pinned"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(pinnedRows()).toEqual(["proj-mac", "proj-b"]);
 		expect(rows()).toEqual(["proj-mac", "proj-b", "proj-a"]);
 		expect(within(section.querySelector<HTMLElement>('[data-pinned-orchestrators] [data-orchestrator-row="proj-mac"]')!).getByText("Box B")).toBeInTheDocument();
