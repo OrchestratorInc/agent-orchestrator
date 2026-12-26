@@ -5282,7 +5282,7 @@ function SentQuote({ annotations, onSelect, className }: {
 }) {
 	if (annotations.length === 1 && annotations[0].id?.startsWith(REPLY_PREFIX) && !annotations[0].comment) {
 		return (
-			<div className={cn("min-w-0 max-w-[min(78%,560px)]", className)}>
+			<div className={cn("min-w-0 max-w-[min(78%,560px)]", className)} data-bot-reply-quote="">
 				<BotReplyPreview quote={annotations[0]} onSelect={onSelect} />
 			</div>
 		);

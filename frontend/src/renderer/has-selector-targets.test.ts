@@ -11,6 +11,11 @@ import { describe, expect, it } from "vitest";
  * every shadcn element) matches most of the page, so every streamed chat row
  * restyled the whole transcript: sending a message dropped most frames of the
  * glide. Give such a target its own class or attribute instead.
+ *
+ * The element that carries the `:has()` needs a key too. Chromium tests a bare
+ * `:has(…)` on every element it reaches, so each node added to a streaming
+ * reply restyled all of its ancestors (10 ms per node). Write
+ * `:where(.key):has(…)`, which adds no specificity.
  */
 
 const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -68,6 +73,25 @@ function hasSpecificKey(compound: string): boolean {
 	return branches.length > 0 && branches.every((branch) => splitTopLevel(branch, (char) => char === ",").every(keyed));
 }
 
+function hasAnchorKey(compound: string): boolean {
+	const { rest: outside, args: branches } = extractPseudo(extractPseudo(compound, ["not", "has"]).rest, ["is", "where"]);
+	const keyed = (text: string) => /[.#]-?[_a-zA-Z\\]|\[[a-zA-Z-]+/.test(text);
+	return keyed(outside) || (branches.length > 0 && branches.every((branch) => splitTopLevel(branch, (char) => char === ",").every(keyed)));
+}
+
+function hasAnchors(): { selector: string; anchor: string }[] {
+	const found: { selector: string; anchor: string }[] = [];
+	for (const match of css.matchAll(/([^{};]+)\{/g)) {
+		const prelude = match[1]!.trim();
+		if (prelude.startsWith("@") || !prelude.includes(":has(")) continue;
+		for (const selector of splitTopLevel(prelude, (char) => char === ",")) {
+			const compounds = splitTopLevel(selector.replace(/\s*([>+~])\s*/g, "$1"), (char) => /[\s>+~]/.test(char));
+			for (const anchor of compounds) if (anchor.includes(":has(")) found.push({ selector, anchor });
+		}
+	}
+	return found;
+}
+
 function ancestorHasTargets(): { selector: string; target: string }[] {
 	const found: { selector: string; target: string }[] = [];
 	for (const match of css.matchAll(/([^{};]+)\{/g)) {
@@ -92,6 +116,23 @@ describe("styles.css :has() rules", () => {
 	it("gives every element matched under an ancestor :has() a class or a rare attribute", () => {
 		const broad = ancestorHasTargets().filter(({ target }) => !hasSpecificKey(target.replace(/::?(?:before|after|marker|placeholder)$/, "")));
 		expect(broad).toEqual([]);
+	});
+
+	it("gives every element that carries a :has() a class or an attribute", () => {
+		expect(hasAnchors().length).toBeGreaterThan(40);
+		expect(hasAnchors().filter(({ anchor }) => !hasAnchorKey(anchor))).toEqual([]);
+	});
+
+	it("flags a :has() that every element is tested for", () => {
+		expect(hasAnchorKey(":has(>.chat-question-card)")).toBe(false);
+		expect(hasAnchorKey(":has(+* [data-terminal-tab-frame][data-active])")).toBe(false);
+		expect(hasAnchorKey("div:has(>input)")).toBe(false);
+		expect(hasAnchorKey(":where(.browser-panel__tab, section):has(+*)")).toBe(false);
+		expect(hasAnchorKey(":not(.safe):has([data-open])")).toBe(false);
+		expect(hasAnchorKey(":where([data-bubble-row]):has(>.chat-question-card)")).toBe(true);
+		expect(hasAnchorKey(":where([data-bot-question], [data-answered-questions]):has(>[data-bubble-row]>.chat-question-card)")).toBe(true);
+		expect(hasAnchorKey('[data-slot="inspector-container"]:has(.browser-panel)')).toBe(true);
+		expect(hasAnchorKey(".toast-card[data-openable]:has([data-toast-open]:focus-visible)")).toBe(true);
 	});
 
 	it("flags the shapes that restyled the whole chat", () => {
