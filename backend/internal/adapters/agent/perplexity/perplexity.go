@@ -57,6 +57,7 @@ var (
 	_ ports.TurnInterruptKey                  = (*Plugin)(nil)
 	_ ports.AgentNativeSessionResolver        = (*Plugin)(nil)
 	_ ports.AgentNativeSessionTerminator      = (*Plugin)(nil)
+	_ ports.AgentInterfaceHandoff             = (*Plugin)(nil)
 	_ ports.AgentInterfaceHandoffHistoryProbe = (*Plugin)(nil)
 )
 
@@ -275,4 +276,21 @@ func (*Plugin) SessionInfo(ctx context.Context, ref ports.SessionRef) (ports.Ses
 		return ports.SessionInfo{}, false, err
 	}
 	return ports.SessionInfo{AgentSessionID: id}, true, nil
+}
+
+// NativeConversationID bridges Chat's provider id and Terminal's captured session id.
+func (p *Plugin) NativeConversationID(
+	ctx context.Context,
+	session ports.SessionRef,
+	currentMode domain.SessionMode,
+	providerConversationID string,
+) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	id := strings.TrimSpace(providerConversationID)
+	if currentMode != domain.SessionModeChat {
+		id = strings.TrimSpace(session.Metadata[ports.MetadataKeyAgentSessionID])
+	}
+	return id, id != "", nil
 }

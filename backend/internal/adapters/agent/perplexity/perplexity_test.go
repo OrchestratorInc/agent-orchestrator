@@ -158,6 +158,36 @@ func TestRestoreDistinguishesAMissingSessionFromAFailure(t *testing.T) {
 	}
 }
 
+func TestNativeConversationIDBridgesBothInterfaces(t *testing.T) {
+	p := New()
+	ref := ports.SessionRef{ID: "ao-session", WorkspacePath: t.TempDir(), Metadata: map[string]string{
+		ports.MetadataKeyAgentSessionID: firstID,
+	}}
+	for _, tc := range []struct {
+		name       string
+		mode       domain.SessionMode
+		providerID string
+		want       string
+	}{
+		{name: "chat to terminal", mode: domain.SessionModeChat, providerID: firstID, want: firstID},
+		{name: "terminal to chat", mode: domain.SessionModeTUI, providerID: "ignored-provider-id", want: firstID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok, err := p.NativeConversationID(context.Background(), ref, tc.mode, tc.providerID)
+			if err != nil || !ok || got != tc.want {
+				t.Fatalf("identity = %q, %v, %v; want %q", got, ok, err, tc.want)
+			}
+		})
+	}
+	if _, ok, err := p.NativeConversationID(context.Background(), ref, domain.SessionModeChat, " "); err != nil || ok {
+		t.Fatalf("missing Chat identity = %v, %v; want unavailable", ok, err)
+	}
+	ref.Metadata[ports.MetadataKeyAgentSessionID] = " "
+	if _, ok, err := p.NativeConversationID(context.Background(), ref, domain.SessionModeTUI, firstID); err != nil || ok {
+		t.Fatalf("missing Terminal identity = %v, %v; want unavailable", ok, err)
+	}
+}
+
 func TestTerminateStopsTheNativeSession(t *testing.T) {
 	p, dir := fakePlugin(t, firstID)
 	stop := func(id string) error {
