@@ -10342,8 +10342,12 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 				// whole list rather than subtracting a copy the reader never saw.
 				if (current) previousSpanning = turn.plan;
 			}
-			// An earlier attempt's plan is drawn by its own row, where that attempt ended.
-			if (turn.plan.earlier) group.plan = undefined;
+			if (turn.plan.earlier) {
+				// An earlier attempt's plan is drawn by its own row, where that attempt ended.
+				const own = group.plan;
+				group.plan = undefined;
+				group.items = group.items.flatMap((item) => (item.kind !== "activity" || !item.detail?.earlier ? [item] : own ? [ownPlanRow(item, own)] : []));
+			}
 		}
 		const orphaned = controllerStopped && turn.state === "running";
 		group.live = turn.state === "running" && !orphaned;
