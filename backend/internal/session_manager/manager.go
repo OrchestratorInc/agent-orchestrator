@@ -2784,6 +2784,12 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 			resolved.Effort = ""
 			return resolved, nil
 		}
+		if selected.Efforts == nil && !selected.IsDefault && !unattendedSpawn(cfg) &&
+			(cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2) {
+			// Discovery reads effort levels for OpenCode's default model only,
+			// so nil means unknown here, not none supported. The CLI checks it.
+			return resolved, nil
+		}
 		return ports.AgentConfig{}, errors.Errorf("%w %q for model %q", ports.ErrUnsupportedEffort, resolved.Effort, modelID)
 	}
 	if cfg.Harness == domain.HarnessFreebuff && resolved.Model == "" {
