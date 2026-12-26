@@ -2834,6 +2834,7 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 	cmd.WaitDelay = gitPipeDrainDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil && (cmd.ProcessState == nil || !cmd.ProcessState.Success()) {
+		aoprocess.CleanupTree(cmd)
 		return out, commandError{args: append([]string{binary}, args...), output: string(out), err: err}
 	}
 	return out, nil
