@@ -10,6 +10,8 @@
 	"pilot.panes.moveSplitRight": "Move to a new pane on the right",
 	"pilot.panes.moveSplitDown": "Move to a new pane below",
 	"pilot.panes.moveToPane": "Move to pane {{n}}",
+	"pilot.terminal.new": "New terminal",
+	"pilot.terminal.ended": "This terminal has ended.",
 	"pilot.split.action": "Split into subtasks",
 	"pilot.split.split": "Split",
 	"pilot.split.title": "Split {{id}} into subtasks",

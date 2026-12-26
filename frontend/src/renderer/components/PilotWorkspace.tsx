@@ -17,6 +17,7 @@ import type { ThemePreference } from "../lib/theme";
 import { ProjectDialog } from "./PilotProjects";
 import { DependencyGraph } from "./PilotDependencies";
 import { PilotAgentGroups } from "./PilotAgentGroups";
+import { useShellTerminals } from "../hooks/useShellTerminals";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useRequestUpdateInstall } from "../hooks/useRequestUpdateInstall";
 import { SidebarUpdateRow } from "./SidebarUpdate";
@@ -378,6 +379,8 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 		projects: new Set(projects.keys()),
 		sessions: host => { const list = sessionsOn(host); return list && new Set(list.map(s => s.id)); },
 	} });
+	// Before the early return below, so that the hook order stays the same.
+	const shells = useShellTerminals().data;
 	if (!remoteId) return children;
 	const { pc, closet } = hostOf(project);
 	const choose = (id: string) => {
@@ -402,6 +405,7 @@ export function PilotWorkspace({ routeProject, remoteId, local, remote, connecte
 	const describe = (tab: PilotTab): PilotTabInfo => {
 		const projectName = projects.get(tab.project) ?? tab.project;
 		if (tab.kind === "tasks") return { title: projectName, projectName };
+		if (tab.kind === "terminal") return { title: shells?.find(shell => shell.handleId === tab.handle)?.title ?? "Terminal", projectName, machine: "PC" };
 		const machine = tab.host ? connected ? "the-closet" : "the-closet offline" : "PC";
 		if (tab.kind === "new") return { title: "New agent", projectName, machine };
 		const session = sessionsOn(tab.host)?.find(s => s.id === tab.session);
