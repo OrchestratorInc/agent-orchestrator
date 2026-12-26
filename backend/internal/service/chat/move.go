@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -23,7 +24,10 @@ func (s *Service) ChatMidTurn(ctx context.Context, id domain.SessionID) (bool, e
 	if err != nil {
 		return false, err
 	}
-	controller.sendMu.Lock()
+	// A send the provider has not acknowledged holds the lock, and is work too.
+	if !lockWithin(ctx, &controller.sendMu, forcedHandoffInterruptLimit) {
+		return true, ctx.Err()
+	}
 	defer controller.sendMu.Unlock()
 	return controller.midTurn(ctx)
 }
@@ -79,7 +83,12 @@ func (s *Service) HoldChatForMove(ctx context.Context, id domain.SessionID, stop
 }
 
 func (c *Controller) holdForMove(ctx context.Context, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error {
-	c.sendMu.Lock()
+	if !lockWithin(ctx, &c.sendMu, forcedHandoffInterruptLimit) {
+		if !stopTurn {
+			return errors.Join(ErrTurnRunning, ctx.Err())
+		}
+		return c.holdStuckChatForMove(ctx, keep)
+	}
 	defer c.sendMu.Unlock()
 	c.mu.Lock()
 	handoff := c.handoff
@@ -94,11 +103,9 @@ func (c *Controller) holdForMove(ctx context.Context, stopTurn bool, keep func([
 			return ErrTurnRunning
 		}
 	}
-	var first []domain.SessionTransferMessage
-	if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err != nil {
+	first, err := c.closedQuestionNote(ctx)
+	if err != nil {
 		return err
-	} else if pending && c.State() != ports.ChatControllerStopped {
-		first = append(first, domain.SessionTransferMessage{Text: movedQuestionNote})
 	}
 	if err := keepQueueForMove(ctx, c.store, c.conversation.ID, first, keep, c.now()); err != nil {
 		return err
@@ -111,6 +118,72 @@ func (c *Controller) holdForMove(ctx context.Context, stopTurn bool, keep func([
 	return nil
 }
 
+// holdStuckChatForMove stops a provider that never acknowledged a send, which
+// frees the lock, and takes the queue before the stop would fail it.
+func (c *Controller) holdStuckChatForMove(ctx context.Context, keep func([]domain.SessionTransferMessage) error) error {
+	first, err := c.closedQuestionNote(ctx)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.handoff != controllerHandoffNone {
+		c.mu.Unlock()
+		return ErrControllerHandoff
+	}
+	c.handoff = controllerHandoffInterfaceInterrupt
+	c.keepQueuedThroughHandoff = true
+	c.mu.Unlock()
+	stopCtx, cancel := context.WithTimeout(ctx, forcedHandoffInterruptLimit)
+	stopErr := c.Terminate(stopCtx)
+	cancel()
+	if !lockWithin(ctx, &c.sendMu, forcedHandoffInterruptLimit) {
+		return errors.Join(errors.New("the provider did not release its pending send after it was stopped"), stopErr)
+	}
+	defer c.sendMu.Unlock()
+	if err := keepQueueForMove(ctx, c.store, c.conversation.ID, first, keep, c.now()); err != nil {
+		return errors.Join(err, c.interruptRunningTurns(ctx))
+	}
+	c.mu.Lock()
+	c.keepQueuedThroughHandoff = false
+	c.mu.Unlock()
+	if err := c.cleanupOwnedControllerWork(ctx, c.now()); err != nil {
+		c.log.Error("failed to clean up the chat a move stopped", "session", c.sessionID, "error", err)
+	}
+	return nil
+}
+
+func (c *Controller) interruptRunningTurns(ctx context.Context) error {
+	running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+	for _, providerTurnID := range running {
+		err = errors.Join(err, c.store.SettleTurn(ctx, c.conversation.ID, providerTurnID, domain.TurnStateInterrupted, "", c.now()))
+	}
+	return err
+}
+
+func (c *Controller) closedQuestionNote(ctx context.Context) ([]domain.SessionTransferMessage, error) {
+	pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID)
+	if err != nil || !pending || c.State() == ports.ChatControllerStopped {
+		return nil, err
+	}
+	return []domain.SessionTransferMessage{{Text: movedQuestionNote}}, nil
+}
+
+// NoteUnsentForMove records in the chat a queued message a move did not send.
+// Repeating it with the same key changes nothing.
+func (s *Service) NoteUnsentForMove(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.store.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
+		ID:             s.newID(),
+		Kind:           domain.ActivityKindError,
+		Status:         domain.ActivityStatusFailed,
+		Summary:        message.UnsentNote(),
+		ProviderItemID: "move-unsent:" + key,
+	}, s.now())
+}
+
 func keepQueueForMove(ctx context.Context, store Store, conversationID string, messages []domain.SessionTransferMessage, keep func([]domain.SessionTransferMessage) error, now time.Time) error {
 	queued, err := store.ListQueuedBatch(ctx, conversationID, 0)
 	if err != nil && !errors.Is(err, domain.ErrNoQueuedTurn) {
@@ -121,6 +194,13 @@ func keepQueueForMove(ctx context.Context, store Store, conversationID string, m
 			Text:           turn.Text,
 			AuthoredByUser: turn.Origin == domain.MessageOriginHuman || turn.AuthoredByUser,
 			SenderName:     turn.SenderDisplayName,
+		}
+		if turn.ProviderSwitchJSON != "" {
+			var waiting queuedProviderSwitch
+			if err := json.Unmarshal([]byte(turn.ProviderSwitchJSON), &waiting); err != nil {
+				return errors.Errorf("read the agent a queued message is for: %w", err)
+			}
+			message.ForAgent = waiting.TargetHarness
 		}
 		if hasAttachments(turn.DeliveryContentJSON) {
 			message.Text += "\n\n(The files attached to this message stayed on the computer it was sent from.)"

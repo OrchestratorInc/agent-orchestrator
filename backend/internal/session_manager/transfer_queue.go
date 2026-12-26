@@ -20,6 +20,7 @@ type ChatMover interface {
 	ChatMidTurn(ctx context.Context, id domain.SessionID) (bool, error)
 	HoldChatForMove(ctx context.Context, id domain.SessionID, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error
 	AbortChatHandoff(id domain.SessionID)
+	NoteUnsentForMove(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error
 }
 
 // MidTurnForMove reports work a move would cut off: a turn in progress, one
@@ -100,6 +101,11 @@ func (m *Manager) holdChatForMove(ctx context.Context, rec domain.SessionRecord,
 			return err
 		}
 		before = &queue
+		for i := range messages {
+			if messages[i].ForAgent == rec.Harness {
+				messages[i].ForAgent = ""
+			}
+		}
 		key := fmt.Sprintf("%s:%d", transferID, m.clock().UnixNano())
 		return m.writeMovedQueue(rec.ID, movedQueue{Key: key, Messages: slices.Concat(queue.Messages, messages)})
 	})
@@ -169,7 +175,12 @@ func (m *Manager) returnMovedQueueOnce(ctx context.Context, id domain.SessionID)
 	for len(queue.Messages) > 0 {
 		message := queue.Messages[0]
 		key := fmt.Sprintf("transfer:%s:returned:%d", queue.Key, len(queue.Messages))
-		if err := m.send(ctx, id, message.Text, key, movedMessageOptions(message)); err != nil {
+		if message.ForAgent != "" {
+			err = m.noteUnsent(ctx, id, key, message)
+		} else {
+			err = m.send(ctx, id, message.Text, key, movedMessageOptions(message))
+		}
+		if err != nil {
 			return err
 		}
 		queue.Messages = queue.Messages[1:]
@@ -178,6 +189,26 @@ func (m *Manager) returnMovedQueueOnce(ctx context.Context, id domain.SessionID)
 		}
 	}
 	return nil
+}
+
+func (m *Manager) noteUnsent(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error {
+	chat, ok := m.chat.(ChatMover)
+	if !ok {
+		return errors.New("chat is not available")
+	}
+	return chat.NoteUnsentForMove(ctx, id, key, message)
+}
+
+// splitByAgent separates the messages the session's own agent may take from those for another one.
+func (q movedQueue) splitByAgent() (own, other []domain.SessionTransferMessage) {
+	for _, message := range q.Messages {
+		if message.ForAgent == "" {
+			own = append(own, message)
+		} else {
+			other = append(other, message)
+		}
+	}
+	return own, other
 }
 
 // returnMovedQueues picks up queues an earlier run of the daemon did not return.

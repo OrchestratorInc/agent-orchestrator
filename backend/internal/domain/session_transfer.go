@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -51,6 +52,9 @@ type SessionTransfer struct {
 	// QueuedMessages are the messages still waiting for the agent when it
 	// stopped, oldest first. The destination delivers them.
 	QueuedMessages []SessionTransferMessage `json:"queuedMessages,omitempty"`
+	// OtherAgentMessages were queued for an agent other than Harness. The
+	// destination must not deliver them; the source tells the user.
+	OtherAgentMessages []SessionTransferMessage `json:"otherAgentMessages,omitempty"`
 }
 
 // SessionTransferMessage is a message a moved agent had not taken yet.
@@ -58,6 +62,13 @@ type SessionTransferMessage struct {
 	Text           string `json:"text"`
 	AuthoredByUser bool   `json:"authoredByUser,omitempty"`
 	SenderName     string `json:"senderName,omitempty"`
+	// ForAgent is the agent the message waited to switch to.
+	ForAgent AgentHarness `json:"forAgent,omitempty"`
+}
+
+// UnsentNote tells the user about a message for another agent, which a move does not send.
+func (m SessionTransferMessage) UnsentNote() string {
+	return fmt.Sprintf("Moving this session took a queued message for %s off the queue without sending it. Send it to %s again if you still need it: %s", m.ForAgent, m.ForAgent, m.Text)
 }
 
 // SessionTransferSource names the session a transfer came from.

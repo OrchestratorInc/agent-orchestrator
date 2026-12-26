@@ -33165,6 +33165,8 @@ components:
       properties:
         authoredByUser:
           type: boolean
+        forAgent:
+          type: string
         senderName:
           type: string
         text:
@@ -36169,6 +36171,10 @@ components:
           type: string
         total:
           type: integer
+        warnings:
+          items:
+            type: string
+          type: array
       required:
       - state
       - moved
@@ -39388,6 +39394,10 @@ components:
           type: string
         native:
           $ref: '#/components/schemas/SessionTransferNative'
+        otherAgentMessages:
+          items:
+            $ref: '#/components/schemas/DomainSessionTransferMessage'
+          type: array
         permissions:
           type: string
         preservedRef:

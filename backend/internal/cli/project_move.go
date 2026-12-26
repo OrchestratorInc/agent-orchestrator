@@ -15,13 +15,14 @@ import (
 )
 
 type projectMoveStatus struct {
-	State   string `json:"state"`
-	Moved   int    `json:"moved"`
-	Total   int    `json:"total"`
-	Current string `json:"current,omitempty"`
-	Intake  string `json:"intake,omitempty"`
-	Error   string `json:"error,omitempty"`
-	Code    string `json:"code,omitempty"`
+	State    string   `json:"state"`
+	Moved    int      `json:"moved"`
+	Total    int      `json:"total"`
+	Current  string   `json:"current,omitempty"`
+	Intake   string   `json:"intake,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	Error    string   `json:"error,omitempty"`
+	Code     string   `json:"code,omitempty"`
 }
 
 type projectMoveResponse struct {
@@ -123,6 +124,13 @@ func reportProjectMove(out io.Writer, project string, move projectMoveStatus, as
 		}
 		if _, err := fmt.Fprintln(out, line); err != nil {
 			return err
+		}
+	}
+	if !asJSON {
+		for _, warning := range move.Warnings {
+			if _, err := fmt.Fprintln(out, "warning: "+warning); err != nil {
+				return err
+			}
 		}
 	}
 	if move.State == "failed" {

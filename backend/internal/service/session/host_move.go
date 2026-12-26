@@ -398,6 +398,9 @@ func (m *hostMover) move(ctx context.Context) error {
 	if missed := len(t.QueuedMessages) - received.QueuedMessages; missed > 0 {
 		received.Warnings = append(received.Warnings, undeliveredMessages(m.label(), t.QueuedMessages))
 	}
+	for _, message := range t.OtherAgentMessages {
+		received.Warnings = append(received.Warnings, message.UnsentNote())
+	}
 	_, commitErr := m.s.CommitTransfer(ctx, m.id, t.TransferID, dest)
 	m.run.set(func(st *HostMoveStatus) {
 		st.Destination, st.Warnings = dest, received.Warnings

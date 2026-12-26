@@ -328,8 +328,8 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		IssueID:          rec.IssueID,
 		RequestedOutput:  rec.RequestedOutput,
 		BrowserTemporary: rec.BrowserTemporary,
-		QueuedMessages:   queue.Messages,
 	}
+	t.QueuedMessages, t.OtherAgentMessages = queue.splitByAgent()
 	if err := writeFileAtomic(filepath.Join(dir, "payload.json"), t); err != nil {
 		return domain.SessionTransfer{}, err
 	}
@@ -1163,6 +1163,14 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
+	if queue, err := m.readMovedQueue(id); err == nil {
+		_, other := queue.splitByAgent()
+		for i, message := range other {
+			if err := m.noteUnsent(ctx, id, fmt.Sprintf("%s:%d", transferID, i), message); err != nil {
+				m.logger.Warn("transfer: could not note an unsent message", "sessionID", id, "error", err)
+			}
+		}
+	}
 	if err := m.writeMovedQueue(id, movedQueue{}); err != nil {
 		m.logger.Warn("transfer: could not remove the moved queue", "sessionID", id, "error", err)
 	}

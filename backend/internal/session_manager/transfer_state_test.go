@@ -804,10 +804,16 @@ type movedChat struct {
 	midTurn   bool
 	queue     []domain.SessionTransferMessage
 	cancelErr error
+	noted     []string
 }
 
 func (c *movedChat) ChatMidTurn(context.Context, domain.SessionID) (bool, error) {
 	return c.midTurn, nil
+}
+
+func (c *movedChat) NoteUnsentForMove(_ context.Context, _ domain.SessionID, _ string, message domain.SessionTransferMessage) error {
+	c.noted = append(c.noted, message.Text)
+	return nil
 }
 
 func (c *movedChat) HoldChatForMove(_ context.Context, _ domain.SessionID, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error {
@@ -831,7 +837,7 @@ func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
 	rec.Activity.State = domain.ActivityWaitingInput
 	rec.Metadata.ProviderConversationID = "provider-1"
 	store.sessions[rec.ID] = rec
-	chat := &movedChat{recordingLauncher: &recordingLauncher{}, midTurn: true, queue: []domain.SessionTransferMessage{{Text: "first", AuthoredByUser: true}, {Text: "second"}}}
+	chat := &movedChat{recordingLauncher: &recordingLauncher{}, midTurn: true, queue: []domain.SessionTransferMessage{{Text: "first", AuthoredByUser: true}, {Text: "elsewhere", ForAgent: "other-agent"}, {Text: "second", ForAgent: rec.Harness}}}
 	m.chat = chat
 
 	if _, err := m.PrepareTransfer(ctx, rec.ID, "trquestion", toB, false); !errors.Is(err, ErrTransferAgentBusy) || len(chat.stopped) != 0 || len(store.moves) != 0 {
@@ -856,6 +862,9 @@ func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
 	if err != nil || len(transfer.QueuedMessages) != 2 || transfer.QueuedMessages[0].Text != "first" || !transfer.QueuedMessages[0].AuthoredByUser {
 		t.Fatalf("carried %+v, %v", transfer.QueuedMessages, err)
 	}
+	if len(transfer.OtherAgentMessages) != 1 || transfer.OtherAgentMessages[0].Text != "elsewhere" {
+		t.Fatalf("for another agent %+v; want it reported, not queued", transfer.OtherAgentMessages)
+	}
 	if err := m.CancelTransfer(ctx, rec.ID, transfer.TransferID); err != nil {
 		t.Fatal(err)
 	}
@@ -877,5 +886,8 @@ func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
 	}
 	if !slices.Equal(chat.relayed, []string{"first", "second"}) || chat.relayIDs[0] == chat.relayIDs[1] {
 		t.Fatalf("returned %q with ids %q; want each once", chat.relayed, chat.relayIDs)
+	}
+	if !slices.Equal(chat.noted, []string{"elsewhere"}) {
+		t.Fatalf("noted %q; want the other agent's message reported once", chat.noted)
 	}
 }

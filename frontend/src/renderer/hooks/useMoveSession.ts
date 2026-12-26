@@ -211,9 +211,11 @@ export function useMoveProject() {
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId === LOCAL_HOST ? undefined : target.hostId) });
 			void queryClient.invalidateQueries({ queryKey: ["session-moved-to"] });
 		};
+		// What did not carry over with the sessions that moved; their own banners are gone by the end.
+		const warnings: string[] = [];
 		const stopped = (title: string, body: string) => {
 			refresh();
-			showGlobalToast(title, body, { tone: "error", durationMs: 0, dismissible: true });
+			showGlobalToast(title, [body, ...warnings].join("\n"), { tone: "error", durationMs: 0, dismissible: true });
 		};
 		const moveOne = (session: WorkspaceSession, title: string) => new Promise<string | undefined>((resolve) => {
 			const key = moveKey(session.hostId, session.id);
@@ -241,6 +243,7 @@ export function useMoveProject() {
 				title,
 				// A move whose source was not marked keeps its banner, which offers Retry.
 				onDone: (result) => {
+					warnings.push(...(result.warnings ?? []));
 					if (!result.committed) return resolve(result.commitError ?? "");
 					clearMove(key);
 					resolve(undefined);
@@ -292,7 +295,9 @@ export function useMoveProject() {
 		}
 		refresh();
 		const note = !intakeMoved ? t("moveProject.intakeFailed", { host: target.label }) : intake ? t("moveProject.intakeMoved", { host: target.label }) : undefined;
-		showGlobalToast(t("moveProject.done", { project: workspace.name, host: target.label }), note, intakeMoved ? "success" : "error");
+		const done = t("moveProject.done", { project: workspace.name, host: target.label });
+		if (warnings.length === 0) return showGlobalToast(done, note, intakeMoved ? "success" : "error");
+		showGlobalToast(done, [note, ...warnings].filter(Boolean).join("\n"), { tone: intakeMoved ? "success" : "error", durationMs: 0, dismissible: true });
 	};
 }
 

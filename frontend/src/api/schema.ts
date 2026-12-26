@@ -11380,6 +11380,7 @@ export interface components {
         };
         DomainSessionTransferMessage: {
             authoredByUser?: boolean;
+            forAgent?: string;
             senderName?: string;
             text: string;
         };
@@ -12546,6 +12547,7 @@ export interface components {
             /** @enum {string} */
             state: "moving" | "done" | "failed";
             total: number;
+            warnings?: string[];
         };
         ProjectOrDegraded: components["schemas"]["Project"] | components["schemas"]["DegradedProject"];
         ProjectReposResponse: {
@@ -13790,6 +13792,7 @@ export interface components {
             mode?: string;
             model?: string;
             native?: components["schemas"]["SessionTransferNative"];
+            otherAgentMessages?: components["schemas"]["DomainSessionTransferMessage"][];
             permissions?: string;
             preservedRef?: string;
             pullRequests?: string[];
