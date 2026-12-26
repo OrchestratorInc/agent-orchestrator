@@ -1,4 +1,4 @@
-import { render as rtlRender, screen } from "@testing-library/react";
+import { render as rtlRender, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -491,7 +491,7 @@ describe("steer message", () => {
 		);
 	});
 
-	it("loads an automation steer's image only once its disclosure is opened", async () => {
+	it("loads an automation steer's image only once its disclosure and then the image are opened", async () => {
 		const user = userEvent.setup();
 		const steer = (body: string) => (
 			<SteerMessage
@@ -511,7 +511,9 @@ describe("steer message", () => {
 		render(steer(`![status](https://example.org/pixel.png) ${"A long steering report. ".repeat(30)}`));
 		expect(document.querySelector(pixel)).toBeNull();
 		await user.click(screen.getByRole("button"));
-		expect(document.querySelector(pixel)).not.toBeNull();
+		expect(document.querySelector(pixel)).toBeNull();
+		await user.click(await screen.findByRole("button", { name: "Open image: status" }));
+		await waitFor(() => expect(document.querySelector(pixel)).not.toBeNull());
 	});
 });
 

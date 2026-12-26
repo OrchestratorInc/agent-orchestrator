@@ -101,6 +101,25 @@ describe("MarkdownFileView", () => {
 		expect(url.searchParams.get("side")).toBe("after");
 	});
 
+	it("contacts no web address an image names until it is opened", async () => {
+		const { container } = render(view("![Build](https://example.com/badge.svg?branch=main)\n\n[![CI](http://127.0.0.1:3001/api/v1/ci)](https://example.com/ci)", "docs/README.md"));
+
+		expect(container.querySelector("img")).toBeNull();
+		expect(screen.getByRole("link", { name: "CI" }).querySelector("button")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Open image: Build" }));
+		const opened = (await screen.findByRole("dialog", { name: "Build" })).querySelector("img")!;
+		expect(opened).toHaveAttribute("src", "https://example.com/badge.svg?branch=main");
+		expect(opened).not.toHaveAttribute("crossorigin");
+	});
+
+	it("offers no preview of an image on a remote file's own host", () => {
+		const { container } = render(<MarkdownFileView content={"![Local](//localhost:3001/a.png)\n\n![Web](https://example.com/a.png)"} filePath="docs/README.md" hostId="host-a" sessionId="same-id" truncated={false} version={7} />);
+
+		expect(screen.getByText("Local").closest("button")).toBeNull();
+		expect(screen.getByRole("button", { name: "Open image: Web" })).toBeInTheDocument();
+		expect(container.querySelector("img")).toBeNull();
+	});
+
 	it("uses the selected host for relative images and does not fall back when offline", () => {
 		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/token-a");
 		const { rerender } = render(<MarkdownFileView content="![Flow](./flow.png)" filePath="docs/README.md" hostId="host-a" sessionId="same-id" truncated={false} version={7} />);

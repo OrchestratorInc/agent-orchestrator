@@ -596,6 +596,17 @@ describe("ChatMarkdown", () => {
 		expect(onSessionLinkOpen).toHaveBeenCalledExactlyOnceWith("ao://sessions/project/session");
 	});
 
+	it("offers no preview of an image on the remote host itself, however its address is written", () => {
+		const { container } = render(<ChatLinkProvider onLinkOpen={vi.fn()} remoteHost>
+			<ChatMarkdown text={"![one](http://127.0.0.1:3001/a.png) ![two](//localhost:3001/a.png) ![three](http:127.0.0.1:3001/a.png)"} />
+		</ChatLinkProvider>);
+		for (const name of ["one", "two", "three"]) {
+			expect(screen.getByText(name)).toHaveAttribute("title", expect.stringContaining("remote host"));
+		}
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(container.querySelector("img")).toBeNull();
+	});
+
 	it("renders remote workspace paths as text while keeping external links working", async () => {
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
@@ -895,10 +906,10 @@ describe("ChatMarkdown", () => {
 	});
 
 	it("shows a finished image while streaming and still escapes raw HTML", () => {
-		const { unmount } = render(<ChatMarkdown streaming text={"Chart:\n\n![the chart](https://example.com/chart.png)\n\nmore"} />);
-		expect(screen.getByRole("img", { name: "the chart" })).toHaveAttribute("src", "https://example.com/chart.png");
+		const { unmount } = render(<ChatMarkdown streaming text={"Chart:\n\n![the chart](charts/chart.png)\n\nmore"} />);
+		expect(screen.getByRole("img", { name: "the chart" })).toHaveAttribute("src", "charts/chart.png");
 		unmount();
-		const badge = render(<ChatMarkdown streaming text={"[![CI](https://example.com/ci.svg)](https://ci.example.com) done"} />);
+		const badge = render(<ChatMarkdown streaming text={"[![CI](badges/ci.svg)](https://ci.example.com) done"} />);
 		expect(screen.getByRole("img", { name: "CI" }).closest("a")).toHaveAttribute("href", "https://ci.example.com");
 		expect(badge.container.querySelector("[data-link-favicon]")).toBeNull();
 		badge.unmount();
@@ -908,7 +919,7 @@ describe("ChatMarkdown", () => {
 			images: [...link.querySelectorAll("img")].map((image) => `${image.getAttribute("alt")} ${image.getAttribute("src")}`),
 			favicon: Boolean(link.querySelector("[data-link-favicon]")),
 		}));
-		for (const text of ["[![CI](https://example.com/ci.svg) build **passing**](https://ci.example.com) done", "[*![Docs](https://example.com/d.svg)* the docs](https://docs.example.com)"]) {
+		for (const text of ["[![CI](badges/ci.svg) build **passing**](https://ci.example.com) done", "[*![Docs](badges/d.svg)* the docs](https://docs.example.com)"]) {
 			const streamed = render(<ChatMarkdown streaming text={text} />);
 			const settled = render(<ChatMarkdown text={text} />);
 			expect(linked(streamed.container)).toEqual(linked(settled.container));
@@ -1477,7 +1488,7 @@ describe("ChatMarkdown", () => {
 
 describe("ChatMarkdown images", () => {
 	it("caps a single image's height instead of letting it fill the column", () => {
-		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		render(<ChatMarkdown text={"![diagram](shots/a.png)"} />);
 		const image = screen.getByRole("img", { name: "diagram" });
 		expect(image).toHaveClass("max-h-80", "max-w-full", "object-contain");
 		expect(screen.queryByRole("group", { name: "Images" })).not.toBeInTheDocument();
@@ -1486,7 +1497,7 @@ describe("ChatMarkdown images", () => {
 	it("lays out a paragraph of only images as a gallery of equal-height thumbnails", () => {
 		render(
 			<ChatMarkdown
-				text={"![before](https://example.com/a.png) ![after](https://example.com/b.png)\n![diff](https://example.com/c.png)"}
+				text={"![before](shots/a.png) ![after](shots/b.png)\n![diff](shots/c.png)"}
 			/>,
 		);
 		const gallery = screen.getByRole("group", { name: "Images" });
@@ -1509,7 +1520,7 @@ describe("ChatMarkdown images", () => {
 
 	it("keeps images inline with prose when the paragraph also has text", () => {
 		render(
-			<ChatMarkdown text={"Before ![a](https://example.com/a.png) and after ![b](https://example.com/b.png)"} />,
+			<ChatMarkdown text={"Before ![a](shots/a.png) and after ![b](shots/b.png)"} />,
 		);
 		expect(screen.queryByRole("group", { name: "Images" })).not.toBeInTheDocument();
 		expect(screen.getByRole("img", { name: "a" }).closest("p")).not.toBeNull();
@@ -1519,7 +1530,7 @@ describe("ChatMarkdown images", () => {
 		const user = userEvent.setup();
 		render(
 			<>
-				<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />
+				<ChatMarkdown text={"![diagram](shots/a.png)"} />
 				<textarea aria-label="Draft" />
 			</>,
 		);
@@ -1529,7 +1540,7 @@ describe("ChatMarkdown images", () => {
 		await user.click(screen.getByRole("button", { name: "Open image: diagram" }));
 
 		const dialog = await screen.findByRole("dialog", { name: "diagram" });
-		expect(dialog.querySelector("img")).toHaveAttribute("src", "https://example.com/a.png");
+		expect(dialog.querySelector("img")).toHaveAttribute("src", "shots/a.png");
 		expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
 
 		await user.keyboard("{Escape}");
@@ -1539,7 +1550,7 @@ describe("ChatMarkdown images", () => {
 
 	it("returns focus to the image button when opened from the keyboard", async () => {
 		const user = userEvent.setup();
-		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		render(<ChatMarkdown text={"![diagram](shots/a.png)"} />);
 		const button = screen.getByRole("button", { name: "Open image: diagram" });
 
 		await user.tab();
@@ -1550,7 +1561,7 @@ describe("ChatMarkdown images", () => {
 	});
 
 	it("falls back to the alt text when an image fails to load", () => {
-		render(<ChatMarkdown text={"![build graph](https://example.com/missing.png)"} />);
+		render(<ChatMarkdown text={"![build graph](shots/missing.png)"} />);
 
 		fireEvent.error(screen.getByRole("img", { name: "build graph" }));
 
@@ -1562,7 +1573,7 @@ describe("ChatMarkdown images", () => {
 	it("keeps a failed thumbnail in the gallery and names an image with no alt text", () => {
 		render(
 			<ChatMarkdown
-				text={"![first](https://example.com/missing.png) ![](https://example.com/other.png)"}
+				text={"![first](shots/missing.png) ![](shots/other.png)"}
 			/>,
 		);
 
@@ -1573,15 +1584,62 @@ describe("ChatMarkdown images", () => {
 		expect(screen.getByText("first")).toBeInTheDocument();
 
 		fireEvent.error(document.querySelector('img[alt=""]')!);
-		expect(screen.getByText("https://example.com/other.png")).toBeInTheDocument();
+		expect(screen.getByText("shots/other.png")).toBeInTheDocument();
 	});
 
 	it("leaves a linked image to its link rather than nesting a button inside it", () => {
-		render(<ChatMarkdown text={"[![badge](https://example.com/badge.svg)](https://example.com/ci)"} />);
+		render(<ChatMarkdown text={"[![badge](shots/badge.svg)](https://example.com/ci)"} />);
 		const link = screen.getByRole("link", { name: "badge" });
 		expect(link.querySelector("button")).toBeNull();
 		expect(link).toContainElement(screen.getByRole("img", { name: "badge" }));
 	});
+
+	for (const streaming of [false, true]) {
+		it(`contacts no web address an image names until it is opened (streaming: ${streaming})`, async () => {
+			const user = userEvent.setup();
+			const { container } = render(
+				<ChatImageSourceProvider sessionId="session-1">
+					<ChatMarkdown
+						streaming={streaming}
+						text={"Done.\n\n![status](https://example.com/a.png?run=1)\n\n![chart](http://127.0.0.1:3001/api/v1/chart)\n\n[![badge](https://example.com/badge.svg)](https://example.com/ci)\n"}
+					/>
+				</ChatImageSourceProvider>,
+			);
+			await waitFor(() => expect(screen.getByRole("button", { name: "Open image: chart" })).toBeInTheDocument());
+			expect(screen.getByRole("button", { name: "Open image: status" })).toBeInTheDocument();
+			expect(container.querySelector("img, picture, video, [style*='url(']")).toBeNull();
+			const link = screen.getByRole("link", { name: "badge" });
+			expect(link.querySelector("button")).toBeNull();
+
+			await user.click(screen.getByRole("button", { name: "Open image: chart" }));
+			const opened = (await screen.findByRole("dialog", { name: "chart" })).querySelector("img")!;
+			expect(opened).toHaveAttribute("src", "http://127.0.0.1:3001/api/v1/chart");
+			expect(opened).not.toHaveAttribute("crossorigin");
+			expect(opened).toHaveAttribute("referrerpolicy", "no-referrer");
+		});
+
+		it(`opens an image only at the address that was clicked (streaming: ${streaming})`, async () => {
+			const user = userEvent.setup();
+			const reply = (text: string) => (
+				<ChatImageSourceProvider sessionId="session-1">
+					<ChatMarkdown streaming={streaming} text={text} />
+				</ChatImageSourceProvider>
+			);
+			const { container, rerender } = render(reply("![diagram](//example.com/d.png)"));
+			const placeholder = await screen.findByRole("button", { name: "Open image: diagram" });
+			expect(placeholder).toHaveAttribute("title", "https://example.com/d.png");
+			await user.click(placeholder);
+			expect((await screen.findByRole("dialog", { name: "diagram" })).querySelector("img")).toHaveAttribute("src", "https://example.com/d.png");
+
+			rerender(reply("![diagram](//other.example/d.png)"));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Open image: diagram" })).toHaveAttribute("title", "https://other.example/d.png"));
+			expect(screen.queryByRole("dialog")).toBeNull();
+			rerender(reply("![diagram](//example.com/d.png)"));
+			await waitFor(() => expect(screen.getByRole("button", { name: "Open image: diagram" })).toHaveAttribute("title", "https://example.com/d.png"));
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(container.ownerDocument.querySelector("img")).toBeNull();
+		});
+	}
 });
 
 /* -------------------------------------------------------------------------- */
@@ -1622,11 +1680,6 @@ describe("ChatMarkdown image sources", () => {
 			</ChatImageSourceProvider>,
 		);
 		expect(screen.queryByRole("img", { name: "remote" })).not.toBeInTheDocument();
-	});
-
-	it("keeps absolute image sources unchanged", () => {
-		renderInSession("![remote](https://example.com/a.png)");
-		expect(screen.getByRole("img", { name: "remote" })).toHaveAttribute("src", "https://example.com/a.png");
 	});
 
 	it("rebuilds relative image URLs when the daemon base URL changes", () => {

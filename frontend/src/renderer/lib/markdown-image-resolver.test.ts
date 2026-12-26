@@ -1,10 +1,32 @@
 import { describe, expect, it } from "vitest";
 import {
 	isAbsoluteMarkdownAssetSrc,
+	webMarkdownAssetAddress,
 	resolveMarkdownAssetPath,
 	resolveArtifactImageSrc,
 	resolveMarkdownImageSrc,
 } from "./markdown-image-resolver";
+
+describe("webMarkdownAssetAddress", () => {
+	it.each([
+		["https://example.com/a.png?run=1", "https://example.com/a.png?run=1"],
+		["HTTP://127.0.0.1:3001/api/v1/a", "http://127.0.0.1:3001/api/v1/a"],
+		[" https://example.com/a.png", "https://example.com/a.png"],
+		["//example.com/a.png", "https://example.com/a.png"],
+		["/\\example.com/a.png", "https://example.com/a.png"],
+		["\\\\example.com\\a.png", "https://example.com/a.png"],
+		["http:127.0.0.1:3001/a", "http://127.0.0.1:3001/a"],
+		["http:/example.com/a.png", "http://example.com/a.png"],
+		["HTTP:localhost:3001/a", "http://localhost:3001/a"],
+		["https:example.com/a.png", "https://example.com/a.png"],
+	])("names a web host: %s", (src, address) => {
+		expect(webMarkdownAssetAddress(src)).toBe(address);
+	});
+
+	it.each(["./a.png", "../a.png", "assets/a.png", "/assets/a.png", "data:image/png;base64,AAA", "blob:app://renderer/1", "app://renderer/a.png", "http://"])("names no web host: %s", (src) => {
+		expect(webMarkdownAssetAddress(src)).toBeUndefined();
+	});
+});
 
 describe("isAbsoluteMarkdownAssetSrc", () => {
 	it("treats scheme-qualified and root-relative sources as absolute", () => {
