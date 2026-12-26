@@ -279,4 +279,14 @@ describe("hostile and unusual comment HTML", () => {
 			expect(performance.now() - started).toBeLessThan(150);
 		}
 	});
+
+	it("converts long tilde runs without a closing newline quickly", () => {
+		const markers = "~".repeat(16_384);
+		for (const body of [markers, `Use \`<b>code</b>\n${markers}\``]) {
+			const started = performance.now();
+			const segments = githubSegments(body);
+			expect(performance.now() - started).toBeLessThan(150);
+			expect(segments).toEqual([{ kind: "markdown", text: body }]);
+		}
+	});
 });
