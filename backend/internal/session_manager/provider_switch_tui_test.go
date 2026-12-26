@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -262,9 +263,14 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 	store := &launchOptionsFakeStore{fakeStore: st, options: domain.AgentLaunchOptions{FastMode: true}}
 	agent := &recordingAgent{}
 	m := New(Deps{Runtime: &childProbeRuntime{fakeRuntime: &fakeRuntime{}, childAlive: true}, Agents: singleAgent{agent: agent},
-		Workspace: &fakeWorkspace{}, Store: store, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
-		LookPath: func(string) (string, error) { return "/bin/true", nil }})
+		Workspace: &fakeWorkspace{}, Store: store, Messenger: &fakeMessenger{},
+		Lifecycle: lifecycle.New(&transitionLifecycleStore{&transitionStore{fakeStore: st}}, nil),
+		LookPath:  func(string) (string, error) { return "/bin/true", nil }})
 
+	m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
+		{ID: "opus", Efforts: []string{"low", "high"}},
+		{ID: "haiku", Efforts: []string{"low"}},
+	}}})
 	same := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "Sonnet", PermissionMode: domain.PermissionModeDefault}
 	if err := m.SwitchTUIProvider(ctx, rec.ID, same); !errors.Is(err, domain.ErrProviderAlreadyActive) {
 		t.Fatalf("unchanged settings = %v, want already_active", err)
@@ -288,12 +294,24 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 		t.Fatal("the restart dropped the session's launch options")
 	}
 
+	pick := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "haiku", Effort: "high"}
+	if err := m.SwitchTUIProvider(ctx, rec.ID, pick); !errors.Is(err, ports.ErrUnsupportedEffort) || agent.restoreCalls != 1 || st.sessions[rec.ID].Metadata.Model != "opus" {
+		t.Fatalf("unsupported explicit effort changed the running session: %v, restores %d", err, agent.restoreCalls)
+	}
+	pick.Effort = ""
+	if err := m.SwitchTUIProvider(ctx, rec.ID, pick); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.sessions[rec.ID]; got.Metadata.Model != "haiku" || got.Metadata.Effort != "" || agent.lastRestore.Config.Effort != "" || agent.lastRestore.Config.Model != "haiku" {
+		t.Fatalf("switch inherited the old model's effort: %q/%q, launch %+v", got.Metadata.Model, got.Metadata.Effort, agent.lastRestore.Config)
+	}
+
 	fresh := st.sessions[rec.ID]
 	fresh.Metadata.AgentSessionID = ""
 	st.sessions[rec.ID] = fresh
 	var refusal *domain.ProviderSwitchError
-	err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "haiku"})
-	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || agent.restoreCalls != 1 {
+	err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "opus"})
+	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || agent.restoreCalls != 2 {
 		t.Fatalf("restart with no thread to resume = %v, restores = %d; want a refusal before anything stops", err, agent.restoreCalls)
 	}
 }

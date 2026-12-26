@@ -105,7 +105,9 @@ func TestSpawnTransferResumesOrFallsBackToTheNote(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newFakeStore()
-			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+			project := testRoleAgents()
+			project.AgentConfig = domain.AgentConfig{Model: "local", Effort: "high"}
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: project}
 			agent := &recordingAgent{}
 			m := New(Deps{
 				Runtime:   &fakeRuntime{},
@@ -117,11 +119,14 @@ func TestSpawnTransferResumesOrFallsBackToTheNote(t *testing.T) {
 				LookPath:  func(string) (string, error) { return "/bin/true", nil },
 			})
 			rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
-				ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness,
+				ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, MovedHere: true,
 				Transfer: &ports.SpawnTransfer{NativeArchive: tc.archive, FallbackPrompt: "NOTE", SystemNote: "MOVE-WIP-NOTE"},
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if agent.lastConfig.Model != "" || agent.lastConfig.Effort != "" || rec.Metadata.Model != "" || rec.Metadata.Effort != "" {
+				t.Fatalf("move inherited local choices: launch %+v, saved %q/%q", agent.lastConfig, rec.Metadata.Model, rec.Metadata.Effort)
 			}
 			if want := tc.wantResume; want != "" {
 				if agent.restoreCalls != 1 || agent.launchCalls != 0 || agent.lastRestore.Session.Metadata[ports.MetadataKeyAgentSessionID] != want {

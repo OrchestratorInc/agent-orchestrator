@@ -109,6 +109,12 @@ func TestSavedModelDefaultFallsBackWhenUnavailable(t *testing.T) {
 	if got := unlisted.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" || got.AgentConfig.Effort != "" {
 		t.Fatalf("unlisted default applied: %+v", got.AgentConfig)
 	}
+	work := cfg
+	work.AgentAccountID = "work"
+	unlisted.agentAccounts = codexAccountsFake{homes: map[string]string{"work": t.TempDir()}}
+	if got := unlisted.withSavedModelDefault(ctx, work, domain.ProjectConfig{}); got.AgentConfig.Model != "gpt-gone" || got.AgentConfig.Effort != "high" {
+		t.Fatalf("the device catalog overruled a saved account: %+v", got.AgentConfig)
+	}
 	marked := savedDefaultsManager(defaults, ports.AgentModelInfo{ID: "gpt-gone", UnavailableReason: "Needs a newer CLI"})
 	if got := marked.withSavedModelDefault(ctx, cfg, domain.ProjectConfig{}); got.AgentConfig.Model != "" {
 		t.Fatalf("unavailable default applied: %+v", got.AgentConfig)
@@ -201,5 +207,25 @@ func TestSavedModelDefaultUsesTheRoleHarness(t *testing.T) {
 	got := m.withSavedModelDefault(context.Background(), ports.SpawnConfig{ProjectID: "p", Kind: domain.KindWorker}, project)
 	if got.AgentConfig.Model != "gpt-agent" || got.Harness != "" {
 		t.Fatalf("got model %q harness %q; want the role's default, with the harness left to Spawn", got.AgentConfig.Model, got.Harness)
+	}
+}
+
+func TestMovedChatKeepsProviderDefaults(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, _, _ := newChatManager(t, launcher)
+	m.defaults = savedDefaultsFake{harness: map[domain.AgentHarness]domain.HarnessDefault{
+		domain.HarnessCodex: {DefaultModel: "local", DefaultEffort: "high"},
+	}}
+	m.modelCatalog = nil
+	rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
+		ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		RequestedMode: domain.SessionModeChat, MovedHere: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := launcher.started[0]
+	if start.Model != "" || start.Effort != "" || rec.Metadata.Model != "" || rec.Metadata.Effort != "" {
+		t.Fatalf("move inherited local choices: chat %q/%q, saved %q/%q", start.Model, start.Effort, rec.Metadata.Model, rec.Metadata.Effort)
 	}
 }

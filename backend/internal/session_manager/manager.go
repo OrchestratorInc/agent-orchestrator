@@ -1693,7 +1693,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// model the harness cannot honor should not leave a seed row behind.
 	// A model taken from Settings is a default, not one the request named.
 	explicitModel := cfg.AgentConfig.Model != "" && !cfg.ModelFromSettings
-	agentConfig := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
+	agentConfig := EffectiveSpawnAgentConfig(cfg, project.Config)
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
 	}
@@ -1870,12 +1870,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	id := rec.ID
 	earlyAccountMatched := m.hasMatchingEarlyAccount(prep, id, cfg.Harness, cfg.AgentAccountID, project.Config.Env)
-	if (m.agentAccounts != nil || cfg.AgentAccountID != "") && !earlyAccountMatched {
-		err := ports.ErrAgentAccountUnknown
-		if m.agentAccounts != nil {
-			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
-		}
-		if err != nil {
+	if !earlyAccountMatched {
+		if err := m.bindSpawnAccount(ctx, id, cfg); err != nil {
 			if prep != nil {
 				cleanupCtx, cancel := spawnRollbackContext(ctx)
 				m.discardClaimedTaskPreparation(cleanupCtx, prep)
@@ -2519,9 +2515,7 @@ func replayClientRequest(rec domain.SessionRecord, hash string) (domain.SessionR
 func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig, unvalidated ports.AgentConfig) (ports.AgentConfig, error) {
 	cfg.RequestedMode = domain.SessionModeTUI
 	resolved, err := m.resolveAgentConfig(ctx, cfg, project)
-	// Only the spawn's own cancellation stops the launch; a catalog lookup's
-	// internal timeout is one more way the catalog can be unavailable.
-	if err == nil || cfg.Harness != domain.HarnessCodex || ctx.Err() != nil {
+	if err == nil || cfg.Harness != domain.HarnessCodex || ctx.Err() != nil || errors.Is(err, ErrUnsupportedModel) {
 		return resolved, err
 	}
 	m.logger.Warn("spawn: Codex model catalog could not validate the launch; leaving it to the CLI",
@@ -2622,7 +2616,7 @@ func startedByUser(ctx context.Context, cfg ports.SpawnConfig) bool {
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
 	requested := cfg.AgentConfig
-	resolved := applySpawnAgentConfig(base, requested)
+	resolved := mergeSpawnAgentConfig(base, &cfg)
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
 	// Role or project settings may carry a stale Pi, Prime Agent, OMP, Open
@@ -2639,9 +2633,6 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	freebuffExplicitEffort := cfg.EffortOverride || (strings.TrimSpace(requested.Effort) != "" && !cfg.EffortFromSettings)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
-	if cfg.EffortOverride {
-		resolved.Effort = requested.Effort
-	}
 	if cfg.Harness == domain.HarnessGrok && cfg.RequestedMode == domain.SessionModeChat {
 		// Project/role effort may be tuned for another harness or Grok model.
 		// Only an explicit request should override the live ACP model's default;
@@ -2673,12 +2664,21 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		// let the CLI reject unknown values at launch.
 		return resolved, nil
 	}
-	if cfg.Harness == domain.HarnessCodex {
-		if err := m.refuseUnavailableCodexModel(ctx, cfg, project, strings.TrimSpace(resolved.Model)); err != nil {
-			return ports.AgentConfig{}, err
+	modelID := strings.TrimSpace(resolved.Model)
+	if cfg.Harness == domain.HarnessCodex && (modelID != "" || resolved.Effort != "") {
+		home, known := m.codexAccountHome(ctx, cfg, project)
+		if known && modelID != "" {
+			if err := m.refuseUnavailableCodexModel(ctx, cfg, home, modelID); err != nil {
+				return ports.AgentConfig{}, err
+			}
+		}
+		if !known || strings.TrimSpace(home) != "" {
+			if modelChangedWithoutExplicitEffort {
+				resolved.Effort = ""
+			}
+			return resolved, ctx.Err()
 		}
 	}
-	modelID := strings.TrimSpace(resolved.Model)
 	validateClaudeModel := cfg.Harness == domain.HarnessClaudeCode && modelID != ""
 	if resolved.Effort == "" && !validateClaudeModel {
 		return resolved, nil
@@ -2824,13 +2824,9 @@ const codexRefusalRetryInterval = 24 * time.Hour
 // the computer's own account, a model a fresh saved catalog lists again is
 // allowed and forgotten; a stale catalog's listing proves nothing, so the
 // refusal stays. A home without its own catalog gets a retry after one day.
-func (m *Manager) refuseUnavailableCodexModel(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig, model string) error {
-	if model == "" {
-		return nil
-	}
-	home, ok := m.codexAccountHome(ctx, cfg, project)
+func (m *Manager) refuseUnavailableCodexModel(ctx context.Context, cfg ports.SpawnConfig, home, model string) error {
 	unavailable := codexagent.DefaultUnavailableModels()
-	if !ok || !unavailable.Unavailable(home, model) {
+	if !unavailable.Unavailable(home, model) {
 		return nil
 	}
 	if strings.TrimSpace(home) != "" {
@@ -3778,6 +3774,9 @@ func restoredAgentConfig(rec domain.SessionRecord, cfg domain.ProjectConfig) por
 	// values mean provider defaults, not today's project or role defaults.
 	merged.Model = rec.Metadata.Model
 	merged.Effort = rec.Metadata.Effort
+	if rec.Harness == domain.HarnessAmp {
+		merged.Mode, merged.Model = strings.TrimSpace(merged.Model), ""
+	}
 	if rec.Metadata.Permissions != "" {
 		merged.Permissions = rec.Metadata.Permissions
 	}
@@ -3790,16 +3789,29 @@ func EffectiveSpawnAgentConfig(cfg ports.SpawnConfig, project domain.ProjectConf
 	if cfg.AgentConfigResolved {
 		return cfg.AgentConfig
 	}
-	resolved := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
-	if cfg.EffortOverride {
-		resolved.Effort = cfg.AgentConfig.Effort
+	return mergeSpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project), &cfg)
+}
+
+func carriesAgentSelection(cfg *ports.SpawnConfig) bool {
+	return cfg.MovedHere || cfg.Fork != nil || cfg.Transfer != nil
+}
+
+func mergeSpawnAgentConfig(base ports.AgentConfig, cfg *ports.SpawnConfig) ports.AgentConfig {
+	if carriesAgentSelection(cfg) {
+		base.Model, base.Mode, base.DefaultModel = "", "", false
 	}
-	return resolved
+	if cfg.EffortOverride || cfg.MovedHere {
+		base.Effort = ""
+	}
+	return applySpawnAgentConfig(base, cfg.AgentConfig)
 }
 
 func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
-	if override.Model != "" {
-		base.Model = override.Model
+	if override.Model != "" || override.DefaultModel {
+		base.Model, base.DefaultModel = override.Model, override.DefaultModel
+		if override.DefaultModel {
+			base.Mode = ""
+		}
 	}
 	if override.Effort != "" {
 		base.Effort = override.Effort
@@ -3874,31 +3886,40 @@ func validateSpawnModel(harness domain.AgentHarness, model string) error {
 // spawn validates them. An effort left out keeps the saved one when the model
 // offers it, and otherwise falls back to the model's default.
 func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.SessionRecord, picks RestoreSettings) (string, string, error) {
-	model := cmp.Or(picks.Model, rec.Metadata.Model)
-	if err := validateSpawnModel(rec.Harness, model); err != nil && picks.Model != "" {
-		return "", "", errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
-	}
 	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return "", "", err
 	}
-	if model == "" {
-		// The session runs on the agent's default model, so an effort-only pick
-		// keeps it rather than taking today's project or role model.
-		project.Config.AgentConfig.Model = ""
-		project.Config.Worker.AgentConfig.Model = ""
-		project.Config.Orchestrator.AgentConfig.Model = ""
+	return m.resolveRelaunchSettings(ctx, rec, picks, project.Config)
+}
+
+func (m *Manager) resolveRelaunchSettings(ctx context.Context, rec domain.SessionRecord, picks RestoreSettings, project domain.ProjectConfig) (string, string, error) {
+	if picks == (RestoreSettings{}) {
+		return rec.Metadata.Model, rec.Metadata.Effort, nil
+	}
+	model := cmp.Or(picks.Model, rec.Metadata.Model)
+	if err := validateSpawnModel(rec.Harness, model); err != nil && picks.Model != "" {
+		return "", "", errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
+	}
+	var accountID string
+	if rec.Harness == domain.HarnessCodex && m.agentAccounts != nil {
+		var err error
+		accountID, err = m.agentAccounts.SessionAccountID(ctx, rec.ID, rec.Harness)
+		if err != nil {
+			return "", "", err
+		}
 	}
 	resolve := func(effort string) (ports.AgentConfig, error) {
 		cfg := ports.SpawnConfig{
 			ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness,
 			RequestedMode: domain.NormalizeSessionMode(rec.Mode), EffortOverride: true,
-			AgentConfig: ports.AgentConfig{Model: model, Effort: effort},
+			AgentAccountID: accountID,
+			AgentConfig:    ports.AgentConfig{Model: model, DefaultModel: model == "", Effort: effort},
 		}
-		if cfg.RequestedMode == domain.SessionModeTUI {
-			return m.resolveTUIAgentConfig(ctx, cfg, project.Config, cfg.AgentConfig)
+		if cfg.RequestedMode == domain.SessionModeTUI && picks.Effort != "" {
+			return m.resolveTUIAgentConfig(ctx, cfg, project, cfg.AgentConfig)
 		}
-		return m.resolveAgentConfig(ctx, cfg, project.Config)
+		return m.resolveAgentConfig(ctx, cfg, project)
 	}
 	resolved, err := resolve(cmp.Or(picks.Effort, rec.Metadata.Effort))
 	if err != nil && picks.Effort == "" && rec.Metadata.Effort != "" && errors.Is(err, ports.ErrUnsupportedEffort) {
@@ -9442,6 +9463,16 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		setProtectedEnv(env, key, value, caseInsensitive)
 	}
 	return env, accountErr
+}
+
+func (m *Manager) bindSpawnAccount(ctx context.Context, id domain.SessionID, cfg ports.SpawnConfig) error {
+	if m.agentAccounts != nil {
+		return m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
+	}
+	if cfg.AgentAccountID != "" {
+		return ports.ErrAgentAccountUnknown
+	}
+	return nil
 }
 
 // applyAgentAccountEnv runs each provider's CLI under the session's account.
