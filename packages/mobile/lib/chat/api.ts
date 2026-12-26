@@ -1,3 +1,4 @@
+import type { BotMention } from "./botMentions";
 import { fetch as expoFetch } from "expo/fetch";
 import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions, SESSION_SWITCH_TIMEOUT_MS } from "../api";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
@@ -22,6 +23,7 @@ import type {
 	DecisionOption,
 	TurnSettings,
 } from "./types";
+import { readInputResponse } from "./inputResponse";
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import { parseSseFrame, readSseFrameSeq, takeSseFrames, type ConversationEvent } from "./sse";
 import { mergeConversationPages, type ConversationPage } from "./snapshot";
@@ -133,7 +135,7 @@ type WireSnapshot = Omit<ConversationSnapshot, "items" | "controller" | "turns">
 	activities?: Array<Omit<ConversationActivity, "detail" | "decisions"> & { detail?: Record<string, unknown> }>;
 };
 
-export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[] };
+export type SendMessageInput = { text: string; clientMessageId: string; attachments?: ChatImage[]; resources?: ChatResource[]; excerpts?: ChatExcerpt[]; botMentions?: BotMention[] };
 export type SendMessageResult = { turnId?: string; providerTurnId?: string; state?: string; duplicate: boolean };
 
 export async function getConversationPage(
@@ -148,6 +150,17 @@ export async function getConversationPage(
 		cfg,
 		`${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`,
 	);
+	return toSnapshot((await res.json()) as WireSnapshot);
+}
+
+/** The daemon's smallest command-output cap: only a tail's messages are read. */
+const TAIL_OUTPUT_LIMIT = 64;
+
+/** A few of a conversation's messages, without the output of the work between them. */
+export async function getConversationTail(cfg: ServerConfig, sessionId: string, limit: number, beforeSequence?: number): Promise<ConversationPage> {
+	const query = new URLSearchParams({ limit: String(limit), outputLimit: String(TAIL_OUTPUT_LIMIT) });
+	if (beforeSequence !== undefined) query.set("beforeSequence", String(beforeSequence));
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`);
 	return toSnapshot((await res.json()) as WireSnapshot);
 }
 
@@ -543,6 +556,14 @@ export async function resolveWorkspacePath(cfg: ServerConfig, sessionId: string,
 }
 
 export async function getWorkspacePaths(cfg: ServerConfig, sessionId: string): Promise<{ paths: string[]; truncated: boolean }> {
+	try {
+		const listed = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/workspace/paths`);
+		const body = (await listed.json()) as { paths?: string[]; truncated?: boolean };
+		return { paths: body.paths ?? [], truncated: Boolean(body.truncated) };
+	} catch (cause) {
+		if ((cause as { status?: number })?.status !== 404) throw cause;
+	}
+	// A daemon from before the list of paths alone.
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/workspace/files`);
 	const body = (await res.json()) as { files?: Array<{ path: string; status?: string }>; truncated?: boolean };
 	return { paths: (body.files ?? []).filter((file) => file.status !== "deleted").map((file) => file.path), truncated: Boolean(body.truncated) };
@@ -714,6 +735,7 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			status: activity.status as ActivityStatus,
 			detail,
 			decisions: readDecisions(detail),
+			inputResponse: activity.activityKind === "user_input" ? readInputResponse(detail) : undefined,
 		};
 	});
 	return {

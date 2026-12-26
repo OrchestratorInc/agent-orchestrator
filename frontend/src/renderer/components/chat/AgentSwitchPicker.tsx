@@ -15,7 +15,8 @@ import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/use
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
-import { agentLabel } from "../../lib/agent-options";
+import { agentLabel, otherOpenCode } from "../../lib/agent-options";
+import { unknownAgentReadiness, withOneOpenCode, type AgentInfo } from "../../lib/agent-select-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
@@ -352,23 +353,26 @@ export function AgentModelPicker({
 	// since the daemon checks the target first. The running agent is never marked, and leads the
 	// list only when the list does not name it.
 	const railAgents = useMemo<RailAgent[]>(() => {
+		const targets: readonly string[] = terminal ? TERMINAL_SWITCH_TARGETS : chatTargets;
+		const oneOpenCode = withOneOpenCode(targets.map((id): AgentInfo => readiness?.find((agent) => agent.id === id) ?? unknownAgentReadiness(id, agentLabel(id))));
+		const shown = targets.filter((id) => id === currentHarness || id === pending?.harness || (id !== otherOpenCode(currentHarness) && oneOpenCode.some((agent) => agent.id === id)));
 		const listed: RailAgent[] = choices
 			? choices.map((agent) => (agent.id === currentHarness ? { id: agent.id, label: agent.label } : agent))
-			: (terminal ? TERMINAL_SWITCH_TARGETS : chatTargets).map((id) => {
+			: shown.map((id) => {
 				const agent = readiness?.find((candidate) => candidate.id === id);
 				const label = agentLabel(id) !== id ? agentLabel(id) : agent?.label ?? id;
-				if (id === currentHarness) return { id: id as string, label };
+				if (id === currentHarness) return { id, label };
 				const unavailable = agent?.installation.state === "not_installed" ? t("agentSwitch.notInstalled")
 					: agent?.authentication.state === "unauthorized" ? t("agentSwitch.notSignedIn")
 					: !terminal && chatUnavailable?.has(id) ? t("agentSwitch.chatUnavailable")
 					: undefined;
-				return { id: id as string, label, unavailable };
+				return { id, label, unavailable };
 			});
 		const ordered = [...listed.filter((agent) => !agent.unavailable), ...listed.filter((agent) => agent.unavailable)];
 		return ordered.some((agent) => agent.id === currentHarness)
 			? ordered
 			: [{ id: currentHarness, label: agentLabel(currentHarness) }, ...ordered];
-	}, [chatTargets, chatUnavailable, choices, currentHarness, readiness, t, terminal]);
+	}, [chatTargets, chatUnavailable, choices, currentHarness, pending?.harness, readiness, t, terminal]);
 	// Only agents that can be used are on the rail: one that is not installed, not signed in or has
 	// no chat here is left out rather than dimmed. The running agent and a pending one stay, so the
 	// rail never loses its selection: a pending agent that stops being usable (its readiness arrives
@@ -543,7 +547,7 @@ export function AgentModelPicker({
 		const chosen = agent.id === currentHarness ? currentSource.modelId : pending?.harness === agent.id ? pending.model : undefined;
 		const models = agent.id === "claude-code" ? claudeOrder(mergeSameNamedModels(listed, chosen)) : listed;
 		return models.filter((model) => model.id).map((model) => ({
-			id: `${agent.id} ${model.id}`, label: `${model.label} ${agentLabel(agent.id)}`, harness: agent.id, model,
+			id: `${agent.id} ${model.id}`, label: `${model.label} ${agent.label}`, harness: agent.id, model,
 		}));
 	});
 	// An agent left off the rail is still found by name, after the models, and leads to its setup.
@@ -886,7 +890,7 @@ export function AgentModelPicker({
 									index > 0 && "-mx-(--space-1) mt-1.5 border-t border-border/60 px-[calc(var(--space-1)+0.5rem)] pt-2.5",
 								)}>
 									<ProviderMark provider={row.harness} className="size-3" />
-									{agentLabel(row.harness)}
+									{agents.find((agent) => agent.id === row.harness)?.label}
 								</OptionMenuLabel>
 							) : null}
 							<SearchRow

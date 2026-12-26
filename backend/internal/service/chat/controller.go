@@ -2466,6 +2466,11 @@ func (c *Controller) endSwitchContinuePause() bool {
 
 func (c *Controller) resolveDispatchedSettings(ctx context.Context, settings ports.ChatTurnSettings) (string, string) {
 	model, effort := settings.Model, settings.Effort
+	if resolver, ok := c.conv.(ports.ChatModelVariantResolver); ok && model != "" {
+		if base, split := resolver.ModelVariantBase(model); split {
+			model = base
+		}
+	}
 	if lister, ok := c.conv.(ports.ChatConfigOptionController); ok && (model == "" || effort == "") {
 		if options, err := lister.ListConfigOptions(ctx); err == nil {
 			for _, option := range options {
@@ -2516,6 +2521,8 @@ func (c *Controller) dispatch(
 		} else if settleErr := c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID,
 			domain.TurnStateFailed, "provider input could not be recorded: "+err.Error(), c.now()); settleErr != nil {
 			c.log.Error("failed to settle unrecorded provider input", "error", settleErr)
+		} else if strings.HasPrefix(msg.ClientMessageID, ports.ChatInputAnswerPrefix) {
+			return domain.ConversationTurn{}, errors.Errorf("%w: record provider input: %w", ports.ErrChatReplyUndelivered, err)
 		}
 		return domain.ConversationTurn{}, errors.Errorf("record provider input: %w", err)
 	}
@@ -2669,6 +2676,8 @@ func (c *Controller) dispatch(
 	// provider-id binding above must exist before the first streamed update can be
 	// projected. A successful local start does not confirm provider acceptance.
 	if hasDeferredStart {
+		// The turn is in flight from here; its provider start waits on the snapshot.
+		c.reportActivityUnlessExited(context.WithoutCancel(ctx), domain.ActivityActive, "chat.turn.dispatched")
 		waitBaseline()
 		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
@@ -2680,6 +2689,7 @@ func (c *Controller) dispatch(
 			c.activeTurnEffort = ""
 			c.artifactBaseline = nil
 			c.mu.Unlock()
+			c.reportActivityUnlessExited(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.start_failed")
 			if settleErr := c.store.SettleTurnByID(
 				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
@@ -3629,19 +3639,51 @@ func (c *Controller) ResolveInput(
 		// keep it out of history.
 		persistCtx = context.WithoutCancel(ctx)
 	}
+	if err := c.recordInputResponse(persistCtx, requestID, response); err != nil {
+		return err
+	}
+	if deliveryErr != nil {
+		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
+	}
+	return nil
+}
+
+func (c *Controller) recordInputResponse(ctx context.Context, requestID string, response ports.ChatInputResponse) error {
 	detail, _ := json.Marshal(map[string]any{
 		"action":  response.Action,
 		"content": response.Content,
 	})
 	if err := c.store.ResolveApproval(
-		persistCtx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
+		ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
 		return errors.Errorf("record input %s: %w", requestID, err)
 	}
-	c.reportInteractionResolved(persistCtx, "chat.input.resolved", c.now())
-	if deliveryErr != nil {
-		return errors.Errorf("resolve input %s: %w", requestID, deliveryErr)
-	}
+	c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	return nil
+}
+
+func (c *Controller) finishInputSend(
+	ctx context.Context, requestID string, response ports.ChatInputResponse,
+	msg *ports.ChatInputAnswerMessage, turn domain.ConversationTurn, err error,
+) error {
+	if msg.FinishSend == nil {
+		return err
+	}
+	if err == nil && turn.ID == "" {
+		turn, _, err = sentMessageReceipt(ctx, c.store, c.conversation.ID, msg.UserMessage(requestID), true)
+	}
+	if err == nil {
+		switch {
+		case turn.State == domain.TurnStateCancelled:
+			err = ports.ErrChatReplyUndelivered
+		case turn.ID == "" || turn.State == domain.TurnStateFailed:
+			err = ports.ErrChatReplyUnconfirmed
+		}
+	}
+	if err == nil {
+		err = c.recordInputResponse(context.WithoutCancel(ctx), requestID, response)
+	}
+	msg.FinishSend(err)
+	return err
 }
 
 // ErrCompactionUnsupported reports a driver whose provider cannot summarize
@@ -6028,6 +6070,24 @@ func (c *Controller) reportActivity(
 	now time.Time,
 ) {
 	c.reportActivityRequest(ctx, state, event, now, "")
+}
+
+// reportActivityUnlessExited reports a state that must not replace a stop it races.
+func (c *Controller) reportActivityUnlessExited(ctx context.Context, state domain.ActivityState, event string) {
+	if c.activity == nil || c.reviewID != "" {
+		return
+	}
+	if err := c.activity.ApplyActivitySignal(ctx, c.sessionID, ports.ActivitySignal{
+		Valid:                true,
+		State:                state,
+		Timestamp:            c.now(),
+		Event:                event,
+		ControllerGeneration: c.generation,
+		UnlessExited:         true,
+	}); err != nil {
+		c.log.Debug("chat activity signal rejected",
+			"session", c.sessionID, "event", event, "error", err)
+	}
 }
 
 func (c *Controller) reportActivityRequest(ctx context.Context, state domain.ActivityState, event string, now time.Time, requestID string) {

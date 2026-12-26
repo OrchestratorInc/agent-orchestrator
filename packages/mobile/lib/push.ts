@@ -15,6 +15,7 @@ import { getInstallId } from "./installId";
 import type { ServerConfig } from "./config";
 import { findHost, loadHosts, type HostMetadata } from "./hosts";
 import { classifyServerFailure, hasServer, type PushRegisterResult, type PushStatus } from "./pushStatus";
+import { loadNotificationPreferences, notificationPreferences, pushNotificationsFor } from "./notificationPreferences";
 import { withDeadline } from "./request";
 import { flushMachineUnpairs, queueMachineUnpair } from "./pendingUnpair";
 
@@ -257,24 +258,25 @@ function easProjectId(): string | undefined {
 
 /**
  * The Expo push token for this install, for a registrar other than a daemon
- * (Orchestrator Cloud). Null when this build or device cannot receive pushes, or when
- * permission is not granted and `ask` is false.
+ * (Orchestrator Cloud), or why there is none: this build or device cannot
+ * receive pushes, permission is not granted (and `ask` is false), or the token
+ * could not be minted this time ("token-failed", worth trying again).
  */
-export async function expoPushToken({ ask }: { ask: boolean }): Promise<string | null> {
-	if (!Device.isDevice) return null;
+export async function expoPushToken({ ask }: { ask: boolean }): Promise<{ token: string } | { reason: "unsupported" | "denied" | "no-project-id" | "token-failed" }> {
+	if (!Device.isDevice) return { reason: "unsupported" };
 	await ensureAndroidChannel();
 	const current = await Notifications.getPermissionsAsync();
 	let status = current.status;
 	if (status !== "granted" && ask && current.canAskAgain) status = (await showPermissionPrompt()).status;
-	if (status !== "granted") return null;
+	if (status !== "granted") return { reason: "denied" };
 	const projectId = easProjectId();
-	if (!projectId) return null;
+	if (!projectId) return { reason: "no-project-id" };
 	try {
 		// Not a request of ours, so bounded here: FCM/APNs or Expo's push service
 		// that never answers must not hold up whoever waits on a registration.
-		return (await withDeadline(Notifications.getExpoPushTokenAsync({ projectId }), PUSH_TOKEN_TIMEOUT_MS, "Push token")).data;
+		return { token: (await withDeadline(Notifications.getExpoPushTokenAsync({ projectId }), PUSH_TOKEN_TIMEOUT_MS, "Push token")).data };
 	} catch {
-		return null;
+		return { reason: "token-failed" };
 	}
 }
 
@@ -349,12 +351,15 @@ async function registerForPushNow(
 		const paired = cfg.hostId ? await findHost(cfg.hostId) : null;
 		if (cfg.hostId && (!paired || paired.token !== cfg.password)) return { ok: false, reason: "not-configured" };
 		const hostName = paired?.name;
+		// The phone's own settings decide which of this machine's notifications it gets.
+		await loadNotificationPreferences();
 		await registerPushDevice(cfg, {
 			token,
 			platform: Platform.OS,
 			deviceName: Device.deviceName ?? undefined,
 			hostName,
 			onlyHost: (await loadHosts()).length === 1,
+			notifications: pushNotificationsFor(notificationPreferences(), cfg.hostId),
 		});
 	} catch (e) {
 		const httpStatus = e instanceof ApiError ? e.status : undefined;

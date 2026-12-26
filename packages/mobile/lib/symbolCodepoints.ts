@@ -27,6 +27,7 @@ const codepoints: Record<RegistryAndroidSymbol, number> = {
 	chevron_left: 0xe5cb,
 	unfold_more: 0xe5d7,
 	delete: 0xe872,
+	drag_indicator: 0xe945,
 	archive: 0xe149,
 	group: 0xe7ef,
 	visibility: 0xe8f4,
