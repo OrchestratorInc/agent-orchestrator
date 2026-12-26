@@ -28,6 +28,7 @@ vi.mock("./store", async () => {
 });
 vi.mock("./ThemeProvider", () => ({ useTheme: () => ({}) }));
 vi.mock("./stackScreenOptions", () => ({ stackScreenOptions: () => ({}), largeTitleScreenOptions: () => ({}) }));
+vi.mock("./LayoutMetricsProvider", () => ({ duoScreenLayout: () => null }));
 
 import { TabStack } from "./TabStack";
 

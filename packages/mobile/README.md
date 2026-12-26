@@ -101,7 +101,7 @@ must be removed from the desktop, rather than sending credentials to an unverifi
 | --------------- | ------------------------------------------------------------------------------------- |
 | Everything      | Node 20+, and Orchestrator running on your machine (desktop app, or the daemon from source)     |
 | Phone ↔ machine | Same Wi-Fi network for LAN, or a reachable HTTPS endpoint for remote access         |
-| iOS build       | macOS, Xcode 16+, an Apple ID (a free one gives a 7-day signing profile), a USB cable |
+| iOS build       | macOS, Xcode 16+ (27.1+ for iPhone Duo), an Apple ID (a free one gives a 7-day signing profile), a USB cable |
 | Android build   | Android Studio (SDK + platform-tools for `adb`), a USB cable                          |
 
 ## Install
@@ -465,6 +465,25 @@ Play Store** checks on demand.
 | An update never arrives                           | Its runtime version differs from the build's — a native change since that build. Compare `runtimeversion:resolve` with the runtime shown in a bug-report body. |
 | Terminal renders blank                            | The xterm WebView is patched via `patch-package`; confirm `postinstall` ran (`npx patch-package`).                                                           |
 
+## iPhone Duo
+
+The same iOS binary serves iPhone, iPad and iPhone Duo. `stackScreenOptions` keeps pages clear of
+the vertical bar. Rotation and the fold's crease are native, so they need a binary built with the
+iOS 27.1 SDK; an update cannot add them to an older build. EAS builds SDK 58
+on its `sdk-58` image, which has Xcode 27.1, so `eas.json` names no image. On Xcode 27.0 and
+earlier the hinge code compiles out and the app behaves as on any iPhone.
+
+- `modules/layout-metrics` reports each observed view's size, size class, side safe area, fold
+  crease (`UIView` reserved regions) and whether the window is on a hinged device. Its app delegate
+  subscriber lets only a hinged window turn to landscape: other iPhones stay in portrait and iPad
+  keeps its `~ipad` list. Leave `app.json`'s orientation alone: the Expo config feeds Android's
+  runtime version too.
+- `lib/LayoutMetricsProvider.tsx` derives the device type (`phone`, `duo-folded`, `duo-unfolded`,
+  `pad`). On a Duo, each stack's `screenLayout` (`DuoScreen`) keeps its page on the wider side of a
+  crease that runs down the screen, measured where the page is. Size a page's content with
+  `useContentWidth()`, not the window's width.
+  Ordinary iPhones and iPads keep their pages exactly as before.
+
 ## Project layout
 
 ```
@@ -486,6 +505,7 @@ lib/
   pairFlow.ts        applies a scanned code — race endpoints, verify, store the host
   store.tsx          app state + connection polling
   theme.ts, ui.tsx   design primitives
+modules/             local Expo modules; layout-metrics is the iPhone Duo's (see above)
 scripts/             ao-phone-proxy.js — superseded by Connect Mobile, kept for reference; current daemons refuse it
 ```
 

@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Image as ExpoImage } from "expo-image";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { artifactFormatLabel, artifactLanguage, artifactViewKind, shownText } from "../../lib/artifacts";
@@ -19,6 +19,7 @@ import { hostRouteMatches } from "../../lib/hostRoute";
 import { sourceKey, useVerifiedFor } from "../../lib/heldBackend";
 import { HostScope, useAppSelector, useAppSnapshot } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
+import { useContentWidth } from "../../lib/LayoutMetricsProvider";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 import { space, type } from "../../lib/tokens";
@@ -56,7 +57,7 @@ function ArtifactVersionContent() {
 	const navigation = useNavigation();
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
-	const { width } = useWindowDimensions();
+	const width = useContentWidth();
 	const getAppState = useAppSnapshot();
 	const currentHostId = useAppSelector((state) => state.currentHostId);
 	const refresh = useCallback(() => getAppState().refresh(), [getAppState]);
