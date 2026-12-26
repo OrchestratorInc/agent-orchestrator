@@ -964,6 +964,28 @@ describe("Chat while it switches account", () => {
 		expect(composer().props).toMatchObject({ switchingAccount: "work@example.com", settingsLocked: true, disabled: true });
 	});
 
+	it("stops naming the account once the move is seen done, though the read after it is still out", async () => {
+		fixtures.moveAccount.mockResolvedValue(move("source_stopping"));
+		fixtures.interfaceSwitch.refresh.mockReturnValue(new Promise(() => {}));
+		await mount();
+		await pick("w");
+		fixtures.interfaceSwitch.transition = move("completed");
+		await rerender();
+		expect(fixtures.interfaceSwitch.adopt).toHaveBeenCalledOnce();
+		expect(composer().props).toMatchObject({ switchingAccount: undefined, disabled: false });
+	});
+
+	it("keeps a late answer to a move out of the chat opened since", async () => {
+		const answer = Promise.withResolvers<unknown>();
+		fixtures.moveAccount.mockReturnValue(answer.promise);
+		await mount();
+		await pick("w");
+		await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
+		await act(async () => answer.resolve(move("source_stopping")));
+		expect(fixtures.interfaceSwitch.adopt).not.toHaveBeenCalled();
+		expect(fixtures.interfaceSwitch.refresh).not.toHaveBeenCalled();
+	});
+
 	it("asks a working chat whether to wait for the turn or stop it", async () => {
 		working();
 		await mount();

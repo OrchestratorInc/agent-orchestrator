@@ -37,17 +37,26 @@ export function useChatAccountSwitch({ cfg, sessionId, harness, terminated, move
 	}, [accounts, peers]);
 	const switching = target ? nameOf(target) ?? "another account" : undefined;
 
+	// The screen is reused for the next chat, which must not take this one's answer.
+	const scope = JSON.stringify([cfg, sessionId]);
+	const latestScope = useRef(scope);
+	latestScope.current = scope;
 	const start = async (accountId: string, stopTurn: boolean) => {
 		if (!cfg) return;
+		const answered = () => setAsked((latest) => latest?.sessionId === sessionId && latest.accountId === accountId ? undefined : latest);
 		setAsked({ sessionId, accountId });
 		try {
 			const started = await moveSessionAgentAccount(cfg, sessionId, accountId, stopTurn);
-			if (started) adopt(started);
+			if (latestScope.current !== scope) return;
+			if (started) {
+				adopt(started);
+				answered();
+			}
 			await refresh();
 		} catch (cause) {
 			Alert.alert("Couldn't switch account", userFacingError(cause));
 		} finally {
-			setAsked((latest) => latest?.sessionId === sessionId && latest.accountId === accountId ? undefined : latest);
+			answered();
 		}
 	};
 	const pick = (accountId: string) => {
