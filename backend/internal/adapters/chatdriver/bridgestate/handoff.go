@@ -1,6 +1,8 @@
 package bridgestate
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,6 +15,15 @@ type handoffState struct {
 	ID       string `json:"id"`
 	Cwd      string `json:"cwd"`
 	NativeID string `json:"nativeId,omitempty"`
+}
+
+// SessionDir maps a valid session UUID to a fixed-size directory key.
+func SessionDir(stateDir, id string) (string, bool) {
+	if _, err := uuid.Parse(id); err != nil {
+		return "", false
+	}
+	digest := sha256.Sum256([]byte(id))
+	return filepath.Join(stateDir, "sessions", hex.EncodeToString(digest[:])), true
 }
 
 // NativeSessionID returns the provider identity stored for a bridge session.
@@ -41,7 +52,7 @@ func PrepareNativeSession(stateDir, nativeID, cwd string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(stateDir, "sessions", nativeID)
+	dir, _ := SessionDir(stateDir, nativeID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -70,7 +81,8 @@ func readHandoffState(stateDir, id string) (handoffState, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return handoffState{}, os.ErrNotExist
 	}
-	data, err := os.ReadFile(filepath.Join(stateDir, "sessions", id, "session.json"))
+	dir, _ := SessionDir(stateDir, id)
+	data, err := os.ReadFile(filepath.Join(dir, "session.json"))
 	if err != nil {
 		return handoffState{}, err
 	}
