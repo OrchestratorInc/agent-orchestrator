@@ -48,6 +48,13 @@ func TestResumeFindsMediaInThePreviousOpenCodeStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	if _, err := sessionDataHome(t.Context(), "unused", "ses_old", map[string]string{"XDG_DATA_HOME": missing}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("resume created a session data home: %v", err)
+	}
 	blobs := filepath.Join(parent, "opencode", "blobs")
 	if err := os.MkdirAll(blobs, 0o700); err != nil {
 		t.Fatal(err)

@@ -452,6 +452,11 @@ func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]
 	if !filepath.IsAbs(data) {
 		return errors.New("opencode: session data home must be absolute")
 	}
+	target, err := os.OpenRoot(data)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = target.Close() }()
 	db, err := sql.Open("sqlite", ReadOnlyDSN(V2DatabasePath(home), 100))
 	if err != nil {
 		return err
@@ -469,16 +474,16 @@ func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]
 		if err := rows.Scan(&hash); err != nil {
 			return err
 		}
-		if err := restoreV2Blob(ctx, source, data, hash); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := restoreV2Blob(ctx, source, target, hash); err != nil && !errors.Is(err, os.ErrExist) {
 			restoreErr = errors.Join(restoreErr, err)
 		}
 	}
 	return errors.Join(restoreErr, rows.Err())
 }
 
-func restoreV2Blob(ctx context.Context, source *os.Root, data, hash string) error {
+func restoreV2Blob(ctx context.Context, source, target *os.Root, hash string) error {
 	name := filepath.Join("opencode", "blobs", hash)
-	if _, err := os.Lstat(filepath.Join(data, name)); !os.IsNotExist(err) {
+	if _, err := target.Lstat(name); !os.IsNotExist(err) {
 		return err
 	}
 	info, err := source.Lstat(hash)
@@ -493,14 +498,6 @@ func restoreV2Blob(ctx context.Context, source *os.Root, data, hash string) erro
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	if err := os.MkdirAll(data, 0o700); err != nil {
-		return err
-	}
-	target, err := os.OpenRoot(data)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = target.Close() }()
 	if err := target.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err
 	}
