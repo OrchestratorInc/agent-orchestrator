@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { snapshotBlobUrl, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
@@ -17,9 +17,19 @@ import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { ZoomableImage } from "./ZoomableImage";
 
-export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, sessionId, source, version, side = "after" }: {
+function pdfIdentity(path: string, commitSha: string | undefined, sessionId: string, hostId: string | undefined, source: FilesSource): string {
+	const revision = source.kind === "artifact"
+		? [source.cloud === true, source.savedVersion ?? null]
+		: source.kind === "snapshot"
+			? [source.label, source.view ?? null, source.commitShas ?? null]
+			: [commitSha ?? null];
+	return JSON.stringify([sessionId, hostId ?? null, path, source.kind, revision]);
+}
+
+export function FileMediaPreview({ active = true, commitSha, hostId, kind, mediaUrl, path, sessionId, source, version, side = "after" }: {
 	/** False while the pane is mounted but hidden, such as an inactive file tab: a video pauses then. */
 	active?: boolean;
+	commitSha?: string;
 	side?: "before" | "after";
  hostId?: string;
 	kind: FileMediaKind;
@@ -37,6 +47,15 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	// The file version a fresh cloud link was already taken for.
 	const [refreshedFor, setRefreshedFor] = useState<string | null>(null);
+	// A captured PDF scroll offset survives a failed rewrite/retry because FileMediaPreview stays mounted.
+	const [pendingScrollTop, setPendingScrollTop] = useState<number | null>(null);
+	const identity = pdfIdentity(path, commitSha, sessionId, hostId, source);
+	useEffect(() => {
+		setPendingScrollTop(null);
+	}, [identity]);
+	const onCapturedScrollTop = useCallback((offset: number | null) => {
+		setPendingScrollTop(offset);
+	}, []);
 	const base = hostId ? remoteBaseUrl : getApiBaseUrl();
 	// Use the streamed preview route: the image-diff blob route buffers whole
 	// revisions and caps them at 16 MiB, which is too small for recordings.
@@ -80,7 +99,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 			refreshLink();
 		}
 	};
-	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={src} onError={onError} path={path} src={src} />;
+	if (kind === "pdf") return <PdfPreview cloud={source.kind === "artifact" && source.cloud} key={identity} onCapturedScrollTop={onCapturedScrollTop} onError={onError} pendingScrollTop={pendingScrollTop} path={path} src={src} />;
 	if (commentQueue && takesComments && (kind === "image" || kind === "video")) {
 		return (
 			// A video's player keeps its own inset, so the line above its controls runs edge to edge.
