@@ -77,6 +77,7 @@ type UpdateRewriter func(acpsdk.SessionUpdate) []acpsdk.SessionUpdate
 
 // Config binds one harness to an ACP agent implementation.
 type Config struct {
+	LiveHostSessions persistenthost.LiveSessions
 	// AsyncTasks advertises the Air extension only for bindings verified to use it.
 	AsyncTasks   bool
 	Harness      domain.AgentHarness
@@ -1638,6 +1639,7 @@ func (d *Driver) connectProcess(
 		SessionID: string(cfg.SessionID), DataDir: cfg.DataDir, Workdir: cfg.WorkspacePath,
 		Protocol: persistenthost.ProtocolACP, OwnershipFingerprint: identity,
 		ReconnectOnly: cfg.ReconnectOnly,
+		LiveSessions:  d.cfg.LiveHostSessions,
 		Prepare: func(prepareCtx context.Context) (persistenthost.PreparedProvider, error) {
 			if prepareEnv != nil {
 				env, err := prepareEnv(prepareCtx)
@@ -1672,6 +1674,7 @@ func (d *Driver) connectProcess(
 			return nil, ports.ErrChatHostNotRunning
 		}
 		if errors.Is(err, persistenthost.ErrOwnershipInconclusive) ||
+			errors.Is(err, persistenthost.ErrHostInUse) ||
 			errors.Is(err, persistenthost.ErrAttached) ||
 			errors.Is(err, persistenthost.ErrIncompatible) ||
 			errors.Is(err, persistenthost.ErrUnauthorized) {

@@ -22,6 +22,8 @@ const (
 	protocolClaudePool Protocol = "claude-pool"
 )
 
+var errPoolSessionExited = errors.New("the previous shared chat host exited")
+
 type poolRequest struct {
 	ID          string            `json:"id"`
 	Fingerprint string            `json:"fingerprint,omitempty"`
@@ -29,6 +31,97 @@ type poolRequest struct {
 }
 
 func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
+	pool, err := poolConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return waitForPool(ctx, pool, "", func(ctx context.Context) (*Transport, error) {
+		return ConnectOrStart(ctx, pool)
+	})
+}
+
+func waitForPool(parent context.Context, pool Config, token string, attach func(context.Context) (*Transport, error)) (*Transport, error) {
+	ctx, cancel := context.WithTimeout(parent, startupTimeout)
+	defer cancel()
+	var lastErr error
+	for ctx.Err() == nil {
+		tr, err := attach(ctx)
+		if err == nil {
+			return tr, nil
+		}
+		switch {
+		case errors.Is(err, ErrNotRunning):
+		case errors.Is(err, ErrHostExists):
+			if lastErr == nil {
+				lastErr = errors.Errorf("%w: %w", ErrOwnershipInconclusive, err)
+			}
+		case errors.Is(err, ErrOwnershipInconclusive):
+			if lastErr == nil {
+				lastErr = err
+			}
+			d, readErr := readDescriptor(pool.DataDir, pool.SessionID)
+			if readErr != nil {
+				if !errors.Is(readErr, os.ErrNotExist) {
+					return nil, err
+				}
+				break
+			}
+			if token != "" && d.Token != token {
+				return nil, err
+			}
+			_, recoverErr := recoverSharedHost(ctx, pool, d.Token)
+			switch {
+			case errors.Is(recoverErr, ErrHostInUse):
+				lastErr = recoverErr
+			case errors.Is(recoverErr, ErrHostExists), recoverErr == nil:
+			case ctx.Err() == nil:
+				return nil, recoverErr
+			}
+		default:
+			if ctx.Err() == nil {
+				return nil, err
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if err := parent.Err(); errors.Is(err, context.Canceled) {
+		return nil, err
+	}
+	return nil, errors.Join(lastErr, ctx.Err())
+}
+
+func sessionPool(cfg Config, session Descriptor) (Config, string) {
+	root, protocol := "codex-servers", protocolCodexPool
+	if cfg.Protocol == ProtocolACP {
+		root, protocol = "claude-servers", protocolClaudePool
+	} else if cfg.Protocol != ProtocolRaw {
+		return Config{}, ""
+	}
+	dir := filepath.Join(cfg.DataDir, root)
+	entries, err := os.ReadDir(filepath.Join(dir, "chat-hosts"))
+	if err != nil {
+		return Config{}, ""
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		d, err := readDescriptorOnce(dir, entry.Name())
+		if err == nil && d.Version == ProtocolVersion && d.Protocol == protocol &&
+			d.PID == session.PID && d.Address == session.Address {
+			return Config{
+				SessionID: d.SessionID, DataDir: dir, Protocol: protocol, LiveSessions: cfg.LiveSessions,
+				newSession: &poolRequest{ID: cfg.SessionID},
+			}, d.Token
+		}
+	}
+	return Config{}, ""
+}
+
+func poolConfig(cfg Config) (Config, error) {
 	dir := filepath.Join(cfg.DataDir, "codex-servers")
 	protocol := protocolCodexPool
 	req := &poolRequest{ID: cfg.SessionID}
@@ -39,7 +132,7 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 		cfg.Env, req.Env = processenv.SplitSession(cfg.Env)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return Config{}, err
 	}
 	hash := sha256.New()
 	enc := json.NewEncoder(hash)
@@ -55,23 +148,11 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 		}
 	}
 	key := fmt.Sprintf("%x", hash.Sum(nil))
-	pool := Config{
+	return Config{
 		SessionID: key, DataDir: dir, Workdir: dir, Argv: cfg.Argv, Env: cfg.Env,
 		Protocol: protocol, OwnershipFingerprint: key, newSession: req,
-	}
-	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
-	defer cancel()
-	for {
-		tr, err := ConnectOrStart(ctx, pool)
-		if !errors.Is(err, ErrNotRunning) && !errors.Is(err, ErrOwnershipInconclusive) {
-			return tr, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+		LiveSessions: cfg.LiveSessions,
+	}, nil
 }
 
 type providerPool struct {
@@ -100,6 +181,15 @@ type pooledSession struct {
 	queue   [][]byte
 	queued  int
 	drained chan struct{}
+}
+
+// poolDataDir is where this pool's own host descriptor lives, matching the
+// directory ConnectOrStart is given for the pool.
+func (p *providerPool) poolDataDir() string {
+	if p.desc.Protocol == protocolClaudePool {
+		return filepath.Join(p.dir, "claude-servers")
+	}
+	return filepath.Join(p.dir, "codex-servers")
 }
 
 func newProviderPool(owner *host, dir string, d Descriptor) *providerPool {
@@ -147,6 +237,16 @@ func (p *providerPool) session(req hello) (*host, error) {
 	if p.claude != nil && req.NewSession.Fingerprint == "" {
 		return nil, ErrIncompatible
 	}
+	// The same lock recovery takes before its final owner scan: either this
+	// session publishes ownership first, or recovery decides first.
+	releaseRecovery, err := acquireRecoveryLock(p.poolDataDir(), p.desc.SessionID)
+	if err != nil {
+		if errors.Is(err, ErrHostExists) {
+			return nil, ErrHostExists
+		}
+		return nil, ErrOwnershipInconclusive
+	}
+	defer releaseRecovery()
 	unlock, err := acquireHostLock(p.dir, id)
 	if err != nil {
 		return nil, err

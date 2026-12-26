@@ -401,6 +401,43 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
+		if errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+			// The provider may still own this session in a host that could not
+			// be reached. Preserve the workspace and leave the row for an
+			// explicit retry instead of destroying evidence under a live owner.
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			preserved := true
+			if !in.promptQueued && strings.TrimSpace(in.prompt) != "" {
+				// A retry reuses the durable queue; without this the user's
+				// opening brief would be lost with the failed controller. The
+				// queue accepts turns only while the session is provisioning.
+				if _, stateErr := m.setProvisionState(cleanupCtx, id, domain.SessionProvisionProvisioning, ""); stateErr != nil {
+					preserved = false
+					err = errors.Join(err, stateErr)
+				} else if _, queueErr := m.chat.QueueChatPrompt(cleanupCtx, id, in.prompt, queuedOpeningPromptSender(in.cfg)); queueErr != nil {
+					preserved = false
+					err = errors.Join(err, queueErr)
+				}
+			}
+			if preserved {
+				if providerConversationID != "" {
+					if recordErr := m.recordUncommittedForkConversation(cleanupCtx, id, providerConversationID); recordErr != nil {
+						// A copy no row can reach would be duplicated on retry,
+						// so remove it rather than leave it unowned.
+						err = errors.Join(err, recordErr)
+						m.discardForkConversation(cleanupCtx, in.cfg.Harness, providerConversationID, in.workspace.Path, env)
+					}
+				}
+				m.preserveFailedSpawnWorkspace(cleanupCtx, id, in.workspace, false)
+				if settleErr := m.settleInconclusiveSpawn(cleanupCtx, id, err); settleErr != nil {
+					err = errors.Join(err, settleErr)
+				}
+			}
+			cancel()
+			if preserved {
+				return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
+			}
+		}
 		// No controller exists, so nothing provider-side needs closing. The
 		// runtime was never touched, hence runtimeDestroyed=false.
 		if providerConversationID != "" {
@@ -548,6 +585,48 @@ func mcpServerCommand(executable string) (string, []string) {
 		}
 	}
 	return executable, []string{"mcp"}
+}
+
+// settleInconclusiveSpawn retries only the failed-state write: a row left in
+// provisioning refuses every later retry, even after storage recovers. It
+// writes directly so a readback failure after a committed write is not
+// mistaken for a failed write and replayed over a resumed attempt.
+func (m *Manager) settleInconclusiveSpawn(ctx context.Context, id domain.SessionID, cause error) error {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		writeCtx, cancel := spawnRollbackContext(ctx)
+		_, lastErr = m.store.SetSessionProvisionState(writeCtx, id, domain.SessionProvisionFailed, cause.Error(), m.clock())
+		cancel()
+		if lastErr == nil {
+			return nil
+		}
+	}
+	return errors.Errorf("record failed start: %w", lastErr)
+}
+
+// recordUncommittedForkConversation keeps a fork copy reachable for a retry.
+// Without the provider id the row cannot resume it, and the retry writes a
+// second copy that leaves the first unowned.
+func (m *Manager) recordUncommittedForkConversation(ctx context.Context, id domain.SessionID, providerConversationID string) error {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		rec, ok, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if !ok {
+			lastErr = errors.Errorf("session %s not found", id)
+			continue
+		}
+		rec.Metadata.ProviderConversationID = providerConversationID
+		if err := m.store.UpdateSession(ctx, rec); err != nil {
+			lastErr = err
+			continue
+		}
+		return nil
+	}
+	return errors.Errorf("record fork conversation: %w", lastErr)
 }
 
 func (m *Manager) stopChatAfterSpawnFailure(ctx context.Context, id domain.SessionID) {
