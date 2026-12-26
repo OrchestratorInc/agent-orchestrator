@@ -8,7 +8,8 @@ current turn ends; it does not reach the running turn. To correct or redirect
 an agent mid-turn, use `--steer`.
 
 A message the user sends to an orchestrator in Orchestrator V2 is the exception:
-it always reaches the running turn, or runs next.
+it always reaches the running turn, or runs next. A message sent with `ao send`
+does not count as the user's here, from a script or another computer either.
 
 ## Syntax
 
@@ -58,7 +59,7 @@ the JSON result.
 |---|---|---|
 | `--message string` | Message body | Required unless given as an argument, or with `--recover-only` |
 | `--session string` | Session id | Required unless given as the first argument |
-| `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
+| `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle; it can wait in an Orchestrator V2 chat, see [Steering and recovery](#steering-and-recovery) | Optional |
 | `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
 | `--wait` | After sending, block until the session next finishes a turn or asks for an answer | Optional; not with `--recover-only` |
@@ -107,6 +108,10 @@ agent, and `[via ao send]` otherwise.
 turn, the message is added to that turn. If the session is idle, the message
 starts a normal Chat turn. The state cannot change between those decisions and
 leave the message queued as a separate correction.
+
+An Orchestrator V2 orchestrator is the exception for a message sent from a script
+or with `--host`: it waits in the queue when the running turn cannot take it, or
+when the user's own message is waiting.
 
 Every steering request has a client message id. Supply one explicitly when a
 caller must retain the handle across retries:

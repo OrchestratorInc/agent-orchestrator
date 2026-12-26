@@ -803,7 +803,9 @@ never stops a turn with an open approval or question, or one that runs no tool
 call and can be steered or is the user's. A stop that fails, or that is no longer
 wanted by the time it would reach the agent, is undone and the wait starts again.
 A steer whose outcome is unknown is never sent again. The desktop shows the message in the conversation, not the
-dock, and shows what a wake says from the message that joined it on.
+dock, and shows what a wake says from the message that joined it on. Only what the
+user types in the app or on the phone goes first: a message `ao send` relays from
+a script or another computer carries a sender name, and waits like a worker's.
 
 ---
 
