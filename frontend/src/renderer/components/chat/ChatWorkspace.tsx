@@ -10372,7 +10372,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.blocked = group.items.some(
 			(item) =>
 				item.kind === "activity" &&
-				(item.activityKind === "approval" || item.activityKind === "user_input") &&
+				(item.activityKind === "approval" || (item.activityKind === "user_input" && !item.detail?.inputAsync)) &&
 				item.status === "pending",
 		);
 		group.liveProviderFailure = [...group.items]

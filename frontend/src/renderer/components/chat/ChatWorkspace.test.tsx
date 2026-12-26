@@ -2699,6 +2699,19 @@ describe("ChatWorkspace timeline", () => {
 			</LiveWorkingMarkOverride.Provider>
 		);
 		const before = (first: HTMLElement, second: HTMLElement) => expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const ongoing = render(draw([
+			...asked,
+			event(5, "chat.assistant_delta", { itemId: "update", text: "Checking the layout." }),
+			event(6, "chat.activity", { activity: { id: "read", kind: "command", status: "completed", summary: "Read layout" } }),
+		]));
+		const update = screen.getByText("Checking the layout.");
+		const option = screen.getByRole("radio", { name: "Tests" });
+		expect(option).toBeEnabled();
+		before(option, update);
+		before(update, screen.getByRole("status", { name: "Thinking" }));
+		expect(screen.queryByRole("alert")).toBeNull();
+		ongoing.unmount();
+
 		const view = render(draw(asked));
 		expect(screen.getByRole("radio", { name: "Tests" })).toBeEnabled();
 		view.rerender(draw(answered));
@@ -2731,6 +2744,7 @@ describe("ChatWorkspace timeline", () => {
 		);
 		const { unmount } = draw(true);
 		const card = screen.getByTestId("bot-question-card");
+		expect(screen.getByRole("alert")).toHaveTextContent("The agent is waiting for your decision.");
 		expect(card).toHaveTextContent("Which repo?");
 		expect(card.closest("[data-chat-turn]")).not.toBeNull();
 		expect(screen.getByRole("radio", { name: /storefront-api/ })).toBeVisible();
