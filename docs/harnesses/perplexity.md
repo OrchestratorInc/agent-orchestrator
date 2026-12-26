@@ -13,10 +13,13 @@ AO resolves `perplexity` from `PATH` first, then `/usr/local/bin/perplexity` and
 `/opt/homebrew/bin/perplexity` on macOS and Linux, then the installer's home
 locations — `~/.local/bin` and `~/.local/share/perplexity/cli/current/perplexity`
 on macOS and Linux, `%LOCALAPPDATA%\perplexity\cli\current\perplexity.exe` and
-`~\.local\bin\perplexity.exe` on Windows (the installer links `~/.local/bin`
-only when that directory is trusted, and never edits PATH under `CI`, which AO
-sets, so the `current` entry is often the only one present) — and accepts a
-candidate only when `perplexity --version` prints `perplexity <version>`.
+`~\.local\bin\perplexity.exe` on Windows. On macOS and Linux, `install.sh`
+always creates the `~/.local/bin/perplexity` link and fails if it cannot; the
+versioned `current` path is a backup. On Windows, `install.ps1` links
+`~\.local\bin` only when that directory exists, is already on PATH and is
+trusted. It leaves PATH unchanged under `CI`, which AO sets, so the versioned
+`current` entry is often the only one present. AO accepts a candidate only when
+`perplexity --version` prints `perplexity <version>`.
 
 Settings → Agents → Log in runs `perplexity login`. AO reads the result from
 `perplexity account status --json`, which asks Perplexity's service, and shows
