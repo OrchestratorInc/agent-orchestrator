@@ -45,6 +45,17 @@ describe("theme tokens", () => {
 		expect(bubble(':root[data-style-theme="catppuccin"][data-theme="light"]')[1]).toBe(THEMES[4].light.text);
 	});
 
+	it("keeps muted text at AA on the canvas, the sidebar and cards in every theme", () => {
+		const failing = THEMES.slice(1).flatMap((theme) => (["dark", "light"] as const).flatMap((mode) => {
+			const muted = deriveThemeTokens(theme[mode], mode)["--muted-foreground"];
+			return (["bg", "sidebar", "panel"] as const)
+				.filter((surface) => contrastRatio(muted, theme[mode][surface]) < 4.5)
+				.map((surface) => `${theme.id} ${mode} on ${surface}`);
+		}));
+		expect(failing).toEqual([]);
+		expect(deriveThemeTokens(THEMES[1].dark, "dark")["--muted-foreground"]).toBe(THEMES[1].dark.muted);
+	});
+
 	it("only derives tokens that tokens.css defines", () => {
 		const unknown = Object.keys(deriveThemeTokens(THEMES[1].dark, "dark")).filter(
 			(name) => !tokensCss.includes(`${name}:`),

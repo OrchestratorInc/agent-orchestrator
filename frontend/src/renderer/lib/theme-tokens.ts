@@ -35,6 +35,15 @@ function userBubble(p: ThemePalette, mode: Mode, kind: UserBubble): [fill: strin
 	return [p.accent, contrastRatio(p.accent, "#ffffff") >= contrastRatio(p.accent, "#000000") ? "#ffffff" : "#000000"];
 }
 
+/** `color`, moved toward `toward` only as far as it takes to clear AA on every surface. */
+function readableOn(color: string, toward: string, surfaces: string[]): string {
+	let readable = color;
+	for (let step = 1; step <= 50 && surfaces.some((surface) => contrastRatio(readable, surface) < 4.5); step++) {
+		readable = mixColor(color, toward, step * 0.02);
+	}
+	return readable;
+}
+
 /**
  * Resolve a palette into its theme-dependent color tokens, as concrete
  * hex. Covers the shadcn base, status, links, brand mark, charts/passive text
@@ -68,7 +77,7 @@ export function deriveThemeTokens(p: ThemePalette, mode: Mode, bubble: UserBubbl
 		"--secondary": p.element,
 		"--secondary-foreground": p.text,
 		"--muted": p.element,
-		"--muted-foreground": p.muted,
+		"--muted-foreground": readableOn(p.muted, p.text, [p.bg, p.sidebar, p.panel]),
 		"--accent": p.element,
 		"--accent-foreground": p.text,
 		"--border": withAlpha(p.text, dark ? 0.09 : 0.11),
