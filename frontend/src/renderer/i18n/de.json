@@ -4941,8 +4941,6 @@
 	"chat.welcome.chip.refine": "Verfeinern",
 	"chat.welcome.chip.bug": "Bug beheben",
 	"chat.welcome.chip.audit": "Code prüfen",
-	"chat.mcpNotice.unavailable_one": "{{names}} konnte nicht starten. Der Agent macht ohne weiter.",
-	"chat.mcpNotice.unavailable_other": "{{names}} konnten nicht starten. Der Agent macht ohne sie weiter.",
 	"shell.goHome": "Zur Startseite",
 	"executionContext.active": "aktiv",
 	"executionContext.configured": "konfiguriert",

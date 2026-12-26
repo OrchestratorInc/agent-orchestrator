@@ -616,28 +616,6 @@ const SUBJECTS = ["conversation", "session_manager", "httpd", "ports"];
 /* -------------------------------------------------------------------------- */
 
 /**
- * A tool server that failed to start, which the timeline cannot show.
- *
- * The agent will not mention the tools it does not have: it simply works around
- * them, so the user sees a worse answer with no cause.
- */
-export const chatFixtureMcpFailed: ConversationSnapshot = {
-	...chatFixture,
-	conversationId: "conv-ao-17",
-	sessionId: "ao-17",
-	mcpServers: [
-		{ name: "github", status: "ready" },
-		{
-			name: "playwright",
-			status: "failed",
-			failureReason: "startup_timeout",
-			error: "npx @playwright/mcp@latest did not report ready within 30s",
-		},
-		{ name: "postgres", status: "cancelled", failureReason: "cancelled_by_client" },
-	],
-};
-
-/**
  * The provider answered with a different model than the one that was chosen.
  *
  * Without this rendered, the composer keeps advertising `gpt-5.6-terra` while every
