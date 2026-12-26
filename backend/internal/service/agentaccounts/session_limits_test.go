@@ -161,3 +161,59 @@ func TestSessionLimitsRefusesChangedBindingWithoutDefaultFallback(t *testing.T) 
 		})
 	}
 }
+
+func TestAgySessionLimitsKeepTheOriginDuringSwitches(t *testing.T) {
+	for _, next := range []string{"b", "a", ""} {
+		t.Run("end="+next, func(t *testing.T) {
+			store := &memStore{
+				accounts: []domain.AgentAccount{
+					{ID: "a", Provider: domain.AgentAccountProviderAgy, Home: "a", Email: "a@example.com"},
+					{ID: "b", Provider: domain.AgentAccountProviderAgy, Home: "b", Email: "b@example.com"},
+				},
+				bindings: map[domain.SessionID]string{"session": "a"},
+				defaults: map[domain.AgentAccountProvider]string{domain.AgentAccountProviderAgy: "b"},
+			}
+			started, release := make(chan struct{}), make(chan struct{})
+			provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+			provider.probe = func(ctx context.Context, home string) ports.AgentAccountProbe {
+				result := refreshProbe(20)
+				result.Identity.Email = home + "@example.com"
+				if home == "a" {
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+					result.Limits.Windows[0].UsedPercent = 80
+				}
+				return result
+			}
+			svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+			log := &fakeLimitLog{}
+			svc.SetLimitLog(log)
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
+				done <- err
+			}()
+			waitRefreshSignal(t, started)
+			store.bindings["session"] = "b"
+			id, b, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
+			if err != nil || id != "b" || len(b.Windows) != 1 || b.Windows[0].UsedPercent != 20 {
+				t.Fatalf("b: %q %+v %v", id, b, err)
+			}
+			if next == "" {
+				delete(store.bindings, "session")
+			} else {
+				store.bindings["session"] = next
+			}
+			close(release)
+			if err := <-done; (next == "a" && err != nil) || (next != "a" && !errors.Is(err, ports.ErrAgentAccountChanged)) {
+				t.Fatalf("late A: %v", err)
+			}
+			if rows := log.all(); len(rows) != 2 || rows[0].AccountID != "b" || rows[0].UsedPercent != 20 || rows[1].AccountID != "a" || rows[1].UsedPercent != 80 {
+				t.Fatalf("usage history: %+v", rows)
+			}
+		})
+	}
+}

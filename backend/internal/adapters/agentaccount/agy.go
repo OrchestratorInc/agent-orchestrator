@@ -100,6 +100,11 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	case !usage.Identity.SignedIn:
 		probe.LimitsErr = ports.ErrAgentAccountSignedOut
 	default:
+		current, found, err := readAgySignIn(home)
+		if err != nil || !found || !current.SignedIn || !strings.EqualFold(current.Email, identity.Email) ||
+			(identity.Email != "" && usage.Identity.Email != "" && !strings.EqualFold(usage.Identity.Email, identity.Email)) {
+			return ports.AgentAccountProbe{Identity: identity, LimitsErr: ports.ErrAgentAccountChanged}
+		}
 		if probe.Identity.Email == "" {
 			probe.Identity.Email = usage.Identity.Email
 		}

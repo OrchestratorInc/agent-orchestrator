@@ -389,3 +389,46 @@ func TestAgyShareSignInWithACPReturnsALinkItCannotMake(t *testing.T) {
 	}
 	linksTo(t, filepath.Join(acp, "antigravity-oauth-token-unified"), filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"))
 }
+
+func TestAgyFolderUsageRejectsAnotherLogin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell CLI")
+	}
+	for _, tc := range []struct {
+		name, reported, after string
+		reject                bool
+	}{
+		{"same login", "A@example.com", "a@example.com", false},
+		{"legacy without log email", "", "a@example.com", false},
+		{"other login reported during round trip", "b@example.com", "a@example.com", true},
+		{"folder changed while reading", "", "b@example.com", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "antigravity-cli", agyTokenFile)
+			write(t, path, `{"token":{"access_token":"fake"},"id_token_email":"a@example.com"}`)
+			bin := filepath.Join(t.TempDir(), "agy")
+			write(t, bin, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.5.22"; exit 0; fi
+echo 'applyAuthResult: email=`+tc.reported+`, authMethod=consumer' > "$3"
+echo '{"token":{"access_token":"fake-new"},"id_token_email":"`+tc.after+`"}' > "`+path+`"
+echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"test","window":"5h","remaining_fraction":0.5}]}]}}}'
+`)
+			if err := os.Chmod(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			agy := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+			got := agy.ReadAccount(t.Context(), home)
+			if got.IdentityErr != nil || !got.Identity.SignedIn || got.Identity.Email != "a@example.com" {
+				t.Fatalf("saved identity = %+v", got)
+			}
+			if tc.reject {
+				if !errors.Is(got.LimitsErr, ports.ErrAgentAccountChanged) || got.Limits != nil || got.Identity.Plan != "" {
+					t.Fatalf("misattributed usage: %+v", got)
+				}
+			} else if got.LimitsErr != nil || got.Limits == nil || len(got.Limits.Windows) != 1 {
+				t.Fatalf("valid reading lost: %+v", got)
+			}
+		})
+	}
+}
