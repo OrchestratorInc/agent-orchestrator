@@ -181,6 +181,7 @@ describe("orchestratorV2Items", () => {
 		expect(ids(orchestratorV2Items([wake, before, asked, after], [turn("t1")]))).toEqual(ids([asked, after]));
 		expect(ids(orchestratorV2Items([wake, before, asked], [turn("t1", { state: "running" })]))).toEqual(ids([asked]));
 		expect(ids(orchestratorV2Items([wake, before, asked], [turn("t1")]))).toEqual(ids([before, asked]));
+		expect(ids(orchestratorV2Items([wake, before, asked, message("assistant", "provider", "[digest] All quiet.", "t1")], [turn("t1")]))).toEqual(ids([before, asked]));
 	});
 	it("drops prompts AO delivered on the user's side but keeps the user's own automation", () => {
 		const report = message("user", "automation", "<ao-worker-reports>…</ao-worker-reports>", "t1");

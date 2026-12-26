@@ -1156,7 +1156,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		// message is refused as an unresolved one.
 		await acknowledgeResume(id);
 	}, [acknowledgeResume, pendingSends, pendingSwitch, resumeBranchId, resumeConversationId, retrySend, retryTurn, sendThroughPick]);
-	const turnsAgain = useTurnsAgain(conversation.snapshot, !conversation.saved && !terminated && !interfaceTransitionActive && conversation.snapshot?.controller.state !== "stopped");
+	const turnsAgain = useTurnsAgain(conversation.snapshot, !conversation.saved && !terminated && !interfaceTransitionActive && conversation.snapshot?.controller.state !== "stopped", !conversationActionUnsupported("retry", conversation.actionCodes.retry));
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
 		again: turnsAgain,

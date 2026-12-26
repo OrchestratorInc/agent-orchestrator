@@ -27,9 +27,9 @@ export type TurnsAgain = {
 const NONE: TurnsAgain = { retryable: new Set() };
 
 /** Which turns can run again now: none while one runs or waits. The same object until that changes, so a streaming reply redraws no row. */
-export function useTurnsAgain(snapshot: ConversationSnapshot | null | undefined, enabled: boolean): TurnsAgain {
+export function useTurnsAgain(snapshot: ConversationSnapshot | null | undefined, enabled: boolean, retrySupported = true): TurnsAgain {
 	const open = snapshot && enabled && !activeTurn(snapshot) ? snapshot : undefined;
-	const retryable = useMemo(() => open ? retryableTurnIds(open).join("\n") : "", [open]);
+	const retryable = useMemo(() => open && retrySupported ? retryableTurnIds(open).join("\n") : "", [open, retrySupported]);
 	const continuableId = open?.continueTurnId || undefined;
 	return useMemo(() => retryable || continuableId ? { retryable: new Set(retryable.split("\n").filter(Boolean)), continuableId } : NONE, [continuableId, retryable]);
 }

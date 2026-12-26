@@ -1212,15 +1212,22 @@ export function useMobileConversation(
 		(turnId: string) => runAction("retry", () => withConnection((c) => retryConversationTurn(c, sessionId, turnId)), false, false),
 		[withConnection, runAction, sessionId],
 	);
-	// One id per stopped turn until the machine answers, so a tap after a lost answer cannot continue it twice.
+	// One id per stopped turn for as long as the chat offers to continue it, so no second tap continues it twice.
 	const continueIntent = useRef<{ key: string; id: string }>(undefined);
+	const continuable = snapshot ? `${sessionId}:${snapshot.continueTurnId ?? ""}` : undefined;
+	useEffect(() => {
+		if (continuable && continueIntent.current?.key !== continuable) continueIntent.current = undefined;
+	}, [continuable]);
 	const continueTurn = useCallback(async (turnId: string) => {
 		const key = `${sessionId}:${turnId}`;
 		if (continueIntent.current?.key !== key) continueIntent.current = { key, id: clientMessageId() };
-		const intent = continueIntent.current;
-		await runAction("continue", () => withConnection((c) => sendConversationMessage(c, sessionId, { text: CONTINUE_STOPPED_TURN_PROMPT, clientMessageId: intent.id, continuation: true })), false, false);
-		if (continueIntent.current === intent) continueIntent.current = undefined;
-	}, [withConnection, runAction, sessionId]);
+		const { id } = continueIntent.current;
+		const stillHere = sameVisit();
+		await runAction("continue", () => withConnection((c) => {
+			stillHere();
+			return sendConversationMessage(c, sessionId, { text: CONTINUE_STOPPED_TURN_PROMPT, clientMessageId: id, continuation: true });
+		}), false, false);
+	}, [withConnection, runAction, sameVisit, sessionId]);
 	const setTurnAutoResume = useCallback(
 		(turnId: string, enabled: boolean) =>
 			runAction("autoResume", () => withConnection((c) => setConversationTurnAutoResume(c, sessionId, turnId, enabled)), false, false),

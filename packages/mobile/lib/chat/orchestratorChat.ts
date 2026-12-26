@@ -193,7 +193,7 @@ function saidBeforeJoining(items: readonly ConversationItem[], daemonTurns: Read
 		const turn = item.turnId ? joined.get(item.turnId) : undefined;
 		if (!turn) continue;
 		if (isHumanSteer(item)) reached.add(item.turnId!);
-		else if (reached.has(item.turnId!)) turn.answered ||= isSpoken(item) || isOrchestratorMessage(item);
+		else if (reached.has(item.turnId!)) turn.answered ||= (isSpoken(item) && !isDigestReply(item)) || isOrchestratorMessage(item);
 		else if (isSpoken(item)) turn.before.push(item);
 	}
 	for (const [turnId, { before, answered }] of joined) {

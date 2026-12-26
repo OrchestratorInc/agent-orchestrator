@@ -1,5 +1,7 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useSyncExternalStore } from "react";
 import type { ComposerTrayItem } from "./ComposerAttachmentTray";
+import { afterDraftWrites } from "./pendingSend";
 import type { ChatImage, ChatResource } from "./types";
 
 export type ComposerAttachment =
@@ -19,6 +21,27 @@ const EMPTY: ComposerAttachmentState = { items: [] };
 const states = new Map<string, ComposerAttachmentState>();
 const listeners = new Map<string, Set<() => void>>();
 
+// A long paste goes from the message's text to a file here, so it is saved
+// beside the draft, ahead of the draft's next write, and comes back with it.
+export const PASTED_TEXT_ID = "pasted-text-";
+const draftOf = (key: string) => `ao.chat.draft.${key}`;
+const pastedOf = (state: ComposerAttachmentState) => state.items.filter((item) => item.id.startsWith(PASTED_TEXT_ID));
+const restored = new Set<string>();
+
+function savePasted(key: string, pasted: readonly ComposerAttachment[]): void {
+	const at = `${draftOf(key)}.pasted`;
+	void afterDraftWrites(draftOf(key), () => pasted.length ? AsyncStorage.setItem(at, JSON.stringify(pasted)) : AsyncStorage.removeItem(at)).catch(() => {});
+}
+
+/** Brings back, once per launch, the long pastes a chat's draft held when the app was closed. */
+export async function restorePastedText(key: string): Promise<void> {
+	if (restored.has(key)) return;
+	restored.add(key);
+	const saved: unknown = JSON.parse(await AsyncStorage.getItem(`${draftOf(key)}.pasted`) ?? "[]");
+	if (!Array.isArray(saved) || !saved.length) return;
+	updateComposerAttachments(key, (current) => ({ ...current, items: [...(saved as ComposerAttachment[]).filter((item) => !current.items.some((held) => held.id === item.id)), ...current.items] }));
+}
+
 export function readComposerAttachments(key: string): ComposerAttachmentState {
 	return states.get(key) ?? EMPTY;
 }
@@ -28,6 +51,8 @@ export function updateComposerAttachments(key: string, update: (current: Compose
 	const current = readComposerAttachments(key);
 	const next = update(current);
 	if (next === current) return;
+	const pasted = pastedOf(next);
+	if (pasted.map((item) => item.id).join() !== pastedOf(current).map((item) => item.id).join()) savePasted(key, pasted);
 	if (next.items.length || next.notice) states.set(key, next);
 	else states.delete(key);
 	listeners.get(key)?.forEach((listener) => listener());

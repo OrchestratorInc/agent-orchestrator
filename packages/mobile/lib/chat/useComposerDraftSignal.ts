@@ -19,8 +19,9 @@ const reports = new Map<string, Promise<unknown>>();
  * dropped, and a daemon without the route is not asked again.
  */
 export function useComposerDraftSignal(config: ServerConfig | null, sessionId: string, hasDraft: boolean) {
+	// The last connection it had: a chat being left loses it before its clear is sent.
 	const latest = useRef(config);
-	latest.current = config;
+	if (config) latest.current = config;
 	const unsupported = useRef(false);
 	const reporting = Boolean(config) && hasDraft;
 	useEffect(() => {

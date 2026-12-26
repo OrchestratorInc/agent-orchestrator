@@ -1,4 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+const stored = vi.hoisted(() => new Map<string, string>());
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getItem: async (key: string) => stored.get(key) ?? null,
+	setItem: async (key: string, value: string) => { stored.set(key, value); },
+	removeItem: async (key: string) => { stored.delete(key); },
+} }));
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
 import { longPasteIn, pastedTextAttachment } from "./longPaste";
 
@@ -56,5 +63,24 @@ describe("a long paste", () => {
 		expect(pastedTextAttachment(log, [], 500_000)).toMatchObject({ name: "error: build failed.txt", resource: { text: log } });
 		expect(pastedTextAttachment(log, [], 100)).toBeUndefined();
 		expect(longPasteIn("a", "a".repeat(4_000))).toBeUndefined();
+	});
+	it("takes exactly what was pasted when it starts or ends like the draft", () => {
+		const code = `const ${"x".repeat(5_000)}`;
+		const caret = (at: number, end = at) => ({ start: at, end });
+		expect(longPasteIn("const ", `${code}const `, caret(0))).toEqual({ pasted: code, rest: "const " });
+		expect(longPasteIn("const", code, caret(0, 5))).toEqual({ pasted: code, rest: "" });
+		expect(longPasteIn("log:\n", `log:\n${code}\n`, caret(5))).toEqual({ pasted: `${code}\n`, rest: "log:\n" });
+		expect(longPasteIn("const ", `${code}const `)).toBeUndefined();
+	});
+	it("comes back with the draft after the app was closed, until it is sent or removed", async () => {
+		const file = pastedTextAttachment("log line\n".repeat(700), [], 500_000)!;
+		updateComposerAttachments("m.s9", () => ({ items: [file] }));
+		await vi.waitFor(() => expect(stored.has("ao.chat.draft.m.s9.pasted")).toBe(true));
+		vi.resetModules();
+		const relaunched = await import("./composerAttachments");
+		await relaunched.restorePastedText("m.s9");
+		expect(relaunched.readComposerAttachments("m.s9").items).toEqual([file]);
+		relaunched.forgetComposerAttachments("m.s9", new Set([file.id]));
+		await vi.waitFor(() => expect(stored.size).toBe(0));
 	});
 });

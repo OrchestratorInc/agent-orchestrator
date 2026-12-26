@@ -1816,12 +1816,12 @@ const TimelineItem = memo(function TimelineItem({
 	const joinedOwn = [above === "bubble" && styles.ownJoinsAbove, below === "bubble" && styles.ownJoinsBelow];
 	if (item.kind === "message") {
 		if (item.role === "user" && item.origin === "human") {
-			if (item.continuation) return <ContinuedMarker />;
-			if (editor) return <View style={styles.userRow}>{editor}</View>;
-			const delivery = deliveryCopy(item.delivery);
 			// Reports the daemon folded in while the orchestrator was busy are drawn as
 			// the worker rows they are, above what the user typed.
 			const reports = piggybackedUpdates(item);
+			if (item.continuation) return reports.length > 0 ? <><WorkerUpdateRows updates={reports} /><ContinuedMarker /></> : <ContinuedMarker />;
+			if (editor) return <View style={styles.userRow}>{editor}</View>;
+			const delivery = deliveryCopy(item.delivery);
 			const embedded = item.content?.filter((content) => content.type === "resource" && content.name) ?? [];
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
 			if (reports.length > 0 && reactionOf(item)) return <WorkerUpdateRows updates={reports} />;

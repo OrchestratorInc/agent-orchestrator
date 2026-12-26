@@ -781,14 +781,16 @@ export function useCloudConversation(input: {
 		await loadEvents();
 	}, [client, loadEvents, orgId, sessionId]);
 
-	// One key per stopped turn until Cloud answers, so a tap after a lost answer cannot continue it twice.
+	// One key per stopped turn for as long as the chat offers to continue it, so no second tap continues it twice.
 	const continueIntent = useRef<{ turn: string; idempotencyKey: string }>(undefined);
+	const continuable = snapshot ? `${sessionId}:${snapshot.continueTurnId ?? ""}` : undefined;
+	useEffect(() => {
+		if (continuable && continueIntent.current?.turn !== continuable) continueIntent.current = undefined;
+	}, [continuable]);
 	const continueTurn = useCallback(async (turnId: string, sendOptions: CloudSendOptions = {}) => {
 		const turn = `${sessionId}:${turnId}`;
 		if (continueIntent.current?.turn !== turn) continueIntent.current = { turn, idempotencyKey: randomUUID() };
-		const intent = continueIntent.current;
-		await send(CONTINUE_STOPPED_TURN_PROMPT, [], { ...sendOptions, continuation: intent });
-		if (continueIntent.current === intent) continueIntent.current = undefined;
+		await send(CONTINUE_STOPPED_TURN_PROMPT, [], { ...sendOptions, continuation: continueIntent.current });
 	}, [send, sessionId]);
 
 	const steer = useCallback(async (text: string, sendOptions: CloudSendOptions = {}) => {

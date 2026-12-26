@@ -85,7 +85,7 @@ import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
 import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
@@ -443,6 +443,7 @@ function Composer({
 	// restored draft, a transcript) leaves the native caret at its end without
 	// a selection event, so an unknown caret reads as the end of the text.
 	const [cursor, setCursor] = useState<number>();
+	const fieldSelection = useRef<{ start: number; end: number }>(undefined);
 	// Every change to the draft or its caret (typing, dictation, a mention, the
 	// clear after a send) reaches a shared session's composer lease.
 	const draftChange = useRef(onDraftChange);
@@ -614,9 +615,11 @@ function Composer({
 				});
 			})
 			.catch(() => {})
+			.then(() => restorePastedText(attachmentKey))
+			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
-	}, [draftKey]);
+	}, [attachmentKey, draftKey]);
 	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
 		if (!draftKey) return;
@@ -848,7 +851,7 @@ function Composer({
 	// The full-screen editor is where long text is worked on, so there it stays text.
 	const takeTyped = (value: string) => {
 		watchFieldBriefly();
-		const paste = attachOff || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value);
+		const paste = attachOff || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
 		const file = paste && pastedTextAttachment(paste.pasted, readComposerAttachments(attachmentKey).items, fileUploads?.maxBytes ?? MAX_EMBEDDED_FILE_BYTES);
 		const next = paste && file ? paste.rest : value;
 		if (file) {
@@ -1544,7 +1547,11 @@ function Composer({
 							editable={fieldEditable}
 							value={text}
 							onChangeText={takeTyped}
-							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
+							onSelectionChange={(event) => {
+								if (editor.editorOpen.current) return;
+								fieldSelection.current = event.nativeEvent.selection;
+								setCursor(event.nativeEvent.selection.start);
+							}}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => { setFocused(false); blurred(); }}
 							placeholder={placeholder}

@@ -21,8 +21,9 @@ export function useShownCloudChat(input: {
 	client: CloudClient; orgId: string | undefined; sessionId: string; chatKey: string | undefined; events: CloudClientEvent[]; active: boolean;
 }): { shown?: ShownCloudChat; error?: string } {
 	const { client, orgId, sessionId, chatKey, events, active } = input;
-	const activation = useMemo(() => events.findLast((event) => event.type === CHAT_BRANCH_ACTIVATED_EVENT)?.sequence, [events]);
-	const branchKey = chatKey && activation !== undefined ? `${chatKey}#${activation}` : undefined;
+	const activation = useMemo(() => events.findLast((event) => event.type === CHAT_BRANCH_ACTIVATED_EVENT), [events]);
+	const branchKey = chatKey && activation ? `${chatKey}#${activation.sequence}` : undefined;
+	const branchId = (activation?.payload as { branchId?: string } | undefined)?.branchId;
 	const [read, setRead] = useState<{ key: string; hidden?: ReadonlySet<string>; error?: string }>();
 	const hidden = !branchKey ? NONE_HIDDEN : (read?.key === branchKey ? read.hidden : undefined) ?? known.get(branchKey);
 	const waiting = hidden === undefined;
@@ -32,10 +33,11 @@ export function useShownCloudChat(input: {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const load = async () => {
 			try {
-				const { hiddenTurnIds } = await client.getChatBranches(orgId, sessionId, abort.signal);
+				const { activeBranchId, hiddenTurnIds } = await client.getChatBranches(orgId, sessionId, abort.signal);
 				if (abort.signal.aborted) return;
 				const next = new Set(hiddenTurnIds);
-				known.set(branchKey, next);
+				// Another branch was shown since: its own event reads these again.
+				if (activeBranchId === branchId) known.set(branchKey, next);
 				setRead({ key: branchKey, hidden: next });
 			} catch (cause) {
 				if (abort.signal.aborted) return;
@@ -45,7 +47,7 @@ export function useShownCloudChat(input: {
 		};
 		void load();
 		return () => { abort.abort(); clearTimeout(timer); };
-	}, [active, branchKey, client, orgId, sessionId, waiting]);
+	}, [active, branchId, branchKey, client, orgId, sessionId, waiting]);
 	const current = useMemo(() => hidden ? { events, hiddenTurnIds: hidden } : undefined, [events, hidden]);
 	const settled = useRef<{ chatKey: string | undefined; chat: ShownCloudChat }>(undefined);
 	useEffect(() => {
@@ -55,4 +57,10 @@ export function useShownCloudChat(input: {
 		shown: current ?? (settled.current?.chatKey === chatKey ? settled.current?.chat : undefined),
 		...(waiting && read?.key === branchKey && read?.error ? { error: read.error } : {}),
 	};
+}
+
+/** The hidden turns for events read outside the chat, by the chat's rule: none until a branch was switched. */
+export async function hiddenCloudTurns(client: Pick<CloudClient, "getChatBranches">, orgId: string, sessionId: string, events: readonly CloudClientEvent[]): Promise<ReadonlySet<string>> {
+	if (!events.some((event) => event.type === CHAT_BRANCH_ACTIVATED_EVENT)) return NONE_HIDDEN;
+	return new Set((await client.getChatBranches(orgId, sessionId)).hiddenTurnIds);
 }
