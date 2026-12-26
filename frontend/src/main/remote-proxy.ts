@@ -50,6 +50,8 @@ export type ActiveProxy = {
 	isAgentBrowserUrl: (url: string) => boolean;
 	/** Whether a URL is one of this host's renders, as previewUrl maps them. */
 	isRenderUrl: (url: string) => boolean;
+	/** Whether a URL is one of this host's artifacts, as previewUrl maps them. */
+	isArtifactUrl: (url: string) => boolean;
 	/** A preview's address for a browser outside AO; any other URL unchanged. */
 	externalUrl: (url: string) => string;
 	openLoopbackTunnel: (port: number, host?: string) => Promise<Duplex>;
@@ -68,6 +70,7 @@ type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | 
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
 type ProxyRequest = Readable & { headers: IncomingHttpHeaders; url?: string; method?: string };
 type ProxyResponse = Writable & {
+	req: { headers: IncomingHttpHeaders };
 	headersSent: boolean;
 	writableFinished: boolean;
 	socket?: object | null;
@@ -234,6 +237,15 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		const first = slash === -1 ? rawUrl.slice(1) : rawUrl.slice(1, slash);
 		if (!equalsToken(first, token)) return null;
 		return prefix + (slash === -1 ? "/" : rawUrl.slice(slash));
+	};
+
+	const plainPreviewKind = (url: string): PreviewTarget["kind"] | undefined => {
+		try {
+			const parsed = new URL(url);
+			return parsed.protocol === "http:" && parsed.port === String(port) ? previewHosts.get(parsed.hostname)?.kind : undefined;
+		} catch {
+			return undefined;
+		}
 	};
 
 	const previewPath = (rawHost: string | undefined, rawUrl: string | undefined, method: string | undefined, scheme: "http" | "https"): { path: string; kind: PreviewTarget["kind"] } | null => {
@@ -666,6 +678,10 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			}
 		}
 		delete headers["x-ao-preview-api-sandbox"];
+		// A worker's requests carry no frame for the app's request guard (main.ts) to judge. A page opened as a tab has no such guard.
+		if (kind === "artifact" && res.req.headers["sec-fetch-dest"] !== "document") {
+			headers["content-security-policy"] = [headers["content-security-policy"] ?? []].flat().concat("worker-src 'none'").join(", ");
+		}
 		// CORS adds an Origin variant; it must not replace the host's encoding
 		// (or other) variants, including on cache revalidation responses.
 		const vary = (Array.isArray(headers.vary) ? headers.vary.join(", ") : String(headers.vary ?? ""))
@@ -1037,14 +1053,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 				return false;
 			}
 		},
-		isRenderUrl: (url) => {
-			try {
-				const parsed = new URL(url);
-				return parsed.protocol === "http:" && parsed.port === String(port) && previewHosts.get(parsed.hostname)?.kind === "render";
-			} catch {
-				return false;
-			}
-		},
+		isRenderUrl: (url) => plainPreviewKind(url) === "render",
+		isArtifactUrl: (url) => plainPreviewKind(url) === "artifact",
 		externalUrl: (url) => {
 			let parsed: URL;
 			try { parsed = new URL(url); } catch { return url; }

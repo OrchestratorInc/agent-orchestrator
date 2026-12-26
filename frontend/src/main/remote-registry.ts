@@ -18,6 +18,9 @@ export class RemoteRegistry {
 	// ponytail: one queue serializes five-host startup; split by host if connect latency becomes measurable.
 	private tail: Promise<void> = Promise.resolve();
 	private closing = false;
+	/** Origins of the hosts' pages: one still open after its host disconnects is recognised by these. */
+	private readonly renderOrigins = new Set<string>();
+	private readonly artifactOrigins = new Set<string>();
 
 	constructor(private readonly start: StartProxy) {}
 
@@ -75,7 +78,19 @@ export class RemoteRegistry {
 	}
 
 	isRenderUrl(url: string): boolean {
-		return [...this.live.values()].some(({ proxy }) => proxy.isRenderUrl(url));
+		return this.isPageUrl(this.renderOrigins, url, (proxy) => proxy.isRenderUrl(url));
+	}
+
+	isArtifactUrl(url: string): boolean {
+		return this.isPageUrl(this.artifactOrigins, url, (proxy) => proxy.isArtifactUrl(url));
+	}
+
+	private isPageUrl(known: Set<string>, url: string, served: (proxy: ActiveProxy) => boolean): boolean {
+		if (!URL.canParse(url)) return false;
+		const { origin } = new URL(url);
+		if (![...this.live.values()].some(({ proxy }) => served(proxy))) return known.has(origin);
+		known.add(origin);
+		return true;
 	}
 
 	agentBrowserUrl(hostId: string, sessionId: string): Promise<string> {
