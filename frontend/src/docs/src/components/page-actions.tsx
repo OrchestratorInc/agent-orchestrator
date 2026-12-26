@@ -8,6 +8,7 @@ import { useSearchContext } from "fumadocs-ui/contexts/search";
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { COMPANY } from "@/lib/constants";
+import { docsIssueUrl } from "@/lib/docs-issue";
 import { ThemeToggle, usePageNeighbours } from "./docs-shell";
 import { ArrowUpRight, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, FileText, Search } from "./icons";
 
@@ -131,11 +132,13 @@ export function PageToc({ toc }: { toc: TableOfContents }) {
   );
 }
 
+type ArticleFooterProps = { modified: string; title: string; pageUrl: string; sourceUrl: string };
+
 /**
- * The end of an article: when it last changed and where to edit it, then
- * the pages before and after it.
+ * The end of an article: when it last changed, where to report a problem
+ * or edit it, then the pages before and after it.
  */
-export function ArticleFooter({ modified, sourceUrl }: { modified: string; sourceUrl: string }) {
+export function ArticleFooter({ modified, title, pageUrl, sourceUrl }: ArticleFooterProps) {
   const { i18n } = useLingui();
   const { previous, next } = usePageNeighbours();
   const date = new Intl.DateTimeFormat(i18n.locale, { dateStyle: "long", timeZone: "UTC" }).format(new Date(modified));
@@ -143,10 +146,16 @@ export function ArticleFooter({ modified, sourceUrl }: { modified: string; sourc
     <footer className="docs-article-footer not-prose">
       <div className="docs-footer-meta">
         <span>{i18n._(msg({ message: `Last updated ${date}`, context: "article footer" }))}</span>
-        <a href={sourceUrl.replace("/blob/", "/edit/")} target="_blank" rel="noreferrer noopener" className="docs-quiet-action">
-          {i18n._(msg({ message: "Edit this page", context: "article footer" }))}
-          <ArrowUpRight />
-        </a>
+        <div className="docs-footer-actions">
+          <a href={docsIssueUrl({ title, pageUrl })} target="_blank" rel="noreferrer noopener" className="docs-quiet-action">
+            {i18n._(msg({ message: "Suggest a change", context: "article footer" }))}
+            <ArrowUpRight />
+          </a>
+          <a href={sourceUrl.replace("/blob/", "/edit/")} target="_blank" rel="noreferrer noopener" className="docs-quiet-action">
+            {i18n._(msg({ message: "Edit this page", context: "article footer" }))}
+            <ArrowUpRight />
+          </a>
+        </div>
       </div>
       {(previous || next) && (
         <nav className="docs-pager" aria-label={i18n._(msg({ message: "More pages", context: "article footer" }))}>

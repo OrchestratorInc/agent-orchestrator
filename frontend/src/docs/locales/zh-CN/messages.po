@@ -99,6 +99,9 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "隐藏侧边栏"
 
+msgid "Installation"
+msgstr "安装"
+
 msgctxt "article footer"
 msgid "Last updated {date}"
 msgstr "最后更新于 {date}"
@@ -179,6 +182,9 @@ msgctxt "sidebar section"
 msgid "Reference"
 msgstr "参考"
 
+msgid "Report a broken link"
+msgstr "报告失效链接"
+
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "运行时"
@@ -198,6 +204,10 @@ msgstr "章节"
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "显示侧边栏"
+
+msgctxt "article footer"
+msgid "Suggest a change"
+msgstr "建议修改"
 
 msgctxt "header"
 msgid "Switch theme"
@@ -224,6 +234,9 @@ msgstr "切换菜单"
 msgctxt "sidebar section"
 msgid "Trackers"
 msgstr "跟踪器"
+
+msgid "Troubleshooting"
+msgstr "故障排除"
 
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
