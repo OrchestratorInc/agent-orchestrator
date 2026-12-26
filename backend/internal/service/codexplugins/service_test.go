@@ -175,6 +175,29 @@ func TestCatalogIsCachedUntilStaleOrRefreshed(t *testing.T) {
 	}
 }
 
+func TestOpenCatalogRemainsAvailableDuringRefresh(t *testing.T) {
+	svc, codex := newTestService()
+	if _, err := svc.Overview(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	listing, release := make(chan struct{}), make(chan struct{})
+	codex.listing, codex.release = listing, release
+	defer close(release)
+	go func() { _, _ = svc.Overview(t.Context(), true) }()
+	<-listing
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := svc.Search(ctx, "", "", 0); err != nil {
+		t.Fatalf("search with fresh cache during refresh: %v", err)
+	}
+	wait, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer stop()
+	if _, err := svc.Overview(wait, true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("refresh with cancelled wait = %v", err)
+	}
+}
+
 // A read that overlapped a change lists what Codex had before it, so it must
 // not be cached.
 func TestReadOverlappingAChangeIsNotCached(t *testing.T) {
