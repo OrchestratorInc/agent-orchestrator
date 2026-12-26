@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -2843,88 +2844,94 @@ func assertIdleWithoutRetries(t *testing.T, cache *fakeModelCache, agentID strin
 }
 
 func TestSignInRequiredDiscoveryStoresAnIdlePlaceholderThatLoadsAfterSignIn(t *testing.T) {
-	cache := &fakeModelCache{}
-	discoverer := signInRequiredDiscoverer()
-	svc := newService([]agentregistry.HarnessAgent{harnessAgent("kiro", "Kiro", nil)}, cache, discoverer)
+	synctest.Test(t, func(t *testing.T) {
+		cache := &fakeModelCache{}
+		discoverer := signInRequiredDiscoverer()
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("kiro", "Kiro", nil)}, cache, discoverer)
 
-	got, err := svc.Models(context.Background(), "kiro", "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Models) != 0 || got.Stale || got.RefreshState != "idle" || !strings.Contains(got.Warning, "Kiro is not signed in") {
-		t.Fatalf("signed-out catalog = %#v, want an idle, non-stale placeholder with a sign-in warning", got)
-	}
-	assertIdleWithoutRetries(t, cache, "kiro")
-
-	// The placeholder has never succeeded, so cache-first readers are told to
-	// revalidate; that is how the models appear once the user signs in.
-	read, err := svc.Models(context.Background(), "kiro", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !read.RefreshRecommended {
-		t.Fatal("signed-out placeholder does not ask readers to revalidate")
-	}
-	if !strings.Contains(read.Warning, "Kiro is not signed in") {
-		t.Fatalf("cache-first warning = %q, want the sign-in warning", read.Warning)
-	}
-
-	discoverer.signIn(ports.AgentModelInfo{ID: "model-one"})
-	got, err = svc.RevalidateModels(context.Background(), "kiro", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Models) != 1 || got.Models[0].ID != "model-one" || got.Warning != "" {
-		t.Fatalf("catalog after sign-in = %#v, want model-one", got)
-	}
-}
-
-func TestSignInRequiredDiscoveryKeepsTheCachedCatalogAndRetryBudget(t *testing.T) {
-	cache := &fakeModelCache{}
-	discoverer := signInRequiredDiscoverer()
-	discoverer.signIn(ports.AgentModelInfo{ID: "model-one"})
-	svc := newService([]agentregistry.HarnessAgent{harnessAgent("kiro", "Kiro", nil)}, cache, discoverer)
-	if _, err := svc.Models(context.Background(), "kiro", "", true); err != nil {
-		t.Fatal(err)
-	}
-
-	// An earlier ordinary failure leaves the cached list stale with its error.
-	discoverer.mu.Lock()
-	discoverer.err = errors.New("kiro model discovery timed out after 20s")
-	discoverer.mu.Unlock()
-	if failed, err := svc.Models(context.Background(), "kiro", "", true); err != nil || !failed.Stale {
-		t.Fatalf("failed refresh = %#v, %v; want a stale cached catalog", failed, err)
-	}
-
-	discoverer.signOut()
-	// More skipped attempts than the failure retry budget allows.
-	for range modelCatalogMaxRetries + 2 {
 		got, err := svc.Models(context.Background(), "kiro", "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got.Models) != 1 || got.Models[0].ID != "model-one" || got.Stale || got.RefreshState != "idle" {
-			t.Fatalf("signed-out refresh = %#v, want the cached model-one catalog, not stale", got)
+		if len(got.Models) != 0 || got.Stale || got.RefreshState != "idle" || !strings.Contains(got.Warning, "Kiro is not signed in") {
+			t.Fatalf("signed-out catalog = %#v, want an idle, non-stale placeholder with a sign-in warning", got)
 		}
 		assertIdleWithoutRetries(t, cache, "kiro")
-	}
-	// Cache-first reads show the sign-in state, not the earlier timeout.
-	read, err := svc.Models(context.Background(), "kiro", "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if read.Stale || !strings.Contains(read.Warning, "Kiro is not signed in") || strings.Contains(read.Warning, "timed out") {
-		t.Fatalf("cache-first read = stale %t warning %q, want the sign-in warning only", read.Stale, read.Warning)
-	}
 
-	discoverer.signIn(ports.AgentModelInfo{ID: "model-two"})
-	got, err := svc.RevalidateModels(context.Background(), "kiro", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Models) != 1 || got.Models[0].ID != "model-two" {
-		t.Fatalf("catalog after signing back in = %#v, want model-two", got)
-	}
+		// The placeholder has never succeeded, so cache-first readers are told to
+		// revalidate; that is how the models appear once the user signs in.
+		read, err := svc.Models(context.Background(), "kiro", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !read.RefreshRecommended {
+			t.Fatal("signed-out placeholder does not ask readers to revalidate")
+		}
+		if !strings.Contains(read.Warning, "Kiro is not signed in") {
+			t.Fatalf("cache-first warning = %q, want the sign-in warning", read.Warning)
+		}
+
+		synctest.Wait()
+		discoverer.signIn(ports.AgentModelInfo{ID: "model-one"})
+		got, err = svc.RevalidateModels(context.Background(), "kiro", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Models) != 1 || got.Models[0].ID != "model-one" || got.Warning != "" {
+			t.Fatalf("catalog after sign-in = %#v, want model-one", got)
+		}
+	})
+}
+
+func TestSignInRequiredDiscoveryKeepsTheCachedCatalogAndRetryBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := &fakeModelCache{}
+		discoverer := signInRequiredDiscoverer()
+		discoverer.signIn(ports.AgentModelInfo{ID: "model-one"})
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent("kiro", "Kiro", nil)}, cache, discoverer)
+		if _, err := svc.Models(context.Background(), "kiro", "", true); err != nil {
+			t.Fatal(err)
+		}
+
+		// An earlier ordinary failure leaves the cached list stale with its error.
+		discoverer.mu.Lock()
+		discoverer.err = errors.New("kiro model discovery timed out after 20s")
+		discoverer.mu.Unlock()
+		if failed, err := svc.Models(context.Background(), "kiro", "", true); err != nil || !failed.Stale {
+			t.Fatalf("failed refresh = %#v, %v; want a stale cached catalog", failed, err)
+		}
+
+		discoverer.signOut()
+		// More skipped attempts than the failure retry budget allows.
+		for range modelCatalogMaxRetries + 2 {
+			got, err := svc.Models(context.Background(), "kiro", "", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Models) != 1 || got.Models[0].ID != "model-one" || got.Stale || got.RefreshState != "idle" {
+				t.Fatalf("signed-out refresh = %#v, want the cached model-one catalog, not stale", got)
+			}
+			assertIdleWithoutRetries(t, cache, "kiro")
+		}
+		// Cache-first reads show the sign-in state, not the earlier timeout.
+		read, err := svc.Models(context.Background(), "kiro", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read.Stale || !strings.Contains(read.Warning, "Kiro is not signed in") || strings.Contains(read.Warning, "timed out") {
+			t.Fatalf("cache-first read = stale %t warning %q, want the sign-in warning only", read.Stale, read.Warning)
+		}
+
+		synctest.Wait()
+		discoverer.signIn(ports.AgentModelInfo{ID: "model-two"})
+		got, err := svc.RevalidateModels(context.Background(), "kiro", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Models) != 1 || got.Models[0].ID != "model-two" {
+			t.Fatalf("catalog after signing back in = %#v, want model-two", got)
+		}
+	})
 }
 
 func TestSignInOutsideAOReloadsACatalogThatLoadedEarlierTheSameDay(t *testing.T) {
