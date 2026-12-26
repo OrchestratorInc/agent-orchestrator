@@ -7,15 +7,25 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
+
+// ContinuationFollower resolves a transcript's active continued-in chain to
+// the target native session ID.
+type ContinuationFollower func(transcriptPath string) (targetSessionID string, ok bool, err error)
+
+// Option configures optional Gate behavior.
+type Option func(*Gate)
+
+// WithContinuationFollower wires transcript-based continued-in handoff lookup.
+func WithContinuationFollower(fn ContinuationFollower) Option {
+	return func(g *Gate) { g.followContinuation = fn }
+}
 
 // Applier applies an activity signal: the lifecycle manager.
 type Applier interface {
@@ -68,7 +78,7 @@ type Gate struct {
 	rejected           map[processKey]time.Time
 	continuationCache  map[string]cachedContinuation
 	now                func() time.Time
-	followContinuation func(string) (claudecode.ContinuationHandoff, bool, error)
+	followContinuation ContinuationFollower
 }
 
 type terminalProcess struct {
@@ -76,7 +86,7 @@ type terminalProcess struct {
 	pid                 int
 	rootTerminalPID     int
 	nativeSessionID     string
-	supersededNativeIDs map[string]struct{}
+	supersededNativeIDs map[string]string
 }
 
 func (p terminalProcess) isSuperseded(nativeID string) bool {
@@ -87,21 +97,13 @@ func (p terminalProcess) isSuperseded(nativeID string) bool {
 	return ok
 }
 
-func cloneSuperseded(src map[string]struct{}, extra ...string) map[string]struct{} {
-	if len(src)+len(extra) == 0 {
+func cloneSuperseded(src map[string]string) map[string]string {
+	if len(src) == 0 {
 		return nil
 	}
-	dst := make(map[string]struct{}, len(src)+len(extra))
-	for id := range src {
-		dst[id] = struct{}{}
-	}
-	for _, id := range extra {
-		if id != "" {
-			dst[id] = struct{}{}
-		}
-	}
-	if len(dst) == 0 {
-		return nil
+	dst := make(map[string]string, len(src))
+	for id, path := range src {
+		dst[id] = path
 	}
 	return dst
 }
@@ -121,7 +123,7 @@ type processKey struct {
 
 // New wraps next. A nil snapshot reads the process table with ps.
 func New(next Applier, sessions SessionReader, runtime ports.RuntimeProcessRootInspector,
-	snapshot func(context.Context) (*procmem.Table, error), log *slog.Logger,
+	snapshot func(context.Context) (*procmem.Table, error), log *slog.Logger, opts ...Option,
 ) *Gate {
 	if snapshot == nil {
 		snapshot = func(ctx context.Context) (*procmem.Table, error) { return procmem.Snapshot(ctx, nil) }
@@ -129,14 +131,19 @@ func New(next Applier, sessions SessionReader, runtime ports.RuntimeProcessRootI
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Gate{
+	g := &Gate{
 		next: next, sessions: sessions, runtime: runtime, snapshot: snapshot, log: log,
-		terminals:          make(map[domain.SessionID]terminalProcess),
-		rejected:           make(map[processKey]time.Time),
-		continuationCache:  make(map[string]cachedContinuation),
-		now:                time.Now,
-		followContinuation: claudecode.FollowContinuationChain,
+		terminals:         make(map[domain.SessionID]terminalProcess),
+		rejected:          make(map[processKey]time.Time),
+		continuationCache: make(map[string]cachedContinuation),
+		now:               time.Now,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(g)
+		}
+	}
+	return g
 }
 
 // ApplyActivitySignal drops a Claude hook from a process other than the
@@ -205,13 +212,27 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 			return false
 		}
 		rootPID := cmp.Or(terminal.rootTerminalPID, terminal.pid)
-		var prevSuperseded map[string]struct{}
+		var prevSuperseded map[string]string
 		if curPinned {
 			rootPID = cmp.Or(cur.rootTerminalPID, rootPID)
 			prevSuperseded = cur.supersededNativeIDs
 		}
-		superseded := cloneSuperseded(prevSuperseded, fromNativeID, terminal.nativeSessionID)
+		superseded := cloneSuperseded(prevSuperseded)
+		if superseded == nil {
+			superseded = make(map[string]string)
+		}
+		if fromNativeID != "" {
+			superseded[fromNativeID] = cmp.Or(rec.Metadata.NativeTranscriptPath, superseded[fromNativeID])
+		}
+		if terminal.nativeSessionID != "" && terminal.nativeSessionID != fromNativeID {
+			if _, exists := superseded[terminal.nativeSessionID]; !exists {
+				superseded[terminal.nativeSessionID] = ""
+			}
+		}
 		delete(superseded, s.AgentSessionID)
+		if len(superseded) == 0 {
+			superseded = nil
+		}
 		g.pin(rec.ID, terminalProcess{
 			launchID:            launchID,
 			pid:                 pid,
@@ -227,7 +248,7 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	}
 	if rejected {
 		if !pinned || pid != terminal.rootTerminalPID || !terminal.isSuperseded(s.AgentSessionID) ||
-			!g.supersededParentResumed(rec, s.AgentSessionID) {
+			!g.supersededParentResumed(terminal.supersededNativeIDs[s.AgentSessionID]) {
 			return false
 		}
 	}
@@ -257,7 +278,7 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	}
 	rootResumed := false
 	if !terminalRunning && rootRunning && pid == terminal.rootTerminalPID && terminal.isSuperseded(s.AgentSessionID) {
-		rootResumed = g.supersededParentResumed(rec, s.AgentSessionID)
+		rootResumed = g.supersededParentResumed(terminal.supersededNativeIDs[s.AgentSessionID])
 	}
 	underRoots := descends(parents, pid, roots...)
 
@@ -323,15 +344,14 @@ func (g *Gate) fromTerminal(ctx context.Context, rec domain.SessionRecord, s por
 	return false
 }
 
-// supersededParentResumed reports whether a superseded native session ID's
-// transcript exists on disk and a successful read confirms it no longer has an
-// active continued-in handoff (newer main-conversation activity was written).
-func (g *Gate) supersededParentResumed(rec domain.SessionRecord, nativeID string) bool {
-	if g.followContinuation == nil || rec.Metadata.NativeTranscriptPath == "" ||
-		nativeID == "" || filepath.Base(nativeID) != nativeID || nativeID == "." || nativeID == ".." {
+// supersededParentResumed reports whether a superseded native session's
+// recorded transcript exists on disk and a successful read confirms it no
+// longer has an active continued-in handoff (newer main-conversation activity
+// was written).
+func (g *Gate) supersededParentResumed(prevPath string) bool {
+	if g.followContinuation == nil || prevPath == "" {
 		return false
 	}
-	prevPath := filepath.Join(filepath.Dir(rec.Metadata.NativeTranscriptPath), nativeID+".jsonl")
 	info, err := os.Stat(prevPath)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
@@ -367,11 +387,11 @@ func (g *Gate) cachedContinuationTarget(path string) (string, bool, error) {
 	if hit && !cached.found && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
 		return "", false, nil
 	}
-	handoff, ok, err := g.followContinuation(path)
+	target, ok, err := g.followContinuation(path)
 	if err != nil {
 		return "", false, err
 	}
-	entry := cachedContinuation{size: info.Size(), modTime: info.ModTime(), target: handoff.TargetSessionID, found: ok}
+	entry := cachedContinuation{size: info.Size(), modTime: info.ModTime(), target: target, found: ok}
 	g.mu.Lock()
 	if len(g.continuationCache) >= maxRejected {
 		g.continuationCache = make(map[string]cachedContinuation)

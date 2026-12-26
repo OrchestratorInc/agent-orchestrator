@@ -67,6 +67,11 @@ type gateHarness struct {
 	now      time.Time
 }
 
+func followClaudeContinuation(path string) (string, bool, error) {
+	handoff, ok, err := claudecode.FollowContinuationChain(path)
+	return handoff.TargetSessionID, ok, err
+}
+
 func newGateHarness() *gateHarness {
 	h := &gateHarness{
 		next: &fakeApplier{},
@@ -83,7 +88,7 @@ func newGateHarness() *gateHarness {
 			return nil, h.tableErr
 		}
 		return procmem.Parse(h.table)
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)), WithContinuationFollower(followClaudeContinuation))
 	h.gate.now = func() time.Time { return h.now }
 	return h
 }
@@ -356,7 +361,7 @@ func TestGateFollowsClaudeContinuedInHandoffAndCompletesTurn(t *testing.T) {
 `
 	gate := New(lifecycle.New(store, nil), store, &fakeRuntime{roots: []int{10}},
 		func(context.Context) (*procmem.Table, error) { return procmem.Parse(handoffTable) },
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+		slog.New(slog.NewTextHandler(io.Discard, nil)), WithContinuationFollower(followClaudeContinuation))
 	gateNow := at
 	gate.now = func() time.Time { return gateNow }
 
@@ -552,8 +557,8 @@ func TestGateChainedHandoffsAndSuccessorExit(t *testing.T) {
 
 	// Transcript read errors fail closed on root reclaim.
 	baseFollow := h.gate.followContinuation
-	h.gate.followContinuation = func(string) (claudecode.ContinuationHandoff, bool, error) {
-		return claudecode.ContinuationHandoff{}, false, errors.New("read failed")
+	h.gate.followContinuation = func(string) (string, bool, error) {
+		return "", false, errors.New("read failed")
 	}
 	h.now = h.now.Add(time.Minute)
 	if h.hook(t, 20, func(s *ports.ActivitySignal) { s.AgentSessionID = "sess-a"; s.TranscriptPath = pathA }) {
