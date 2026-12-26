@@ -33,6 +33,7 @@ const usageLimitAutoResumeWorkers = 4
 
 type usageLimitStore interface {
 	BeginAutoResumeProbe(context.Context, string, int64) (func(), error)
+	CancelTurnAutoResume(context.Context, string, string) (bool, error)
 	SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error
 	UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error)
 	AutoResumeTurns(context.Context) ([]domain.ConversationTurn, error)
@@ -137,13 +138,13 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 		return domain.ErrNoConversationTurn
 	}
 	if !enabled {
-		err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, nil, false, "")
+		cancelled, err := store.CancelTurnAutoResume(ctx, conversation.ID, turnID)
 		if err == nil {
 			s.autoResumeMu.Lock()
 			delete(s.autoResumeRetry, turnID)
 			s.autoResumeMu.Unlock()
 			// Nothing is running to drain these messages on completion.
-			if source.UsageLimit != nil && source.UsageLimit.AutoResume {
+			if cancelled {
 				if c, err := s.Controller(id); err == nil && c.conversation.ID == conversation.ID && c.Settings().Model != source.Model {
 					c.triggerDrain()
 				}

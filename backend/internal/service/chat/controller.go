@@ -1983,6 +1983,7 @@ func (c *Controller) sendLocked(
 
 	now := c.now()
 	turnID := c.newID()
+	settings := c.turnSettings()
 	queuedAhead := false
 	if queueWhenBusy && !c.busy() {
 		if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
@@ -1991,7 +1992,7 @@ func (c *Controller) sendLocked(
 			return domain.ConversationTurn{}, err
 		}
 		if !queuedAhead && !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
-			if queuedAhead, err = c.queueHeldForModel(ctx, c.Settings().Model); err != nil {
+			if queuedAhead, err = c.queueHeldForModel(ctx, settings.Model); err != nil {
 				return domain.ConversationTurn{}, err
 			}
 		}
@@ -2099,6 +2100,7 @@ func (c *Controller) sendLocked(
 	} else {
 		providerMessage = c.fitAgentMessage(ctx, msg)
 	}
+	providerMessage.Settings = settings
 	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
 	return turn, err
@@ -2284,6 +2286,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 		return domain.ConversationTurn{}, ErrTurnNotRetryable
 	}
 	turn, err := c.dispatch(ctx, newTurnID, ports.ChatUserMessage{
+		Settings:        c.turnSettings(),
 		Text:            prompt.Text,
 		Continuation:    prompt.Continuation,
 		Content:         content,
@@ -2536,12 +2539,9 @@ func (c *Controller) dispatch(
 	followers []string,
 	clientIDs []string,
 ) (domain.ConversationTurn, error) {
-	// Every dispatch carries the conversation's choices, including one AO makes on
-	// the user's behalf: a queued message draining, or a relay from `ao send`. A
-	// setting that only applied when the user pressed send would silently stop
-	// applying exactly when they were not watching.
+	// Keep the model and effort that passed the queue check. A settings
+	// change during intake applies to the next dispatch.
 	c.closeAskQuestions(ctx, msg)
-	msg.Settings = c.turnSettings()
 	preModel, preEffort := msg.Settings.Model, msg.Settings.Effort
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
@@ -2609,18 +2609,9 @@ func (c *Controller) dispatch(
 	if c.approvalRev == 0 {
 		c.approvalRev = 1
 	}
-	if c.settings != (domain.ConversationSettings{}) {
-		msg.Settings = ports.ChatTurnSettings{
-			Model:            c.settings.Model,
-			Effort:           c.settings.ReasoningEffort,
-			Approval:         c.settings.ApprovalMode,
-			Fast:             c.settings.FastMode,
-			Plan:             c.settings.PlanMode,
-			ApprovalRevision: c.approvalRev,
-		}
-	} else {
-		msg.Settings.ApprovalRevision = c.approvalRev
-	}
+	// Approval changes take effect immediately, even during intake.
+	msg.Settings.Approval = c.settings.ApprovalMode
+	msg.Settings.ApprovalRevision = c.approvalRev
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
@@ -2998,7 +2989,8 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	if !allowDispatch || c.waitingForResume(ctx) {
 		return nil
 	}
-	if held, err := c.queueHeldForModel(ctx, c.Settings().Model); err != nil || held {
+	settings := c.turnSettings()
+	if held, err := c.queueHeldForModel(ctx, settings.Model); err != nil || held {
 		return err
 	}
 	// The provider cannot take a prompt while a rollback is unsettled. Queued work
@@ -3093,6 +3085,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		}
 	}
 	followers := queuedBatchIDs(batch[1:])
+	msg.Settings = settings
 	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers, queuedClientIDs(batch)); err != nil {
 		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)

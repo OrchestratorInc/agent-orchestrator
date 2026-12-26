@@ -4673,6 +4673,23 @@ func (s *Store) TurnByID(ctx context.Context, turnID string) (domain.Conversatio
 	return turnToDomain(row), nil
 }
 
+// CancelTurnAutoResume reports whether this write cancelled the retry holding
+// the queue. An earlier read can miss consent granted just before cancellation.
+func (s *Store) CancelTurnAutoResume(ctx context.Context, conversationID, turnID string) (bool, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return false, err
+	}
+	defer s.writeMu.Unlock()
+	held, err := s.qw.SelectConversationQueueHoldTurn(ctx, conversationID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, errors.Errorf("read held retry: %w", err)
+	}
+	if err := s.setTurnAutoResumeLocked(ctx, conversationID, turnID, nil, false, ""); err != nil {
+		return false, err
+	}
+	return held.ID == turnID && held.UsageLimitAutoResume != 0, nil
+}
+
 // SetTurnAutoResume keeps user consent on the failed source, separate from the
 // new attempt. The retry transaction consumes it before provider dispatch.
 func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID string, resetsAt *time.Time, enabled bool, resumeError string) error {
@@ -4680,6 +4697,10 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 		return err
 	}
 	defer s.writeMu.Unlock()
+	return s.setTurnAutoResumeLocked(ctx, conversationID, turnID, resetsAt, enabled, resumeError)
+}
+
+func (s *Store) setTurnAutoResumeLocked(ctx context.Context, conversationID, turnID string, resetsAt *time.Time, enabled bool, resumeError string) error {
 	var turn gen.ConversationTurn
 	var err error
 	if enabled {

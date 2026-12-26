@@ -186,10 +186,23 @@ func (s *Service) coldSwitchProvider(
 			return err
 		}
 		if holds, ok := s.store.(queueHoldStore); ok && request.QueuedTurnID != "" {
-			if held, err := holds.ConversationQueueHeldForModel(ctx, conversation.ID, conversation.Settings.Model, s.now()); err != nil {
-				return err
-			} else if held {
-				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the queued switch is waiting for a retry"}
+			// With no live catalog the saved ID can be a literal model
+			// or a composite. Respect a hold on either possible model.
+			model := conversation.Settings.Model
+			models := []string{model}
+			if driver, err := s.drivers.Driver(record.Harness); err != nil {
+				models = []string{""}
+			} else if resolver, ok := driver.(ports.ChatModelVariantResolver); ok {
+				if base, split := resolver.ModelVariantBase(model); split {
+					models = append(models, base)
+				}
+			}
+			for _, candidate := range models {
+				if held, err := holds.ConversationQueueHeldForModel(ctx, conversation.ID, candidate, s.now()); err != nil {
+					return err
+				} else if held {
+					return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the queued switch is waiting for a usage limit"}
+				}
 			}
 		}
 		if conversation.ReplacedApprovalMode != nil {

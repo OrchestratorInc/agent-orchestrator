@@ -3138,12 +3138,19 @@ func TestModelSwitchCannotPromiseARetryAfterDrainPassedTheHold(t *testing.T) {
 	var scheduleErr error
 	wrapped.beforeClaim = func() {
 		scheduleErr = h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true)
+		// Changing back to the original selection cannot redirect this send.
+		if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: source.Model}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := h.svc.DrainQueued(ctx, testSession); err != nil {
 		t.Fatal(err)
 	}
 	if !errors.Is(scheduleErr, chatsvc.ErrTurnRunning) || len(h.conv.sentTexts()) != 2 {
 		t.Fatalf("scheduling returned %v during delivery of %q", scheduleErr, h.conv.sentTexts())
+	}
+	if got := h.conv.sentMessages()[1].Settings.Model; got != "another-model" {
+		t.Fatalf("drain sent to %q after checking another-model", got)
 	}
 }
 
@@ -3220,6 +3227,9 @@ func TestModelSwitchKeepsUndeliveredMessagesThroughControllerRecovery(t *testing
 	h := newHarness(t)
 	ctx := t.Context()
 	source := failUsageLimitedTurnBehindQueue(t, h, "waiting")
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "second"); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
 	}); err != nil {
@@ -3234,6 +3244,25 @@ func TestModelSwitchKeepsUndeliveredMessagesThroughControllerRecovery(t *testing
 	}
 	if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "waiting"}) {
 		t.Fatalf("after recovery the provider received %q, want the waiting message once", got)
+	}
+
+	// Simulate provider loss between completion of the first message and
+	// the next drain, without letting the live event loop claim the second.
+	first, err := h.st.TurnByProviderID(ctx, source.ConversationID, "provider-turn-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SettleTurnByID(ctx, first.ID, domain.TurnStateCompleted, "", h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.ReleaseConversationQueueAfterTurn(ctx, source.ConversationID, first.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SettleOrphanedTurns(ctx, testSession, source.ConversationID, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := h.st.NextQueuedTurn(ctx, source.ConversationID); err != nil || next.Text != "second" {
+		t.Fatalf("after the second restart, queued %q, %v", next.Text, err)
 	}
 }
 
