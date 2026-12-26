@@ -260,11 +260,15 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 
 vi.mock("../lib/host-clients", () => {
 	const noHosts: string[] = [];
+	const noLabels = new Map<string, string>();
 	return {
+		adoptHostLabel: vi.fn(),
 		clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
 		connectHost: vi.fn(),
 		connectedHosts: () => noHosts,
 		disconnectHost: vi.fn(),
+		showHostLabel: vi.fn(),
+		shownHostLabels: () => noLabels,
 		subscribeConnectedHosts: () => () => undefined,
 	};
 });
@@ -436,7 +440,6 @@ vi.mock("../lib/shell-context", () => ({
 // First-run onboarding and the funnel after it load their own queries;
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
-vi.mock("../components/ProjectClickOrchestratorNotice", () => ({ ProjectClickOrchestratorNotice: () => null }));
 vi.mock("../components/ArchiveOnMergeNotice", () => ({ ArchiveOnMergeNotice: () => null }));
 vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
@@ -785,13 +788,13 @@ describe("shell workspace startup", () => {
 	});
 
 	it("keeps the harness update notice mounted while a one-time notice modal is open so in-flight update state is preserved", async () => {
-		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true, archiveOnMergeNoticeOpen: true });
+		useUiStore.setState({ archiveOnMergeNoticeOpen: true });
 		try {
 			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
 			await renderShell();
 			expect(screen.getByTestId("harness-update-notice")).toBeInTheDocument();
 		} finally {
-			useUiStore.setState({ projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
+			useUiStore.setState({ archiveOnMergeNoticeOpen: false });
 		}
 	});
 
