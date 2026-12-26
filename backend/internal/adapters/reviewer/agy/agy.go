@@ -2,6 +2,7 @@
 package agy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -278,6 +279,7 @@ func seedTrustedWorkspace(configRoot, workspacePath string) error {
 	path := filepath.Join(dir, "settings.json")
 	settings := map[string]json.RawMessage{}
 	if raw, err := os.ReadFile(path); err == nil {
+		raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
 		if json.Unmarshal(raw, &settings) != nil || settings == nil {
 			settings = map[string]json.RawMessage{}
 		}
