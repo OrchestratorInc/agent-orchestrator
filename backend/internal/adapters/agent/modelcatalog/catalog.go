@@ -1087,7 +1087,8 @@ func modelDiscoveryError(runCtx context.Context, agentID string, commandErr erro
 func cursorRejectedCredential(output []byte) bool {
 	text := strings.ToLower(string(output))
 	return strings.Contains(text, "authentication failed: your cursor credentials") ||
-		strings.Contains(text, "the provided api key is invalid")
+		strings.Contains(text, "the provided api key is invalid") ||
+		strings.Contains(text, "this api key or token has expired")
 }
 
 // discoveryErrorDetailMax bounds how much command output a discovery error

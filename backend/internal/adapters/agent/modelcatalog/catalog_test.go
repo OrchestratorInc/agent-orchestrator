@@ -2041,6 +2041,7 @@ func TestModelDiscoveryErrorRecognizesARejectedCursorCredential(t *testing.T) {
 	for output, rejected := range map[string]bool{
 		"Authentication failed: your Cursor credentials or API key are invalid or expired.\n": true,
 		"\x1b[33m⚠ Warning: The provided API key is invalid.\x1b[0m\n":                        true,
+		"\x1b[33m⚠ This API key or token has expired. Create a new API key.\x1b[0m\n":         true,
 		"Failed to load models: [unavailable] connect ECONNREFUSED 127.0.0.1:1\n":             false,
 	} {
 		err := modelDiscoveryError(context.Background(), "cursor", errors.New("exit status 1"), []byte(output))
