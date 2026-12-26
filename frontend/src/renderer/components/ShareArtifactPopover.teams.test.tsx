@@ -123,6 +123,84 @@ describe("ShareArtifactButton on a team workspace", () => {
 		expect(field).toHaveFocus();
 	});
 
+	it("keeps a workspace grant private without claiming owner-only access when the org is unresolved", async () => {
+		mocks.org = undefined;
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const read = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValue(read.promise);
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		await screen.findByRole("combobox");
+		await act(async () => read.resolve({ ...none, workspaces: [everyone] }));
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(screen.queryByText(/Nobody else can open/)).toBeNull();
+		expect(screen.getByRole("button", { name: "Only people with access" })).toBeTruthy();
+	});
+
+	it("keeps a pending invite visible after removing a team from a delayed lookup", async () => {
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const read = Promise.withResolvers<CloudShareGrants>();
+		const invite = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValue(read.promise);
+		vi.spyOn(aoBridge.cloudShare, "invite").mockReturnValue(invite.promise);
+		vi.spyOn(aoBridge.cloudShare, "removeGrant").mockResolvedValue();
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		await userEvent.type(await screen.findByRole("combobox"), "editor@example.test{Enter}");
+		await act(async () => read.resolve({ ...none, teams: [design] }));
+		await userEvent.click(await screen.findByRole("button", { name: "Remove access for Design" }));
+		await act(async () => invite.resolve({ ...none, teams: [design], people: [{ id: "editor", email: "editor@example.test", createdAt: "" }] }));
+		const people = screen.getByRole("region", { name: "People with access" });
+		expect(within(people).queryByText("Design")).toBeNull();
+		expect(within(people).getByText("editor@example.test")).toBeTruthy();
+		expect(screen.queryByText("Only you")).toBeNull();
+	});
+
+	it("finishes checking the new link when an invitation on the unpublished link returns", async () => {
+		const inspect = vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		const list = vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const next = Promise.withResolvers<CloudShareGrants>();
+		const invite = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockResolvedValueOnce(none).mockReturnValue(next.promise);
+		vi.spyOn(aoBridge.cloudShare, "invite").mockReturnValue(invite.promise);
+		vi.spyOn(aoBridge.cloudShare, "unpublish").mockImplementation(async () => {
+			inspect.mockResolvedValue(inspection);
+			list.mockResolvedValue(links);
+		});
+		vi.spyOn(aoBridge.cloudShare, "publish").mockResolvedValue({ status: "published", replaced: false, share: { ...share, id: "new" } });
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		await userEvent.type(await screen.findByRole("combobox"), "editor@example.test{Enter}");
+		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
+		await userEvent.click(screen.getByRole("button", { name: "Unpublish" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Publish" }));
+		await screen.findByText("Checking who already has access…");
+		await act(async () => invite.resolve({ ...none, teams: [design] }));
+		await act(async () => next.resolve(none));
+		expect(screen.getByText("Only you")).toBeTruthy();
+		expect(screen.queryByText("Design")).toBeNull();
+	});
+
+	it("keeps a newer workspace grant when an older invitation snapshot arrives after retry", async () => {
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const retry = Promise.withResolvers<CloudShareGrants>();
+		const invite = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockRejectedValueOnce(new Error("offline")).mockReturnValue(retry.promise);
+		vi.spyOn(aoBridge.cloudShare, "invite").mockReturnValue(invite.promise);
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		await userEvent.type(await screen.findByRole("combobox"), "editor@example.test{Enter}");
+		await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+		const people = [{ id: "editor", email: "editor@example.test", createdAt: "" }];
+		await act(async () => retry.resolve({ ...none, people, workspaces: [everyone] }));
+		await act(async () => invite.resolve({ ...none, people }));
+		expect(screen.getByRole("button", { name: "Everyone at Acme" })).toBeTruthy();
+		expect(screen.getByText("editor@example.test")).toBeTruthy();
+	});
+
 	it("still shows a link already shared with the workspace, and another choice stops it", async () => {
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });

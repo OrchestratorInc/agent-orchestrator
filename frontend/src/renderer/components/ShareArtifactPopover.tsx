@@ -760,13 +760,7 @@ function SharePanel({
 		void aoBridge.cloud.signIn();
 	};
 
-	// Every read or change of who the link is shared with takes the next
-	// number. A full list (a read, or an invite's answer) is shown only if
-	// nothing started after it, so an older answer never replaces a newer one.
-	const grantsSeq = useRef(0);
-	const lastRemoval = useRef(0);
-	// The invite last sent; it never rejects (sendSubjects answers false).
-	const invitesInFlight = useRef<Promise<unknown>>(Promise.resolve());
+	const grantChanges = useRef({ shareId: "", revision: 0, tail: Promise.resolve(true) });
 	// Every action taken in the panel (publish, unpublish, access, people)
 	// takes the next number. The refresh behind an opening from a cached list
 	// only applies while none started since: it never overwrites what an
@@ -776,15 +770,20 @@ function SharePanel({
 		actions.current += 1;
 	};
 	const loadGrants = (share: CloudShareLink) => {
-		const seq = ++grantsSeq.current;
+		const changes = grantChanges.current;
+		if (changes.shareId !== share.id) return;
+		const revision = ++changes.revision;
 		setPhase((current) => current.kind === "published" && current.share.id === share.id ? { ...current, grantsError: undefined } : current);
 		void aoBridge.cloudShare.grants(baseUrl, share.id)
-			.then((grants) => setPhase((current) => current.kind === "published" && current.share.id === share.id && seq === grantsSeq.current
+			.then((grants) => setPhase((current) => current.kind === "published" && current.share.id === share.id && revision === changes.revision
 				? { ...current, grants, grantsError: undefined } : current))
-			.catch(() => setPhase((current) => current.kind === "published" && current.share.id === share.id && seq === grantsSeq.current
+			.catch(() => setPhase((current) => current.kind === "published" && current.share.id === share.id && revision === changes.revision
 				? { ...current, grantsError: true } : current));
 	};
 	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
+		if (grantChanges.current.shareId !== share.id) {
+			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true) };
+		}
 		setPhase({ kind: "published", share, ...extra });
 		// Who it is shared with; listed when it answers.
 		// A team workspace's link can be shared with its teams even when public.
@@ -1065,28 +1064,28 @@ function SharePanel({
 		if (next !== access) await changeAccess(shown, next);
 	};
 
-	// The link is live: Invite gives access at once, to people, teams or the
-	// workspace, and the answer lists everyone it is shared with now. Picks
-	// made in quick succession are sent one after another, so each answer is
-	// read after the one before it saved, and the last lists them all.
-	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
-		const sent = invitesInFlight.current.then(() => sendSubjects(shareId, input, failed));
-		invitesInFlight.current = sent;
-		return sent;
+	const enqueueGrantChange = (shareId: string, change: () => Promise<boolean>) => {
+		const changes = grantChanges.current;
+		const result = changes.tail.then(() => changes === grantChanges.current && changes.shareId === shareId && change());
+		changes.tail = result;
+		return result;
 	};
+	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> =>
+		enqueueGrantChange(shareId, () => sendSubjects(shareId, input, failed));
 	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		startAction();
-		const startedAt = grantsSeq.current;
+		const changes = grantChanges.current;
+		const revision = changes.revision;
 		try {
 			const grants = await aoBridge.cloudShare.invite(baseUrl, shareId, input);
-			if (lastRemoval.current > startedAt) return true;
-			const seq = ++grantsSeq.current;
-			setPhase((current) => current.kind === "published" && current.share.id === shareId && seq === grantsSeq.current
+			if (changes !== grantChanges.current || revision !== changes.revision) return true;
+			++changes.revision;
+			setPhase((current) => current.kind === "published" && current.share.id === shareId
 				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, grantsError: undefined, error: undefined }
 				: current);
 			return true;
 		} catch (error) {
-			setPhase((current) => current.kind === "published" ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
+			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
 		}
 	};
@@ -1097,15 +1096,17 @@ function SharePanel({
 		}, "artifacts.share.people.inviteFailed");
 
 	// Stops the link being shared with one person, team or workspace.
-	const removeGrant = async (shown: Extract<Phase, { kind: "published" }>, grantId: string, removingKey: string, failed: GrantFailure = "artifacts.share.people.removeFailed"): Promise<boolean> => {
+	const removeGrant = (shown: Extract<Phase, { kind: "published" }>, grantId: string, removingKey: string, failed: GrantFailure = "artifacts.share.people.removeFailed"): Promise<boolean> => {
 		startAction();
 		setRemoving(removingKey);
-		// A list read or invited before this is out of date once it lands.
-		lastRemoval.current = ++grantsSeq.current;
+		return enqueueGrantChange(shown.share.id, () => sendRemoval(shown.share.id, grantId, failed));
+	};
+	const sendRemoval = async (shareId: string, grantId: string, failed: GrantFailure): Promise<boolean> => {
+		++grantChanges.current.revision;
 		try {
-			await aoBridge.cloudShare.removeGrant(baseUrl, shown.share.id, grantId);
+			await aoBridge.cloudShare.removeGrant(baseUrl, shareId, grantId);
 			setPhase((current) => {
-				if (current.kind !== "published" || current.share.id !== shown.share.id) return current;
+				if (current.kind !== "published" || current.share.id !== shareId) return current;
 				const before = current.grants ?? { people: [], teams: [], workspaces: [] };
 				const grants: CloudShareGrants = {
 					people: before.people.filter((grant) => grant.id !== grantId),
@@ -1116,7 +1117,7 @@ function SharePanel({
 			});
 			return true;
 		} catch (error) {
-			setPhase((current) => current.kind === "published" ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
+			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
 			return false;
 		} finally {
 			setRemoving(undefined);
@@ -1328,7 +1329,7 @@ function SharePanel({
 			const link = artifactShareUrl(share);
 			const access: CloudShareAccess = isPrivateShare(share) ? "restricted" : "anyone";
 			const invited = grants ? grants.people.length + grants.teams.length : share.grantCount ?? 0;
-			const recipientsUnknown = access === "restricted" && !grants;
+			const checkingRecipients = access === "restricted" && !grants && !phase.grantsError;
 			const sharedWithWorkspace = Boolean(teamWorkspace && grants?.workspaces.some((workspace) => workspace.orgId === teamWorkspace.id));
 			const audience: ArtifactAudience = access === "restricted" && sharedWithWorkspace ? "workspace" : access;
 			if (phase.unpublishing === "confirm" || phase.unpublishing === "busy") {
@@ -1380,7 +1381,7 @@ function SharePanel({
 										}} size="xs" type="button" variant="secondary">{t("artifacts.share.retry")}</Button>
 									</div>
 								) : null}
-								{recipientsUnknown && !phase.grantsError ? <p role="status" className="-mt-1 text-xs text-muted-foreground">{t("share.summary.checking")}</p> : null}
+								{checkingRecipients ? <p role="status" className="-mt-1 text-xs text-muted-foreground">{t("share.summary.checking")}</p> : null}
 								<ArtifactPeopleList
 									onRemove={(person) => removePerson(phase, person)}
 									onRemoveTeam={(team) => removeTeam(phase, team)}
@@ -1393,7 +1394,7 @@ function SharePanel({
 						) : null}
 						<ArtifactGeneralAccess
 							access={audience}
-							recipientsUnknown={recipientsUnknown}
+							recipientsUnknown={audience === "restricted" && (!grants || grants.workspaces.length > 0)}
 							choosable={privateLinks || access === "restricted"}
 							disabled={changingAccess}
 							invited={invited}
