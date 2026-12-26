@@ -2,7 +2,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ProjectSettingsSection as SettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
@@ -205,6 +205,8 @@ function SettingsBody({ project, readAt, projectId, hostId, hostConnected, onSav
 	const askToStopOrchestrator = (agent: string) => new Promise<boolean>((resolve) => {
 		setStopPrompt({ agent, answer: (stop) => { setStopPrompt(undefined); resolve(stop); } });
 	});
+	// The choice a running Chat did not take. Saving it again switches that Chat, even once the project names it.
+	const owedSwitch = useRef<{ session: string; agent: string; model: string } | undefined>(undefined);
 	const persist = async (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft): Promise<{ values: ProjectSettingsDraft }> => {
 		const displayName = values.displayName.trim();
 		const { model: _legacyModel, mode: _legacyMode, effort: _legacyEffort, permissions: _legacyPermissions, ...sharedAgentConfig } = config.agentConfig ?? {};
@@ -291,23 +293,28 @@ function SettingsBody({ project, readAt, projectId, hostId, hostConnected, onSav
 				};
 		next.browserTemporary = values.browserTemporary || undefined;
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
-		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
+		const owed = owedSwitch.current;
+		if (owed?.session !== activeOrchestrator?.id || owed?.agent !== values.orchestratorAgent || owed.model !== values.orchestratorModel) owedSwitch.current = undefined;
+		const selectionChanged = owedSwitch.current !== undefined || values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
 			throw new OrchestratorSwitchError(new AoError("ORCHESTRATOR_STATE_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable")));
 		}
 		// Terminal sessions keep running; their new defaults apply on a future start.
 		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
 			const selection = { agent: values.orchestratorAgent, model: values.orchestratorModel };
+			owedSwitch.current = { session: activeOrchestrator.id, ...selection };
 			let model: string;
 			try {
 				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId).catch(switchFailed);
 			} catch (error) {
 				if (!(error instanceof OrchestratorBusyError)) throw error;
 				if (!await askToStopOrchestrator(values.orchestratorAgent)) {
+					owedSwitch.current = undefined;
 					return persist({ ...values, ...orchestratorChoice(baseline) }, baseline);
 				}
 				model = await applyOrchestratorSelection(activeOrchestrator, selection, hostId, true).catch(switchFailed);
 			}
+			owedSwitch.current = undefined;
 			next.orchestrator = { ...next.orchestrator, agentConfig: { ...next.orchestrator?.agentConfig, model } };
 		}
 		const client = hostId ? clientForHost(hostId) : apiClient;

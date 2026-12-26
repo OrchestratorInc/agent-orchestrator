@@ -198,30 +198,19 @@ export function ProjectSettingsEditor({ initialValues, readAt, section, capabili
 	const [didSave, setDidSave] = useState(false);
 	const [showSaving, setShowSaving] = useState(false);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
-	// The orchestrator choice the running Chat did not take, and what it had: saving that choice again still owes the switch.
-	const owedSwitch = useRef<{ chosen: ProjectSettingsDraft; had: ProjectSettingsDraft } | undefined>(undefined);
-	const baselineFor = (values: ProjectSettingsDraft) => {
-		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
-		const owed = owedSwitch.current;
-		return owed && owed.chosen.orchestratorAgent === values.orchestratorAgent && owed.chosen.orchestratorModel === values.orchestratorModel
-			? withFields(baseline, owed.had, Object.values(roleFields.orchestrator)) : baseline;
-	};
 	const mutation = useMutation({
-		mutationFn: (values: ProjectSettingsDraft) => save(values, baselineFor(values)),
+		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
 		onMutate: () => { saving.current = true; },
 		onSuccess: (result, values) => {
 			const stored = result.values ?? values;
 			saved.current = JSON.stringify(stored);
 			failedKey.current = undefined;
-			owedSwitch.current = undefined;
 			setDraft((current) => rebased(current, values, stored));
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},
 		onError: (cause, values) => {
-			const live = cause instanceof OrchestratorSwitchError;
-			if (live) owedSwitch.current = { chosen: values, had: baselineFor(values) };
-			failedKey.current = { draft: JSON.stringify(values), live };
+			failedKey.current = { draft: JSON.stringify(values), live: cause instanceof OrchestratorSwitchError };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
 			takeUpstream();
 		},

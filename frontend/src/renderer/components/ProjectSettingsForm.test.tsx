@@ -3068,6 +3068,28 @@ describe("ProjectSettingsForm", () => {
 		expect(postMock).not.toHaveBeenCalled();
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["project", "proj-1"] });
 	});
+
+	it.each(["the same Chat", "a new Chat", "a busy Chat the user keeps working"])("after the project comes to name a choice the Chat did not take, the next save switches only that Chat: %s", async (chat) => {
+		const project = projectForSync();
+		mockProject(project);
+		applySelectionMock.mockRejectedValueOnce(new Error("target failed to start"));
+		if (chat.startsWith("a busy")) applySelectionMock.mockRejectedValueOnce(new OrchestratorBusyError(new Error("the provider is still working")));
+		const queryClient = renderSettings("proj-1", runningWorkspace(), "agents");
+		await chooseOption(await screen.findByRole("button", { name: "Orchestrator agent" }), "Goose");
+		submitSettings();
+		expect((await screen.findAllByText(/target failed to start/)).length).toBeGreaterThan(0);
+		const orchestrator = { agent: "goose", agentConfig: { permissions: "auto" } };
+		mockProject({ ...project, config: { ...project.config, orchestrator } });
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["project", "proj-1"] }); });
+		const workspaces = runningWorkspace();
+		if (chat === "a new Chat") workspaces[0].sessions[0].id = "proj-1-orchestrator-2";
+		act(() => { queryClient.setQueryData(workspaceQueryKey, workspaces); });
+		await chooseOption(screen.getByRole("button", { name: "Worker approval" }), "Bypass permissions");
+		if (chat.startsWith("a busy")) await userEvent.click(await screen.findByRole("button", { name: "Keep working" }));
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(applySelectionMock).toHaveBeenCalledTimes(chat === "a new Chat" ? 1 : 2);
+		expect(putMock.mock.calls[0][1].body.config).toMatchObject({ worker: { agentConfig: { permissions: "bypass-permissions" } }, orchestrator });
+	});
 });
 
 function projectForSync() {

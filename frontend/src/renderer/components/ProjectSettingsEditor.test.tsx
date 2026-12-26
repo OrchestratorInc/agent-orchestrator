@@ -472,23 +472,6 @@ describe("orchestrator defaults refreshed from Chat", () => {
 		expect(worker).toHaveValue(want);
 	});
 
-	it.each([
-		["still owes the Chat a choice it did not take", "goose", "claude-code"],
-		["leaves the Chat alone once another choice came from outside", "pi", "pi"],
-	])("after the project names an orchestrator from outside, the next save %s", async (_name, outside, baseline) => {
-		const save = vi.fn().mockRejectedValueOnce(new OrchestratorSwitchError(new Error("failed"))).mockResolvedValue({});
-		const onSaveState = vi.fn();
-		const queryClient = new QueryClient();
-		const view = render(refreshedEditor(initialValues, save, onSaveState, queryClient));
-		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: "goose" } });
-		fireEvent.submit(document.getElementById("project-settings-form")!);
-		await waitFor(() => expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "failed" })));
-		fireEvent.change(screen.getByLabelText("orchestrator choice"), { target: { value: outside === "goose" ? "goose" : "claude-code" } });
-		view.rerender(refreshedEditor({ ...initialValues, orchestratorAgent: outside }, save, onSaveState, queryClient));
-		fireEvent.change(screen.getByLabelText("worker choice"), { target: { value: "goose" } });
-		await waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ orchestratorAgent: outside, workerAgent: "goose" }), expect.objectContaining({ orchestratorAgent: baseline })));
-	});
-
 	it("takes what a save put back when another setting changed during it: a declined Chat model, a refused option", async () => {
 		let finish!: (result: { values: ProjectSettingsDraft }) => void;
 		const save = vi.fn().mockReturnValueOnce(new Promise<{}>((resolve) => { finish = resolve; })).mockResolvedValue({});
