@@ -31,6 +31,8 @@ export type MessageRole = "user" | "assistant";
  */
 export type MessageOrigin = "human" | "automation" | "daemon" | "provider";
 
+export type SenderHost = { hostId: string; sessionId: string; projectId?: string };
+
 /**
  * `mcp_tool` and `auto_review` are deliberately not folded into their nearest
  * neighbour. An MCP call is not a `command`: it has a server, a tool name and
@@ -120,6 +122,8 @@ export interface ConversationPlan {
 	spansTurns?: boolean;
 	/** A later turn or run carries a newer copy of this list; the daemon sets it. */
 	superseded?: boolean;
+	/** An earlier attempt of the turn left this plan and the attempt running since has sent none, so a row where that attempt ended shows it instead of the turn. */
+	earlier?: boolean;
 }
 
 export interface ConversationUsageLimit {
@@ -353,6 +357,8 @@ export interface ConversationMessage {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** A sender on another machine: that machine's host id, and its session and project there. */
+	senderHost?: SenderHost;
 	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
 	pullRequestEvent?: PullRequestAutomation;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
@@ -779,6 +785,7 @@ export interface SystemEventDetail {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	senderHost?: SenderHost;
 	/** steer: the label an AO Cloud automation steer carries in place of a sender. */
 	senderLabel?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
@@ -822,6 +829,8 @@ export interface PlanDetail {
 	spansTurns?: boolean;
 	/** See ConversationPlan.superseded. */
 	superseded?: boolean;
+	/** See ConversationPlan.earlier. */
+	earlier?: boolean;
 }
 
 export interface UsageDetail {
@@ -1237,13 +1246,6 @@ export interface ConversationBranchMaterialization {
  */
 export function can(snapshot: ConversationSnapshot, capability: string): boolean {
 	return (snapshot.capabilities ?? []).includes(capability);
-}
-
-/** Tool servers that will not answer, so the agent silently lacks their tools. */
-export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
-	return (snapshot.mcpServers ?? []).filter(
-		(server) => server.status === "failed" || server.status === "cancelled",
-	);
 }
 
 /** Whether the provider is demanding credentials the daemon does not hold. */

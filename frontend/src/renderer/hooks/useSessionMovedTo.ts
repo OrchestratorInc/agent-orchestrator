@@ -31,7 +31,7 @@ export function useTransferState(session: WorkspaceSession | undefined) {
 }
 
 /** This computer's machine ID, which is how a moved session records it. */
-function useMachineId(enabled: boolean): string | undefined {
+export function useMachineId(enabled: boolean): string | undefined {
 	return useQuery({
 		queryKey: ["machine-id"],
 		enabled,

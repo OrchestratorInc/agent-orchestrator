@@ -222,10 +222,11 @@ func (w *Workspace) resolveDefaultBranch(ctx, remoteCtx context.Context, repoPat
 			return ports.WorkspaceDefaultBranch{}, errors.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
 		}
 		return ports.WorkspaceDefaultBranch{
-			Remote:  resolution.Remote,
-			Branch:  resolution.Branch,
-			BaseRef: resolution.Ref,
-			Fetched: fetched,
+			Remote:      resolution.Remote,
+			Branch:      resolution.Branch,
+			BaseRef:     resolution.Ref,
+			Fetched:     fetched,
+			FetchFailed: resolution.FetchFailed,
 		}, nil
 	}
 	remote, branch, qualifiedRemote, err := w.resolveConfiguredRemoteBranch(ctx, repo, branch)
@@ -366,19 +367,7 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 	seedRef := ""
 	seedSHA := ""
 	if cfg.FreshBranch && cfg.StartRef == "" {
-		var refs worktreeRefs
-		var err error
-		switch {
-		case cfg.BaseRef != "":
-			refs, err = w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
-			if errors.Is(err, ErrDefaultBranchUnresolved) {
-				refs, err = w.seedFromBaseRef(ctx, repo, cfg.Branch, cfg.BaseRef)
-			}
-		case cfg.LocalBaseOnly:
-			refs, err = w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
-		default:
-			refs, err = w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
-		}
+		refs, err := w.resolveSeedRefs(ctx, repo, cfg)
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
@@ -2376,6 +2365,24 @@ func (w *Workspace) resolveWorktreeRefsWithBudget(ctx context.Context, repo, bra
 	remoteCtx, cancelRemote := context.WithTimeout(ctx, defaultBranchResolutionBudget)
 	defer cancelRemote()
 	return w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch, true)
+}
+
+// resolveSeedRefs picks a fresh branch's seed. A supplied base is the comparison
+// base, so the seed still comes from the default when one is cached; the base is
+// the fallback when none is. Local-only mode never contacts the remote.
+func (w *Workspace) resolveSeedRefs(ctx context.Context, repo string, cfg ports.WorkspaceConfig) (worktreeRefs, error) {
+	switch {
+	case cfg.BaseRef != "":
+		refs, err := w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+		if errors.Is(err, ErrDefaultBranchUnresolved) {
+			return w.seedFromBaseRef(ctx, repo, cfg.Branch, cfg.BaseRef)
+		}
+		return refs, err
+	case cfg.LocalBaseOnly:
+		return w.resolveWorktreeRefsLocalWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+	default:
+		return w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
+	}
 }
 
 func (w *Workspace) seedFromBaseRef(ctx context.Context, repo, branch, baseRef string) (worktreeRefs, error) {

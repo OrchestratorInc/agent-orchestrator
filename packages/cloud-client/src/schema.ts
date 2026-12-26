@@ -1560,7 +1560,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The reminders and watches the project's Orchestrator V2 orchestrator set up: every open one, and those that fired into its chat in the last 30 days, oldest first. The orchestrator sets them itself when asked. Only on a control plane whose offering lists orchestrator.follow-ups. */
+        /** @description The reminders and watches the project's Orchestrator V2 orchestrator set up: every open one, and those that fired into its chat in the last 30 days, oldest first. The ones the orchestrator set for its own work are left out. Only on a control plane whose offering lists orchestrator.follow-ups. */
         get: operations["listProjectFollowUps"];
         put?: never;
         post?: never;

@@ -499,6 +499,9 @@ type WorkspaceDefaultBranch struct {
 	// Fetched reports that resolving the target already fetched BaseRef from
 	// the remote, so the caller's own refresh would fetch it a second time.
 	Fetched bool
+	// FetchFailed reports that resolution could not refresh the remote default and
+	// used the cached remote-tracking ref instead.
+	FetchFailed bool
 }
 
 // WorkspaceObserver is an optional read-only capability implemented by

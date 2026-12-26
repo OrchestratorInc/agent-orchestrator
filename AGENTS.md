@@ -59,14 +59,14 @@ For desktop frontend screenshots, GIFs, and renderer visual verification, use th
 
 ## Testing policy (fix proof vs. permanent CI tests)
 
-Every bug fix or behavior change still needs verification proof in the PR (`## Testing` and `## Before / After` — a repro command, temporary test, API/daemon output, or before/after screenshot/recording). That proof does **not** automatically belong in CI forever.
+Every change needs proof in the PR. Give the check and result. For UI changes include matched before and after images. That proof does **not** automatically belong in CI forever.
 
 Commit a new permanent CI test (or add cases to an existing suite) only when it clears this keep bar. **Both** must hold:
 
 1. **Catches a real gap:** It protects against a realistic regression that existing checks (Go compiler, `tsc`, `golangci-lint`, existing unit tests, or E2E suites) do not already catch.
 2. **Clears the consequence bar:** The regression would warrant a hotfix or hits a high-consequence area — security/auth/origin boundaries, data loss or corruption (dirty worktrees, SQLite migrations/pragmas, auto-updater), concurrency/races (`-race`), core orchestration/protocol state machines, or a primary user journey.
 
-Default to **`Tests kept: none`** when verification proof is enough:
+Default to no permanent tests when verification proof is enough. Either way, report it alongside the proof (`Tests kept: none`, or what the kept tests protect).
 
 - **Do not commit permanent tests for** cosmetic UI/CSS/copy polish, narrow one-off layout tweaks, type-guaranteed invariants, mock-mirror tests that only assert mock call counts, or redundant table rows that exercise the same branch.
 - **Avoid one-test file sprawl:** Extend an existing test file when a test clears the keep bar instead of creating a new `*_test.go` or `*.test.ts(x)` file. In Vitest, every file pays environment/setup/import boot overhead; add `// @vitest-environment node` at the top of any pure-logic `.test.ts` file that does not touch the DOM.
@@ -133,7 +133,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 
 ## PR hygiene
 
-- Follow `.agents/skills/pr-description/SKILL.md` for every PR description: verified change counts first, then the impact, then before-and-after evidence, with screenshots or recordings for UI changes.
+- For every PR, including API submissions, read the [PR description guide](.agents/skills/pr-description/SKILL.md). Give reviewers the decision, trade-off and proof in the first 30 seconds.
 - Open PRs as drafts while you are still working on them. CI and AI review feedback on unfinished work mostly tells you things you already know, which clutters your context and spends shared runner time and review budget. Moving a PR to ready is your own call, with no need to ask: do it once you are satisfied the work is complete and outside feedback would tell you something new. If that feedback leads to major rework, the PR can go back to draft.
 - Before handing over a PR, run the CI jobs for the areas you touched locally, with the workflow's commands, pinned runtimes and complete suites, not only focused tests. Fix failures and rerun the affected suites, then address remote failures when reported. If a job cannot run locally (another OS, Docker, credentials), say exactly which one and leave verification to CI. Never label it locally passed. Never run publishing or a production deployment as a validation step.
 - Branch from `main` unless explicitly continuing an existing PR.

@@ -3198,6 +3198,9 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 		if target.resolved.BaseRef == "" || target.resolved.Remote == "" {
 			continue
 		}
+		if target.resolved.FetchFailed {
+			warnings = append(warnings, staleBaseWarning(target.resolved, target.repoPath))
+		}
 		// Resolving an automatic default can itself fetch the branch; fetching
 		// it again straight after would only repeat the download.
 		if target.resolved.Fetched {

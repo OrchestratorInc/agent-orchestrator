@@ -69,7 +69,7 @@ import {
 import { registerChatSurface } from "../../lib/chat-context-bus";
 import { createPortal } from "react-dom";
 import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, ShieldCheck, TriangleAlert, Undo2, Wrench } from "@/components/app-icons";
-import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ChatSelectionActions } from "./ChatSelectionActions";
@@ -153,7 +153,7 @@ import {
 	type SessionProvisionStep,
 } from "../../types/workspace";
 import { AgentAvatar } from "../AgentAvatar";
-import { DraggableWorkspaceTab, SessionPaneTab, SessionTabSlot } from "../CenterPane";
+import { DraggableWorkspaceTab, SessionPaneTab, SessionTabSlot, WorkspaceTabGroup } from "../CenterPane";
 import { useSplitCloseFocused, useSplitHiddenTabKeys } from "../split-pane-context";
 import { TabContextMenu, type TabMenuSpec } from "../TabContextMenu";
 import { Button } from "../ui/button";
@@ -239,6 +239,7 @@ import {
 	TaskNamedLine,
 	terminatedBy,
 	useEndedSpawns,
+	usePreloadSenderHosts,
 	useWorkerUpdateIndex,
 	waitingSpawns,
 	WorkerUpdateIndexContext,
@@ -291,7 +292,7 @@ import { ElicitationDock, ElicitationHistory } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
-import { ImportedAgentBlocked, McpServerBanner, ReauthBanner, SpawnWarningNotice, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
+import { ImportedAgentBlocked, ReauthBanner, SpawnWarningNotice, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
@@ -322,7 +323,6 @@ import { SessionOwnerCrumb } from "../SessionOwnerCrumb";
 import {
 	activeTurn,
 	activityPlan,
-	brokenMcpServers,
 	can,
 	isCompaction,
 	orchestratorModeMarker,
@@ -775,7 +775,7 @@ export interface ChatWorkspaceProps {
 	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
 	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/**
 	 * Resolves sent file references where the daemon cannot (a Cloud session).
@@ -857,7 +857,6 @@ export interface ChatWorkspaceProps {
 		/** The chat excerpts the steer replies to. */
 		excerpts?: ChatDraftExcerptReference[],
 	) => Promise<ChatSteerOutcome | void>;
-	showSteerButton?: boolean;
 	sendPending?: boolean;
 	steerPending?: boolean;
 	/** Why the last steer was refused, from the daemon's typed answer. */
@@ -1210,7 +1209,6 @@ function ChatWorkspaceContent({
 	cloudAttachments,
 	nativeImages,
 	onSteer,
-	showSteerButton,
 	sendPending,
 	steerPending,
 	steerRefusal,
@@ -1348,7 +1346,7 @@ function ChatWorkspaceContent({
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
-	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !activeRemoteHostId && !session?.cloud;
+	const signInRequired = needsReauth(snapshot) && agentAccountProviderFor(snapshot.harness) !== null && !session?.cloud;
 	const startupState =
 		session?.provisionState === "provisioning" || session?.provisionState === "failed"
 			? session.provisionState
@@ -2441,7 +2439,6 @@ function ChatWorkspaceContent({
 			: undefined;
 	const discarded = snapshot.turns.filter((t) => t.rolledBack).length;
 
-	const brokenServers = useMemo(() => brokenMcpServers(snapshot), [snapshot]);
 	const editHumanMessage = onEditMessage;
 	const live = providerLive(snapshot);
 	const pendingApproval = useMemo(
@@ -3432,13 +3429,6 @@ function ChatWorkspaceContent({
 									{goalDock}
 									<div className={cn("pointer-events-none absolute left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 flex-col items-center gap-1.5", conversationEmpty ? "top-full mt-1.5" : "bottom-full mb-1.5")}>
 										<SpawnWarningNotice warnings={session?.spawnWarnings} />
-										<McpServerBanner
-											key={draftScopeKey}
-											sessionId={uiSessionId}
-											incarnation={draftScope.incarnation}
-											servers={brokenServers}
-											active={!workspaceActiveTabKey && !reviewerActive && !shellActive}
-										/>
 									</div>
 									{importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
@@ -3572,7 +3562,6 @@ function ChatWorkspaceContent({
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
 										steerTakesExcerpts={Boolean(snapshot.supportsSteerExcerpts)}
-										showSteerButton={showSteerButton}
 										canSteer={Boolean(onSteer) && !(quietWork && !session?.cloud) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}
@@ -3589,6 +3578,7 @@ function ChatWorkspaceContent({
 										assetBaseUrl={assetBaseUrl}
 										assetSessionId={assetSessionId ?? snapshot.sessionId}
 										remoteHost={Boolean(activeRemoteHostId)}
+										cloud={Boolean(session?.cloud)}
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}
 										steerOutcomes={steerOutcomes}
@@ -3982,7 +3972,7 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
  */
 function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	const plannedTurns = new Set(
-		snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id),
+		snapshot.turns.filter((turn) => turn.plan?.steps.length && !turn.plan.earlier).map((turn) => turn.id),
 	);
 	// A run's copy of a cross-turn list that a later turn superseded is still that
 	// run's work, and each turn shows its own part of the list (groupByTurn), so it
@@ -4179,14 +4169,7 @@ function ChatHeader({
 										/>
 									)}
 								</SessionTabSlot>
-								<Reorder.Group
-									as="div"
-									axis="x"
-									className="flex items-stretch self-stretch"
-									data-tab-dock-items=""
-									onReorder={onReorderAuxiliaryTabs}
-									values={orderedAuxiliaryTabs.map((tab) => tab.key)}
-								>
+								<WorkspaceTabGroup onReorder={onReorderAuxiliaryTabs}>
 									{orderedAuxiliaryTabs.map((tab) => tab.kind === "shell" ? (
 										<ShellTerminalTabEntry
 											isActive={tab.terminal.handleId === shellActiveHandleId && !workspaceActiveTabKey}
@@ -4219,7 +4202,7 @@ function ChatHeader({
 											)}
 										</DraggableWorkspaceTab>
 									))}
-								</Reorder.Group>
+								</WorkspaceTabGroup>
 								{workspaceTabActions}
 								</div>
 							</motion.div>
@@ -4679,7 +4662,7 @@ export function Timeline({
 	onOpenFiles?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	retryControl?: ChatRetryControl;
 	composerRecoveryTurnId?: string;
 	onEditHumanMessage?: ChatWorkspaceProps["onEditMessage"];
@@ -5344,7 +5327,7 @@ export function Timeline({
 		startup &&
 			(startup.failed ||
 				!(turn?.state === "running" && turn.id === openingTurnId &&
-					startup.steps.length > 0 && startup.steps.every((step) => step.status === "done" || step.status === "warning"))),
+					startup.steps.length > 0 && startup.steps.every((step) => step.status === "done"))),
 	);
 	const queued = useMemo(() => {
 		const ids = queuedTurnIds(snapshot);
@@ -5877,6 +5860,7 @@ export function Timeline({
 	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(snapshot.items);
 	const endedSpawns = useEndedSpawns(snapshot.items);
+	usePreloadSenderHosts(snapshot.items);
 	const [readSubagentSessions, setSubagentSessions] = useState<ReadonlyMap<string, SubagentSession>>();
 	const subagentSessions = readSubagentSessions ?? NO_SUBAGENT_SESSIONS;
 	const hasSubagentSpawns = useMemo(() => snapshot.items.some(isSubagentSpawn), [snapshot.items]);
@@ -8218,7 +8202,7 @@ const TurnGroup = memo(function TurnGroup({
 	onOpenFiles?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	onEditHumanMessage?: ChatWorkspaceProps["onEditMessage"];
 	messageEdit?: MessageEditDraft;
 	onStartMessageEdit: (message: ConversationMessage) => void;
@@ -9048,7 +9032,7 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.activityKind === "plan") {
 		if (bubbleChat) return null;
 		const plan = activityPlan(item);
-		return plan ? <TurnPlan plan={plan} stateKey={item.id} /> : <ActivityRow activity={item} />;
+		return plan ? <TurnPlan plan={plan} stateKey={item.id} earlier={item.detail?.earlier === true} /> : <ActivityRow activity={item} />;
 	}
 	return <ActivityRow activity={item} />;
 });
@@ -10360,6 +10344,12 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 				// A copy a later run superseded is not shown, so that run's row shows the
 				// whole list rather than subtracting a copy the reader never saw.
 				if (current) previousSpanning = turn.plan;
+			}
+			if (turn.plan.earlier) {
+				// An earlier attempt's plan is drawn by its own row, where that attempt ended.
+				const own = group.plan;
+				group.plan = undefined;
+				group.items = group.items.flatMap((item) => (item.kind !== "activity" || !item.detail?.earlier ? [item] : own ? [ownPlanRow(item, own)] : []));
 			}
 		}
 		const orphaned = controllerStopped && turn.state === "running";

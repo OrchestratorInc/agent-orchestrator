@@ -1,4 +1,5 @@
 import { type CSSProperties, type DragEvent, type ReactNode, memo, useContext } from "react";
+import { ChatPROwners, useChatPROwners } from "../../hooks/usePullRequestPreview";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { botChatItems } from "../../lib/bot-chat";
@@ -44,7 +45,7 @@ export type BotChatReaderProps = {
 	onSideChatsChange?: (state: SideChatsState) => void;
 	/** Opens the rail's Files tab on what changed. */
 	onOpenFiles?: () => void;
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	/** Opens a web link in the rail's Browser tab. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 };
@@ -58,6 +59,7 @@ export type BotChatReaderProps = {
 export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, subagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
+	const chatPROwners = useChatPROwners(home, ops.prSessions ?? ops.sessions.data);
 	// A host's chat reads through the host's own address; without it the chat shows as offline.
 	const { baseUrl: hostBase } = useHostConnection(hostId);
 	useMarkBotChatRead(home, assistantMessageTimes);
@@ -97,6 +99,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 					<SendsDirectly.Provider value>
 						{/* Text here can be selected, but nothing is picked up and dragged: not a selection, a link or a worker's card. A row made to be dragged, such as a queued message, still is. */}
 						<div className="contents" data-testid="bot-chat-no-drag" data-bot-bubbles={style === "bubbles" && botBubbleColorVar(bot.color) ? "" : undefined} style={{ "--bot-bubble": botBubbleColorVar(bot.color) } as CSSProperties} onDragStart={keepInPlace}>
+						<ChatPROwners.Provider value={chatPROwners}>
 						{home.cloud ? (
 							// An orchestrator in Orchestrator Cloud: the Cloud chat, changed the same way.
 							<CloudSessionChatSurface key={home.id} session={home} {...chat} onOpenLinkInBrowser={onOpenLinkInBrowser} />
@@ -113,6 +116,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 								subagentTabs={subagentTabs}
 							/>
 						)}
+						</ChatPROwners.Provider>
 						</div>
 					</SendsDirectly.Provider>
 					</ReportChatSetUp.Provider>
