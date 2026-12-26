@@ -1,32 +1,14 @@
-<!-- Readable in a minute: about 150 words above Notes. Delete what you don't use. Guide: https://github.com/OrchestratorInc/agent-orchestrator/blob/main/.agents/skills/pr-description/SKILL.md -->
+<!-- Replace these prompts. Short prose is fine. Guide and examples:
+https://github.com/OrchestratorInc/agent-orchestrator/blob/main/.agents/skills/pr-description/SKILL.md
+Public context only. Describe security fixes as hardening without exploit steps. Omit session links and IDs. -->
 
-**Impact: High | Medium | Low.** What was wrong or missing, what happens now, and for whom, with a measured number if there is one. Fixes #123.
+**Change** — Who sees what difference, and why is it worth merging?
 
-| Before | After |
-| --- | --- |
-| Screenshot, recording, output or number | The same after |
+**Decision** — Would you merge now? Say how confident you are and why. Give the strongest objection, what could break and any question or check that would settle it.
 
-## Merge friction: Low | Medium | High
+**Proof** — What did you check, what happened before and after, and what failed or remains unknown?
 
-- **Regression risk: Low | Medium | High.** Why, what could break, and how to undo it if a plain revert is not enough.
-- **Objective | Partly subjective | Subjective.** Why, or the choice the reviewer is making.
-- **Why merge:** The strongest reason.
-- **Why not merge:** The strongest honest reason against.
+Tests kept: none, or the serious regression other checks would miss.
 
-## Testing
-
-- What was run and the result, one line each.
-- Not tested: what was not.
-- Tests kept: none, or what they protect.
-
-## Notes
-
-Optional: merge order, decisions, omissions, where to start reading.
-
-<details><summary>Implementation detail</summary>
-
-Optional.
-
-</details>
-
-Size: code +0 -0, tests +0 -0, other +0 -0
+<!-- UI needs matched before and after images. Caption where to look. Attach media here, never commit it.
+Optional details can explain implementation and omissions. Keep blockers and rollout order above. -->

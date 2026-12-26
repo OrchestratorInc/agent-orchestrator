@@ -1,72 +1,77 @@
 ---
 name: pr-description
-description: Write and update pull request descriptions in the short format all Orchestrator repositories share, so a person can judge a PR in about a minute. Use whenever you open a PR or edit its description.
+description: Write or update a pull request description so a reviewer can decide whether to merge, ask a question or inspect the diff.
 ---
 
-# PR description
+# Write for the merge decision
 
-Fill in `.github/pull_request_template.md`, keeping its order and names.
-Everything above Notes should take a minute to read: about 150 words, not
-counting the table and images. Use plain words and put results before methods.
-No checklist, praise, empty sections, or section that repeats another.
+Give someone 30 seconds to decide. Aim for three short lines or table rows
+(roughly 60–100 words). A small docs fix can take two sentences. Spend more
+words when a decision depends on them.
 
-- **Impact:** one to three sentences on what was wrong or missing, what happens
-  now, and for whom. Use measured numbers with units; never estimate silently.
-- **Before / after table:** required, one row per changed behavior.
-  - UI: a screenshot of each changed state, or a recording for flows and timing.
-    Capture both sides with the same viewport, theme and data, the before from
-    the base branch. MP4 and MOV go on their own line below the table.
-  - Anything else: output, errors or numbers. If nothing shows, replace the
-    table with `No user-visible change` and the reason.
-  - Attach captures to the PR, never commit them, and remove secrets and
-    personal data. If you cannot upload, give the file paths to someone who can.
-- **Merge friction:** the higher of regression risk and subjectivity (Objective
-  is Low, Partly subjective is Medium, Subjective is High), unless you say why not.
-  - **Regression risk:** why, what could break, and how to undo it if a plain
-    revert is not enough (migration, deploy order).
-  - **Objective** is a bug, a measured gain or a security hole nobody would argue
-    with. **Subjective** is taste, a product choice or a trade-off: name the
-    choice the reviewer is making.
-  - **Why not merge:** the strongest honest reason, including costs and open
-    findings. Write `nothing known` only when that is true.
-- **Testing:** what ran and the result, one line each, then what was not tested.
-  Give permanent tests one line: what they protect, or `Tests kept: none`.
-- **Notes:** optional. Merge order, decisions, omissions, where to start reading.
-  Longer detail goes in a collapsed `<details>` block.
-- **Size:** the last line, even without Notes; tool footers go after it. Count the
-  net diff against the PR's base. Generated files, lockfiles, docs, config and
-  assets are `other`.
+- **What changes?** Who had what problem, what happens now, and what matters
+  enough to merge? Say what stays possible if someone might fear losing it.
+- **Would you merge now?** State your confidence in merging now and why,
+  even in a draft. Give the strongest case against. What could break,
+  for whom, and why is that likely or unlikely?
+  Separate what the evidence settles from a product choice. If you'd wait,
+  name the exact question, check or code path that would change your mind.
+- **What proves it?** Give the decisive check, observed result and biggest gap.
+  Compare like with like, with units and conditions. Include failures. A test
+  in the diff hasn't necessarily run. If proof is missing, mark the draft
+  incomplete and name the decisive missing check.
 
-In a public repository, describe a security fix as hardening, without exploit steps.
+Put uncertainty in the claim itself. A reader may remember the headline
+and miss the caveat. Say “Visible effect unknown” if all you have
+is a name in a diff. The removed code may already have been unused.
+Check the old behavior before claiming anyone saw it.
 
-## Example
+Keep costs and blockers in view. For growth, give the limit per user or
+connection, cleanup and unknowns. For removals, trace existing data, older
+callers and fallbacks. Flag rollout order and anything a revert won't undo.
+Skip scores, checklists, repeated claims and counts that don't explain review effort.
 
-Adapted from [#13012](https://github.com/OrchestratorInc/agent-orchestrator/pull/13012):
+## Proof and depth
 
-```markdown
-**Impact: Medium.** OpenCode can be installed on Windows again. winget removed the package, so all 63 installs in the last 14 days failed, for 40 users. Windows now uses npm, like other platforms.
+Every change needs proof. UI changes need **before and after images** for each
+changed state. Match base and head at the same viewport, theme and data.
+Caption where to look. Zoom subtle differences and quantify them. Add video
+for motion (MP4/MOV URL on its own line). Attach sanitized media to the PR,
+never commit it. Missing images mean missing proof.
 
-| Before | After |
-| --- | --- |
-| `winget install --id SST.opencode`: no package found | `npm install -g opencode-ai@latest` |
+Keep permanent tests only for realistic gaps in existing checks where a
+regression would warrant a hotfix or have serious consequences. Say what
+they protect and why, or “Tests kept: none”.
 
-## Merge friction: Low
+For a two-minute read, put the starting file, rationale, intentional omissions
+or repro in optional `<details>`. Never bury a reason to wait there.
 
-- **Regression risk: Low.** Only OpenCode's Windows install plan changes, and the old one always failed. A plain revert undoes it.
-- **Objective.** The old install could not succeed.
-- **Why merge:** Every Windows user who picks OpenCode hits this.
-- **Why not merge:** People without npm must install it first; they now see "npm was not found on PATH".
+## Examples adapted from public PRs
 
-## Testing
+[Memory readings](https://github.com/OrchestratorInc/agent-orchestrator/pull/12926)
 
-- Telemetry, 14 days: 0 of 63 winget installs succeeded.
-- Not tested: an install on a real Windows machine.
-- Tests kept: none.
+> **Merge · high confidence.** With 50 live chats on Linux, median refresh
+> time fell from 1.34–1.35 s to 84–88 ms. Both builds listed all 50.
+>
+> A stopped chat can linger for up to two seconds while the process table
+> is cached. Killing a host dropped its row on the next fresh reading.
+> No timings on macOS or Windows. Five local suite failures also fail on
+> main. Tests kept: none.
 
-Size: code +0 -2, tests +0 -0, other +0 -0
-```
+[Windows installer](https://github.com/OrchestratorInc/agent-orchestrator/pull/13012)
 
-## After publishing
+> **Ask first.** All 63 Windows attempts to install OpenCode via winget
+> failed in 14 days. The plan now uses npm. That leaves users without npm
+> an extra prerequisite.
+>
+> I'm confident the winget package is gone, less confident in merging
+> before we test. Can we accept requiring npm and confirm detection after
+> one real Windows install? Tests kept: none.
 
-Read the published description. Check that images load, and that the claims and
-size match the final diff. When updating, keep text that bots or other people added.
+## Before handing over
+
+Public PRs use only public context. Describe security fixes as hardening
+without exploit steps. Omit private links, session IDs and personal data.
+In private repos, link an existing access-controlled session only if safe
+for that audience. Never enable sharing to get a link. Check the published
+body against the final diff, verify attachments load and preserve others' additions.
