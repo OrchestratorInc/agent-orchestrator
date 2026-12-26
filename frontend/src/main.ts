@@ -621,7 +621,7 @@ const quitConfirm = createQuitConfirmController({
 		const shell = getShellWebContents();
 		return Boolean(mainWindow?.isVisible() && !mainWindow.isMinimized() && shell && !shell.isDestroyed() && !shell.isCrashed());
 	},
-	hasUnsavedFiles: () => quitConfirmReady && chatDraftRisks.includes("unsaved-files"),
+	hasUnsavedFiles: () => quitConfirmReady && !chatDraftQuitConfirmed && chatDraftRisks.includes("unsaved-files"),
 	requestConfirm: (work) => {
 		if (systemSessionEnding || shouldPreserveAgentsOnQuit() || browserQuitRequested) return;
 		quitTelemetry.confirmShown();
@@ -636,7 +636,10 @@ const quitConfirm = createQuitConfirmController({
 		shell?.focus();
 		shell?.send(QUIT_CONFIRM_REQUEST_CHANNEL, request);
 	},
-	quit: () => app.quit(),
+	quit: (filesAccepted) => {
+		if (filesAccepted && chatDraftRisks.length === 1 && chatDraftRisks[0] === "unsaved-files") chatDraftQuitConfirmed = true;
+		app.quit();
+	},
 	cancelStop: () => {
 		chatDraftQuitConfirmed = false;
 		chatDraftWindowCloseConfirmed = false;
@@ -1715,7 +1718,7 @@ async function createWindowInternal(): Promise<void> {
 		}
 	});
 	// Windows shutdown or log off: never hold it.
-	mainWindow.on("query-session-end", () => {
+	mainWindow.on("session-end", () => {
 		systemSessionEnding = true;
 		quitTelemetry.begin("os_shutdown");
 		chatDraftFlushGate.abort();

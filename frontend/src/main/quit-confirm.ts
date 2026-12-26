@@ -5,7 +5,7 @@ export function createQuitConfirmController(options: {
 	canConfirm(): boolean;
 	hasUnsavedFiles?(): boolean;
 	requestConfirm(work?: QuitConfirmRequest["work"]): void;
-	quit(): void;
+	quit(filesAccepted?: boolean): void;
 	cancelStop?(): void;
 }) {
 	let pending: "menu" | "checking" | "files" | "approved" | { requestId: number } | undefined;
@@ -18,8 +18,9 @@ export function createQuitConfirmController(options: {
 			options.requestConfirm();
 			return;
 		}
+		const filesAccepted = pending === "files";
 		pending = "approved";
-		options.quit();
+		options.quit(filesAccepted);
 	}
 
 	return {
@@ -30,7 +31,7 @@ export function createQuitConfirmController(options: {
 				options.quit();
 				return;
 			}
-			pending = "menu";
+			pending = options.hasUnsavedFiles?.() ? "files" : "menu";
 			options.requestConfirm();
 		},
 		interceptStop(generation: number, read: () => Promise<QuitRisk>): boolean {
