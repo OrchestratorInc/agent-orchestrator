@@ -1156,6 +1156,23 @@ describe("an unsaved edit", () => {
 		}
 	});
 
+	it("saves over the newer version only on a second Save, once the conflict was shown", async () => {
+		const url = rawUrl("sess-1", "notes.md");
+		const first = renderWithQuery(view("sess-1"));
+		await type("my draft");
+		first.unmount();
+		disk.set(url, "agent version");
+
+		renderWithQuery(view("sess-1"));
+		await editor();
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("File changed while it was being edited");
+		expect(disk.get(url)).toBe("agent version");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("button", { name: "Edit file" })).toBeInTheDocument();
+		expect(disk.get(url)).toBe("my draft");
+	});
+
 	it("follows the file when it is renamed", async () => {
 		const first = renderWithQuery(view("sess-1"));
 		await type("my draft");

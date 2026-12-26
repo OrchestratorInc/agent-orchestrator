@@ -398,8 +398,9 @@ export function FileContentPane({
 			setDraft("");
 			setDraftFingerprint("");
 		} catch (error) {
-			const errObj = error as { code?: string; status?: number } | null;
-			const isConflict = errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
+			const errObj = error as { cause?: { code?: string }; code?: string; status?: number } | null;
+			const code = errObj?.code ?? errObj?.cause?.code;
+			const isConflict = code === "WORKSPACE_FILE_STALE" || code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
 			if (isConflict) {
 				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
 				if (refreshed?.data?.fileFingerprint) {
