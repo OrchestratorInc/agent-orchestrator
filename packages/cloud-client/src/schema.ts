@@ -1851,6 +1851,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/slack/bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description Every Slack bot the caller has in this organization, those of orchestrators on their own computers included, also when the computer is no longer linked. */
+        get: operations["listSlackBots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot": {
         parameters: {
             query?: never;
@@ -1872,6 +1891,32 @@ export interface paths {
         head?: never;
         /** @description Changes who the caller's bot answers and where. What is left out stays as it is. 404 not_found when the caller has no bot here. */
         patch: operations["updateSlackBot"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        /** @description The Slack bot of an orchestrator on the caller's own linked computer, null when it has none. */
+        get: operations["getComputerSlackBot"];
+        put?: never;
+        /** @description As createSlackBot, for an orchestrator on the caller's own computer. 409 COMPUTER_OFFLINE when the computer does not answer, 404 when it is not linked to the caller's account or has no such project. Messages sent to the bot while the computer is off wait up to a day. */
+        post: operations["createComputerSlackBot"];
+        /** @description As deleteSlackBot. The computer need not be linked or on. */
+        delete: operations["deleteComputerSlackBot"];
+        options?: never;
+        head?: never;
+        /** @description As updateSlackBot. Only the owner can use a computer's bot, so teammates true is 409 SLACK_OWNER_ONLY. */
+        patch: operations["updateComputerSlackBot"];
         trace?: never;
     };
     "/api/cloud/v1/orgs/{orgId}/service-keys": {
@@ -6984,6 +7029,10 @@ export interface components {
             code: string;
         };
         SlackBot: {
+            /** @description The orchestrator's project, on the computer hostId names when that is present. */
+            projectId: string;
+            /** @description The caller's computer the orchestrator runs on. Absent for a Cloud project. */
+            hostId?: string;
             name: string;
             /** @enum {string} */
             state: "creating" | "active" | "deleting";
@@ -7002,6 +7051,9 @@ export interface components {
         };
         SlackBotResponse: {
             bot: components["schemas"]["SlackBot"] | null;
+        };
+        SlackBotList: {
+            bots: components["schemas"]["SlackBot"][];
         };
         ServiceKeyList: {
             keys: components["schemas"]["ServiceKey"][];
@@ -16555,6 +16607,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listSlackBots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's Slack bots. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getSlackBot: {
         parameters: {
             query?: never;
@@ -16635,6 +16710,119 @@ export interface operations {
             path: {
                 orgId: components["parameters"]["OrgId"];
                 projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSlackBotInput"];
+            };
+        };
+        responses: {
+            /** @description The changed bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getComputerSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's Slack bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createComputerSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new bot. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteComputerSlackBot: {
+        parameters: {
+            query?: {
+                /** @description Also forget the bot when Slack does not let the caller delete its app; the app then stays in Slack for a workspace admin to remove. */
+                forget?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bot is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateComputerSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
             };
             cookie?: never;
         };
