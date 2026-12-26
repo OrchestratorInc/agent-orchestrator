@@ -43,6 +43,7 @@ export function SubagentComposer({ sessionId, hostId, snapshot }: {
 				approval={approval ? <ApprovalCard activity={approval} onDecide={commands.resolve} busy={commands.busy} embedded /> : undefined}
 				elicitation={question ? <ElicitationDock key={question.id} activity={question} harness={snapshot.harness} onResolve={commands.resolveInput} /> : undefined}
 				requestAnnouncement={requestAnnouncement}
+				requestAnnouncementId={(approval ?? question)?.id}
 			/>
 		</div>
 	);
