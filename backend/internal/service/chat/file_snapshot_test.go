@@ -35,7 +35,7 @@ func TestRollbackWithFilesRestoresTheWorktreeFromBeforeTheTurn(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	writeWorkspaceFile(t, workspace, "a.txt", "first turn\n")
 	second := completeTurn(t, h, "second", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 	writeWorkspaceFile(t, workspace, "a.txt", "second turn\n")
 	writeWorkspaceFile(t, workspace, "added.txt", "second turn\n")
 
@@ -80,7 +80,7 @@ func TestRollbackWithFilesRefusesWhenTheFilesChangedSinceThePreview(t *testing.T
 	ctx := context.Background()
 
 	turnID := completeTurn(t, h, "only", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 	writeWorkspaceFile(t, workspace, "a.txt", "agent edit\n")
 	preview, err := h.svc.RollbackPreview(ctx, testSession, turnID)
 	if err != nil || len(preview.Changes) != 1 || preview.PlanID == "" {
@@ -112,7 +112,7 @@ func TestRollbackWithFilesPutsFilesBackWhenTheProviderRefuses(t *testing.T) {
 	ctx := context.Background()
 
 	turnID := completeTurn(t, h, "only", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 	writeWorkspaceFile(t, workspace, "a.txt", "agent edit\n")
 	writeWorkspaceFile(t, workspace, "added.txt", "agent file\n")
 	preview, err := h.svc.RollbackPreview(ctx, testSession, turnID)
@@ -143,7 +143,7 @@ func TestRollbackWithFilesRefusesWhenFilesCannotBeRestored(t *testing.T) {
 	ctx := context.Background()
 
 	turnID := completeTurn(t, h, "only", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 
 	preview, err := h.svc.RollbackPreview(ctx, testSession, turnID)
 	if err != nil || preview.Unavailable == "" || len(preview.Changes) != 0 {
@@ -166,7 +166,7 @@ func TestRollbackWithoutFilesLeavesTheWorktreeAlone(t *testing.T) {
 	h := newGitHarness(t, recorder, workspace)
 
 	turnID := completeTurn(t, h, "only", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 	writeWorkspaceFile(t, workspace, "a.txt", "agent edit\n")
 
 	if _, err := h.svc.Rollback(context.Background(), testSession, turnID, ""); err != nil {
@@ -357,7 +357,7 @@ func TestRollbackWithFilesRestoresAPlainFolder(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	writeWorkspaceFile(t, workspace, "a.txt", "first turn\n")
 	second := completeTurn(t, h, "second", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 	writeWorkspaceFile(t, workspace, "a.txt", "second turn\n")
 	writeWorkspaceFile(t, workspace, "added.txt", "second turn\n")
 
@@ -493,7 +493,9 @@ func TestPreparedCleanSnapshotDoesNotBlockDeferredTurnAndRollbackAwaitsRefWrite(
 		ProviderTurnID: turn.ProviderTurnID,
 		TurnState:      domain.TurnStateCompleted,
 	})
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) == 2 && len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+	})
 
 	if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
 		t.Fatalf("Rollback: %v", err)

@@ -186,7 +186,7 @@ func TestRollbackDiscardsTheTurnAndEverythingAfterIt(t *testing.T) {
 	completeTurn(t, h, "first", "provider-turn-1")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	second := completeTurn(t, h, "second", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 
 	discarded, err := h.svc.Rollback(ctx, testSession, second, "")
 	if err != nil {
@@ -224,7 +224,7 @@ func TestRollbackRemovesLaterLegacyCompactionState(t *testing.T) {
 	completeTurn(t, h, "first", "provider-turn-1")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	second := completeTurn(t, h, "second", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	awaitIdleWithMessages(t, h, 4)
 
 	// Builds before compaction turn correlation shipped stored this boundary with
 	// no turn_id. It still belongs to the history after the second prompt.
@@ -364,7 +364,7 @@ func TestRollbackClassifiesAProviderRefusal(t *testing.T) {
 	ctx := context.Background()
 
 	turnID := completeTurn(t, h, "first", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	awaitIdleWithMessages(t, h, 2)
 
 	_, err := h.svc.Rollback(ctx, testSession, turnID, "")
 	if !errors.Is(err, chatsvc.ErrProviderRefused) {
