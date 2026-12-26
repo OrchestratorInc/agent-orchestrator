@@ -1201,8 +1201,19 @@ describe("Sessions and orchestrators", () => {
 		const topNav = document.querySelector<HTMLElement>("[data-sidebar-topnav]")!;
 		expect(topNav).toHaveTextContent("Automations");
 		expect(topNav).toHaveTextContent("Artifacts");
-		expect(topNav.querySelector('[data-telemetry-id="sidebar.usage"]')).not.toBeNull();
-		expect(screen.getByTestId("rail-devices-menu").closest("[data-sidebar-rail-footer]")).not.toBeNull();
+		expect(topNav.querySelector('[data-telemetry-id="sidebar.usage"]')).toBeNull();
+		const railFooter = document.querySelector<HTMLElement>("[data-sidebar-rail-footer]")!;
+		expect(railFooter.querySelector('[data-telemetry-id="sidebar.usage"]')).not.toBeNull();
+		expect(screen.getByTestId("rail-devices-menu").closest("[data-sidebar-rail-footer]")).toBe(railFooter);
+	});
+
+	it("keeps the Usage tooltip below the expanded footer button and right in the icon rail", () => {
+		renderSidebar({ workspaces: [project] });
+		const triggers = Array.from(document.querySelectorAll<HTMLElement>('[data-telemetry-id="sidebar.usage"]'));
+		const expanded = triggers.find((el) => el.closest("[data-sidebar-footer-expanded]"));
+		const rail = triggers.find((el) => el.closest("[data-sidebar-rail-footer]"));
+		expect(expanded?.closest("[data-usage-tooltip-side]")).toHaveAttribute("data-usage-tooltip-side", "bottom");
+		expect(rail?.closest("[data-usage-tooltip-side]")).toHaveAttribute("data-usage-tooltip-side", "right");
 	});
 
 	it("groups destinations with Search and keeps the account, Devices, bell and Settings in the footer", async () => {
@@ -1217,18 +1228,22 @@ describe("Sessions and orchestrators", () => {
 		const buttons = within(toolbar).getAllByRole("button");
 		expect(buttons[0]).toHaveAccessibleName("Automations");
 		expect(buttons[1]).toHaveAccessibleName("Artifacts");
+		expect(within(toolbar).queryByRole("button", { name: "Usage" })).toBeNull();
 		expect(within(toolbar).queryByRole("button", { name: /^Devices/ })).toBeNull();
-		expect(buttons.at(-2)).toHaveAccessibleName("Usage");
 		expect(buttons.at(-1)).toHaveAccessibleName("Search");
 
 		const footer = document.querySelector<HTMLElement>("[data-sidebar-footer-expanded]")!;
 		expect(within(footer).getByTestId("footer-app-menu")).toHaveTextContent("Alex");
+		expect(within(footer).getByRole("button", { name: "Usage" })).toBeInTheDocument();
 		expect(within(footer).getByRole("button", { name: /^Devices/ })).toBeInTheDocument();
 		expect(within(footer).getByRole("button", { name: "Notifications" })).toBeInTheDocument();
 		expect(footer.querySelector('[data-telemetry-id="sidebar.settings"]')).toHaveAccessibleName("Settings");
 		expect(within(footer).queryByRole("button", { name: "Automations" })).toBeNull();
 
-		await user.click(within(toolbar).getByRole("button", { name: "Usage" }));
+		await user.click(within(footer).getByRole("button", { name: "Usage" }));
+		expect(await screen.findByRole("dialog", { name: "Quick usage" })).toBeInTheDocument();
+		expect(navigateMock).not.toHaveBeenCalledWith({ to: "/usage" });
+		await user.click(screen.getByRole("button", { name: "Open Usage" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/usage" });
 		await user.click(within(toolbar).getByRole("button", { name: "Search" }));
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
