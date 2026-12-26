@@ -6,6 +6,7 @@ import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
+import { toSnapshot } from "./CloudSessionChatSurface";
 import { ChatComposer } from "./ChatComposer";
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { heldArtifactNoteIds } from "./ArtifactNotesCards";
@@ -2675,6 +2676,42 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("go vet ./...")).toBeNull();
 		expect(screen.getByText("Starting two workers.").closest("[data-bubble-part]")).toHaveClass("chat-bubble");
 		expect(screen.queryByTestId("live-working-timer")).toBeNull();
+	});
+
+	it("keeps a Cloud orchestrator question before work resumed in the same turn and after replay", () => {
+		const session = { ...chatSession, kind: "orchestrator" as const };
+		const event = (sequence: number, type: string, payload: Record<string, unknown> = {}) => ({
+			sessionId: session.id, createdAt: session.updatedAt, sequence, type, payload: { turnId: "first", ...payload },
+		});
+		const schema = { type: "object", properties: { question_0: { type: "string", enum: ["Docs", "Tests"] } } };
+		const asked = [
+			event(1, "chat.turn_started"),
+			event(2, "chat.assistant_delta", { itemId: "hello", text: "Welcome!" }),
+			event(3, "chat.activity", { activity: { id: "ask", kind: "mcp_tool", status: "completed", summary: "ask_user" } }),
+			event(4, "chat.input_requested", { requestId: "q", async: true, mode: "form", message: "Which area?", schema }),
+		];
+		const answered = [...asked, event(5, "chat.input_resolved", { requestId: "q", action: "accept", content: { question_0: "Tests" } })];
+		const draw = (events: typeof asked) => (
+			<LiveWorkingMarkOverride.Provider value={<span />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={toSnapshot(session, events)} sessionRole="orchestrator" orchestratorV2 onResolveInput={vi.fn()} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>
+		);
+		const before = (first: HTMLElement, second: HTMLElement) => expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const view = render(draw(asked));
+		expect(screen.getByRole("radio", { name: "Tests" })).toBeEnabled();
+		view.rerender(draw(answered));
+		before(screen.getByTestId("bot-question-answered"), screen.getByTestId("bot-working-bubble"));
+		view.unmount();
+
+		const replay = render(draw([...answered, event(6, "chat.assistant_delta", { itemId: "summary", text: "Tests started." }), event(7, "chat.turn_completed")]));
+		before(screen.getByText("Welcome!"), screen.getByTestId("bot-question-answered"));
+		before(screen.getByTestId("bot-question-answered"), screen.getByText("Tests started."));
+		replay.unmount();
+
+		render(draw([...asked, event(5, "chat.turn_completed")]));
+		before(screen.getByText("Welcome!"), screen.getByRole("radio", { name: "Tests" }));
 	});
 
 	it("asks a bubbles chat's pending question as a card in the conversation, not above the composer", () => {

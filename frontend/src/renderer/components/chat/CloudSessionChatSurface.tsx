@@ -1465,7 +1465,7 @@ function addTurnArtifacts(turn: ConversationTurn, payload: unknown) {
 }
 
 /** A question the agent asked in its turn, as the user_input activity local Chat answers in its dock. */
-export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | undefined): ConversationActivity | undefined {
+export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | undefined, orchestrator: boolean): ConversationActivity | undefined {
 	const payload = eventPayload(event) as Record<string, unknown>;
 	const requestId = typeof payload.requestId === "string" ? payload.requestId : undefined;
 	const mode = payload.mode === "url" ? "url" : payload.mode === "form" ? "form" : undefined;
@@ -1474,9 +1474,9 @@ export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | u
 	const schema = mode === "form" && payload.schema && typeof payload.schema === "object" ? payload.schema as Record<string, unknown> : undefined;
 	if (mode === "form" && !schema) return undefined;
 	return {
-		kind: "activity", id: `cloud-input-${requestId}`, turnId: payload.async === true ? undefined : turnID, sequence: event.sequence, revision: 1,
+		kind: "activity", id: `cloud-input-${requestId}`, turnId: payload.async === true && !orchestrator ? undefined : turnID, sequence: event.sequence, revision: 1,
 		activityKind: "user_input", status: "pending", summary: message || "Agent question", requestId,
-		detail: { inputMode: mode, message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
+		detail: { inputMode: mode, ...(payload.async === true ? { inputAsync: true } : {}), message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
 		createdAt: event.createdAt,
 	} as ConversationActivity;
 }
@@ -1817,7 +1817,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			continue;
 		}
 		if (event.type === "chat.input_requested") {
-			const activity = cloudInputActivity(event, turnID);
+			const activity = cloudInputActivity(event, turnID, isOrchestratorSession(session));
 			if (activity && !inputs.has(activity.requestId!)) {
 				inputs.set(activity.requestId!, activity);
 				items.push(activity);
@@ -2155,7 +2155,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (!message.turnId || turns.get(message.turnId)?.state !== "running") message.streaming = false;
 	}
 	for (const input of inputs.values()) {
-		if (input.status === "pending" && input.turnId && turns.get(input.turnId)?.state !== "running") {
+		if (input.status === "pending" && !input.detail?.inputAsync && input.turnId && turns.get(input.turnId)?.state !== "running") {
 			input.status = "cancelled";
 			input.revision += 1;
 		}
