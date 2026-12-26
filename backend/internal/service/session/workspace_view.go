@@ -221,7 +221,7 @@ func resolveBranchView(ctx context.Context, root, name string, project domain.Pr
 	}
 	view := resolvedWorkspaceView{WorkspaceViewInfo: WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: name, TipSHA: tip}, root: root}
 	defaultName, defaultRef, defaultSHA := viewDefaultBranch(ctx, root, project, projectOK)
-	if name != defaultName && defaultSHA != "" {
+	if !isDefaultBranchView(name, ref, defaultName, defaultRef) && defaultSHA != "" {
 		if base, ok := gitMergeBaseOf(ctx, root, defaultSHA, tip); ok {
 			view.BaseSHA, view.BaseRef, view.RangeMode = base, defaultRef, WorkspaceRangeSinceBase
 			view.rangeBefore = base
@@ -239,6 +239,25 @@ func resolveBranchView(ctx context.Context, root, name string, project domain.Pr
 	view.logArgs = []string{"--first-parent", tip}
 	view.maxCommits = maxRecentCommits
 	return view, nil
+}
+
+func isDefaultBranchView(name, ref, defaultName, defaultRef string) bool {
+	if defaultName == "" {
+		return false
+	}
+	if name == defaultName {
+		return true
+	}
+	if defaultRef == "" {
+		return false
+	}
+	if ref == defaultRef || ref == "refs/remotes/"+defaultRef {
+		return true
+	}
+	if defaultRef == defaultName || defaultRef == "refs/heads/"+defaultName {
+		return ref == "refs/remotes/origin/"+defaultName
+	}
+	return false
 }
 
 // viewDefaultBranch names the default branch a branch view measures from,
