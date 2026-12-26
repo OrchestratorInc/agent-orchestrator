@@ -1518,7 +1518,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		owner.Kind != domain.ConversationOwnerReview &&
 		!queuedBeforeFirstController && !preserveUndispatchedQueue {
 		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID, resumingActiveBranch && !freshReplacement)
-	} else if switchKeepsQueue {
+	} else if switchKeepsQueue || queuedBeforeFirstController {
 		// The queued messages go on to the new agent, but the approvals and
 		// questions the old one left cannot be answered there. A forced switch
 		// reports them as failed, so they must not stay open.
