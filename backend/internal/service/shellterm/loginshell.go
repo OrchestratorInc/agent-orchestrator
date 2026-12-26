@@ -8,7 +8,9 @@ import (
 	"strings"
 )
 
-// resolveUserLoginShell returns the argv a standalone terminal launches.
+// resolveUserLoginShell returns the argv a standalone terminal launches,
+// whether an explicit selection was unavailable, and a SHELL override when
+// Unix automatic selection had to choose a different shell.
 //
 // Unlike an agent session — where the argv is a specific CLI the adapter
 // resolved and the runtime must be able to prove exists — a shell terminal
@@ -23,27 +25,33 @@ import (
 // On macOS and Linux a preference other than "auto" is an executable the user
 // picked in Settings. It launches exactly like $SHELL does: the bare path, so
 // it starts interactive on the PTY with the same login-shell environment.
-func resolveUserLoginShell(preference string) (argv []string, usedFallback bool) {
+func resolveUserLoginShell(preference string) (argv []string, unavailable bool, shellOverride string) {
 	if runtime.GOOS == "windows" {
-		return resolveWindowsShell(preference)
+		argv, unavailable = resolveWindowsShell(preference)
+		return argv, unavailable, ""
 	}
 	preference = strings.TrimSpace(preference)
-	if preference == "" || strings.EqualFold(preference, "auto") {
-		return defaultUnixShell(), false
-	}
-	if _, ok := windowsShellSelectors[strings.ToLower(preference)]; ok {
-		// A Windows selector reaching a macOS or Linux daemon (a stale or
-		// cross-platform setting) was ignored before shell selection applied
-		// here, so it keeps opening the default shell instead of failing.
-		if path, err := exec.LookPath(preference); err == nil {
-			return []string{path}, false
+	if preference != "" && !strings.EqualFold(preference, "auto") {
+		if _, ok := windowsShellSelectors[strings.ToLower(preference)]; !ok {
+			if path, err := CheckShellPath(preference); err == nil {
+				return []string{path}, false, ""
+			}
+			return nil, true, ""
 		}
-		return defaultUnixShell(), false
+		// A stale or cross-platform Windows selector still opens the
+		// automatic shell when it is not installed on this machine.
+		if path, err := exec.LookPath(preference); err == nil {
+			return []string{path}, false, ""
+		}
 	}
-	if path, err := CheckShellPath(preference); err == nil {
-		return []string{path}, false
+	path, fromFallback := defaultUnixShell()
+	if path == "" {
+		return nil, false, ""
 	}
-	return defaultUnixShell(), true
+	if fromFallback {
+		shellOverride = path
+	}
+	return []string{path}, false, shellOverride
 }
 
 // windowsShellSelectors are the named Windows choices; anything else is a path.
@@ -52,16 +60,18 @@ var windowsShellSelectors = map[string]struct{}{
 }
 
 // defaultUnixShell is the shell a terminal opens when nothing is selected.
-func defaultUnixShell() []string {
-	if shell := os.Getenv("SHELL"); shell != "" {
-		return []string{shell}
+func defaultUnixShell() (path string, fromFallback bool) {
+	// Unlike a Settings field, SHELL is literal: trailing space may be
+	// part of an executable's filename.
+	if path, err := checkShellPath(os.Getenv("SHELL")); err == nil {
+		return path, false
 	}
 	for _, candidate := range []string{"zsh", "bash", "sh"} {
 		if path, err := exec.LookPath(candidate); err == nil {
-			return []string{path}
+			return path, true
 		}
 	}
-	return nil
+	return "", false
 }
 
 // resolveWindowsShell honors an explicit selector first. An unavailable named
