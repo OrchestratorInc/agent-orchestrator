@@ -29,7 +29,6 @@ import {
 	type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { Archive, CalendarClock, ChevronDown, Copy, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
@@ -104,7 +103,7 @@ import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
 import { lastProjectId } from "../lib/last-project";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger, openOnKeyboardFocusOnly } from "./ui/tooltip";
 import { CloudMark } from "./CloudMark";
 import { AgentAvatar } from "./AgentAvatar";
 import { agentLabel } from "../lib/agent-options";
@@ -148,7 +147,7 @@ import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
-import { type BotWorkspace, isProjectBotWorkspace, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
+import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -159,6 +158,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarBot, liftSidebarSession } from "../lib/reference-drag";
+import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
@@ -337,16 +337,6 @@ function usePostDragClickGuard() {
 
 type SortableRow = ReturnType<typeof useSortable>;
 
-/** Session sorting stays vertical and never inherits dnd-kit's scale correction. */
-function sortableRowStyle({ transform, transition, isDragging, dropTransitionDisabled }: Pick<SortableRow, "transform" | "transition" | "isDragging"> & { dropTransitionDisabled?: boolean }): CSSProperties {
-	return {
-		transform: transform ? CSS.Transform.toString({ ...transform, x: 0, scaleX: 1, scaleY: 1 }) : undefined,
-		// The active row must clear its drag transform immediately on drop; its
-		// siblings retain dnd-kit's smooth displacement while the pointer moves.
-		transition: isDragging || dropTransitionDisabled ? "none" : (transition ?? "transform var(--duration-moderate) var(--ease-out)"),
-	};
-}
-
 // Session drags use their owning list as the visual boundary.
 const restrictToListBounds: Modifier = ({ activeNodeRect, containerNodeRect, transform }) => {
 	if (!activeNodeRect || !containerNodeRect) return transform;
@@ -439,14 +429,6 @@ function reorderById(ids: string[], activeId: string, overId: string): string[] 
 	const [moved] = next.splice(from, 1);
 	next.splice(to, 0, moved);
 	return next;
-}
-
-function useGrabbingCursor(active: boolean) {
-	useEffect(() => {
-		if (!active) return;
-		document.documentElement.classList.add("sidebar-reordering");
-		return () => document.documentElement.classList.remove("sidebar-reordering");
-	}, [active]);
 }
 
 /** How the sidebar collapses. It collapses to a "rail" of the nav buttons while
@@ -878,8 +860,8 @@ export const SidebarV2 = memo(function SidebarV2({
 		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
 		: selection.activeSessionId;
 	const expandedBots = useSidebarViewStore((state) => state.expandedBots);
-	const collapsedHostIds = useSidebarViewStore((state) => state.collapsedHostIds);
-	const setHostCollapsed = useSidebarViewStore((state) => state.setHostCollapsed);
+	const collapsedPlaces = useSidebarViewStore((state) => state.collapsedPlaces);
+	const setPlaceCollapsed = useSidebarViewStore((state) => state.setPlaceCollapsed);
 	const setWorkersExpanded = useSidebarViewStore((state) => state.setWorkersExpanded);
 	const sessionsOpen = useSidebarViewStore((state) => state.sessionsOpen);
 	const setSessionsOpen = useSidebarViewStore((state) => state.setSessionsOpen);
@@ -895,8 +877,9 @@ export const SidebarV2 = memo(function SidebarV2({
 			if (owner) {
 				if (changed || !expandedBots.has(owner)) setWorkersExpanded(owner, true);
 				if (changed && pinnedKeys.has(owner)) setPinnedOpen(true);
-				const ownerHost = changed && !pinnedKeys.has(owner) ? listedBots.find((project) => sessionUiKey(project.id, project.hostId) === owner)?.hostId : undefined;
-				if (ownerHost && collapsedHostIds.includes(ownerHost)) setHostCollapsed(ownerHost, false);
+				const ownerProject = changed && !pinnedKeys.has(owner) ? listedBots.find((project) => sessionUiKey(project.id, project.hostId) === owner) : undefined;
+				const ownerPlace = ownerProject ? orchestratorPlaceKey(ownerProject) : undefined;
+				if (ownerPlace && collapsedPlaces.includes(ownerPlace)) setPlaceCollapsed(ownerPlace, false);
 			} else if (changed) {
 				if (!listEntries.some((entry) => entry.key === activeListKey)) {
 					lastSelection.current = undefined;
@@ -906,13 +889,14 @@ export const SidebarV2 = memo(function SidebarV2({
 			}
 		}
 		lastSelection.current = activeListKey;
-	}, [activeListKey, collapsedHostIds, expandedBots, listedBots, nestedOwners, listEntries, pinnedKeys, setHostCollapsed, setWorkersExpanded, setSessionsOpen, setPinnedOpen]);
+	}, [activeListKey, collapsedPlaces, expandedBots, listedBots, nestedOwners, listEntries, pinnedKeys, setPlaceCollapsed, setWorkersExpanded, setSessionsOpen, setPinnedOpen]);
 	useEffect(() => {
 		const visible: string[] = [];
 		const all: string[] = [];
+		const shown = new Set(shownSidebarOrchestrators(orchestratorLayout, { pinnedOpen, collapsedPlaces }).map((project) => sessionUiKey(project.id, project.hostId)));
 		for (const project of listedBots) {
 			const key = sessionUiKey(project.id, project.hostId);
-			const sectionOpen = pinnedKeys.has(key) ? pinnedOpen : !(project.hostId && collapsedHostIds.includes(project.hostId));
+			const sectionOpen = shown.has(key);
 			for (const worker of workersByProject.get(key) ?? []) {
 				all.push(worker.key);
 				if (expandedBots.get(key) && sectionOpen) visible.push(worker.key);
@@ -926,7 +910,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			clearSessionOrder(FLAT_SESSION_ORDER_KEY);
 			clearSessionOrder(FLAT_ATTENTION_ORDER_KEY);
 		};
-	}, [collapsedHostIds, expandedBots, listedBots, listEntries, pinnedKeys, pinnedOpen, sessionsOpen, workersByProject]);
+	}, [collapsedPlaces, expandedBots, listedBots, listEntries, orchestratorLayout, pinnedOpen, sessionsOpen, workersByProject]);
 	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
 		recordManualWorkerOpen(entry.key);
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
@@ -1345,7 +1329,7 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						{railBell}
 						<Tooltip>
-							<TooltipTrigger asChild>
+							<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 								<Pressable
 									data-telemetry-id="sidebar.settings"
 									aria-label={t("shell.settings")}
@@ -1657,7 +1641,7 @@ function OrchestratorsSection({
 	const listedIds = useMemo(() => places.flatMap((place) => place.ids), [places]);
 	const placeIds = useMemo(() => places.map((place) => placeSortableId(place.key)), [places]);
 	const setPlaceOrder = useSidebarViewStore((state) => state.setPlaceOrder);
-	const labelled = pinned.length > 0 || places.length > 1 || places[0]?.kind === "host";
+	const labelled = orchestratorPlacesLabelled({ pinned, places });
 	const placeOf = useMemo(
 		() => new Map(places.flatMap((place) => place.ids.map((id) => [id, place.key] as const))),
 		[places],
@@ -1665,7 +1649,6 @@ function OrchestratorsSection({
 	const sensors = useReorderSensors(ORCHESTRATOR_KEYBOARD_SENSOR_OPTIONS);
 	const dragClickGuard = usePostDragClickGuard();
 	const [listDragging, setListDragging] = useState(false);
-	useGrabbingCursor(listDragging);
 	const listRef = useRef<HTMLDivElement>(null);
 	const pinnedListRef = useRef<HTMLDivElement>(null);
 	// The list the dragged row is in: Pinned, or the rest.
@@ -1746,32 +1729,30 @@ function OrchestratorsSection({
 		setListDragging(true);
 	}, [listedIds, pinnedIds, placeOf]);
 
+	const dropOrder = useCallback<SortableDropOrder>((active, over) => {
+		const activeId = String(active.id);
+		const overId = String(over.id);
+		if (isPlaceDrag(active)) return isPlaceDrag(over) ? { ids: placeIds, next: reorderById(placeIds, activeId, overId) } : null;
+		const activePinned = pinnedIds.includes(activeId);
+		if (pinnedIds.includes(overId) !== activePinned || placeOf.get(overId) !== placeOf.get(activeId)) return null;
+		const ids = activePinned ? pinnedIds : [...pinnedKeys, ...listedIds];
+		return { ids, next: reorderById(ids, activeId, overId) };
+	}, [listedIds, pinnedIds, pinnedKeys, placeIds, placeOf]);
+
 	// The new order lands in the same commit that ends the drag, so the first frame after a drop shows it.
 	const onDragEnd = useCallback(({ active, over }: DragEndEvent) => {
 		const activeId = String(active.id);
-		const overId = over ? String(over.id) : null;
 		dragClickGuard.markDragEnded(activeId);
-		if (isPlaceDrag(active)) {
-			flushSync(() => {
-				const next = overId && isPlaceDrag(over) ? reorderById(placeIds, activeId, overId) : null;
-				if (next) {
-					const keys = next.map(placeKeyOf);
-					setPlaceOrder([...keys, ...useSidebarViewStore.getState().placeOrder.filter((key) => !keys.includes(key))]);
-				}
-				setListDragging(false);
-			});
-			return;
-		}
-		const activePinned = pinnedIds.includes(activeId);
+		const next = over ? dropOrder(active, over)?.next : null;
 		flushSync(() => {
-			if (overId && pinnedIds.includes(overId) === activePinned && placeOf.get(overId) === placeOf.get(activeId)) {
-				const next = reorderById(activePinned ? pinnedIds : [...pinnedKeys, ...listedIds], activeId, overId);
-				if (next && activePinned) setPinnedOrchestratorOrder(next);
-				else if (next) setOrchestratorOrder(next);
-			}
+			if (next && isPlaceDrag(active)) {
+				const keys = next.map(placeKeyOf);
+				setPlaceOrder([...keys, ...useSidebarViewStore.getState().placeOrder.filter((key) => !keys.includes(key))]);
+			} else if (next && pinnedIds.includes(activeId)) setPinnedOrchestratorOrder(next);
+			else if (next) setOrchestratorOrder(next);
 			setListDragging(false);
 		});
-	}, [dragClickGuard, listedIds, pinnedIds, pinnedKeys, placeIds, placeOf, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder]);
+	}, [dragClickGuard, dropOrder, pinnedIds, setOrchestratorOrder, setPinnedOrchestratorOrder, setPlaceOrder]);
 
 	const onDragCancel = useCallback(() => setListDragging(false), []);
 	const renderRow = (project: BotWorkspace, inPinned = false) => {
@@ -1818,6 +1799,7 @@ function OrchestratorsSection({
 				onDragStart={onDragStart}
 				sensors={sensors}
 			>
+				<SortableDropLine order={dropOrder} />
 				<SidebarSectionHeader label={t("shell.orchestrators")}>
 					<Tooltip>
 						<TooltipTrigger asChild>
@@ -1862,7 +1844,6 @@ function OrchestratorsSection({
 								detailed={detailed}
 								fold={{ label: t("shell.pinned"), open: pinnedOpen, toggle: () => setPinnedOpen(!pinnedOpen) }}
 								labelled
-								listIsDragging={listDragging}
 								place={PINNED_PLACE}
 							>
 								<SortableContext items={pinnedKeys} strategy={verticalListSortingStrategy}>
@@ -1881,7 +1862,6 @@ function OrchestratorsSection({
 										host={place.hostId ? remoteHosts.find((host) => host.hostId === place.hostId) : undefined}
 										key={place.key}
 										labelled={labelled}
-										listIsDragging={listDragging}
 										place={place}
 									>
 										<SortableContext items={place.ids} strategy={verticalListSortingStrategy}>
@@ -1906,12 +1886,11 @@ function clearStuckRows(list: HTMLElement | null, enabled: boolean) {
 const PLACE_SORTABLE_DATA = { kind: "place" } as const;
 const PINNED_PLACE: OrchestratorPlace = { key: "pinned", kind: "local", projects: [], ids: [] };
 
-function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDragging, consumeDragClick, fold, children }: {
+function OrchestratorPlaceGroup({ place, host, detailed, labelled, consumeDragClick, fold, children }: {
 	place: OrchestratorPlace;
 	host?: RemoteHost;
 	detailed: boolean;
 	labelled: boolean;
-	listIsDragging: boolean;
 	consumeDragClick: (id: string) => boolean;
 	/** A group that is not a place (Pinned): its own name and fold, with no menu and no drag. */
 	fold?: { label: string; open: boolean; toggle: () => void };
@@ -1925,9 +1904,9 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 	const away = remote && (host?.status !== "connected" || host.missedCheck === true);
 	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck === true || (!host && !listSettled));
 	const reconnecting = away && (retry.retrying || hostReconnecting(host, listSettled));
-	const hostCollapsed = useSidebarViewStore((state) => labelled && remote && state.collapsedHostIds.includes(place.hostId ?? ""));
-	const collapsed = fold ? !fold.open : hostCollapsed;
-	const setHostCollapsed = useSidebarViewStore((state) => state.setHostCollapsed);
+	const placeCollapsed = useSidebarViewStore((state) => labelled && !fold && state.collapsedPlaces.includes(place.key));
+	const collapsed = fold ? !fold.open : placeCollapsed;
+	const setPlaceCollapsed = useSidebarViewStore((state) => state.setPlaceCollapsed);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [menuFocused, setMenuFocused] = useState(false);
 	const [editing, setEditing] = useState(false);
@@ -2026,7 +2005,7 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 			onClick={() => {
 				if (consumeDragClick(placeId)) return;
 				if (fold) fold.toggle();
-				else if (place.hostId) setHostCollapsed(place.hostId, !collapsed);
+				else setPlaceCollapsed(place.key, !collapsed);
 			}}
 			type="button"
 		>
@@ -2101,19 +2080,17 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, listIsDraggin
 		</ContextMenu>
 	) : labelled ? (
 		<div className="group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-1.5 pr-1 pt-1 text-label text-passive" data-orchestrator-place-label="">
-			{fold ? toggle : <span {...dragHandle} className="min-w-0 flex-1 truncate rounded-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring">{label}</span>}
+			{toggle}
 			{status}
 		</div>
 	) : null;
 	return (
 		<div
 			aria-label={labelled ? label : undefined}
-			className={cn("flex flex-col", sortable.isDragging && "relative z-chrome opacity-60")}
+			className={cn("flex flex-col", sortable.isDragging && "opacity-60")}
 			data-orchestrator-place={fold ? "pinned" : place.kind}
 			ref={sortable.setNodeRef}
 			role={labelled ? "group" : undefined}
-			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
-			style={sortableRowStyle({ ...sortable, dropTransitionDisabled: !listIsDragging })}
 		>
 			{heading}
 			{actions ? (
@@ -2229,17 +2206,16 @@ function SessionsSectionHeader({
 const noLayoutAnimation = () => false;
 
 const SortableOrchestratorListRow = memo(function SortableOrchestratorListRow({ place, ...row }: Omit<ComponentProps<typeof OrchestratorListRow>, "reorder"> & { place: string }) {
-	const { project, listIsDragging = false, pinned } = row;
+	const { project, pinned } = row;
 	const data = useMemo(() => ({ pinned, place }), [pinned, place]);
-	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
+	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef } = useSortable({
 		animateLayoutChanges: noLayoutAnimation,
 		data,
 		id: sessionUiKey(project.id, project.hostId),
 	});
-	const dropTransitionDisabled = !listIsDragging;
 	const reorder = useMemo(
-		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition, dropTransitionDisabled }),
-		[attributes, dropTransitionDisabled, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition],
+		() => ({ attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef }),
+		[attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef],
 	);
 	return <OrchestratorListRow {...row} reorder={reorder} />;
 });
@@ -2385,13 +2361,11 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	);
 
 	return (
-		// Its own box, so the next orchestrator pushes a stuck row out; its workers move with it in a drag.
+		// Its own box, so the next orchestrator pushes a stuck row out.
 		<div
-			className={cn("flex flex-col [gap:inherit]", reorder?.isDragging && "relative z-chrome opacity-60")}
+			className={cn("flex flex-col [gap:inherit]", reorder?.isDragging && "opacity-60")}
 			data-orchestrator-group=""
 			ref={reorder?.setNodeRef}
-			// oxlint-disable-next-line shadcn/no-inline-styles -- dnd-kit sets live drag transform and transition per frame
-			style={reorder ? sortableRowStyle(reorder) : undefined}
 		>
 		<ContextMenu
 			onOpenChange={(open) => {
@@ -2738,7 +2712,7 @@ function SidebarStripButton({
 }) {
 	return (
 		<Tooltip>
-			<TooltipTrigger asChild>
+			<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
 				<Button
 					{...props}
 					aria-current={active ? "page" : undefined}
@@ -3168,9 +3142,8 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session, pinne
 	);
 });
 
-type SessionReorder = Pick<SortableRow, "isDragging" | "listeners" | "setActivatorNodeRef" | "setNodeRef" | "transform" | "transition"> & {
+type SessionReorder = Pick<SortableRow, "isDragging" | "listeners" | "setActivatorNodeRef" | "setNodeRef"> & {
 	attributes?: SortableRow["attributes"];
-	dropTransitionDisabled: boolean;
 };
 
 // One worker-session row. Reads as a link by default; double-click/double-tap
@@ -3204,7 +3177,6 @@ const SessionRow = memo(function SessionRow({
 	reorder?: SessionReorder;
 }) {
 	const { t } = useTranslation();
-	useGrabbingCursor(Boolean(reorder?.isDragging));
 	const display = useContext(SessionRowDisplayContext);
 	const detailed = display.detailed;
 	const detailedRowClass = tree ? "h-12 p-1.5" : "h-12 py-0 pl-1.5 pr-2";
@@ -3416,7 +3388,7 @@ const SessionRow = memo(function SessionRow({
 						detailed ? detailedRowClass : cn("h-8 py-0 pr-1", tree ? "pl-0.5" : "pl-1"),
 						active && "text-foreground",
 					)}
-					data-session-row=""
+					data-session-row={sessionUiKey(session.id, session.hostId)}
 				>
 					<NavRowHighlight active={active} />
 					{detailed ? (
@@ -3446,10 +3418,9 @@ const SessionRow = memo(function SessionRow({
 			<ContextMenuTrigger asChild>
 				<HoverCardTrigger asChild>
 				<SidebarMenuSubItem
-					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5", reorder?.isDragging && "z-chrome cursor-grabbing opacity-60")}
+					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5", reorder?.isDragging && "opacity-60")}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					ref={rowNodeRef}
-					style={reorder ? sortableRowStyle(reorder) : undefined}
 					{...preview.triggerProps}
 				>
 				{/* No layout animation: a new or resorted session takes its final slot in
@@ -3461,7 +3432,7 @@ const SessionRow = memo(function SessionRow({
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
-					data-session-row=""
+					data-session-row={sessionUiKey(session.id, session.hostId)}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					data-preview-open={preview.open ? "" : undefined}
 					onFocusCapture={prefetchMenu}

@@ -56,7 +56,6 @@ import { composerOpening } from "./composerOpening";
 import { useCardGlide } from "./cardGlide";
 import { useFlag } from "./flag";
 import { useComposerPadding } from "./useComposerPadding";
-import { McpServerNotice } from "./McpServerNotice";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
 import { useChatKeyboard } from "./useChatKeyboard";
 import { ConversationTitle } from "./ConversationTitle";
@@ -64,13 +63,13 @@ import { conversationProjectLabel } from "./conversationHeaderModel";
 import { chatSheetRoute, type ChatSheetEntry } from "./chatSheetRegistry";
 import { conversationMenuGroups, type CloudConversationMenuAction, type ConversationMenuAction, type ConversationMenuGroup } from "./conversationMenuModel";
 import { shouldAutoResume } from "./autoResume";
-import { controllerStoppedBanner, errorBanner, mcpNoticeKey, reauthBanner, rolledBackBanner, threadBanner, type BannerCopy } from "./conversationBanners";
+import { controllerStoppedBanner, errorBanner, reauthBanner, rolledBackBanner, threadBanner, type BannerCopy } from "./conversationBanners";
 import { contextReadout } from "./conversationChrome";
 import { conversationActionError, conversationActionUnsupported } from "./conversationErrors";
 import { providerCatalogLive, turnOptionsLoadFor } from "./turnOptionsCatalog";
 import { TURN_SETTINGS_POLL_MS } from "./conversationPoll";
 import { useForeground } from "../useForeground";
-import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
+import { activeTurn, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
@@ -1382,9 +1381,6 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// A V2 orchestrator's empty chat leads with its objective, and its composer addresses it by name.
 	const emptyHeading = orchestratorFace?.objective ?? orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: hasProjectWorkers } : undefined);
 	const idlePlaceholder = orchestratorFace ? `Message ${orchestratorFace.name}…` : orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
-	const brokenServers = brokenMcpServers(snapshot);
-	// Once per run of the session, like the desktop: a restart starts its tool servers again.
-	const noticeKey = mcpNoticeKey(currentHostId, session.id, "createdAt" in session ? session.createdAt : undefined);
 	const rolledBack = snapshot.turns.filter((turn) => turn.rolledBack).length;
 	const compactSupported = can(snapshot, "compaction") && !conversationActionUnsupported("compact", conversation.actionCodes.compact);
 	const steerUnsupported = conversationActionUnsupported("steer", conversation.actionCodes.steer);
@@ -1587,7 +1583,6 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			{editingMessage ? <View style={{ height: chatKeyboard.restingInset }} /> : null}
 			</>}
 			composer={<>
-			{switchCardShown ? null : <McpServerNotice key={noticeKey} noticeKey={noticeKey} servers={brokenServers} visible={chatFocused} />}
 			{/* While a send carries an agent switch, the line desktop draws in the
 			    transcript; the daemon's own marker replaces it once it lands. */}
 			{agentSwitchSending ? <View style={styles.switchingLine}><ProviderSwitchLine switching /></View> : null}
