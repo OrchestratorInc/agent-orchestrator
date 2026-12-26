@@ -5906,7 +5906,10 @@ export function Timeline({
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return { listed: folded, every };
 	}, [batchedReports, collapseEmptyTurns, controllerStopped, endedSpawns, find.gapBeforeSequence, hideWakeTurns, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, snapshot, wakeTurnIds, subagentSessions, timelineItems, workerUpdateIndex, workerUpdates]);
-	const { visibleGroups, tailBot } = useMemo(() => collapseEmptyModeSwitches(grouped.listed), [grouped]);
+	const { visibleGroups, tailBot } = useMemo(() => {
+		const collapsed = collapseEmptyModeSwitches(grouped.listed);
+		return { ...collapsed, visibleGroups: withLiveRowLast(collapsed.visibleGroups, hideWakeTurns) };
+	}, [grouped, hideWakeTurns]);
 	const groups = useStableList(visibleGroups, groupKey, sameGroup);
 	// Read from every group, not the mounted ones: the timeline is virtualized, and the
 	// panel lists a child whose turn has scrolled far out of view.
@@ -7700,7 +7703,8 @@ export function Timeline({
 							return (
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
-									group={turn}
+									group={turn.liveRowOf ?? turn}
+									liveRowOnly={Boolean(turn.liveRowOf)}
 									replyStart={replyStartFor(turn.items)}
 									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
 									harness={snapshot.harness}
@@ -8113,6 +8117,7 @@ const LIVE_ROW_EXIT_MS = MOTION_MS.fast;
  */
 const TurnGroup = memo(function TurnGroup({
 	group,
+	liveRowOnly = false,
 	replyStart,
 	reserveWorkingRow,
 	harness,
@@ -8157,6 +8162,7 @@ const TurnGroup = memo(function TurnGroup({
 	hideWakeTurns = false,
 }: {
 	group: TimelineGroup;
+	liveRowOnly?: boolean;
 	replyStart?: number;
 	reserveWorkingRow: boolean;
 	harness: string;
@@ -8583,7 +8589,7 @@ const TurnGroup = memo(function TurnGroup({
 	// from setup to work does not move anything.
 	const idleTask = group.responseSwitch ? t("status.working") : tailIsReply ? undefined : "Thinking";
 	const workingRow =
-		startup || showsLiveRow ? (
+		(startup || showsLiveRow) && (liveRowOnly || !group.liveRowBelow) ? (
 			<LiveResponseStatus
 				entranceKey={`live:${group.key}`}
 				startedAt={group.liveStartedAt}
@@ -8607,7 +8613,7 @@ const TurnGroup = memo(function TurnGroup({
 				{startup?.failed ? <SessionStartup {...startup} /> : null}
 			</LiveResponseStatus>
 		) : null;
-	const workingAboveReply = group.responseSwitch && !bubbleReplies;
+	const workingAboveReply = group.responseSwitch && !bubbleReplies && !liveRowOnly;
 	if (workingAboveReply && workingRow) body.push(<div key="response-working">{workingRow}</div>);
 	const outcome = group.outcome;
 	// "Worked for" heads every settled turn with how long it ran. With work to fold it
@@ -8723,7 +8729,7 @@ const TurnGroup = memo(function TurnGroup({
 				onOpenFile={onOpenFile}
 				onOpenArtifact={onOpenArtifact}
 			>
-			{body}
+			{liveRowOnly ? null : body}
 			{reserveWorkingRow && bubbleReplies && !workingRow && group.items.some((item) =>
 				item.kind === "message" && (item.delivery === "sending" || item.delivery === "accepted")
 			) ? <div aria-hidden="true" className="bot-working-label chat-bubble invisible text-sm leading-body-md">&nbsp;</div> : null}
@@ -8741,7 +8747,7 @@ const TurnGroup = memo(function TurnGroup({
 							reducedMotion={Boolean(reducedMotion)}
 							// Under a reply, sit where that reply's action row will (its 4px
 							// gap, not the turn's 10px).
-							className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}
+							className={cn("overflow-hidden", tailIsReply && !liveRowOnly && "-mt-1.5")}
 						>
 							{workingRow}
 						</LiveRowPresence>
@@ -8753,7 +8759,7 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan && !bubbleReplies ? (
+			{group.plan && !bubbleReplies && !liveRowOnly ? (
 				<TurnPlan
 					plan={group.plan}
 					live={group.live && !quiet}
@@ -8774,7 +8780,7 @@ const TurnGroup = memo(function TurnGroup({
 					rollbackDisabled={rollbackDisabled}
 				/>
 			) : null}
-			{group.switchPending ? <ProviderSwitchMarker activity={{ createdAt: group.outcome?.completedAt ?? "", detail: { event: "provider_switch", switching: true } }} /> : null}
+			{group.switchPending && !liveRowOnly ? <ProviderSwitchMarker activity={{ createdAt: group.outcome?.completedAt ?? "", detail: { event: "provider_switch", switching: true } }} /> : null}
 			{group.outcome && group.outcome.state !== "completed" && endsWithOutcome && !loginNoteMessageId ? (
 				<TurnOutcome
 					state={group.outcome.state}
@@ -9268,6 +9274,8 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		a.live === b.live &&
 		a.awaited === b.awaited &&
 		a.answered === b.answered &&
+		a.liveRowBelow === b.liveRowBelow &&
+		(a.liveRowOf === b.liveRowOf || Boolean(a.liveRowOf && b.liveRowOf && sameGroup(a.liveRowOf, b.liveRowOf))) &&
 		a.switchReplacesOutcome === b.switchReplacesOutcome &&
 		a.switchPending === b.switchPending &&
 		sameContent(a.responseSwitch, b.responseSwitch) &&
@@ -9603,6 +9611,10 @@ type TimelineGroup = {
 	awaited?: boolean;
 	/** The user answered an earlier question after the last thing this live wake said. */
 	answered?: boolean;
+	/** Rows arrived after this live turn, so its working row draws in the chat's last row. */
+	liveRowBelow?: true;
+	/** That last row: the turn whose working row it draws. */
+	liveRowOf?: TimelineGroup;
 	outcome?: {
 		/**
 		 * `unknown`: the controller stopped while the turn ran, so nothing reported how it ended.
@@ -10161,6 +10173,26 @@ function mergeQueuedPullRequestFeedback(groups: TimelineGroup[], queued: Readonl
 		runPullRequest = pullRequest;
 	}
 	return merged.length === groups.length ? groups : merged;
+}
+
+/** A live turn's working row goes under what arrived after the turn, as the chat's last row. */
+function withLiveRowLast(groups: TimelineGroup[], quietWork: boolean): TimelineGroup[] {
+	const at = groups.findLastIndex((group) => group.live && !group.folded && (!quietWork || group.awaited || Boolean(group.liveProviderFailure)));
+	const turn = groups[at];
+	if (!turn || turn.items.length === 0 || turn.liveStartupLabel) return groups;
+	if (!groups.slice(at + 1).some((group) => group.items.length > 0)) return groups;
+	const above: TimelineGroup = { ...turn, liveRowBelow: true };
+	const row: TimelineGroup = {
+		key: `${turn.key}:live-row`,
+		turnId: turn.turnId,
+		anchor: groups.at(-1)!.anchor + 0.0005,
+		items: [],
+		live: true,
+		liveStartedAt: turn.liveStartedAt,
+		awaited: turn.awaited,
+		liveRowOf: above,
+	};
+	return [...groups.slice(0, at), above, ...groups.slice(at + 1), row];
 }
 
 function collapseEmptyModeSwitches(groups: TimelineGroup[]) {
