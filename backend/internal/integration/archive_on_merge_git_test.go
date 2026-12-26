@@ -132,6 +132,85 @@ func requireGone(t *testing.T, path string) {
 	}
 }
 
+func TestKillKeepsUntrackedFilesHiddenByGitConfig(t *testing.T) {
+	for _, moveBlocked := range []bool{false, true} {
+		t.Run("move blocked="+strconv.FormatBool(moveBlocked), func(t *testing.T) {
+			s := newGitStack(t)
+			runGit(t, s.git, s.repo, "config", "status.showUntrackedFiles", "no")
+			rec := s.spawnWorker(t, "")
+			work := filepath.Join(rec.Metadata.WorkspacePath, "new.go")
+			writeFile(t, work, "package x\n")
+			if moveBlocked {
+				writeFile(t, filepath.Join(filepath.Dir(s.repo), "managed", ".discarded"), "")
+			}
+
+			if freed, err := s.manager.Kill(context.Background(), rec.ID); err != nil || freed {
+				t.Fatalf("Kill = freed %v, err %v; want the worktree kept", freed, err)
+			}
+			if _, err := os.Stat(work); err != nil {
+				t.Fatalf("uncommitted file after Kill: %v, want it kept", err)
+			}
+		})
+	}
+}
+
+func TestKillKeepsSubmoduleWorkHiddenByGitSettings(t *testing.T) {
+	for _, work := range []string{"", "new file", "nested edit", "missing git link", "unpushed commit"} {
+		t.Run("work="+work, func(t *testing.T) {
+			s := newGitStack(t)
+			globalConfig := filepath.Join(t.TempDir(), "gitconfig")
+			writeFile(t, globalConfig, "[user]\n\tname = Ao\n\temail = ao@example.com\n[protocol \"file\"]\n\tallow = always\n[status]\n\tshowUntrackedFiles = no\n")
+			t.Setenv("GIT_CONFIG_GLOBAL", globalConfig)
+			addSubmodule := func(dir, source, name string) {
+				runGit(t, s.git, dir, "submodule", "add", "-q", source, name)
+				runGit(t, s.git, dir, "config", "-f", ".gitmodules", "submodule."+name+".ignore", "all")
+				runGit(t, s.git, dir, "add", ".gitmodules")
+				runGit(t, s.git, dir, "commit", "-qm", "add "+name)
+			}
+			library := filepath.Join(t.TempDir(), "library")
+			runGit(t, s.git, s.repo, "clone", "-q", s.repo, library)
+			writeFile(t, filepath.Join(library, "lib.go"), "package lib\n")
+			runGit(t, s.git, library, "add", ".")
+			runGit(t, s.git, library, "commit", "-qm", "library")
+			outer := filepath.Join(t.TempDir(), "outer")
+			runGit(t, s.git, s.repo, "clone", "-q", s.repo, outer)
+			addSubmodule(outer, library, "inner")
+			rec := s.spawnWorker(t, "")
+			worktree := rec.Metadata.WorkspacePath
+			addSubmodule(worktree, outer, "lib")
+			runGit(t, s.git, worktree, "submodule", "update", "-q", "--init", "--recursive")
+
+			changed := filepath.Join(worktree, "lib", "new.go")
+			if work == "nested edit" {
+				changed = filepath.Join(worktree, "lib", "inner", "lib.go")
+			}
+			if work != "" {
+				writeFile(t, changed, "package changed\n")
+			}
+			if work == "missing git link" {
+				if err := os.Remove(filepath.Join(worktree, "lib", ".git")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if work == "unpushed commit" {
+				runGit(t, s.git, filepath.Dir(changed), "add", ".")
+				runGit(t, s.git, filepath.Dir(changed), "commit", "-qm", "local")
+				runGit(t, s.git, worktree, "add", "-f", "lib")
+				runGit(t, s.git, worktree, "commit", "-qm", "use it")
+			}
+
+			if freed, err := s.manager.Kill(context.Background(), rec.ID); err != nil || freed != (work == "") {
+				t.Fatalf("Kill = freed %v, err %v; want freed %v", freed, err, work == "")
+			}
+			if work == "" {
+				requireGone(t, worktree)
+			} else if _, err := os.Stat(changed); err != nil {
+				t.Fatalf("submodule work after Kill: %v, want it kept", err)
+			}
+		})
+	}
+}
+
 // Archiving removes the worktree, never the session branch: commits that were
 // never pushed stay reachable in the project repository.
 func TestKillKeepsTheSessionBranchAndItsUnpushedCommits(t *testing.T) {

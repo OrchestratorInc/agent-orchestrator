@@ -76,9 +76,13 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		staged, _, _ := strings.Cut(link, " ")
 		dir := filepath.Join(path, filepath.FromSlash(name))
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+			// Without its git link, git reports nothing about the files in it.
+			if files, err := os.ReadDir(dir); len(files) > 0 || (err != nil && !errors.Is(err, os.ErrNotExist)) {
+				return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
+			}
 			continue // Not checked out.
 		}
-		status, err := w.run(ctx, w.binary, "-C", dir, "status", "--porcelain", "--ignore-submodules=none")
+		status, err := w.run(ctx, w.binary, "-C", dir, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")
 		if err != nil {
 			return err
 		}
@@ -91,7 +95,12 @@ func (w *Workspace) checkSubmodules(ctx context.Context, path string) error {
 		if len(status) > 0 {
 			return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
 		}
-		for _, tip := range []string{"HEAD", staged} {
+		tips := []string{"HEAD"}
+		// A staged commit that the submodule does not have was not made here.
+		if _, err := w.run(ctx, w.binary, "-C", dir, "cat-file", "-e", staged+"^{commit}"); err == nil {
+			tips = append(tips, staged)
+		}
+		for _, tip := range tips {
 			unpushed, err := w.run(ctx, w.binary, "-C", dir, "rev-list", "--max-count=1", tip, "--not", "--remotes")
 			if err != nil || (len(unpushed) > 0 && !bytes.Contains(fetched, bytes.TrimSpace(unpushed))) {
 				return errors.Errorf("%w: %s", ports.ErrTransferSubmodule, name)
