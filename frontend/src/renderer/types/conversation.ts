@@ -1329,9 +1329,10 @@ export function isUserQueuePrompt(item: ConversationItem): item is ConversationM
 /**
  * Turn ids the timeline does not draw, because their message shows elsewhere.
  *
- * The user's prompts for queued turns live in the dock until dispatch. Other
- * automation messages have no dock row, so their queued feedback stays visible
- * in the timeline. Turns cancelled from the dock must not reappear after refresh.
+ * The user's prompts for queued turns live in the dock until dispatch. What
+ * others sent is not hidden here: a session chat lists it in the dock too and
+ * leaves it out itself, and any other chat draws it in the timeline. Turns
+ * cancelled from the dock must not reappear after refresh.
  *
  * A message the agent refused for its login waited for the login, and once it
  * is sent again its copy is that message: the refused original is not drawn

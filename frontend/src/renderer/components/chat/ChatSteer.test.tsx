@@ -549,7 +549,7 @@ describe("ChatWorkspace steering", () => {
 			/>,
 		);
 		const dock = screen.getByTestId("queued-message-dock");
-		expect(within(dock).getByText("2 Queued Messages")).toBeVisible();
+		expect(within(dock).getByText("2 waiting")).toBeVisible();
 		expect(within(dock).getByText("first queued")).toBeVisible();
 		expect(within(dock).getByText("second queued")).toBeVisible();
 		expect(screen.queryByText("Queued · sends when the agent finishes")).not.toBeInTheDocument();

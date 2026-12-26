@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
 	DndContext,
@@ -13,10 +13,11 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, Trash2 } from "@/components/app-icons";
+import { Bot, ChevronDown, ChevronRight, Circle, CircleAlert, CornerDownLeft, GitPullRequest, GripVertical, Pencil, Trash2 } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import type { ConversationContentSummary, ConversationMessage } from "../../types/conversation";
@@ -27,6 +28,9 @@ import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { withoutAnnotationPlaceholder } from "./ChatTimelineItems";
+import { markdownPreviewLines } from "./AsideMarker";
+import { AutomationMessage, automationOf, pullRequestBursts, pullRequestFeedbackOf } from "./AutomationMessage";
+import { AgentProse, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from "../../../shared/browser-annotations";
 import { formatFileChatReference } from "../../../shared/file-annotations";
 
@@ -37,6 +41,9 @@ export type QueuedMessage = {
 	/** Sent but not yet confirmed by the daemon: shown at once, with no actions until it has a turn id. */
 	pending?: boolean;
 };
+
+/** A queued turn that holds only what someone else sent: another agent's message, or a PR event. */
+export type QueuedRelay = { turnId: string; messages: ConversationMessage[] };
 
 const QUEUE_DOCK_VISIBLE_ROWS = 5;
 const REORDER_ACTIVATION_DISTANCE = 4;
@@ -423,6 +430,124 @@ function QueuedMessageRowContent({
 	);
 }
 
+/** Who sent a relayed message and what it says, without the sender prefix its text may carry. */
+function relayParts(message: ConversationMessage): { name?: string; body: string } {
+	const updates = workerUpdatesOf(message);
+	if (updates.length === 1) return updates[0]!;
+	const via = relayedVia(message);
+	return { name: via?.name || message.senderLabel, body: via?.body ?? message.text };
+}
+
+/**
+ * One row for what someone else sent, on the dock's grid: a glyph for its kind,
+ * one line of it, and everything it says a click away. It has no actions: only
+ * the user's own messages can be steered, edited or deleted.
+ */
+function QueuedRelayFrame({ turnId, icon: Icon, hiddenFromView, portalContainer, label, details }: {
+	turnId: string;
+	icon: typeof Bot;
+	hiddenFromView?: boolean;
+	portalContainer?: HTMLElement | null;
+	label: ReactNode;
+	details: ReactNode;
+}) {
+	const [open, setOpen] = useState(false);
+	const labelId = useId();
+	return (
+		<div
+			className={cn("queue-dock-row relative w-full min-w-0 max-w-full overflow-hidden", details && "group/queued-relay")}
+			data-testid={`queued-relay-${turnId}`}
+			aria-hidden={hiddenFromView ? true : undefined}
+			inert={hiddenFromView ? true : undefined}
+		>
+			<Popover open={open} onOpenChange={setOpen}>
+				{details ? (
+					<PopoverTrigger asChild>
+						{/* The whole row opens it. A link in the row sits above this, so it still opens. */}
+						<Pressable aria-labelledby={labelId} className="absolute inset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring" />
+					</PopoverTrigger>
+				) : null}
+				<div className="queue-dock-row-content flex h-10 w-full min-w-0 items-center gap-2.5 overflow-hidden px-3 text-xs leading-relaxed text-muted-foreground">
+					<Icon aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
+					<div id={labelId} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+						{label}
+					</div>
+					{details ? (
+						<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 group-hover/queued-relay:text-foreground", open && "rotate-90")} />
+					) : null}
+				</div>
+				{details ? (
+					<PopoverContent
+						side="top"
+						align="start"
+						collisionPadding={12}
+						portalContainer={portalContainer}
+						className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) overflow-y-auto"
+						data-testid={`queued-relay-details-${turnId}`}
+					>
+						{details}
+					</PopoverContent>
+				) : null}
+			</Popover>
+		</div>
+	);
+}
+
+function QueuedRelayRow({ relay, lead, burst, hiddenFromView, portalContainer }: {
+	relay: QueuedRelay;
+	/** The message the row is drawn for, and the PR feedback burst it leads, if any. */
+	lead: ConversationMessage;
+	burst?: readonly ConversationMessage[];
+	hiddenFromView?: boolean;
+	portalContainer?: HTMLElement | null;
+}) {
+	const { t } = useTranslation();
+	if (pullRequestFeedbackOf(lead)) {
+		return (
+			<AutomationMessage
+				message={lead}
+				queued
+				burst={burst}
+				fallback={null}
+				pullRequestRow={(heading, details) => (
+					<QueuedRelayFrame
+						turnId={relay.turnId}
+						icon={GitPullRequest}
+						hiddenFromView={hiddenFromView}
+						portalContainer={portalContainer}
+						label={<span className="min-w-0 truncate">{heading}</span>}
+						details={details ? <div className="divide-y divide-border">{details}</div> : null}
+					/>
+				)}
+			/>
+		);
+	}
+	const { name, body } = relayParts(lead);
+	return (
+		<QueuedRelayFrame
+			turnId={relay.turnId}
+			icon={lead.senderSessionId ? Bot : CircleAlert}
+			hiddenFromView={hiddenFromView}
+			portalContainer={portalContainer}
+			label={
+				<>
+					<span className="max-w-1/2 shrink-0 truncate font-medium text-foreground">{name || t("composerMenu.automation")}</span>
+					<span className="min-w-0 truncate group-hover/queued-relay:text-foreground">
+						{oneLine(markdownPreviewLines(body).join(" "), ROW_QUOTE_LENGTH)}
+					</span>
+				</>
+			}
+			details={
+				<div className="flex min-w-0 flex-col gap-3 p-3">
+					{relay.messages.map((message) => automationOf(message)
+						? <AutomationMessage key={message.id} message={message} queued fallback={null} />
+						: <AgentProse key={message.id} text={relayParts(message).body} />)}
+				</div>
+			}
+		/>
+	);
+}
+
 function SortableQueuedMessageRow({
 	turnId,
 	message,
@@ -544,8 +669,12 @@ function SortableQueuedMessageRow({
 	);
 }
 
+const NO_RELAYS: readonly QueuedRelay[] = [];
+
 export const QueuedMessageDock = memo(function QueuedMessageDock({
 	messages,
+	relays = NO_RELAYS,
+	relayDetailsContainer,
 	disabled,
 	sending,
 	editingTurnId,
@@ -566,6 +695,10 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	attachmentSource,
 }: {
 	messages: QueuedMessage[];
+	/** What others sent that waits too, listed above the user's own messages and counted with them. */
+	relays?: readonly QueuedRelay[];
+	/** Where a row's detail mounts: the chat's fullscreen element while there is one, as the browser draws nothing outside it. */
+	relayDetailsContainer?: HTMLElement | null;
 	/** Where rows read attached images from; without it, images show by name. */
 	attachmentSource?: QueuedAttachmentSource;
 	disabled?: boolean;
@@ -594,7 +727,18 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	steeringTurnIds?: ReadonlySet<string>;
 	steerErrors?: Readonly<Record<string, string>>;
 }) {
-	const [expanded, setExpanded] = useState(true);
+	const { t } = useTranslation();
+	// Back-to-back feedback for one PR is one row, as it is one line in the chat.
+	const relayRows = useMemo(() => {
+		const bursts = pullRequestBursts(relays.flatMap((relay) => relay.messages));
+		return relays.flatMap((relay) => {
+			const lead = relay.messages.find((message) => bursts.get(message.id) !== null);
+			return lead ? [{ relay, lead, burst: bursts.get(lead.id) ?? undefined }] : [];
+		});
+	}, [relays]);
+	const count = messages.length + relayRows.length;
+	// A long queue opens folded, so it does not stand between the reader and the chat.
+	const [expanded, setExpanded] = useState(() => count <= QUEUE_DOCK_VISIBLE_ROWS || Boolean(editingTurnId));
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [displayOrder, setDisplayOrder] = useState<string[] | null>(null);
 	const [hoverSteerSuppressed, setHoverSteerSuppressed] = useState(false);
@@ -633,7 +777,6 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		[],
 	);
 
-	const count = messages.length;
 	const hasMore = count > 1;
 	const isOpen = !hasMore || expanded;
 	const expandedRows = Math.min(count, QUEUE_DOCK_VISIBLE_ROWS);
@@ -843,7 +986,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 					<span
 						className="inline-block w-fit"
 					>
-						{count} Queued {count === 1 ? "Message" : "Messages"}
+						{t("chat.queue.waiting", { count })}
 					</span>
 					{editingTurnId ? " · editing" : ""}
 				</span>
@@ -876,6 +1019,17 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 									isOpen && count >= QUEUE_DOCK_VISIBLE_ROWS && "queue-dock-scroll-active",
 								)}
 							>
+								{relayRows.map(({ relay, lead, burst }, index) => (
+									<QueuedRelayRow
+										key={relay.turnId}
+										relay={relay}
+										lead={lead}
+										burst={burst}
+										// Folded, the dock keeps one row in view: the user's next message, or else the first of these.
+										hiddenFromView={!isOpen && (messages.length > 0 || index !== 0)}
+										portalContainer={relayDetailsContainer}
+									/>
+								))}
 								{displayMessages.map(({ turnId, message, pending, resetContext }, index) => {
 									const steering = steeringTurnIds?.has(turnId) ?? false;
 									const deleting = cancelPendingTurnId === turnId;

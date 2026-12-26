@@ -855,7 +855,7 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 		</SenderBubble>
 	);
 	return session.kind === "orchestrator" && workspace.identity && href ? (
-		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} fallback={row}>
+		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} queued={queued} fallback={row}>
 			<Folded watch={update.body}>
 				<AgentProse text={update.body} />
 			</Folded>
@@ -973,10 +973,10 @@ function BriefSummary({ messageId, title, body, open, onOpenChange }: {
 	);
 }
 
-function OrchestratorSender({ workspace, href, kind, createdAt, fallback, children }: { workspace: WorkspaceSummary; href: string; kind: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
+function OrchestratorSender({ workspace, href, kind, createdAt, queued, fallback, children }: { workspace: WorkspaceSummary; href: string; kind: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
 	const bot = useProjectOrchestratorBot(workspace);
 	if (!bot) return <>{fallback}</>;
-	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={kind} createdAt={createdAt}>{children}</SenderBubble>;
+	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={kind} createdAt={createdAt} queued={queued}>{children}</SenderBubble>;
 }
 
 // The name a sender gets once `ao send` (sender) and the daemon (senderName) have cleaned and cut it.

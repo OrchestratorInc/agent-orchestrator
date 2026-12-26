@@ -335,6 +335,7 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Ajoutez un message pendant que {{agent}} se prépare",
 	"chat.queue.resumePlaceholder": "Envoyez un message pour reprendre la file d’attente",
+	"chat.queue.waiting": "{{count}} en attente",
 	"chat.accountSwitching": "Changement de compte…",
 	"chat.controller.openElsewhere": "Ouverte ailleurs",
 	"chat.controller.couldNotConnect": "Impossible de se connecter à l’agent",
