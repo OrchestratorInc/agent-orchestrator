@@ -811,6 +811,10 @@ func (c *movedChat) ChatMidTurn(context.Context, domain.SessionID) (bool, error)
 	return c.midTurn, nil
 }
 
+func (c *movedChat) HasChatMessage(_ context.Context, _ domain.SessionID, clientMessageID string) (bool, error) {
+	return slices.Contains(c.relayIDs, clientMessageID), nil
+}
+
 func (c *movedChat) NoteUnsentForMove(_ context.Context, _ domain.SessionID, _ string, message domain.SessionTransferMessage) error {
 	c.noted = append(c.noted, message.Text)
 	return nil
@@ -889,5 +893,18 @@ func TestPrepareTransferKeepsAChatsQuestionAndQueue(t *testing.T) {
 	}
 	if !slices.Equal(chat.noted, []string{"elsewhere"}) {
 		t.Fatalf("noted %q; want the other agent's message reported once", chat.noted)
+	}
+
+	stale := movedQueue{Key: "earlier", Messages: []domain.SessionTransferMessage{{Text: "first"}}}
+	if err := m.writeMovedQueue(rec.ID, stale); err != nil {
+		t.Fatal(err)
+	}
+	chat.relayIDs = []string{stale.returnKey()}
+	chat.queue = []domain.SessionTransferMessage{{Text: "first"}}
+	if _, err := m.holdChatForMove(ctx, rec, "tragain000", true); err != nil {
+		t.Fatal(err)
+	}
+	if queue, err := m.readMovedQueue(rec.ID); err != nil || len(queue.Messages) != 1 {
+		t.Fatalf("saved %+v, %v; want a message the chat already took back kept once", queue.Messages, err)
 	}
 }

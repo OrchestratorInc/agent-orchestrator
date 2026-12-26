@@ -8104,6 +8104,9 @@ func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if turn, err := h.st.TurnByProviderID(ctx, h.ctrl.ConversationID(), "provider-turn-1"); err != nil || turn.State != domain.TurnStateInterrupted {
+		t.Fatalf("stopped turn = %q, %v; want interrupted", turn.State, err)
+	}
 	if len(kept) != 2 || !strings.Contains(kept[0].Text, "Ask again") || kept[1].Text != "keep me" || !kept[1].AuthoredByUser {
 		t.Fatalf("kept %+v; want the closed question and the queued message", kept)
 	}

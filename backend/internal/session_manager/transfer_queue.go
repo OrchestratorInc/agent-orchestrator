@@ -20,6 +20,7 @@ type ChatMover interface {
 	ChatMidTurn(ctx context.Context, id domain.SessionID) (bool, error)
 	HoldChatForMove(ctx context.Context, id domain.SessionID, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error
 	AbortChatHandoff(id domain.SessionID)
+	HasChatMessage(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, error)
 	NoteUnsentForMove(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error
 }
 
@@ -88,6 +89,10 @@ func (m *Manager) writeMovedQueue(id domain.SessionID, queue movedQueue) error {
 	return writeFileAtomic(path, queue)
 }
 
+func (q movedQueue) returnKey() string {
+	return fmt.Sprintf("transfer:%s:returned:%d", q.Key, len(q.Messages))
+}
+
 // holdChatForMove closes a chat to new messages and saves its queue. reopen undoes the closing.
 func (m *Manager) holdChatForMove(ctx context.Context, rec domain.SessionRecord, transferID string, stopTurn bool) (reopen func(), err error) {
 	chat, ok := m.chat.(ChatMover)
@@ -101,6 +106,14 @@ func (m *Manager) holdChatForMove(ctx context.Context, rec domain.SessionRecord,
 			return err
 		}
 		before = &queue
+		if len(queue.Messages) > 0 {
+			// The chat may have taken this one back without the file being updated.
+			if returned, err := chat.HasChatMessage(ctx, rec.ID, queue.returnKey()); err != nil {
+				return err
+			} else if returned {
+				queue.Messages = queue.Messages[1:]
+			}
+		}
 		for i := range messages {
 			if messages[i].ForAgent == rec.Harness {
 				messages[i].ForAgent = ""
@@ -128,7 +141,7 @@ func (m *Manager) returnMovedQueue(id domain.SessionID) {
 	if m.dataDir == "" {
 		return
 	}
-	if _, err := os.Stat(m.movedQueuePath(id)); err != nil {
+	if queue, err := m.readMovedQueue(id); err == nil && len(queue.Messages) == 0 {
 		return
 	}
 	base := m.backgroundContext
@@ -173,20 +186,31 @@ func (m *Manager) returnMovedQueueOnce(ctx context.Context, id domain.SessionID)
 		return err
 	}
 	for len(queue.Messages) > 0 {
-		message := queue.Messages[0]
-		key := fmt.Sprintf("transfer:%s:returned:%d", queue.Key, len(queue.Messages))
+		message, rest := queue.Messages[0], movedQueue{Key: queue.Key, Messages: queue.Messages[1:]}
+		// A terminal cannot tell a repeated message apart, so it leaves the file before it is typed.
+		terminal := message.ForAgent == "" && domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat
+		if terminal {
+			if err := m.writeMovedQueue(id, rest); err != nil {
+				return err
+			}
+		}
 		if message.ForAgent != "" {
-			err = m.noteUnsent(ctx, id, key, message)
+			err = m.noteUnsent(ctx, id, queue.returnKey(), message)
 		} else {
-			err = m.send(ctx, id, message.Text, key, movedMessageOptions(message))
+			err = m.send(ctx, id, message.Text, queue.returnKey(), movedMessageOptions(message))
 		}
 		if err != nil {
+			if terminal {
+				err = errors.Join(err, m.writeMovedQueue(id, queue))
+			}
 			return err
 		}
-		queue.Messages = queue.Messages[1:]
-		if err := m.writeMovedQueue(id, queue); err != nil {
-			return err
+		if !terminal {
+			if err := m.writeMovedQueue(id, rest); err != nil {
+				return err
+			}
 		}
+		queue = rest
 	}
 	return nil
 }

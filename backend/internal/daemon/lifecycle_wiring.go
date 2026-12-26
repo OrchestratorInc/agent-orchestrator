@@ -1022,6 +1022,10 @@ func (c chatLauncher) HoldChatForMove(ctx context.Context, id domain.SessionID, 
 	return err
 }
 
+func (c chatLauncher) HasChatMessage(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, error) {
+	return c.svc.HasChatMessage(ctx, id, clientMessageID)
+}
+
 func (c chatLauncher) NoteUnsentForMove(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error {
 	return c.svc.NoteUnsentForMove(ctx, id, key, message)
 }

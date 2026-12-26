@@ -178,7 +178,7 @@ async function followDaemonMove(input: MoveInput, started: DaemonMove): Promise<
 			const code = apiErrorCode(res?.error);
 			if ((!code || HOST_UNREACHABLE_CODES.has(code)) && ++missed < MISSED_READS) continue;
 			// The daemon restarted and forgot the move. Without a transfer on record it had changed nothing.
-			if (move.state === "waiting" && await neverPrepared(source)) throw new MoveError("Orchestrator restarted before the turn ended", "prepare", true, undefined, move.transferId);
+			if (move.state === "waiting" && await neverPrepared(source)) throw new MoveError("Orchestrator restarted before the turn ended", "prepare", await agentRunning(source), undefined, move.transferId);
 			// It may have finished there, so finish or keep it from the banner.
 			throw new MoveError(`${target.label} did not confirm the move`, "receive", false, "RECEIVE_UNCONFIRMED", move.transferId);
 		}
@@ -206,6 +206,11 @@ async function followDaemonMove(input: MoveInput, started: DaemonMove): Promise<
 async function neverPrepared(source: MoveInput["source"]): Promise<boolean> {
 	const res = await source.client.GET("/api/v1/sessions/{sessionId}/transfer", { params: { path: { sessionId: source.sessionId } } }).catch(() => undefined);
 	return Boolean(res?.data && !res.data.movedTo && !res.data.pending);
+}
+
+async function agentRunning(source: MoveInput["source"]): Promise<boolean> {
+	const res = await source.client.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: source.sessionId } } }).catch(() => undefined);
+	return Boolean(res?.data && !res.data.session.isTerminated && res.data.session.activity?.state !== "exited");
 }
 
 const notSignedIn = (agent: string, host: string) => `${agent} isn't signed in on ${host}. Sign in there, then move the session.`;
@@ -312,7 +317,8 @@ async function receive(target: Client, projectId: string, transfer: Transfer, la
 			if (res.error || !res.data) throw apiErrorException(res.error, "The other computer could not start the session");
 			const missed = (transfer.queuedMessages ?? []).slice(res.data.queuedMessages ?? 0);
 			const undelivered = missed.length > 0 ? [`${label} runs an older version that does not take queued messages. Send these again: ${missed.map((message) => message.text).join(" | ")}`] : [];
-			return { sessionId: res.data.session.id, warnings: [...(res.data.warnings ?? []), ...undelivered], resumed: res.data.resumed ?? false };
+			const forOthers = (transfer.otherAgentMessages ?? []).map(({ forAgent, text }) => `Moving this session took a queued message for ${forAgent} off the queue without sending it. Send it to ${forAgent} again if you still need it: ${text}`);
+			return { sessionId: res.data.session.id, warnings: [...(res.data.warnings ?? []), ...undelivered, ...forOthers], resumed: res.data.resumed ?? false };
 		} catch (error) {
 			if (attempt >= 1 || !(error instanceof Unreachable)) throw error;
 		}

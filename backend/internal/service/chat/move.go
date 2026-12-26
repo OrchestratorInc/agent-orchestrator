@@ -82,7 +82,15 @@ func (s *Service) HoldChatForMove(ctx context.Context, id domain.SessionID, stop
 	return controller.holdForMove(ctx, stopTurn, keep)
 }
 
-func (c *Controller) holdForMove(ctx context.Context, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error {
+func (c *Controller) holdForMove(ctx context.Context, stopTurn bool, keep func([]domain.SessionTransferMessage) error) (err error) {
+	if withdrawer, ok := c.conv.(ports.ChatSteerWithdrawer); ok && stopTurn {
+		restore := withdrawer.WithdrawPendingSteers()
+		defer func() {
+			if err != nil && restore != nil {
+				restore()
+			}
+		}()
+	}
 	if !lockWithin(ctx, &c.sendMu, forcedHandoffInterruptLimit) {
 		if !stopTurn {
 			return errors.Join(ErrTurnRunning, ctx.Err())
@@ -109,6 +117,9 @@ func (c *Controller) holdForMove(ctx context.Context, stopTurn bool, keep func([
 	}
 	if err := keepQueueForMove(ctx, c.store, c.conversation.ID, first, keep, c.now()); err != nil {
 		return err
+	}
+	if stopTurn {
+		c.interruptRunningTurns(ctx)
 	}
 	c.mu.Lock()
 	if c.handoff == controllerHandoffNone {
@@ -140,8 +151,9 @@ func (c *Controller) holdStuckChatForMove(ctx context.Context, keep func([]domai
 		return errors.Join(errors.New("the provider did not release its pending send after it was stopped"), stopErr)
 	}
 	defer c.sendMu.Unlock()
+	c.interruptRunningTurns(ctx)
 	if err := keepQueueForMove(ctx, c.store, c.conversation.ID, first, keep, c.now()); err != nil {
-		return errors.Join(err, c.interruptRunningTurns(ctx))
+		return err
 	}
 	c.mu.Lock()
 	c.keepQueuedThroughHandoff = false
@@ -152,12 +164,15 @@ func (c *Controller) holdStuckChatForMove(ctx context.Context, keep func([]domai
 	return nil
 }
 
-func (c *Controller) interruptRunningTurns(ctx context.Context) error {
+// interruptRunningTurns records the stop the user asked for, before the agent's exit reads as a failure.
+func (c *Controller) interruptRunningTurns(ctx context.Context) {
 	running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
 	for _, providerTurnID := range running {
 		err = errors.Join(err, c.store.SettleTurn(ctx, c.conversation.ID, providerTurnID, domain.TurnStateInterrupted, "", c.now()))
 	}
-	return err
+	if err != nil {
+		c.log.Error("failed to record the turns a move stopped", "session", c.sessionID, "error", err)
+	}
 }
 
 func (c *Controller) closedQuestionNote(ctx context.Context) ([]domain.SessionTransferMessage, error) {
@@ -166,6 +181,19 @@ func (c *Controller) closedQuestionNote(ctx context.Context) ([]domain.SessionTr
 		return nil, err
 	}
 	return []domain.SessionTransferMessage{{Text: movedQuestionNote}}, nil
+}
+
+// HasChatMessage reports whether the chat already took a message under this client ID.
+func (s *Service) HasChatMessage(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, error) {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, found, err := s.store.ConversationMessageByClientID(ctx, conversation.ID, clientMessageID)
+	return found, err
 }
 
 // NoteUnsentForMove records in the chat a queued message a move did not send.
