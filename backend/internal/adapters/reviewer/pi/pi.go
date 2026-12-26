@@ -9,20 +9,29 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	agentpi "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/pi"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reviewgateway"
 )
 
 const extensionFilename = "ao-pi-reviewer.ts"
 const manifestPointerFilename = "pi-active-manifest"
+const profileLockFilename = "pi-profile.lock"
+const probePrefix = "pi-probe-"
 
 var requiredFlags = []string{
 	"--no-builtin-tools",
@@ -43,16 +52,14 @@ var extensionSource []byte
 // Reviewer launches Pi's live TUI with only AO's structured review tools.
 type Reviewer struct {
 	resolveBinary func(context.Context) (string, error)
-	runHelp       func(context.Context, string) ([]byte, error)
+	runProbe      func(*exec.Cmd) ([]byte, error)
 }
 
 // New returns the production Pi reviewer adapter.
 func New() *Reviewer {
 	return &Reviewer{
 		resolveBinary: agentpi.ResolvePiBinary,
-		runHelp: func(ctx context.Context, binary string) ([]byte, error) {
-			return aoprocess.CommandContext(ctx, binary, "--help").CombinedOutput()
-		},
+		runProbe:      (*exec.Cmd).CombinedOutput,
 	}
 }
 
@@ -69,7 +76,7 @@ func (r *Reviewer) ReviewPreflight(ctx context.Context, _ string) error {
 	if err != nil {
 		return err
 	}
-	out, err := r.runHelp(ctx, binary)
+	out, err := r.runProbe(aoprocess.CommandContext(ctx, binary, "--help"))
 	if err != nil {
 		return errors.Errorf("run pi --help: %w", err)
 	}
@@ -111,17 +118,41 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("create Pi reviewer session directory: %w", err)
 	}
-	reviewEnv, manifestPointer, err := activateManifest(inv)
+	reviewEnv, err := prepareManifest(inv)
 	if err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("prepare Pi reviewer manifest: %w", err)
 	}
 
+	model := strings.TrimSpace(inv.Config.Model)
+	lock, err := datadirlock.AcquireNamed(ctx, reviewEnv.Root, profileLockFilename, 0)
+	if err != nil && (model != "" || !errors.Is(err, datadirlock.ErrUnsupported)) {
+		return ports.ReviewCommandSpec{}, errors.Errorf("lock Pi reviewer profile: %w", err)
+	}
+	if lock != nil {
+		defer func() { _ = lock.Release() }()
+		if err := removeAbandonedProbes(ctx, reviewEnv.TempRoot, inv.ReviewerID); err != nil {
+			return ports.ReviewCommandSpec{}, errors.Errorf("clean up Pi model checks: %w", err)
+		}
+	}
 	hostDir, hostOK := agentpi.ConfigDirFor(inv.ProjectEnv["PI_CODING_AGENT_DIR"])
-	if !hostOK {
+	if !hostOK || filepath.Clean(hostDir) == filepath.Join(reviewEnv.ConfigRoot, ".pi", "agent") {
 		hostDir = ""
 	}
-	if err := seedHostConfig(ctx, reviewEnv.ConfigRoot, hostDir, hookutil.AtomicWriteFile); err != nil {
+	var plan *seedPlan
+	if model != "" {
+		plan, err = r.checkModel(ctx, inv, reviewEnv, binary, hostDir, model)
+	} else {
+		plan, err = planHostConfig(ctx, reviewEnv.ConfigRoot, hostDir)
+	}
+	if err != nil {
+		return ports.ReviewCommandSpec{}, err
+	}
+	if err := plan.apply(ctx, reviewEnv.ConfigRoot, hookutil.AtomicWriteFile); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("seed Pi reviewer config: %w", err)
+	}
+	manifestPointer, err := activateManifest(reviewEnv)
+	if err != nil {
+		return ports.ReviewCommandSpec{}, err
 	}
 
 	argv := []string{
@@ -141,18 +172,190 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		argv = append(argv, "--append-system-prompt", inv.SystemPromptFile)
 	}
 	argv = append(argv, "--append-system-prompt", policyPath)
+	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
+	agentbase.AppendEffortFlag(&argv, inv.Config, "--thinking")
 	if inv.Prompt != "" {
 		argv = append(argv, inv.Prompt)
 	}
-	envVars := reviewEnv.TUIEnvironment()
-	// Pi prefers PI_CODING_AGENT_DIR over HOME.
-	envVars["PI_CODING_AGENT_DIR"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", "agent")
+	envVars := piEnvironment(reviewEnv)
 	envVars["AO_PI_REVIEW_WORKSPACE"] = inv.WorkspacePath
 	envVars["AO_PI_REVIEW_PROMPT_ROOT"] = inv.TaskPromptRoot
 	envVars["AO_PI_REVIEW_SESSION"] = string(inv.WorkerSessionID)
 	envVars["AO_PI_REVIEW_MANIFEST_POINTER"] = manifestPointer
 	envVars["AO_PI_REVIEW_SIGN_INS"] = filepath.Join(reviewEnv.ConfigRoot, ".pi", signInsFilename)
 	return ports.ReviewCommandSpec{Argv: argv, Env: envVars}, nil
+}
+
+func piEnvironment(env reviewgateway.Environment) map[string]string {
+	vars := env.TUIEnvironment()
+	vars["PI_CODING_AGENT_DIR"] = filepath.Join(env.ConfigRoot, ".pi", "agent")
+	return vars
+}
+
+func removeAbandonedProbes(ctx context.Context, dir, reviewerID string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		id, ok := strings.CutPrefix(entry.Name(), probePrefix)
+		if !entry.IsDir() || !ok || id == "" || strings.Trim(id, "0123456789") != "" {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		info, err := os.Lstat(filepath.Join(path, "reviewer-runtime", reviewerID))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Reviewer) checkModel(ctx context.Context, inv ports.ReviewInvocation, live reviewgateway.Environment, binary, hostDir, model string) (plan *seedPlan, err error) {
+	tmp, err := os.MkdirTemp(live.TempRoot, probePrefix)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if cleanupErr := os.RemoveAll(tmp); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+	probe, err := reviewgateway.PrepareHostTrustedEnvironment(tmp, inv.ReviewerID)
+	if err != nil {
+		return nil, err
+	}
+	reviewer, err := snapshotReviewer(ctx, live.ConfigRoot, probe.ConfigRoot)
+	if err != nil {
+		return nil, err
+	}
+	before, err := snapshotHost(ctx, hostDir)
+	if err != nil {
+		return nil, err
+	}
+	plan, err = planHostConfig(ctx, probe.ConfigRoot, hostDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := plan.apply(ctx, probe.ConfigRoot, hookutil.AtomicWriteFile); err != nil {
+		return nil, errors.Errorf("seed Pi model check: %w", err)
+	}
+	env := agentlaunch.MergeEnv(inv.ProjectEnv, piEnvironment(probe))
+	env = providerkeys.HoldBack(ctx, env, inv.DataDir, string(r.Harness()))
+	agentbase.ApplyEnvOverrides(env, inv.EndpointEnv, runtime.GOOS == "windows")
+	if err := r.probeModel(ctx, binary, probe.WorkingDirectory, env, model); err != nil {
+		return nil, err
+	}
+	after, err := snapshotHost(ctx, hostDir)
+	if err != nil {
+		return nil, err
+	}
+	if !maps.Equal(before, after) {
+		return nil, errors.New("Pi profile changed during model check; retry the review")
+	}
+	plan.reviewer = reviewer
+	return plan, nil
+}
+
+func snapshotReviewer(ctx context.Context, configRoot, probeRoot string) (map[string]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(configRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	if probeRoot != "" {
+		if err := os.MkdirAll(filepath.Join(probeRoot, ".pi", "agent"), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	hashes := map[string]string{}
+	for _, name := range []string{
+		seedMarkerFilename, signInsFilename, "agent/models-store.json",
+		"agent/" + authFile, "agent/" + modelsFile, "agent/" + settingsFile,
+	} {
+		rel := filepath.Join(".pi", name)
+		data, err := root.ReadFile(rel)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		hashes[rel] = contentHash(data)
+		if probeRoot != "" {
+			if err := hookutil.AtomicWriteFile(filepath.Join(probeRoot, rel), data, 0o600); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return hashes, nil
+}
+
+func snapshotHost(ctx context.Context, hostDir string) (map[string]string, error) {
+	if hostDir == "" {
+		return nil, nil
+	}
+	hashes := map[string]string{}
+	for _, name := range []string{authFile, modelsFile, settingsFile} {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := readOptional(filepath.Join(hostDir, name))
+		if err != nil {
+			return nil, err
+		}
+		hashes[name] = optionalHash(data)
+	}
+	return hashes, nil
+}
+
+func (r *Reviewer) probeModel(ctx context.Context, binary, dir string, env map[string]string, model string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	// Pi resolves --models against available models and --model against the full catalog.
+	cmd := aoprocess.CommandContext(ctx, binary, "--offline", "--no-approve", "--no-extensions", "--no-mcp",
+		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files",
+		"--models", model, "--model", model, "--list-models")
+	cmd.Dir = dir
+	cmd.Env = providerkeys.EnvList(agentlaunch.ProcessEnvForLaunchBinary(ctx, binary), env)
+	cmd.WaitDelay = 2 * time.Second
+	aoprocess.ConfigureTreeCancellation(cmd)
+	out, err := r.runProbe(cmd)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return errors.Errorf("check Pi reviewer model: %w", err)
+	}
+	// Pi 1.11 reports unresolved selectors as diagnostics even when --list-models exits zero.
+	listed := false
+	for line := range strings.Lines(string(out)) {
+		if strings.Contains(line, "No models match pattern") || strings.Contains(line, "No models available") ||
+			strings.Contains(line, "Error: Model ") || strings.Contains(line, "Using custom model id.") {
+			return errors.Errorf("Pi reviewer model %q is unavailable or ambiguous; choose a provider/model from pi --list-models", model)
+		}
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "provider" && fields[1] == "model" {
+			listed = true
+		}
+	}
+	if !listed {
+		return errors.New("could not verify the Pi reviewer model: unexpected pi --list-models output")
+	}
+	return nil
 }
 
 // ReviewRestoreCommand restores a recorded Pi reviewer pane by relaunching with
@@ -167,13 +370,17 @@ func (*Reviewer) ReviewMessage(ctx context.Context, inv ports.ReviewInvocation) 
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if _, _, err := activateManifest(inv); err != nil {
+	env, err := prepareManifest(inv)
+	if err != nil {
 		return "", errors.Errorf("prepare Pi reviewer manifest: %w", err)
+	}
+	if _, err := activateManifest(env); err != nil {
+		return "", err
 	}
 	return inv.Prompt, nil
 }
 
-func activateManifest(inv ports.ReviewInvocation) (reviewgateway.Environment, string, error) {
+func prepareManifest(inv ports.ReviewInvocation) (reviewgateway.Environment, error) {
 	tasks := inv.ReviewQueue
 	if len(tasks) == 0 {
 		tasks = []ports.ReviewTask{{RunID: inv.RunID, PRURL: inv.PRURL, TargetSHA: inv.TargetSHA}}
@@ -185,19 +392,19 @@ func activateManifest(inv ports.ReviewInvocation) (reviewgateway.Environment, st
 			TaskPromptFile: inv.TaskPromptFile,
 		})
 	}
-	env, err := reviewgateway.PrepareEnvironment(inv.DataDir, reviewgateway.Manifest{
+	return reviewgateway.PrepareEnvironment(inv.DataDir, reviewgateway.Manifest{
 		ReviewerID: inv.ReviewerID, WorkerSessionID: inv.WorkerSessionID,
 		WorkspacePath: inv.WorkspacePath, TaskPromptRoot: inv.TaskPromptRoot,
 		Tasks: manifestTasks,
 	})
-	if err != nil {
-		return reviewgateway.Environment{}, "", err
-	}
+}
+
+func activateManifest(env reviewgateway.Environment) (string, error) {
 	pointerPath := filepath.Join(env.Root, manifestPointerFilename)
 	if err := hookutil.AtomicWriteFile(pointerPath, []byte(env.ManifestPath+"\n"), 0o600); err != nil {
-		return reviewgateway.Environment{}, "", errors.Errorf("write active manifest pointer: %w", err)
+		return "", errors.Errorf("write active manifest pointer: %w", err)
 	}
-	return env, pointerPath, nil
+	return pointerPath, nil
 }
 
 // ReviewCancel selects Pi's official interactive Escape cancellation key.
@@ -295,47 +502,45 @@ func contentHash(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// seedHostConfig copies the host user's Pi logins (auth.json), custom provider
-// definitions (models.json) and default provider/model selection into the
-// isolated reviewer home, so Pi can authenticate and resolve custom providers
-// (#10825). Files are copied, never linked, so the reviewer cannot modify the
-// user's originals; settings, extensions and other resources are not carried
-// over. Inherited entries the host no longer has are removed again.
-func seedHostConfig(ctx context.Context, configRoot, hostDir string, write func(string, []byte, os.FileMode) error) error {
+type seedPlan struct {
+	reviewer   map[string]string
+	prev, next seedRecord
+	before     map[string]string
+	files      map[string][]byte
+	signIns    []byte
+}
+
+// The probe and the live reviewer must use the same merge, even if the host changes after validation.
+func planHostConfig(ctx context.Context, configRoot, hostDir string) (*seedPlan, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if hostDir == "" {
-		return nil
+		return &seedPlan{}, nil
 	}
 	piDir := filepath.Join(configRoot, ".pi")
 	dstDir := filepath.Join(piDir, "agent")
-	if filepath.Clean(hostDir) == filepath.Clean(dstDir) {
-		return nil
-	}
-	for _, dir := range []string{piDir, dstDir} {
-		if err := ensureRealDir(ctx, dir); err != nil {
-			return err
-		}
+	if err := ensurePiDirs(ctx, piDir); err != nil {
+		return nil, err
 	}
 	markerPath := filepath.Join(piDir, seedMarkerFilename)
 	var marker seedMarker
 	raw, err := readOptional(markerPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if raw != nil {
 		if err := json.Unmarshal(raw, &marker); err != nil {
-			return errors.Errorf("parse %s: %w", seedMarkerFilename, err)
+			return nil, errors.Errorf("parse %s: %w", seedMarkerFilename, err)
 		}
 	}
 	prev, err := marker.settled(dstDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	signIns, err := syncSignIns(ctx, filepath.Join(piDir, signInsFilename), filepath.Join(dstDir, authFile), write)
+	signIns, updatedSignIns, err := planSignIns(ctx, filepath.Join(piDir, signInsFilename), filepath.Join(dstDir, authFile))
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	next := seedRecord{Files: map[string]string{}, Providers: map[string]string{}, OAuth: map[string]bool{}, Defaults: map[string]string{}}
@@ -351,11 +556,11 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string, write func(
 	} {
 		cur, err := readOptional(filepath.Join(dstDir, file.name))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		want, err := file.plan(cur)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if optionalHash(want) != optionalHash(cur) {
 			before[file.name] = optionalHash(cur)
@@ -363,6 +568,36 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string, write func(
 		}
 	}
 
+	return &seedPlan{prev: prev, next: next, before: before, files: planned, signIns: updatedSignIns}, nil
+}
+
+func (p *seedPlan) apply(ctx context.Context, configRoot string, write func(string, []byte, os.FileMode) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p.reviewer != nil {
+		current, err := snapshotReviewer(ctx, configRoot, "")
+		if err != nil {
+			return err
+		}
+		if !maps.Equal(p.reviewer, current) {
+			return errors.New("Pi profile changed during model check; retry the review")
+		}
+	}
+	if p.files == nil {
+		return nil
+	}
+	piDir := filepath.Join(configRoot, ".pi")
+	dstDir := filepath.Join(piDir, "agent")
+	if err := ensurePiDirs(ctx, piDir); err != nil {
+		return err
+	}
+	if p.signIns != nil {
+		if err := write(filepath.Join(piDir, signInsFilename), p.signIns, 0o600); err != nil {
+			return err
+		}
+	}
+	markerPath := filepath.Join(piDir, seedMarkerFilename)
 	writeMarker := func(m seedMarker) error {
 		out, err := json.Marshal(m)
 		if err != nil {
@@ -370,12 +605,12 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string, write func(
 		}
 		return write(markerPath, out, 0o600)
 	}
-	if len(planned) > 0 {
-		if err := writeMarker(seedMarker{seedRecord: prev, Pending: &pendingSeed{Before: before, Next: next}}); err != nil {
+	if len(p.files) > 0 {
+		if err := writeMarker(seedMarker{seedRecord: p.prev, Pending: &pendingSeed{Before: p.before, Next: p.next}}); err != nil {
 			return err
 		}
 	}
-	for name, data := range planned {
+	for name, data := range p.files {
 		dst := filepath.Join(dstDir, name)
 		if data == nil {
 			if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -387,19 +622,19 @@ func seedHostConfig(ctx context.Context, configRoot, hostDir string, write func(
 			return err
 		}
 	}
-	return writeMarker(seedMarker{seedRecord: next})
+	return writeMarker(seedMarker{seedRecord: p.next})
 }
 
-// syncSignIns returns the providers signed into from the reviewer. One that was
+// planSignIns returns the providers signed into from the reviewer. One that was
 // signed out again is forgotten, so a later host copy counts as inherited.
-func syncSignIns(ctx context.Context, path, authPath string, write func(string, []byte, os.FileMode) error) (map[string]json.RawMessage, error) {
+func planSignIns(ctx context.Context, path, authPath string) (map[string]json.RawMessage, []byte, error) {
 	signIns, err := readAuthEntries(ctx, path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	local, err := readAuthEntries(ctx, authPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recorded := len(signIns)
 	maps.DeleteFunc(signIns, func(name string, _ json.RawMessage) bool {
@@ -407,13 +642,10 @@ func syncSignIns(ctx context.Context, path, authPath string, write func(string, 
 		return !has
 	})
 	if len(signIns) == recorded {
-		return signIns, nil
+		return signIns, nil, nil
 	}
 	out, err := json.Marshal(signIns)
-	if err != nil {
-		return nil, err
-	}
-	return signIns, write(path, out, 0o600)
+	return signIns, out, err
 }
 
 // planModels returns the reviewer's models.json: the host's file, or the
@@ -436,21 +668,21 @@ func planModels(ctx context.Context, hostDir string, cur []byte, prev, next seed
 	return cur, nil
 }
 
-// ensureRealDir creates path and refuses a symlink or non-directory, so a
-// linked .pi or agent component cannot redirect writes to the host profile.
-func ensureRealDir(ctx context.Context, path string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(path, 0o700); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.Errorf("reviewer config path %s is not a real directory", path)
+func ensurePiDirs(ctx context.Context, piDir string) error {
+	for _, path := range []string{piDir, filepath.Join(piDir, "agent")} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.Errorf("reviewer config path %s is not a real directory", path)
+		}
 	}
 	return nil
 }

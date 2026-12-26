@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 
@@ -18,10 +20,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/reviewgateway"
 )
 
-func testReviewer(help string) *Reviewer {
+func testReviewer(output string) *Reviewer {
 	return &Reviewer{
 		resolveBinary: func(context.Context) (string, error) { return "pi", nil },
-		runHelp:       func(context.Context, string) ([]byte, error) { return []byte(help), nil },
+		runProbe:      func(*exec.Cmd) ([]byte, error) { return []byte(output), nil },
 	}
 }
 
@@ -100,7 +102,8 @@ func TestExtensionRejectsCommandInjectionSurfaces(t *testing.T) {
 
 func TestReviewCommandIsInteractiveAndIsolated(t *testing.T) {
 	inv := testInvocation(t, "run-1", "https://github.com/acme/widgets/pull/42", "0123456789abcdef")
-	r := testReviewer("")
+	inv.Config = ports.AgentConfig{Model: "  provider-b/vendor/model-b  ", Effort: " high "}
+	r := testReviewer("provider  model  context  max-out  thinking  images\nprovider-b  vendor/model-b  128K  16K  yes  no")
 	inv.Prompt = "Read and follow the AO review task in `/ao/task.md`."
 	inv.SystemPromptFile = filepath.Join(inv.TaskPromptRoot, "system.md")
 	spec, err := r.ReviewCommand(context.Background(), inv)
@@ -121,8 +124,9 @@ func TestReviewCommandIsInteractiveAndIsolated(t *testing.T) {
 	if !strings.Contains(joined, "ao_read,ao_search,git_inspect,github_post_review,ao_review_submit") {
 		t.Fatalf("argv missing exact tool allowlist: %#v", spec.Argv)
 	}
-	if got := spec.Argv[len(spec.Argv)-1]; got != "Read and follow the AO review task in `/ao/task.md`." {
-		t.Fatalf("terminal-visible prompt = %q", got)
+	want := []string{"--model", "provider-b/vendor/model-b", "--thinking", "high", inv.Prompt}
+	if len(spec.Argv) < len(want) || !slices.Equal(spec.Argv[len(spec.Argv)-len(want):], want) {
+		t.Fatalf("expected reviewer model and effort before prompt, got %#v", spec.Argv)
 	}
 	if spec.Env["AO_PI_REVIEW_SESSION"] != "worker-1" || spec.Env["AO_PI_REVIEW_PROMPT_ROOT"] != inv.TaskPromptRoot || spec.Env["AO_PI_REVIEW_MANIFEST_POINTER"] == "" {
 		t.Fatalf("env = %#v", spec.Env)
@@ -154,6 +158,217 @@ func TestReviewCommandIsInteractiveAndIsolated(t *testing.T) {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("extension contains forbidden unrestricted surface %q", forbidden)
 		}
+	}
+}
+
+func TestReviewCommandRejectsUnavailableModelBeforeReplacingManifest(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", piHost(t, map[string]string{
+		authFile:     `{"old":{}}`,
+		modelsFile:   `{"providers":{"old":{}}}`,
+		settingsFile: `{"defaultModel":"old"}`,
+	}))
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	r := testReviewer("")
+	spec, err := r.ReviewCommand(t.Context(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.RunID = "run-2"
+	inv.Config.Model = "provider-b/unknown"
+	live := spec.Env["PI_CODING_AGENT_DIR"]
+	signIns := spec.Env["AO_PI_REVIEW_SIGN_INS"]
+	if err := os.WriteFile(signIns, []byte(`{"signed-out":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]string{}
+	for _, path := range []string{
+		filepath.Join(live, authFile), filepath.Join(live, modelsFile), filepath.Join(live, settingsFile),
+		filepath.Join(filepath.Dir(live), seedMarkerFilename), signIns,
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[path] = contentHash(data)
+	}
+	host := piHost(t, map[string]string{
+		authFile:     `{"new":{}}`,
+		modelsFile:   `{"providers":{"new":{}}}`,
+		settingsFile: `{"defaultModel":"new"}`,
+	})
+	inv.ProjectEnv = map[string]string{"PI_CODING_AGENT_DIR": host, "PROJECT_SETTING": "example"}
+	for _, diagnostic := range []string{
+		`Warning: No models match pattern "provider-b/unknown"`,
+		`Error: Model "provider-b/unknown" not found. Use --list-models to see available models.`,
+		`Warning: Model "unknown" not found for provider "provider-b". Using custom model id.`,
+	} {
+		var probeHome string
+		r.runProbe = func(cmd *exec.Cmd) ([]byte, error) {
+			want := []string{"--models", inv.Config.Model, "--model", inv.Config.Model, "--list-models"}
+			if len(cmd.Args) < len(want) || !slices.Equal(cmd.Args[len(cmd.Args)-len(want):], want) || !slices.Contains(cmd.Args, "--offline") {
+				t.Fatalf("unexpected Pi model probe: %q", cmd.Args)
+			}
+			for _, entry := range cmd.Env {
+				if home, ok := strings.CutPrefix(entry, "HOME="); ok {
+					probeHome = home
+				}
+			}
+			candidate := filepath.Join(probeHome, ".pi", "agent")
+			if probeHome == "" || candidate == live || candidate == host ||
+				!slices.Contains(cmd.Env, "PI_CODING_AGENT_DIR="+candidate) || !slices.Contains(cmd.Env, "PROJECT_SETTING=example") {
+				t.Fatal("expected an isolated Pi profile with the project environment")
+			}
+			if data, err := os.ReadFile(filepath.Join(candidate, settingsFile)); err != nil || string(data) != `{"defaultModel":"new"}` {
+				t.Fatal("probe did not see the proposed default")
+			}
+			return []byte(diagnostic + "\nprovider  model  context\nprovider-a  other  128K\n"), nil
+		}
+		if _, err := r.ReviewCommand(t.Context(), inv); err == nil || !strings.Contains(err.Error(), inv.Config.Model) {
+			t.Fatalf("expected unavailable model error for %q, got %v", diagnostic, err)
+		}
+		if _, err := os.Stat(probeHome); !os.IsNotExist(err) {
+			t.Fatal("probe profile not removed")
+		}
+		for path, hash := range before {
+			if data, err := os.ReadFile(path); err != nil || contentHash(data) != hash {
+				t.Errorf("rejection changed %s", filepath.Base(path))
+			}
+		}
+	}
+	if got := readActiveManifest(t, spec.Env["AO_PI_REVIEW_MANIFEST_POINTER"]).Tasks; len(got) != 1 || got[0].RunID != "run-1" {
+		t.Fatalf("rejected launch replaced the current review: %+v", got)
+	}
+}
+
+func TestReviewCommandPreservesChangesDuringModelProbe(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", piHost(t, map[string]string{settingsFile: `{"defaultModel":"old"}`}))
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	r := testReviewer("")
+	spec, err := r.ReviewCommand(t.Context(), inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(spec.Env["PI_CODING_AGENT_DIR"], settingsFile)
+	inv.RunID = "run-2"
+	inv.Config.Model = "test/new"
+	inv.ProjectEnv = map[string]string{"PI_CODING_AGENT_DIR": piHost(t, map[string]string{settingsFile: `{"defaultModel":"new"}`})}
+	const catalog = "provider  model  context\ntest  new  128K\n"
+	const edited = `{"defaultModel":"old","theme":"local"}`
+	r.runProbe = func(*exec.Cmd) ([]byte, error) {
+		if err := os.WriteFile(settings, []byte(edited), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return []byte(catalog), nil
+	}
+	if _, _, err := r.ReviewRestoreCommand(t.Context(), inv); err == nil || !strings.Contains(err.Error(), "profile changed") {
+		t.Fatalf("expected a profile conflict, got %v", err)
+	}
+	if got := readActiveManifest(t, spec.Env["AO_PI_REVIEW_MANIFEST_POINTER"]).Tasks; len(got) != 1 || got[0].RunID != "run-1" {
+		t.Fatalf("stale probe replaced the current review: %+v", got)
+	}
+	if data, err := os.ReadFile(settings); err != nil || string(data) != edited {
+		t.Fatal("overwrote the reviewer's edit")
+	}
+	if _, err := testReviewer(catalog).ReviewCommand(t.Context(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(settings); err != nil || string(data) != `{"defaultModel":"new","theme":"local"}` {
+		t.Fatal("retry did not merge the new default with the local setting")
+	}
+}
+
+func TestModelCheckBindsSeedToValidatedProfile(t *testing.T) {
+	files := map[string]string{
+		authFile:     `{"checked":{}}`,
+		modelsFile:   `{"providers":{"checked":{}}}`,
+		settingsFile: `{"defaultModel":"checked"}`,
+	}
+	host := piHost(t, files)
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	live, err := prepareManifest(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testReviewer("provider  model  context\nchecked  checked  128K\n")
+	plan, err := r.checkModel(t.Context(), inv, live, "pi", host, "checked/checked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range files {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIns := filepath.Join(live.ConfigRoot, ".pi", signInsFilename)
+	if err := os.MkdirAll(filepath.Dir(signIns), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(signIns, []byte(`{"new":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.apply(t.Context(), live.ConfigRoot, hookutil.AtomicWriteFile); err == nil {
+		t.Fatal("accepted a reviewer's stale sign-in snapshot")
+	}
+	if err := os.Remove(signIns); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.apply(t.Context(), live.ConfigRoot, hookutil.AtomicWriteFile); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range files {
+		if got, err := os.ReadFile(filepath.Join(live.ConfigRoot, ".pi", "agent", name)); err != nil || string(got) != want {
+			t.Errorf("late host edit changed the validated %s", name)
+		}
+	}
+}
+
+func TestReviewCommandReclaimsOnlyAbandonedProbes(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", piHost(t, nil))
+	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
+	live, err := prepareManifest(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(live.TempRoot, probePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, err := reviewgateway.PrepareHostTrustedEnvironment(dir, inv.ReviewerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := filepath.Join(probe.ConfigRoot, ".pi", "agent")
+	if err := os.MkdirAll(agent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	auth := filepath.Join(agent, authFile)
+	if err := os.WriteFile(auth, []byte(`{"old":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unrelated, err := os.MkdirTemp(live.TempRoot, probePrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := datadirlock.AcquireNamed(t.Context(), live.Root, profileLockFilename, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testReviewer("")
+	_, busy := r.ReviewCommand(t.Context(), inv)
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(auth); err != nil || !errors.Is(busy, datadirlock.ErrLocked) {
+		t.Fatalf("active probe was not protected: %v, %v", err, busy)
+	}
+	if _, err := r.ReviewCommand(t.Context(), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("abandoned probe survived the next launch")
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatal("removed an unrelated temporary directory")
 	}
 }
 
@@ -283,8 +498,12 @@ func TestReviewCommandSeedsHostPiConfigWithoutMutatingIt(t *testing.T) {
 func TestReviewCommandWithoutHostPiConfigStillLaunches(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(t.TempDir(), "missing"))
 	inv := testInvocation(t, "run-1", "https://github.com/o/r/pull/1", "abcdef1")
-	if _, err := testReviewer("").ReviewCommand(context.Background(), inv); err != nil {
+	spec, err := testReviewer("").ReviewCommand(context.Background(), inv)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if slices.Contains(spec.Argv, "--model") || slices.Contains(spec.Argv, "--thinking") {
+		t.Fatalf("unexpected override of Pi defaults: %#v", spec.Argv)
 	}
 }
 
@@ -794,6 +1013,13 @@ func TestReviewCommandKeepsReviewerSignInOverInheritedProvider(t *testing.T) {
 }
 
 func TestSeedHostConfigKeepsProvenanceWhenAnyWriteFails(t *testing.T) {
+	seedHostConfig := func(ctx context.Context, root, host string, write func(string, []byte, os.FileMode) error) error {
+		plan, err := planHostConfig(ctx, root, host)
+		if err != nil {
+			return err
+		}
+		return plan.apply(ctx, root, write)
+	}
 	seededHost := map[string]string{
 		"auth.json":     `{"p":{"type":"oauth","access":"a2","refresh":"r2"},"k":{"type":"api_key","key":"new"}}`,
 		"models.json":   `{"providers":{"new":{}}}`,
