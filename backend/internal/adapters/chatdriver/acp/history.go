@@ -582,6 +582,9 @@ func StandingInstructionsBlock(text string) acpsdk.ContentBlock {
 // only the block, or cut off inside it, is no title and the rename is skipped.
 func providerTitle(title string) (string, bool) {
 	trimmed := strings.TrimSpace(title)
+	if isSyntheticContextHandoffTitle(trimmed) {
+		return "", false
+	}
 	if strings.HasPrefix(trimmed, "<ao-") && strings.HasPrefix(standingOpen, trimmed) {
 		return "", false // the opening tag itself, cut short
 	}
@@ -590,7 +593,14 @@ func providerTitle(title string) (string, bool) {
 	}
 	_, rest, ok := strings.Cut(trimmed, standingClose)
 	rest = strings.TrimSpace(rest)
+	if isSyntheticContextHandoffTitle(rest) {
+		return "", false
+	}
 	return rest, ok && rest != ""
+}
+
+func isSyntheticContextHandoffTitle(title string) bool {
+	return strings.HasPrefix(strings.ToLower(title), "context handoff (full_thread_summary):")
 }
 
 const (
