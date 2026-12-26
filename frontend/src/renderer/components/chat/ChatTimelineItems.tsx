@@ -5581,7 +5581,7 @@ export function ApprovalCard({
 				>
 					{decisionLabel(denyDecision)}
 					{denyDecision === rejectOnceDecision ? (
-						<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
+						<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground group-data-typing/approval:invisible">
 							Esc
 						</kbd>
 					) : null}
@@ -5602,7 +5602,7 @@ export function ApprovalCard({
 						onClick={() => onDecide?.(requestId, allowOnceDecision.id)}
 					>
 						{decisionLabel(allowOnceDecision)}
-						<kbd className="rounded-full bg-logo-accent-foreground/15 p-0.5" aria-label="Press Return">
+						<kbd className="rounded-full bg-logo-accent-foreground/15 p-0.5 group-data-typing/approval:invisible" aria-label="Press Return">
 							<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
 						</kbd>
 					</Button>
