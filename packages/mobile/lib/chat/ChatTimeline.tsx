@@ -100,7 +100,7 @@ import { atTail, awaitsTurn, beforeOlderRowsMounted, contentEnd, followsAfterRes
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { OrchestratorQuestionCard, OrchestratorQuestionContext, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
-import { questionInChat, questionSuperseded } from "./orchestratorQuestion";
+import { askedAndAnswered, givenAnswers, questionEnding, questionInChat, questionSuperseded } from "./orchestratorQuestion";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
@@ -1806,6 +1806,7 @@ const TimelineItem = memo(function TimelineItem({
 		if (question?.id === item.id) return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} superseded={question.superseded} onResolve={question.onResolve} /></View>;
 		if (question && item.status === "pending") return null;
 		if (inOrchestratorTurn && item.status !== "pending") return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
+		if (item.status !== "pending") return <AnsweredRequest activity={item} harness={harness} />;
 		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={item.sequence === answeredBelow} />;
 	}
 	if (item.activityKind === "system" && item.detail?.event === "compaction") {
@@ -2850,6 +2851,23 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 	</View>;
 }
 
+/** An agent's question that is no longer open, with its answer or how it ended (the desktop's ElicitationHistory). */
+function AnsweredRequest({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
+	const styles = useThemedStyles(makeStyles);
+	const said = askedAndAnswered(activity, harness);
+	const accepted = Boolean(givenAnswers(activity));
+	return <View style={[styles.requestCard, styles.requestCardResolved]}>
+		{said.map(({ key, asked, answered }, index) => <View key={key} style={styles.answeredQuestion}>
+			<ChatMarkdown text={asked} />
+			{answered.map(({ label, text }, at) => <View key={at}>
+				{label ? <Text style={styles.answerLabel}>{label}</Text> : null}
+				<Text selectable style={[styles.answerText, label ? styles.answerTextLabelled : undefined]}>{text}</Text>
+			</View>)}
+			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerText}>{questionEnding(activity, "Question closed")}</Text> : null}
+		</View>)}
+	</View>;
+}
+
 function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: ConversationActivity; busy: boolean; onResolve(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>): Promise<void>; handledBelow?: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -2859,7 +2877,6 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 	const [submitting, setSubmitting] = useState(false);
 	const [submitError, setSubmitError] = useState<string>();
 	const [activeQuestion, setActiveQuestion] = useState(0);
-	const pending = activity.status === "pending";
 	const url = activity.detail?.inputMode === "url" ? safeHttpURL(activity.detail.url) : undefined;
 	const properties = Object.entries(schema?.properties ?? {});
 	const questionGroups = groupedQuestionInputs(properties);
@@ -2868,7 +2885,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 	const hasNextQuestion = Boolean(questionGroups && activeQuestion < questionGroups.length - 1);
 	const step = elicitationStepPresentation(activeQuestion, questionGroups?.length ?? 1);
 	const promptCopy = elicitationPromptCopy(activity.detail?.message || schema?.description || activity.summary);
-	if (pending && handledBelow) return <RequestEcho title={step.status} detail={promptCopy} />;
+	if (handledBelow) return <RequestEcho title={step.status} detail={promptCopy} />;
 	const resolve = async (action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) => {
 		if (submitting || !activity.requestId) return;
 		setSubmitting(true);
@@ -2892,16 +2909,16 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 		}
 		void resolve("accept", values);
 	};
-	return <View style={pending ? styles.inputRequest : [styles.requestCard, styles.requestCardResolved]}>
-		<View style={styles.inputRequestStatus}><View style={[styles.inputRequestDot, { backgroundColor: pending ? t.amber : t.textFaint }]} /><Text style={styles.inputRequestStatusText}>{pending ? step.status : "Input resolved"}</Text></View>
+	return <View style={styles.inputRequest}>
+		<View style={styles.inputRequestStatus}><View style={[styles.inputRequestDot, { backgroundColor: t.amber }]} /><Text style={styles.inputRequestStatusText}>{step.status}</Text></View>
 		{promptCopy ? <Text style={styles.requestCopy}>{promptCopy}</Text> : null}
-		{pending && activity.detail?.inputMode === "url" ? <View style={styles.urlBox}><Text selectable style={styles.urlText}>{url?.href ?? "The provider supplied an unsafe or invalid URL."}</Text></View> : null}
-		{pending && activity.detail?.inputMode !== "url" && schema?.properties ? <View style={styles.form}>
+		{activity.detail?.inputMode === "url" ? <View style={styles.urlBox}><Text selectable style={styles.urlText}>{url?.href ?? "The provider supplied an unsafe or invalid URL."}</Text></View> : null}
+		{activity.detail?.inputMode !== "url" && schema?.properties ? <View style={styles.form}>
 			{visibleProperties.map(([name, property]) => <ElicitationInputField key={name} name={name} property={property} required={schema.required?.includes(name) ?? false} value={values[name]} onChange={(value) => { setValidationError(undefined); setValues((old) => ({ ...old, [name]: value })); }} />)}
 		</View> : null}
 		{validationError ? <Text accessibilityRole="alert" style={styles.validation}>{validationError}</Text> : null}
 		{submitError ? <Text accessibilityRole="alert" style={styles.validation}>{submitError}</Text> : null}
-		{pending && activity.requestId ? <View style={styles.inputActions}>
+		{activity.requestId ? <View style={styles.inputActions}>
 			<ElicitationAction label="Cancel" reportsOutcome disabled={busy || submitting} onPress={() => void resolve("cancel")} />
 			<ElicitationAction label={activity.detail?.inputMode === "url" ? "Decline" : "Skip"} reportsOutcome disabled={busy || submitting} onPress={() => void resolve("decline")} />
 			<View style={{ flex: 1 }} />
@@ -2916,7 +2933,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 						haptics.error();
 					});
 			}} /> : <ElicitationAction label={submitting ? "Sending…" : step.primaryLabel} primary reportsOutcome disabled={busy || submitting} onPress={submit} />}
-		</View> : pending ? <Text style={[styles.partial, { color: t.amber }]}>This request has no provider identity, so Orchestrator cannot answer it safely. Open diagnostics on the host.</Text> : <Text style={styles.partial}>Already answered. This card is kept for the record.</Text>}
+		</View> : <Text style={[styles.partial, { color: t.amber }]}>This request has no provider identity, so Orchestrator cannot answer it safely. Open diagnostics on the host.</Text>}
 	</View>;
 }
 
@@ -3148,6 +3165,10 @@ const makeStyles = (t: Theme) => {
 		approvalResolvedCommand: { flex: 1, color: t.textFaint, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
 		requestCard: { ...card, marginVertical: space.sm, backgroundColor: t.bgSurface, borderColor: t.borderDefault, padding: space.md, gap: space.md },
 		requestCardResolved: { backgroundColor: t.bgSubtle },
+		answeredQuestion: { gap: space.xs },
+		answerLabel: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		answerText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		answerTextLabelled: { color: t.textPrimary },
 		requestCopy: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		inputRequest: { marginVertical: space.md, paddingHorizontal: space.hair, paddingTop: space.xs, paddingBottom: space.xl, gap: space.md },
 		inputRequestStatus: { flexDirection: "row", alignItems: "center", gap: space.sm },
