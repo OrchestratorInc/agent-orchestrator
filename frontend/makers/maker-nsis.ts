@@ -190,12 +190,13 @@ export { MakerNSIS };
 async function prepareUpdateInclude(staging: string): Promise<string> {
 	const { nsisTemplatesDir } = await import("app-builder-lib/out/targets/nsis/nsisUtil.js");
 	const template = await readFile(path.join(nsisTemplatesDir, "include", "installUtil.nsh"), "utf8");
-	const check = "    CheckResult:\n      ${if} $R0 == 0";
-	const source = template.replaceAll("\r\n", "\n");
-	if (source.split(check).length !== 2) {
+	const label = "    CheckResult:";
+	const success = "      ${if} $R0 == 0";
+	const parts = template.replaceAll("\r\n", "\n").split(`${label}\n${success}`);
+	if (parts.length !== 2) {
 		throw new Error("Review NSIS uninstall handling after app-builder-lib upgrade");
 	}
-	const patched = source.replace(check, check.replace("\n", "\n      !insertmacro AOCheckUninstall\n"));
+	const patched = parts.join(`${label}\n      !insertmacro AOCheckUninstall\n${success}`);
 	// Only installUtil.nsh shadows the stock includes. Restore makensis's working directory immediately.
 	await writeFile(
 		path.join(staging, "installUtil.nsh"),
