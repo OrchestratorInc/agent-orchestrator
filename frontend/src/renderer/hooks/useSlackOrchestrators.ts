@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { fetchMobileStatus, heldByAnotherAccount, mobileStatusQueryKey } from "../components/settings/ConnectMobileContent";
-import { accountHostsQuery } from "../lib/account-remote-hosts";
+import { accountHostsQuery } from "../lib/account-hosts-query";
 import type { CloudCpSlackBotPlace } from "../lib/cloud-cp";
 import { useCloudSession } from "../lib/cloud-session";
 import { labelForHost } from "../lib/host-clients";
