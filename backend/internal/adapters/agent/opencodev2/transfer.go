@@ -2,15 +2,19 @@ package opencodev2
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -23,7 +27,15 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 	if !sessionIDPattern.MatchString(id) {
 		return nil, errors.Errorf("opencode-v2: invalid session id %q", id)
 	}
-	out, err := p.run(ctx, "", env, "session", "export", id, "--standalone")
+	binary, err := p.ResolveBinary(ctx)
+	if err != nil {
+		return nil, err
+	}
+	home, err := sessionDataHome(ctx, binary, id, env)
+	if err != nil {
+		return nil, err
+	}
+	out, err := runSessionCommand(ctx, binary, home, "", env, "session", "export", id, "--standalone")
 	if err != nil {
 		return nil, err
 	}
@@ -35,6 +47,106 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 		return nil, errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
 	}
 	return out, nil
+}
+
+var privateSnapshotEnv = map[string]string{"OPENCODE_CONFIG_PROJECT_DISABLE": "1", "OPENCODE_DATA_DIR": ""}
+
+const sessionImportLock = ".opencode-session-import.lock"
+
+func sessionDataHome(ctx context.Context, binary, id string, env map[string]string) (string, error) {
+	home, err := DataHome(ctx)
+	database := launchEnv(env, "OPENCODE_DB")
+	if err != nil || id == "" || database == "" || database == opencode.V2DatabaseName || database == ":memory:" {
+		return home, err
+	}
+	lock, err := datadirlock.AcquireNamed(ctx, home, sessionImportLock, time.Minute)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = lock.Release() }()
+	snapshot, err := opencode.V2SessionSnapshot(ctx, home, database, id)
+	if err != nil || snapshot == "" {
+		return home, err
+	}
+	defer func() { _ = os.RemoveAll(snapshot) }()
+	doc, err := runSessionCommand(ctx, binary, snapshot, snapshot, privateSnapshotEnv, "session", "export", id, "--standalone")
+	if err != nil {
+		return "", errors.Errorf("opencode-v2: export previous session: %w", err)
+	}
+	if got, err := ExportedSessionID(doc); err != nil || got != id {
+		return "", errors.Errorf("opencode-v2: previous database did not export session %q", id)
+	}
+	file := filepath.Join(snapshot, "session.json")
+	if err := os.WriteFile(file, doc, 0o600); err != nil {
+		return "", err
+	}
+	if _, err := runSessionCommand(ctx, binary, home, home, privateSnapshotEnv, sessionImportArgs(doc, file)...); err != nil {
+		return "", errors.Errorf("opencode-v2: preserve previous session: %w", err)
+	}
+	return home, nil
+}
+
+// ImportOpenCode1 replaces the session id here with its current version in
+// store, an OpenCode 1 data directory.
+func (p *Plugin) ImportOpenCode1(ctx context.Context, store, id, cwd string, env map[string]string) error {
+	if !sessionIDPattern.MatchString(id) {
+		return errors.Errorf("opencode-v2: invalid session id %q", id)
+	}
+	binary, err := p.ResolveBinary(ctx)
+	if err != nil {
+		return err
+	}
+	home, err := DataHome(ctx)
+	if err != nil {
+		return err
+	}
+	snapshot, err := opencode.V1SessionSnapshot(ctx, home, store, launchEnv(env, "OPENCODE_DB"), id)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(snapshot) }()
+	if err := convertOpenCode1(ctx, binary, snapshot, id); err != nil {
+		return err
+	}
+	doc, err := runSessionCommand(ctx, binary, snapshot, snapshot, privateSnapshotEnv, "session", "export", id, "--standalone")
+	if err != nil {
+		return err
+	}
+	got, err := p.ImportConversation(ctx, doc, cwd, env)
+	if err == nil && got != id {
+		err = errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
+	}
+	return err
+}
+
+// OpenCode 2 converts in the background, so a short command exits too early.
+func convertOpenCode1(ctx context.Context, binary, snapshot, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := aoprocess.CommandContext(ctx, binary, "acp")
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.Dir = snapshot
+	cmd.Env = sessionCommandEnv(snapshot, privateSnapshotEnv)
+	if _, err := cmd.StdinPipe(); err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	for {
+		if done, _ := opencode.V1SessionConverted(ctx, snapshot, id); done {
+			cancel()
+			<-exited
+			return nil
+		}
+		select {
+		case exit := <-exited:
+			return errors.Errorf("opencode-v2: convert OpenCode 1 session: %w", cmp.Or(ctx.Err(), exit, errors.New("stopped early")))
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // ImportConversation places data, a `session export` document, as a session
@@ -56,6 +168,15 @@ func (p *Plugin) ImportConversation(ctx context.Context, data []byte, cwd string
 		return "", err
 	}
 	defer func() { _ = os.Remove(moved) }()
+	home, err := DataHome(ctx)
+	if err != nil {
+		return "", err
+	}
+	lock, err := datadirlock.AcquireNamed(ctx, home, sessionImportLock, time.Minute)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = lock.Release() }()
 	previous, err := p.run(ctx, cwd, env, "session", "export", id, "--standalone")
 	switch {
 	case err == nil:
@@ -114,6 +235,11 @@ func (p *Plugin) restoreConversation(ctx context.Context, doc []byte, env map[st
 		return err
 	}
 	defer func() { _ = os.Remove(file) }()
+	_, err = p.run(ctx, "", env, sessionImportArgs(doc, file)...)
+	return err
+}
+
+func sessionImportArgs(doc []byte, file string) []string {
 	var parsed struct {
 		Info struct {
 			Location struct {
@@ -125,8 +251,7 @@ func (p *Plugin) restoreConversation(ctx context.Context, doc []byte, env map[st
 	if json.Unmarshal(doc, &parsed) == nil && parsed.Info.Location.Directory != "" {
 		args = []string{"session", "import", file, "--directory", parsed.Info.Location.Directory, "--standalone"}
 	}
-	_, err = p.run(ctx, "", env, args...)
-	return err
+	return args
 }
 
 // writeTempDocument writes a session export document to a temp file.
@@ -169,15 +294,16 @@ func (p *Plugin) run(ctx context.Context, dir string, env map[string]string, arg
 	if err != nil {
 		return nil, err
 	}
+	return runSessionCommand(ctx, binary, home, dir, env, args...)
+}
+
+func runSessionCommand(ctx context.Context, binary, home, dir string, env map[string]string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := aoprocess.CommandContext(ctx, binary, args...)
+	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = dir
-	cmd.Env = os.Environ()
-	for key, value := range env {
-		cmd.Env = append(cmd.Env, key+"="+value)
-	}
-	cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+home)
+	cmd.Env = sessionCommandEnv(home, env)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -185,6 +311,14 @@ func (p *Plugin) run(ctx context.Context, dir string, env map[string]string, arg
 		return nil, &runError{args: args, err: err, stderr: string(bytes.TrimSpace(stderr.Bytes()))}
 	}
 	return out, nil
+}
+
+func sessionCommandEnv(home string, env map[string]string) []string {
+	out := os.Environ()
+	for key, value := range env {
+		out = append(out, key+"="+value)
+	}
+	return append(out, opencode.V2StoreEnv(home)...)
 }
 
 // runError is a failed opencode command, with what it wrote to stderr.

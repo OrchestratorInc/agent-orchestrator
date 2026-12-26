@@ -1,4 +1,3 @@
-import { Host } from "@expo/ui";
 import { Button, Form, HStack, Image, Label, Picker, ProgressView, Spacer, Text, TextField, useNativeState, VStack } from "@expo/ui/swift-ui";
 import {
 	accessibilityHidden,
@@ -50,6 +49,7 @@ import {
 import type { CloudGitHubRepository } from "./types";
 import type { NewCloudProject } from "./useNewCloudProject";
 import { FormFocusContext, useTrackedField } from "../formFocus";
+import { ScreenHost } from "../native-host";
 
 export { NEW_PROJECT_TITLE, type NewProjectBarProps, type NewProjectFormProps } from "./NewProjectForm.types";
 
@@ -98,7 +98,7 @@ export function NewProjectForm({ project, onConnectAgent, placement, focus }: Ne
 			{/* Over the form rather than in it, so it shows however far the form has scrolled. */}
 			{project.error ? <View style={{ paddingTop: barInset }}><InlineBanner tone="danger" icon="error" title={project.error} accessibilityRole="alert" onDismiss={project.dismissError} /></View> : null}
 			<FormFocusContext value={focus ?? null}>
-				<Host style={styles.form} colorScheme={scheme}>
+				<ScreenHost style={styles.form} colorScheme={scheme}>
 					{/* Every row's text in the app's family, scaled with Dynamic Type. */}
 					<Form modifiers={[...formModifiers(t), appFont("body")]}>
 						{placement ? <PlacementPicker placement={placement} /> : null}
@@ -133,7 +133,7 @@ export function NewProjectForm({ project, onConnectAgent, placement, focus }: Ne
 						</SettingsSection>
 						<AgentsSection project={project} onConnectAgent={onConnectAgent} />
 					</Form>
-				</Host>
+				</ScreenHost>
 			</FormFocusContext>
 		</View>
 	);

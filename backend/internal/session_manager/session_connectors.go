@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -39,10 +40,14 @@ func (m *Manager) sessionConnectors(ctx context.Context, in SessionConnectorsInp
 }
 
 func (m *Manager) sessionMCPServers(ctx context.Context, harness domain.AgentHarness, projectID domain.ProjectID, workspace string, env map[string]string) []ports.ChatMCPServerConfig {
+	if box.Root(workspace) != "" {
+		return nil
+	}
+	servers := m.aoMCPServers(ctx, harness, env)
 	if harness == domain.HarnessUnreal {
 		return nil
 	}
-	return append(m.aoMCPServers(ctx, harness, env), m.connectorServers(ctx, harness, projectID, workspace, env)...)
+	return append(servers, m.connectorServers(ctx, harness, projectID, workspace, env)...)
 }
 
 func (m *Manager) connectorServers(ctx context.Context, harness domain.AgentHarness, projectID domain.ProjectID, workspace string, env map[string]string) []ports.ChatMCPServerConfig {

@@ -9,6 +9,7 @@ import type {
 	BrowserImportWarning,
 } from "../../../shared/browser-profile-import";
 import { aoBridge } from "../../lib/bridge";
+import { ipcErrorMessage } from "../../lib/ipc-error-message";
 import { appI18n, type MessageKey } from "../../i18n";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -34,10 +35,12 @@ export function BrowserImportDialog({
 	open,
 	onOpenChange,
 	onImported,
+	initialSourceId,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	onImported: () => void;
+	onImported: (result?: BrowserImportResult) => void;
+	initialSourceId?: string;
 }) {
 	const { t } = useTranslation();
 	const bridge = (aoBridge as Partial<AoBridge>).browserProfiles as ImportBridge | undefined;
@@ -101,7 +104,7 @@ export function BrowserImportDialog({
 			}
 			return hydrated;
 		} catch (reason) {
-			setError({ message: reason instanceof Error ? reason.message : t("settings.browserImport.discoveryFailed"), recoverable: false });
+			setError({ message: discoveryFailureMessage(reason), recoverable: false });
 			return null;
 		} finally {
 			setLoadingSourceId((current) => current === id ? "" : current);
@@ -136,7 +139,9 @@ export function BrowserImportDialog({
 				sourcesRef.current = discovery.sources;
 				setSources(discovery.sources);
 				setSafariAccessDenied(discovery.warnings?.includes("safari-access-denied") ?? false);
-				const first = discovery.sources.find((candidate) => !candidate.profilesDeferred) ?? discovery.sources[0];
+				const first = discovery.sources.find((candidate) => candidate.id === initialSourceId)
+					?? discovery.sources.find((candidate) => !candidate.profilesDeferred)
+					?? discovery.sources[0];
 				if (first) {
 					selectedSourceIdRef.current = first.id;
 					applySourceDefaults(first, setSourceId, setSelectedProfileIds, setDestinationNames, setMergeName, setDestinationMode);
@@ -149,7 +154,7 @@ export function BrowserImportDialog({
 					}
 				}
 			},
-			(reason) => setError({ message: reason instanceof Error ? reason.message : t("settings.browserImport.discoveryFailed"), recoverable: false }),
+			(reason) => setError({ message: discoveryFailureMessage(reason), recoverable: false }),
 		).finally(() => setLoading(false));
 		// Translation changes must not reset an active import or its outcome.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -206,8 +211,9 @@ export function BrowserImportDialog({
 		setProgress({ requestId: id, phase: "preparing", completed: 0, total: selectedProfiles.length });
 		setView("running");
 		setError(null);
+		let imported: BrowserImportResult | undefined;
 		try {
-			const imported = await bridge.import({
+			imported = await bridge.import({
 				requestId: id,
 				sourceId: source.id,
 				profileIds: selectedProfiles.map((profile) => profile.id),
@@ -229,7 +235,7 @@ export function BrowserImportDialog({
 			setError(importFailureMessage(reason, source.name));
 			setView("form");
 		} finally {
-			onImported();
+			onImported(imported);
 		}
 	};
 
@@ -321,6 +327,12 @@ export function BrowserImportDialog({
 			</DialogContent>
 		</Dialog>
 	);
+}
+
+function discoveryFailureMessage(reason: unknown): string {
+	const fallback = appI18n.t("settings.browserImport.discoveryFailed");
+	const message = ipcErrorMessage(reason, fallback);
+	return /[\\/]/.test(message) ? fallback : message;
 }
 
 function importFailureMessage(reason: unknown, browser: string): ImportFailure {

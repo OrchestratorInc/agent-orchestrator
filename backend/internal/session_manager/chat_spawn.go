@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 // The chat-mode controller launch.
@@ -44,7 +43,7 @@ type ChatLauncher interface {
 	// StartChatTurn delivers the initial prompt as a normal turn. There is no
 	// paste-and-Enter equivalent in chat mode: the provider either accepts the
 	// turn or reports why.
-	StartChatTurn(ctx context.Context, id domain.SessionID, text string) (string, error)
+	StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error)
 	// RelaySessionChatTurn preserves delivery identity, authorship, and acceptance
 	// time. A durable clientMessageID makes queued retries idempotent.
 	RelaySessionChatTurn(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, error)
@@ -57,7 +56,7 @@ type ChatLauncher interface {
 	// QueueChatPrompt records the opening prompt as a queued turn instead of
 	// sending it. An asynchronous spawn has no controller yet; DrainChatQueue
 	// delivers this turn, and anything the user typed after it, in order.
-	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string) (string, error)
+	QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error)
 	// DrainChatQueue dispatches what accumulated while the session had no
 	// controller.
 	DrainChatQueue(ctx context.Context, id domain.SessionID) error
@@ -75,7 +74,7 @@ func (m *Manager) preflightChat(ctx context.Context, harness domain.AgentHarness
 }
 
 type chatBackgroundTaskRunner interface {
-	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
+	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
 }
 
 // ChatStart is what the launcher needs. It mirrors the terminal path's
@@ -92,14 +91,25 @@ func (m *Manager) RunBackgroundTask(
 	id domain.SessionID,
 	systemPrompt, prompt string,
 ) (string, error) {
+	return m.RunBackgroundTaskWithAttachments(ctx, id, systemPrompt, prompt, nil)
+}
+
+// RunBackgroundTaskWithAttachments is RunBackgroundTask with spawn attachments
+// forwarded as capability-gated image content blocks.
+func (m *Manager) RunBackgroundTaskWithAttachments(
+	ctx context.Context,
+	id domain.SessionID,
+	systemPrompt, prompt string,
+	attachments []ports.SpawnAttachment,
+) (string, error) {
 	runner, ok := m.chat.(chatBackgroundTaskRunner)
 	if !ok {
 		return "", ports.ErrChatUnsupported
 	}
-	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, runner.RunBackgroundTask)
+	return m.runBackgroundTask(ctx, id, systemPrompt, prompt, attachments, runner.RunBackgroundTask)
 }
 
-func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)) (string, error) {
+func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, attachments []ports.SpawnAttachment, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)) (string, error) {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return "", err
@@ -107,12 +117,16 @@ func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, sy
 	if rec.IsTerminated {
 		return "", errors.Errorf("session %s is terminated", id)
 	}
+	content := m.taskNamingAttachments(ctx, id, attachments)
+	if strings.TrimSpace(prompt) == "" && len(content) == 0 {
+		return "", errors.New("background task prompt is empty")
+	}
 	// Existing background titles and suggestions use the provider's default effort.
 	rec.Metadata.Effort = ""
-	return m.runRecordBackgroundTask(ctx, rec, systemPrompt, prompt, run)
+	return m.runRecordBackgroundTask(ctx, rec, systemPrompt, prompt, content, run)
 }
 
-func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.SessionRecord, systemPrompt, prompt string, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)) (string, error) {
+func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.SessionRecord, systemPrompt, prompt string, content []ports.ChatContent, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)) (string, error) {
 	releaseHarness, err := m.beginHarnessUse(rec.Harness)
 	if err != nil {
 		return "", err
@@ -159,7 +173,7 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 		Effort:        config.Effort,
 		Permissions:   config.Permissions,
 		SystemPrompt:  systemPrompt,
-	}, prompt)
+	}, prompt, content...)
 	if m.backgroundTaskUsage != nil {
 		if usageErr := m.backgroundTaskUsage.RecordBackgroundTask(
 			context.WithoutCancel(ctx), rec.ID, rec.Harness, workspace,
@@ -211,6 +225,9 @@ type chatSpawn struct {
 	// (asynchronous spawn). The controller drains it; sending it again here
 	// would deliver the user's brief twice.
 	promptQueued bool
+	// keepWorkspace leaves the worktree of a failed start in place: a prepared
+	// task's agent starts again on send.
+	keepWorkspace bool
 }
 
 // launchChatController starts the provider controller for a chat session and
@@ -221,9 +238,15 @@ type chatSpawn struct {
 // first so no app-server process is left behind holding the worktree.
 func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domain.SessionRecord, error) {
 	id := in.record.ID
+	promptKey := m.builtPromptKey(id)
+	rollbackWorkspace := func() {
+		if !in.keepWorkspace {
+			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		}
+	}
 	releaseCodexAdmission, err := m.acquireCodexControllerAdmission(ctx, in.cfg.Harness)
 	if err != nil {
-		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		rollbackWorkspace()
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, err)
 	}
 	defer releaseCodexAdmission()
@@ -241,7 +264,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	// minted inside its per-session launch gate and is never cached for reuse.
 	env, err := m.runtimeEnvForHarness(id, in.record.ProjectID, in.record.IssueID, in.project.Config.Env, in.record.Harness)
 	if err != nil {
-		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		rollbackWorkspace()
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, err)
 	}
 	if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
@@ -251,7 +274,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		// SessionStart hook, which injects the standing instructions from the
 		// prompt file) a fresh chat session would start with no AO role or
 		// coordination context.
-		if err := m.prepareWorkspace(ctx, agent, id, in.workspace.Path, in.systemPrompt, in.systemPromptFile, agentConfig, env, workspaceRestoreContext{}); err != nil {
+		if err := m.prepareWorkspace(ctx, agent, id, in.workspace.Path, in.systemPrompt, in.systemPromptFile, agentConfig, env, workspaceRestoreContext{}, !in.record.BorrowsWorkspace()); err != nil {
 			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnPrepare, err)
 		}
@@ -263,7 +286,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		// starts with AO's copy, as text.
 		forkHandoffNote, err = fork.Handoff(ctx, ports.ForkTarget{SessionID: id, DataDir: m.dataDir, WorkspacePath: in.workspace.Path, Env: env})
 		if err != nil {
-			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+			rollbackWorkspace()
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, errors.Errorf("fork: copy conversation: %w", err))
 		}
 	}
@@ -272,7 +295,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			SessionID: id, DataDir: m.dataDir, WorkspacePath: in.workspace.Path, Env: env,
 		})
 		if err != nil {
-			m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+			rollbackWorkspace()
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, errors.Errorf("fork conversation: %w", err))
 		}
 	}
@@ -281,6 +304,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		controllerCommitted bool
 		completionErr       error
 	)
+	routeTracker := newChatRouteEnvTracker(ctx, in.cfg.Harness, in.workspace.Path, env)
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProviderConversationID:  providerConversationID,
@@ -312,6 +336,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
+			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared
 			return launchEnv, nil
 		},
@@ -346,6 +371,12 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			)
 			completionErr = commitErr
 			controllerCommitted = completionErr == nil
+			if commitErr == nil {
+				m.recordPromptLaunch(ctx, id, started.ControllerGeneration, promptKey, started.LiveReconnect)
+			}
+			if commitErr == nil && !started.LiveReconnect {
+				m.recordChatUsageRoute(id, in.cfg.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
+			}
 			return ChatControllerCommit{
 				Conversation: committedConversation,
 				ControllerOwner: chatControllerOwner(
@@ -357,7 +388,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	if err != nil {
 		if completionErr != nil || controllerCommitted {
 			m.stopChatAfterSpawnFailure(ctx, id)
-			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
+			workspaceDestroyed := !in.keepWorkspace && m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			if in.promptQueued {
 				if workspaceDestroyed {
 					m.clearProvisionedWorkspace(ctx, id, in.workspace.Path)
@@ -375,7 +406,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		if providerConversationID != "" {
 			m.discardForkConversation(ctx, in.cfg.Harness, providerConversationID, in.workspace.Path, env)
 		}
-		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		rollbackWorkspace()
 		return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 	}
 
@@ -389,7 +420,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	// paste-and-Enter equivalent here, and no "deliver after start" variant: the
 	// provider either accepts the turn or reports why.
 	if in.prompt != "" && !in.promptQueued {
-		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt); err != nil {
+		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt, openingPromptSender(in.cfg, in.record)); err != nil {
 			m.stopChatAfterSpawnFailure(ctx, id)
 			m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
@@ -400,6 +431,55 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 	return m.getRecord(ctx, id)
 }
 
+// openingPromptSender is who wrote a spawn's opening prompt: its automation or the
+// parent that started it, unless the prompt continues a moved or forked conversation.
+func openingPromptSender(cfg ports.SpawnConfig, rec domain.SessionRecord) ports.PromptSender {
+	if cfg.Transfer != nil || cfg.MovedHere || cfg.Fork != nil {
+		return ports.PromptSender{}
+	}
+	sender := automationPromptSender(cfg)
+	sender.SessionID = rec.ParentSessionID
+	return sender
+}
+
+// queuedOpeningPromptSender is who wrote an asynchronous spawn's opening prompt:
+// its automation, or the session whose agent ran `ao spawn`.
+func queuedOpeningPromptSender(cfg ports.SpawnConfig) ports.PromptSender {
+	sender := automationPromptSender(cfg)
+	if cfg.SenderSessionID != "" && cfg.Transfer == nil && !cfg.MovedHere && cfg.Fork == nil {
+		sender.SessionID, sender.UserTask = cfg.SenderSessionID, true
+	}
+	return sender
+}
+
+func automationPromptSender(cfg ports.SpawnConfig) ports.PromptSender {
+	if cfg.AutomationRunID == nil {
+		return ports.PromptSender{}
+	}
+	return ports.PromptSender{AutomationRunID: *cfg.AutomationRunID, AutomationName: cfg.DisplayName}
+}
+
+// SetAOMCP configures the loopback Streamable HTTP MCP endpoint for the built-in "ao" tool server.
+func (m *Manager) SetAOMCP(server func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)) {
+	m.aoMCPMu.Lock()
+	defer m.aoMCPMu.Unlock()
+	m.aoMCP = server
+}
+
+func (m *Manager) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
+	m.aoMCPMu.Lock()
+	server := m.aoMCP
+	m.aoMCPMu.Unlock()
+	if server == nil || sessionID == "" {
+		return ports.ChatMCPServerConfig{}, false
+	}
+	return server(sessionID, computerUseTarget)
+}
+
+func supportsHTTPMCP(harness domain.AgentHarness) bool {
+	return harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex
+}
+
 // aoMCPServers is the tool server every chat session gets: `ao mcp` from the
 // daemon's own binary, which gives the agent the html_preview and html_render
 // tools, and the computer-use tools while "Let agents use this computer" is
@@ -408,6 +488,16 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 // rollback, fork). Its env holds only what the CLI needs to reach this daemon
 // for this session, never a credential such as AO_BROWSER_CAPABILITY.
 func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness, env map[string]string) []ports.ChatMCPServerConfig {
+	delete(env, envComputerUseTarget)
+	if m.computerUseEnabled(ctx) && env != nil {
+		session := env[EnvSessionID]
+		target, _ := m.takeComputerUseTarget(ctx, domain.SessionID(session))
+		if target == "" {
+			target = "local"
+		}
+		env[envComputerUseTarget] = target
+		m.bindComputerUse(domain.SessionID(session), target)
+	}
 	if harness == domain.HarnessUnreal {
 		// Its harness takes no tool servers; the agent uses `ao render`.
 		return nil
@@ -419,31 +509,31 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		return nil
 	}
 	// AO_DATA_DIR too: a harness may start the server with exactly this env, and
-	// without it config.Load needs $HOME to find the data dir. AO_BOT_ID tells a
-	// bot's session, which has no project, so session_spawn starts the bot's
-	// worker as `ao spawn` does.
+	// without it config.Load needs $HOME to find the data dir.
 	serverEnv := make(map[string]string, 5)
-	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir, sessionenv.EnvBotID} {
+	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir} {
 		if value := env[key]; value != "" {
 			serverEnv[key] = value
 		}
 	}
-	if m.computerUseEnabled(ctx) {
+	if target := env[envComputerUseTarget]; target != "" {
 		serverEnv[envComputerUse] = "1"
-		target := "local"
-		if hostID, _ := m.takeComputerUseTarget(ctx, domain.SessionID(env[EnvSessionID])); hostID != "" {
-			target = hostID
-		}
 		serverEnv[envComputerUseTarget] = target
-		m.bindComputerUse(domain.SessionID(env[EnvSessionID]), target)
 	}
 	if m.canvasEnabled(ctx) {
 		serverEnv[envCanvas] = "1"
 	}
 	command, args := mcpServerCommand(executable)
-	return []ports.ChatMCPServerConfig{{
+	stdio := ports.ChatMCPServerConfig{
 		Name: "ao", Type: "stdio", Command: command, Args: args, Env: serverEnv,
-	}}
+	}
+	if supportsHTTPMCP(harness) {
+		if httpCfg, ok := m.aoMCPServer(env[EnvSessionID], env[envComputerUseTarget]); ok {
+			httpCfg.Relay = &stdio
+			return []ports.ChatMCPServerConfig{httpCfg}
+		}
+	}
+	return []ports.ChatMCPServerConfig{stdio}
 }
 
 // mcpServerCommand runs the ao-mcp executable next to ao when there is one: it
@@ -488,31 +578,74 @@ func (m *Manager) stopChatBestEffort(ctx context.Context, id domain.SessionID) {
 // receive a message, and one whose controller is gone cannot either. Busy is not
 // a refusal — the controller queues a mid-turn message, which is strictly better
 // than the terminal path's habit of dropping a nudge it cannot safely deliver.
-func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (bool, error) {
+func (m *Manager) sendChat(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (string, bool, error) {
+	turnID, handled, _, err := m.sendChatState(ctx, id, message, clientMessageID, options)
+	return turnID, handled, err
+}
+
+// chatRelayStateLauncher is a ChatLauncher that also reports the state its
+// relay left the turn in. A launcher without it reports nothing, and the send
+// is then only accepted.
+type chatRelayStateLauncher interface {
+	RelaySessionChatTurnState(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, domain.TurnState, error)
+}
+
+// sendChatState is sendChat that also reports what is known about delivery.
+func (m *Manager) sendChatState(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) (string, bool, ports.MessageDeliveryState, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return false, errors.Errorf("send %s: session: %w", id, err)
+		return "", false, "", errors.Errorf("send %s: session: %w", id, err)
 	}
 	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
-		return false, nil
+		return "", false, "", nil
 	}
 	if m.chat == nil {
-		return true, errors.Errorf("send %s: %w: chat mode is not available in this build",
+		return "", true, "", errors.Errorf("send %s: %w: chat mode is not available in this build",
 			id, ports.ErrChatUnsupported)
 	}
 	if rec.IsTerminated {
-		return true, errors.Errorf("send %s: %w", id, ErrTerminated)
+		return "", true, "", errors.Errorf("send %s: %w", id, ErrTerminated)
 	}
-	_, relayErr := m.chat.RelaySessionChatTurn(ctx, id, message, clientMessageID, options)
+	var turnID string
+	var state domain.TurnState
+	var relayErr error
+	if launcher, ok := m.chat.(chatRelayStateLauncher); ok {
+		turnID, state, relayErr = launcher.RelaySessionChatTurnState(ctx, id, message, clientMessageID, options)
+	} else {
+		turnID, relayErr = m.chat.RelaySessionChatTurn(ctx, id, message, clientMessageID, options)
+	}
 	if relayErr != nil {
-		return true, errors.Errorf("send %s: %w", id, relayErr)
+		return "", true, "", errors.Errorf("send %s: %w", id, relayErr)
 	}
-	return true, nil
+	return turnID, true, chatDeliveryState(state), nil
 }
 
-// SessionModeDefaults supplies the daemon-owned default session interface.
+// chatDeliveryState maps the state a relay left its turn in. A duplicate of an
+// already recorded message carries no state, so it reports only acceptance.
+func chatDeliveryState(state domain.TurnState) ports.MessageDeliveryState {
+	switch state {
+	case domain.TurnStateQueued:
+		return ports.MessageDeliveryQueued
+	case domain.TurnStateRunning:
+		return ports.MessageDeliveryDispatched
+	default:
+		return ports.MessageDeliveryAccepted
+	}
+}
+
+// SessionModeDefaults supplies the daemon-owned defaults for new sessions.
 type SessionModeDefaults interface {
 	DefaultSessionMode(ctx context.Context) domain.SessionMode
+	DefaultPermissions(ctx context.Context, harness domain.AgentHarness) domain.PermissionMode
+}
+
+// defaultPermissions is the user's app-wide mode for harness, or "" when the
+// project sets its own or the user chose none.
+func (m *Manager) defaultPermissions(ctx context.Context, harness domain.AgentHarness, kind domain.SessionKind, project domain.ProjectConfig) domain.PermissionMode {
+	if m.defaults == nil || effectiveAgentConfig(harness, kind, project).Permissions != "" {
+		return ""
+	}
+	return m.defaults.DefaultPermissions(ctx, harness)
 }
 
 // resolveSessionMode applies startSessionMode with the daemon-owned default,
@@ -521,11 +654,20 @@ type SessionModeDefaults interface {
 // capability-gated interface transition; it is never re-resolved from the
 // default.
 func (m *Manager) resolveSessionMode(ctx context.Context, kind domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
+	if m.chatOnlyOrchestrator(ctx, kind) {
+		return domain.SessionModeChat
+	}
 	var defaultMode domain.SessionMode
 	if m.defaults != nil {
 		defaultMode = m.defaults.DefaultSessionMode(ctx)
 	}
 	return startSessionMode(kind, requested, defaultMode)
+}
+
+// chatOnlyOrchestrator reports a V2 orchestrator, which always runs in Chat: its wakes reach the user only
+// through the replies its chat records, so a terminal one could never tell the user anything.
+func (m *Manager) chatOnlyOrchestrator(ctx context.Context, kind domain.SessionKind) bool {
+	return kind == domain.KindOrchestrator && m.orchestratorMode(ctx) == domain.OrchestratorModeV2
 }
 
 // startSessionMode is the precedence for a spawn's controller mode:
@@ -565,11 +707,9 @@ func (m *Manager) resumeChatController(
 	requireNativeHistory bool,
 	reconnectOnly bool,
 	controllerGeneration string,
-	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
-	awakeTargets ...domain.AwakeAgentTarget,
 ) (RestoreResult, error) {
 	return m.resumeChatControllerWithWorkspace(
-		ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly, false, controllerGeneration, historyPolicy, awakeTargets...,
+		ctx, operation, rec, project, ws, requireNativeHistory, reconnectOnly, false, controllerGeneration, domain.SessionInterfaceTransitionHistoryStrict,
 	)
 }
 
@@ -584,11 +724,19 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	prepareRestoredWorkspace bool,
 	controllerGeneration string,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
-	awakeTargets ...domain.AwakeAgentTarget,
 ) (RestoreResult, error) {
 	if m.chat == nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
+	}
+	if !reconnectOnly {
+		moved, releaseMove, err := m.moveToOpenCode2(ctx, operation, rec, project, ws.Path)
+		if err != nil {
+			return RestoreResult{}, err
+		}
+		defer releaseMove()
+		prepareRestoredWorkspace = prepareRestoredWorkspace || moved.Harness != rec.Harness
+		rec = moved
 	}
 	// Recorded only once the controller is live: a failed resume keeps the account.
 	commitComputerLogin, releaseComputerLogin := m.beginImportedComputerLogin(ctx, rec)
@@ -605,9 +753,14 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}
+	promptKey := m.builtPromptKey(rec.ID)
 	agentConfig := restoredAgentConfig(rec, project.Config)
 	agentConfig.Permissions = m.importedChatPermissions(ctx, rec, agentConfig.Permissions)
-	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, rec, project, ws.Path)
+	folderOwner := rec
+	if rec.BorrowsWorkspace() {
+		folderOwner.ID = ws.SessionID
+	}
+	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, folderOwner, project, ws.Path)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("workspace roots", errors.Errorf("%s %s: workspace roots: %w", operation, rec.ID, err))
 	}
@@ -655,7 +808,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		// env is applied again first.
 		m.applyImportedConfigEnv(ctx, rec, env)
 		if agent, ok := m.agents.Agent(rec.Harness); ok {
-			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, "", agentConfig, env, workspaceRestoreContext{}); err != nil {
+			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, "", agentConfig, env, workspaceRestoreContext{}, !rec.BorrowsWorkspace()); err != nil {
 				return RestoreResult{}, relaunchFailed("import workspace preparation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 			}
 		}
@@ -676,7 +829,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			if rec.Harness == domain.HarnessKimi {
 				restoreCtx = workspaceRestoreContext{}
 			}
-			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoreCtx); err != nil {
+			if err := m.prepareWorkspace(ctx, agent, rec.ID, launchPath, systemPrompt, systemPromptFile, agentConfig, env, restoreCtx, !rec.BorrowsWorkspace()); err != nil {
 				return RestoreResult{}, relaunchFailed("workspace preparation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 			}
 			m.clearWorkspacePrepOwed(rec.ID)
@@ -685,20 +838,15 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 		}
 	}
 	freshIfMissing := !requireNativeHistory && !reconnectOnly && providerHandoff == nil && m.providerNeverPersisted(ctx, rec)
-	var awakeTarget *domain.AwakeAgentTarget
-	if len(awakeTargets) > 0 {
-		if len(awakeTargets) != 1 || !reconnectOnly || awakeTargets[0].SessionID != rec.ID || awakeTargets[0].Owner != rec.ControllerOwner() {
-			return RestoreResult{}, errors.Errorf("awake reconnect ownership changed")
-		}
-		target := awakeTargets[0]
-		awakeTarget = &target
-	}
 	var completionErr error
 	if err := m.versionMoveStage(ctx, rec.ID, domain.VersionMoveStarting); err != nil {
 		return RestoreResult{}, err
 	}
+	routeTracker := &chatRouteEnvTracker{workspace: launchPath}
+	if !reconnectOnly {
+		routeTracker.update(ctx, rec.Harness, env)
+	}
 	_, err = m.chat.StartChat(ctx, ChatStart{
-		AwakeReconnectTarget:    awakeTarget,
 		ReconnectOnly:           reconnectOnly,
 		SessionID:               rec.ID,
 		ProjectID:               rec.ProjectID,
@@ -723,6 +871,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 					return nil, prepareErr
 				}
 				rec = prepared
+				routeTracker.update(launchCtx, rec.Harness, env)
 				return maps.Clone(env), nil
 			}
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(
@@ -735,6 +884,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}
 			m.applyImportedConfigEnv(launchCtx, rec, launchEnv)
+			routeTracker.update(launchCtx, rec.Harness, launchEnv)
 
 			rec = prepared
 			return launchEnv, nil
@@ -768,10 +918,15 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				metadata.ImportSource = &adopted
 			}
 
-			metadata.WorkspacePath = ws.Path
-			metadata.WorkspaceRepoPath = ws.RepoPath
+			if !rec.BorrowsWorkspace() {
+				metadata.WorkspacePath = ws.Path
+				metadata.WorkspaceRepoPath = ws.RepoPath
+			}
 			if ws.Branch != "" {
 				metadata.Branch = ws.Branch
+			}
+			if ws.BaseSHA != "" {
+				metadata.DiffBaseSHA, metadata.DiffBaseRef = ws.BaseSHA, ws.BaseRef
 			}
 			if freshIfMissing && started.ProviderConversationID != rec.Metadata.ProviderConversationID {
 				// The provider started fresh in place of a conversation it never
@@ -801,10 +956,12 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 				started.CommitProviderHistory, providerHandoff, started.LiveReconnect,
 			)
 			if commitErr == nil {
+				m.recordPromptLaunch(ctx, rec.ID, started.ControllerGeneration, promptKey, started.LiveReconnect)
 				// A new provider process has this launch's environment; an
 				// adopted live one keeps the launch it was recorded with.
 				if !started.LiveReconnect {
 					m.forgetClaudeChatLaunch(rec.ID)
+					m.recordChatUsageRoute(rec.ID, rec.Harness, started.ProviderConversationID, started.ControllerGeneration, routeTracker.current())
 				}
 				// Chat retains this callback for controller rebuilds. Consume the
 				// reservation after publication so those rebuilds resume normally.

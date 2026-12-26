@@ -73,6 +73,7 @@ import {
 	Sun as MynaSun,
 	Table as MynaTable,
 	Tablet as MynaTablet,
+	Target as MynaTarget,
 	Terminal as MynaTerminal,
 	TypeBold as MynaTypeBold,
 	TypeItalic as MynaTypeItalic,
@@ -100,6 +101,7 @@ import {
 } from "@mynaui/icons-react";
 import {
 	ArrowDownUp as LucideArrowDownUp,
+	AudioLines as LucideAudioLines,
 	FileText as LucideFileText,
 	Globe as LucideGlobe,
 	Search as LucideSearch,
@@ -133,8 +135,8 @@ import {
 	QrCode as LucideQrCode,
 	Quote as LucideQuote,
 	Regex as LucideRegex,
+	Smile as LucideSmile,
 	RotateCcw as LucideRotateCcw,
-	Route as LucideRoute,
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	Cpu as LucideCpu,
@@ -239,6 +241,7 @@ export const ArrowUp = fromEditorial(editorialIcons.ArrowUp, "arrow-up");
 export const ArrowUpFromLine = fromMyna(MynaUpload, "arrow-up-from-line");
 export const ArrowUpRight = fromEditorial(editorialIcons.ArrowUpRight, "arrow-up-right");
 export const AtSign = fromMyna(MynaAt, "at-sign");
+export const AudioLines = fromLucide(LucideAudioLines, "audio-lines");
 export const BadgeCheck = fromMyna(MynaCheckWaves, "badge-check", "full");
 export const Ban = fromEditorial(editorialIcons.Ban, "ban");
 export const Bell = fromEditorial(editorialIcons.Bell, "bell");
@@ -421,10 +424,10 @@ export const QrCode = fromLucide(LucideQrCode, "qr-code");
 export const Quote = fromLucide(LucideQuote, "quote");
 export const RefreshCw = fromEditorial(editorialIcons.RefreshCw, "refresh-cw");
 export const Regex = fromLucide(LucideRegex, "regex");
+export const Smile = fromLucide(LucideSmile, "smile");
 export const Repeat = fromMyna(MynaRepeat, "repeat");
 export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
-export const Route = fromLucide(LucideRoute, "route");
 export const Rows3 = fromMyna(MynaRows, "rows-3");
 export const Save = fromMyna(MynaSave, "save");
 export const ScanSearch = fromLucide(LucideScanSearch, "scan-search");
@@ -458,6 +461,7 @@ export const Sun = fromMyna(MynaSun, "sun");
 export const Table2 = fromMyna(MynaTable, "table-2");
 export const Tablet = fromMyna(MynaTablet, "tablet");
 export const Tag = fromEditorial(editorialIcons.Tag, "tag");
+export const Target = fromMyna(MynaTarget, "target");
 export const TerminalSquare = fromMyna(MynaTerminal, "square-terminal");
 export const Trash2 = fromEditorial(editorialIcons.Trash2, "trash-2");
 export const TriangleAlert = fromMyna(MynaDangerTriangle, "triangle-alert");
@@ -510,10 +514,12 @@ export const AgentZap: AppIcon = forwardRef<SVGSVGElement, AppIconProps>(({ abso
 			aria-hidden={rest["aria-label"] ? undefined : true}
 			style={{ aspectRatio: `${AGENT_ZAP_WIDTH} / 21.6`, ...style }}
 			{...rest}
-			className={cn("icon", "icon-agent-zap", className)}
+			className={cn("icon", className)}
 		>
 			<mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="24">
+				{/* oxlint-disable-next-line shadcn/no-raw-colors -- mask luminance: white keeps the bot, black cuts the bolt */}
 				<rect x="0" y="0" width="40" height="24" fill="white" />
+				{/* oxlint-disable-next-line shadcn/no-raw-colors -- mask luminance: white keeps the bot, black cuts the bolt */}
 				<path d={BOLT} transform={bolt} fill="black" stroke="black" strokeWidth={stroke * 3} />
 			</mask>
 			{/* Lucide's bot. Its own fill="none" keeps it an outline when the icon is filled. */}
