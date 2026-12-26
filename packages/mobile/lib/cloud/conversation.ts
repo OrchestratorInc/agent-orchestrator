@@ -532,11 +532,11 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 					items.push(page);
 					continue;
 				}
-				// The worker's turn notice (an approval mode it substituted). Only its words are kept.
-				if (rawDetail.event !== "approval_mode.substituted" || typeof value.summary !== "string") continue;
+				// A turn's notice (an approval mode the worker substituted, a damaged agent conversation it replaced). Only its words are kept.
+				if ((rawDetail.event !== "approval_mode.substituted" && rawDetail.event !== "conversation.recovered") || typeof value.summary !== "string") continue;
 				const notice: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turn.id, sequence: event.sequence, revision: 1,
-					activityKind: "system", status: "completed", summary: value.summary, detail: { event: "approval_mode.substituted" }, createdAt: event.createdAt,
+					activityKind: "system", status: "completed", summary: value.summary, detail: { event: rawDetail.event }, createdAt: event.createdAt,
 				};
 				activities.set(key, notice);
 				items.push(notice);

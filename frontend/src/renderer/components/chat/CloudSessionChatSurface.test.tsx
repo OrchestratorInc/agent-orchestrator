@@ -2915,6 +2915,18 @@ describe("CloudSessionChatSurface", () => {
 		}, { idempotencyKey: "opus-1" });
 	});
 
+	it("shows that a turn replaced its agent's damaged conversation", () => {
+		const turnId = "11111111-1111-4111-8111-111111111111";
+		const summary = "Antigravity's conversation was damaged. A new one continues from this chat's history.";
+		const items = toSnapshot({ ...session, provider: "agy" }, [
+			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: "2026-10-01T00:00:00Z" },
+			{ sessionId: session.id, sequence: 2, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z", payload: { turnId, attempt: 1, activity: {
+				id: "conversation-recovered", kind: "system", status: "completed", summary,
+				detail: { event: "conversation.recovered", damagedAgentSessionId: "c1" } } } },
+		] as CloudCpClientEvent[]).items;
+		expect(items).toEqual([expect.objectContaining({ activityKind: "system", turnId, summary, detail: { event: "conversation.recovered" } })]);
+	});
+
 	it("shows the worker's notice of an approval mode the turn's model does not offer", () => {
 		const turnId = "11111111-1111-4111-8111-111111111111";
 		const activity = (sequence: number, value: Record<string, unknown>): CloudCpClientEvent => ({
