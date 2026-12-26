@@ -90,6 +90,7 @@ export function useCloudSwitchHandoff(
 	reads: { started: number; applied: number },
 ): InterfaceHandoff {
 	const watched = useRef<{ id: string; sameMode: boolean; targetMode: "chat" | "tui" } | undefined>(undefined);
+	const settled = useRef<string | undefined>(undefined);
 	const ended = useRef(onEnded);
 	ended.current = onEnded;
 	const [awaited, setAwaited] = useState<AwaitedSwitch>();
@@ -98,24 +99,30 @@ export function useCloudSwitchHandoff(
 	const activeTarget = activeId ? transition?.targetMode : undefined;
 	const sameMode = transition?.sourceMode === activeTarget;
 	const phase = transition?.phase;
+	const id = transition?.id;
 	useEffect(() => {
 		if (activeId && activeTarget) {
 			setAwaited(undefined);
 			watched.current = { id: activeId, targetMode: activeTarget, sameMode };
 			return;
 		}
-		const last = watched.current;
+		const last = !id || watched.current?.id === id ? watched.current : undefined;
 		watched.current = undefined;
 		if (phase === "completed" && !last) {
-			setAwaited((current) => current?.vanishedAfter !== undefined ? { ...current, vanishedAfter: undefined } : current);
+			setAwaited((current) => {
+				if (!current || current.id !== id) return undefined;
+				return current.vanishedAfter !== undefined ? { ...current, vanishedAfter: undefined } : current;
+			});
 		} else if (phase && phase !== "completed") setAwaited(undefined);
-		if (!last) return;
-		if (!last.sameMode && (!phase || phase === "completed")) {
+		const endedId = id ?? last?.id;
+		if (!endedId || settled.current === endedId) return;
+		settled.current = endedId;
+		if (last && !last.sameMode && (!phase || phase === "completed")) {
 			setAwaited({ ...last, read: false, vanishedAfter: phase ? undefined : reads.started });
 		}
-		const markRead = () => setAwaited((current) => current?.id === last.id ? { ...current, read: true } : current);
+		const markRead = () => setAwaited((current) => current?.id === endedId ? { ...current, read: true } : current);
 		void ended.current().then(markRead, markRead);
-	}, [activeId, activeTarget, phase, reads.started, sameMode]);
+	}, [activeId, activeTarget, id, phase, reads.started, sameMode]);
 	const confirmedSource = !phase && awaited?.vanishedAfter !== undefined && reads.applied > awaited.vanishedAfter && screenMode !== awaited.targetMode;
 	const arrived = confirmedSource || (awaited !== undefined && awaited.read && awaited.targetMode === screenMode);
 	useEffect(() => {

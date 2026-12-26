@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionInterfaceTransition } from "../chat/api";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 import { useInterfaceTransitionWith } from "../session/useInterfaceTransition";
-import type { CloudClient } from "./client";
+import { createCloudClient, type CloudClient } from "./client";
 import { CloudError } from "./errors";
 import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeShown, cloudTerminalBusy, useCloudSwitchHandoff } from "./interfaceTransition";
 import { interfaceModeName, switchCopy, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "../session/interfaceSwitchCopy";
@@ -98,6 +98,9 @@ describe("the session switch hook", () => {
 	afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 	describe.each(["paired", "cloud"])("%s late status and start responses", (environment) => {
+		const conflict = () => environment === "cloud"
+			? new CloudError("Too late to cancel", { status: 409 })
+			: Object.assign(new Error("Too late to cancel"), { status: 409 });
 		const mount = async (read: () => Promise<unknown>, start: () => Promise<SessionInterfaceTransition>, cancel = vi.fn()) => {
 			paired.getSessionInterfaceTransition.mockImplementation(read);
 			paired.startSessionInterfaceTransition.mockImplementation(start);
@@ -109,17 +112,64 @@ describe("the session switch hook", () => {
 		it("keeps a failed cancellation actionable and releases the switch after retry", async () => {
 			const idle = { supported: true, targetMode: "tui" };
 			const read = vi.fn().mockResolvedValueOnce({ ...idle, transition: transition("draining") })
-				.mockResolvedValue(environment === "cloud" ? idle : { ...idle, transition: transition("cancelled") });
+				.mockResolvedValue({ ...idle, transition: transition("cancelled") });
 			const cancel = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ ok: true });
 			await mount(read, async () => transition("requested"), cancel);
 			await act(async () => { await expect(hook.cancel()).rejects.toThrow("offline"); });
 			expect(hook.transition?.phase).toBe("draining");
 			expect(hook.cancelling).toBe(false);
 			await act(async () => hook.cancel());
-			expect(hook.transition?.phase).toBe(environment === "cloud" ? undefined : "cancelled");
+			expect(hook.transition?.phase).toBe("cancelled");
 			expect(hook.error).toBeUndefined();
 			expect(hook.cancelling).toBe(false);
 			expect(cancel).toHaveBeenCalledTimes(2);
+		});
+
+		it.each(["cancelled", "completed"] as const)("reads the durable %s status immediately after a stale cancellation (409)", async (phase) => {
+			const status = { supported: true, targetMode: "tui" };
+			const read = vi.fn().mockResolvedValueOnce({ ...status, transition: transition("draining") })
+				.mockResolvedValue({ ...status, transition: transition(phase) });
+			const cancel = vi.fn().mockRejectedValue(conflict());
+			await mount(read, async () => transition("requested"), cancel);
+			await act(async () => { await expect(hook.cancel()).rejects.toMatchObject({ status: 409 }); });
+			expect(hook.transition?.phase).toBe(phase);
+			expect(hook.cancelling).toBe(false);
+			expect(hook.error).toBeUndefined();
+			await act(async () => { await hook.refresh(); });
+			expect(hook.transition?.phase).toBe(phase);
+			expect(cancel).toHaveBeenCalledOnce();
+		});
+
+		it("keeps retry available if the status read after a 409 fails", async () => {
+			const status = { supported: true, targetMode: "tui" };
+			const read = vi.fn().mockResolvedValueOnce({ ...status, transition: transition("draining") })
+				.mockRejectedValueOnce(new Error("offline"))
+				.mockResolvedValue({ ...status, transition: transition("completed") });
+			await mount(read, async () => transition("requested"), vi.fn().mockRejectedValue(conflict()));
+			await act(async () => { await hook.cancel().catch(() => {}); });
+			expect(hook.fetchFailed).toBe(true);
+			expect(hook.cancelling).toBe(false);
+			expect(hook.transition?.phase).toBe("draining");
+			await act(async () => { await hook.refresh(); });
+			expect(hook.fetchFailed).toBe(false);
+			expect(hook.transition?.phase).toBe("completed");
+		});
+
+		it.each(["cancel", "start"])("ignores a late %s after changing environments with the same session id", async (action) => {
+			const pending = Promise.withResolvers<void>();
+			const read = vi.fn().mockResolvedValue({ supported: true, targetMode: "tui", transition: transition("draining") });
+			await mount(read, async () => { await pending.promise; return transition("requested"); }, vi.fn(() => pending.promise));
+			act(() => { void (action === "cancel" ? hook.cancel() : hook.start("tui", "drain")).catch(() => {}); });
+			const next = async () => ({ supported: true, targetMode: "tui", transition: transition("requested", { id: "next" }) });
+			paired.getSessionInterfaceTransition.mockImplementation(next);
+			const client = environment === "paired" ? { getInterfaceTransition: next } as unknown as CloudClient : undefined;
+			await act(async () => { renderer!.update(<Probe client={client} />); });
+			expect(hook.cancelling).toBe(false);
+			expect(hook.starting).toBe(false);
+			await act(async () => { if (action === "cancel") pending.reject(conflict()); else pending.resolve(); });
+			expect(hook.transition?.id).toBe("next");
+			expect(hook.error).toBeUndefined();
+			expect(read).toHaveBeenCalledOnce();
 		});
 
 		it("keeps a switch when an idle poll started before it answers last", async () => {
@@ -141,6 +191,25 @@ describe("the session switch hook", () => {
 			await act(async () => started.resolve(transition("requested")));
 			expect(hook.transition?.phase).toBe("cancelled");
 		});
+	});
+
+	it.each(["completed", "cancelled"] as const)("reconciles an HTTP 409 with Cloud's durable %s response", async (phase) => {
+		const methods: string[] = [];
+		const client = createCloudClient({
+			baseUrl: "https://api.example.test",
+			getToken: async () => "fixture",
+			newKey: () => "fixture",
+			fetch: async (_url, init) => {
+				methods.push(init?.method ?? "GET");
+				if (init?.method === "DELETE") return Response.json({ message: "Too late to cancel" }, { status: 409 });
+				return Response.json({ supported: true, targetMode: "tui", transition: transition(methods.length === 1 ? "draining" : phase) });
+			},
+		});
+		await act(async () => { renderer = create(<Probe client={client} />); });
+		await act(async () => { await expect(hook.cancel()).rejects.toMatchObject({ status: 409 }); });
+		expect(methods).toEqual(["GET", "DELETE", "GET"]);
+		expect(hook.transition?.phase).toBe(phase);
+		expect(hook.error).toBeUndefined();
 	});
 
 	// Cloud answers a dismissal with only "ok": the notice clears once the status is read again.
@@ -242,6 +311,21 @@ describe("a cloud switch's handoff to the new interface", () => {
 		render({ transition: transition("activating", { targetMode: "chat", targetHarness: "codex" }), mode: "chat" });
 		render({ mode: "chat" });
 		render({ mode: "chat", started: 1, applied: 1 });
+		expect(ended).toHaveBeenCalledOnce();
+		expect(handoff.pending).toBe(false);
+	});
+
+	it.each(["cancelled", "completed"] as const)("reads a durable %s seen without the active phase just once", (phase) => {
+		render({ mode: "tui" });
+		render({ transition: toChat(phase), mode: "tui" });
+		render({ transition: toChat(phase), mode: "tui", started: 1, applied: 1 });
+		expect(ended).toHaveBeenCalledOnce();
+		expect(handoff.pending).toBe(false);
+	});
+
+	it("does not hold the previous mode switch when a different move already completed", () => {
+		render({ transition: toChat("draining"), mode: "tui" });
+		render({ transition: transition("completed", { id: "another", sourceMode: "tui", targetMode: "tui", targetAccountId: "work" }), mode: "tui" });
 		expect(ended).toHaveBeenCalledOnce();
 		expect(handoff.pending).toBe(false);
 	});

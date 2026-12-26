@@ -140,12 +140,22 @@ export function useInterfaceTransitionWith(
 		}
 	}, [cfg, noteRequestLanded, sessionId]);
 
+	const generation = useRef(0);
+	const invalidateRequests = useCallback(() => {
+		requestSeq.current++;
+		generation.current++;
+	}, []);
 	useEffect(() => {
 		// A new session or config starts with a clean count: the previous
 		// session's 404 must not stop the poll for the one that replaced it.
 		failureRef.current = { count: 0 };
+		setStarting(false);
+		setCancelling(false);
+		setAcknowledgingNotice(false);
+		setAcknowledgeNoticeError(undefined);
 		void refresh();
-	}, [refresh]);
+		return invalidateRequests;
+	}, [invalidateRequests, refresh]);
 
 	// The poll is also the daemon's liveness signal (see shouldPoll), so a
 	// backgrounded phone must stop ticking the roster rather than hold the
@@ -261,6 +271,7 @@ export function useInterfaceTransitionWith(
 	const start = useCallback(
 		async (targetMode: "chat" | "tui", policy: "drain" | "interrupt", settings?: InterfaceSwitchSettings) => {
 			if (!cfg) throw new Error(RECONNECTING_ACTION_COPY);
+			const scope = generation.current;
 			setStarting(true);
 			setError(undefined);
 			try {
@@ -275,12 +286,12 @@ export function useInterfaceTransitionWith(
 						() => cfg.start(sessionId, targetMode, policy, settings),
 						{ mode: targetMode },
 					);
-				adopt(transition);
+				if (scope === generation.current) adopt(transition);
 			} catch (cause) {
-				setError(cfg.describe(cause).message);
+				if (scope === generation.current) setError(cfg.describe(cause).message);
 				throw cause;
 			} finally {
-				setStarting(false);
+				if (scope === generation.current) setStarting(false);
 			}
 		},
 		[adopt, cfg, sessionId],
@@ -288,26 +299,35 @@ export function useInterfaceTransitionWith(
 
 	const cancel = useCallback(async () => {
 		if (!cfg) throw new Error(RECONNECTING_ACTION_COPY);
+		const scope = generation.current;
+		const id = statusRef.current?.transition?.id;
+		const current = () => scope === generation.current && id === statusRef.current?.transition?.id;
 		setCancelling(true);
 		setError(undefined);
 		try {
 			await cfg.cancel(sessionId);
-			await refresh();
+			if (current()) await refresh();
 		} catch (cause) {
-			setError(cfg.describe(cause).message);
+			if (current()) {
+				const { status, message } = cfg.describe(cause);
+				if (status === 409) await refresh();
+				else setError(message);
+			}
 			throw cause;
 		} finally {
-			setCancelling(false);
+			if (scope === generation.current) setCancelling(false);
 		}
 	}, [cfg, refresh, sessionId]);
 
 	const acknowledgeNotice = useCallback(
 		async (transitionId: string) => {
 			if (!cfg) throw new Error(RECONNECTING_ACTION_COPY);
+			const scope = generation.current;
 			setAcknowledgingNotice(true);
 			setAcknowledgeNoticeError(undefined);
 			try {
 				const transition = await cfg.acknowledgeNotice(sessionId, transitionId);
+				if (scope !== generation.current) return;
 				noteRequestLanded();
 				// A host that answers only "ok" is read again for the notice's new state.
 				if (!transition) await refresh();
@@ -315,10 +335,10 @@ export function useInterfaceTransitionWith(
 					current?.transition?.id === transition.id ? { ...current, transition } : current,
 				);
 			} catch (cause) {
-				setAcknowledgeNoticeError(cfg.describe(cause).message);
+				if (scope === generation.current) setAcknowledgeNoticeError(cfg.describe(cause).message);
 				throw cause;
 			} finally {
-				setAcknowledgingNotice(false);
+				if (scope === generation.current) setAcknowledgingNotice(false);
 			}
 		},
 		[cfg, noteRequestLanded, refresh, sessionId],
