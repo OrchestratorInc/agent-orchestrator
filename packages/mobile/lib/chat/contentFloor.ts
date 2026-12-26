@@ -25,7 +25,8 @@ export function useContentFloor(following: boolean): { floor: number | undefined
 		const change = height - last.current;
 		last.current = height;
 		if (!holds.current || (change > -0.5 && change < TALL_GROWTH)) return;
-		setFloor(height);
+		// A new height each time renders the whole chat, over and over in a fling.
+		setFloor(Platform.OS === "android" ? 0 : height);
 		clearTimeout(timer.current);
 		timer.current = setTimeout(() => {
 			timer.current = undefined;
@@ -36,5 +37,5 @@ export function useContentFloor(following: boolean): { floor: number | undefined
 	// Following scrolls to the content's end, which the floor would put too low.
 	const holding = !following && floor !== undefined;
 	// Android's list patch keeps the place, and a held height hides from it how much room is left.
-	return { floor: holding && Platform.OS !== "android" ? floor : undefined, holding, settling, onContentHeight };
+	return { floor: holding && floor > 0 ? floor : undefined, holding, settling, onContentHeight };
 }

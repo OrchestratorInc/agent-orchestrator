@@ -109,6 +109,10 @@ it("waits on Android too, without holding the height the list needs to see", () 
 	show(false);
 	height(24_000);
 	height(21_000);
+	const before = renders;
+	height(20_000);
+	height(19_000);
+	expect(renders).toBe(before);
 	const { floor, holding } = held;
 	pass(CONTENT_FLOOR_MS);
 	Platform.OS = "ios";
