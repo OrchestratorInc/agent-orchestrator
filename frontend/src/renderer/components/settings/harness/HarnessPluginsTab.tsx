@@ -96,7 +96,7 @@ export function HarnessPluginsTab() {
 
 	const overview = useQuery({ queryKey: overviewKey, queryFn: () => codexPluginsApi.overview(false), retry: false });
 	const connectors = useQuery({ queryKey: connectorsQueryKey, queryFn: connectorsApi.list });
-	const search = useQuery({ queryKey: searchKey(query), queryFn: () => codexPluginsApi.search(query), enabled: overview.isSuccess, retry: false, placeholderData: (previous) => previous });
+	const search = useQuery({ queryKey: searchKey(query), queryFn: () => codexPluginsApi.search(query), enabled: overview.data !== undefined, retry: false, placeholderData: (previous) => previous });
 	const changed = () => void queryClient.invalidateQueries({ queryKey: ["codex-plugins"] });
 	const refresh = useMutation({
 		mutationFn: () => codexPluginsApi.overview(true),

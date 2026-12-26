@@ -253,8 +253,6 @@ func (s *Service) UpgradeMarketplaces(ctx context.Context, name string) (ports.C
 // read returns the catalog, reading it again when it is older than catalogTTL
 // or refresh is set.
 func (s *Service) read(ctx context.Context, refresh bool) (ports.CodexPluginCatalog, error) {
-	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
-	defer cancel()
 	var generation uint64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -286,6 +284,8 @@ func (s *Service) read(ctx context.Context, refresh bool) (ports.CodexPluginCata
 		s.reading = nil
 		s.mu.Unlock()
 	}()
+	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
+	defer cancel()
 	client, err := s.plugins.OpenPlugins(ctx)
 	if err != nil {
 		return ports.CodexPluginCatalog{}, err
