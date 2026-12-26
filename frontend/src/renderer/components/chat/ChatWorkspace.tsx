@@ -274,7 +274,7 @@ import { ChatComposer, type ChatComposerHandle, type ComposerMentionSource, type
 import type { ComposerReferenceSource } from "./composerSuggest";
 import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
-import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
+import { attachmentName, contentBesideStagedImages, stagedAttachmentParts } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { LOCAL_TURN_PREFIX, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
@@ -794,6 +794,8 @@ export interface ChatWorkspaceProps {
 		text: string,
 		clientMessageId?: string,
 	) => void | ChatEditOutcome | Promise<ChatEditOutcome | void>;
+	/** Editing the running turn's message stops that turn first. */
+	canEditRunningTurn?: boolean;
 	editMessagePending?: boolean;
 	editMessageError?: string;
 	/** Switch the visible conversation to another branch. */
@@ -1186,6 +1188,7 @@ function ChatWorkspaceContent({
 	fileAnnotationResolver,
 	retryControl,
 	onEditMessage,
+	canEditRunningTurn = false,
 	editMessagePending,
 	editMessageError,
 	onActivateBranch,
@@ -3317,6 +3320,7 @@ function ChatWorkspaceContent({
 									retryControl={retryControl}
 									composerRecoveryTurnId={retryControl ? limitedTurn?.id : undefined}
 									onEditHumanMessage={draftPersistenceAvailable ? editHumanMessage : undefined}
+									canEditRunningTurn={canEditRunningTurn}
 									editPending={editMessagePending}
 									editBusy={Boolean(durableTurn)}
 									editError={editMessageError}
@@ -4602,6 +4606,7 @@ export function Timeline({
 	retryControl,
 	composerRecoveryTurnId,
 	onEditHumanMessage,
+	canEditRunningTurn = false,
 	editPending,
 	editBusy,
 	editError,
@@ -4680,6 +4685,7 @@ export function Timeline({
 	retryControl?: ChatRetryControl;
 	composerRecoveryTurnId?: string;
 	onEditHumanMessage?: ChatWorkspaceProps["onEditMessage"];
+	canEditRunningTurn?: boolean;
 	editPending?: boolean;
 	editBusy?: boolean;
 	editError?: string;
@@ -5384,12 +5390,17 @@ export function Timeline({
 	);
 	const editableTurnsNow = useMemo(() => {
 		const editable = new Set<string>();
-		if (snapshot.controller.state !== "ready") return editable;
+		const ready = snapshot.controller.state === "ready";
+		// An edit mid-turn stops that turn first, so one no agent has taken yet is not editable.
+		const stoppable = canEditRunningTurn && snapshot.controller.state === "busy" &&
+			!snapshot.turns.some((turn) => turn.state === "running" && turn.agentPending);
+		if (!ready && !stoppable) return editable;
 		const accepted = new Set(
 			snapshot.turns
 				.filter(
 					(turn) =>
-						turn.state === "completed" || turn.state === "interrupted" || turn.state === "failed",
+						turn.state === "completed" || turn.state === "interrupted" || turn.state === "failed" ||
+						(stoppable && turn.state === "running"),
 				)
 				.map((turn) => turn.id),
 		);
@@ -5418,6 +5429,7 @@ export function Timeline({
 		}
 		return editable;
 	}, [
+		canEditRunningTurn,
 		canForkHistoricalContext,
 		canReconstructHistoricalContext,
 		firstEditableHumanPromptTurnId,
@@ -5613,12 +5625,19 @@ export function Timeline({
 	]);
 
 	const editableTurns = useStableSet(editableTurnsNow);
+	const editStopsTurn = Boolean(
+		canEditRunningTurn && messageEdit && snapshot.turns.some((turn) => turn.state === "running"),
+	);
+	// Stopping a turn also cancels the messages queued behind it, so those still refuse the edit.
+	const messageEditBusy = Boolean(
+		newWorkDisabled || (editBusy && (!editStopsTurn || snapshot.turns.some((turn) => turn.state === "queued"))),
+	);
 	const startMessageEdit = useCallback((message: ConversationMessage) => {
 		if (!message.turnId || inlineEditLocked) return;
 		const result = writeChatInlineEdit(draftScope, {
 			turnId: message.turnId,
 			text: message.text,
-			content: message.content ?? [],
+			content: contentBesideStagedImages(message.text, message.content ?? []),
 		});
 		const next = result.draft.inlineEdit;
 		if (!next) return;
@@ -7782,7 +7801,8 @@ export function Timeline({
 									editPending={inlineEditPending}
 									editSendBlocked={inlineEditSendBlocked}
 									editRecoveryLabel={translateDraft(inlineEditRecoveryLabel)}
-									editBusy={turnEditing(turn, messageEdit) && Boolean(editBusy || newWorkDisabled)}
+									editBusy={turnEditing(turn, messageEdit) && messageEditBusy}
+									editStopsTurn={turnEditing(turn, messageEdit) && editStopsTurn}
 									editError={translateDraft(editError ??
 										draftPersistenceError ??
 										inlineEditRecoveryNotice ??
@@ -7881,7 +7901,8 @@ export function Timeline({
 								locked={Boolean(inlineEditRecoveryLabel)}
 								recoveryLabel={translateDraft(inlineEditRecoveryLabel)}
 								sendBlocked={inlineEditSendBlocked}
-								busy={Boolean(editBusy || newWorkDisabled)}
+								busy={messageEditBusy}
+								stopsTurn={editStopsTurn}
 								error={translateDraft(editError ??
 									draftPersistenceError ??
 									inlineEditRecoveryNotice ??
@@ -8183,6 +8204,7 @@ const TurnGroup = memo(function TurnGroup({
 	editSendBlocked,
 	editRecoveryLabel,
 	editBusy,
+	editStopsTurn,
 	editError,
 	branchPoints,
 	editableTurns,
@@ -8227,6 +8249,7 @@ const TurnGroup = memo(function TurnGroup({
 	editSendBlocked?: boolean;
 	editRecoveryLabel?: string;
 	editBusy?: boolean;
+	editStopsTurn?: boolean;
 	editError?: string;
 	branchPoints: Map<string, ConversationBranchPoint>;
 	editableTurns: Set<string>;
@@ -8472,6 +8495,7 @@ const TurnGroup = memo(function TurnGroup({
 			editSendBlocked={editSendBlocked}
 			editRecoveryLabel={editRecoveryLabel}
 			editBusy={editBusy}
+			editStopsTurn={editStopsTurn}
 			editError={editError}
 			branchPoints={branchPoints}
 			editableTurns={editableTurns}
@@ -8831,6 +8855,7 @@ const TimelineItem = memo(function TimelineItem({
 	editSendBlocked,
 	editRecoveryLabel,
 	editBusy,
+	editStopsTurn,
 	editError,
 	branchPoints,
 	editableTurns,
@@ -8870,6 +8895,7 @@ const TimelineItem = memo(function TimelineItem({
 	editSendBlocked?: boolean;
 	editRecoveryLabel?: string;
 	editBusy?: boolean;
+	editStopsTurn?: boolean;
 	editError?: string;
 	branchPoints: Map<string, ConversationBranchPoint>;
 	editableTurns: Set<string>;
@@ -8960,6 +8986,7 @@ const TimelineItem = memo(function TimelineItem({
 					editSendBlocked={editSendBlocked}
 					editRecoveryLabel={editRecoveryLabel}
 					editBusy={editBusy}
+					editStopsTurn={editStopsTurn}
 					editError={editError}
 					branchPoint={item.turnId ? branchPoints.get(item.turnId) : undefined}
 					onActivateBranch={onActivateBranch}

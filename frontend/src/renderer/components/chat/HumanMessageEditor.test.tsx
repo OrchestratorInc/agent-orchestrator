@@ -94,7 +94,8 @@ describe("HumanMessageEditor", () => {
 			<TooltipProvider>
 				<HumanMessageEditor
 					text={`rename the terminal\n\n${block([image, file])}`}
-					content={[{ type: "image", mimeType: "image/png" }]}
+					originalText={`rename the terminal\n\n${block([image, file])}`}
+					content={[{ type: "image", mimeType: "image/png" }, { type: "image", mimeType: "image/webp" }]}
 					sessionId="session-1"
 					apiBaseUrl="http://127.0.0.1:3002"
 					pending={false}
@@ -110,6 +111,8 @@ describe("HumanMessageEditor", () => {
 		expect(editor).toHaveValue("rename the terminal");
 		// The native image block is the same picture as the image chip.
 		expect(screen.queryByText("image/png")).not.toBeInTheDocument();
+		// One more than the files listed is a picture of its own, which is still sent.
+		expect(screen.getByText("image/webp")).toBeVisible();
 		const chips = screen.getByRole("list", { name: "Attached files" });
 		// As in the bubble, the attachments sit above the text.
 		expect(chips.compareDocumentPosition(editor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -119,17 +122,19 @@ describe("HumanMessageEditor", () => {
 			"src",
 			"http://127.0.0.1:3002/api/v1/sessions/session-1/preview/files/.ao/attachments/attachment-ab12.png",
 		);
-		// An edit resends the original image data, so only a path-only file can go.
-		expect(screen.queryByRole("button", { name: "Remove Image 1" })).not.toBeInTheDocument();
-
 		await user.type(editor, " now");
 		expect(onDraftChange).toHaveBeenLastCalledWith(`rename the terminal now\n\n${block([image, file])}`);
 		await user.click(screen.getByRole("button", { name: "Remove attachment-cd34.pdf" }));
 		expect(chips).not.toHaveTextContent("attachment-cd34.pdf");
 		expect(onDraftChange).toHaveBeenLastCalledWith(`rename the terminal now\n\n${block([image])}`);
 
+		await user.click(screen.getByRole("button", { name: "Remove Image 1" }));
+		expect(onDraftChange).toHaveBeenLastCalledWith("rename the terminal now");
+		// Its native block goes with it rather than coming back as a chip.
+		expect(screen.queryByText("image/png")).not.toBeInTheDocument();
+
 		await user.click(screen.getByRole("button", { name: "Send edited message" }));
-		expect(onSend).toHaveBeenCalledWith(`rename the terminal now\n\n${block([image])}`);
+		expect(onSend).toHaveBeenCalledWith("rename the terminal now");
 	});
 
 	it("keeps typed whitespace when the parent echoes the published draft back", async () => {
@@ -234,25 +239,28 @@ describe("HumanMessageEditor", () => {
 		expect(onSend).toHaveBeenCalledWith("\n\n  prompt");
 	});
 
-	it("never offers to remove an image, even when it shows as a file chip", () => {
+	it("takes a removed image's path out of the prose too, so the agent is not pointed at it", async () => {
+		const user = userEvent.setup();
+		const onSend = vi.fn();
+		const image = ".ao/attachments/attachment-ab12.png";
 		render(
 			<TooltipProvider>
 				<HumanMessageEditor
-					text={"look\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-ab12.png\n- .ao/attachments/attachment-cd34.pdf"}
+					text={`compare ${image} with main\n\nAttached files (read these files in the workspace):\n- ${image}`}
 					content={[]}
 					sessionId="session-1"
 					apiBaseUrl={null}
 					pending={false}
 					busy={false}
 					onCancel={vi.fn()}
-					onSend={vi.fn()}
+					onSend={onSend}
 				/>
 			</TooltipProvider>,
 		);
-		// With no asset URL the image has no preview, but the edit still resends it.
-		expect(screen.getByRole("list", { name: "Attached files" })).toHaveTextContent("attachment-ab12.png");
-		expect(screen.queryByRole("button", { name: "Remove attachment-ab12.png" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Remove attachment-cd34.pdf" })).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Remove attachment-ab12.png" }));
+		expect(screen.getByRole("textbox", { name: "Edit message" })).toHaveValue("compare with main");
+		await user.click(screen.getByRole("button", { name: "Send edited message" }));
+		expect(onSend).toHaveBeenCalledWith("compare with main");
 	});
 
 	it("keeps the clicked label on Send while the send is in flight", () => {
