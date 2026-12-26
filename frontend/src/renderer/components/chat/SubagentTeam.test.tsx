@@ -8,8 +8,11 @@ import {
 	subagentHandback as handback,
 	subagentLaunch as launch,
 } from "../../test/subagent-fixtures";
-import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
+import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
 import { TooltipProvider } from "../ui/tooltip";
+import agyLogo from "../../assets/agents/agy.svg";
+import claudeCodeLogo from "../../assets/agents/claude-code.svg";
+import codexLogo from "../../assets/agents/codex.svg";
 
 /** Boxes carry copy buttons, whose tooltips need the app's provider. */
 const render = (ui: ReactElement) => rtlRender(ui, { wrapper: TooltipProvider });
@@ -241,5 +244,19 @@ describe("SubagentTeam", () => {
 		expect(within(done).queryByText("Starting")).not.toBeInTheDocument();
 		// Still at work with nothing recorded yet: that one is starting.
 		expect(within(screen.getByRole("button", { name: /Audit: just launched/ })).getByText("Starting")).toBeInTheDocument();
+	});
+});
+
+describe("SubagentsBubble", () => {
+	it("marks each subagent with its own agent, and one that names none with the chat's", () => {
+		const under = (id: string, harness?: string) => {
+			const started = launch(id, `Task ${id}`);
+			started.detail = { ...started.detail, harness };
+			return started;
+		};
+		render(<SubagentsBubble launches={[under("claude", "claude-code"), under("codex", "codex"), under("native")]} harness="agy" />);
+
+		const marks = [...screen.getByTestId("subagent-team").querySelectorAll("img")].map((mark) => mark.getAttribute("src"));
+		expect(marks).toEqual([claudeCodeLogo, codexLogo, agyLogo]);
 	});
 });
