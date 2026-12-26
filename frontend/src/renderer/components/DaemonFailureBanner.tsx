@@ -75,7 +75,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 		setRestartError(null);
 		try {
 			const nextStatus = await aoBridge.daemon.restart();
-			if (nextStatus.state === "error" || nextStatus.state === "stopped") {
+			if (nextStatus.code !== "identity_mismatch" && (nextStatus.state === "error" || nextStatus.state === "stopped")) {
 				setRestartError(daemonFailureMessage(nextStatus, t));
 			}
 		} catch (error) {

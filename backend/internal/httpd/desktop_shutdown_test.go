@@ -2,8 +2,10 @@ package httpd
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -116,6 +118,8 @@ func TestDesktopShutdownEndpoint(t *testing.T) {
 		wantStop   bool
 	}{
 		{name: "plain shutdown preserves agents", wantStatus: http.StatusAccepted},
+		{name: "replace probed daemon", body: fmt.Sprintf(`{"expectedPid":%d}`, os.Getpid()), wantStatus: http.StatusAccepted},
+		{name: "port changed hands", body: fmt.Sprintf(`{"expectedPid":%d}`, os.Getpid()+1), wantStatus: http.StatusConflict},
 		{name: "explicit quit stops agents", body: `{"stopAgents":true,"appRunId":"run-1"}`, accept: true, wantStatus: http.StatusAccepted, wantStop: true},
 		{name: "replacement preserves agents", body: `{"stopAgents":false,"appRunId":"run-1"}`, wantStatus: http.StatusAccepted},
 		{name: "wrong owner cannot shut down", body: `{"stopAgents":true,"appRunId":"old-run"}`, wantStatus: http.StatusConflict},

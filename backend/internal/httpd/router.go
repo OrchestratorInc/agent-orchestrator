@@ -221,12 +221,17 @@ func mountControl(r chi.Router, deps ControlDeps) {
 			return
 		}
 		var in struct {
-			StopAgents bool   `json:"stopAgents"`
-			AppRunID   string `json:"appRunId"`
+			ExpectedPID *int   `json:"expectedPid"`
+			StopAgents  bool   `json:"stopAgents"`
+			AppRunID    string `json:"appRunId"`
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1024))
 		if err := decoder.Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid shutdown request", nil)
+			return
+		}
+		if in.ExpectedPID != nil && *in.ExpectedPID != os.Getpid() {
+			envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "DAEMON_OWNER_CHANGED", "The daemon on this port changed", nil)
 			return
 		}
 		if in.StopAgents {
