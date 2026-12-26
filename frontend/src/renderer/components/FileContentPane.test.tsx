@@ -286,7 +286,7 @@ describe("FileContentPane", () => {
 	it.each([
 		{ path: "recording.mp4", hostId: undefined, reads: 1, follows: true },
 		{ path: "notes.txt", hostId: undefined, reads: 2, follows: false },
-		{ path: "recording.mp4", hostId: "host-a", reads: 2, follows: false },
+		{ path: "recording.mp4", hostId: "host-a", reads: 2, follows: true },
 	])("reads the artifact $path (host $hostId) $reads time(s) across a window focus", async ({ path, hostId, reads, follows }) => {
 		const fetchMock = vi.fn(async () => new Response("text", { headers: { etag: '"v1"' } }));
 		vi.stubGlobal("fetch", fetchMock);

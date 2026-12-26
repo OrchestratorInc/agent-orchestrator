@@ -26,7 +26,8 @@ import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../.
 import { ReviewCommentsSection, type ReviewCommentActions } from "./review/ReviewComments";
 import { ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 import type { ArtifactRow } from "../lib/artifacts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
@@ -97,6 +98,7 @@ import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeO
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
 import { listedChecks, PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
+	cloudPRSummaryToSessionPRSummary,
 	sessionScmSummaryQueryKey,
 	useSessionScmSummary,
 	type SessionPRReference,
@@ -104,6 +106,7 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
 import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
@@ -1531,6 +1534,7 @@ const SummaryView = memo(function SummaryView({
 	const focusedPR = prSummaries.find((pr) => prFocusKey(pr) === focusChoice)
 		?? branchPR
 		?? sortSessionPRs(prSummaries)[0];
+	const cloudFocusedPR = useCloudPRDetails(session.cloud ? focusedPR : undefined, session).pr;
 	const focusPR = (pr: SessionPRSummary) => {
 		prFocus.set(focusStore, prFocusKey(pr));
 		setFocusChoice(prFocusKey(pr));
@@ -1615,7 +1619,7 @@ const SummaryView = memo(function SummaryView({
 										key={prFocusKey(focusedPR)}
 										layout="focus"
 										onOpenReviews={onOpenReviews}
-										pr={focusedPR}
+										pr={cloudFocusedPR ?? focusedPR}
 										projectId={session.workspaceId}
 										sessionId={session.id}
 										showRepository={prsSpanRepositories(prSummaries)}
@@ -3403,6 +3407,23 @@ function CloudReviewsSection({
 		credentialHarnesses.includes(selectedReviewerHarness) ||
 		(credentialHarnesses.length === 0 && selectedReviewerHarness === session.provider);
 	const listedPRs = (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts);
+	const prAccess = useCloudPRAccess(session);
+	const openPRSummaries = (pullRequestsQuery.data?.pullRequests ?? [])
+		.filter((pr) => pr.state === "open" || pr.state === "draft")
+		.map((pr) => cloudPRSummaryToSessionPRSummary(pr, session.autoInjectCI === true));
+	const openPRDetails = useQueries({
+		queries: openPRSummaries.map((pr) => ({
+			queryKey: [...cloudPRDetailsQueryKey(orgId, session.id, pr.url), baseUrl, pr.headSha, pr.updatedAt, pr.state],
+			enabled: ready && prAccess.details && pr.provider === "github" && Boolean(pr.url),
+			staleTime: 30_000,
+			retry: 2,
+			queryFn: () => client.getPullRequestDetails(orgId, session.id, pr.number, pr.url),
+		})),
+	});
+	const providerPRs = openPRSummaries.map((pr, index) => {
+		const details = openPRDetails[index]?.data;
+		return details ? mergeCloudPRDetails(pr, details) : pr;
+	});
 	const cloudSession = {
 		...session,
 		// A pull request the session's facts already show counts while the list catches up.
@@ -3478,7 +3499,7 @@ function CloudReviewsSection({
 				session={cloudSession}
 			/>
 			<MergedReviewsSection
-				githubPRs={[]}
+				githubPRs={providerPRs}
 				readOnly={guest}
 				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
 				prsLoaded={pullRequestsQuery.isSuccess}
@@ -3610,10 +3631,7 @@ function MergedReviewsSection({
 	runs,
 	session,
 }: {
-	/**
-	 * The provider's PR summaries. Cloud passes none: its provider threads are not
-	 * read here, since Reply, Resolve and the details load go to the local daemon.
-	 */
+	/** The provider's PR summaries, with their threads once the details are read. */
 	githubPRs: SessionPRSummary[];
 	hostId?: string;
 	/** Reached through a share: the reviews show, but only the owner acts on them. */
@@ -3629,7 +3647,8 @@ function MergedReviewsSection({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const { client: cloudClient } = useCloudCp();
+	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
+	const cloudWrites = useCloudPRAccess(session).writes;
 	const openInAOBrowser = useSessionBrowserLink(session);
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const sendMessageToWorker = useSendToSessionWorker(session, hostId);
@@ -3647,7 +3666,12 @@ function MergedReviewsSection({
 	const refreshProvider = () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(session.id, hostId) }),
 		queryClient.invalidateQueries({ queryKey: workspaceKey }),
+		...(session.cloud ? [
+			queryClient.invalidateQueries({ queryKey: cloudPRDetailsQueryKey(session.cloud.orgId, session.id) }),
+			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, session.cloud.orgId, session.id] }),
+		] : []),
 	]);
+	const cloud = session.cloud;
 	const sendOne = async (comment: ReviewComment, block: ReviewPRBlock) => {
 		if (session.cloud && comment.runId && comment.source === "orchestrator" && comment.kind === "summary") {
 			// Cloud delivers the stored review through the durable control-plane queue.
@@ -3677,7 +3701,15 @@ function MergedReviewsSection({
 			}
 			onWorkerMessageSent?.();
 		},
-		onResolve: session.cloud ? undefined : async (comment, block) => {
+		onResolve: cloud ? (cloudWrites ? async (comment, block) => {
+			if (!comment.threadId) throw new AoError("CLOUD_PR_THREAD_NOT_FOUND", t("pr.comments.resolveFailed"));
+			try {
+				await cloudClient.resolvePullRequestThread(cloud.orgId, session.id, block.number, comment.threadId, providerUrl(block));
+			} catch (error) {
+				throw new AoError("CLOUD_PR_THREAD_RESOLVE_FAILED", error instanceof Error && error.message ? error.message : t("pr.comments.resolveFailed"));
+			}
+			void refreshProvider();
+		} : undefined) : async (comment, block) => {
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/comments/resolve", {
 				params: { path: { sessionId: session.id } },
 				body: { pullRequestUrl: providerUrl(block), commentUrl: comment.url ?? "" },
@@ -3686,7 +3718,14 @@ function MergedReviewsSection({
 			void refreshProvider();
 		},
 		// Replies post as the signed-in GitHub account, as on the PR tab.
-		onReply: session.cloud || usePreviewData ? undefined : async (comment, block, body) => {
+		onReply: usePreviewData || (cloud && !cloudWrites) ? undefined : cloud ? async (comment, block, body) => {
+			try {
+				await cloudClient.postPullRequestComment(cloud.orgId, session.id, block.number, { prUrl: providerUrl(block), body, ...(comment.threadId ? { threadId: comment.threadId } : {}) });
+			} catch (error) {
+				throw new AoError("CLOUD_PR_COMMENT_FAILED", error instanceof Error && error.message ? error.message : t("pr.comments.postFailed"));
+			}
+			await refreshProvider();
+		} : async (comment, block, body) => {
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/comments", {
 				params: { path: { id: String(block.number) } },
 				body: { prUrl: providerUrl(block), body, ...(comment.threadId ? { threadId: comment.threadId } : {}) },
