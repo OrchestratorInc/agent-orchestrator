@@ -337,16 +337,7 @@ func knownAppLocations() []string {
 		}
 		return paths
 	case "windows":
-		var paths []string
-		// Default electron-builder NSIS per-user install (perMachine:false).
-		if local := os.Getenv("LOCALAPPDATA"); local != "" {
-			paths = append(paths, windowsInstalledExe(local))
-		}
-		// Per-machine fallback (if a user chose an all-users install).
-		if pf := os.Getenv("ProgramFiles"); pf != "" {
-			paths = append(paths, filepath.Join(pf, "Agent Orchestrator", "agent-orchestrator.exe"))
-		}
-		return paths
+		return windowsAppLocations(windowsRegistryInstallDirs(), os.Getenv("LOCALAPPDATA"), os.Getenv("ProgramFiles"))
 	case "linux":
 		paths := []string{linuxAppImagePath()}
 		if home, err := os.UserHomeDir(); err == nil {
@@ -358,10 +349,32 @@ func knownAppLocations() []string {
 	}
 }
 
-// windowsInstalledExe is the default per-user electron-builder NSIS install
-// target for the app exe under %LOCALAPPDATA%.
-func windowsInstalledExe(localAppData string) string {
-	return filepath.Join(localAppData, "Programs", "Agent Orchestrator", "agent-orchestrator.exe")
+const windowsExeName = "agent-orchestrator.exe"
+
+// Current folder first; "Agent Orchestrator" is the pre-#2467 folder, which upgrades keep.
+var windowsInstallDirNames = []string{"agent-orchestrator", "Agent Orchestrator"}
+
+// electron-builder records InstallLocation under Software\<UUIDv5(appId)>.
+const windowsInstallRegistryKey = `Software\d06535a3-65f7-5495-a483-b4bc9f28c80a`
+
+func windowsAppLocations(registryDirs []string, localAppData, programFiles string) []string {
+	var paths []string
+	for _, dir := range registryDirs {
+		if dir != "" {
+			paths = append(paths, filepath.Join(dir, windowsExeName))
+		}
+	}
+	for _, name := range windowsInstallDirNames {
+		if localAppData != "" {
+			paths = append(paths, filepath.Join(localAppData, "Programs", name, windowsExeName))
+		}
+	}
+	for _, name := range windowsInstallDirNames {
+		if programFiles != "" {
+			paths = append(paths, filepath.Join(programFiles, name, windowsExeName))
+		}
+	}
+	return paths
 }
 
 // linuxAppImagePath is the stable location `ao start` downloads the AppImage to
@@ -628,12 +641,7 @@ func (c *commandContext) fetchAppDarwin(ctx context.Context, w io.Writer) (strin
 }
 
 // fetchAppWindows downloads the NSIS installer into staging, runs it silently,
-// and returns the default per-user install path (spec §6.3).
-//
-// ponytail: the silent-install flow (NSIS `/S`, default per-user dir) is
-// untested on real Windows hardware (this build host is macOS). If the installed
-// exe isn't where electron-builder's defaults put it, this surfaces as a clear
-// "not found" error rather than silently launching the wrong thing.
+// and returns the installed exe (spec §6.3).
 func (c *commandContext) fetchAppWindows(ctx context.Context, w io.Writer) (string, error) {
 	asset, err := assetName()
 	if err != nil {
@@ -668,15 +676,14 @@ func (c *commandContext) fetchAppWindows(ctx context.Context, w io.Writer) (stri
 		return "", fmt.Errorf("silent install: %w: %s", err, out)
 	}
 
-	local := os.Getenv("LOCALAPPDATA")
-	if local == "" {
-		return "", fmt.Errorf("ao start: LOCALAPPDATA not set; cannot locate installed app")
+	// The installer reuses an existing install's folder, so scan instead of assuming the default.
+	candidates := appScanLocations()
+	for _, p := range candidates {
+		if isUsableBundle(p) {
+			return p, nil
+		}
 	}
-	appPath := windowsInstalledExe(local)
-	if !isUsableBundle(appPath) {
-		return "", fmt.Errorf("ao start: installed app not found at %s", appPath)
-	}
-	return appPath, nil
+	return "", fmt.Errorf("ao start: installed app not found; looked in %s", strings.Join(candidates, ", "))
 }
 
 // fetchAppLinux downloads the self-contained AppImage to a stable path under
