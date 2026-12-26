@@ -20,6 +20,8 @@ export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrator
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
 const SESSIONS_OPEN_KEY = "ao.sidebar.sessions-open";
 const PINNED_OPEN_KEY = "ao.sidebar.pinned-open";
+const COLLAPSED_HOSTS_KEY = "ao.sidebar.collapsed-hosts";
+const PLACE_ORDER_KEY = "ao.sidebar.place-order";
 
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
 const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
@@ -87,6 +89,12 @@ type SidebarViewState = {
 	setWorkersExpanded: (key: string, expanded: boolean | undefined) => void;
 	sessionsOpen: boolean;
 	setSessionsOpen: (open: boolean) => void;
+	/** Machines whose orchestrators the Orchestrators list folds under their heading. */
+	collapsedHostIds: string[];
+	setHostCollapsed: (hostId: string, collapsed: boolean) => void;
+	/** The order of the Orchestrators list's place groups (This computer, Cloud, each machine), by place key. */
+	placeOrder: string[];
+	setPlaceOrder: (order: readonly string[]) => void;
 	density: SidebarDensity;
 	orchestratorDensity: SidebarDensity;
 	/**
@@ -149,6 +157,20 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	setSessionsOpen: (sessionsOpen) => {
 		write(SESSIONS_OPEN_KEY, sessionsOpen);
 		set({ sessionsOpen });
+	},
+	collapsedHostIds: [...new Set(readStringSet(COLLAPSED_HOSTS_KEY))],
+	placeOrder: readStringSet(PLACE_ORDER_KEY),
+	setPlaceOrder: (order) => {
+		const next = [...order];
+		write(PLACE_ORDER_KEY, next);
+		set({ placeOrder: next });
+	},
+	setHostCollapsed: (hostId, collapsed) => {
+		const current = get().collapsedHostIds;
+		if (current.includes(hostId) === collapsed) return;
+		const next = collapsed ? [...current, hostId] : current.filter((id) => id !== hostId);
+		write(COLLAPSED_HOSTS_KEY, next);
+		set({ collapsedHostIds: next });
 	},
 	density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
 	orchestratorProjectIds: read(SIDEBAR_ORCHESTRATORS_STORAGE_KEY) === null ? null : readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
