@@ -241,7 +241,8 @@ ao session answer <id> --decline [--request <request-id>]
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
 order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3.
+inside a session it is refused with exit 3. In a Cloud session, Orchestrator
+Cloud decides which approvals an agent may give.
 
 ```bash
 ao session answer mer-3
@@ -469,7 +470,8 @@ Move a session to another machine on your Orchestrator account, with its
 branch, uncommitted work and conversation. `--to` takes a name or ID from
 `ao hosts` (needs `ao login`). The destination's project with the same
 repository is used; `-p` picks one when there are several. This machine runs
-the move, so it finishes even if the command stops.
+the move, so it finishes even if the command stops. It is not available in a
+Cloud session.
 
 Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine
