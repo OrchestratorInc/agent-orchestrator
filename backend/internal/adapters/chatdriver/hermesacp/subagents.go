@@ -309,7 +309,7 @@ func (r *stateReader) readMessagePage(ctx context.Context, db *sql.DB, launch, s
 		case "assistant":
 			if text := strings.TrimSpace(content); text != "" {
 				r.said[subagent] = text
-				update := acpsdk.UpdateAgentMessageText(text)
+				update := acpsdk.UpdateAgentMessageText(content)
 				messageID := "m" + strconv.FormatInt(id, 10)
 				update.AgentMessageChunk.MessageId = &messageID
 				add(update)
