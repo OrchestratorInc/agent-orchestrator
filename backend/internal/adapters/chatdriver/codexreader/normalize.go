@@ -79,7 +79,7 @@ type ThreadItem struct {
 	Message string `json:"message"`
 }
 
-// itemID reports the provider's item id, which the generated schema makes optional.
+// ItemID reports the provider's item id, which the generated schema makes optional.
 func (it ThreadItem) ItemID() string { return deref(it.ID) }
 
 // contextEnvelope reads the conversation's position in the model's context out of
@@ -699,7 +699,7 @@ func Normalize(n Notification) []ports.ChatEvent {
 	}
 }
 
-// Native reasons distinguish quota exhaustion from throttling and authentication
+// ProviderFailure reads why a turn failed. Native reasons distinguish quota exhaustion from throttling and authentication
 // failures even when the provider's display copy does not name the limit.
 func ProviderFailure(turnErr codexproto.TurnError) error {
 	detail := ""

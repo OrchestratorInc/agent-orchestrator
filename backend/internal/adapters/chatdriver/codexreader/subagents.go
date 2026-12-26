@@ -131,6 +131,7 @@ type Router struct {
 	lastSaid map[string]string
 }
 
+// NewRouter files a subagent's events; scope makes an item id unique in the chat.
 func NewRouter(scope func(string) string) *Router {
 	return &Router{
 		scope:      scope,
