@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { looksLikeEmail } from "../../../hooks/useTeams";
 import { NewTeamDialog } from "../../teams/NewTeamDialog";
@@ -29,7 +29,8 @@ export function dialogOverSharePopover(): boolean {
  * one, as session sharing does, and shares the link with it. Everyone in
  * the workspace is General access's choice, not a pick here.
  */
-export function ArtifactRecipientField({ orgId, teams: teamsOffered, unavailable, onSubmit }: {
+export function ArtifactRecipientField({ inputRef, orgId, teams: teamsOffered, unavailable, onSubmit }: {
+	inputRef?: RefObject<HTMLInputElement | null>;
 	/** The workspace whose people (and teams) are suggested; empty until it is known. */
 	orgId: string;
 	/** Teams are offered: a team workspace on a paid Cloud plan. */
@@ -78,6 +79,7 @@ export function ArtifactRecipientField({ orgId, teams: teamsOffered, unavailable
 				allowTeams={teamsOffered}
 				ariaLabel={label}
 				commitOnBlur={false}
+				inputRef={inputRef}
 				onChange={change}
 				onNewTeam={teamsOffered ? (_people, typed) => {
 					// A typed email joins the new team; other text names it.

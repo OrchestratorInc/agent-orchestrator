@@ -703,6 +703,7 @@ function SharePanel({
 	// On a team workspace: the teams a file on this computer is shared with
 	// once its Publish has made the link.
 	const [stagedTeams, setStagedTeams] = useState<ArtifactTeam[]>([]);
+	const recipientInput = useRef<HTMLInputElement>(null);
 	const [removing, setRemoving] = useState<string>();
 	const [changingAccess, setChangingAccess] = useState(false);
 	// Teams and workspaces are for a team workspace on a paid Cloud plan, as
@@ -763,6 +764,7 @@ function SharePanel({
 	// number. A full list (a read, or an invite's answer) is shown only if
 	// nothing started after it, so an older answer never replaces a newer one.
 	const grantsSeq = useRef(0);
+	const lastRemoval = useRef(0);
 	// The invite last sent; it never rejects (sendSubjects answers false).
 	const invitesInFlight = useRef<Promise<unknown>>(Promise.resolve());
 	// Every action taken in the panel (publish, unpublish, access, people)
@@ -1020,6 +1022,7 @@ function SharePanel({
 		setChangingAccess(true);
 		try {
 			const share = await aoBridge.cloudShare.setAccess(baseUrl, shown.share.id, access);
+			if (isPrivateShare(share) && !shown.grants) loadGrants(share);
 			setPhase((current) => current.kind === "published" && current.share.id === share.id
 				? { ...current, share: { ...current.share, ...share }, narrowed: !isPrivateShare(current.share) && access === "restricted", error: undefined }
 				: current);
@@ -1073,9 +1076,11 @@ function SharePanel({
 	};
 	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		startAction();
-		const seq = ++grantsSeq.current;
+		const startedAt = grantsSeq.current;
 		try {
 			const grants = await aoBridge.cloudShare.invite(baseUrl, shareId, input);
+			if (lastRemoval.current > startedAt) return true;
+			const seq = ++grantsSeq.current;
 			setPhase((current) => current.kind === "published" && current.share.id === shareId && seq === grantsSeq.current
 				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, grantsError: undefined, error: undefined }
 				: current);
@@ -1096,7 +1101,7 @@ function SharePanel({
 		startAction();
 		setRemoving(removingKey);
 		// A list read or invited before this is out of date once it lands.
-		++grantsSeq.current;
+		lastRemoval.current = ++grantsSeq.current;
 		try {
 			await aoBridge.cloudShare.removeGrant(baseUrl, shown.share.id, grantId);
 			setPhase((current) => {
@@ -1323,6 +1328,7 @@ function SharePanel({
 			const link = artifactShareUrl(share);
 			const access: CloudShareAccess = isPrivateShare(share) ? "restricted" : "anyone";
 			const invited = grants ? grants.people.length + grants.teams.length : share.grantCount ?? 0;
+			const recipientsUnknown = access === "restricted" && !grants;
 			const sharedWithWorkspace = Boolean(teamWorkspace && grants?.workspaces.some((workspace) => workspace.orgId === teamWorkspace.id));
 			const audience: ArtifactAudience = access === "restricted" && sharedWithWorkspace ? "workspace" : access;
 			if (phase.unpublishing === "confirm" || phase.unpublishing === "busy") {
@@ -1359,6 +1365,7 @@ function SharePanel({
 						{privateLinks ? (
 							<>
 								<ArtifactRecipientField
+									inputRef={recipientInput}
 									onSubmit={(recipients) => invite(phase, recipients)}
 									orgId={org?.id ?? ""}
 									teams={Boolean(teamWorkspace)}
@@ -1367,9 +1374,13 @@ function SharePanel({
 								{phase.grantsError ? (
 									<div className="-mt-1 flex items-center justify-between gap-2" role="alert" data-share-grants-error="">
 										<p className="text-caption leading-4 text-error">{t("artifacts.share.people.loadFailed")}</p>
-										<Button onClick={() => loadGrants(share)} size="xs" type="button" variant="secondary">{t("artifacts.share.retry")}</Button>
+										<Button onClick={() => {
+											recipientInput.current?.focus();
+											loadGrants(share);
+										}} size="xs" type="button" variant="secondary">{t("artifacts.share.retry")}</Button>
 									</div>
 								) : null}
+								{recipientsUnknown && !phase.grantsError ? <p role="status" className="-mt-1 text-xs text-muted-foreground">{t("share.summary.checking")}</p> : null}
 								<ArtifactPeopleList
 									onRemove={(person) => removePerson(phase, person)}
 									onRemoveTeam={(team) => removeTeam(phase, team)}
@@ -1382,6 +1393,7 @@ function SharePanel({
 						) : null}
 						<ArtifactGeneralAccess
 							access={audience}
+							recipientsUnknown={recipientsUnknown}
 							choosable={privateLinks || access === "restricted"}
 							disabled={changingAccess}
 							invited={invited}

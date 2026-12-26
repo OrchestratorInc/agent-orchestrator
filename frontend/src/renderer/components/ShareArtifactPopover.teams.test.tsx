@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudShareFile, CloudShareGrants, CloudShareInspection, CloudShareLink, CloudShareLinks, CloudShareSubjectGrant } from "../../shared/cloud-share";
@@ -104,6 +104,25 @@ describe("ShareArtifactButton on a team workspace", () => {
 		expect(screen.queryByRole("menuitemradio", { name: /Everyone at/ })).toBeNull();
 	});
 
+	it("does not claim owner-only access before a workspace grant is verified, including on failure and retry", async () => {
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const read = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValueOnce(read.promise).mockResolvedValueOnce({ ...none, workspaces: [everyone] });
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		const field = await screen.findByRole("combobox");
+		expect(screen.queryByText("Only you")).toBeNull();
+		expect(screen.getByRole("status")).toHaveTextContent("Checking who already has access");
+		await act(async () => read.reject(new Error("offline")));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load who this link is shared with");
+		expect(screen.queryByText(/Nobody else can open/)).toBeNull();
+		screen.getByRole("button", { name: "Try again" }).focus();
+		await userEvent.keyboard("{Enter}");
+		expect(await screen.findByRole("button", { name: "Everyone at Acme" })).toBeTruthy();
+		expect(field).toHaveFocus();
+	});
+
 	it("still shows a link already shared with the workspace, and another choice stops it", async () => {
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
@@ -162,15 +181,19 @@ describe("ShareArtifactButton on a team workspace", () => {
 		mocks.candidates = [];
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
-		vi.spyOn(aoBridge.cloudShare, "grants").mockResolvedValue(none);
+		const read = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValue(read.promise);
 		const maya = { id: "4a0b0b4e-be7f-4a7d-be95-9b4d7a5b6c85", email: "maya@acme.co", createdAt: "" };
 		const invite = vi.spyOn(aoBridge.cloudShare, "invite")
 			.mockRejectedValueOnce(new Error("offline"))
-			.mockResolvedValueOnce({ ...none, people: [maya] });
+			.mockResolvedValueOnce({ ...none, teams: [design], people: [maya] });
 		renderButton(cloudFile);
 		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
 		const field = await screen.findByRole("combobox", { name: "Add people by email or team" });
 		await userEvent.type(field, "maya@acme.co{Enter}");
+		await screen.findByText(/Inviting failed/);
+		await act(async () => read.resolve({ ...none, teams: [design] }));
+		expect(await screen.findByText("Design")).toBeTruthy();
 		const kept = await screen.findByText("maya@acme.co");
 		expect(kept.closest("[data-artifact-recipient-field]")).not.toBeNull();
 		await userEvent.type(field, "{Enter}");
