@@ -753,6 +753,9 @@ function CloudHtmlArtifactView({
 	);
 }
 
+// The panel's viewer and a full screen one can be mounted together, and main keeps one claim for both.
+const engagedZoomViewers = new Set<ArtifactZoomController>();
+
 /**
  * The inspector's Artifacts view (its own inspector tab): every file in
  * the session's artifact directory. Files open in place of the gallery,
@@ -956,7 +959,9 @@ export function SessionArtifactsView({
 	// Cmd+=/-/0 ahead of the app menu and sends them here.
 	const viewerEngaged = useRef(false);
 	const reportEngaged = useCallback(() => {
-		aoBridge.artifactZoom.setEngaged(viewerEngaged.current && zoomController.hasTarget());
+		if (viewerEngaged.current && zoomController.hasTarget()) engagedZoomViewers.add(zoomController);
+		else engagedZoomViewers.delete(zoomController);
+		aoBridge.artifactZoom.setEngaged(engagedZoomViewers.size > 0);
 	}, [zoomController]);
 	const onViewerEngagedChange = useCallback((engaged: boolean) => {
 		viewerEngaged.current = engaged;
@@ -970,7 +975,8 @@ export function SessionArtifactsView({
 		return () => {
 			unsubscribe();
 			stopShortcuts();
-			aoBridge.artifactZoom.setEngaged(false);
+			engagedZoomViewers.delete(zoomController);
+			aoBridge.artifactZoom.setEngaged(engagedZoomViewers.size > 0);
 		};
 	}, [reportEngaged, zoomController]);
 	// Closing unmounts the editor, so an unsaved edit is saved or cancelled first.
@@ -1149,7 +1155,7 @@ export function SessionArtifactsView({
 							history={(fileMediaKind(selected.path) ? session.cloud || (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
 								<ArtifactHistoryMenu cloud={cloudVersions} fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
 							)}
-							onOpenInAOBrowser={browserUrl ? () => { exitFullscreen(); openInBrowser?.(browserUrl); } : undefined}
+							onOpenInAOBrowser={browserUrl && !closeBlocked ? () => { exitFullscreen(); openInBrowser?.(browserUrl); } : undefined}
 							page={hasHtmlPreview && previewVersion === null ? { showingSource: showingHtmlSource, onShowSource: (source) => setHtmlSourcePath(source ? selected.path : null) } : undefined}
 						/>
 					</ArtifactActionsMenu>

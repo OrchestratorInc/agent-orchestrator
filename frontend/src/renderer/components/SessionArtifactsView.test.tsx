@@ -946,7 +946,10 @@ describe("SessionArtifactsView", () => {
 		expect(setEngaged).toHaveBeenLastCalledWith(true);
 		act(() => shortcut?.("in"));
 		expect(screen.getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
+		const fullscreen = renderView(<SessionArtifactsView onClose={() => undefined} request={{ key: 2, path: "report.html" }} session={session()} />);
 		fireEvent.pointerLeave(frame);
+		expect(setEngaged).toHaveBeenLastCalledWith(true);
+		fullscreen.unmount();
 		expect(setEngaged).toHaveBeenLastCalledWith(false);
 		onShortcut.mockRestore();
 		setEngaged.mockRestore();
