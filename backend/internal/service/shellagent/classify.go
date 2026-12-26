@@ -60,6 +60,9 @@ var executableHarness = map[string]domain.AgentHarness{
 	"stakpak":      domain.HarnessStakpak,
 	"tau":          domain.HarnessTau,
 	"perplexity":   domain.HarnessPerplexity,
+	// Pax installs both entry points; `pydantic-ai-pax` avoids macOS's `pax` archiver.
+	"pax":             domain.HarnessPax,
+	"pydantic-ai-pax": domain.HarnessPax,
 }
 
 // packageDirHarness names harnesses whose launcher runs a generic script from

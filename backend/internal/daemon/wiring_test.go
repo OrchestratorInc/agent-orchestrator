@@ -248,6 +248,7 @@ func TestWiring_AgentResolverResolvesRealAdapters(t *testing.T) {
 		{domain.HarnessStakpak, "stakpak"},
 		{domain.HarnessPerplexity, "perplexity"},
 		{domain.HarnessFreebuff, "freebuff"},
+		{domain.HarnessPax, "pax"},
 	} {
 		agent, ok := resolver.Agent(tc.harness)
 		if !ok {

@@ -47,6 +47,7 @@ const LOGOS: Record<string, { light: number; dark?: number }> = {
 	opencode: { light: require("../assets/agents/opencode-light.png"), dark: require("../assets/agents/opencode-dark.png") },
 	"opencode-v2": { light: require("../assets/agents/opencode-light.png"), dark: require("../assets/agents/opencode-dark.png") },
 	openhands: { light: require("../assets/agents/openhands-light.png"), dark: require("../assets/agents/openhands-dark.png") },
+	pax: { light: require("../assets/agents/pax-light.png"), dark: require("../assets/agents/pax-dark.png") },
 	perplexity: { light: require("../assets/agents/perplexity.png") },
 	pi: { light: require("../assets/agents/pi-light.png"), dark: require("../assets/agents/pi-dark.png") },
 	"prime-agent": { light: require("../assets/agents/prime-agent-light.png"), dark: require("../assets/agents/prime-agent-dark.png") },

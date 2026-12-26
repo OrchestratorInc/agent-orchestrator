@@ -239,3 +239,4 @@ Tau's and Perplexity's event shapes in `bridgeacp/parse_test.go`.
 | Harness | Evidence | Outcome |
 | --- | --- | --- |
 | Autohand | Vendor-published `@autohandai/autohand-acp` adapter (0.2.1). Its `session/new` accepts only an `autohand login` account token and refuses provider API keys, which AO's Autohand sign-in check currently counts as signed in. | Deferred to a follow-up that fixes that check together with the binding. |
+| Pax | Pax 1.0 serves ACP on stdio with `pydantic-ai-pax acp`; earlier releases had no server. The binding has not been written or tested. | Deferred to a follow-up. |

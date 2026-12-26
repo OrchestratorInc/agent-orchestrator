@@ -44,6 +44,7 @@ export const HARNESS_LOGO_MANIFEST: Readonly<Record<string, { light: HarnessLogo
 	opencode: { light: { asset: "opencode-light", source: "opencode-light.svg", hash: "25a8644a03bb1880" }, dark: { asset: "opencode-dark", source: "opencode-dark.svg", hash: "d54872839b923a8c" } },
 	"opencode-v2": { light: { asset: "opencode-light", source: "opencode-light.svg", hash: "25a8644a03bb1880" }, dark: { asset: "opencode-dark", source: "opencode-dark.svg", hash: "d54872839b923a8c" } },
 	openhands: { light: { asset: "openhands-light", source: "openhands-light.svg", hash: "5bfa4796952edb49" }, dark: { asset: "openhands-dark", source: "openhands-dark.svg", hash: "0ec3ff7486b598bc" } },
+	pax: { light: { asset: "pax-light", source: "pax-light.svg", hash: "17eda3d268e3931d" }, dark: { asset: "pax-dark", source: "pax-dark.svg", hash: "5ca58fa802b18c48" } },
 	perplexity: { light: { asset: "perplexity", source: "perplexity.svg", hash: "00180a688c194d68" } },
 	pi: { light: { asset: "pi-light", source: "pi-light.svg", hash: "cbdb6d1d4867efda" }, dark: { asset: "pi-dark", source: "pi-dark.svg", hash: "e40249787d5fbf6b" } },
 	"prime-agent": { light: { asset: "prime-agent-light", source: "prime-agent-light.svg", hash: "b54e705bea12e86e" }, dark: { asset: "prime-agent-dark", source: "prime-agent-dark.svg", hash: "de3138c88b04d0f9" } },

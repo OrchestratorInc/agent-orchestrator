@@ -104,7 +104,7 @@ func TestDockerAgentRepairsBurnedHistoryBeforeAppending(t *testing.T) {
 
 // Repairing another missing harness must keep Docker Agent where a fresh
 // database has it: after Stakpak and just before MiniMax Code, Open
-// Interpreter, Tau, Mastra Code, Perplexity and Freebuff, the newer harnesses. Their Downs run first and
+// Interpreter, Tau, Mastra Code, Perplexity, Freebuff and Pax, the newer harnesses. Their Downs run first and
 // remove them wherever they sit, so Docker Agent's Down still finds its
 // "'docker-agent', 'fake'))" anchor.
 func TestDockerAgentStaysLastWhenAnotherHarnessIsRepaired(t *testing.T) {
@@ -119,7 +119,7 @@ func TestDockerAgentStaysLastWhenAnotherHarnessIsRepaired(t *testing.T) {
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name='sessions'`).Scan(&repaired); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(repaired, "'stakpak', 'docker-agent', 'minimax-code', 'open-interpreter', 'tau', 'mastra-code', 'perplexity', 'freebuff', 'fake'))") {
+	if !strings.Contains(repaired, "'stakpak', 'docker-agent', 'minimax-code', 'open-interpreter', 'tau', 'mastra-code', 'perplexity', 'freebuff', 'pax', 'fake'))") {
 		t.Fatalf("Docker Agent is not in fresh-database order after repair: %s", repaired)
 	}
 }
