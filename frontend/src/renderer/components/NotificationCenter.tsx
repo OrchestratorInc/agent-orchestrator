@@ -5,7 +5,7 @@ import { CloudMark } from "./CloudMark";
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useParams } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import {
 	ArrowUpRight,
 	AtSign,
@@ -78,7 +78,7 @@ import {
 	type NotificationSource,
 	withRevampKinds,
 } from "../lib/notification-preferences";
-import { useNavigateToSession } from "../lib/navigate-to-session";
+import { sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
@@ -232,20 +232,31 @@ function notificationOpenedProperties(notification: NotificationDTO, target: "se
 	};
 }
 
+declare module "@tanstack/history" {
+	interface HistoryState {
+		inputNotification?: { sessionId: string; nonce: number };
+	}
+}
+
+let inputNotificationNonce = 0;
+
 function useNotificationTargetNavigation() {
-	const navigateToSession = useNavigateToSession();
+	const navigate = useNavigate();
 	const openSession = useCallback(
 		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST, channel: NotificationOpenChannel = "in_app") => {
 			const sessionId = notification.target.sessionId || notification.sessionId;
 			if (!sessionId) return;
 			recordManualWorkerOpen(sessionId);
 			void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "session", channel, hostId === LOCAL_HOST));
+			const target = sessionNavigateTarget(notification.projectId, sessionId, hostId);
 			if (notification.type === "needs_input") {
-				useUiStore.setState({ inputNotificationTarget: sessionUiKey(sessionId, hostId) });
+				const inputNotification = { sessionId: sessionUiKey(sessionId, hostId), nonce: ++inputNotificationNonce };
+				void navigate({ ...target, state: { inputNotification } });
+			} else {
+				void navigate(target);
 			}
-			navigateToSession(notification.projectId, sessionId, hostId);
 		},
-		[navigateToSession],
+		[navigate],
 	);
 
 	const openPrimary = useCallback(

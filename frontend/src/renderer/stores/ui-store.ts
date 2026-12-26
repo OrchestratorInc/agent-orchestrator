@@ -457,7 +457,6 @@ export type UiState = {
 	/** Transient one-shot request to reveal a path in a session's existing Files UI. */
 	workspaceFileOpenRequest: WorkspaceFileOpenRequest | null;
 	chatMessageFocusRequest: ChatMessageFocusRequest | null;
-	inputNotificationTarget: string | null;
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
@@ -932,7 +931,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newChatBackgroundStarts: [],
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
-	inputNotificationTarget: null,
 	createProjectNonce: 0,
 	cloneElsewhereRequest: null,
 	requestCloneElsewhere: (hostId, remoteUrl) =>

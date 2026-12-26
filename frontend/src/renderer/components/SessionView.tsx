@@ -2081,17 +2081,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 		finishCloseCenterFile(path);
 	}, [activateCenterFile, dirtyFiles, finishCloseCenterFile, session?.cloud, uiSessionId]);
-	const revealSessionInput = useUiStore((state) => state.inputNotificationTarget === uiSessionId);
 	// The shell layout owns opening (it is mounted on every route, so the button
 	// and ⌘T / Ctrl+T work everywhere); this view only follows the result. When a new
 	// shell becomes active while a session is on screen, switch the pane to it —
 	// that is what makes the shortcut feel like it opened a terminal *here*.
 	useEffect(() => {
-		if (revealSessionInput) {
-			useUiStore.setState({ inputNotificationTarget: null });
-			selectSessionTerminal();
-			return;
-		}
 		if (!activeShellTerminalHandleId) return;
 		const shell = shellTerminals.find((s) => s.handleId === activeShellTerminalHandleId);
 		if (!shell) return;
@@ -2099,7 +2093,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			terminalTarget.generation === shell.createdAt && terminalTarget.title === shell.title &&
 			!fileTabs.activePath && !reviewerChatId) return;
 		selectShellTerminal(shell.handleId);
-	}, [activeShellTerminalHandleId, fileTabs.activePath, revealSessionInput, reviewerChatId, selectSessionTerminal, selectShellTerminal, shellTerminals, terminalTarget]);
+	}, [activeShellTerminalHandleId, fileTabs.activePath, reviewerChatId, selectShellTerminal, shellTerminals, terminalTarget]);
 	// A tab selected while it was pending follows it to the shell it became.
 	// Only what still points at the pending tab moves: the user may have
 	// selected another tab in the meantime.
@@ -2115,6 +2109,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			selectShellTerminal(adoptedTarget);
 		}
 	}, [activeShellTerminalHandleId, selectShellTerminal, setActiveShellTerminal, shellTerminals, terminalTarget]);
+
+	const inputNotification = useRouterState({
+		select: (state) => state.location?.state.inputNotification,
+	});
+	useEffect(() => {
+		if (inputNotification?.sessionId !== uiSessionId) return;
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		selectSessionTerminal();
+	}, [inputNotification, selectSessionTerminal, sessionId, uiSessionId]);
 
 	// If the pane is pointed at a shell that is not in THIS session's strip — e.g.
 	// after navigating to a different session whose globally-active shell belongs
