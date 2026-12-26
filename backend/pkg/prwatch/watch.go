@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// Judge compares a watch with its pull request.
 func Judge(event string, before Seen, pr WatchedPR, threads WatchedThreads, threadsRead bool, now time.Time) Verdict {
 	seen := before
 	if pr.Read != WatchedPRFound {

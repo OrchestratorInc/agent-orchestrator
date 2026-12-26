@@ -6,6 +6,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
+// Case is a shared watch input and its expected decision.
 type Case struct {
 	Name, Event string
 	Before      prwatch.Seen
@@ -17,6 +18,7 @@ type Case struct {
 	Satisfied   bool
 }
 
+// Cases covers watch events and repeated CI results.
 func Cases() []Case {
 	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
 	return []Case{

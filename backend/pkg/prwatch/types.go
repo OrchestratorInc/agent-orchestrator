@@ -16,6 +16,7 @@ const (
 	PRWatchClosed = "closed"
 )
 
+// Watch decision thresholds.
 const (
 	NoChecksGrace  = 10 * time.Minute
 	MaxMisses      = 6
@@ -95,6 +96,7 @@ func (t WatchedThreads) Open() int {
 	return t.Mine - t.Resolved - t.Outdated - t.Replied
 }
 
+// Verdict makes a watch due, satisfies it, or records what it saw.
 type Verdict struct {
 	Outcome   string
 	Satisfied bool

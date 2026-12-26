@@ -6,8 +6,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
+// WatchedPRRead is how reading one watched PR went.
 type WatchedPRRead = prwatch.WatchedPRRead
 
+// Watched PR read and CI results.
 const (
 	WatchedPRFound      = prwatch.WatchedPRFound
 	WatchedPRNotFound   = prwatch.WatchedPRNotFound
@@ -18,7 +20,10 @@ const (
 	WatchedCIFailed     = prwatch.WatchedCIFailed
 )
 
+// WatchedPR is what a watch needs to know of a pull request.
 type WatchedPR = prwatch.WatchedPR
+
+// WatchedThreads counts review threads started by the account.
 type WatchedThreads = prwatch.WatchedThreads
 
 // WatchAllowance is what GitHub said of the account's hourly GraphQL allowance in the same response.
