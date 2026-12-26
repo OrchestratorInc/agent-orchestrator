@@ -7,7 +7,7 @@ import type { CloudCpProject } from "../lib/cloud-cp/types";
 const { cloud } = vi.hoisted(() => ({ cloud: { projects: [] as unknown[], calls: [] as string[], release: undefined as undefined | ((error?: Error) => void) } }));
 
 const { web } = vi.hoisted(() => ({ web: { on: false } }));
-vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; } }));
+vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; }, isPhoneWebPage: () => false }));
 vi.mock("./useWorkspaceQuery", () => ({
 	cloudProjectsQueryKey: ["cloud-projects"],
 	useCloudProjectsQuery: () => ({ refetch: async () => ({ data: cloud.projects }) }),

@@ -9,7 +9,7 @@ const { state } = vi.hoisted(() => ({
 }));
 
 const { web } = vi.hoisted(() => ({ web: { on: false } }));
-vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; } }));
+vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; }, isPhoneWebPage: () => false }));
 vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { orchestratorMode: state.mode } }) }));
 vi.mock("./useHostConnection", () => ({ useConnectedHosts: () => state.connected }));
 vi.mock("./useWorkspaceQuery", () => ({ workspaceQueryKeyForHost: (hostId: string) => ["remote-workspaces", hostId] }));

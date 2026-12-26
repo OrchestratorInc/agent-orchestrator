@@ -18,6 +18,7 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isWebApp } from "@/lib/web-app";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -91,10 +92,11 @@ function SidebarProvider({
 		[setOpenProp, open],
 	);
 
-	// A sidebar controlled from outside keeps one open state at every width.
+	// The web app's drawer follows the state its own buttons control.
+	const drawerControlled = isWebApp && Boolean(setOpenProp);
 	const [ownOpenMobile, setOwnOpenMobile] = React.useState(false);
-	const openMobile = setOpenProp ? open : ownOpenMobile;
-	const setOpenMobile = setOpenProp ? setOpen : setOwnOpenMobile;
+	const openMobile = drawerControlled ? open : ownOpenMobile;
+	const setOpenMobile = drawerControlled ? setOpen : setOwnOpenMobile;
 
 	// Helper to toggle the sidebar.
 	const toggleSidebar = React.useCallback(() => {

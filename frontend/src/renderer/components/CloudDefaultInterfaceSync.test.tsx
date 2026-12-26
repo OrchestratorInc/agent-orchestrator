@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const { web } = vi.hoisted(() => ({ web: { on: false } }));
-vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; } }));
+vi.mock("../lib/web-app", () => ({ get isWebApp() { return web.on; }, isPhoneWebPage: () => false }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: { putDefaultInterface: mocks.put }, ready: mocks.ready, baseUrl: "https://cp.test", userId: "u1" }),
 }));
