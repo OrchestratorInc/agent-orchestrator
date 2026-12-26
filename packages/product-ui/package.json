@@ -38,7 +38,7 @@
 		"@types/react": "^19.2.17",
 		"@types/react-dom": "^19.2.3",
 		"@typescript/native-preview": "7.0.0-dev.20260707.2",
-		"jsdom": "^29.1.1",
+		"jsdom": "^31.3.0",
 		"motion": "^12.43.0",
 		"react": "^19.2.7",
 		"react-dom": "^19.2.7",
