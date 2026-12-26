@@ -39,6 +39,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
+	remoteWorkspaces: [] as Array<Record<string, unknown>>,
 	preparedSessionId: "",
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
@@ -108,7 +109,7 @@ vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
-	useRemoteWorkspaces: () => ({ data: [] }),
+	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
 
@@ -155,6 +156,7 @@ beforeEach(() => {
 	h.modelWarningRetries = true;
 	h.offering = { ready: false, loaded: false, org: undefined, features: [], maxAttachmentBytes: undefined };
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
+	h.remoteWorkspaces = [];
 	h.preparedSessionId = "";
 	window.localStorage.clear();
 });
@@ -333,6 +335,28 @@ describe("NewChatPage", () => {
 		await openPicker();
 		await user.click(await screen.findByRole("menuitem", { name: "Cloud session" }));
 		expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: CLOUD_STANDALONE_WORKSPACE_ID }) }));
+	});
+
+	it("filters V2 orchestrators by machine and opens the remote copy of a local project ID", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		client.setQueryData(["settings"], { orchestratorMode: "v2" });
+		const project = { id: "app", name: "repo", sessions: [], identity: { name: "Atlas", setUp: true, color: "violet" } };
+		h.workspaces = [project, { ...project, id: "cloud-app", kind: "cloud", identity: { ...project.identity, name: "Nova" } }];
+		h.remoteWorkspaces = [{ ...project, hostId: "studio" }];
+		render(<QueryClientProvider client={client}><NewChatPage projectId="app" /></QueryClientProvider>);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={client}>{tray}</QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Orchestrator: Atlas" }));
+		expect(screen.getAllByRole("menuitem", { name: /Atlas/ })).toHaveLength(2);
+		expect(screen.getByRole("menuitem", { name: /Nova/ })).toBeInTheDocument();
+		await user.click(screen.getByRole("menuitem", { name: /Machine/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "studio" }));
+		expect(screen.queryByRole("menuitem", { name: /Nova/ })).toBeNull();
+		expect(h.navigate).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("menuitem", { name: /Atlas/ }));
+		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: "app" }, replace: true });
 	});
 
 	it("lists the person's Cloud projects beside local ones from a local start, most recently active first", async () => {

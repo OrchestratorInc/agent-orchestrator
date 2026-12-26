@@ -286,8 +286,8 @@ with its `result`; also `needs_input`, `failed` or `stopped`.
 ### Check before you act: `--dry-run`
 
 `--dry-run` asks whether this caller may run a command and changes nothing. It
-works on the commands that take `--host`: `task`, `session`, `subagent`, `project`, `send`,
-`orchestrator`, `pr`, `review`, `automation` and `search`. `ao spawn`, `ao call`
+works on the commands that take `--host`: `task`, `spawn`, `session`, `subagent`, `project`, `send`,
+`orchestrator`, `pr`, `review`, `automation` and `search`. `ao call`
 and `ao token` do not take it.
 
 ```console
@@ -413,7 +413,7 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |
 | `ao logout` | Forget the sign-in. A machine on your account stays there. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
-| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -615,7 +615,7 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
 | `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
-| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
 | `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
 | `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
 | `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
@@ -752,7 +752,7 @@ the report. Re-running skips rows that already exist.
 | `ao task start --worker --host cloud` (inside an agent session, cloud offload on) | Under the machine-wide `cloud-offload.lock` in the data dir: `GET /billing`, then `POST /sessions` only if the plan has room (`plan_full` otherwise) and, when the person set `maxCloudWorkers`, the account's live cloud workers (every one, billed to the plan or not) are under it (`user_limit` otherwise); a control plane that does not report that count refuses as `cloud_unavailable`, unless neither the plan nor the person sets a limit; otherwise refused (exit `5`) and nothing is created |
 | `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
-| `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}` |
+| `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`. `install` without a path runs the project's `@expo/fingerprint` and installs the build saved for that native code; `launch --dev-server <port>` points a debug app at that port |
 | `ao search [query]`                 | `GET /api/v1/search/sessions`; `--index-status` and `--reindex` use `/search/index-status` and `/search/reindex` |
 | `ao dev import-projects`            | `POST /api/v1/dev/import-projects` (hidden)    |
 | `ao browser ...`                    | `GET /api/v1/browser/status`, `POST /api/v1/browser/commands` |

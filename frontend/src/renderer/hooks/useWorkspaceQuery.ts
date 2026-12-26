@@ -25,6 +25,9 @@ import { withQueryFields } from "../lib/query-result";
 import { refetchWhenOlderThan } from "../lib/refetch-when-older-than";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
+import { noteRemoteHostAnswered } from "../lib/remote-chat-cache";
+import { queryClient } from "../lib/query-client";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useConnectedHosts } from "./useHostConnection";
 import { requestRemoteHostCheck } from "./useRemoteHosts";
 import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
@@ -419,6 +422,7 @@ async function fetchRemoteProjects(hostId: string) {
 		recheckRemoteHost(hostId, response.status);
 		throw error;
 	}
+	noteRemoteHostAnswered(hostId);
 	return data?.projects ?? [];
 }
 
@@ -432,6 +436,7 @@ async function fetchRemoteSessions(hostId: string) {
 		recheckRemoteHost(hostId, response.status);
 		throw error;
 	}
+	noteRemoteHostAnswered(hostId);
 	const listed = data?.sessions ?? [];
 	const raw = listed.flatMap((session) =>
 		(session.artifactFiles ?? []).flatMap((artifact) => (artifact.rawUrl ? [{ sessionId: session.id, sourceUrl: artifact.rawUrl }] : [])),
@@ -529,6 +534,15 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 	const [projects, sessions] = await Promise.all([fetchRemoteProjects(hostId), fetchRemoteSessions(hostId)]);
 	return applyOptimisticSessionTitles(toRemoteWorkspaces(hostId, projects, sessions), readStartedAt);
 }
+
+queryClient.setQueryDefaults(["remote-workspaces"], {
+	queryFn: ({ queryKey: [, hostId, list] }): Promise<unknown> => {
+		if (typeof hostId !== "string" || !hostId) throw new AoError("REMOTE_WORKSPACES_HOST_MISSING", "Unable to load this computer's projects");
+		if (list === "projects") return fetchRemoteProjects(hostId);
+		if (list === "sessions") return fetchRemoteSessions(hostId);
+		return fetchRemoteWorkspaces(hostId);
+	},
+});
 
 // Shared so route loaders can prefetch via queryClient.ensureQueryData (paired
 // with the router's defaultPreload: "intent") and the hook reads the same cache.
@@ -1365,6 +1379,22 @@ export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceS
 		initialData: () => cachedRemoteWorkspaces(queryClient, hostId),
 		initialDataUpdatedAt: () => cachedRemoteReadAt(queryClient, hostId),
 	});
+}
+
+/** One session on a remote host and its project, from the lists the sidebar
+ * keeps for that host. It never fetches, and follows each sidebar read. */
+export function useCachedRemoteSession(hostId: string, sessionId: string): { workspace: WorkspaceSummary; session: WorkspaceSession } | undefined {
+	const selectSession = useCallback((sessions: Awaited<ReturnType<typeof fetchRemoteSessions>>) => sessions.find((session) => session.id === sessionId), [sessionId]);
+	const session = useQuery({ queryKey: remoteSessionsQueryKey(hostId), queryFn: () => fetchRemoteSessions(hostId), retry: 1, enabled: false, select: selectSession }).data;
+	const projectId = session?.projectId;
+	const selectProject = useCallback((projects: Awaited<ReturnType<typeof fetchRemoteProjects>>) => ({ project: projects.find((project) => project.id === projectId) }), [projectId]);
+	const projects = useQuery({ queryKey: remoteProjectsQueryKey(hostId), queryFn: () => fetchRemoteProjects(hostId), retry: 1, enabled: false, select: selectProject }).data;
+	return useMemo(() => {
+		if (!session || !projects) return undefined;
+		const workspace = toRemoteWorkspaces(hostId, projects.project ? [projects.project] : [], [session])[0];
+		const listed = workspace?.sessions[0];
+		return workspace && listed ? { workspace, session: listed } : undefined;
+	}, [hostId, projects, session]);
 }
 
 // Route-level recovery for a Cloud session that has just been created or whose

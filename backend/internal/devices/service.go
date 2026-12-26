@@ -81,7 +81,9 @@ type OpenRequest struct {
 // SessionInfo is what the service needs to know about a session.
 type SessionInfo struct {
 	WorkspacePath string
-	Terminated    bool
+	// ProjectID is empty for a session outside any project.
+	ProjectID  domain.ProjectID
+	Terminated bool
 }
 
 // SessionLookup reads a session. It returns an error when the session does
@@ -107,6 +109,9 @@ type Config struct {
 	// Workspaces lists the sessions' worktrees for the daily storage sweep
 	// (storage.go). Nil skips the sweep.
 	Workspaces WorkspaceLister
+	// Projects lists the projects that exist, so a removed one's saved app
+	// builds are deleted (builds.go). Nil keeps them until they go unused.
+	Projects func(ctx context.Context) ([]domain.ProjectID, error)
 	// DerivedDataDir is Xcode's DerivedData folder; empty is Xcode's default,
 	// on macOS only.
 	DerivedDataDir string
@@ -114,6 +119,9 @@ type Config struct {
 	// DiskSpace reads the free and total bytes of the disk a path is on; nil
 	// reads the OS.
 	DiskSpace func(path string) (free, total int64, err error)
+	// CloneTree copies a file or folder without using more disk, where the
+	// disk can. Nil, or an error, falls back to a plain copy.
+	CloneTree func(from, to string) error
 	Now       func() time.Time
 }
 
@@ -147,6 +155,18 @@ type Service struct {
 	// before mu.
 	made   []madeRecord
 	makeMu sync.Mutex
+	// lookups holds what each session last looked for a saved build of
+	// (builds.go).
+	lookups map[slot]buildLookup
+	// buildsMu guards the saved builds folder and buildsInUse, the ones being
+	// installed now (by folder). Never held together with mu.
+	buildsMu    sync.Mutex
+	buildsInUse map[string]int
+	// devServers holds the dev server addresses set on each device (by
+	// deviceKey), and settingServer the session setting one now
+	// (devservers.go).
+	devServers    map[string][]devServer
+	settingServer map[string]domain.SessionID
 	// listed caches the provider's device list for LiveLease, which viewers
 	// poll every couple of seconds.
 	listed   []ports.DeviceInfo
@@ -587,7 +607,7 @@ func New(cfg Config) *Service {
 		cfg.DiskSpace = diskSpace
 	}
 	leases, owned, ownedBoot, parked := loadLeases(cfg.DataDir, cfg.Now())
-	s := &Service{cfg: cfg, log: cfg.Log, state: SetupOff, leases: leases, owned: owned, ownedBoot: ownedBoot, parked: parked, made: loadMade(cfg.DataDir, cfg.Now(), cfg.Log)}
+	s := &Service{cfg: cfg, log: cfg.Log, state: SetupOff, leases: leases, owned: owned, ownedBoot: ownedBoot, parked: parked, made: loadMade(cfg.DataDir, cfg.Now(), cfg.Log), devServers: loadDevServers(cfg.DataDir)}
 	s.forgetOrphansLocked()
 	// When each device was last used is not saved: a restart (an app update)
 	// counts as a look, so it does not put every device in use to sleep. Not
@@ -1055,6 +1075,7 @@ func (s *Service) releaseControl(ctx context.Context, device ports.DeviceInfo, k
 	if err := s.cfg.Provider.ReleaseControl(ctx, device, string(keep)); err != nil {
 		s.log.Warn("release device control", "device", device.ID, "err", err)
 	}
+	s.clearDevServers(ctx, device, keep)
 	// A device handed back is full quality again, whatever a phone on a slow
 	// link asked of it. Best effort: the next phone asks for its own.
 	if keep == "" {
@@ -1493,7 +1514,7 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		s.mu.Unlock()
 		return Lease{}, apierr.Conflict(codeDeviceInUse, booted.Name+" was just taken by session "+string(owner.session)+".", nil)
 	}
-	if s.releasing[key] > 0 {
+	if setting := s.settingServer[key]; s.releasing[key] > 0 || (setting != "" && setting != id) {
 		s.mu.Unlock()
 		return Lease{}, apierr.Conflict(codeDeviceInUse, booted.Name+" is being released by another session. Try again in a moment.", nil)
 	}
@@ -1627,6 +1648,11 @@ func (s *Service) pickLocked(devices []ports.DeviceInfo, platform, requested por
 	for key, owner := range s.reserved {
 		if owner.session != id {
 			taken[key] = owner.session
+		}
+	}
+	for key, owner := range s.settingServer {
+		if owner != id {
+			taken[key] = owner
 		}
 	}
 	// Busy: being released, or being booted (its listed state is stale, and
@@ -2242,26 +2268,33 @@ func (s *Service) Close(ctx context.Context, id domain.SessionID, platform ports
 	return nil
 }
 
-// Install installs a built app on the session's device.
-func (s *Service) Install(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, artifactPath string) (Lease, error) {
+// Install installs an app on the session's device: the build at req.Path,
+// which it then saves for the project's other sessions, or with no path one
+// saved before (builds.go).
+func (s *Service) Install(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, req InstallRequest) (Installed, error) {
 	l, err := s.awake(ctx, id, platform)
 	if err != nil {
-		return Lease{}, err
+		return Installed{}, err
 	}
-	if strings.TrimSpace(artifactPath) == "" || !filepath.IsAbs(artifactPath) {
-		return Lease{}, apierr.Invalid("ARTIFACT_PATH_INVALID", "path must be an absolute path to a .app or .apk", nil)
+	if strings.TrimSpace(req.Path) == "" {
+		return s.installSaved(ctx, l, req)
 	}
-	info, statErr := os.Stat(artifactPath)
+	if !filepath.IsAbs(req.Path) {
+		return Installed{}, apierr.Invalid("ARTIFACT_PATH_INVALID", "path must be an absolute path to a .app or .apk", nil)
+	}
+	info, statErr := os.Stat(req.Path)
 	if statErr != nil {
-		return Lease{}, apierr.Invalid("ARTIFACT_NOT_FOUND", "No build at "+artifactPath, nil)
+		return Installed{}, apierr.Invalid("ARTIFACT_NOT_FOUND", "No build at "+req.Path, nil)
 	}
-	if msg := artifactMismatch(l.Device, artifactPath, info.IsDir()); msg != "" {
-		return Lease{}, apierr.Invalid("ARTIFACT_WRONG_PLATFORM", msg, nil)
+	if msg := artifactMismatch(l.Device, req.Path, info.IsDir()); msg != "" {
+		return Installed{}, apierr.Invalid("ARTIFACT_WRONG_PLATFORM", msg, nil)
 	}
-	if err := s.cfg.Provider.Install(ctx, l.Device, artifactPath); err != nil {
-		return Lease{}, apierr.Unavailable("DEVICE_INSTALL_FAILED", err.Error())
+	if err := s.cfg.Provider.Install(ctx, l.Device, req.Path); err != nil {
+		return Installed{}, apierr.Unavailable("DEVICE_INSTALL_FAILED", err.Error())
 	}
-	return l, nil
+	out := Installed{Lease: l}
+	out.Shared, out.NotShared = s.shareBuild(ctx, l, req)
+	return out, nil
 }
 
 // artifactMismatch says why a build cannot go on this device, or "" when it
@@ -2295,21 +2328,6 @@ func artifactMismatch(device ports.DeviceInfo, path string, isDir bool) string {
 		}
 	}
 	return ""
-}
-
-// Launch starts an installed app on the session's device.
-func (s *Service) Launch(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, appID string) (Lease, error) {
-	l, err := s.awake(ctx, id, platform)
-	if err != nil {
-		return Lease{}, err
-	}
-	if strings.TrimSpace(appID) == "" {
-		return Lease{}, apierr.Invalid("APP_ID_REQUIRED", "appId is required", nil)
-	}
-	if err := s.cfg.Provider.Launch(ctx, l.Device, appID); err != nil {
-		return Lease{}, apierr.Unavailable("DEVICE_LAUNCH_FAILED", err.Error())
-	}
-	return l, nil
 }
 
 // Screenshot returns a PNG of the session's device.

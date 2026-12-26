@@ -844,6 +844,15 @@ func TestCloudRefusesWhatItCannotRun(t *testing.T) {
 		t.Fatalf("restore reached Cloud: %+v", f.requests)
 	}
 	f.requests = nil
+	if _, err := f.run(t, "spawn", "--name", "w", "--project", "p1", "--skip-agent-check"); err == nil || !strings.Contains(err.Error(), "this command is not available on Orchestrator Cloud yet (POST sessions)") {
+		t.Fatalf("spawn: %v", err)
+	}
+	for _, r := range f.requests {
+		if r.method != http.MethodGet {
+			t.Fatalf("spawn sent %s %s to Cloud", r.method, r.path)
+		}
+	}
+	f.requests = nil
 	if _, err := f.run(t, "session", "ls", "--dry-run"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--dry-run is not available on Orchestrator Cloud") {
 		t.Fatalf("dry run: %v", err)
 	}

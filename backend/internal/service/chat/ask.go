@@ -57,10 +57,11 @@ func (c *Controller) AskQuestions(ctx context.Context, questions []askuser.Quest
 		c.askQuestions = map[string]*askQuestion{}
 	}
 	c.askQuestions[requestID] = question
+	providerTurnID := c.pendingTurnID
 	c.mu.Unlock()
 
 	event := ports.ChatEvent{
-		Kind: ports.ChatEventInputRequested, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
+		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
 		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
 		Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema},
 	}

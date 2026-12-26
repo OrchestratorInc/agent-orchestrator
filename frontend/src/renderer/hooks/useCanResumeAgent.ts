@@ -8,6 +8,7 @@ import { sessionAgentExited, sessionIsActive, type WorkspaceSession } from "../t
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { appI18n } from "../i18n";
 import { clientForSessionHost } from "../lib/host-clients";
+import { isApiError, markApiError } from "../lib/reported-errors";
 import { sessionUiKey } from "../lib/hosts";
 import { stoppedForResource } from "../lib/resource-stops";
 
@@ -27,7 +28,9 @@ export function resumeAgentErrorMessage(error: unknown, status?: number): string
 
 /** A failed resume as a thrown Error that keeps the API error code. */
 export function resumeAgentError(error: unknown, status?: number): Error {
-	return Object.assign(new Error(resumeAgentErrorMessage(error, status)), { code: apiErrorCode(error), status });
+	const exception = Object.assign(new Error(resumeAgentErrorMessage(error, status)), { code: apiErrorCode(error), status });
+	if (isApiError(error)) markApiError(exception);
+	return exception;
 }
 
 const RESUME_BUSY_CODES = new Set(["AGENT_RESUME_IN_PROGRESS", "AGENT_EXIT_IN_PROGRESS", "SESSION_OPERATION_IN_PROGRESS"]);
@@ -59,6 +62,10 @@ export function resumeAgentOnOpen(sessionId: string, hostId?: string): Promise<v
 /** Start this computer's stopped agent before anyone asks for it, unless it stopped for lack of disk space or memory. */
 export async function warmUpStoppedAgent(queryClient: QueryClient, sessionId: string): Promise<void> {
 	if (!(await stoppedForResource(queryClient, sessionId))) await resumeAgentOnOpen(sessionId);
+}
+
+export function resumeInFlight(key: string): Promise<void> | undefined {
+	return resumesInFlight.get(key);
 }
 
 /** Run one resume per key; later callers join the request in flight. */

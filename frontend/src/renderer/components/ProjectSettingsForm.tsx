@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -9,7 +10,7 @@ import { useRemoteProjectQuery, workspaceQueryKeyForHost, workspaceQueryOptions 
 import { useOtherIntakeHosts } from "../hooks/useOtherIntakeHosts";
 import { useSettings } from "../hooks/useSettings";
 import { useConnectedHosts } from "../hooks/useHostConnection";
-import { apiClient } from "../lib/api-client";
+import { apiClient, apiErrorCode } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { isLaunchableAgent } from "../lib/agent-select-options";
@@ -128,6 +129,15 @@ function LocalProjectSettingsAdapter({
 			) : null}
 		</>
 	);
+}
+
+function saveFailureCode(error: unknown): string | undefined {
+	for (let depth = 0; depth < 4 && error != null; depth++) {
+		const code = apiErrorCode(error);
+		if (code) return code;
+		error = error instanceof Error ? error.cause : undefined;
+	}
+	return undefined;
 }
 
 function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, section = "general", onSaveState, asOrchestrator }: {
@@ -279,7 +289,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
 		const selectionChanged = values.orchestratorAgent !== baseline.orchestratorAgent || values.orchestratorModel !== baseline.orchestratorModel;
 		if (selectionChanged && (hostId ? remoteProjectQuery.isPending || remoteProjectQuery.error : workspaceQuery.isPending || workspaceQuery.error)) {
-			throw new Error(t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable"));
+			throw new AoError("ORCHESTRATOR_STATE_UNAVAILABLE", t(asOrchestrator ? "settings.orchestrator.stateUnavailable" : "settings.project.orchestratorStateUnavailable"));
 		}
 		// Terminal sessions keep running; their new defaults apply on a future start.
 		if (activeOrchestrator?.mode === "chat" && selectionChanged) {
@@ -316,7 +326,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			void captureRendererEvent("ao.settings.saved", { project_id: projectId });
 			return result;
 		} catch (error) {
-			void captureRendererEvent("ao.renderer.settings_save_failed", { project_id: projectId });
+			void captureRendererEvent("ao.renderer.settings_save_failed", { project_id: projectId, error_code: saveFailureCode(error) });
 			throw error;
 		} finally {
 			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });

@@ -8,6 +8,8 @@ package caller
 import (
 	"context"
 	"net/http"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
 // Header names the calling AO session on a CLI request to the daemon.
@@ -16,6 +18,9 @@ const Header = "X-AO-Caller-Session"
 // AgentHeader says an agent's session made the call from another machine (--host). Its session id is not sent there: it
 // could be the id of one of that machine's own sessions.
 const AgentHeader = "X-AO-Caller-Agent"
+
+// HostHeader carries --host to a daemon whose run-file says it is hosted.
+const HostHeader = "X-AO-Host"
 
 // ShellTerminalEnv marks a shell the user opened in a session's terminal tab.
 // Those shells carry AO_SESSION_ID too, but a command typed there is not the
@@ -44,6 +49,17 @@ func Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if session := r.Header.Get(Header); session != "" && len(session) <= maxLen {
 			r = r.WithContext(With(r.Context(), session))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RefuseHost stops a --host call that reached a daemon which cannot run it on another machine.
+func RefuseHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(HostHeader) != "" {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "HOST_NOT_RESOLVED", "this Orchestrator daemon does not run commands on other machines, so nothing ran; run the command without --host on the machine you meant", nil)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

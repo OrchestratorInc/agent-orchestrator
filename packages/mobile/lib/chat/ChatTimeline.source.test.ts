@@ -183,7 +183,7 @@ describe("a sent message", () => {
 		expect(source).toContain("if (held) send.awaiting = undefined;\n\t\t\tif (send.pending === sentAt) send.pending = undefined;\n\t\t\tif (held) requestAnimationFrame(() => latestFollowTail.current());");
 		expect(source).toContain("send.pending = send.awaiting;\n\t\tsend.awaiting = undefined;");
 		expect(source).toContain("scrollToLatest(true, true);");
-		expect(source).toContain("if (viewportHeight.current && !native) glide.place(endOffset());");
+		expect(source).toContain("if (viewportHeight.current && !native) glide.place(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop);");
 		expect(source).toContain("if (sendScroll.current.awaiting !== undefined) return;\n\t\t// A send that waited for the keyboard to close makes its move now.\n\t\tif (sendScroll.current.pending !== undefined) followToLatest();\n\t\telse scrollToLatest(false);");
 		expect(source).toContain("if (Date.now() < send.until) {\n\t\t\tsend.owed = true;");
 	});
@@ -195,12 +195,13 @@ describe("following a growing reply", () => {
 	it("glides to the end while following, and snaps while opening or with reduced motion", () => {
 		expect(source).toContain("const glides = () => keyboardOffset !== undefined && follow.settled && !reduceMotion && viewportHeight.current > 0;");
 		expect(source).toContain("follow.glides = keyboardOffset !== undefined && !reduceMotion;");
-		expect(source).toContain("if (glides()) glide.glideTo(endOffset(), viewportHeight.current);");
+		expect(source).toContain("if (glides()) glide.glideTo(contentHeight.current, viewportHeight.current - scrollInset.current, restingTop, viewportHeight.current);");
 		expect(source).toContain("const animated = requestedAnimated && !reduceMotion;");
 	});
 
-	it("starts the next glide where a drag left the list", () => {
-		expect(source).toContain("const offset = event.nativeEvent.contentOffset.y;\n\t\tglide.place(offset);");
+	it("leaves where a drag came to rest to the UI thread, which may know of a later move", () => {
+		expect(source).not.toContain("glide.place(offset)");
+		expect(source).toContain("glide.stop();\n\t\tconst resting = ");
 	});
 });
 
@@ -301,13 +302,30 @@ describe("jump to latest", () => {
 		expect(source).toContain("if (!followsTail.current || dragging.current) return;");
 		expect(source).toContain("if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);");
 	});
-	// iOS anchored a long chat's opening follow to the spacer below its tall
-	// replies and scrolled back up by the spacer's offset when it was recycled.
-	it("anchors what is on screen only while the person reads above the end", () => {
-		expect(source).toContain("maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}");
+	// A flick let go near the end still counts as following while it coasts away.
+	// With nothing anchored then, an older page landing above threw the reader
+	// that page's height up the conversation.
+	it("anchors what is on screen from the moment the chat has opened, following or not", () => {
+		expect(source).toContain("maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, opened)}");
 		expect(source).not.toContain("maintainVisibleContentPosition={{");
-		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
+		expect(source).toContain("removeClippedSubviews={false}");
 		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
+	});
+	// Closing a tool call shortened the spacer above the screen a frame later, and
+	// the scroll was clamped to the shorter content before moving by as much again.
+	it("holds the content's height while a closed row's spacer settles", () => {
+		expect(source).toContain("const { floor, holding, settling, onContentHeight } = useContentFloor(following);");
+		expect(source).toContain("return floor === undefined ? padded : [padded, { minHeight: floor }];");
+		expect(source).toContain("contentHeight.current = height;\n\t\t\t\t\t\t\t\tonContentHeight(height);");
+	});
+	// Following the end past a tall row just opened unmounted it, and it came back folded.
+	it("stops following when the reader opens a row, unless the end hardly moved", () => {
+		expect(source).toContain("setFollowsTail(false);\n\t\t\topenedEnd.current = end;");
+		expect(source).toContain("if (added >= RESUME_SLOP) return setShowJump(true);\n\t\t\tsetFollowsTail(true);");
+		expect(source).toContain("useLayoutEffect(() => {\n\t\tif (!following) afterOpening();\n\t}, [afterOpening, following]);");
+		expect(source).toContain("<ReaderOpens.Provider value={readerOpens}>");
+		expect(source).toContain("if (!openWorked.has(key)) readerOpens();");
+		expect(source).not.toContain("setOpen(");
 	});
 	// iOS reports each instant step of the jump as momentum ending.
 	it("lets the jump take the list from a fling still under way", () => {
@@ -337,8 +355,8 @@ describe("jump to latest", () => {
 	// scroll event.
 	it("offers the jump to the newest message whenever the list is not following", () => {
 		expect(source).toContain("const resting = atTail(event.nativeEvent, scrollInset.current, RESUME_SLOP);");
-		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
-		expect(source).toContain("setShowJump(!followsTail.current && !resting);");
+		expect(source).toContain("if (atEnd && !dragging.current && !settling()) setFollowsTail(true);");
+		expect(source).toContain("setShowJump(!followsTail.current && !atEnd);");
 		expect(source).toContain("releasedAt.current = released ? { offset, atEnd: resting } : undefined;\n\t\tsetShowJump(!followsTail.current);");
 	});
 	// Under a floating composer the list keeps its size and moves its content with the keyboard.
@@ -644,7 +662,8 @@ describe("following the newest message", () => {
 		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
-		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
+		expect(source).toContain("const atEnd = resting && !followsTail.current && committedEnd() - scrollOffset.current < RESUME_SLOP;");
+		expect(source).toContain("if (atEnd && !dragging.current && !settling()) setFollowsTail(true);");
 		// A scroll event alone never turns the follow off: rows drawn above change
 		// the content's size mid-drag without the person having left the end.
 		expect(source).not.toMatch(/followsTail\.current = contentSize\.height/);
@@ -728,6 +747,16 @@ describe("conversation list row motion", () => {
 		const motion = readFileSync(new URL("./TurnFoldMotion.tsx", import.meta.url), "utf8");
 		expect(motion).toContain("entering={FadeIn.duration(CROSSFADE_MS)}");
 		expect(motion).not.toContain("exiting=");
+	});
+});
+
+describe("row taps", () => {
+	// On iOS a press measured against a stale scroll position is dropped at the finger's first tiny move.
+	it("keeps a press on every step row and the Worked for row while the finger is down", () => {
+		const rows = source.match(/hitSlop=\{STEP_ROW_SLOP\}[^\n]*/g) ?? [];
+		expect(rows.length).toBeGreaterThan(0);
+		for (const row of rows) expect(row).toContain("pressRetentionOffset={STEP_ROW_HOLD}");
+		expect(turnSummarySource).toContain("onPress={onToggle}\n\t\tpressRetentionOffset={STEP_ROW_HOLD}");
 	});
 });
 

@@ -315,7 +315,7 @@ func (d Deps) withDefaults() Deps {
 }
 
 var hostCommands = map[string]bool{
-	"agent": true, "task": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
+	"agent": true, "task": true, "spawn": true, "session": true, "subagent": true, "project": true, "send": true, "orchestrator": true,
 	"pr": true, "review": true, "automation": true, "search": true, "artifact": true, "call": true, "actions": true,
 }
 
