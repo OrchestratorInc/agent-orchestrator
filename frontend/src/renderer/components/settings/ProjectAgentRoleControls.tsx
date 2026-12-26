@@ -263,6 +263,7 @@ export function AgentModelField({
 	return (
 		<>
 			<AgentModelCombobox
+				key={cloudSourced ? "cloud" : cloudOrgId ? "cloud-fallback" : "local"}
 				hostId={hostId}
 				aria-label={label}
 				value={model}
