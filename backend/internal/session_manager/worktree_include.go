@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -61,6 +63,35 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 	// uncommitted .gitignore edit, an older base), and a copy it does not
 	// ignore would be committed by the agent's next `git add -A`.
 	ignoredHere, err := worktreeIncludeGit(ctx, workspacePath, []byte(strings.Join(missing, "\x00")), "check-ignore", "-z", "--stdin")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 128 {
+		index, indexErr := worktreeIncludeGit(ctx, workspacePath, nil, "ls-files", "--stage", "-z")
+		if indexErr != nil {
+			return err
+		}
+		gitlinks := make(map[string]bool)
+		for entry := range strings.SplitSeq(string(index), "\x00") {
+			if meta, name, ok := strings.Cut(entry, "\t"); ok && strings.HasPrefix(meta, "160000 ") {
+				gitlinks[name] = true
+			}
+		}
+		count := len(missing)
+		missing = slices.DeleteFunc(missing, func(rel string) bool {
+			for prefix := rel; prefix != "."; prefix = path.Dir(prefix) {
+				if gitlinks[prefix] {
+					return true
+				}
+			}
+			return false
+		})
+		if len(missing) == count {
+			return err
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		ignoredHere, err = worktreeIncludeGit(ctx, workspacePath, []byte(strings.Join(missing, "\x00")), "check-ignore", "-z", "--stdin")
+	}
 	if err != nil || len(ignoredHere) == 0 {
 		return err
 	}
