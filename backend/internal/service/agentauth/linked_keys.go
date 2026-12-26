@@ -108,7 +108,11 @@ func (s *Service) readReference(ctx context.Context, reference domain.SecretRefe
 		return "", apierr.Unavailable("SECRET_REFERENCE_UNREADABLE", "1Password is not available here.")
 	}
 	value, err := s.secrets.Read(ctx, reference)
-	return strings.TrimSpace(value), err
+	value = strings.TrimSpace(value)
+	if err == nil && (value == "" || strings.ContainsAny(value, "\r\n\x00")) {
+		return "", apierr.Invalid("AGENT_AUTH_SECRET_INVALID", "The key in 1Password must be on a single line.", nil)
+	}
+	return value, err
 }
 
 // Continue also writes its provider keys into its own configuration, so those cannot be linked.
