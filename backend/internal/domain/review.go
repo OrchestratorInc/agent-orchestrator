@@ -32,6 +32,8 @@ type Review struct {
 	// pane on this row. It fences delayed hooks from an older replaced reviewer.
 	ReviewerLaunchID       string `json:"-"`
 	WorkspaceCheckoutRunID string `json:"-"`
+	// AccountID is the agent account the reviewer last launched on.
+	AccountID string `json:"-"`
 	// ReviewerActivityState is the latest activity hook reported by the review
 	// pane itself. It is separate from ReviewRun.Status so the UI can distinguish
 	// "review pass exists" from "reviewer is actively working right now".

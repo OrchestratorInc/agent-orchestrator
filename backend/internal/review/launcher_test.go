@@ -99,11 +99,15 @@ func TestLauncherSpawnEnvCannotOverrideWorkerContext(t *testing.T) {
 	l := NewLauncher(fakeReviewerResolver{reviewer: reviewer, ok: true}, rt, dataDir, WithRunFilePath(runFile))
 
 	spec := launchSpec()
-	spec.ProjectEnv = map[string]string{"PROJECT_TOKEN": "review-value", "SHARED": "project"}
+	spec.ProjectEnv = map[string]string{"PROJECT_TOKEN": "review-value", "SHARED": "project", "CLAUDE_CONFIG_DIR": "/project"}
+	spec.AccountEnv = map[string]string{"CLAUDE_CONFIG_DIR": "/account"}
 	if _, err := l.Spawn(context.Background(), spec); err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
 
+	if rt.createCfg.Env["CLAUDE_CONFIG_DIR"] != "/account" {
+		t.Fatalf("reviewer signed in from %q, want its account's folder", rt.createCfg.Env["CLAUDE_CONFIG_DIR"])
+	}
 	if rt.createCfg.Env["REVIEW_ONLY"] != "1" {
 		t.Fatalf("reviewer env dropped adapter value: %v", rt.createCfg.Env)
 	}

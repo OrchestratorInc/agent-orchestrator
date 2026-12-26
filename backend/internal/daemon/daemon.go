@@ -834,7 +834,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return errors.Errorf("reviewer resolver: %w", err)
 	}
 	steps.done(stepChatSetup)
-	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log)
+	agentAccountSvc = newAgentAccounts(cfg, store, codexHome, agentDeps.CodexAccounts, log)
+	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, telemetrySink, notificationWriter, agents, agentSvc, managedPreview, browserLifecycle, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, agentAccountSvc, log)
 	if err != nil {
 		stop()
 		lcStack.Stop()
@@ -899,7 +900,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if agentSvc != nil {
 		chatSvc.SetAgentReadiness(agentSvc)
 	}
-	agentAccountSvc = newAgentAccounts(cfg, store, codexHome, agentDeps.CodexAccounts, log)
 	agentAccountSvc.SetLimitLog(store)
 	go agentAccountSvc.KeepReadingLimits(ctx, time.Minute)
 	// The mode-aware messenger, so a Chat original is told as a chat message.
@@ -912,6 +912,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if mover, ok := wiredSessMgr.(chatsvc.AccountHandoffMover); ok {
 		chatSvc.SetAccountHandoff(settingsSvc.AccountHandoffEnabled, agentAccountSvc, mover)
 	}
+	if reviewers, ok := reviewSvc.(interface {
+		RetryLimitedReview(context.Context, string) error
+	}); ok {
+		chatSvc.SetReviewHandoff(reviewers.RetryLimitedReview)
+	}
 	if wired, ok := sessMgr.(interface {
 		SetAgentAccounts(ports.AgentAccountLaunchEnv)
 	}); ok {
@@ -920,7 +925,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if stopper, ok := sessMgr.(interface {
 		ExitAgentsOnAccount(context.Context, string) error
 	}); ok {
-		agentAccountSvc.SetAgentStopper(stopper.ExitAgentsOnAccount)
+		agentAccountSvc.SetAgentStopper(func(ctx context.Context, accountID string) error {
+			err := stopper.ExitAgentsOnAccount(ctx, accountID)
+			if reviewers, ok := reviewSvc.(interface {
+				StopReviewersOnAccount(context.Context, string) error
+			}); ok {
+				err = errors.Join(err, reviewers.StopReviewersOnAccount(ctx, accountID))
+			}
+			return err
+		})
 	}
 	sessionSvc.SetComputerLoginCheck(agentAccountSvc.RunsOnComputerLogin)
 	sessionSvc.SetUsageLimitAdvisor(agentAccountSvc)

@@ -108,6 +108,9 @@ func TestAPIKeyAccountLaunchesWithItsKeyAndHasNoLimits(t *testing.T) {
 	if target, err := svc.HandoffTarget(ctx, "s1", domain.HarnessClaudeCode, ""); err != nil || target != "" {
 		t.Fatalf("HandoffTarget = %q, %v; want none", target, err)
 	}
+	if target, err := svc.ReviewerHandoffTarget(ctx, domain.ReviewerClaudeCode, account.ID, ""); err != nil || target != "" {
+		t.Fatalf("ReviewerHandoffTarget = %q, %v; want none", target, err)
+	}
 
 	if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{}); !errors.Is(err, ports.ErrAgentAccountKindMismatch) {
 		t.Fatalf("sign in again: err = %v, want ErrAgentAccountKindMismatch", err)
