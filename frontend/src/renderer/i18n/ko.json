@@ -4342,6 +4342,8 @@
 	"chat.startup.status.pending": "대기 중",
 	"chat.startup.status.running": "진행 중",
 	"chat.startup.status.done": "완료",
+	"chat.startup.status.warning": "경고와 함께 완료",
+	"chat.spawnWarning.default_branch_fetch_failed": "시작 전에 {{repo}}의 {{remote}}/{{branch}}을(를) 가져오지 못했습니다. 그래서 워크트리가 오래된 로컬 기준에서 시작될 수 있습니다.",
 	"chat.startup.status.failed": "실패",
 	"chat.startup.retry": "시작 다시 시도",
 	"chat.startup.retrying": "다시 시도하는 중",

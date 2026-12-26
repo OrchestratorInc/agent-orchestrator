@@ -200,6 +200,19 @@ function rememberMcpNotice(sessionId: string): void {
 	}
 }
 
+export const SpawnWarningNotice = memo(function SpawnWarningNotice({ warnings }: { warnings?: { code: string; remote?: string; branch?: string; repo?: string }[] }) {
+	const { t } = useTranslation();
+	if (!warnings?.length) return null;
+	return (
+		<div role="status" data-testid="spawn-warning-notice" className="pointer-events-none flex w-max max-w-full flex-col items-center gap-0.5 rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground">
+			{warnings.map((warning) => (
+				<span key={`${warning.code}:${warning.repo ?? ""}`}>
+					{warning.code === "default_branch_fetch_failed" ? t("chat.spawnWarning.default_branch_fetch_failed", { remote: warning.remote, branch: warning.branch, repo: warning.repo }) : null}
+				</span>
+			))}
+		</div>
+	);
+});
 /**
  * A brief, once-per-session note that some tool servers did not start.
  *
@@ -211,7 +224,6 @@ export const McpServerBanner = memo(function McpServerBanner({
 	sessionId,
 	incarnation,
 	servers,
-	placement = "above",
 	active = true,
 }: {
 	sessionId: string;
@@ -219,8 +231,6 @@ export const McpServerBanner = memo(function McpServerBanner({
 	incarnation?: string;
 	/** Only the broken ones. The caller filters, so an empty list means nothing to say. */
 	servers: McpServer[];
-	/** Relative to the composer, which the parent wraps in a positioned box. */
-	placement?: "above" | "below";
 	/** A hidden chat panel must not use up the session's one note. */
 	active?: boolean;
 }) {
@@ -253,8 +263,7 @@ export const McpServerBanner = memo(function McpServerBanner({
 		<div
 			role={phase === "shown" ? "status" : undefined}
 			className={cn(
-				"pointer-events-none absolute left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center gap-1.5 rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground transition-opacity duration-moderate ease-out motion-reduce:transition-none",
-				placement === "below" ? "top-full mt-1.5" : "bottom-full mb-1.5",
+				"pointer-events-none flex w-max max-w-full items-center gap-1.5 rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground transition-opacity duration-moderate ease-out motion-reduce:transition-none",
 				phase === "fading" && "opacity-0",
 			)}
 		>

@@ -4342,6 +4342,8 @@
 	"chat.startup.status.pending": "Ausstehend",
 	"chat.startup.status.running": "Läuft",
 	"chat.startup.status.done": "Erledigt",
+	"chat.startup.status.warning": "Erledigt mit Warnung",
+	"chat.spawnWarning.default_branch_fetch_failed": "{{remote}}/{{branch}} für {{repo}} konnte vor dem Start nicht abgerufen werden. Der Worktree startet daher möglicherweise von einer veralteten lokalen Basis.",
 	"chat.startup.status.failed": "Fehlgeschlagen",
 	"chat.startup.retry": "Start wiederholen",
 	"chat.startup.retrying": "Wird wiederholt",

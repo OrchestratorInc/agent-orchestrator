@@ -979,6 +979,7 @@ type Session struct {
 	StartedByUser                    int64
 	CloudOrigin                      string
 	BrowserTemporary                 int64
+	SpawnWarnings                    string
 }
 
 type SessionAgentAccount struct {

@@ -4472,6 +4472,8 @@
 	"chat.startup.status.pending": "En attente",
 	"chat.startup.status.running": "En cours",
 	"chat.startup.status.done": "Terminé",
+	"chat.startup.status.warning": "Terminé avec un avertissement",
+	"chat.spawnWarning.default_branch_fetch_failed": "Impossible de récupérer {{remote}}/{{branch}} pour {{repo}} avant le démarrage ; le worktree peut donc partir d'une base locale obsolète.",
 	"chat.startup.status.failed": "Échec",
 	"chat.startup.retry": "Relancer le démarrage",
 	"chat.startup.retrying": "Nouvelle tentative",

@@ -227,11 +227,16 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	defer releaseWorkspaceGate()
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
+		baseRefs, spawnWarnings := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
+		m.recordSpawnWarnings(ctx, id, spawnWarnings)
 		m.fetchRequestedBranchBestEffort(ctx, in.project, in.cfg.Branch)
 		fetched(nil)
 		m.logAsyncChatSpawnStage(id, "default_branch_refresh", stageStarted)
-		progress.complete(ctx, domain.SessionProvisionStepFetch)
+		if len(spawnWarnings) > 0 {
+			progress.completeWithWarning(ctx, domain.SessionProvisionStepFetch)
+		} else {
+			progress.complete(ctx, domain.SessionProvisionStepFetch)
+		}
 		stageStarted = time.Now()
 		created := BeginSpawnStep(ctx, SpawnStepWorktree)
 		ws, workspaceProject, err = m.createSessionWorkspace(ctx, in.project, in.cfg, id, in.branch, baseRefs)
@@ -437,9 +442,24 @@ func (p *provisionProgress) complete(ctx context.Context, id domain.SessionProvi
 	}
 }
 
+func (p *provisionProgress) completeWithWarning(ctx context.Context, id domain.SessionProvisionStepID) {
+	i := slices.IndexFunc(p.steps, func(step domain.SessionProvisionStep) bool {
+		return step.ID == id && step.Status == domain.SessionProvisionStepRunning
+	})
+	if i < 0 {
+		return
+	}
+	now := p.m.clock()
+	p.steps[i].Status, p.steps[i].EndedAt = domain.SessionProvisionStepWarning, &now
+	p.startNext()
+	if !p.deferred || p.allDone() {
+		p.publish(ctx)
+	}
+}
+
 func (p *provisionProgress) allDone() bool {
 	for _, step := range p.steps {
-		if step.Status != domain.SessionProvisionStepDone {
+		if step.Status != domain.SessionProvisionStepDone && step.Status != domain.SessionProvisionStepWarning {
 			return false
 		}
 	}
@@ -479,7 +499,7 @@ func provisionPlan(in asyncChatSpawn, reusePublishedWorkspace bool) []domain.Ses
 	}
 	if in.retry && len(in.record.ProvisionSteps) > 0 {
 		for _, step := range in.record.ProvisionSteps {
-			if step.ID != domain.SessionProvisionStepAgent && step.Status != domain.SessionProvisionStepDone {
+			if step.ID != domain.SessionProvisionStepAgent && step.Status != domain.SessionProvisionStepDone && step.Status != domain.SessionProvisionStepWarning {
 				plan = append(plan, step.ID)
 			}
 		}

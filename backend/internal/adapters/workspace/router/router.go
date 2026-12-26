@@ -18,6 +18,7 @@ type ProjectStore interface {
 type GitWorkspace interface {
 	ports.Workspace
 	ports.WorkspaceDefaultBranchRefresher
+	ports.WorkspaceDefaultBranchLocalResolver
 }
 
 // Deps configures a workspace router.
@@ -64,6 +65,11 @@ func (w *Workspace) ResolveDefaultBranchWithin(ctx, remoteCtx context.Context, r
 		return budgeted.ResolveDefaultBranchWithin(ctx, remoteCtx, repoPath, configuredBranch)
 	}
 	return w.git.ResolveDefaultBranch(ctx, repoPath, configuredBranch)
+}
+
+// ResolveDefaultBranchLocal delegates local-only default-branch resolution to the git workspace adapter.
+func (w *Workspace) ResolveDefaultBranchLocal(ctx context.Context, repoPath, configuredBranch string) (ports.WorkspaceDefaultBranch, error) {
+	return w.git.ResolveDefaultBranchLocal(ctx, repoPath, configuredBranch)
 }
 
 // FetchDefaultBranch delegates default-branch fetching to the git workspace adapter.
