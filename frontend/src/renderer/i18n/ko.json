@@ -4939,8 +4939,6 @@
 	"chat.welcome.chip.refine": "다듬기",
 	"chat.welcome.chip.bug": "버그 수정",
 	"chat.welcome.chip.audit": "코드 감사",
-	"chat.mcpNotice.unavailable_one": "{{names}}을(를) 시작하지 못했습니다. 없이 계속합니다.",
-	"chat.mcpNotice.unavailable_other": "{{names}}을(를) 시작하지 못했습니다. 없이 계속합니다.",
 	"shell.goHome": "홈으로 이동",
 	"executionContext.active": "활성",
 	"executionContext.configured": "구성됨",

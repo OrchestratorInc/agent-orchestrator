@@ -4939,8 +4939,6 @@
 	"chat.welcome.chip.refine": "改善する",
 	"chat.welcome.chip.bug": "バグを修正",
 	"chat.welcome.chip.audit": "コードを監査",
-	"chat.mcpNotice.unavailable_one": "{{names}} を起動できませんでした。使わずに続行します。",
-	"chat.mcpNotice.unavailable_other": "{{names}} を起動できませんでした。使わずに続行します。",
 	"shell.goHome": "ホームに移動",
 	"executionContext.active": "アクティブ",
 	"executionContext.configured": "設定済み",
