@@ -83,6 +83,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodev2acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/openhandsacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/openinterpreteracp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/piacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/primeagentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/qwenacp"
@@ -131,6 +132,10 @@ func New(drivers ...ports.ChatDriver) *Registry {
 // reuses the harness's existing agent plugin for binary resolution and auth, so
 // registration adds no second answer to "is this agent installed and logged in".
 func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
+	return BuildWithLiveSessions(log, onClaudeAuthRejected, nil)
+}
+
+func BuildWithLiveSessions(log *slog.Logger, onClaudeAuthRejected func(), liveSessions persistenthost.LiveSessions) *Registry {
 	r := New()
 	r.plugins = make(map[domain.AgentHarness]ports.AgentBinaryResolutionInvalidator)
 	add := func(driver ports.ChatDriver, plugin any) {
@@ -140,9 +145,11 @@ func Build(log *slog.Logger, onClaudeAuthRejected func()) *Registry {
 		}
 	}
 	codexPlugin := codex.New()
-	add(codexappserver.New(codexPlugin, log), codexPlugin)
+	codexDriver := codexappserver.New(codexPlugin, log)
+	codexDriver.LiveHostSessions = liveSessions
+	add(codexDriver, codexPlugin)
 	claudePlugin := claudecode.New()
-	add(claudeacp.New(claudePlugin, log, onClaudeAuthRejected), claudePlugin)
+	add(claudeacp.New(claudePlugin, log, onClaudeAuthRejected, liveSessions), claudePlugin)
 	auggiePlugin := auggie.New()
 	add(auggieacp.New(auggiePlugin, log), auggiePlugin)
 	clinePlugin := cline.New()

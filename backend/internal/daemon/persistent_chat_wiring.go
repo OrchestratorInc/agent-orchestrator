@@ -20,19 +20,26 @@ type persistentChatSessionStore interface {
 // there is no live Chat session to adopt. An unreadable session set is not
 // evidence that any host is orphaned.
 func reconcilePersistentChatHosts(ctx context.Context, dataDir string, store persistentChatSessionStore, appRunIDs ...string) error {
-	records, err := store.ListAllSessions(ctx)
+	keep, err := listPersistentChatHostOwners(ctx, store)
 	if err != nil {
-		return errors.Errorf("list sessions for persistent chat hosts: %w", err)
+		return err
 	}
-	reviews, err := store.ListRecoverableChatReviews(ctx)
-	if err != nil {
-		return errors.Errorf("list reviews for persistent chat hosts: %w", err)
-	}
-	keep := persistentChatHostKeepSet(records, reviews)
 	if len(appRunIDs) > 0 && appRunIDs[0] != "" {
 		keepLaunchSideHosts(dataDir, appRunIDs[0], keep)
 	}
 	return persistenthost.Reconcile(ctx, dataDir, keep)
+}
+
+func listPersistentChatHostOwners(ctx context.Context, store persistentChatSessionStore) (map[string]struct{}, error) {
+	records, err := store.ListAllSessions(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list sessions for persistent chat hosts: %w", err)
+	}
+	reviews, err := store.ListRecoverableChatReviews(ctx)
+	if err != nil {
+		return nil, errors.Errorf("list reviews for persistent chat hosts: %w", err)
+	}
+	return persistentChatHostKeepSet(records, reviews), nil
 }
 
 func persistentChatHostKeepSet(records []domain.SessionRecord, reviews []domain.Review) map[string]struct{} {

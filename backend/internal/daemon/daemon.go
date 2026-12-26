@@ -533,12 +533,18 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// messenger, then mount it on the API.
 	var agentSvc *agentsvc.Service
 	var agentAccountSvc *agentaccounts.Service
-	chatDrivers := chatdriverregistry.Build(log, func() {
+	chatDrivers := chatdriverregistry.BuildWithLiveSessions(log, func() {
 		if agentSvc == nil {
 			return
 		}
 		agentSvc.InvalidateAgentAuthentication(string(domain.HarnessClaudeCode))
 		agentSvc.RecheckAgent(string(domain.HarnessClaudeCode))
+	}, func(ctx context.Context) (map[string]struct{}, error) {
+		keep, err := listPersistentChatHostOwners(ctx, store)
+		if err == nil && cfg.AppRunID != "" {
+			keepLaunchSideHosts(cfg.DataDir, cfg.AppRunID, keep)
+		}
+		return keep, err
 	})
 
 	// Daemon-owned preferences. The store's type is field-compatible with the

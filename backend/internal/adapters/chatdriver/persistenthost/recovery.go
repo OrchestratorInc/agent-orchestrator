@@ -28,9 +28,9 @@ var (
 
 // recoverSharedHost probes a shared host that failed one attach and stops it
 // only when its descriptor is still current, its process identity is verified,
-// and ownerActive reports no durable session ownership on it. It reports
+// and no durable session still owns it. It reports
 // whether the caller should retry the attach/start loop.
-func recoverSharedHost(ctx context.Context, cfg Config, token string, ownerActive func(string) bool) (bool, error) {
+func recoverSharedHost(ctx context.Context, cfg Config, token string) (bool, error) {
 	d, err := readDescriptor(cfg.DataDir, cfg.SessionID)
 	if err != nil {
 		return false, nil
@@ -44,6 +44,14 @@ func recoverSharedHost(ctx context.Context, cfg Config, token string, ownerActiv
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	release, err := acquireRecoveryLock(cfg.DataDir, cfg.SessionID)
+	if err != nil {
+		if errors.Is(err, ErrHostExists) {
+			return false, err
+		}
+		return false, errors.Errorf("%w: lock chat host %s for recovery: %w", ErrOwnershipInconclusive, cfg.SessionID, err)
+	}
+	defer release()
 	current, err := readDescriptor(cfg.DataDir, cfg.SessionID)
 	if err != nil || current.Token != d.Token || current.PID != d.PID {
 		return true, nil
@@ -51,37 +59,15 @@ func recoverSharedHost(ctx context.Context, cfg Config, token string, ownerActiv
 	if !processalive.Alive(d.PID) {
 		return true, nil
 	}
-	if !processIdentityMatches(d) {
-		return false, errors.Errorf("%w: chat host %s pid %d does not match its descriptor", ErrOwnershipInconclusive, cfg.SessionID, d.PID)
-	}
-	owners, err := activeSharedHostOwners(filepath.Dir(cfg.DataDir), d, ownerActive)
+	owners, err := activeSharedHostOwners(ctx, cfg, d)
 	if err != nil {
 		return false, errors.Errorf("%w: chat host %s owners: %w", ErrOwnershipInconclusive, cfg.SessionID, err)
 	}
 	if len(owners) > 0 {
 		return false, hostInUseError(cfg.SessionID, owners)
 	}
-	release, err := acquireRecoveryLock(cfg.DataDir, cfg.SessionID)
-	if err != nil {
-		return false, nil
-	}
-	defer release()
-	current, err = readDescriptor(cfg.DataDir, cfg.SessionID)
-	if err != nil || current.Token != d.Token || current.PID != d.PID {
-		return true, nil
-	}
-	if !processalive.Alive(d.PID) {
-		return true, nil
-	}
 	if !processIdentityMatches(d) {
 		return false, errors.Errorf("%w: chat host %s pid %d does not match its descriptor", ErrOwnershipInconclusive, cfg.SessionID, d.PID)
-	}
-	owners, err = activeSharedHostOwners(filepath.Dir(cfg.DataDir), d, ownerActive)
-	if err != nil {
-		return false, errors.Errorf("%w: chat host %s owners: %w", ErrOwnershipInconclusive, cfg.SessionID, err)
-	}
-	if len(owners) > 0 {
-		return false, hostInUseError(cfg.SessionID, owners)
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -178,31 +164,43 @@ func reconcileSharedHosts(ctx context.Context, poolDataDir string, keep map[stri
 		if readErr != nil {
 			continue
 		}
-		cfg := Config{SessionID: key, DataDir: poolDataDir, Protocol: d.Protocol, OwnershipFingerprint: d.OwnershipFingerprint}
-		_, recoverErr := recoverSharedHost(ctx, cfg, d.Token, func(id string) bool {
-			_, ok := keep[id]
-			return ok
-		})
-		if recoverErr != nil && !errors.Is(recoverErr, ErrHostInUse) {
+		cfg := Config{
+			SessionID: key, DataDir: poolDataDir,
+			LiveSessions: func(context.Context) (map[string]struct{}, error) { return keep, nil },
+		}
+		owners, ownerErr := activeSharedHostOwners(ctx, cfg, d)
+		if ownerErr != nil {
+			errs = append(errs, ownerErr)
+			continue
+		}
+		if len(owners) > 0 {
+			continue
+		}
+		_, recoverErr := recoverSharedHost(ctx, cfg, d.Token)
+		if recoverErr != nil && !errors.Is(recoverErr, ErrHostInUse) && !errors.Is(recoverErr, ErrHostExists) {
 			errs = append(errs, errors.Errorf("recover shared chat host %s: %w", key, recoverErr))
 		}
 	}
 	return errs
 }
 
-// activeSharedHostOwners keeps only the sessions ownerActive calls live.
-func activeSharedHostOwners(dataDir string, d Descriptor, ownerActive func(string) bool) ([]string, error) {
-	owners, err := sharedHostOwners(dataDir, d)
+func activeSharedHostOwners(ctx context.Context, cfg Config, d Descriptor) ([]string, error) {
+	owners, err := sharedHostOwners(filepath.Dir(cfg.DataDir), d)
 	if err != nil {
 		return nil, err
 	}
-	var active []string
-	for _, id := range owners {
-		if ownerActive(id) {
-			active = append(active, id)
-		}
+	owners = slices.DeleteFunc(owners, func(id string) bool { return id == cfg.ownSessionID() })
+	if len(owners) == 0 || cfg.LiveSessions == nil {
+		return owners, nil
 	}
-	return active, nil
+	live, err := cfg.LiveSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(owners, func(id string) bool {
+		_, active := live[id]
+		return !active
+	}), nil
 }
 
 // sharedHostOwners lists durable session records that still name d. A session

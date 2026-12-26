@@ -141,6 +141,8 @@ type Descriptor struct {
 	StartedAt            time.Time `json:"startedAt"`
 }
 
+type LiveSessions func(context.Context) (map[string]struct{}, error)
+
 // Config identifies one provider process and its AO session ownership.
 type Config struct {
 	ShareCodex           bool
@@ -154,6 +156,7 @@ type Config struct {
 	Protocol             Protocol
 	OwnershipFingerprint string
 	Prepare              func(context.Context) (PreparedProvider, error)
+	LiveSessions         LiveSessions
 }
 
 // PreparedProvider is resolved only when no compatible live host can be
@@ -381,7 +384,7 @@ func validateDescriptor(cfg Config, d Descriptor) error {
 }
 
 // ConnectOrStart attaches to an existing compatible host or starts one with the
-// current AO executable. Failed/incompatible probes never terminate that host.
+// current AO executable.
 func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	if d, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil {
 		if err := validateDescriptor(cfg, d); err != nil && processalive.Alive(d.PID) {
@@ -391,8 +394,8 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		if attachErr == nil {
 			return transport, nil
 		}
-		if errors.Is(attachErr, ErrNotRunning) && cfg.newSession != nil {
-			return nil, ErrNotRunning
+		if cfg.newSession != nil && (errors.Is(attachErr, ErrNotRunning) || errors.Is(attachErr, ErrHostExists)) {
+			return nil, attachErr
 		}
 		if errors.Is(attachErr, ErrAttached) {
 			// Desktop updater handoff can briefly start the replacement daemon
@@ -420,7 +423,26 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		// process observation permits clearing the descriptor and falling back to
 		// native resume in a new host.
 		if processalive.Alive(d.PID) {
-			return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr)
+			if cfg.ReconnectOnly || cfg.newSession != nil || errors.Is(attachErr, ErrAttached) {
+				return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr)
+			}
+			pool, token := sessionPool(cfg, d)
+			if token == "" {
+				return nil, errors.Errorf("%w: %w", ErrOwnershipInconclusive, attachErr)
+			}
+			tr, err := waitForPool(ctx, pool, token, func(ctx context.Context) (*Transport, error) {
+				if !processalive.Alive(d.PID) {
+					return nil, errPoolSessionExited
+				}
+				tr, err := attachSession(ctx, d, true, nil)
+				if err != nil && !errors.Is(err, ErrAttached) {
+					err = errors.Errorf("%w: %w", ErrOwnershipInconclusive, err)
+				}
+				return tr, err
+			})
+			if !errors.Is(err, errPoolSessionExited) {
+				return tr, err
+			}
 		}
 		// Do not remove stale ownership files here. Another starter may have
 		// already reclaimed the dead lock and published a replacement descriptor
@@ -585,6 +607,8 @@ func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSessi
 			return nil, ErrNotRunning
 		case ErrAttached.Error():
 			return nil, ErrAttached
+		case ErrHostExists.Error():
+			return nil, ErrHostExists
 		case ErrUnauthorized.Error():
 			return nil, ErrUnauthorized
 		default:

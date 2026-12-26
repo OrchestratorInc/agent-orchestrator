@@ -25,6 +25,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
@@ -91,11 +92,12 @@ type claudeLaunchAuthenticator interface {
 // New constructs the Claude Code ACP driver over the existing Claude agent
 // plugin. The plugin remains the canonical discovery/auth implementation for
 // both Chat and TUI modes.
-func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.ChatDriver {
+func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func(), liveSessions persistenthost.LiveSessions) ports.ChatDriver {
 	aliases := newClaudeAliasCatalog()
 	return &checkpointDriver{plugin: plugin, ChatDriver: acpdriver.New(acpdriver.Config{
-		Harness:     domain.HarnessClaudeCode,
-		HideCommand: hiddenCommands,
+		LiveHostSessions: liveSessions,
+		Harness:          domain.HarnessClaudeCode,
+		HideCommand:      hiddenCommands,
 		// A live rejection is the ground truth that outranks any cached
 		// verdict, so drop the cache the moment one arrives. This is also the
 		// only auth correction that works for credential sources AO cannot

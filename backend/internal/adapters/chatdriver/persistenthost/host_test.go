@@ -1574,12 +1574,25 @@ func TestHungChatHostHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	address := listener.Addr().String()
+	exitFile := os.Getenv("AO_HUNG_CHAT_HOST_EXIT_FILE")
+	if exitFile != "" {
+		_ = listener.Close()
+	}
 	if err := writeDescriptor(dataDir, Descriptor{
-		Version: ProtocolVersion, SessionID: sessionID, Address: listener.Addr().String(),
+		Version: ProtocolVersion, SessionID: sessionID, Address: address,
 		Protocol: Protocol(os.Getenv("AO_HUNG_CHAT_HOST_PROTOCOL")), OwnershipFingerprint: os.Getenv("AO_HUNG_CHAT_HOST_FINGERPRINT"),
 		Token: "hung-token", PID: os.Getpid(), StartedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if exitFile != "" {
+		for {
+			if _, err := os.Stat(exitFile); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 	for {
 		conn, acceptErr := listener.Accept()
@@ -1651,7 +1664,7 @@ func TestRecoverSharedHostStopsUnresponsiveHostWithNoSessionOwners(t *testing.T)
 			d := awaitDescriptor(t, pool.DataDir, pool.SessionID)
 			setup(t, pool, d)
 
-			progressed, err := recoverSharedHost(context.Background(), pool, d.Token, func(id string) bool { return id != pool.ownSessionID() })
+			progressed, err := recoverSharedHost(context.Background(), pool, d.Token)
 			if err != nil || !progressed {
 				t.Fatalf("recover = %t, %v; want a progressed recovery", progressed, err)
 			}
@@ -1676,7 +1689,7 @@ func TestRecoverSharedHostRefusesUnverifiedProcessIdentity(t *testing.T) {
 	if err := writeDescriptor(pool.DataDir, d); err != nil {
 		t.Fatal(err)
 	}
-	progressed, err := recoverSharedHost(context.Background(), pool, d.Token, func(id string) bool { return id != pool.ownSessionID() })
+	progressed, err := recoverSharedHost(context.Background(), pool, d.Token)
 	if progressed || !errors.Is(err, ErrOwnershipInconclusive) {
 		t.Fatalf("recover = %t, %v; want an inconclusive refusal", progressed, err)
 	}
@@ -1713,7 +1726,7 @@ func TestRecoverSharedHostPreservesHostOwnedByActiveSession(t *testing.T) {
 			d := awaitDescriptor(t, pool.DataDir, pool.SessionID)
 			own(t, filepath.Dir(pool.DataDir), d)
 
-			progressed, err := recoverSharedHost(context.Background(), pool, d.Token, func(id string) bool { return id != pool.ownSessionID() })
+			progressed, err := recoverSharedHost(context.Background(), pool, d.Token)
 			if progressed || !errors.Is(err, ErrHostInUse) {
 				t.Fatalf("recover = %t, %v; want ErrHostInUse without progress", progressed, err)
 			}
@@ -1776,7 +1789,7 @@ func TestRecoverSharedHostKeepsReplacementDescriptor(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		progressed, err := recoverSharedHost(context.Background(), pool, d.Token, func(id string) bool { return id != pool.ownSessionID() })
+		progressed, err := recoverSharedHost(context.Background(), pool, d.Token)
 		done <- result{progressed: progressed, err: err}
 	}()
 	serverConn := awaitSilentHandshake(t, accepted)
@@ -1834,8 +1847,8 @@ func TestProcessIdentityMatchesDescriptorStart(t *testing.T) {
 	}
 }
 
-func TestConnectPoolRecoversHungHostAndStartsReplacement(t *testing.T) {
-	withSingleHostProbe(t)
+func recoverableSharedLaunch(t *testing.T) (Config, Config) {
+	t.Helper()
 	dataDir, workdir := t.TempDir(), t.TempDir()
 	cfg := Config{
 		ShareCodex: true, SessionID: "chat-recover", DataDir: dataDir, Workdir: workdir,
@@ -1846,25 +1859,145 @@ func TestConnectPoolRecoversHungHostAndStartsReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startHungHost(t, pool.DataDir, pool.SessionID,
-		"AO_HUNG_CHAT_HOST_PROTOCOL="+string(pool.Protocol),
-		"AO_HUNG_CHAT_HOST_FINGERPRINT="+pool.OwnershipFingerprint)
-	hung := awaitDescriptor(t, pool.DataDir, pool.SessionID)
+	return cfg, pool
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	transport, err := ConnectOrStart(ctx, cfg)
-	if err != nil {
-		t.Fatalf("ConnectOrStart after a hung shared host: %v", err)
+func startHungPool(t *testing.T, pool Config, extraEnv ...string) Descriptor {
+	t.Helper()
+	startHungHost(t, pool.DataDir, pool.SessionID, append(extraEnv,
+		"AO_HUNG_CHAT_HOST_PROTOCOL="+string(pool.Protocol),
+		"AO_HUNG_CHAT_HOST_FINGERPRINT="+pool.OwnershipFingerprint)...)
+	return awaitDescriptor(t, pool.DataDir, pool.SessionID)
+}
+
+func writePoolOwner(t *testing.T, cfg Config, pool Descriptor, sessionID string) {
+	t.Helper()
+	if err := writeDescriptor(cfg.DataDir, Descriptor{
+		Version: ProtocolVersion, SessionID: sessionID, Address: pool.Address,
+		Token: sessionID + "-token", PID: pool.PID, StartedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
 	}
+}
+
+func verifyPoolReplacement(t *testing.T, cfg Config, transport *Transport, old Descriptor) {
+	t.Helper()
 	if !transport.SharedCodex {
 		t.Fatal("replacement is not a shared Codex host")
 	}
 	_ = transport.Stdin.Close()
-	if err := Shutdown(ctx, dataDir, cfg.SessionID); err != nil {
+	if err := Shutdown(t.Context(), cfg.DataDir, cfg.SessionID); err != nil {
 		t.Fatal(err)
 	}
-	if processalive.Alive(hung.PID) {
+	if processalive.Alive(old.PID) {
 		t.Fatal("hung host survived a successful replacement")
+	}
+}
+
+func TestConnectOrStartRecoversHungSharedHost(t *testing.T) {
+	withSingleHostProbe(t)
+	for _, owner := range []string{"no owners", "same session", "stopped session", "live session", "owner lookup failed"} {
+		t.Run(owner, func(t *testing.T) {
+			cfg, pool := recoverableSharedLaunch(t)
+			hung := startHungPool(t, pool)
+			switch owner {
+			case "same session":
+				writePoolOwner(t, cfg, hung, cfg.SessionID)
+			case "stopped session", "live session", "owner lookup failed":
+				writePoolOwner(t, cfg, hung, "other-session")
+				cfg.LiveSessions = func(context.Context) (map[string]struct{}, error) {
+					switch owner {
+					case "live session":
+						return map[string]struct{}{"other-session": {}}, nil
+					case "owner lookup failed":
+						return nil, errors.New("owner lookup failed")
+					default:
+						return map[string]struct{}{}, nil
+					}
+				}
+			}
+			// The live-owner case must reach the recovery decision before its deadline.
+			timeout := 12 * time.Second
+			if owner == "live session" {
+				timeout = 4 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			transport, err := ConnectOrStart(ctx, cfg)
+			switch owner {
+			case "live session", "owner lookup failed":
+				expected := ErrHostInUse
+				if owner == "owner lookup failed" {
+					expected = ErrOwnershipInconclusive
+				}
+				if !errors.Is(err, expected) || !processalive.Alive(hung.PID) {
+					t.Fatalf("ConnectOrStart = %v, want %v with host preserved", err, expected)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("ConnectOrStart after a hung shared host: %v", err)
+				}
+				verifyPoolReplacement(t, cfg, transport, hung)
+			}
+		})
+	}
+}
+
+func TestConnectOrStartWaitsForExitingSharedHost(t *testing.T) {
+	withSingleHostProbe(t)
+	for _, locked := range []bool{false, true} {
+		name := "live owner"
+		if locked {
+			name = "recovery lock held"
+		}
+		t.Run(name, func(t *testing.T) {
+			cfg, pool := recoverableSharedLaunch(t)
+			exitFile := filepath.Join(t.TempDir(), "exit")
+			exiting := startHungPool(t, pool, "AO_HUNG_CHAT_HOST_EXIT_FILE="+exitFile)
+			var release func()
+			defer func() {
+				if release != nil {
+					release()
+				}
+			}()
+			if locked {
+				var err error
+				release, err = acquireRecoveryLock(pool.DataDir, pool.SessionID)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writePoolOwner(t, cfg, exiting, "closing-session")
+			}
+			type result struct {
+				tr  *Transport
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				tr, err := ConnectOrStart(t.Context(), cfg)
+				done <- result{tr, err}
+			}()
+			select {
+			case got := <-done:
+				t.Fatalf("startup returned before the previous pool exited: %v", got.err)
+			case <-time.After(450 * time.Millisecond):
+			}
+			if err := os.WriteFile(exitFile, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if locked {
+				if !waitHostExit(t.Context(), exiting.PID) {
+					t.Fatal("previous pool did not exit")
+				}
+				release()
+				release = nil
+			}
+			got := <-done
+			if got.err != nil {
+				t.Fatalf("ConnectOrStart after the previous pool exited: %v", got.err)
+			}
+			verifyPoolReplacement(t, cfg, got.tr, exiting)
+		})
 	}
 }
