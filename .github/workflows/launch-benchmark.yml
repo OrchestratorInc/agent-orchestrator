@@ -78,7 +78,7 @@ jobs:
         working-directory: frontend
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ matrix.side == 'base' && env.BASE_REF || env.HEAD_REF }}
           persist-credentials: false
@@ -129,7 +129,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts/launch-benchmark.mjs
           sparse-checkout-cone-mode: false

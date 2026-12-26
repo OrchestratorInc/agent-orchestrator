@@ -19,7 +19,7 @@ jobs:
       GOFLAGS: "-p=1"
       GOMEMLIMIT: 384MiB
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
       - uses: actions/setup-go@v5
