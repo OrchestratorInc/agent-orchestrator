@@ -1791,7 +1791,7 @@ function OrchestratorsSection({
 							disclosure={{ open: pinnedOpen, toggle: () => setPinnedOpen(!pinnedOpen) }}
 							label={t("shell.pinned")}
 						/>
-						<SectionBody className="min-h-0 flex-initial" open={pinnedOpen}>
+						<SectionBody className="mb-2 min-h-0 flex-initial" open={pinnedOpen}>
 							<SidebarSectionScroller
 								className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
 								testId="sidebar-pinned-scroller"
@@ -2244,7 +2244,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									<span className={cn("flex min-w-0 items-center gap-1.5", detailed && "pb-4")}>
 										<span className={cn("truncate", unreadCount > 0 && "font-medium")}>{bot.name}</span>
 										{cloud && !grouped ? <CloudMark /> : null}
-										{hostLabel && !grouped ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
+										{hostLabel && !grouped ? <Badge variant="outline" className="h-4 min-w-0 shrink justify-start px-1.5 text-caption"><span className="truncate">{hostLabel}</span></Badge> : null}
 									</span>
 									{detailed ? (
 										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
