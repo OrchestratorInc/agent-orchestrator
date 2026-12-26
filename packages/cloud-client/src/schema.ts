@@ -1883,7 +1883,7 @@ export interface paths {
         /** @description The Slack bot the caller has for this project's orchestrator, null when they have none. */
         get: operations["getSlackBot"];
         put?: never;
-        /** @description Makes a Slack app for this project's orchestrator and installs it in the caller's connected workspace, named after the orchestrator. It can take a minute or two. Only the orchestrator's owner can (403 NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409 SLACK_NEEDS_V2). 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT, SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL and SLACK_APP_LIMIT say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app and SLACK_REFUSED for any other refusal; both carry a message to show. */
+        /** @description Makes a Slack app for this project's orchestrator and installs it in the caller's connected workspace, named after the orchestrator. It can take a minute or two. Only the orchestrator's owner can (403 NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409 SLACK_NEEDS_V2). 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT, SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL, SLACK_APP_LIMIT, SLACK_NAME_REFUSED and SLACK_BUSY say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app and SLACK_REFUSED for any other refusal; both carry a message to show. */
         post: operations["createSlackBot"];
         /** @description Deletes the bot's Slack app, then the bot. When Slack fails the bot stays in state deleting and the control plane tries again. 409 SLACK_BOT_BUSY while it is still being made. */
         delete: operations["deleteSlackBot"];
@@ -1905,7 +1905,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Installs the bot's Slack app again, with the permissions this version asks for. Its messages and channels stay. Refusals are those of createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed. */
+        /** @description Installs the bot's Slack app again, with the permissions this version asks for. Its messages and channels stay. Refusals are those of createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed, SLACK_APP_GONE when Slack no longer has its app. */
         post: operations["reinstallSlackBot"];
         delete?: never;
         options?: never;
@@ -1974,7 +1974,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Installs the bot's Slack app again, with the permissions this version asks for. Its messages and channels stay. Refusals are those of createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed. */
+        /** @description Installs the bot's Slack app again, with the permissions this version asks for. Its messages and channels stay. Refusals are those of createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed, SLACK_APP_GONE when Slack no longer has its app. */
         post: operations["reinstallComputerSlackBot"];
         delete?: never;
         options?: never;

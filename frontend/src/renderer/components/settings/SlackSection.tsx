@@ -36,6 +36,7 @@ function useSlack(orgId: string) {
 		queryKey: botsKey,
 		enabled: ready && orgId !== "",
 		retry: false,
+		refetchOnWindowFocus: true,
 		refetchInterval: (query) => query.state.data?.bots.some((bot) => bot.state !== "active") ? BOT_POLL_MS : false,
 		queryFn: ({ signal }) => client.listSlackBots(orgId, { signal }),
 	});
@@ -120,11 +121,14 @@ function samePlace(a: CloudCpSlackBotPlace, b: CloudCpSlackBotPlace) {
 type Option = { id: string; label: string };
 
 /** Everyone or everything (null), or only those picked, saved once when the menu closes. */
-function ChoiceMenu({ label, all, empty, options, value, disabled, onOpen, onChange }: {
+function ChoiceMenu({ label, all, empty, missing, options, value, disabled, onOpen, onChange }: {
 	label: string;
 	all: string;
 	empty: string;
-	options: Option[];
+	/** Names a picked one that is gone from the options. */
+	missing: string;
+	/** Undefined until they are read. */
+	options: Option[] | undefined;
 	value: string[] | null;
 	disabled: boolean;
 	onOpen?: () => void;
@@ -139,9 +143,9 @@ function ChoiceMenu({ label, all, empty, options, value, disabled, onOpen, onCha
 		setDraft(next);
 	};
 	const shown = open ? draft : value;
-	const known = [...options, ...(shown ?? []).filter((id) => !options.some((option) => option.id === id)).map((id) => ({ id, label: id }))];
+	const known = [...options ?? [], ...(shown ?? []).filter((id) => !options?.some((option) => option.id === id)).map((id) => ({ id, label: missing }))];
 	const names = known.filter((option) => shown?.includes(option.id)).map((option) => option.label);
-	const summary = shown === null ? all : names.length === 0 ? t("settings.slack.none") : new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(names);
+	const summary = shown === null ? all : names.length === 0 ? t("settings.slack.none") : !options ? t("artifacts.selectedCount", { count: names.length }) : new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(names);
 	return (
 		<DropdownMenu
 			open={open}
@@ -187,10 +191,10 @@ function PeopleRow({ orgId, bot, disabled, onChange }: ChoiceProps) {
 		retry: retryCloudRead,
 		queryFn: async ({ signal }) => (await client.listOrgMembers(orgId, { signal })).members,
 	});
-	const options = (members.data ?? []).filter((member) => member.userId !== meUserId).map((member) => ({ id: member.userId, label: member.displayName || member.email }));
+	const options = members.data?.filter((member) => member.userId !== meUserId).map((member) => ({ id: member.userId, label: member.displayName || member.email }));
 	return (
 		<SettingsRow label={t("settings.slack.people")} description={members.error ? <span className="text-error" role="alert">{errorOf(members.error)}</span> : t("settings.slack.peopleDescription")}>
-			<ChoiceMenu label={t("settings.slack.people")} all={t("settings.slack.peopleAll")} empty={t("settings.slack.noPeople")} options={options} value={bot.people ?? null} disabled={disabled || !members.data || meUserId === undefined} onChange={(people) => onChange({ people })} />
+			<ChoiceMenu label={t("settings.slack.people")} all={t("settings.slack.peopleAll")} empty={t("settings.slack.noPeople")} missing={t("settings.slack.missingPerson")} options={options} value={bot.people ?? null} disabled={disabled || !members.data || meUserId === undefined} onChange={(people) => onChange({ people })} />
 		</SettingsRow>
 	);
 }
@@ -206,10 +210,10 @@ function ChannelsRow({ orgId, bot, disabled, onChange }: ChoiceProps) {
 		retry: false,
 		queryFn: async ({ signal }) => (await client.listSlackBotChannels(orgId, bot, { signal })).channels,
 	});
-	const options = (channels.data ?? []).map(({ id, name, private: hidden }) => ({ id, label: hidden ? t("settings.slack.privateChannel", { name: `#${name}` }) : `#${name}` }));
+	const options = channels.data?.map(({ id, name, private: hidden }) => ({ id, label: hidden ? t("settings.slack.privateChannel", { name: `#${name}` }) : `#${name}` }));
 	return (
 		<SettingsRow label={t("settings.slack.channelList")} description={channels.error ? <span className="text-error" role="alert">{errorOf(channels.error)}</span> : t("settings.slack.channelListDescription")}>
-			<ChoiceMenu label={t("settings.slack.channelList")} all={t("settings.slack.channelsAll")} empty={t("settings.slack.noChannels")} options={options} value={bot.channelIds ?? null} disabled={disabled || !channels.data} onOpen={() => void channels.refetch()} onChange={(channelIds) => onChange({ channelIds })} />
+			<ChoiceMenu label={t("settings.slack.channelList")} all={t("settings.slack.channelsAll")} empty={t("settings.slack.noChannels")} missing={t("settings.slack.missingChannel")} options={options} value={bot.channelIds ?? null} disabled={disabled || !channels.data} onOpen={() => void channels.refetch()} onChange={(channelIds) => onChange({ channelIds })} />
 		</SettingsRow>
 	);
 }
@@ -314,7 +318,7 @@ function SlackBotRow({ orgId, orchestrator, bot, showWhere, showRules }: {
 						<Switch aria-label={t("settings.slack.channels")} checked={rules.channels} disabled={busy} onCheckedChange={(channels) => change.mutate({ at: bot, rules: { channels } })} />
 					</SettingsRow>
 					{rules.channels ? <ChannelsRow orgId={orgId} bot={bot} disabled={busy} onChange={(choice) => change.mutate({ at: bot, rules: choice })} /> : null}
-					<SettingsRow label={t("settings.slack.reinstallTitle")} description={reinstall.error ? <span className="text-error" role="alert">{errorOf(reinstall.error)}</span> : t("settings.slack.reinstallDescription")}>
+					<SettingsRow label={t("settings.slack.reinstallTitle")} description={reinstall.error ? <span className="text-error" role="alert">{errorOf(reinstall.error)}</span> : reinstall.isSuccess ? <span role="status">{t("settings.slack.reinstalled")}</span> : t("settings.slack.reinstallDescription")}>
 						<Button disabled={busy && !reinstall.isPending} loading={reinstall.isPending} onClick={() => reinstall.mutate({ bot, channelsKey: slackChannelsQueryKey(scope, bot) })} size="sm" type="button" variant="secondary">{t("settings.slack.reinstall")}</Button>
 					</SettingsRow>
 					{change.error ? <div className="settings-row-bar text-xs text-destructive" role="alert">{errorOf(change.error)}</div> : null}
