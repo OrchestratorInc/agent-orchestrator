@@ -2007,6 +2007,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
       AND conversation_messages.role = 'user'
       AND conversation_messages.origin = 'human'
       AND conversation_messages.sender_session_id = ''
+      AND conversation_messages.sender_host_id = ''
       AND conversation_messages.continuation = 0
       AND (conversation_messages.turn_id IS NULL OR conversation_messages.turn_id NOT IN (
           SELECT hidden.id FROM conversation_turns AS hidden
@@ -2029,6 +2030,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
             json_extract(conversation_activities.detail_json, '$.event') = 'steer'
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.origin'), 'human') = 'human'
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.senderSessionId'), '') = ''
+            AND COALESCE(json_extract(conversation_activities.detail_json, '$.senderHost.hostId'), '') = ''
             AND COALESCE(json_extract(conversation_activities.detail_json, '$.continuation'), 0) = 0
             AND NOT EXISTS (
                 SELECT 1 FROM conversation_messages AS source
