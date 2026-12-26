@@ -6532,6 +6532,7 @@
 	"moveSession.afterTurn": "このターンの後に移動",
 	"moveSession.stopAndMove": "ターンを止めて移動",
 	"moveSession.waitingTitle": "ターンの終了を待っています",
+	"moveSession.waitingAnswer": "エージェントがあなたの回答を待っています",
 	"moveSession.cancelMove": "移動をキャンセル",
 	"moveSession.toastDone": "{{host}} に移動しました",
 	"moveSession.summaryBody": "要約から続行します。完全な会話は元のコンピューターに残ります。",

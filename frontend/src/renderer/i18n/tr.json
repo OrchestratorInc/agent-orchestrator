@@ -6417,6 +6417,7 @@
 	"moveSession.afterTurn": "Bu turdan sonra taşı",
 	"moveSession.stopAndMove": "Turu durdur ve taşı",
 	"moveSession.waitingTitle": "Turun bitmesi bekleniyor",
+	"moveSession.waitingAnswer": "Ajan yanıtınızı bekliyor",
 	"moveSession.cancelMove": "Taşımayı iptal et",
 	"moveSession.toastDone": "{{host}} bilgisayarına taşındı",
 	"moveSession.summaryBody": "Bir özetle devam ediyor; konuşmanın tamamı ilk bilgisayarda kalır.",

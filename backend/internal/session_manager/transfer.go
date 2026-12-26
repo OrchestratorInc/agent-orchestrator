@@ -200,18 +200,28 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if rec.Kind != domain.KindOrchestrator && m.isDefaultBranch(ctx, project, branch) {
 		return domain.SessionTransfer{}, ErrTransferDefaultBranch
 	}
-	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
-		return domain.SessionTransfer{}, ErrTransferAgentBusy
+	if !stopTurn {
+		if busy, err := m.midTurnForMove(ctx, rec); err != nil {
+			return domain.SessionTransfer{}, err
+		} else if busy {
+			return domain.SessionTransfer{}, ErrTransferAgentBusy
+		}
 	}
 	if err := store.RecordPendingTransfer(ctx, id, domain.SessionMovedTo{TransferID: transferID, HostID: dest.HostID, Label: dest.Label, ProjectID: dest.ProjectID}, m.clock()); err != nil {
 		return domain.SessionTransfer{}, err
 	}
+	reopen := func() {}
+	stopped := false
 	defer func() {
 		if err == nil {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
+		if !stopped {
+			defer m.returnMovedQueue(ctx, id)
+			defer reopen()
+		}
 		if retrying {
 			err = errors.Join(ErrTransferUnconfirmed, err)
 			return
@@ -222,8 +232,18 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 			err = errors.Errorf("%w: %v", ErrTransferPending, err)
 		}
 	}()
+	hold, err := m.holdChatForMove(ctx, rec, transferID, stopTurn)
+	if err != nil {
+		return domain.SessionTransfer{}, err
+	}
+	reopen = hold
 	if _, err := m.exitAgent(ctx, id, stopTurn, true); err != nil && !errors.Is(err, ErrAgentExited) {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: stop agent: %w", id, err)
+	}
+	stopped = true
+	queue, err := m.readMovedQueue(id)
+	if err != nil {
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: queued messages: %w", id, err)
 	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -308,6 +328,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		IssueID:          rec.IssueID,
 		RequestedOutput:  rec.RequestedOutput,
 		BrowserTemporary: rec.BrowserTemporary,
+		QueuedMessages:   queue.Messages,
 	}
 	if err := writeFileAtomic(filepath.Join(dir, "payload.json"), t); err != nil {
 		return domain.SessionTransfer{}, err
@@ -529,7 +550,7 @@ func (m *Manager) receiptPath(transferID string) string {
 
 // ConfirmReceive records launch and each follow-up separately under the receive lock.
 func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, rec domain.SessionRecord, effects []ReceiveEffect) (bool, []string, error) {
-	if t.Native == nil && len(effects) == 0 {
+	if t.Native == nil && len(effects) == 0 && len(t.QueuedMessages) == 0 {
 		return false, nil, nil
 	}
 	unlock, err := m.lockTransfer(ctx, "receive "+t.TransferID)
@@ -597,6 +618,25 @@ func (m *Manager) ConfirmReceive(ctx context.Context, t domain.SessionTransfer, 
 			if err := writeFileAtomic(path, receipt); err != nil {
 				return false, nil, err
 			}
+		}
+	}
+	for i, message := range t.QueuedMessages {
+		key := fmt.Sprintf("queued:%d", i)
+		warning, done := receipt.Completed[key]
+		if !done {
+			if err := m.send(ctx, rec.ID, message.Text, fmt.Sprintf("transfer:%s:%s", t.TransferID, key), movedMessageOptions(message)); err != nil {
+				if ctx.Err() != nil {
+					return false, nil, ctx.Err()
+				}
+				warning = fmt.Sprintf("Could not deliver the queued message %q: %v", message.Text, err)
+			}
+			receipt.Completed[key] = warning
+			if err := writeFileAtomic(path, receipt); err != nil {
+				return false, nil, err
+			}
+		}
+		if warning != "" {
+			warnings = append(warnings, warning)
 		}
 	}
 	return receipt.Resumed, warnings, nil
@@ -916,7 +956,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 			}
 		}
 	}
-	if t.Native != nil || len(t.PullRequests) > 0 {
+	if t.Native != nil || len(t.PullRequests) > 0 || len(t.QueuedMessages) > 0 {
 		path := m.receiptPath(t.TransferID)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return domain.SessionRecord{}, err
@@ -1107,6 +1147,9 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
+	if err := m.writeMovedQueue(id, movedQueue{}); err != nil {
+		m.logger.Warn("transfer: could not remove the moved queue", "sessionID", id, "error", err)
+	}
 	if dest.Resumed && rec.Harness == domain.HarnessClaudeCode {
 		if err := removeMovedConversation(dir); err != nil {
 			m.logger.Warn("transfer: kept the source conversation", "sessionID", id, "error", err)

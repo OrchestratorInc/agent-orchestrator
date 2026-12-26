@@ -5,12 +5,13 @@ import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import { askMove, clearMove, moveKey, moveShown, runMove, useMoveStore, type MoveTarget } from "../lib/move-runner";
-import { cancelMove, commitMove, resumeSource, type MoveInput, type MoveResult } from "../lib/host-move";
+import { askMove, clearMove, midTurn, moveKey, moveShown, runMove, useMoveStore, type MoveTarget } from "../lib/move-runner";
+import { cancelMove, commitMove, resumeSource, type DaemonMove, type MoveInput, type MoveResult } from "../lib/host-move";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { projectsWithRepo } from "../lib/repo-hosts";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { hostMoveKey } from "./useHostMove";
 import { toWorkspaceSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 type Project = components["schemas"]["Project"];
@@ -80,20 +81,18 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 		const summary = [...(result.resumed ? [] : [t("moveSession.summaryBody")]), ...result.warnings].join(" ") || undefined;
 		// What the move left behind stays on screen until it is read.
 		const stay = result.warnings.length > 0 ? { durationMs: 0, dismissible: true } : {};
+		const reachable = target.hostId === LOCAL_HOST || Boolean(labelForHost(target.hostId));
 		// Watching the session: follow it there. Elsewhere: a toast that can open it.
-		if (moveShown(key)) {
-			open(target, result.sessionId);
+		if (moveShown(key) || !reachable) {
+			if (reachable) open(target, result.sessionId);
 			showGlobalToast(title, summary, { tone: "success", ...stay });
 		} else {
 			showGlobalToast(title, summary ?? session.title, { tone: "success", action: { label: t("moveSession.open"), run: () => open(target, result.sessionId) }, ...stay });
 		}
 	};
 
-	const start = (target: MoveTarget, options: { afterTurn?: boolean; stopTurn?: boolean } = {}) => {
-		const from = connected(sourceLabel(), source);
-		const to = from && connected(target.label, () => destination(target));
-		if (!from || !to) return;
-		void runMove(key, { source: from, target: to }, {
+	const run = (target: MoveTarget, input: MoveInput, options: { afterTurn?: boolean; stopTurn?: boolean } = {}) => {
+		void runMove(key, input, {
 			...options,
 			title: session.title,
 			onDone: (result: MoveResult) => {
@@ -107,9 +106,19 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 			},
 			onFail: (error) => {
 				refresh(target.hostId);
-				if (!moveShown(key)) showGlobalToast(t("moveSession.toastFailed", { title: session.title }), error.message, "error");
+				if (error.code === "SESSION_MOVING") {
+					void queryClient.invalidateQueries({ queryKey: hostMoveKey(session) });
+					showGlobalToast(error.message);
+				} else if (!moveShown(key)) {
+					showGlobalToast(t("moveSession.toastFailed", { title: session.title }), error.message, "error");
+				}
 			},
 		});
+	};
+	const start = (target: MoveTarget, options: { afterTurn?: boolean; stopTurn?: boolean } = {}) => {
+		const from = connected(sourceLabel(), source);
+		const to = from && connected(target.label, () => destination(target));
+		if (from && to) run(target, { source: from, target: to }, options);
 	};
 	const target = (): MoveTarget | undefined => {
 		const move = useMoveStore.getState().moves[key];
@@ -119,10 +128,16 @@ export function useMoveSession(session: WorkspaceSession | undefined) {
 	return {
 		key,
 		start,
+		/** Shows a move the session's own computer already runs. hostId is where it goes, as this app names it. */
+		follow: (move: DaemonMove, hostId: HostId) => {
+			const from = connected(sourceLabel(), source);
+			if (!from) return;
+			const target = { hostId, projectId: move.destination.projectId, label: labelForHost(hostId) ?? move.destination.label };
+			run(target, { source: from, target: { ...target, client: from.client }, follow: move });
+		},
 		/** Moves now, or asks first when Claude is in the middle of a turn. */
 		choose: (picked: MoveTarget) => {
-			const state = session.activity?.state;
-			if (state === "active" || state === "blocked") {
+			if (midTurn(session)) {
 				askMove(key, picked, session.title);
 				if (!moveShown(key)) void navigate(sessionNavigateTarget(session.workspaceId, session.id, sourceHost));
 			} else {
@@ -231,6 +246,7 @@ export function useMoveProject() {
 					resolve(undefined);
 				},
 				onFail: (error) => resolve(error.message),
+				onCancel: (error) => resolve(error.message),
 			});
 		});
 

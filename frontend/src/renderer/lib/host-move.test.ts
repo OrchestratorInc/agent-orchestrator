@@ -419,6 +419,30 @@ describe("moveSession", () => {
 			start.mockRestore();
 		});
 
+		it("follows a move someone else started, and says a restart lost one that only waited", async () => {
+			vi.useFakeTimers();
+			try {
+				const reads: (() => unknown)[] = [
+					() => { throw new TypeError("Failed to fetch"); },
+					() => ({ data: { move: { state: "waiting", transferId: "tr1", destination } } }),
+					() => ({ error: { code: "NO_MOVE", message: "This session has no move run by this computer." } }),
+				];
+				const source = fakeClient({ "GET /api/v1/sessions/{sessionId}/move": () => reads.shift()!() as never });
+				const states: string[] = [];
+				const failed = moveSession({
+					source: { client: source.client, hostId: "local", sessionId: "web-3", label: "This computer" },
+					target: { client: source.client, hostId: "host-b", label: "MacBook B", projectId: "web" },
+					follow: { state: "waiting", transferId: "tr1", destination },
+					onDaemonMove: (move) => states.push(move.state),
+				}).catch((error: unknown) => error);
+				await vi.advanceTimersByTimeAsync(3000);
+				expect(await failed).toMatchObject({ resumedSource: true, message: "Orchestrator restarted before the turn ended" });
+				expect(states).toEqual(["waiting", "waiting"]);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("reports the daemon's refusal with its code and whether the agent still runs here", async () => {
 			const { moved, start } = run([{ state: "failed", step: "prepare", code: "AGENT_AUTH_REQUIRED", error: "Claude Code isn't signed in on MacBook B.", sourceRunning: true }]);
 			const error = (await moved.catch((e: unknown) => e)) as MoveError;

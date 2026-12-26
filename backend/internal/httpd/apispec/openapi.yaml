@@ -33155,6 +33155,17 @@ components:
       - size
       - sha256
       type: object
+    DomainSessionTransferMessage:
+      properties:
+        authoredByUser:
+          type: boolean
+        senderName:
+          type: string
+        text:
+          type: string
+      required:
+      - text
+      type: object
     DomainSideReference:
       properties:
         comment:
@@ -36577,6 +36588,10 @@ components:
       type: object
     ReceiveTransferResponse:
       properties:
+        queuedMessages:
+          description: How many of the transfer's queued messages this daemon took
+            on; an older daemon omits it and delivers none.
+          type: integer
         resumed:
           description: True when the agent resumed its moved conversation; false when
             it started from the handoff note.
@@ -39374,6 +39389,10 @@ components:
         pullRequests:
           items:
             type: string
+          type: array
+        queuedMessages:
+          items:
+            $ref: '#/components/schemas/DomainSessionTransferMessage'
           type: array
         repoKey:
           type: string

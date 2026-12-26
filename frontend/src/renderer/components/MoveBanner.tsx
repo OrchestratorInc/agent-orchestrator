@@ -1,12 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRightLeft, LoaderCircle, TriangleAlert } from "@/components/app-icons";
 import { useHarnessUpdateNoticeClearance } from "../hooks/useHarnessUpdateNoticeClearance";
+import { hostMoveRunning, useHostMove, useMachineId } from "../hooks/useHostMove";
 import { useMoveProject, useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
+import { useTransferState } from "../hooks/useSessionMovedTo";
 import { clientForSessionHost } from "../lib/host-clients";
+import type { DaemonMove } from "../lib/host-move";
 import { LOCAL_HOST } from "../lib/hosts";
-import { cancelWaitingMove, moveKey, showMove, useMoveStore, type MoveState, type MoveTarget } from "../lib/move-runner";
+import { cancelWaitingMove, clearMove, midTurn, moveEnded, moveKey, showMove, useMoveStore, type MoveState, type MoveTarget } from "../lib/move-runner";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
@@ -33,12 +36,20 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 	const [busy, setBusy] = useState(false);
 	const stepText = useMoveStepText(move);
 	useEffect(() => showMove(key), [key]);
-	if (!actions) return null;
+	useFollowHostMove(session, move, actions?.follow);
+	const active = sessionIsActive(session);
+	const moved = Boolean(useTransferState(active ? undefined : session).data?.movedTo);
+	const outdated = moved && move?.phase !== "waiting" && move?.phase !== "moving";
+	useEffect(() => {
+		if (outdated) clearMove(key);
+	}, [outdated, key]);
+	if (!actions || outdated) return null;
 	if (!move || (move.phase === "done" && !move.result?.commitError)) {
 		return developerMode ? <MoveRequestRow session={session} start={actions.start} /> : null;
 	}
 
 	const host = move.targetLabel;
+	const awaitsAnswer = midTurn(session) && session.activity?.state === "waiting_input";
 	const run = (work: () => Promise<void>) => {
 		setBusy(true);
 		void work().finally(() => setBusy(false));
@@ -47,7 +58,7 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 	// A new turn started before the move could: ask again rather than fail.
 	if (move.phase === "asking" || (move.phase === "failed" && move.error?.code === "TRANSFER_AGENT_BUSY")) {
 		return (
-			<Row icon={<ArrowRightLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />} title={t("moveSession.busyTitle")} detail={t("moveSession.busyBody")}>
+			<Row icon={<ArrowRightLeft aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />} title={awaitsAnswer ? t("moveSession.waitingAnswer") : t("moveSession.busyTitle")} detail={t("moveSession.busyBody")}>
 				<Button size="sm" variant="secondary" onClick={() => actions.retry({ stopTurn: true })}>{t("moveSession.stopAndMove")}</Button>
 				<Button size="sm" variant="primary" onClick={() => actions.retry({ afterTurn: true })}>{t("moveSession.afterTurn")}</Button>
 				{dismiss}
@@ -56,7 +67,7 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 	}
 	if (move.phase === "waiting" || move.phase === "moving") {
 		return (
-			<Row icon={<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-[var(--color-status-working)]" />} title={t("moveSession.moving", { host })} detail={stepText}>
+			<Row icon={<LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-[var(--color-status-working)]" />} title={t("moveSession.moving", { host })} detail={move.phase === "waiting" && awaitsAnswer ? t("moveSession.waitingAnswer") : stepText}>
 				{move.phase === "waiting" ? <Button size="sm" variant="ghost" onClick={() => cancelWaitingMove(key)}>{t("moveSession.cancelMove")}</Button> : null}
 			</Row>
 		);
@@ -85,6 +96,22 @@ export function MoveBanner({ session }: { session: WorkspaceSession }) {
 			{dismiss}
 		</Row>
 	);
+}
+
+/** Shows a move this app did not start: an agent, the CLI or another window asked the session's computer for it. */
+function useFollowHostMove(session: WorkspaceSession, shown: MoveState | undefined, follow: ((move: DaemonMove, hostId: string) => void) | undefined) {
+	const following = shown?.phase === "waiting" || shown?.phase === "moving";
+	const watched = sessionIsActive(session) && !session.cloud ? session : undefined;
+	const move = useHostMove(watched, { poll: !following }).data;
+	const running = !following && watched && hostMoveRunning(move) && !moveEnded(move.transferId) ? move : undefined;
+	const machineId = useMachineId(Boolean(running && session.hostId));
+	const start = useRef(follow);
+	start.current = follow;
+	useEffect(() => {
+		if (!running || (session.hostId && !machineId)) return;
+		const to = running.destination.hostId;
+		start.current?.(running, to === machineId ? LOCAL_HOST : to);
+	}, [running, machineId, session.hostId]);
 }
 
 /** The agent's ask to move its session, read while its turn runs and once more as the turn ends. */
@@ -151,7 +178,7 @@ export function Row({ icon, title, detail, alert = false, children }: { icon: Re
 	const [row, setRow] = useState<HTMLElement | null>(null);
 	const clearance = useHarnessUpdateNoticeClearance(row);
 	return (
-		<div ref={setRow} role={alert ? "alert" : "status"} aria-atomic="true" style={clearance ? { paddingRight: clearance + 16 } : undefined} className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4 py-2" data-testid="move-banner">
+		<div ref={setRow} role={alert ? "alert" : "status"} aria-atomic="true" style={clearance ? { paddingRight: clearance + 16 } : undefined} className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4 py-2" data-slot="session-banner" data-testid="move-banner">
 			{icon}
 			<p className={alert ? "min-w-0 flex-1 text-xs leading-snug" : "min-w-0 flex-1 truncate text-xs"}>
 				<span className={alert ? "font-medium text-destructive" : "font-medium"}>{title}</span>

@@ -3586,6 +3586,10 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
+[data-slot="session-panel-body"]:has(> [data-quick-details-docked][data-quick-details-shown]) > [data-slot="session-banner"] {
+	padding-right: calc(var(--quick-details-reserve) + var(--space-4));
+}
+
 .session-split > [data-panel]:has(~ [data-quick-details-slide])[data-session-content],
 .session-split > [data-panel]:has(~ [data-quick-details-slide]) [data-session-content] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)

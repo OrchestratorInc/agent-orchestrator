@@ -48,6 +48,16 @@ type SessionTransfer struct {
 	Artifacts *ArtifactTotals `json:"artifacts,omitempty"`
 	// BrowserTemporary keeps the session's browser signed out where it moves.
 	BrowserTemporary bool `json:"browserTemporary,omitempty"`
+	// QueuedMessages are the messages still waiting for the agent when it
+	// stopped, oldest first. The destination delivers them.
+	QueuedMessages []SessionTransferMessage `json:"queuedMessages,omitempty"`
+}
+
+// SessionTransferMessage is a message a moved agent had not taken yet.
+type SessionTransferMessage struct {
+	Text           string `json:"text"`
+	AuthoredByUser bool   `json:"authoredByUser,omitempty"`
+	SenderName     string `json:"senderName,omitempty"`
 }
 
 // SessionTransferSource names the session a transfer came from.

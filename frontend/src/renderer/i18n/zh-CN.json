@@ -6514,6 +6514,7 @@
 	"moveSession.afterTurn": "本轮结束后移动",
 	"moveSession.stopAndMove": "停止本轮并移动",
 	"moveSession.waitingTitle": "正在等待本轮结束",
+	"moveSession.waitingAnswer": "代理正在等待你的回答",
 	"moveSession.cancelMove": "取消移动",
 	"moveSession.toastDone": "已移到 {{host}}",
 	"moveSession.summaryBody": "它会从摘要继续；完整对话保留在原来的电脑上。",

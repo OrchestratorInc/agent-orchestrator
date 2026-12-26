@@ -10,6 +10,7 @@ import { MoveBanner } from "./MoveBanner";
 const actions = vi.hoisted(() => ({
 	key: "local:web-3",
 	start: vi.fn(),
+	follow: vi.fn(),
 	choose: vi.fn(),
 	retry: vi.fn(),
 	retryCommit: vi.fn(async () => {}),
@@ -19,6 +20,8 @@ const actions = vi.hoisted(() => ({
 const moves = vi.hoisted(() => ({
 	targets: [] as { hostId: string; projectId: string; label: string; projectName: string }[],
 	project: vi.fn(async () => {}),
+	hostMove: null as unknown,
+	movedTo: null as unknown,
 	request: null as null | { host?: string; reason?: string },
 	cleared: vi.fn(),
 }));
@@ -30,7 +33,9 @@ vi.mock("../hooks/useMoveSession", () => ({
 vi.mock("../lib/host-clients", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/host-clients")>(),
 	clientForSessionHost: () => ({
-		GET: async () => (moves.request ? { data: { request: moves.request } } : { error: { code: "NO_MOVE_REQUEST" } }),
+		GET: async (path: string) => path.endsWith("/move") ? (moves.hostMove ? { data: { move: moves.hostMove } } : { error: { code: "NO_MOVE" } })
+			: path.endsWith("/transfer") ? { data: { movedTo: moves.movedTo ?? undefined } }
+			: (moves.request ? { data: { request: moves.request } } : { error: { code: "NO_MOVE_REQUEST" } }),
 		DELETE: async () => {
 			moves.cleared();
 			return {};
@@ -54,6 +59,26 @@ describe("MoveBanner", () => {
 		vi.clearAllMocks();
 		moves.targets = [];
 		moves.request = null;
+		moves.hostMove = null;
+		moves.movedTo = null;
+	});
+
+	it("shows a move the agent started, and waits for the user's answer", async () => {
+		moves.hostMove = { state: "waiting", transferId: "tr-agent", destination: { hostId: "host-b", label: "MacBook B", projectId: "web", sessionId: "" } };
+		const asking = { id: "web-3", title: "Osprey notes", workspaceId: "web", mode: "chat", activity: { state: "waiting_input" } } as never;
+		render(<MoveBanner session={asking} />);
+		await waitFor(() => expect(actions.follow).toHaveBeenCalledWith(moves.hostMove, "host-b"));
+		act(() => setMove({ phase: "waiting" }));
+		expect(screen.getByRole("status")).toHaveTextContent("Moving to MacBook B · The agent is waiting for your answer");
+		expect(screen.getByRole("button", { name: "Cancel move" })).toBeInTheDocument();
+	});
+
+	it("drops an earlier failure once the session has moved", async () => {
+		moves.movedTo = { transferId: "tr1", hostId: "host-b", label: "MacBook B", projectId: "web", sessionId: "web-9" };
+		setMove({ phase: "failed", error: new MoveError("This session is already moving.", "prepare", true, "SESSION_MOVING") });
+		render(<MoveBanner session={{ id: "web-3", title: "Osprey notes", workspaceId: "web", status: "terminated", isTerminated: true } as never} />);
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+		expect(useMoveStore.getState().moves["local:web-3"]).toBeUndefined();
 	});
 
 	it("offers the agent's ask on the computer it named, and moves after the turn", async () => {

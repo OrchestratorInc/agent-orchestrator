@@ -6879,6 +6879,7 @@
 	"moveSession.afterTurn": "Перенести после этого хода",
 	"moveSession.stopAndMove": "Остановить ход и перенести",
 	"moveSession.waitingTitle": "Ожидание окончания хода",
+	"moveSession.waitingAnswer": "Агент ждёт вашего ответа",
 	"moveSession.cancelMove": "Отменить перенос",
 	"moveSession.toastDone": "Перенесено на {{host}}",
 	"moveSession.summaryBody": "Сессия продолжается с краткого изложения; полный разговор остаётся на исходном компьютере.",

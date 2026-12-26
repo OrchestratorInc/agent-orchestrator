@@ -8062,6 +8062,60 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	})
 }
 
+func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	midTurn := func() bool {
+		t.Helper()
+		busy, err := h.svc.ChatMidTurn(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return busy
+	}
+	if midTurn() {
+		t.Fatal("an idle chat is mid-turn")
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	if _, err := h.ctrl.AskQuestions(ctx, []askuser.Question{{Question: "Which?", Options: []askuser.Option{{Label: "A"}, {Label: "B"}}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "keep me", ClientMessageID: "c2", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	refused := func([]domain.SessionTransferMessage) error {
+		t.Fatal("a refused move took the queue")
+		return nil
+	}
+	if err := h.svc.HoldChatForMove(ctx, testSession, false, refused); !midTurn() || !errors.Is(err, chatsvc.ErrTurnRunning) {
+		t.Fatalf("hold during a question = %v", err)
+	}
+	full := errors.New("disk full")
+	if err := h.svc.HoldChatForMove(ctx, testSession, true, func([]domain.SessionTransferMessage) error { return full }); !errors.Is(err, full) {
+		t.Fatalf("hold with an unsaved queue = %v", err)
+	}
+	var kept []domain.SessionTransferMessage
+	if err := h.svc.HoldChatForMove(ctx, testSession, true, func(messages []domain.SessionTransferMessage) error {
+		kept = messages
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 2 || !strings.Contains(kept[0].Text, "Ask again") || kept[1].Text != "keep me" || !kept[1].AuthoredByUser {
+		t.Fatalf("kept %+v; want the closed question and the queued message", kept)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "late", ClientMessageID: "c3"}); !errors.Is(err, chatsvc.ErrControllerHandoff) {
+		t.Fatalf("send while the move stops the chat = %v", err)
+	}
+	h.svc.AbortChatHandoff(testSession)
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "after", ClientMessageID: "c4"}); err != nil {
+		t.Fatalf("send after an abandoned move = %v", err)
+	}
+}
+
 func TestQueuedInputAnswerSettlesBeforeTheNextTurn(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

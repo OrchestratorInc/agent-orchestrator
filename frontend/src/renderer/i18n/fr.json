@@ -6751,6 +6751,7 @@
 	"moveSession.afterTurn": "Déplacer après ce tour",
 	"moveSession.stopAndMove": "Arrêter le tour et déplacer",
 	"moveSession.waitingTitle": "En attente de la fin du tour",
+	"moveSession.waitingAnswer": "L'agent attend votre réponse",
 	"moveSession.cancelMove": "Annuler le déplacement",
 	"moveSession.toastDone": "Déplacée vers {{host}}",
 	"moveSession.summaryBody": "Elle reprend à partir d’un résumé ; la conversation complète reste sur l’ordinateur d’origine.",

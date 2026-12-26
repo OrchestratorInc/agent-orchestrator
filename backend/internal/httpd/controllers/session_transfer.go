@@ -126,6 +126,8 @@ type ReceiveTransferResponse struct {
 	Session  SessionView `json:"session"`
 	Warnings []string    `json:"warnings"`
 	Resumed  bool        `json:"resumed" description:"True when the agent resumed its moved conversation; false when it started from the handoff note."`
+	// QueuedMessages is how many of the transfer's queued messages this daemon took on.
+	QueuedMessages int `json:"queuedMessages,omitempty" description:"How many of the transfer's queued messages this daemon took on; an older daemon omits it and delivers none."`
 }
 
 // CommitTransferRequest is the body of POST /sessions/{sessionId}/transfer/commit.
@@ -247,7 +249,7 @@ func (c *SessionsController) receiveTransfer(w http.ResponseWriter, r *http.Requ
 	if warnings == nil {
 		warnings = []string{}
 	}
-	envelope.WriteJSON(w, http.StatusOK, ReceiveTransferResponse{Session: sessionView(r, c.HostID, sess), Warnings: warnings, Resumed: resumed})
+	envelope.WriteJSON(w, http.StatusOK, ReceiveTransferResponse{Session: sessionView(r, c.HostID, sess), Warnings: warnings, Resumed: resumed, QueuedMessages: len(in.Transfer.QueuedMessages)})
 }
 
 func (c *SessionsController) commitTransfer(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,7 @@
 import { create } from "zustand";
+import { apiErrorCode } from "./api-client";
 import { LOCAL_HOST } from "./hosts";
-import { MoveError, moveSession, type MoveInput, type MoveResult, type MoveStep } from "./host-move";
+import { daemonRuns, MoveError, moveSession, type MoveInput, type MoveResult, type MoveStep } from "./host-move";
 
 /**
  * asking: picked while Claude was mid-turn, waiting for the user to choose.
@@ -20,6 +21,11 @@ export type MoveState = {
 	step?: MoveStep;
 	error?: MoveError;
 	result?: MoveResult;
+	/** Tells this run from a later one under the same key. */
+	run?: object;
+	transferId?: string;
+	/** Asks the daemon that runs the move to stop waiting; true once it has. */
+	cancel?: () => Promise<boolean>;
 };
 
 /**
@@ -61,16 +67,43 @@ export function askMove(key: string, target: MoveTarget, title?: string) {
 	}));
 }
 
+/** Moves this app saw end, so a reading taken before that cannot bring them back. */
+const endedMoves = new Set<string>();
+
+export const moveEnded = (transferId: string | undefined) => endedMoves.has(transferId ?? "");
+
 /** Stops a move that is still waiting for its turn to end. */
 export function cancelWaitingMove(key: string) {
-	if (useMoveStore.getState().moves[key]?.phase !== "waiting") return;
-	clearMove(key);
+	const move = useMoveStore.getState().moves[key];
+	if (move?.phase !== "waiting") return;
+	const drop = () => {
+		if (useMoveStore.getState().moves[key]?.run !== move.run) return;
+		if (move.transferId) endedMoves.add(move.transferId);
+		clearMove(key);
+	};
+	if (!move.cancel) return drop();
+	void move.cancel().then((stopped) => stopped && drop());
 }
+
+/** A chat's open question or approval is part of its turn; a terminal agent also reads as waiting once its turn is over. */
+export const midTurn = (session: { mode?: string; activity?: { state?: string } | null } | undefined) => {
+	const state = session?.activity?.state;
+	return state === "active" || state === "blocked" || (state === "waiting_input" && session?.mode === "chat");
+};
 
 async function turnRunning(source: MoveInput["source"]): Promise<boolean> {
 	const res = await source.client.GET("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: source.sessionId } } });
-	const state = res.data?.session.activity?.state;
-	return state === "active" || state === "blocked";
+	return midTurn(res.data?.session);
+}
+
+/** False when the daemon already started moving the session. */
+async function cancelInDaemon(source: MoveInput["source"]): Promise<boolean> {
+	try {
+		const res = await source.client.DELETE("/api/v1/sessions/{sessionId}/move", { params: { path: { sessionId: source.sessionId } } });
+		return !res.error || apiErrorCode(res.error) === "NO_MOVE";
+	} catch {
+		return false;
+	}
 }
 
 export type RunMoveOptions = {
@@ -81,6 +114,8 @@ export type RunMoveOptions = {
 	title?: string;
 	onDone?: (result: MoveResult) => void;
 	onFail?: (error: MoveError) => void;
+	/** Someone cancelled the move while it waited. */
+	onCancel?: (error: MoveError) => void;
 };
 
 /** Runs moveSession for one session, recording its progress in useMoveStore. */
@@ -88,37 +123,67 @@ export async function runMove(key: string, input: MoveInput, options: RunMoveOpt
 	// A second start while one runs, such as a double click, is ignored.
 	const phase = useMoveStore.getState().moves[key]?.phase;
 	if (phase === "waiting" || phase === "moving") return;
+	const run = {};
+	const current = () => useMoveStore.getState().moves[key]?.run === run;
+	const set = (next: Partial<MoveState>) => {
+		if (current()) update(key, next);
+	};
+	const inDaemon = Boolean(input.follow) || daemonRuns(input);
+	const waits = input.follow ? input.follow.state === "waiting" : options.afterTurn;
 	useMoveStore.setState((state) => ({
 		moves: {
 			...state.moves,
-			[key]: { phase: options.afterTurn ? "waiting" : "moving", targetHostId: input.target.hostId, targetProjectId: input.target.projectId, targetLabel: input.target.label, title: options.title },
+			[key]: {
+				run,
+				phase: waits ? "waiting" : "moving",
+				targetHostId: input.target.hostId,
+				targetProjectId: input.target.projectId,
+				targetLabel: input.target.label,
+				title: options.title,
+				...(inDaemon ? { cancel: () => cancelInDaemon(input.source) } : {}),
+			},
 		},
 	}));
-	for (;;) {
-		if (options.afterTurn) {
-			update(key, { phase: "waiting" });
-			const waiting = useMoveStore.getState().moves[key];
-			while (await turnRunning(input.source).catch(() => true)) {
-				await sleep(2000);
-				if (useMoveStore.getState().moves[key] !== waiting) return;
-			}
-			if (useMoveStore.getState().moves[key] !== waiting) return;
+	for (let attempt = 0; ; attempt++) {
+		// The daemon does its own waiting; it hands a turn back only when it cannot run the move.
+		if (options.afterTurn && (!inDaemon || attempt > 0)) {
+			set({ phase: "waiting", cancel: undefined });
+			if (attempt > 0) await sleep(2000);
+			while (current() && await turnRunning(input.source).catch(() => true)) await sleep(2000);
+			if (!current()) return;
+			set({ phase: "moving", step: "prepare", error: undefined });
+		} else if (!waits) {
+			set({ phase: "moving", step: "prepare", error: undefined });
 		}
-		update(key, { phase: "moving", step: "prepare", error: undefined });
 		try {
 			const result = await moveSession({
 				...input,
 				stopTurn: options.stopTurn,
-				onStep: (step) => update(key, { step }),
+				afterTurn: options.afterTurn,
+				onStep: (step) => set({ step }),
+				onDaemonMove: ({ state, transferId }) => {
+					if (state === "waiting" || state === "moving") set({ phase: state, transferId });
+				},
 			});
-			update(key, { phase: "done", result });
+			if (result.transferId) endedMoves.add(result.transferId);
+			if (!current()) return;
+			set({ phase: "done", result });
 			options.onDone?.(result);
 			return;
 		} catch (error) {
 			const moveError = error instanceof MoveError ? error : new MoveError(String(error), "prepare", false);
 			// The user started another turn while this one waited: wait for that too.
-			if (options.afterTurn && moveError.code === "TRANSFER_AGENT_BUSY") continue;
-			update(key, { phase: "failed", error: moveError });
+			if (options.afterTurn && moveError.code === "TRANSFER_AGENT_BUSY" && current()) continue;
+			if (moveError.transferId) endedMoves.add(moveError.transferId);
+			if (moveError.code === "MOVE_CANCELLED") {
+				if (current()) clearMove(key);
+				options.onCancel?.(moveError);
+				return;
+			}
+			if (!current()) return;
+			// Already on its way to another computer: nothing failed, and the view shows that move.
+			if (moveError.code === "SESSION_MOVING") clearMove(key);
+			else set({ phase: "failed", error: moveError });
 			options.onFail?.(moveError);
 			return;
 		}

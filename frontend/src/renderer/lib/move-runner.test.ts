@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveError, moveSession, type MoveInput, type MoveResult } from "./host-move";
-import { cancelWaitingMove, moveKey, runMove, useMoveStore } from "./move-runner";
+import { cancelWaitingMove, moveEnded, moveKey, runMove, useMoveStore } from "./move-runner";
 
 vi.mock("./host-move", async (importOriginal) => ({ ...(await importOriginal<typeof import("./host-move")>()), moveSession: vi.fn() }));
 
@@ -10,7 +10,7 @@ function input(states: string[]): MoveInput {
 	let i = 0;
 	const client = { GET: async () => ({ data: { session: { activity: { state: states[Math.min(i++, states.length - 1)] } } } }) } as never;
 	return {
-		source: { client, hostId: "local", sessionId: "web-3", label: "This computer" },
+		source: { client, hostId: "host-a", sessionId: "web-3", label: "Studio" },
 		target: { client, hostId: "host-b", label: "MacBook B", projectId: "web" },
 	};
 }
@@ -98,5 +98,62 @@ describe("runMove", () => {
 		await run;
 		expect(moveSession).not.toHaveBeenCalled();
 		expect(useMoveStore.getState().moves[key]).toBeUndefined();
+	});
+
+	it("waits through a chat's open question, not a finished terminal turn", async () => {
+		const asking = (mode: string) => {
+			const move = input([]);
+			move.source.client = { GET: async () => ({ data: { session: { mode, activity: { state: "waiting_input" } } } }) } as never;
+			return move;
+		};
+		vi.mocked(moveSession).mockResolvedValue(result);
+		void runMove(key, asking("chat"), { afterTurn: true });
+		await vi.advanceTimersByTimeAsync(6000);
+		expect(moveSession).not.toHaveBeenCalled();
+		cancelWaitingMove(key);
+		await runMove(key, asking("tui"), { afterTurn: true });
+		expect(moveSession).toHaveBeenCalledTimes(1);
+	});
+
+	describe("run by the source's daemon", () => {
+		const waiting = { state: "waiting", transferId: "tr-daemon", destination: { hostId: "host-b", label: "MacBook B", projectId: "web", sessionId: "" } } as const;
+		const daemonInput = (answer: unknown) => {
+			const move = input([]);
+			move.source.client = { DELETE: async () => answer } as never;
+			return { ...move, follow: waiting };
+		};
+
+		it("cancels there, and keeps showing a move that can no longer be cancelled", async () => {
+			let settle: (error: MoveError) => void = () => {};
+			vi.mocked(moveSession).mockImplementation((move) => {
+				move.onDaemonMove?.(waiting);
+				return new Promise((_, reject) => (settle = reject));
+			});
+			void runMove(key, daemonInput({ error: { code: "SESSION_MOVING" } }));
+			cancelWaitingMove(key);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(useMoveStore.getState().moves[key]).toMatchObject({ phase: "waiting", transferId: "tr-daemon" });
+			expect(moveEnded("tr-daemon")).toBe(false);
+
+			useMoveStore.setState({ moves: {} });
+			const onFail = vi.fn();
+			const run = runMove(key, daemonInput({ data: { ok: true } }), { onFail });
+			cancelWaitingMove(key);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(useMoveStore.getState().moves[key]).toBeUndefined();
+			expect(moveEnded("tr-daemon")).toBe(true);
+			settle(new MoveError("Cancelled.", "prepare", true, "MOVE_CANCELLED", "tr-daemon"));
+			await run;
+			expect(onFail).not.toHaveBeenCalled();
+			expect(useMoveStore.getState().moves[key]).toBeUndefined();
+		});
+
+		it("leaves no failure behind when the session is already on its way elsewhere", async () => {
+			vi.mocked(moveSession).mockRejectedValue(new MoveError("This session moves to Studio when its turn ends.", "prepare", true, "SESSION_MOVING"));
+			const onFail = vi.fn();
+			await runMove(key, input([]), { onFail });
+			expect(onFail).toHaveBeenCalled();
+			expect(useMoveStore.getState().moves[key]).toBeUndefined();
+		});
 	});
 });

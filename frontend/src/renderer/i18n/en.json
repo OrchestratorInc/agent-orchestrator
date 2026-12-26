@@ -6605,6 +6605,7 @@
 	"moveSession.afterTurn": "Move after this turn",
 	"moveSession.stopAndMove": "Stop turn and move",
 	"moveSession.waitingTitle": "Waiting for the turn to end",
+	"moveSession.waitingAnswer": "The agent is waiting for your answer",
 	"moveSession.cancelMove": "Cancel move",
 	"moveSession.toastDone": "Moved to {{host}}",
 	"moveSession.summaryBody": "It continues from a summary; the full conversation stays on the original computer.",
