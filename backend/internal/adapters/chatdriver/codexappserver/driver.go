@@ -470,16 +470,9 @@ func (c *conversation) startFreshThread(ctx context.Context, params map[string]a
 	if resp.Thread.ID == "" {
 		return errors.New("thread/start returned no thread id")
 	}
-	// A surviving host can predate workspace-specific pools.
+	// A surviving host can predate workspace-specific pools. Compare paths without resolving aliases.
 	if c.workspace != "" && resp.Cwd != c.workspace {
-		if !filepath.IsAbs(resp.Cwd) {
-			return errors.New("thread/start returned no absolute workspace")
-		}
-		expected, expectedErr := os.Stat(c.workspace)
-		actual, actualErr := os.Stat(resp.Cwd)
-		if expectedErr != nil || actualErr != nil || !os.SameFile(expected, actual) {
-			return errors.Errorf("thread/start returned workspace %q, expected %q", resp.Cwd, c.workspace)
-		}
+		return errors.Errorf("thread/start returned workspace %q, expected %q", resp.Cwd, c.workspace)
 	}
 	c.start(resp.Thread.ID, resp.Model, resp.ReasoningEffort)
 	return nil
