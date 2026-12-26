@@ -1,9 +1,9 @@
 // The desktop app's icons, so the docs draw the same glyphs. Paths are copied
 // from the app's editorial set (frontend/src/renderer/components/icons/editorial.tsx,
 // rules in ICONS.md); Download, Menu, Sun and Moon from Myna UI
-// (@mynaui/icons-react 0.4.11, MIT) with the crop the app's `fromMyna` applies;
-// Ellipsis from the app's Lucide set. Add an icon by copying it from there;
-// never draw a new one here or import an icon library.
+// (@mynaui/icons-react 0.4.11, MIT) with the crop the app's `fromMyna` applies.
+// Add an icon by copying it from there; never draw a new one here or import an
+// icon library.
 import type { ReactNode, SVGProps } from "react";
 
 type IconProps = Omit<SVGProps<SVGSVGElement>, "children">;
@@ -128,17 +128,6 @@ export const Close = icon(
     <path d="M5.2 5.2L14.8 14.8" />
     <path d="M14.8 5.2L5.2 14.8" />
   </>,
-);
-
-export const Ellipsis = icon(
-  "ellipsis",
-  <>
-    <circle cx="12" cy="12" r="1" />
-    <circle cx="19" cy="12" r="1" />
-    <circle cx="5" cy="12" r="1" />
-  </>,
-  "0 0 24 24",
-  2,
 );
 
 export const Menu = icon("menu", <path d="M4.5 6.5h15M4.5 12h15m-15 5.5h15" />, MYNA_VIEWBOX, MYNA_STROKE);

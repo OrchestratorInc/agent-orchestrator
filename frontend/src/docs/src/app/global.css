@@ -35,9 +35,9 @@ body {
 }
 
 /* On a wide screen the header and sidebar sit on the chrome and the page
-   reads in a panel inset from the window, as the app's center panel is. The
-   window still scrolls: the frame is a fixed outline whose outer shadow, in
-   the chrome colour, hides content as it scrolls past the panel's edges. */
+   reads in a panel one step lighter, flush to the window's edges. The frame
+   is a fixed hairline between sidebar and page; the page scrolls under the
+   translucent header. */
 @media (min-width: 64rem) {
   html,
   body {
@@ -57,7 +57,6 @@ body {
     left: var(--sidebar-width);
     z-index: 40;
     border-inline-start: 1px solid var(--border);
-    box-shadow: 0 0 0 100vmax var(--chrome);
     pointer-events: none;
   }
 }
@@ -69,6 +68,7 @@ body {
 /* One focus ring for every control: the brand blue, 2px, just outside. */
 :is(
     .docs-icon-button,
+    .docs-social,
     .docs-cta,
     .docs-pill,
     .docs-button,
@@ -91,8 +91,8 @@ body {
 
 /* ── Header ───────────────────────────────────────────────────────────────
  * A 56px bar on the page colour: the mark and wordmark on the left, the
- * section tabs centred, then search, theme and a filled Download button.
- * Once the page scrolls it gains a hairline. */
+ * section tabs centred, then Main site, the language picker, GitHub and
+ * Discord, and a filled Download button. A solid hairline closes it. */
 
 .docs-header {
   position: fixed;
@@ -101,7 +101,10 @@ body {
   z-index: 50;
   height: var(--header-height);
   border-bottom: 1px solid transparent;
-  background: var(--header);
+  /* Translucent, so the page blurs as it scrolls under, as on the landing site. */
+  background: color-mix(in oklab, var(--header) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
   transition: border-color var(--duration-moderate) var(--ease-out);
 }
 
@@ -120,20 +123,19 @@ body {
   }
 }
 
-/* With the sidebar showing, a dashed rule closes the header, as on the
-   landing site; the page meets it flush. */
+/* With the sidebar showing, a solid hairline closes the header, the same
+   rule as the frame's divider; the page meets it flush. */
 @media (min-width: 64rem) {
   .docs-header {
-    border-bottom: 1px dashed var(--stroke-dashed);
+    border-bottom-color: var(--border);
   }
 }
 
-/* Below the panel breakpoint the page has no frame, so the header gains a
+/* Below the panel breakpoint the page has no frame, so the header gains the
    hairline once the page scrolls. */
 @media (max-width: 63.99rem) {
   .docs-header[data-scrolled] {
-    border-bottom-style: dashed;
-    border-bottom-color: var(--stroke-dashed);
+    border-bottom-color: var(--border);
   }
 }
 
@@ -166,6 +168,34 @@ body {
 @media (min-width: 64rem) {
   .docs-tabs {
     display: flex;
+  }
+}
+
+/* Until there is room to centre them clear of the actions in every language,
+   the tabs follow the logo, and the logo drops the section name the Docs tab
+   beside it already gives. */
+@media (min-width: 64rem) and (max-width: 85.99rem) {
+  .docs-tabs {
+    position: static;
+    transform: none;
+  }
+
+  .docs-header .docs-wordmark-section {
+    display: none;
+  }
+}
+
+/* Narrower still, the language picker shows a globe instead of the
+   language's name. */
+@media (min-width: 64rem) and (max-width: 79.99rem) {
+  .docs-header-language-name {
+    display: none;
+  }
+}
+
+@media (min-width: 80rem) {
+  .docs-header-language-globe {
+    display: none;
   }
 }
 
@@ -234,7 +264,40 @@ body {
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
+  gap: 6px;
   transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+/* GitHub with its star count, and Discord: quiet icon links before Download. */
+.docs-community {
+  display: none;
+  align-items: center;
+}
+
+@media (min-width: 40rem) {
+  .docs-community {
+    display: flex;
+  }
+}
+
+.docs-social {
+  display: inline-flex;
+  height: 32px;
+  min-width: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-inline: 7px;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  font-size: 14px;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.docs-social:hover {
+  background: var(--hover);
+  color: var(--foreground);
 }
 
 .docs-cta:hover {
@@ -327,6 +390,25 @@ body {
 .docs-select-trigger:hover,
 .docs-select-trigger[data-state="open"] {
   border-color: var(--border-strong);
+}
+
+/* In the header the language picker is a quiet control like the links
+   beside it. */
+.docs-select-trigger.docs-header-language {
+  height: 32px;
+  min-height: 32px;
+  gap: 4px;
+  padding-inline: 8px 7px !important;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+.docs-select-trigger.docs-header-language:is(:hover, [data-state="open"]) {
+  border-color: transparent;
+  background-color: var(--hover);
+  color: var(--foreground);
 }
 
 /* The search dialog: the popover surface with a hairline edge. */
@@ -1295,8 +1377,8 @@ a.docs-card:hover {
   border-radius: var(--radius-control);
   background: rgb(10 12 14 / 0.42);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   transform: translateX(-50%);
 }
 

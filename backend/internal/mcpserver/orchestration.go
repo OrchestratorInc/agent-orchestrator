@@ -145,7 +145,7 @@ func notFound(err error) bool {
 	return errors.As(err, &status) && status.status == http.StatusNotFound
 }
 
-func waitSessionIDs(args map[string]any) ([]string, error) {
+func waitSessionIDs(caller string, args map[string]any) ([]string, error) {
 	raw, _ := args["sessionIds"].([]any)
 	ids := make([]string, 0, len(raw))
 	for _, value := range raw {
@@ -160,14 +160,14 @@ func waitSessionIDs(args map[string]any) ([]string, error) {
 	if len(ids) == 0 || len(ids) > maxWaitSessions {
 		return nil, errors.Errorf("sessionIds must list 1 to %d sessions", maxWaitSessions)
 	}
-	if caller := callerSession(); slices.Contains(ids, caller) {
+	if caller != "" && slices.Contains(ids, caller) {
 		return nil, errors.Errorf("sessionIds lists this session (%s), which works for as long as this call runs; list only other sessions", caller)
 	}
 	return ids, nil
 }
 
 func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, error) {
-	ids, err := waitSessionIDs(args)
+	ids, err := waitSessionIDs(s.cfg.callerSession(), args)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +421,7 @@ func resolveProjectID(ctx context.Context, s *server, args map[string]any) (stri
 	if id := strings.TrimSpace(stringArg(args, "projectId")); id != "" {
 		return id, nil
 	}
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	if caller == "" {
 		return "", errors.New("projectId is required outside an Orchestrator session")
 	}
@@ -510,7 +510,7 @@ func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[stri
 }
 
 func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller, parent := callerSession(), stringArg(args, "sessionId")
+	caller, parent := s.cfg.callerSession(), stringArg(args, "sessionId")
 	body := map[string]any{"senderSessionId": caller, "kind": string(domain.KindSubagent)}
 	switch {
 	case caller != "" && parent != "" && parent != caller:
@@ -558,8 +558,8 @@ func callSubagentStart(ctx context.Context, s *server, args map[string]any) (any
 }
 
 func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller := callerSession()
-	body := map[string]any{"parentSessionId": caller, "async": true}
+	caller := s.cfg.callerSession()
+	body := map[string]any{"parentSessionId": caller, "senderSessionId": caller, "async": true}
 	for _, name := range []string{"prompt", "projectId", "kind", "harness", "model", "effort", "mode", "branch", "baseBranch"} {
 		if value := stringArg(args, name); value != "" {
 			body[name] = value
@@ -567,6 +567,9 @@ func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any,
 	}
 	if name := stringArg(args, "displayName"); name != "" {
 		body["displayName"], body["displayNameExplicit"] = name, true
+	}
+	if args["browserTemporary"] == true {
+		body["browserTemporary"] = true
 	}
 	if id := stringArg(args, "requestId"); id != "" {
 		body["clientRequestId"] = id
@@ -667,7 +670,7 @@ func callSessionFork(ctx context.Context, s *server, args map[string]any) (any, 
 }
 
 func callReport(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	if caller == "" {
 		return nil, errors.New("report must run inside an Orchestrator session (AO_SESSION_ID is not set)")
 	}

@@ -33,6 +33,13 @@ export function cloudCatalogModels(catalog: CloudChatModels): CloudChatModel[] {
 		.map((model) => ({ ...model, default: false, unavailableReason: model.description || "Unavailable" }))];
 }
 
+// AGY's release list names a default the account may not run.
+export function chatCatalogModels(agent: string | undefined, catalog: CloudChatModels, accountList: boolean): CloudChatModel[] {
+	const models = cloudCatalogModels(catalog);
+	if (agent !== "agy" || accountList) return models;
+	return models.map((model) => model.default ? { ...model, default: false } : model);
+}
+
 const AGENT_CATALOG_FRESH_MS = 5 * 60_000;
 
 /**

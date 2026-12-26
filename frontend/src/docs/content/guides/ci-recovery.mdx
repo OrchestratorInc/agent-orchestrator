@@ -43,7 +43,7 @@ Recovery messages go only to a session whose **Automatically fix CI failures** s
 
 ## What the agent receives
 
-The message includes the failing check names, available run URLs, and PR identity. Orchestrator does not copy raw CI logs into the desktop app. The agent can follow the links or use the repository host's CLI to read the logs.
+The message includes each failed check's name, its run URL, and the PR link. For a GitHub check run or a GitLab job it also includes the last 20 lines of that job's log, or a note if Orchestrator could not fetch it. A check reported as a plain commit status has no job log of its own; when another failed check has a log, the message can show that log under the status too. The agent is told to start from the log tail and fetch full logs only if it needs more. Cancelled checks are listed in the inspector but never sent to the agent. The desktop's PR summary shows check names and links, not logs.
 
 ## Follow progress
 
@@ -53,6 +53,7 @@ Open the session inspector to see the PR, CI state, and failing-check links. The
 
 - This example covers GitHub checks. Orchestrator also observes GitLab, but check and review details depend on the provider.
 - CI messages are built in. You cannot configure them through a `reactions:` YAML block or set a retry budget. See [Automation reference](/configuration/lifecycle-automation) for current behavior.
+- A new message is usually sent when the failing checks change, for example when a new commit fails again. A re-run that fails the same way on the same commit may not send one; ask the worker to look again if needed. There is no attempt limit.
 - Orchestrator uses the pull-request status reported by the repository host for draft and required-check status.
 
 If automatic delivery is unavailable, open the owning Chat or Terminal UI session and send a follow-up directly with the desktop composer or `ao send`.

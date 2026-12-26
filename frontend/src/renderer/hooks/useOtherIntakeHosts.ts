@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { apiClient } from "../lib/api-client";
 import { clientForHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import { projectsWithRepo } from "../lib/repo-hosts";
+import { projectsWithRepo, type RepoKeys } from "../lib/repo-hosts";
 import { useRemoteWorkspaces, workspaceQueryOptions } from "./useWorkspaceQuery";
 
 /**
@@ -11,12 +11,12 @@ import { useRemoteWorkspaces, workspaceQueryOptions } from "./useWorkspaceQuery"
  * Intake only checks its own computer's sessions, so each of them would start
  * a worker for the same assigned issue.
  */
-export function useOtherIntakeHosts(repoKey: string | undefined, self: { hostId?: HostId; projectId: string }): string[] {
+export function useOtherIntakeHosts(repo: RepoKeys | undefined, self: { hostId?: HostId; projectId: string }): string[] {
 	const { t } = useTranslation();
-	const local = useQuery({ ...workspaceQueryOptions, enabled: Boolean(repoKey) }).data ?? [];
-	const remote = useRemoteWorkspaces({ enabled: Boolean(repoKey) }).data ?? [];
+	const local = useQuery({ ...workspaceQueryOptions, enabled: Boolean(repo?.repoKey) }).data ?? [];
+	const remote = useRemoteWorkspaces({ enabled: Boolean(repo?.repoKey) }).data ?? [];
 	const selfHost = self.hostId ?? LOCAL_HOST;
-	const others = projectsWithRepo(local, remote, repoKey).filter((project) => !(project.hostId === selfHost && project.projectId === self.projectId));
+	const others = projectsWithRepo(local, remote, repo).filter((project) => !(project.hostId === selfHost && project.projectId === self.projectId));
 	const intake = useQueries({
 		queries: others.map((project) => ({
 			queryKey: ["project-intake", project.hostId, project.projectId],

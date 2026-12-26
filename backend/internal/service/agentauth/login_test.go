@@ -99,6 +99,17 @@ func TestEveryCommandPlanHasAnInlineLoginMethod(t *testing.T) {
 	}
 }
 
+func TestMemcodeLoginMethodsOmitNativeDetour(t *testing.T) {
+	got := loginMethods("memcode")
+	want := []LoginMethod{
+		{ID: "env_OPENAI_API_KEY", Label: "OpenAI API key", Secret: true},
+		{ID: "env_ANTHROPIC_API_KEY", Label: "Anthropic API key", Secret: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("loginMethods(memcode) = %+v, want %+v", got, want)
+	}
+}
+
 func TestGuidedNativeLoginDoesNotStartAnotherCommandAfterCleanupFailure(t *testing.T) {
 	pty := &guidedTerminalFake{closeErr: errors.New("child still running")}
 	svc := New(foundExecutable("opencode"), pty)
@@ -554,7 +565,6 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"kiro", "browser", []string{"login", "--license", "free"}, false},
 		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
 		{"cursor", "browser", []string{"login"}, false},
-		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
 		{"command-code", "browser", []string{"login"}, false},
 		{"copilot", "browser", []string{"login", "--web-flow"}, false},
@@ -562,6 +572,7 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"copilot", "copilot_token", []string{"login", "--with-token"}, true},
 		{"kimi", "device_code_global", []string{"login", "--region", "global"}, false},
 		{"kimi", "device_code_cn", []string{"login", "--region", "mainland-cn"}, false},
+		{"openhands", "device_code", []string{"login"}, false},
 		{"opencode", "anthropic_key", nil, true},
 		{"opencode", "openai_key", nil, true},
 		{"opencode", "openrouter_key", nil, true},
@@ -585,13 +596,23 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 			}
 		})
 	}
+	t.Run("continue/browser/rejected", func(t *testing.T) {
+		args, secret, err := loginArgs("continue", "browser")
+		var apiErr *apierr.Error
+		if args != nil || secret || !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_METHOD_UNSUPPORTED" {
+			t.Fatalf("loginArgs(continue, browser) = (%v, %v, %v), want AGENT_AUTH_METHOD_UNSUPPORTED", args, secret, err)
+		}
+	})
+	if got := nativeLoginMethods("openhands"); len(got) != 1 || got[0].ID != "device_code" {
+		t.Fatalf("nativeLoginMethods(openhands) = %#v, want single device_code method", got)
+	}
 }
 
 func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
 	svc := New(foundExecutable("codex"), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
 	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
+		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "browser", ""}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
 		{"aider", "aider_custom_key", ""}, {"aider", "browser", ""}, {"gemini", "browser", ""}, {"gemini", "api_key", "test"},
 		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
 		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},
@@ -635,6 +656,14 @@ func TestLoginOutputExposesOnlyRecognizedPrompts(t *testing.T) {
 	for _, raw := range []string{"http://app.cline.bot/auth/cli", "https://app.cline.bot.evil.test/auth/cli", "https://evil@app.cline.bot/auth/cli", "https://app.cline.bot:444/auth/cli"} {
 		if safeLoginURL("cline", raw) {
 			t.Fatalf("accepted unsafe Cline URL: %s", raw)
+		}
+	}
+	if !safeLoginURL("openhands", "https://app.all-hands.dev/oauth/device?user_code=ABCD-EFGH") {
+		t.Fatal("rejected OpenHands Cloud host")
+	}
+	for _, raw := range []string{"http://app.all-hands.dev/oauth/device", "https://app.all-hands.dev.evil.test/oauth/device", "https://evil@app.all-hands.dev/oauth/device", "https://app.all-hands.dev:444/oauth/device"} {
+		if safeLoginURL("openhands", raw) {
+			t.Fatalf("accepted unsafe OpenHands URL: %s", raw)
 		}
 	}
 }

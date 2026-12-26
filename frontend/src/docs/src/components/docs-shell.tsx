@@ -4,15 +4,15 @@ import type { I18n } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react";
 import type * as PageTree from "fumadocs-core/page-tree";
-import { Popover, PopoverContent, PopoverTrigger } from "fumadocs-ui/components/ui/popover";
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { navLabel } from "@/i18n/ui-messages";
 import { COMPANY } from "@/lib/constants";
+import { compactCount } from "@/lib/github-stars";
 import { buildNav, entryHas, isActiveUrl, locate, type NavEntry, type NavPage, type NavTab, pageNeighbours, type TabId } from "@/lib/nav";
-import { ArrowUpRight, ChevronDown, ChevronRight, Close, Ellipsis, Menu, Moon, Sun } from "./icons";
+import { AppleMark, ArrowUpRight, ChevronDown, ChevronRight, Close, DiscordMark, GitHubMark, Globe, LinuxMark, Menu, Moon, Sun, WindowsMark } from "./icons";
 import { LanguageSelect, LanguageSelectText } from "./language-select";
 
 type NavContextValue = { tabs: NavTab[]; pathname: string };
@@ -74,31 +74,57 @@ export function ThemeToggle({ className = "docs-icon-button" }: { className?: st
   );
 }
 
-function MoreMenu() {
+type Platform = "apple" | "windows" | "linux";
+
+/**
+ * The visitor's desktop OS, for the Download button's mark. Undefined until
+ * the browser says, and for anything that isn't macOS, Windows or desktop
+ * Linux (Android reports Linux too), so no wrong mark flashes on load.
+ */
+function usePlatform(): Platform | undefined {
+  const [platform, setPlatform] = useState<Platform>();
+  useEffect(() => {
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    if (nav.userAgent.toLowerCase().includes("android")) return;
+    const name = (nav.userAgentData?.platform || nav.platform || nav.userAgent).toLowerCase();
+    if (name.includes("mac")) setPlatform("apple");
+    else if (name.includes("win")) setPlatform("windows");
+    else if (name.includes("linux")) setPlatform("linux");
+  }, []);
+  return platform;
+}
+
+const PLATFORM_MARK = { apple: AppleMark, windows: WindowsMark, linux: LinuxMark } as const;
+
+function MainSiteLink() {
   const { i18n } = useLingui();
   return (
-    <Popover>
-      <PopoverTrigger className="docs-icon-button" aria-label={i18n._(msg({ message: "More", context: "header" }))}>
-        <Ellipsis className="size-[18px]" />
-      </PopoverTrigger>
-      <PopoverContent align="end" className="docs-menu w-auto min-w-52">
-        <a href={COMPANY.GITHUB_URL} target="_blank" rel="noreferrer noopener" className="docs-menu-item">
-          GitHub
-          <ArrowUpRight className="ms-auto" />
-        </a>
-        <a href={COMPANY.MARKETING_URL} target="_blank" rel="noreferrer noopener" className="docs-menu-item">
-          {i18n._(msg`Main site`)}
-          <ArrowUpRight className="ms-auto" />
-        </a>
-        <div className="docs-menu-separator" />
-        <div className="px-1 py-1">
-          <LanguageSelect className="w-full justify-between">
-            <LanguageSelectText />
-            <ChevronDown className="size-3.5 text-muted-foreground" />
-          </LanguageSelect>
-        </div>
-      </PopoverContent>
-    </Popover>
+    <a href={COMPANY.MARKETING_URL} target="_blank" rel="noreferrer noopener" className="docs-social">
+      {i18n._(msg`Main site`)}
+      <ArrowUpRight className="size-3.5" />
+    </a>
+  );
+}
+
+function Community({ stars }: { stars?: number }) {
+  const { i18n } = useLingui();
+  const count = stars === undefined ? undefined : compactCount(stars);
+  return (
+    <div className="docs-community">
+      <a
+        href={COMPANY.GITHUB_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="docs-social"
+        aria-label={count === undefined ? "GitHub" : i18n._(msg({ message: `GitHub, ${count} stars`, context: "header" }))}
+      >
+        <GitHubMark className="size-[18px]" />
+        {count !== undefined && <span className="tabular-nums">{count}</span>}
+      </a>
+      <a href={COMPANY.DISCORD_URL} target="_blank" rel="noreferrer noopener" className="docs-social" aria-label="Discord">
+        <DiscordMark className="size-[18px]" />
+      </a>
+    </div>
   );
 }
 
@@ -115,8 +141,10 @@ function Logo({ homeUrl }: { homeUrl: string }) {
   );
 }
 
-function Header({ homeUrl, installUrl, onMenu }: { homeUrl: string; installUrl: string; onMenu: () => void }) {
+function Header({ homeUrl, installUrl, stars, onMenu }: { homeUrl: string; installUrl: string; stars?: number; onMenu: () => void }) {
   const { i18n } = useLingui();
+  const platform = usePlatform();
+  const Mark = platform && PLATFORM_MARK[platform];
   const { tabs, pathname } = useNav();
   const active = locate(tabs, pathname).tab;
   const [scrolled, setScrolled] = useState(false);
@@ -140,12 +168,20 @@ function Header({ homeUrl, installUrl, onMenu }: { homeUrl: string; installUrl: 
           ))}
         </nav>
         <div className="docs-header-actions">
+          <MainSiteLink />
+          <LanguageSelect className="docs-header-language">
+            <Globe className="docs-header-language-globe size-4" />
+            <LanguageSelectText className="docs-header-language-name" />
+            <ChevronDown className="size-3.5" />
+          </LanguageSelect>
+          <Community stars={stars} />
           <Link href={installUrl} className="docs-cta">
+            {Mark && <Mark className="size-4" />}
             {i18n._(msg({ message: "Download", context: "header" }))}
           </Link>
-          <MoreMenu />
         </div>
         <div className="docs-header-mobile">
+          <Community stars={stars} />
           <button type="button" className="docs-icon-button" onClick={onMenu} aria-label={i18n._(msg({ message: "Toggle menu", context: "mobile menu" }))}>
             <Menu className="size-5" />
           </button>
@@ -314,6 +350,7 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
             <LanguageSelectText />
             <ChevronDown className="size-3.5 text-muted-foreground" />
           </LanguageSelect>
+          <MainSiteLink />
         </div>
       </div>
     </div>
@@ -324,11 +361,13 @@ export function DocsShell({
   tree,
   homeUrl,
   installUrl,
+  stars,
   children,
 }: {
   tree: PageTree.Root;
   homeUrl: string;
   installUrl: string;
+  stars?: number;
   children: ReactNode;
 }) {
   const { i18n } = useLingui();
@@ -342,7 +381,7 @@ export function DocsShell({
 
   return (
     <NavContext.Provider value={value}>
-      <Header homeUrl={homeUrl} installUrl={installUrl} onMenu={() => setMenuOpen((open) => !open)} />
+      <Header homeUrl={homeUrl} installUrl={installUrl} stars={stars} onMenu={() => setMenuOpen((open) => !open)} />
       <MobileMenu open={menuOpen} onClose={closeMenu} />
       <div className="docs-frame">
         <aside className="docs-sidebar" aria-label={tabLabel(i18n, active.id)}>

@@ -1,9 +1,11 @@
 import { completeSignInFromCallback } from "./account";
 import { parseSharedArtifactLink } from "../../shared/artifacts/shared-artifact-link";
 import { ARTIFACT_VIEWER_ORIGINS } from "./artifactViewer";
+import { contentHash } from "./contentHash";
 import { shareAppLink, shareLinkInPath } from "./cloud/shareLinks";
 import { isShareLink, shareSheetOpen, shareWaiting } from "./shareLink";
 import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry";
+import { markOpenedByNewLink, updateRestart } from "./updateRestartMark";
 
 // The Orchestrator sign-in returns to ao-app://callback. On iOS the auth
 // session captures that URL privately. On Android the Custom Tab delivers it to
@@ -12,6 +14,8 @@ import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry
 // no /callback screen. A coding-agent sign-in returns to ao-app://agent-login
 // the same way.
 const AUTH_CALLBACK = /^(?:ao-app|aomobile):\/\/\/?(?:callback|agent-login)(?:[/?#]|$)/i;
+/** What expo-router passes when no link opened the app. */
+const ROOT_URL = /^(?:[\w.+-]+:)?\/*$/;
 const ACCOUNT_CALLBACK = /^ao-app:\/\/callback(?:[?#]|$)/i;
 
 export function isAuthCallback(path: string): boolean {
@@ -24,6 +28,12 @@ export function isAuthCallback(path: string): boolean {
  * app during sign-in) opens the app normally.
  */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
+	const restart = initial ? updateRestart() : null;
+	if (restart) {
+		// The link that opened the app before it restarted into an update, not a new one.
+		if (restart.links.includes(contentHash(path))) return "/";
+		if (!ROOT_URL.test(path)) markOpenedByNewLink();
+	}
 	if (isShareLink(path)) {
 		if (!shareSheetOpen()) return "/share";
 		// The sheet already open reads it: a share can arrive with the app active,

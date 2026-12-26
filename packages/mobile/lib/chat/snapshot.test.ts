@@ -146,6 +146,22 @@ describe("live page and branch changes", () => {
 		expect(mergeConversationPages(pages)?.hasMoreBefore).toBe(false);
 	});
 
+	it("joins every page's links between messages delivered together, the newest page's first", () => {
+		const live = page({ items: [message("third", 3)], batchedDeliveries: [{ turnId: "b", deliveredWithTurnId: "lead", steerActivityId: "steer" }] });
+		const older = page({ items: [message("first", 1)], batchedDeliveries: [{ turnId: "a", deliveredWithTurnId: "earlier" }, { turnId: "b", deliveredWithTurnId: "lead" }] });
+		expect(mergeConversationPages([live, older])?.batchedDeliveries).toEqual([{ turnId: "a", deliveredWithTurnId: "earlier" }, { turnId: "b", deliveredWithTurnId: "lead", steerActivityId: "steer" }]);
+		expect(mergeConversationPages([page()])).not.toHaveProperty("batchedDeliveries");
+	});
+
+	it("keeps the links of rows newer ones pushed off the live page, with or without loaded history", () => {
+		const link = { turnId: "a", deliveredWithTurnId: "lead" };
+		const live = page({ oldestSequence: 1, hasMoreBefore: true, items: [message("first", 1), message("second", 2)], batchedDeliveries: [link] });
+		const slidPast = page({ oldestSequence: 2, hasMoreBefore: true, items: [message("second", 2), message("third", 3)] });
+		const older = page({ oldestSequence: 0, items: [message("oldest", 0)] });
+		expect(mergeConversationPages(withLivePage([live], slidPast))?.batchedDeliveries).toEqual([link]);
+		expect(mergeConversationPages(withLivePage([live, older], slidPast))?.batchedDeliveries).toEqual([link]);
+	});
+
 	it("keeps no row a live page holding the whole conversation left out", () => {
 		const live = page({ hasMoreBefore: false, items: [message("first", 1), message("second", 2)] });
 		const pages = withLivePage([live], page({ hasMoreBefore: false, items: [message("second", 2), message("third", 3)] }));

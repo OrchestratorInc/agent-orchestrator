@@ -11,6 +11,12 @@ body:
     validations:
       required: true
 
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Filled in automatically by the app.
+
   - type: markdown
     attributes:
       value: |

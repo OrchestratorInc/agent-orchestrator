@@ -83,6 +83,10 @@ msgctxt "sidebar section"
 msgid "Getting started"
 msgstr "Başlarken"
 
+msgctxt "header"
+msgid "GitHub, {count} stars"
+msgstr "GitHub, {count} yıldız"
+
 msgctxt "sidebar section"
 msgid "Guides"
 msgstr "Kılavuzlar"
@@ -101,10 +105,6 @@ msgstr "Son güncelleme: {date}"
 
 msgid "Main site"
 msgstr "Ana site"
-
-msgctxt "header"
-msgid "More"
-msgstr "Daha fazla"
 
 msgctxt "page actions"
 msgid "More page actions"

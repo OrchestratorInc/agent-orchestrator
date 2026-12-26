@@ -83,6 +83,10 @@ msgctxt "sidebar section"
 msgid "Getting started"
 msgstr "入门"
 
+msgctxt "header"
+msgid "GitHub, {count} stars"
+msgstr "GitHub，{count} 颗星"
+
 msgctxt "sidebar section"
 msgid "Guides"
 msgstr "指南"
@@ -101,10 +105,6 @@ msgstr "最后更新于 {date}"
 
 msgid "Main site"
 msgstr "官网"
-
-msgctxt "header"
-msgid "More"
-msgstr "更多"
 
 msgctxt "page actions"
 msgid "More page actions"

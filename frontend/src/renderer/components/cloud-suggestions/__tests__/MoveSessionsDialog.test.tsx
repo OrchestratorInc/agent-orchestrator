@@ -31,6 +31,8 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 			withheld: Array.from({ length: script.withheld ?? 0 }, (_, i) => `.env${i}`),
 			branch: `branch-${session.id}`,
 			repo: "github.com/acme/api",
+			repoName: "acme/api",
+			accessRepos: ["acme/api"],
 			project: script.newProject ? undefined : { id: "cp" },
 			step: moving ? "export" : undefined,
 			result,

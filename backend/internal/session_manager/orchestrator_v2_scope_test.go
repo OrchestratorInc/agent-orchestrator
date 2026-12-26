@@ -49,7 +49,7 @@ func TestV2OrchestratorPromptLeavesOutHandsOnSections(t *testing.T) {
 	prompt := scopePrompt(t, v2ScopeManager(t, domain.OrchestratorModeV2), domain.KindOrchestrator, "mer-orchestrator")
 	for _, want := range []string{
 		"## Using the ao CLI", "`orchestrator-v2.md` there lists the commands you coordinate with",
-		"## Showing pages in chat", "## Session Artifacts", "Browser panel", "## Computer use", "## Recurring Work", "`ao orchestrator routine add`",
+		"## Showing pages in chat", "## Session Artifacts", "Browser panel", "## Computer use", "## Routines", "`ao orchestrator routine add`",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("V2 orchestrator prompt is missing %q", want)
@@ -79,7 +79,7 @@ func TestV1OrchestratorAndV2WorkerKeepTheirSections(t *testing.T) {
 				t.Errorf("%s prompt is missing %q", name, want)
 			}
 		}
-		for _, unwanted := range []string{"orchestrator-v2.md", "## Recurring Work"} {
+		for _, unwanted := range []string{"orchestrator-v2.md", "## Routines"} {
 			if strings.Contains(prompt, unwanted) {
 				t.Errorf("%s prompt has V2 orchestrator text %q", name, unwanted)
 			}
@@ -127,14 +127,14 @@ func TestOrchestratorPromptLinksAutomationsOnlyInV1(t *testing.T) {
 	if !strings.Contains(v1, "`ao://artifacts`, `ao://automations`, `ao://projects/{project-id}` (its board)") {
 		t.Error("V1 orchestrator prompt changed its place links")
 	}
-	if strings.Contains(v1, "## Recurring Work") {
+	if strings.Contains(v1, "## Routines") {
 		t.Error("V1 orchestrator prompt has the V2 routines rule")
 	}
 	v2 := orchestratorV2SystemPrompt(project)
 	if strings.Contains(v2, "ao://automations") {
 		t.Error("V2 orchestrator prompt still links the Automations page")
 	}
-	if !strings.Contains(v2, "`ao://artifacts`.") || !strings.Contains(v2, "## Recurring Work") || !strings.Contains(v2, "Never use, suggest or link standalone automations") {
+	if !strings.Contains(v2, "`ao://artifacts`") || !strings.Contains(v2, "## Routines") || !strings.Contains(v2, "Never use or mention `ao automation`") {
 		t.Errorf("V2 orchestrator prompt lacks its links or routines rule:\n%s", v2)
 	}
 }

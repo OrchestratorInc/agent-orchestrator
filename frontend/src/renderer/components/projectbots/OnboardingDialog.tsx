@@ -1,5 +1,7 @@
 import { createContext, type ReactNode, type RefObject, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { parseBotLook } from "../../lib/bot-palette";
+import { useUiStore } from "../../stores/ui-store";
 import { BotMascot } from "../bots/BotMascot";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -44,7 +46,7 @@ function usePreviewGlide() {
  * ✕, the step's question as its heading, the step and its footer. It keeps one
  * size on every step, and its preview glides when a step moves it.
  */
-export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, children }: {
+export function OnboardingDialog({ step, preview, heading, subheading, footer, onClose, closeDisabled, keepOverSettings, children }: {
 	step: OnboardingStep;
 	preview: ReactNode;
 	heading: string;
@@ -53,14 +55,17 @@ export function OnboardingDialog({ step, preview, heading, subheading, footer, o
 	onClose: () => void;
 	/** While it is being made: ✕ and Escape wait, so closing never leaves one made behind it. */
 	closeDisabled?: boolean;
+	/** While the step holds work a remount would lose: it stays up instead of stepping aside for Settings. */
+	keepOverSettings?: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const glide = usePreviewGlide();
 	// Opening always lands on the first step; the repos step mounts a new pop-up in its place, which must not zoom or fade in again.
 	const continued = step === "repos";
+	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	return (
-		<Dialog open onOpenChange={(open) => !open && !closeDisabled && onClose()}>
+		<Dialog open={!settingsOpen || Boolean(keepOverSettings)} onOpenChange={(open) => !open && !closeDisabled && onClose()}>
 			<DialogContent
 				showCloseButton={false}
 				aria-describedby={undefined}
@@ -112,7 +117,7 @@ export function OnboardingBack({ onClick, disabled }: { onClick: () => void; dis
 export function PreviewMascot({ look }: { look: string }) {
 	return (
 		<span aria-hidden="true" className="flex h-28 w-32 items-end justify-center">
-			<BotMascot blinking color={look} className="mb-1.5 h-24 w-28" />
+			<BotMascot key={parseBotLook(look).character} animation="preview" color={look} className="mb-1.5 h-24 w-28" />
 		</span>
 	);
 }
