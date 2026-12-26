@@ -660,10 +660,7 @@ func operationPlanFor(plans map[string]Plan, method string) Plan {
 	return Plan{Method: method, Unsupported: true, Reason: "This installation method is no longer detected."}
 }
 
-// lastResortInstallers are official installers that clone a source repository
-// rather than fetch a release artifact, so an available package manager is
-// recommended ahead of them.
-var lastResortInstallers = map[Target]bool{TargetHermes: true}
+var lastResortInstallers = map[Target]bool{TargetHermes: true, TargetQwen: true}
 
 func recommendedPlanIndex(plans []Plan) int {
 	for index, plan := range plans {
@@ -841,6 +838,16 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 	if method == "" {
 		plans := planner.agentMethodPlans(target, operation)
 		plan = plans[recommendedPlanIndex(plans)]
+		if target == TargetQwen && operation == AgentOperationReinstall {
+			if record, managed := s.readManagedRecord(target); managed {
+				for _, reinstall := range plans {
+					if s.managedRecordMatchesPlan(record, reinstall) {
+						plan = reinstall
+						break
+					}
+				}
+			}
+		}
 		if operation == AgentOperationUpdate {
 			if owner, ok := s.owningUpdatePlan(ctx, target, plans); ok {
 				plan = owner
