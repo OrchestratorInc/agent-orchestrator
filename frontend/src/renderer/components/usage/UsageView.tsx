@@ -17,6 +17,7 @@ import type { UsageUnit } from "../../lib/usage-report";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
+import { EmptyState } from "../EmptyState";
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
 import { FilterChip } from "../PageToolbar";
@@ -145,10 +146,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
 	const cloudLimitsBody = cloudLimits.data === null ? (
 		// The control plane keeps accounts but doesn't report their limits.
-		<div className="flex flex-col items-center gap-1 py-16 text-center">
-			<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
-			<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
-		</div>
+		<EmptyState className="py-16" description={t("usage.cloudLimits.unavailable.body")} title={t("usage.cloudLimits.unavailable.title")} />
 	) : cloudAccounts.data ? (
 		<>
 			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
@@ -299,10 +297,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 							) : report.error ? (
 								failed(report.error)
 							) : (
-								<div className="flex flex-col items-center gap-1 py-16 text-center">
-									<p className="text-control font-medium text-foreground">{t("usage.empty.title")}</p>
-									<p className="max-w-sm text-xs text-muted-foreground">{t("usage.empty.body")}</p>
-								</div>
+								<EmptyState className="py-16" description={t("usage.empty.body")} title={t("usage.empty.title")} />
 							)}
 						</div>
 					</ScrollArea.Viewport>
