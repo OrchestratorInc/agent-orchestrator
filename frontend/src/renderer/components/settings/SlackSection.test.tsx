@@ -15,7 +15,7 @@ const computers = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../hooks/useSlackOrchestrators", () => ({ useSlackOrchestrators: () => computers.value }));
 
 const cloud = vi.hoisted(() => ({
-	client: { getSlackConnection: vi.fn(), authorizeSlack: vi.fn(), connectSlack: vi.fn(), disconnectSlack: vi.fn(), listSlackBots: vi.fn(), createSlackBot: vi.fn(), updateSlackBot: vi.fn(), deleteSlackBot: vi.fn() },
+	client: { getSlackConnection: vi.fn(), authorizeSlack: vi.fn(), connectSlack: vi.fn(), disconnectSlack: vi.fn(), listSlackBots: vi.fn(), createSlackBot: vi.fn(), updateSlackBot: vi.fn(), deleteSlackBot: vi.fn(), reinstallSlackBot: vi.fn(), listSlackBotChannels: vi.fn(), listOrgMembers: vi.fn() },
 	ready: true,
 	loading: false,
 	baseUrl: "https://cp.test",
@@ -125,6 +125,35 @@ describe("SlackSection", () => {
 		await user.click(teammates);
 		await waitFor(() => expect(teammates).toBeChecked());
 		expect(cloud.client.updateSlackBot).toHaveBeenCalledWith("org-1", aria, { teammates: true });
+	});
+
+	it("saves only the chosen people when the menu closes, and reinstalls a bot that can't list its channels", async () => {
+		let bots: object[] = [{ ...aria, teammates: true, people: null }];
+		const user = userEvent.setup();
+		cloud.client.getSlackConnection.mockResolvedValue({ connection });
+		cloud.client.listSlackBots.mockImplementation(async () => ({ bots }));
+		cloud.client.listOrgMembers.mockResolvedValue({ members: [{ userId: "user-1", displayName: "Me" }, { userId: "user-2", displayName: "Sam" }, { userId: "user-3", displayName: "Kit" }] });
+		cloud.client.listSlackBotChannels.mockRejectedValueOnce(new CloudCpError("Reinstall the bot to list its channels.", { status: 409, code: "SLACK_REINSTALL" })).mockResolvedValue({ channels: [{ id: "C1", name: "secret", private: true }] });
+		cloud.client.updateSlackBot.mockImplementation(async (_org, _place, rules) => ({ bot: (bots = [{ ...bots[0], ...rules }])[0] }));
+		cloud.client.reinstallSlackBot.mockImplementation(async () => ({ bot: bots[0] }));
+		show(<SlackSection orgId="org-1" orchestrator={{ name: "Aria", place: { projectId: "p1" } }} />);
+
+		const people = await screen.findByRole("button", { name: "People: All teammates" });
+		await waitFor(() => expect(people).toBeEnabled());
+		await user.click(people);
+		expect(screen.queryByRole("menuitemcheckbox", { name: "Me" })).toBeNull();
+		await user.click(await screen.findByRole("menuitemcheckbox", { name: "Sam" }));
+		expect(cloud.client.updateSlackBot).not.toHaveBeenCalled();
+		await user.keyboard("{Escape}");
+		expect(await screen.findByRole("button", { name: "People: Sam" })).toBeInTheDocument();
+		expect(cloud.client.updateSlackBot.mock.calls.map((call) => call[2])).toEqual([{ people: ["user-2"] }]);
+
+		expect(screen.getByRole("alert")).toHaveTextContent("Reinstall the bot to list its channels.");
+		await user.click(screen.getByRole("button", { name: "Reinstall" }));
+		const channels = screen.getByRole("button", { name: "Channels: All channels" });
+		await waitFor(() => expect(channels).toBeEnabled());
+		await user.click(channels);
+		expect(await screen.findByRole("menuitemcheckbox", { name: "#secret (private)" })).not.toBeChecked();
 	});
 
 	it("lists orchestrators on computers, and still removes a bot whose computer was unlinked", async () => {
