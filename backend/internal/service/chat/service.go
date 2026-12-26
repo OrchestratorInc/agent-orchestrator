@@ -1308,7 +1308,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			PrepareEnv:             prepareEnv,
 			Model:                  cfg.Model,
 			Effort:                 cfg.Effort,
-			Permissions:            cfg.Permissions,
+			Permissions:            domain.AgentPermissionMode(cfg.Harness, cfg.Permissions),
 			ReadOnly:               cfg.ReadOnly,
 			NoFileEdits:            cfg.NoFileEdits,
 			SystemPrompt:           providerSystemPrompt,
@@ -1329,7 +1329,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			PrepareEnv:            prepareEnv,
 			Model:                 cfg.Model,
 			Effort:                cfg.Effort,
-			Permissions:           cfg.Permissions,
+			Permissions:           domain.AgentPermissionMode(cfg.Harness, cfg.Permissions),
 			ReadOnly:              cfg.ReadOnly,
 			NoFileEdits:           cfg.NoFileEdits,
 			SystemPrompt:          providerSystemPrompt,
@@ -3138,6 +3138,7 @@ func (s *Service) PermissionModes(ctx context.Context, harness domain.AgentHarne
 // chatAdmissionError keeps preflight and controller admission on the same
 // transport floor and provider-native permission contract.
 func chatAdmissionError(driver ports.ChatDriver, harness domain.AgentHarness, caps ports.ChatCapabilities, permissions ports.PermissionMode) error {
+	permissions = domain.AgentPermissionMode(harness, permissions)
 	if err := capabilityAdmissionError(harness, caps, permissions); err != nil {
 		return err
 	}
@@ -3811,6 +3812,9 @@ func (s *Service) SetTurnSettings(
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
 var ErrReviewerPermissionsFixed = errors.New("reviewer approval permissions are fixed")
 
+// ErrAskModeNotCurrent rejects picking ask mode, which a session only starts in.
+var ErrAskModeNotCurrent = errors.New("ask mode can be kept but not chosen")
+
 // ErrOrchestratorPermissionsFixed rejects changes to a V2 orchestrator's approval mode.
 var ErrOrchestratorPermissionsFixed = errors.New("orchestrator approval permissions are fixed")
 
@@ -4011,6 +4015,9 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 	previous := controller.Settings()
 	if settings.ApprovalMode == "" {
 		settings.ApprovalMode = previous.ApprovalMode
+	}
+	if settings.ApprovalMode == domain.PermissionModeAsk && previous.ApprovalMode != domain.PermissionModeAsk {
+		return domain.ConversationSettings{}, ErrAskModeNotCurrent
 	}
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed

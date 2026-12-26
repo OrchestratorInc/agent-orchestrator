@@ -827,6 +827,11 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 			}
 		}
 		s.finishFirstSession(exempt, firstSession, false)
+		if s.logger != nil && errors.Is(err, sessionmanager.ErrSpawnPermissionExceedsPolicy) {
+			facts := sessionmanager.SpawnTraceFrom(ctx).Facts()
+			s.logger.Warn("spawn refused: permission above the limit", "projectID", cfg.ProjectID, "harness", facts.Harness,
+				"parentKind", facts.ParentKind, "requested", facts.PermissionRequested, "limit", facts.PermissionLimit)
+		}
 		elapsed := answeredMs
 		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
@@ -1003,6 +1008,7 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 		payload["github_actor"] = facts.githubActor
 	}
 	addSpawnLaunchProps(payload, facts.trace.Facts(), rec.Mode)
+	payload["permission_mode"] = sessionmanager.TelemetryPermission(rec.Metadata.Permissions)
 	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
 		Name:       "ao.sessions.spawned",
 		Source:     "session_service",

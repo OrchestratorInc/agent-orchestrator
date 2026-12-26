@@ -2375,7 +2375,7 @@ func (c *Controller) turnSettings() ports.ChatTurnSettings {
 	return ports.ChatTurnSettings{
 		Model:    current.Model,
 		Effort:   current.ReasoningEffort,
-		Approval: current.ApprovalMode,
+		Approval: domain.AgentPermissionMode(c.harness, current.ApprovalMode),
 		Fast:     current.FastMode,
 		Plan:     current.PlanMode,
 	}
@@ -2604,6 +2604,7 @@ func (c *Controller) dispatch(
 		msg.Settings.ApprovalRevision = c.approvalRev
 	}
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
+	msg.Settings.Approval = domain.AgentPermissionMode(c.harness, msg.Settings.Approval)
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
 	if err != nil {

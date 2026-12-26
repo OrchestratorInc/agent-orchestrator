@@ -751,7 +751,7 @@ export interface SystemEventDetail {
 	/** The permission mode the target started in. */
 	permissionMode?: ApprovalMode;
 	/** The chat's own mode, when the target could not run in it; a switch away goes back to it. */
-	chatPermissionMode?: ApprovalMode;
+	chatPermissionMode?: ApprovalMode | "ask";
 	/** provider_switch: drawn before the daemon has switched, so the line shows it is still in progress. Never stored. */
 	switching?: boolean;
 	/** provider_switch: recorded on an untouched chat so the newest marker tracks the current agent's permission mode; never drawn in the transcript. */
@@ -985,6 +985,8 @@ export interface TurnSettings {
 	model?: string;
 	reasoningEffort?: string;
 	approvalMode?: ApprovalMode;
+	/** Shown only: Codex runs read-only and asks first. Set by the daemon, kept while approvalMode is unset. */
+	readOnly?: boolean;
 	/** Ask for the provider's faster tier, on models that offer one. */
 	fastMode?: boolean;
 	/** Ask the provider to plan rather than act, where AO sets that per turn. */

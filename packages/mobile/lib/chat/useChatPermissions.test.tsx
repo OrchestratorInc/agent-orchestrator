@@ -115,6 +115,9 @@ describe("chat permissions", () => {
 		]);
 		// One picked for the switch wins.
 		expect(pendingSwitchChoices({ ...pick, approvalMode: "default" }, "auto").mode).toBe("default");
+		const readOnly = pendingSwitchChoices(pick, "ask");
+		expect(readOnly.choices.some((choice) => choice.selected)).toBe(false);
+		expect(readOnly.note).toContain("Read only");
 	});
 
 	it("offers the mode the chat had before this agent came in, while the agent keeps the one it started in", () => {
@@ -123,6 +126,8 @@ describe("chat permissions", () => {
 		expect(switchBackMode({ harness: "pi", items }, "bypass-permissions")).toBe("default");
 		expect(switchBackMode({ harness: "pi", items }, "auto")).toBeUndefined();
 		expect(switchBackMode({ harness: "codex", items }, "bypass-permissions")).toBeUndefined();
+		const reset = [...items, marker({ event: "context_reset", targetHarness: "pi", permissionMode: "bypass-permissions" })];
+		expect(switchBackMode({ harness: "pi", items: reset }, "bypass-permissions")).toBeUndefined();
 	});
 
 	it("starts an agent that cannot run the chat's mode in its first, and says so", () => {

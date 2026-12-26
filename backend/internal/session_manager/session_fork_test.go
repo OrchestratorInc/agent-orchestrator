@@ -861,3 +861,22 @@ func TestForkPromptNamesTheOriginalsWorktree(t *testing.T) {
 		t.Fatalf("restored fork's prompt doesn't name the original's worktree:\n%s", restored)
 	}
 }
+
+func TestSpawnCarryingAskModeLaunchesClaudeInItsDefault(t *testing.T) {
+	m, st, _, _ := newManager()
+	agent := &recordingAgent{}
+	m.agents = singleAgent{agent: agent}
+	rec, _, _, err := m.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, RequestedMode: domain.SessionModeTUI,
+		AgentConfig: ports.AgentConfig{Permissions: domain.PermissionModeAsk},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.lastLaunch.Config.Validate(); err != nil || agent.lastLaunch.Permissions != domain.PermissionModeDefault {
+		t.Fatalf("launched with %q, %v; want default", agent.lastLaunch.Permissions, err)
+	}
+	if kept := st.sessions[rec.ID].Metadata.Permissions; kept != domain.PermissionModeAsk {
+		t.Fatalf("saved mode = %q, want ask", kept)
+	}
+}

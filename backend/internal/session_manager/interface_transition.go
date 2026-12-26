@@ -1118,7 +1118,7 @@ func (m *Manager) preflightInterfaceTarget(
 		return err
 	}
 	launch := launchSource{env: project.Config.Env}
-	config := restoredAgentConfig(rec, project.Config)
+	config := terminalAgentConfig(rec, project.Config)
 	env, err := m.sourceRuntimeEnv(rec, launch, rec.Harness)
 	if err != nil {
 		return err
@@ -1166,7 +1166,7 @@ func (m *Manager) preflightTerminalLaunch(
 	if err != nil {
 		return err
 	}
-	config := restoredAgentConfig(rec, project.Config)
+	config := terminalAgentConfig(rec, project.Config)
 	config.Launch = m.sessionLaunchOptions(ctx, rec.ID)
 	_, launchPath, err := m.importLaunch(ctx, "preflight terminal", rec, rec.Metadata.WorkspacePath, env, false)
 	if err != nil {

@@ -649,6 +649,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}} beantwortet im Terminal nur eine Aufgabe und beendet sich dann. Wechsle im Chat dorthin, um weiterzuarbeiten.",
 	"agentSwitch.modeUnsupported": "{{agent}} kann in diesem Modus nicht laufen",
 	"agentSwitch.startsInMode": "{{agent}} kann nicht in {{mode}} laufen. Es startet in {{target}}.",
+	"chat.permissions.readOnly": "Nur lesen",
+	"chat.permissions.readOnlyNote": "Nur lesen: Fragt vor Änderungen und anderen Befehlen, wie die Sitzung, die diese gestartet hat.",
 	"agentSwitch.switchFailed": "Agentenwechsel fehlgeschlagen",
 	"agentSwitch.switchAction": "Wechseln",
 	"agentSwitch.switchingNow": "Wird gewechselt…",

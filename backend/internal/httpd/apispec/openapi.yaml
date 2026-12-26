@@ -32117,6 +32117,7 @@ components:
           - accept-edits
           - auto
           - bypass-permissions
+          - ask
           type: string
         autoCompactWindow:
           enum:

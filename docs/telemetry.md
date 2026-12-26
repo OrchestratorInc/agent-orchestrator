@@ -893,8 +893,8 @@ New (`historical: false`) PR outcomes add:
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
-| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`) when the start asked for one and, for sessions a request started, `surface` |
-| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model`, `harness_defaulted` and the step timings below. When the start named no agent, `harness_defaulted` is true and `harness` is the agent the project default resolved to, or empty when the start failed before an agent was resolved (for example, artifact output unavailable) |
+| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`) when the start asked for one and, for sessions a request started, `surface`, `permission_mode` (the mode it started in) and, when a session started it, `parent_kind`, `permission_wanted` and `permission_limit` |
+| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model`, `harness_defaulted`, `parent_kind`, `permission_wanted`, `permission_limit` and the step timings below. When the start named no agent, `harness_defaulted` is true and `harness` is the agent the project default resolved to, or empty when the start failed before an agent was resolved (for example, artifact output unavailable) |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
 
@@ -919,6 +919,11 @@ New (`historical: false`) PR outcomes add:
   `worktree_ms` (creating the git worktree), `setup_ms` (the project's Setup
   steps) and `agent_start_ms` (starting the terminal agent or the Chat
   controller).
+- When another session started this one, `parent_kind` is that session's kind,
+  `permission_wanted` is the permission the start named (`unset` for none) and
+  `permission_limit` is the loosest one it could have. Permission values are
+  `default`, `accept-edits`, `auto`, `bypass-permissions`, `ask` (Codex's
+  read-only mode), `unset` or `other`.
 - `failed_step` is `model_check`, `branch_fetch`, `worktree`, `setup`,
   `agent_start`, `prompt` or `other`.
 - `cause` is a fixed value from a closed list, never error text, paths or

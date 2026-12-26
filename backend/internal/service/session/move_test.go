@@ -653,6 +653,42 @@ func TestImportMoveReplayNeedsTheRecordedPlacement(t *testing.T) {
 	}
 }
 
+type moveChatStore struct {
+	moveStore
+	chat domain.PermissionMode
+}
+
+func (m moveChatStore) ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error) {
+	return domain.ConversationRecord{Settings: domain.ConversationSettings{ApprovalMode: m.chat}}, nil
+}
+
+func TestMoveRefusesASessionInAskMode(t *testing.T) {
+	const ask, auto = domain.PermissionModeAsk, domain.PermissionModeAuto
+	for _, tc := range []struct {
+		mode        domain.SessionMode
+		saved, chat domain.PermissionMode
+		want        string
+	}{
+		{domain.SessionModeTUI, ask, "", "MOVE_READ_ONLY_SESSION"},
+		{domain.SessionModeChat, ask, ask, "MOVE_READ_ONLY_SESSION"},
+		{domain.SessionModeChat, auto, ask, "MOVE_READ_ONLY_SESSION"},
+		{domain.SessionModeChat, ask, auto, "MOVE_NO_ORIGIN"},
+	} {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+		st.sessions["mer-2"] = domain.SessionRecord{
+			ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: tc.mode,
+			Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir(), Permissions: tc.saved},
+		}
+		svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveChatStore{moveStore{fakeStore: st}, tc.chat}})
+		_, err := svc.PreviewMove(context.Background(), "mer-2", false)
+		var refusal *apierr.Error
+		if !errors.As(err, &refusal) || refusal.Code != tc.want {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
 type failingMoveNoter struct{}
 
 func (failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, bool, int) (string, error) {

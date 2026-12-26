@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -85,6 +86,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if cfg.Harness == "" {
 		cfg.Harness = parent.Harness
 	}
+	NoteSpawnHarness(ctx, cfg.Harness)
 	if cfg.Harness == parent.Harness {
 		if cfg.AgentConfig.Model == "" {
 			cfg.AgentConfig.Model = settings.Model
@@ -118,9 +120,11 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if err != nil {
 		return fail(err)
 	}
+	ceiling := m.childPermissionCeiling(parentMode, cfg.Harness, project.Config)
+	NoteSpawnParent(ctx, parent.Kind)
+	NoteSpawnPermissions(ctx, cfg.AgentConfig.Permissions, ceiling)
 	cfg.AgentConfig.Permissions, err = clampPermission(
-		cfg.Harness, cfg.AgentConfig.Permissions, "",
-		m.childPermissionCeiling(parentMode, cfg.Harness, project.Config), m.chatPermissionModes(ctx, cfg.Harness))
+		cfg.Harness, cfg.AgentConfig.Permissions, "", ceiling, m.chatPermissionModes(ctx, cfg.Harness))
 	if err != nil {
 		return fail(err)
 	}
@@ -646,6 +650,7 @@ func (m *Manager) clampToParent(ctx context.Context, cfg ports.SpawnConfig, harn
 	if capAtAuto && permissionRank(ceiling) > permissionRank(ports.PermissionModeAuto) {
 		ceiling = ports.PermissionModeAuto
 	}
+	NoteSpawnPermissions(ctx, requested, ceiling)
 	usual := EffectiveSpawnAgentConfig(ports.SpawnConfig{Harness: harness, Kind: cfg.Kind, AgentConfig: ports.AgentConfig{
 		Permissions: appPermissions,
 	}}, project).Permissions
@@ -687,6 +692,21 @@ func (m *Manager) chatPermissionModes(ctx context.Context, harness domain.AgentH
 	return modes
 }
 
+func permissionRefusal(harness domain.AgentHarness, requested, ceiling domain.PermissionMode) error {
+	limit := string(ceiling)
+	if ceiling == ports.PermissionModeDefault {
+		limit = "asking before it acts"
+	}
+	if harness == domain.HarnessUnreal {
+		return errors.Errorf("%w: %s runs only with permissions bypassed, and the limit here is %s", ErrSpawnPermissionExceedsPolicy, harness, limit)
+	}
+	what := string(requested)
+	if domain.PortablePermissionMode(harness, requested) != requested {
+		what = fmt.Sprintf("%s, which is full access for %s,", requested, harness)
+	}
+	return errors.Errorf("%w: requested %s but the limit here is %s; leave the permission out to start within the limit", ErrSpawnPermissionExceedsPolicy, what, limit)
+}
+
 // clampPermission picks a child's mode: the one requested, else preferred, else the loosest supported, never looser than ceiling.
 func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling domain.PermissionMode, supported []domain.PermissionMode) (domain.PermissionMode, error) {
 	within := func(mode domain.PermissionMode) bool {
@@ -694,12 +714,16 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 	}
 	if requested != "" {
 		if !within(requested) {
-			return "", errors.Errorf("%w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling)
+			return "", permissionRefusal(harness, requested, ceiling)
 		}
 		return requested, nil
 	}
+	preferred = domain.AgentPermissionMode(harness, preferred)
 	if len(supported) == 0 {
 		supported = ports.PermissionModesStrictestFirst
+		if harness == domain.HarnessCodex {
+			supported = append([]domain.PermissionMode{ports.PermissionModeAsk}, supported...)
+		}
 	}
 	if preferred != "" && within(preferred) {
 		return preferred, nil

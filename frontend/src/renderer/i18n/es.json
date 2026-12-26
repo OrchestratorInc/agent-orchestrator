@@ -661,6 +661,8 @@
 	"agentSwitch.terminalOneShot": "En una terminal, {{agent}} responde una sola tarea y se cierra. Cámbiate a él en el chat para seguir trabajando.",
 	"agentSwitch.modeUnsupported": "{{agent}} no puede ejecutarse en este modo",
 	"agentSwitch.startsInMode": "{{agent}} no puede ejecutarse en {{mode}}. Se iniciará en {{target}}.",
+	"chat.permissions.readOnly": "Solo lectura",
+	"chat.permissions.readOnlyNote": "Solo lectura: pregunta antes de editar y de ejecutar otros comandos, como la sesión que inició esta.",
 	"agentSwitch.switchFailed": "No se pudo cambiar de agente",
 	"agentSwitch.switchAction": "Cambiar",
 	"agentSwitch.switchingNow": "Cambiando…",
