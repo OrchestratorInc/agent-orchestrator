@@ -74,3 +74,35 @@ func TestRecordSpawnWarningsReplacesPreviousAttempt(t *testing.T) {
 		t.Fatalf("spawn warnings = %+v, want the earlier attempt's warning replaced by none", got)
 	}
 }
+
+func TestSpawn_FailedForegroundFetchRetrySucceedsRecordsNoWarning(t *testing.T) {
+	m, st, _, ws := newManager()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Config: testRoleAgents()}
+	ws.resolved = map[string]ports.WorkspaceDefaultBranch{"/repo/mer": {Remote: "origin", Branch: "main", BaseRef: "refs/remotes/origin/main", FetchFailed: true}}
+
+	worker, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws.fetches) != 1 {
+		t.Fatalf("fetches = %d, want the synchronous retry", len(ws.fetches))
+	}
+	if got := st.sessions[worker.ID].SpawnWarnings; len(got) != 0 {
+		t.Fatalf("spawn warnings = %+v, want none after a successful retry", got)
+	}
+}
+
+func TestSpawn_FailedForegroundFetchRetryFailsRecordsOneWarning(t *testing.T) {
+	m, st, _, ws := newManager()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Config: testRoleAgents()}
+	ws.resolved = map[string]ports.WorkspaceDefaultBranch{"/repo/mer": {Remote: "origin", Branch: "main", BaseRef: "refs/remotes/origin/main", FetchFailed: true}}
+	ws.fetchErr = errors.New("remote unreachable")
+
+	worker, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.sessions[worker.ID].SpawnWarnings; len(got) != 1 {
+		t.Fatalf("spawn warnings = %+v, want exactly one warning after a failed retry", got)
+	}
+}

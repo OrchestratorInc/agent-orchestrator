@@ -3198,9 +3198,7 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 		if target.resolved.BaseRef == "" || target.resolved.Remote == "" {
 			continue
 		}
-		if target.resolved.FetchFailed {
-			warnings = append(warnings, staleBaseWarning(target.resolved, target.repoPath))
-		}
+		resolverFailed := target.resolved.FetchFailed
 		// Resolving an automatic default can itself fetch the branch; fetching
 		// it again straight after would only repeat the download.
 		if target.resolved.Fetched {
@@ -3211,11 +3209,17 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 			// A base fetched moments ago for another start of the same project is
 			// fresh enough; the refresh is best effort either way.
 			if m.defaultBranchFetchedRecently(target.repoPath, target.resolved.BaseRef) {
+				if resolverFailed {
+					warnings = append(warnings, staleBaseWarning(target.resolved, target.repoPath))
+				}
 				continue
 			}
 			// A base fetched within the fresh window starts this session as it is;
 			// the download runs in the background for the starts after it.
 			if m.defaultBranchFresh(target.repoPath, target.resolved.BaseRef) {
+				if resolverFailed {
+					warnings = append(warnings, staleBaseWarning(target.resolved, target.repoPath))
+				}
 				m.fetchDefaultBranchInBackground(project.ID, refresher, target)
 				continue
 			}

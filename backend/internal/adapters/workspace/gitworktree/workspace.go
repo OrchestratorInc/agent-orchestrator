@@ -722,7 +722,7 @@ func (w *Workspace) resolveWorkspaceProjectBase(ctx, remoteCtx context.Context, 
 		}
 		return nil
 	}
-	refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repo.repoPath, branch, repo.baseBranch, true)
+	refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repo.repoPath, branch, repo.baseBranch, !localOnly)
 	if err != nil {
 		return errors.Errorf("gitworktree: resolve workspace repo %q base: %w", repo.name, err)
 	}
