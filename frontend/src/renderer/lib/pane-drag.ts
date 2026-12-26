@@ -1,42 +1,21 @@
-import type { DropAxis, DropEdge } from "@aoagents/product-ui";
-import type { ClientRect } from "./pane-split";
+import { hideDropLine, setRowDragCursor, showDropLine, type DropAxis, type DropEdge } from "@aoagents/product-ui";
 
 /**
  * Dragging a tab out of a tab strip to split the center pane.
  *
  * A tab press starts its strip's own reorder drag. Once the pointer leaves the
  * strip vertically (or sideways, when a target takes tabs that way), or the
- * press is held still for a moment, the tab lifts
- * out (so a held tab can also be moved sideways onto another tab to merge): the strip's reorder stops, a ghost of
- * the tab follows the pointer and the drop target (the session view) shows
- * where the tab would land. Everything during the drag is imperative DOM work
- * batched to one write per frame: the ghost moves by transform, the preview
- * box only moves when the zone under the pointer changes, and React renders
- * nothing until the drop commits.
+ * press is held still for a moment, the tab lifts out (so a held tab can also
+ * be moved sideways onto another tab to merge): the strip's reorder stops, the
+ * tab stays dimmed where it is, the cursor turns to grabbing (not-allowed where
+ * nothing takes it) and the drop line marks where the tab would land, as every
+ * reorder drag does. Nothing follows the pointer, and React renders nothing
+ * until the drop commits.
  */
 
 export type PaneDropResolution = {
-	/** Viewport box the tab would occupy. */
-	rect: ClientRect;
-	/** A short line shown inside the preview, naming what releasing here does. */
-	label?: string;
-	/**
-	 * What the box stands for: a pane the tab would fill (the default), or the
-	 * gap between two tabs of a strip it would be inserted into. An insert
-	 * draws no box: `rect` is where the tab's left edge lands, the target opens
-	 * the gap itself in `show`, and the dropped ghost glides into it.
-	 */
-	kind?: "pane" | "insert";
-	/** A drop line on this edge instead of the box, for a drag that shows only the cursor and the line. */
-	line?: { target: Element; edge: DropEdge; axis: DropAxis };
-	/** Names this landing spot; `show` runs once each time it changes. */
-	id?: string;
-	/**
-	 * Makes room for the tab at this spot (a strip parting its tabs), given
-	 * the lifted tab's size. Returns the undo, run when the pointer moves to
-	 * another spot or the drag ends.
-	 */
-	show?: (ghost: { width: number; height: number }) => () => void;
+	/** Where the drop line goes: the edge of the pane, tab or strip the tab lands against. */
+	line: { target: Element; edge: DropEdge; axis: DropAxis };
 	commit: () => void;
 };
 
@@ -91,11 +70,6 @@ const HOLD_MS = 320;
 const HOLD_SLOP_PX = 5;
 /** How far a pane header moves before it lifts. */
 const LIFT_DISTANCE_PX = 4;
-/** Matches the preview's CSS fade so the nodes leave after it. */
-const FADE_MS = 150;
-/** How long a canceled drag keeps easing while the room it opened closes. */
-const SETTLE_MS = 300;
-let settleTimer: number | null = null;
 
 type ActiveDrag = {
 	key: string;
@@ -103,8 +77,6 @@ type ActiveDrag = {
 	source: HTMLElement;
 	strip: DOMRect;
 	detached: boolean;
-	grabX: number;
-	grabY: number;
 	x: number;
 	y: number;
 	startX: number;
@@ -113,14 +85,7 @@ type ActiveDrag = {
 	pressTarget: EventTarget | null;
 	holdTimer: number | null;
 	frame: number | null;
-	ghost: HTMLElement | null;
-	preview: HTMLElement | null;
-	previewShown: boolean;
-	/** The landing spot whose room is made, and how to give the room back. */
-	shownId: string | null;
-	hide: (() => void) | null;
 	sideways: boolean;
-	resolution: PaneDropResolution | null;
 	onDetach?: () => void;
 	/** A pane header lifts on the first real movement, not at the strip's edge. */
 	immediate: boolean;
@@ -134,8 +99,8 @@ export function isPaneTabDragging(): boolean {
 }
 
 /**
- * Call from a tab's pointerdown. `source` is the element that looks like the
- * tab (it is cloned for the ghost). `onDetach` stops the strip's own drag.
+ * Call from a tab's pointerdown. `source` is the tab, dimmed while it is
+ * dragged. `onDetach` stops the strip's own drag.
  */
 export function beginPaneTabDrag(
 	event: { pointerId: number; clientX: number; clientY: number; button: number; target?: EventTarget | null },
@@ -153,8 +118,6 @@ export function beginPaneTabDrag(
 		source,
 		strip,
 		detached: false,
-		grabX: 0,
-		grabY: 0,
 		x: event.clientX,
 		y: event.clientY,
 		startX: event.clientX,
@@ -162,13 +125,7 @@ export function beginPaneTabDrag(
 		pressTarget: event.target ?? null,
 		holdTimer: null,
 		frame: null,
-		ghost: null,
-		preview: null,
-		previewShown: false,
-		shownId: null,
-		hide: null,
 		sideways: !options?.immediate && leavesSideways(key),
-		resolution: null,
 		onDetach,
 		immediate: Boolean(options?.immediate),
 		cleanup: () => {},
@@ -234,55 +191,14 @@ export function beginPaneTabDrag(
 function detach(drag: ActiveDrag): void {
 	drag.detached = true;
 	drag.onDetach?.();
-	// The ghost is a copy of the tab itself at its exact size, measured from
-	// the tab's frame rather than the wrapper the press landed on.
-	const frameSelector = "[data-terminal-tab-frame], [data-pane-drag-chip]";
-	const frame = (drag.source.matches(frameSelector)
-		? drag.source
-		: drag.source.querySelector<HTMLElement>(frameSelector)) ?? drag.source;
-	const box = frame.getBoundingClientRect();
-	drag.grabX = Math.min(Math.max(drag.x - box.left, 0), box.width);
-	drag.grabY = Math.min(Math.max(drag.y - box.top, 0), box.height);
 	// Keep the pointer stream even over iframes and native-feeling surfaces.
 	try {
 		drag.source.setPointerCapture(drag.pointerId);
 	} catch {
 		// The pointer may already be released; pointerup ends the drag anyway.
 	}
-	const ghost = document.createElement("div");
-	ghost.className = "pane-drag-ghost";
-	// macOS tabs (floating bar or native fullscreen) are pills; carry that over so
-	// the ghost looks like the tab it lifted.
-	if (drag.source.closest(".center-panel-shell--tab-pills")) ghost.classList.add("center-panel-shell--tab-pills");
-	ghost.setAttribute("aria-hidden", "true");
-	ghost.style.width = `${box.width}px`;
-	ghost.style.height = `${box.height}px`;
-	const clone = frame.cloneNode(true) as HTMLElement;
-	clone.removeAttribute("id");
-	clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
-	clone.removeAttribute("data-testid");
-	ghost.appendChild(clone);
-	ghost.style.transform = ghostTransform(drag);
-	document.body.appendChild(ghost);
-	const preview = document.createElement("div");
-	preview.className = "pane-drop-preview";
-	preview.setAttribute("aria-hidden", "true");
-	document.body.appendChild(preview);
-	drag.ghost = ghost;
-	drag.preview = preview;
 	drag.source.setAttribute("data-pane-drag-source", "");
-	if (settleTimer !== null) {
-		window.clearTimeout(settleTimer);
-		settleTimer = null;
-	}
-	document.body.classList.remove("is-pane-drag-settling");
-	document.body.classList.add("is-pane-dragging");
-	// Lift on the next frame so the ghost fades and scales in from the tab.
-	requestAnimationFrame(() => ghost.setAttribute("data-lifted", ""));
-}
-
-function ghostTransform(drag: ActiveDrag): string {
-	return `translate3d(${Math.round(drag.x - drag.grabX)}px, ${Math.round(drag.y - drag.grabY)}px, 0)`;
+	setRowDragCursor("none");
 }
 
 function schedule(drag: ActiveDrag): void {
@@ -295,59 +211,14 @@ function schedule(drag: ActiveDrag): void {
 }
 
 function paint(drag: ActiveDrag): void {
-	if (drag.ghost) drag.ghost.style.transform = ghostTransform(drag);
 	const resolution = resolveDrop(drag.key, drag.x, drag.y);
-	drag.resolution = resolution;
-	showRoom(drag, resolution);
-	const preview = drag.preview;
-	if (!preview) return;
-	// A strip insert has no box of its own: the gap the strip opens is the cue.
-	if (!resolution || resolution.kind === "insert") {
-		if (drag.previewShown) preview.removeAttribute("data-visible");
-		drag.previewShown = false;
-		return;
-	}
-	// The label can change while the box stays (a pane header over its own strip).
-	if ((preview.dataset.label ?? "") !== (resolution.label ?? "")) {
-		if (resolution.label) preview.dataset.label = resolution.label;
-		else delete preview.dataset.label;
-	}
-	const { left, top, width, height } = resolution.rect;
-	const next = `${left}|${top}|${width}|${height}`;
-	if (preview.dataset.box === next && drag.previewShown) return;
-	if (!drag.previewShown) {
-		// Appear in place: no slide in from wherever the box last was.
-		preview.setAttribute("data-instant", "");
-		placePreview(preview, resolution.rect);
-		void preview.offsetWidth;
-		preview.removeAttribute("data-instant");
-		preview.setAttribute("data-visible", "");
-		drag.previewShown = true;
+	if (resolution) {
+		showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
+		setRowDragCursor("grabbing");
 	} else {
-		placePreview(preview, resolution.rect);
+		hideDropLine();
+		setRowDragCursor("none");
 	}
-	preview.dataset.box = next;
-}
-
-function showRoom(drag: ActiveDrag, resolution: PaneDropResolution | null): void {
-	const id = resolution?.show ? (resolution.id ?? "") : null;
-	if (drag.shownId === id) return;
-	drag.hide?.();
-	drag.hide = null;
-	drag.shownId = id;
-	if (id === null || !resolution?.show || !drag.ghost) return;
-	drag.hide = resolution.show({ width: drag.ghost.offsetWidth, height: drag.ghost.offsetHeight });
-}
-
-/** The preview floats a little inside the pane it stands for. */
-const PREVIEW_INSET_PX = 4;
-
-function placePreview(preview: HTMLElement, rect: ClientRect): void {
-	const inset = PREVIEW_INSET_PX;
-	preview.style.left = `${rect.left + inset}px`;
-	preview.style.top = `${rect.top + inset}px`;
-	preview.style.width = `${Math.max(0, rect.width - 2 * inset)}px`;
-	preview.style.height = `${Math.max(0, rect.height - 2 * inset)}px`;
 }
 
 function finish(drag: ActiveDrag, commit: boolean): void {
@@ -375,34 +246,7 @@ function finish(drag: ActiveDrag, commit: boolean): void {
 	// Resolve against the final pointer position, not the last painted frame.
 	const resolution = commit && !stayedPut ? resolveDrop(drag.key, drag.x, drag.y) : null;
 	drag.source.removeAttribute("data-pane-drag-source");
-	// A canceled drag closes the gap it opened smoothly: the body keeps a
-	// settling mark, which carries the same easing, until the gap has closed. A
-	// drop takes the gap away at once, as the tab itself arrives in it.
-	if (!resolution && drag.hide) {
-		document.body.classList.add("is-pane-drag-settling");
-		if (settleTimer !== null) window.clearTimeout(settleTimer);
-		settleTimer = window.setTimeout(() => {
-			settleTimer = null;
-			document.body.classList.remove("is-pane-drag-settling");
-		}, SETTLE_MS);
-	}
-	document.body.classList.remove("is-pane-dragging");
-	showRoom(drag, null);
-	const { ghost, preview } = drag;
-	if (ghost) {
-		ghost.removeAttribute("data-lifted");
-		ghost.setAttribute("data-leaving", "");
-		// Dropped between two tabs, the ghost glides into the gap as it fades,
-		// so the tab is seen going where it lands.
-		if (resolution?.kind === "insert") {
-			ghost.setAttribute("data-landing", "");
-			ghost.style.transform = `translate3d(${Math.round(resolution.rect.left)}px, ${Math.round(resolution.rect.top + (resolution.rect.height - ghost.offsetHeight) / 2)}px, 0)`;
-		}
-	}
-	preview?.removeAttribute("data-visible");
-	window.setTimeout(() => {
-		ghost?.remove();
-		preview?.remove();
-	}, FADE_MS);
+	hideDropLine();
+	setRowDragCursor(null);
 	resolution?.commit();
 }

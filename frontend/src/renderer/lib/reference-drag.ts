@@ -54,7 +54,7 @@ function highlight(target: ComposerDropTarget | undefined, reference?: DraggedRe
 }
 
 function showSplit(resolution: PaneDropResolution | undefined): void {
-	if (resolution?.line) showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
+	if (resolution) showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
 	else hideDropLine();
 }
 

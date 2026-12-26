@@ -59,7 +59,6 @@ import {
 	GROUP_KEY_PREFIX,
 	groupContaining,
 	groupTabKey,
-	halfOf,
 	layoutBoxes,
 	layoutCss,
 	leafKeys,
@@ -2622,7 +2621,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 		// A drop that would unmount a pane with an unsafe draft asks first.
 		updateGroups: changeLayout,
-		labels: { split: t("splitPane.dropSplit"), join: t("splitPane.dropJoin"), unsplit: t("splitPane.dropUnsplit") },
 	};
 	useEffect(
 		() =>
@@ -2649,12 +2647,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		order: mainAuxiliaryTabOrder,
 		setOrder: setMainAuxiliaryTabOrder,
 		closeCenterPR,
-		labels: { toSidebar: t("tabDock.toSidebar"), toCenter: t("tabDock.toCenter") },
 	};
 	useEffect(() => {
 		const removeTarget = registerPaneDropTarget(createDockDropTarget({
 			sidebarOpen: () => inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId),
-			labels: () => dockStateRef.current!.labels,
 		}));
 		// One mover for the tabs that live on either side. Beside the chat a PR's
 		// tab is `pr:<url>` and a docked panel's `pr:panel:<view>`; in the sidebar
@@ -5072,7 +5068,6 @@ type TabDockState = {
 	order: string[];
 	setOrder: (order: string[]) => void;
 	closeCenterPR: (url: string) => void;
-	labels: { toSidebar: string; toCenter: string };
 };
 
 type SplitDropState = {
@@ -5090,16 +5085,8 @@ type SplitDropState = {
 		takes: (key: string) => boolean;
 		place: (anchor: string, key: string, side: SplitSide) => void;
 	};
-	/** What releasing says, named inside the drop preview. */
-	labels: { split: string; join: string; unsplit: string };
 };
 
-/**
- * Where a dragged tab would land. Over the screen: beside the pane under the
- * pointer, on the edge it points at (an ungrouped screen counts as one pane).
- * Over the strip: onto another tab to show both together, or off its group
- * to make it a tab of its own again.
- */
 const SIDE_DROP_LINE: Record<SplitSide, { edge: DropEdge; axis: DropAxis }> = {
 	left: { edge: "before", axis: "x" },
 	right: { edge: "after", axis: "x" },
@@ -5111,6 +5098,12 @@ function paneElement(screen: HTMLElement, key: string): HTMLElement | undefined 
 	return Array.from(screen.querySelectorAll<HTMLElement>("[data-split-pane]")).find((element) => element.dataset.splitPane === key);
 }
 
+/**
+ * Where a dragged tab would land. Over the screen: beside the pane under the
+ * pointer, on the edge it points at (an ungrouped screen counts as one pane).
+ * Over the strip: onto another tab to show both together, or off its group
+ * to make it a tab of its own again.
+ */
 function resolveSplitDrop(
 	state: SplitDropState,
 	screen: HTMLElement | null,
@@ -5120,12 +5113,10 @@ function resolveSplitDrop(
 	y: number,
 ): PaneDropResolution | null {
 	if (!screen) return null;
-	// A plain box: a DOMRect's fields are prototype getters, so spreading one
-	// (as halfOf does) would drop them.
 	const bounds = screen.getBoundingClientRect();
 	const rect: ClientRect = { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height };
 	const incoming = state.incomingSession.takes(key);
-	if (y < rect.top) return incoming ? null : resolveStripDrop(state, column, rect, key, x, y);
+	if (y < rect.top) return incoming ? null : resolveStripDrop(state, column, key, x, y);
 	if (!containsPoint(rect, x, y)) return null;
 	const place = (anchor: string, edge: SplitSide) => () => {
 		if (incoming) {
@@ -5141,7 +5132,7 @@ function resolveSplitDrop(
 		if (target === key || !state.splittableKeys.has(target)) return null;
 		const edge = edgeAt(rect, x, y);
 		if (!edge) return null;
-		return { rect: halfOf(rect, edge), label: state.labels.split, line: incoming ? { target: screen, ...SIDE_DROP_LINE[edge] } : undefined, commit: place(target, edge) };
+		return { line: { target: screen, ...SIDE_DROP_LINE[edge] }, commit: place(target, edge) };
 	}
 	for (const [paneKey, box] of layoutBoxes(shown.root).leaves) {
 		const paneRect = toClientRect(rect, box);
@@ -5149,8 +5140,7 @@ function resolveSplitDrop(
 		if (paneKey === key) return null;
 		const edge = edgeAt(paneRect, x, y);
 		if (!edge) return null;
-		const line = incoming ? { target: paneElement(screen, paneKey) ?? screen, ...SIDE_DROP_LINE[edge] } : undefined;
-		return { rect: halfOf(paneRect, edge), label: state.labels.split, line, commit: place(paneKey, edge) };
+		return { line: { target: paneElement(screen, paneKey) ?? screen, ...SIDE_DROP_LINE[edge] }, commit: place(paneKey, edge) };
 	}
 	return null;
 }
@@ -5158,17 +5148,18 @@ function resolveSplitDrop(
 function resolveStripDrop(
 	state: SplitDropState,
 	column: HTMLElement | null,
-	screen: ClientRect,
 	key: string,
 	x: number,
 	y: number,
 ): PaneDropResolution | null {
 	if (!column || !containsPoint(column.getBoundingClientRect(), x, y)) return null;
-	let over: { key: string; rect: ClientRect } | undefined;
+	let over: { key: string; element: HTMLElement } | undefined;
+	let last: HTMLElement | undefined;
 	column.querySelectorAll<HTMLElement>("[data-terminal-tab-key]").forEach((element) => {
 		const box = element.getBoundingClientRect();
-		if (!over && element.dataset.terminalTabKey && containsPoint(box, x, y)) {
-			over = { key: element.dataset.terminalTabKey, rect: { left: box.left, top: box.top, width: box.width, height: box.height } };
+		if (box.width > 0) last = element;
+		if (!over && element.dataset.terminalTabKey && containsPoint({ left: box.left, top: box.top, width: box.width, height: box.height }, x, y)) {
+			over = { key: element.dataset.terminalTabKey, element };
 		}
 	});
 	const sourceGroup = groupContaining(state.groups, key);
@@ -5181,9 +5172,9 @@ function resolveStripDrop(
 		if (sessionPaneId(key)) return null;
 		// Off its group: the tab stands alone again and the rest stays on screen.
 		const remaining = leafKeys(sourceGroup.root).find((candidate) => candidate !== key);
+		if (!last) return null;
 		return {
-			rect: screen,
-			label: state.labels.unsplit,
+			line: { target: last, edge: "after", axis: "x" },
 			commit: () => {
 				state.updateGroups((current) => withoutTab(current, key));
 				if (remaining && state.selectedTabKey === key) state.selectTab(remaining);
@@ -5194,8 +5185,7 @@ function resolveStripDrop(
 	if (targetGroup) {
 		// Joining a group adds the tab as a new column beside its layout.
 		return {
-			rect: over.rect,
-			label: state.labels.join,
+			line: { target: over.element, edge: "after", axis: "x" },
 			commit: () => {
 				state.updateGroups((current) =>
 					placeInGroup(current, targetGroup, key, (root) => {
@@ -5210,8 +5200,7 @@ function resolveStripDrop(
 	const target = over.key;
 	if (!state.splittableKeys.has(target)) return null;
 	return {
-		rect: over.rect,
-		label: state.labels.join,
+		line: { target: over.element, edge: "after", axis: "x" },
 		commit: () => {
 			state.updateGroups((current) => [
 				...withoutTab(current, key),

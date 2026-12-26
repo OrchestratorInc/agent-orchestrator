@@ -5,7 +5,6 @@ import {
 	evenOutAround,
 	expandGroupTabOrder,
 	groupTabKey,
-	halfOf,
 	insertBeside,
 	layoutBoxes,
 	layoutCss,
@@ -146,10 +145,6 @@ describe("drop zones", () => {
 		expect(edgeAt(rect, 500, 60)).toBe("top");
 		expect(edgeAt(rect, 500, 640)).toBe("bottom");
 		expect(edgeAt(rect, 50, 300)).toBeNull();
-	});
-
-	it("previews the half the tab would take", () => {
-		expect(halfOf(rect, "bottom")).toEqual({ left: 100, top: 350, width: 800, height: 300 });
 	});
 });
 

@@ -98,7 +98,7 @@ describe("startReferenceDrag", () => {
 			open: vi.fn(),
 			showing: () => false,
 			focusedPaneSessionId: () => undefined,
-			dropAt: (id) => (id === "worker" ? { rect: { left: 0, top: 0, width: 10, height: 10 }, line: { target: messages, edge: "after", axis: "x" }, commit } : null),
+			dropAt: (id) => (id === "worker" ? { line: { target: messages, edge: "after", axis: "x" }, commit } : null),
 		}));
 		const worker: DraggedReference = { kind: "session", href: "ao://sessions/proj/worker", title: "Worker", provider: "codex" };
 		const row = source(worker);
