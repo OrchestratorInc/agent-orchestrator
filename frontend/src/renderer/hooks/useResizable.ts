@@ -213,11 +213,11 @@ export function useResizable({
 				dragMinRef.current = null;
 				document.body.classList.remove("is-resizing-x");
 				if (captureTarget.hasPointerCapture?.(pointerId)) captureTarget.releasePointerCapture(pointerId);
+				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
 				if (changed) {
 					preferredWidthRef.current = widthRef.current;
 					window.localStorage.setItem(storageKey, String(widthRef.current));
 				}
-				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
 				if (reclampAfterDragRef.current && !activeDragCleanupRef.current) reclamp();
 			};
 			const onEnd = (e: PointerEvent) => {
@@ -261,11 +261,11 @@ export function useResizable({
 				dragMinRef.current = null;
 				document.body.classList.remove("is-resizing-x");
 				if (captureTarget.hasPointerCapture?.(pointerId)) captureTarget.releasePointerCapture(pointerId);
+				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
 				if (expanded) {
 					preferredWidthRef.current = widthRef.current;
 					window.localStorage.setItem(storageKey, String(widthRef.current));
 				}
-				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
 				if (reclampAfterDragRef.current && !activeDragCleanupRef.current) reclamp();
 			};
 			const onEnd = (e: PointerEvent) => {
