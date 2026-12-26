@@ -531,6 +531,7 @@ export const ChatComposer = memo(function ChatComposer({
 	artifactProjectId,
 	approval,
 	elicitation,
+	requestAnnouncement,
 	skills = [],
 	skillsLoading = false,
 	skillsFailed = false,
@@ -653,6 +654,8 @@ export const ChatComposer = memo(function ChatComposer({
 	approval?: ReactNode;
 	/** A provider question, docked above the composer until it is answered. */
 	elicitation?: ReactNode;
+	/** What the pending approval or question asks, read out as it arrives; its card may not take focus. */
+	requestAnnouncement?: string;
 	/** A send is in flight. */
 	busy?: boolean;
 	/** The agent is mid-turn, so this message is held until the turn ends. */
@@ -4209,7 +4212,16 @@ export const ChatComposer = memo(function ChatComposer({
 	) : discardedUnsent ? (
 		<UnsentMessageStrip discarded onUndo={undoDiscardUnsent} />
 	) : null;
-	const elicitationEnters = useDockEntrance(elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null);
+	const elicitationKey = elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null;
+	const elicitationEnters = useDockEntrance(elicitationKey);
+	const questionHadFocus = useRef(false);
+	const attachQuestion = useCallback((dock: HTMLDivElement) => () => {
+		questionHadFocus.current = dock.contains(document.activeElement);
+	}, []);
+	useEffect(() => {
+		if (questionHadFocus.current) editor.current?.focus();
+		questionHadFocus.current = false;
+	}, [elicitationKey]);
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
 	const suggestMenuOpen = !approval && Boolean(menuShown && trigger);
 	useLayoutEffect(() => {
@@ -4255,6 +4267,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const withQueueStack = (form: ReactElement) =>
 		(
 			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
+				{requestAnnouncement ? <span role="alert" className="sr-only">{t("chat.request.waiting", { request: requestAnnouncement })}</span> : null}
 				<div ref={floatingStackRef} className="chat-composer-floating-stack">
 					{queuedDock ? (
 						<div
@@ -4268,6 +4281,8 @@ export const ChatComposer = memo(function ChatComposer({
 					) : null}
 					{elicitation ? (
 						<div
+							key={elicitationKey}
+							ref={attachQuestion}
 							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
 							data-testid="elicitation-composer-dock"
 							data-composer-float-card=""

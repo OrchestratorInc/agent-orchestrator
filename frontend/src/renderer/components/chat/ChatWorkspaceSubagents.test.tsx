@@ -463,7 +463,7 @@ describe("ChatWorkspace subagents", () => {
 				],
 			)} onDecide={vi.fn()} />);
 
-			expect(screen.getByRole("group", { name: "Approval request child-approval" })).toBeInTheDocument();
+			expect(screen.getByRole("group", { name: "Do you want to run this command?" })).toBeInTheDocument();
 			expect(screen.queryByTestId("live-working-label")).not.toBeInTheDocument();
 			openTeam();
 			expect(within(screen.getByRole("button", { name: /Fix the build/ })).getByLabelText("Working")).toBeInTheDocument();
