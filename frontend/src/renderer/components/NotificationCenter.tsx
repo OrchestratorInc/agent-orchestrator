@@ -240,6 +240,9 @@ function useNotificationTargetNavigation() {
 			if (!sessionId) return;
 			recordManualWorkerOpen(sessionId);
 			void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "session", channel, hostId === LOCAL_HOST));
+			if (notification.type === "needs_input") {
+				useUiStore.setState({ inputNotificationTarget: sessionUiKey(sessionId, hostId) });
+			}
 			navigateToSession(notification.projectId, sessionId, hostId);
 		},
 		[navigateToSession],
