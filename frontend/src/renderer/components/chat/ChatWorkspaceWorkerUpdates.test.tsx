@@ -2090,6 +2090,19 @@ describe("Orchestrator V2 chat", () => {
 			expect(workingRows()).toHaveLength(0);
 		});
 
+		it("says it is working as soon as a failed turn the user's message joined is sent again", () => {
+			const sentAgain = (items: ConversationItem[]) => {
+				const value = running("t5", items);
+				return { ...value, turns: [{ id: "t3", state: "failed" as const, requestedAt: at(3) }, { id: "t5", state: "running" as const, requestedAt: at(6), retryOfTurnId: "t3" }] };
+			};
+			const props = { wakeTurnIds: new Set(["t3"]) };
+			const view = show(sentAgain([busy, joinedBy(50)]), props);
+			expect(workingRows()).toHaveLength(1);
+			view.unmount();
+			show(sentAgain([busy]), { wakeTurnIds: new Set(["t3", "t5"]) });
+			expect(workingRows()).toHaveLength(0);
+		});
+
 		it("still says a worker chat is working", () => {
 			show(running("t3", [human("t3", 3, "Check CI"), busy]), { sessionRole: "worker", orchestratorV2: false }, false);
 			expect(workingRows()).toHaveLength(1);
