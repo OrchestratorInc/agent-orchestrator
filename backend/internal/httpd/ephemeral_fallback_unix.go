@@ -8,6 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-func isAddrInUse(err error) bool {
+// EACCES (a privileged port) is a configuration error, not a reason to move ports.
+func canRetryOnEphemeralPort(err error) bool {
 	return errors.Is(err, syscall.EADDRINUSE)
 }
