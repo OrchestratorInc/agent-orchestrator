@@ -150,7 +150,7 @@ import {
 	type AppShortcutId,
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, normalizeProjectDeepLink, normalizeSessionDeepLink } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, parseSlackReturnLink, type SlackReturn } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -5483,6 +5483,16 @@ ipcMain.handle("cloud:openSharedArtifactWindow", (_event, viewerUrl: unknown) =>
 	if (typeof viewerUrl === "string") openSharedArtifact(viewerUrl);
 });
 
+// Slack's answer to connecting a workspace (ao-app://slack), held until the
+// renderer takes it. Only the newest: an earlier one was given up.
+let pendingSlackReturn: SlackReturn | undefined;
+
+ipcMain.handle("cloud:takePendingSlackReturn", () => {
+	const answer = pendingSlackReturn;
+	pendingSlackReturn = undefined;
+	return answer ?? null;
+});
+
 function isShareDeepLink(raw: string): boolean {
 	try {
 		const url = new URL(raw);
@@ -5567,6 +5577,14 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		const contents = getShellWebContents();
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:openShareLink", url);
 		else pendingShareLink = url;
+		return;
+	}
+	if (isSlackDeepLink(url)) {
+		const answer = parseSlackReturnLink(url);
+		if (!answer) return;
+		pendingSlackReturn = answer;
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed() && !contents.isLoading()) contents.send("cloud:slackReturn");
 		return;
 	}
 	// Stripe Checkout and the Customer Portal return here (via the control

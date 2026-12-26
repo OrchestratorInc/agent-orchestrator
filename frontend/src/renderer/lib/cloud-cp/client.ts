@@ -115,6 +115,11 @@ import type { CloudCpCreditLedger,
 	CloudCpCreateAutomationRequest,
 	CloudCpUpdateAutomationRequest,
 	CloudCpServiceKeyList,
+	CloudCpConnectSlackRequest,
+	CloudCpSlackAuthorization,
+	CloudCpSlackBotResponse,
+	CloudCpSlackConnectionResponse,
+	CloudCpUpdateSlackBotRequest,
 	CloudCpSetServiceKeyComputersInput,
 	CloudCpCreateServiceKeyRequest,
 	CloudCpCreatedServiceKey,
@@ -382,6 +387,19 @@ export interface CloudCpClient {
 	createServiceKey(orgId: string, body: CloudCpCreateServiceKeyRequest, options?: CloudCpRequestOptions): Promise<CloudCpCreatedServiceKey>;
 	setServiceKeyComputers(orgId: string, keyId: string, body: CloudCpSetServiceKeyComputersInput, options?: CloudCpRequestOptions): Promise<void>;
 	revokeServiceKey(orgId: string, keyId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The caller's own Slack connection in the organization. */
+	getSlackConnection(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackConnectionResponse>;
+	/** Starts connecting Slack: the page to open in a browser. */
+	authorizeSlack(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackAuthorization>;
+	/** Finishes connecting Slack with what its page returned. */
+	connectSlack(orgId: string, body: CloudCpConnectSlackRequest, options?: CloudCpRequestOptions): Promise<CloudCpSlackConnectionResponse>;
+	disconnectSlack(orgId: string, options?: CloudCpRequestOptions): Promise<void>;
+	getSlackBot(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
+	/** Makes and installs the orchestrator's Slack app; it can take a minute or two. */
+	createSlackBot(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
+	updateSlackBot(orgId: string, projectId: string, body: CloudCpUpdateSlackBotRequest, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
+	/** forget also drops a bot whose app Slack does not let the caller delete. */
+	deleteSlackBot(orgId: string, projectId: string, options?: CloudCpRequestOptions & { forget?: boolean }): Promise<void>;
 	updateProject(
 		orgId: string,
 		projectId: string,
@@ -1487,6 +1505,20 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestVoid("PUT", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}/computers`, { body, signal: o?.signal }),
 		revokeServiceKey: (orgId, keyId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}`, { signal: o?.signal }),
+		getSlackConnection: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/slack`, { signal: o?.signal }),
+		authorizeSlack: (orgId, o) => requestJson("POST", `/orgs/${seg(orgId)}/slack/authorize`, { signal: o?.signal }),
+		connectSlack: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/slack/connection`, { body, signal: o?.signal }),
+		disconnectSlack: (orgId, o) => requestVoid("DELETE", `/orgs/${seg(orgId)}/slack`, { signal: o?.signal }),
+		getSlackBot: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/slack-bot`, { resourceForbidden: true, signal: o?.signal }),
+		createSlackBot: (orgId, projectId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/slack-bot`, { resourceForbidden: true, signal: o?.signal }),
+		updateSlackBot: (orgId, projectId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/slack-bot`, { body, resourceForbidden: true, signal: o?.signal }),
+		deleteSlackBot: (orgId, projectId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/slack-bot`, {
+				query: { forget: o?.forget ? "true" : undefined }, resourceForbidden: true, signal: o?.signal,
+			}),
 		deleteProject: (orgId, projectId, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
 				signal: o?.signal,
