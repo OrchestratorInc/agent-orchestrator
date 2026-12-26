@@ -106,19 +106,19 @@ const ANCHOR_FIRST_VISIBLE = { minIndexForVisible: 0 } as const;
 /**
  * What the list holds in place when content off screen resizes (its
  * `maintainVisibleContentPosition`): the first row in view, except on iOS while
- * it follows the newest message, where nothing needs holding because every
- * size change scrolls it to the end anyway.
+ * the chat opens, hidden, where every size change scrolls it to the end anyway.
  *
  * React Native's iOS anchor is the first view in sight, and that can be the
  * list's spacer for rows not drawn yet. A long chat opening scrolls to its end
  * before the newest rows are drawn, so it landed in the spacer below the tall
- * replies. Drawing those rows recycled the spacer as another view, and the
- * anchor read the move as the content shifting by the spacer's whole offset and
- * scrolled back by as much: up into the tall replies, where the spacer was drawn
- * again, so each follow to the end bounced back to the same place.
+ * replies, and was carried back up by the spacer's offset as they were drawn.
+ *
+ * Once open it holds even while the list follows the newest message: a flick
+ * let go near the end still follows as it coasts away, and an older page
+ * landing then threw the reader up the conversation by that page's height.
  */
-export function visibleContentAnchor(platform: string, following: boolean): typeof ANCHOR_FIRST_VISIBLE | undefined {
-	return platform === "ios" && following ? undefined : ANCHOR_FIRST_VISIBLE;
+export function visibleContentAnchor(platform: string, opened: boolean): typeof ANCHOR_FIRST_VISIBLE | undefined {
+	return platform === "ios" && !opened ? undefined : ANCHOR_FIRST_VISIBLE;
 }
 
 /**
@@ -135,6 +135,8 @@ export function openingRow(count: number, window: number): number {
 export const GLIDE_TAU_MS = 140;
 /** The fastest a glide moves, in points per millisecond, so a long one starts gently. */
 export const GLIDE_MAX_SPEED = 3;
+/** How long a glide at the end of the content waits for more: JS can hear of a new line before iOS draws it. */
+export const GLIDE_WAIT_MS = 250;
 /** The slowest, so its last few points do not crawl. */
 const GLIDE_MIN_SPEED = 0.2;
 
@@ -153,6 +155,42 @@ export function glideStep(from: number, to: number, elapsedMs: number, reach = 0
 	const eased = Math.abs(gap) * (1 - Math.exp(-elapsed / GLIDE_TAU_MS));
 	const distance = Math.min(Math.max(eased, GLIDE_MIN_SPEED * elapsed), GLIDE_MAX_SPEED * elapsed, Math.abs(gap));
 	return start + Math.sign(gap) * distance;
+}
+
+/**
+ * Where a list rests at the end of content `height` tall: `shown` is how much of
+ * it fits on screen, and `top` where the list rests when all of it fits. A glide
+ * works this out again as iOS moves the list to hold its place (see
+ * `visibleContentAnchor`), which JS can hear of before or after.
+ */
+export function contentEnd(height: number, shown: number, top: number): number {
+	"worklet";
+	return Math.max(height - shown, top);
+}
+
+/**
+ * Where a glide's step to `next` may put the list, `end` being the end of the
+ * content as it is now. JS can ask for an end the content has since shrunk
+ * from, and stepping there drew nothing at all until JS corrected it. A list
+ * already past the end still glides back to it.
+ */
+export function withinEnd(from: number, next: number, end: number): number {
+	"worklet";
+	return next > from ? Math.min(next, Math.max(end, from)) : next;
+}
+
+/** How soon after a shrink iOS makes its second move for it (see `heldAtEnd`). */
+export const SHRINK_SETTLE_MS = 50;
+
+/**
+ * Where the list belongs after content above shrank near its end. iOS pulls a
+ * list left past its end back `pulled` points, then also moves it by all that
+ * shrank to hold the first row in view, so the text dropped by `pulled`. The
+ * height is rounded, so a list within a point of its end is at it.
+ */
+export function heldAtEnd(offset: number, pulled: number, end: number): number {
+	"worklet";
+	return offset < end - 1 ? Math.min(offset + pulled, end) : offset;
 }
 
 /** Where a send's new message will be found: after the newest item the conversation had. */

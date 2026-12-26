@@ -442,6 +442,16 @@ func openingPromptSender(cfg ports.SpawnConfig, rec domain.SessionRecord) ports.
 	return sender
 }
 
+// queuedOpeningPromptSender is who wrote an asynchronous spawn's opening prompt:
+// its automation, or the session whose agent ran `ao spawn`.
+func queuedOpeningPromptSender(cfg ports.SpawnConfig) ports.PromptSender {
+	sender := automationPromptSender(cfg)
+	if cfg.SenderSessionID != "" && cfg.Transfer == nil && !cfg.MovedHere && cfg.Fork == nil {
+		sender.SessionID, sender.UserTask = cfg.SenderSessionID, true
+	}
+	return sender
+}
+
 func automationPromptSender(cfg ports.SpawnConfig) ports.PromptSender {
 	if cfg.AutomationRunID == nil {
 		return ports.PromptSender{}

@@ -9,6 +9,7 @@ import type {
 	ConversationTurn,
 	ConversationUsage,
 	DecisionOption,
+	ExcerptSnapshot,
 	FileChange,
 	MessageFile,
 	PlanStep,
@@ -176,6 +177,12 @@ function messageFiles(listed: unknown): MessageFile[] {
 	});
 }
 
+/** Where in its message a quoted text sits, when the event says so. */
+function excerptSnapshot(value: unknown): ExcerptSnapshot | undefined {
+	const snapshot = value as Partial<ExcerptSnapshot> | null | undefined;
+	return snapshot && typeof snapshot === "object" && snapshot.version === 1 && typeof snapshot.rawText === "string" ? snapshot as ExcerptSnapshot : undefined;
+}
+
 /** The quotes a person's message recorded (from the desktop): its transcript shows them beside what was typed. */
 function messageQuotes(listed: unknown): ConversationMessage["content"] {
 	if (!Array.isArray(listed)) return undefined;
@@ -183,7 +190,11 @@ function messageQuotes(listed: unknown): ConversationMessage["content"] {
 		if (!value || typeof value !== "object") return [];
 		const block = value as Payload;
 		return block.type === "excerpt" && typeof block.text === "string"
-			? [{ type: "excerpt", text: block.text, sourceMessageId: str(block.sourceMessageId), sourceRevision: typeof block.sourceRevision === "number" ? block.sourceRevision : undefined }]
+			? [{
+				type: "excerpt", text: block.text, comment: str(block.comment), annotationId: str(block.annotationId),
+				sourceMessageId: str(block.sourceMessageId), sourceRevision: typeof block.sourceRevision === "number" ? block.sourceRevision : undefined,
+				snapshot: excerptSnapshot(block.snapshot),
+			}]
 			: [];
 	});
 	return quotes.length ? quotes : undefined;

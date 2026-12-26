@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { CloudCpError } from "../lib/cloud-cp/errors";
-import { activeCloudNotification, cloudInboxQueryKey, resetCloudInboxSupport, subscribeLiveCloudNotificationEvents } from "../lib/cloud-notifications";
+import { activeCloudNotification, cloudInboxQueryKey, resetCloudInboxSupport, shouldAlertCloudNotification, subscribeLiveCloudNotificationEvents } from "../lib/cloud-notifications";
 import { isCleared, readCloudSessionMentions, useCloudNotifications } from "./useCloudNotifications";
 
 const { cloudCpMock, subscribeNotificationsMock, subscribeMyNotificationsMock } = vi.hoisted(() => ({
@@ -377,6 +377,24 @@ describe("a notification stream the control plane refuses", () => {
 		await advanceTo(at.refused + 330_000);
 		expect(subscribeMyNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 8 });
 		expect(listMyNotifications).toHaveBeenCalledTimes(inboxReads + 1);
+		stop();
+		hook.unmount();
+	});
+
+	it("publishes a mention resolved while the stream was refused as resolved, and one still waiting as it came", async () => {
+		const mention = (sequence: number, row: Partial<CloudCpNotification> = {}) => ({ ...created(sequence), notification: cloudRow({ id: `cntf_${sequence}`, type: "mentioned", status: "unread", ...row }) });
+		const events = [mention(8), mention(9), { ...mention(10, { id: "cntf_8", resolvedAt: "2026-07-21T10:01:00Z" }), kind: "notification_resolved" as const }];
+		const rows = [cloudRow({ id: "cntf_8", type: "mentioned", status: "unread", resolvedAt: "2026-07-21T10:01:00Z" }), cloudRow({ id: "cntf_9", type: "mentioned", status: "unread" })];
+		const listMyNotificationEvents = vi.fn(async (_after?: number) => (listMyNotificationEvents.mock.calls.length === 1 ? { items: events, hasMore: false } : noEvents));
+		const listMyNotifications = vi.fn(async () => (listMyNotificationEvents.mock.calls.length === 0 ? listPage(7) : { ...listPage(10), items: rows }));
+		const alerts: string[] = [];
+		const stop = subscribeLiveCloudNotificationEvents((event) => { if (shouldAlertCloudNotification(event)) alerts.push(event.notification.id); });
+		const { at, impl } = refuseFirst(meCalls, refused(300_000));
+		subscribeMyNotificationsMock.mockImplementation(impl);
+		const hook = render({ listMyNotifications, listMyNotificationEvents });
+		await until(() => listMyNotifications.mock.calls.length >= 2);
+		await advanceTo(at.refused + LATEST);
+		expect(alerts).toEqual(["cntf_9"]);
 		stop();
 		hook.unmount();
 	});
@@ -878,6 +896,42 @@ describe("a burst of stream events or hints", () => {
 		await until(() => subscribeMyNotificationsMock.mock.calls.length === 2);
 		expect(subscribeMyNotificationsMock.mock.calls[0]?.[0]).toMatchObject({ after: 7 });
 		expect(subscribeMyNotificationsMock.mock.calls[1]?.[0]).toMatchObject({ after: 9 });
+		hook.unmount();
+	});
+
+	it("alerts for what happened between two connections only when the inbox still has it to act on, with one read for all of it", async () => {
+		const mention = (sequence: number, id = `cntf_${sequence}`) => ({ ...meEvent(sequence), notification: cloudRow({ id, type: "mentioned", status: "unread" }) });
+		const row = (id: string, overrides: Partial<CloudCpNotification> = {}) => cloudRow({ id, type: "mentioned", status: "unread", ...overrides });
+		const reads = { afterReplay: 0 };
+		let replayed = false;
+		const read = vi.fn(async () => {
+			if (replayed) reads.afterReplay += 1;
+			return replayed ? { ...page(12), items: [row("cntf_10", { resolvedAt: "2026-07-21T10:01:00Z" }), row("cntf_11", { status: "read" }), row("cntf_12")] } : page(7);
+		});
+		let emit: (event: unknown) => void = () => undefined;
+		subscribeMyNotificationsMock.mockImplementation(async (options) => {
+			// The first stream gives one event and closes; the second begins with what happened since.
+			if (subscribeMyNotificationsMock.mock.calls.length === 1) {
+				options?.onEvent(meEvent(9));
+				return;
+			}
+			emit = options?.onEvent ?? emit;
+			await open(options?.signal);
+		});
+		const alerts: string[] = [];
+		const stop = subscribeLiveCloudNotificationEvents((event) => { if (shouldAlertCloudNotification(event)) alerts.push(event.notification.id); });
+		const { hook } = render({ listMyNotifications: read });
+		await until(() => subscribeMyNotificationsMock.mock.calls.length === 2);
+		await vi.advanceTimersByTimeAsync(5_000);
+		replayed = true;
+		for (const event of [mention(10), mention(11), mention(12)]) emit(event);
+		await vi.advanceTimersByTimeAsync(10);
+		expect(alerts).toEqual(["cntf_12"]);
+		expect(reads.afterReplay).toBe(1);
+		// One that happens now alerts at once, without waiting for a read.
+		emit({ ...mention(13), createdAt: new Date().toISOString() });
+		expect(alerts).toEqual(["cntf_12", "cntf_13"]);
+		stop();
 		hook.unmount();
 	});
 

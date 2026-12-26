@@ -80,6 +80,11 @@ describe("cloud control-plane binary requests", () => {
 		expect(fetchImpl).toHaveBeenCalledOnce();
 		await expect(proxy.requestBinary({ ...base, account: "" })).rejects.toThrow(/account/);
 		expect(tokenMock).not.toHaveBeenCalled();
+		credentialMock.mockResolvedValue({ token: "token-2", userId: "user-2" });
+		const rename = { baseUrl: base.baseUrl, path: "/api/cloud/v1/me/hosts/h_a", method: "PUT", body: "{}" };
+		expect((await proxy.request({ ...rename, account: "user-1" })).status).toBe(409);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		expect((await proxy.request({ ...rename, account: "user-2" })).status).toBe(200);
 	});
 
 	it("refuses a text body and a path outside the API, and answers a body over the limit with a message, unsent", async () => {

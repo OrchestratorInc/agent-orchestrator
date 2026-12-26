@@ -95,8 +95,12 @@ describe("usePullRequestLinkOpen", () => {
 		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
 	});
 
-	it("offers nothing for a Cloud chat", () => {
+	it("opens only a Cloud chat's own PR", () => {
 		const current = session("s1", [own], { cloud: { orgId: "org" } as WorkspaceSession["cloud"] });
-		expect(renderOpen(current, [current])).toBeUndefined();
+		const open = renderOpen(current, [current, session("s2", [other])]);
+		expect(open?.(own)).toBe(true);
+		expect(prTabs("s1")).toMatchObject({ sidebar: { url: own } });
+		expect(open?.(other)).toBe(false);
+		expect(navigateToSession).not.toHaveBeenCalled();
 	});
 });

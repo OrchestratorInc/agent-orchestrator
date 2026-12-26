@@ -59,6 +59,7 @@ import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { isHostLocalWebLink } from "../../lib/loopback";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
@@ -272,6 +273,29 @@ export function ChatSubagentLinks({ open, children }: { open: (sessionId: string
 		}),
 		[parent, open],
 	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+}
+/** Opens the links to one session through `open`: a sender on another host, which this chat's links can't reach. */
+export function ChatSessionLinkOpener({ projectId, sessionId, open, children }: { projectId: string; sessionId: string; open: () => void; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(
+		() => ({
+			...parent,
+			openSession: (url: string, options?: SessionOpenOptions) => {
+				const target = parseSessionLink(url);
+				if (target?.projectId === projectId && target.sessionId === sessionId) open();
+				else if (options) parent.openSession?.(url, options);
+				else parent.openSession?.(url);
+			},
+		}),
+		[parent, projectId, sessionId, open],
+	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+}
+/** Session links inside preview their session from another host's list. */
+export function ChatLinkHost({ hostId, children }: { hostId: string; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(() => ({ ...parent, sessionLinkHostId: hostId, sessionLinkSourceKind: undefined }), [parent, hostId]);
 	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
 }
 const EMPTY_WORKSPACE_PATHS: string[] = [];
@@ -510,21 +534,25 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				extra={
 					// Always shown, like every box's copy.
 					<div className="flex items-center gap-0.5">
-						<Button
-							type="button"
-							variant="quiet"
-							size="icon-xs"
-							onClick={() => {
-								preferredWrap = !wrap;
-								setWrap(!wrap);
-							}}
-							aria-pressed={wrap}
-							aria-label="Wrap long lines"
-							title="Wrap long lines"
-							className="[&_svg]:size-icon-sm"
-						>
-							<WrapText aria-hidden="true" />
-						</Button>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									type="button"
+									variant="quiet"
+									size="icon-xs"
+									onClick={() => {
+										preferredWrap = !wrap;
+										setWrap(!wrap);
+									}}
+									aria-pressed={wrap}
+									aria-label="Wrap long lines"
+									className="[&_svg]:size-icon-sm"
+								>
+									<WrapText aria-hidden="true" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">Wrap long lines</TooltipContent>
+						</Tooltip>
 						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" />
 					</div>
 				}
@@ -765,17 +793,15 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 		if (!cached && loadable) preloadLinkFavicon(href);
 	}, [cached, href, loadable]);
 	return (
-		<span
-			aria-hidden="true"
-			data-link-favicon=""
-			className="me-1 inline-flex size-icon-sm select-none align-[-0.15em] text-muted-foreground"
-		>
-			<LinkFavicon
-				faviconUrl={favicons?.faviconUrl}
-				faviconDarkUrl={favicons?.faviconDarkUrl}
-				pending={cachedState === undefined && loadable}
-				className="size-icon-sm shrink-0"
-			/>
+		<span aria-hidden="true" data-link-favicon="" className="select-none whitespace-nowrap">
+			<span className="me-1 inline-flex size-icon-sm align-[-0.15em] text-muted-foreground">
+				<LinkFavicon
+					faviconUrl={favicons?.faviconUrl}
+					faviconDarkUrl={favicons?.faviconDarkUrl}
+					pending={cachedState === undefined && loadable}
+					className="size-icon-sm shrink-0"
+				/>
+			</span>
 		</span>
 	);
 }
@@ -1428,10 +1454,9 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 					<li key={href} className="w-40 min-w-0">
 						<HoverCard>
 							<HoverCardTrigger asChild>
-								<button
-									type="button"
+								<Pressable
 									onClick={() => openSession?.(href)}
-									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:bg-interactive-hover"
+									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 								>
 									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
 										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
@@ -1441,7 +1466,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 										<span className="min-w-0 flex-1 truncate text-xs text-foreground">{artifact.name}</span>
 										<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
 									</span>
-								</button>
+								</Pressable>
 							</HoverCardTrigger>
 							<ArtifactLinkPreviewCard href={href} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 						</HoverCard>

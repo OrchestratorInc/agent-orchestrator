@@ -526,6 +526,11 @@ export function isOrchestratorSession(session: Pick<WorkspaceSession, "id" | "ki
 	return session.kind === "orchestrator" || session.id.endsWith("-orchestrator");
 }
 
+/** An orchestrator in Orchestrator V2 works out of sight: nothing says it is working, only that it is typing in its chat. */
+export function worksOutOfSight(session: Pick<WorkspaceSession, "id" | "kind" | "cloud">, v2: boolean): boolean {
+	return isOrchestratorSession(session) && (session.cloud ? session.cloud.orchestratorV2 === true : v2);
+}
+
 /**
  * The project's LIVE orchestrator, if any. Terminated orchestrator rows stay in
  * the session list (the daemon returns all sessions, ordered by spawn number),

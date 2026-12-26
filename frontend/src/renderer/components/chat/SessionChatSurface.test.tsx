@@ -83,6 +83,7 @@ const {
 		isLoading: false,
 		unavailable: undefined as { message: string } | undefined,
 		error: undefined as string | undefined,
+		refreshError: undefined as string | undefined,
 		hasOlder: false,
 		isLoadingOlder: false,
 		loadOlder: vi.fn(),
@@ -241,7 +242,9 @@ vi.mock("./ChatWorkspace", async () => {
 			welcomeHeading,
 			onRollback,
 			onPromoteQueuedTurn,
+			hostAway,
 		}: {
+			hostAway?: boolean;
 			connectorsMenu?: (fullscreenSurface: HTMLElement | null) => ReactNode;
 			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
@@ -335,6 +338,7 @@ vi.mock("./ChatWorkspace", async () => {
 						Open report link
 					</button>
 					{shellTarget ? <div data-testid="shell-target">{shellTarget.handleId}</div> : null}
+					<div data-testid="host-away">{String(Boolean(hostAway))}</div>
 				</div>
 			);
 		},
@@ -342,6 +346,9 @@ vi.mock("./ChatWorkspace", async () => {
 });
 
 import { sessionUiKey } from "../../lib/hosts";
+import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
+import { publishSavedRemoteHosts } from "../../lib/saved-remote-hosts";
+import type { RemoteHost } from "../../hooks/useRemoteHosts";
 import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { SessionChatSurface } from "./SessionChatSurface";
 import { rememberLaunchSettings } from "./LaunchSettingsBar";
@@ -396,6 +403,7 @@ beforeEach(() => {
 	conversationState.isLoading = false;
 	conversationState.unavailable = undefined;
 	conversationState.error = undefined;
+	conversationState.refreshError = undefined;
 	conversationState.hasOlder = false;
 	conversationState.isLoadingOlder = false;
 	conversationState.loadOlder = vi.fn();
@@ -466,6 +474,41 @@ describe("SessionChatSurface recovery", () => {
 		};
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		expect(conversationCommandArgs.at(-1)).toEqual([session.id, undefined, false, true, "turn-1"]);
+	});
+});
+
+describe("SessionChatSurface on a host that missed its checks", () => {
+	const view = (client: QueryClient, missedCheck: boolean) => {
+		const hosts: RemoteHost[] = [{ hostId: "h_air", label: "Air", url: "https://air.example.test", status: "connected", ...(missedCheck ? { missedCheck: true as const } : {}) }];
+		act(() => publishSavedRemoteHosts(hosts));
+		return (
+			<Wrapper client={client}>
+				<ShellProvider value={{ remoteHosts: hosts, remoteHostsSettled: true } as unknown as ShellContextValue}>
+					<SessionChatSurface session={session} hostId="h_air" daemonReady />
+				</ShellProvider>
+			</Wrapper>
+		);
+	};
+	afterEach(() => { publishSavedRemoteHosts([]); });
+
+	it("says the host is reconnecting instead of showing the failed read, until the host answers again", () => {
+		conversationState.snapshot = snapshotFor(session.id);
+		conversationState.refreshError = "Could not load this remote conversation.";
+		const client = new QueryClient();
+		const { rerender } = render(view(client, true));
+		expect(screen.queryByText("Could not load this remote conversation.")).toBeNull();
+		expect(screen.getByTestId("host-away")).toHaveTextContent("true");
+		rerender(view(client, false));
+		expect(screen.getByText("Could not load this remote conversation.")).toBeVisible();
+		expect(screen.getByTestId("host-away")).toHaveTextContent("false");
+	});
+
+	it("shows the reconnecting page, not an error, for a chat with nothing kept", () => {
+		conversationState.snapshot = undefined;
+		conversationState.error = "Failed to fetch";
+		render(view(new QueryClient(), true));
+		expect(screen.getByRole("heading", { name: "Reconnecting to Air…" })).toBeVisible();
+		expect(screen.queryByText("Failed to fetch")).toBeNull();
 	});
 });
 

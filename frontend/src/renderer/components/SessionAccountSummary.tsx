@@ -88,10 +88,14 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 	};
 
 
+	const movedFrom = settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
+		? label(accountMove?.sourceAccountId)
+		: "";
+	const movedTo = movedFrom ? label(currentId) : "";
 	const status = moving
 		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })
-		: settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
-			? t("settings.agentAccounts.moved", { from: label(accountMove?.sourceAccountId), to: label(currentId) })
+		: movedFrom && movedFrom !== movedTo
+			? t("settings.agentAccounts.moved", { from: movedFrom, to: movedTo })
 			: settledPhase === "failed" || settledPhase === "recovery_required"
 				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
 				: "";
@@ -267,10 +271,14 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		moveRef.current = move;
 	});
 
+	const movedFrom = settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
+		? label(accountMove?.sourceAccountId)
+		: "";
+	const movedTo = movedFrom ? label(currentId) : "";
 	const status = moving
 		? t("settings.agentAccounts.switching", { email: label(accountMove?.targetAccountId) })
-		: settledPhase === "completed" && accountMove?.targetAccountId === currentId && !messagedSinceMove
-			? t("settings.agentAccounts.moved", { from: label(accountMove?.sourceAccountId), to: label(currentId) })
+		: movedFrom && movedFrom !== movedTo
+			? t("settings.agentAccounts.moved", { from: movedFrom, to: movedTo })
 			: settledPhase === "failed" || settledPhase === "recovery_required"
 				? accountMove?.errorDetail || t("settings.agentAccounts.switchFailed")
 				: "";

@@ -11,12 +11,13 @@ const nav = vi.hoisted(() => ({
 	key: "root" as string | undefined,
 	push: vi.fn(),
 	replace: vi.fn(),
+	dismissTo: vi.fn(),
 	resolveSaved: (_href: string | null) => {},
 	setCurrentPage: vi.fn(),
 }));
 
 vi.mock("expo-router", () => ({
-	useRouter: () => ({ push: nav.push, replace: nav.replace }),
+	useRouter: () => ({ push: nav.push, replace: nav.replace, dismissTo: nav.dismissTo }),
 	usePathname: () => nav.pathname,
 	useSegments: () => nav.segments,
 	useGlobalSearchParams: () => nav.params,
@@ -53,6 +54,7 @@ beforeEach(() => {
 	nav.key = "root";
 	nav.push.mockClear();
 	nav.replace.mockClear();
+	nav.dismissTo.mockClear();
 	act(() => {
 		renderer = create(createElement(UpdateRouteKeeper));
 	});
@@ -79,6 +81,23 @@ describe("UpdateRouteKeeper restore", () => {
 		await storageAnswers("/settings/theme");
 		expect(nav.push).not.toHaveBeenCalled();
 		expect(nav.replace).not.toHaveBeenCalled();
+	});
+
+	it("goes back to the board when a restart there came back on an old link", async () => {
+		act(() => renderer.unmount());
+		nav.pathname = "/session/old";
+		nav.segments = ["session", "[id]"];
+		nav.params = { id: "old" };
+		act(() => { renderer = create(createElement(UpdateRouteKeeper)); });
+		await storageAnswers("/");
+		expect(nav.dismissTo).toHaveBeenCalledWith("/");
+		expect(nav.replace).not.toHaveBeenCalled();
+	});
+
+	it("does nothing when a restart on the board landed on the board", async () => {
+		await storageAnswers("/");
+		expect(nav.push).not.toHaveBeenCalled();
+		expect(nav.dismissTo).not.toHaveBeenCalled();
 	});
 
 	it("does nothing when no page was saved", async () => {

@@ -60,7 +60,6 @@ const DAEMON_PATHS: Record<string, string> = {
 /** `<file>#<enclosing function>` -> why a setInterval in a file that uses the control plane client reads nothing from it. */
 const TIMERS: Record<string, string> = {
 	"components/SessionInspector.tsx#useNowWhile": "Ticks a clock on screen while a review runs; it reads nothing.",
-	"components/SessionView.tsx#SessionView": "Renews the chat view lease on the session's host (the local daemon or a remote host).",
 	"components/TerminalPane.tsx#TerminalBootStatus": "Animates the boot spinner; it reads nothing.",
 	"components/cloud-suggestions/CloudSuggestionsHost.tsx#CloudSuggestionsHost": "Evaluates suggestion rules on what this computer already holds.",
 	"hooks/useRemoteHosts.ts#useRemoteHosts": "Reconnects saved hosts that are offline; the account's machines are read on a cloud ticker.",

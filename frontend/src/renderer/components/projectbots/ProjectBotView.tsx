@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
@@ -15,7 +15,7 @@ import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { useShellMaybe } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
-import { newestActiveOrchestrator, type WorkspaceSummary } from "../../types/workspace";
+import { newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
@@ -44,6 +44,10 @@ export function useProjectWorkspace(projectId: string, hostId?: string): { works
 		// The Cloud projects arrive after this machine's: one not found yet may be among them.
 		loading: hostId ? remote.isLoading || (!workspace && (remote.isFetching || (connected && remote.isPending))) : local.isLoading || (!workspace && cloudLoading),
 	};
+}
+
+function listedCloudHomeKept(session: WorkspaceSession): boolean {
+	return !session.cloud || ["running", "paused"].includes(session.cloud.desiredState ?? "running");
 }
 
 /**
@@ -92,17 +96,25 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const target = orchestratorTargetOf(workspace, hostId);
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
-	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, mode === "v2" && workspace?.cloudOrchestratorMode === "v1");
+	const switchesToV2 = mode === "v2" && workspace?.cloudOrchestratorMode === "v1";
+	const ensure = useEnsureChatOrchestrator(projectId, target, Boolean(bot) && !offline && !guest, switchesToV2);
 	useMarkOrchestratorSetUp(offline || guest ? undefined : bot, projectId, target);
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
-	// Until ensure-chat answers, the orchestrator it would answer with: the newest live one, already in Chat.
-	const listedHome = target.cloudOrgId ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
-	const listedHomeId = listedHome?.mode === "chat" ? listedHome.id : "";
+	// Until ensure-chat answers, or while the host is away, the orchestrator it would answer with: the newest live one, already in Chat.
+	// A Cloud project it first switches to V2 waits for its answer.
+	const listedHome = switchesToV2 ? undefined : newestActiveOrchestrator(workspace?.sessions ?? []);
+	const listedHomeId = listedHome?.mode === "chat" && listedCloudHomeKept(listedHome) ? listedHome.id : "";
+	// An ensure-chat error from before the host dropped says nothing once it is back, until ensure-chat answers again.
+	const ensureKey = `${orchestratorTargetKey(target)}:${projectId}`;
+	const [errorsAtDrop, setErrorsAtDrop] = useState<{ key: string; count: number }>();
+	const heldSinceDrop = errorsAtDrop?.key === ensureKey;
+	if (offline && !heldSinceDrop) setErrorsAtDrop({ key: ensureKey, count: ensure.errorUpdateCount });
+	else if (!offline && errorsAtDrop && heldSinceDrop && (ensure.data !== undefined || ensure.errorUpdateCount > errorsAtDrop.count)) setErrorsAtDrop(undefined);
 	const homeId = guest
 		? guestHomeId
 		: ensure.data?.state === "ready"
 			? ensure.data.session?.id ?? ""
-			: ensure.data === undefined && !ensure.error ? listedHomeId : "";
+			: offline || (ensure.data === undefined && (!ensure.error || heldSinceDrop)) ? listedHomeId : "";
 	// Another window can restart or switch the orchestrator after ready; ask
 	// again once the one this view is bound to stops being a live Chat session.
 	const homeStillLive = workspace?.sessions.some((session) =>

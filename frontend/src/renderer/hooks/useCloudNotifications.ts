@@ -444,7 +444,8 @@ function subscribeHintsOnce(refresh: () => void): () => void {
  * one, after the sequence of a fresh inbox read, so it carries only events
  * newer than what the list shows. It never opens without one: the control
  * plane would replay every past event. Every event it delivers is published
- * for desktop alerts and for prefetching the session a mention points at. The
+ * for desktop alerts and for prefetching the session a mention points at; one
+ * from before the connection as its row is now (publishLate). The
  * list and the views an event touches are read again through coalescedRefresh,
  * so a burst of events or hints is one read of each and one after it. A refused
  * stream waits out its Retry-After, reading the events meanwhile
@@ -467,6 +468,27 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 			refresh();
 			rereadViews();
 		};
+		const readInbox = (staleTime: number) => queryClient.fetchQuery({
+			queryKey: key,
+			queryFn: () => probeCloudInbox(base, () => client.listMyNotifications({ status: "all" })),
+			staleTime,
+		});
+		/**
+		 * Publishes an event that happened before this app heard of it. It says how
+		 * its row was then: someone may have resolved or read it since, and nothing
+		 * should alert for that, so the row goes out as an inbox read from after
+		 * `since` shows it. The events of one replay share that read, which joins the
+		 * one they asked for. Without an answer the row goes out as it came.
+		 */
+		const publishLate = async (event: CloudCpNotificationEvent, since: number) => {
+			let notification = event.notification;
+			if (event.kind === "notification_created") {
+				const page = await readInbox(Math.max(0, Date.now() - since)).catch(() => undefined);
+				const row = page?.items.find((item) => item.id === notification.id);
+				if (row) notification = { ...notification, status: row.status, resolvedAt: row.resolvedAt };
+			}
+			if (!controller.signal.aborted) publishLiveCloudNotificationEvent({ ...event, notification });
+		};
 		const run = async () => {
 			let delay = STREAM_RETRY_MS;
 			// The newest event heard, over the stream or while a refused one waited:
@@ -476,12 +498,7 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 				let after = lastSeen;
 				if (after === undefined) {
 					try {
-						const page = await queryClient.fetchQuery({
-							queryKey: key,
-							queryFn: () => probeCloudInbox(base, () => client.listMyNotifications({ status: "all" })),
-							staleTime: STREAM_CURSOR_MAX_AGE_MS,
-						});
-						after = page.latestSequence;
+						after = (await readInbox(STREAM_CURSOR_MAX_AGE_MS)).latestSequence;
 					} catch {
 						// Read again after the pause below.
 					}
@@ -491,6 +508,7 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 				let refusedFor = 0;
 				if (after !== undefined) {
 					const from = after;
+					const openedAt = Date.now();
 					await subscribeMyNotificationEventsBridged({
 						baseUrl: base,
 						after: from,
@@ -499,7 +517,9 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 							lastSeen = Math.max(lastSeen ?? from, event.sequence);
 							take(event);
 							reread();
-							publishLiveCloudNotificationEvent(event);
+							// A connection that resumes first delivers what happened while there was none.
+							if (Date.parse(event.createdAt) < openedAt) void publishLate(event, openedAt);
+							else publishLiveCloudNotificationEvent(event);
 						},
 						onError: (error) => { failed = true; refusedFor = refusedForMs(error); },
 					});
@@ -523,7 +543,8 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 						cursor = newestSequence(events, cursor);
 						for (const event of events) take(event);
 						reread();
-						for (const event of events) publishLiveCloudNotificationEvent(event);
+						const readAt = Date.now();
+						for (const event of events) void publishLate(event, readAt);
 					},
 					readList: refresh,
 				});
