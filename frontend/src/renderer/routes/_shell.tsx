@@ -1623,6 +1623,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// self-serve org; any other org has no plans and lands on general settings.
 	useEffect(
 		() => aoBridge.app.onOpenSettingsShortcut((section) => {
+			// Reopening Settings remounts its page and would drop what is typed in Add host.
+			if (section === "remoteHosts" && useUiStore.getState().remoteHostsPageOpen) return;
 			const billing = section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve";
 			if (billing) noteUpgradeSource("checkout_return");
 			useUiStore.getState().openGlobalSettings(billing ? "billing" : section === "remoteHosts" ? "remoteHosts" : undefined);

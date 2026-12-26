@@ -86,6 +86,7 @@ it("takes a link that arrives while Remote hosts is open", async () => {
 it("asks before a link replaces what is in the form", async () => {
 	renderSettings();
 	await waitFor(() => expect(remotes.addLinkListener).not.toBeNull());
+	expect(useUiStore.getState().remoteHostsPageOpen).toBe(true);
 	const name = screen.getByRole("textbox", { name: "Name" });
 	const address = screen.getByRole("textbox", { name: "Address" });
 	fireEvent.change(name, { target: { value: "mine" } });

@@ -32,6 +32,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const setAutoUpdate = useUiStore((state) => state.setAutoUpdateRemoteHosts);
 	const syncHarnessUpdates = useUiStore((state) => state.syncHarnessUpdates);
 	const setSyncHarnessUpdates = useUiStore((state) => state.setSyncHarnessUpdates);
+	const setPageOpen = useUiStore((state) => state.setRemoteHostsPageOpen);
 	const { status, signIn } = useCloudSession();
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
@@ -78,6 +79,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		// The bridge is fixed for the lifetime of this Settings page.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [status]);
+
+	useEffect(() => {
+		setPageOpen(true);
+		return () => setPageOpen(false);
+	}, [setPageOpen]);
 
 	const formInUse = busy || editing !== null || label !== "" || url !== "" || password !== "";
 	useEffect(() => {
