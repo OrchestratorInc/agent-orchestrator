@@ -29,6 +29,13 @@ import (
 
 const handshakeTimeout = ports.ChatStartHandshakeLimit
 
+// PromptErrorTracker records per-prompt state before ACP session/prompt runs
+// and can restate a non-cancelled failure from that prompt.
+type PromptErrorTracker interface {
+	PromptStarted()
+	PromptFailed(err error, answered bool) error
+}
+
 // Launch describes one ACP agent process. Command may be either AO's packaged
 // protocol bridge or the exact user-installed provider executable resolved by
 // the existing agent plugin.
@@ -239,6 +246,10 @@ type Config struct {
 	// reply text or tool call. A nil result keeps the generic error, and an
 	// authentication refusal never reaches it.
 	PromptErrorFailure func(err error, answered bool) error
+	// LaunchPromptErrorTracker builds a per-launch tracker that snapshots state
+	// before each session/prompt and can restate a non-cancelled prompt error.
+	// When set, it replaces PromptErrorFailure for that launch.
+	LaunchPromptErrorTracker func(cfg LaunchConfig) PromptErrorTracker
 	// CompactionMessage recognizes reply text an agent sends to report its own
 	// compaction (Qwen Code), given the chunk's text and `_meta`. A recognized
 	// chunk is kept out of the reply and drives the turn's compaction row.
@@ -1460,6 +1471,9 @@ func (d *Driver) initialize(
 	conv.promptFailureCode = d.cfg.PromptFailureCode
 	conv.sessionPromptResponseFailure = d.cfg.SessionPromptResponseFailure
 	conv.promptErrorFailure = d.cfg.PromptErrorFailure
+	if d.cfg.LaunchPromptErrorTracker != nil {
+		conv.promptErrorTracker = d.cfg.LaunchPromptErrorTracker(cfg)
+	}
 	conv.sessionCloseWait = d.cfg.SessionCloseWait
 	conv.hibernationCheck = d.cfg.CanHibernate
 	conv.storedSubagents, conv.storedLaunch = d.cfg.StoredSubagents, cfg

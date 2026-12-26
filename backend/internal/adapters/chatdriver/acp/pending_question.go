@@ -229,6 +229,9 @@ func (c *conversation) runQuestionContinuation(
 			}
 		}
 	}
+	if c.promptErrorTracker != nil {
+		c.promptErrorTracker.PromptStarted()
+	}
 	resp, err := c.conn.Prompt(ctx, req)
 	if c.promptReturned != nil {
 		c.promptReturned(0)

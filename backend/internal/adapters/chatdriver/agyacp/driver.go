@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -69,6 +70,7 @@ func New(plugin Plugin, log *slog.Logger) ports.ChatDriver {
 }
 
 func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Config {
+	var launchLogs sync.Map
 	return acpdriver.Config{
 		Harness:     domain.HarnessAgy,
 		HideCommand: hiddenCommands,
@@ -132,8 +134,14 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 					}
 					logPath = ""
 				}
+				if logPath != "" {
+					launchLogs.Store(cfg.SessionID, logPath)
+				} else {
+					launchLogs.Store(cfg.SessionID, "")
+				}
 				return acpdriver.Launch{Command: target.path, Args: cliLaunchArgs(env, resolve.getenv, logPath), Env: env}, nil
 			}
+			launchLogs.Store(cfg.SessionID, "")
 			if env[harnessPathEnvVar] == "" {
 				if harness := resolve.harnessPath(target.path); harness != "" {
 					env[harnessPathEnvVar] = harness
@@ -155,6 +163,9 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		SplitModelVariant:  splitModelVariant,
 		SessionPreamble:    sessionPreamble,
 		PromptErrorFailure: promptErrorFailure,
+		LaunchPromptErrorTracker: func(cfg acpdriver.LaunchConfig) acpdriver.PromptErrorTracker {
+			return newPromptErrorTracker(resolveLaunchLogPath(&launchLogs, cfg))
+		},
 		// Every request Antigravity raises is answered by the user, except under
 		// `agy acp` in AO's auto modes (see permissionPolicy). AO never selects
 		// allow_always, which would let a cached grant survive a later switch to
