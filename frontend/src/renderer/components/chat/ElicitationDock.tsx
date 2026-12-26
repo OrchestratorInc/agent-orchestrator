@@ -898,7 +898,12 @@ function FormField({
 						{required ? " *" : ""}
 					</label>
 					<span className="min-w-0 flex-1">
-						<Input {...answer} {...bounds} />
+						<input
+							{...answer}
+							{...bounds}
+							placeholder="Or type your own answer"
+							className="h-7 w-full min-w-0 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
+						/>
 					</span>
 					<ShortcutCaps keys={["0"]} />
 				</div>
