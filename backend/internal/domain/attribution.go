@@ -65,3 +65,19 @@ type AutoSpawnPause struct {
 	Failures  int          `json:"failures"`
 	PausedAt  time.Time    `json:"pausedAt"`
 }
+
+// AutoSpawnStreak is a stored run of identical failed automatic starts for one launch configuration.
+type AutoSpawnStreak struct {
+	ProjectID    ProjectID
+	AutomationID AutomationID
+	Harness      AgentHarness
+	Model        string
+	Effort       string
+	Kind         SessionKind
+	Settings     string
+	ErrorCode    string
+	Message      string
+	Failures     int
+	FailedAt     time.Time
+	PausedAt     time.Time
+}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,18 @@ const autoSpawnCooldown = 30 * time.Minute
 // fail several in a few milliseconds; those count once per poll. Schedules
 // retry every 15s tick, so each of their failures still counts.
 const autoSpawnFailureSpacing = 10 * time.Second
+
+// Stored streaks idle this long, or pauses this long past cooldown, are pruned.
+const autoSpawnStaleAfter = 24 * time.Hour
+
+const autoSpawnStoreTimeout = 5 * time.Second
+
+const autoSpawnStoreRetry = 10 * time.Second
+
+// The store keeps milliseconds, and the desktop keys pause acknowledgements on pausedAt.
+func autoSpawnTime(now time.Time) time.Time {
+	return now.Truncate(time.Millisecond)
+}
 
 // agentSpawnFailureWindow is the span an agent's identical
 // launch-configuration failures must fall within to count as one streak.
@@ -87,22 +101,170 @@ type autoSpawnStreak struct {
 	settings string    // the project's agent settings when the streak began
 	pausedAt time.Time
 	probing  bool
+	stored   bool // a row may exist in the store
+	restored bool // read from the store and unchanged since
 }
 
-// autoSpawnBreaker counts consecutive automatic start failures.
-// ponytail: in memory, so a daemon restart allows three more attempts;
-// persist it if restart loops turn out to matter.
+type autoSpawnStreakStore interface {
+	ListAutoSpawnStreaks(ctx context.Context) ([]domain.AutoSpawnStreak, error)
+	SaveAutoSpawnStreak(ctx context.Context, streak domain.AutoSpawnStreak) error
+	DeleteAutoSpawnStreak(ctx context.Context, streak domain.AutoSpawnStreak) error
+	PruneAutoSpawnStreaks(ctx context.Context, failedBefore, pausedBefore time.Time) error
+}
+
+// autoSpawnBreaker writes every change through to store, read once on first use.
 type autoSpawnBreaker struct {
 	mu      sync.Mutex
 	streaks map[autoSpawnKey]*autoSpawnStreak
+	store   autoSpawnStreakStore
+	ctx     context.Context
+	logger  *slog.Logger
+	loaded  bool
+	// Failed writes, retried later; starts never wait on a down store.
+	unsaved      map[autoSpawnKey]*autoSpawnStreak
+	undeleted    map[autoSpawnKey]bool
+	retryAt      time.Time
+	loadAt       time.Time
+	manualClears []autoSpawnManualClear
+}
+
+type autoSpawnManualClear struct {
+	key      autoSpawnKey
+	settings string
+}
+
+func (c autoSpawnManualClear) covers(key autoSpawnKey, settings string) bool {
+	return c.key.sameLaunch(key) && c.settings == settings
+}
+
+func (b *autoSpawnBreaker) load(ctx context.Context, now time.Time) {
+	if b.streaks == nil {
+		b.streaks = map[autoSpawnKey]*autoSpawnStreak{}
+	}
+	if b.store == nil || b.loaded || now.Before(b.loadAt) {
+		return
+	}
+	if err := b.store.PruneAutoSpawnStreaks(ctx, now.Add(-autoSpawnStaleAfter), now.Add(-autoSpawnCooldown-autoSpawnStaleAfter)); err != nil {
+		b.warn("prune", err)
+	}
+	rows, err := b.store.ListAutoSpawnStreaks(ctx)
+	if err != nil {
+		b.warn("load", err)
+		b.loadAt = now.Add(autoSpawnStoreRetry)
+		return
+	}
+	b.loaded = true
+	clears := b.manualClears
+	b.manualClears = nil
+	for _, row := range rows {
+		key := autoSpawnKey{project: row.ProjectID, automation: row.AutomationID, harness: row.Harness, model: row.Model, effort: row.Effort, kind: row.Kind}
+		if live, ok := b.streaks[key]; ok {
+			// Memory wins; ending it must still delete the row.
+			live.stored = true
+			continue
+		}
+		if b.undeleted[key] {
+			continue // ended while its row could not be deleted; retry does it
+		}
+		if slices.ContainsFunc(clears, func(c autoSpawnManualClear) bool { return c.covers(key, row.Settings) }) {
+			b.delete(ctx, key)
+			continue
+		}
+		b.streaks[key] = &autoSpawnStreak{code: row.ErrorCode, message: row.Message, count: row.Failures, failedAt: row.FailedAt, settings: row.Settings, pausedAt: row.PausedAt, stored: true, restored: true}
+	}
+}
+
+func (b *autoSpawnBreaker) retry(ctx context.Context, now time.Time) {
+	if b.store == nil || len(b.unsaved)+len(b.undeleted) == 0 || now.Before(b.retryAt) {
+		return
+	}
+	defer func() { b.retryAt = now.Add(autoSpawnStoreRetry) }()
+	for key := range b.undeleted {
+		if ctx.Err() != nil {
+			return
+		}
+		b.delete(ctx, key)
+	}
+	for key, streak := range b.unsaved {
+		if ctx.Err() != nil {
+			return
+		}
+		if b.streaks[key] == streak {
+			b.save(ctx, key, streak)
+		} else {
+			delete(b.unsaved, key)
+		}
+	}
+}
+
+// An in-flight probe is stored as a pause from its start, so a restart waits a full cooldown.
+func (b *autoSpawnBreaker) save(ctx context.Context, key autoSpawnKey, streak *autoSpawnStreak) {
+	if b.store == nil || key.agent { // agent streaks stay in memory
+		return
+	}
+	streak.stored, streak.restored = true, false
+	if err := b.store.SaveAutoSpawnStreak(ctx, domain.AutoSpawnStreak{
+		ProjectID: key.project, AutomationID: key.automation, Harness: key.harness, Model: key.model, Effort: key.effort, Kind: key.kind,
+		Settings: streak.settings, ErrorCode: streak.code, Message: streak.message, Failures: streak.count, FailedAt: streak.failedAt, PausedAt: streak.pausedAt,
+	}); err != nil {
+		b.warn("save", err)
+		if b.unsaved == nil {
+			b.unsaved = map[autoSpawnKey]*autoSpawnStreak{}
+		}
+		b.unsaved[key] = streak
+		return
+	}
+	delete(b.unsaved, key)
+	delete(b.undeleted, key)
+}
+
+func (b *autoSpawnBreaker) forget(ctx context.Context, key autoSpawnKey, streak *autoSpawnStreak) {
+	delete(b.streaks, key)
+	if b.store == nil || key.agent {
+		return
+	}
+	delete(b.unsaved, key)
+	if b.loaded && !streak.stored {
+		return
+	}
+	b.delete(ctx, key)
+}
+
+func (b *autoSpawnBreaker) delete(ctx context.Context, key autoSpawnKey) {
+	if err := b.store.DeleteAutoSpawnStreak(ctx, domain.AutoSpawnStreak{ProjectID: key.project, AutomationID: key.automation, Harness: key.harness, Model: key.model, Effort: key.effort, Kind: key.kind}); err != nil {
+		b.warn("delete", err)
+		if b.undeleted == nil {
+			b.undeleted = map[autoSpawnKey]bool{}
+		}
+		b.undeleted[key] = true
+		return
+	}
+	delete(b.undeleted, key)
+}
+
+// One deadline per operation; detached from cancellation so shutdown cannot drop a write.
+func (b *autoSpawnBreaker) storeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = b.ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), autoSpawnStoreTimeout)
+}
+
+func (b *autoSpawnBreaker) warn(op string, err error) {
+	if b.logger != nil {
+		b.logger.Warn("session: automatic start breaker store "+op+" failed", "err", err)
+	}
 }
 
 // current returns key's streak, dropping it when the project's agent settings
 // changed since it began: a new model or harness deserves a fresh try.
-func (b *autoSpawnBreaker) current(key autoSpawnKey, settings string) *autoSpawnStreak {
+func (b *autoSpawnBreaker) current(ctx context.Context, key autoSpawnKey, settings string) *autoSpawnStreak {
 	streak := b.streaks[key]
 	if streak != nil && streak.settings != settings {
-		delete(b.streaks, key)
+		b.forget(ctx, key, streak)
 		return nil
 	}
 	return streak
@@ -117,7 +279,9 @@ type autoSpawnAttempt struct {
 	// clears holds, for a manual attempt, the streaks of its launch
 	// configuration under its admitted settings. Its success ends only those,
 	// and only if they were not replaced since.
-	clears map[autoSpawnKey]*autoSpawnStreak
+	clears   map[autoSpawnKey]*autoSpawnStreak
+	unloaded bool
+	settings string
 }
 type autoSpawnAttemptKey struct{}
 
@@ -127,27 +291,29 @@ func autoSpawnAttemptFrom(ctx context.Context) *autoSpawnAttempt {
 }
 
 // begin admits an attempt, or refuses an automatic one with the pause in force.
-func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bool, now time.Time) (*autoSpawnAttempt, *domain.AutoSpawnPause) {
+func (b *autoSpawnBreaker) begin(ctx context.Context, key autoSpawnKey, settings string, automatic bool, now time.Time) (*autoSpawnAttempt, *domain.AutoSpawnPause) {
+	now = autoSpawnTime(now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.streaks == nil {
-		b.streaks = map[autoSpawnKey]*autoSpawnStreak{}
-	}
+	ctx, cancel := b.storeContext(ctx)
+	defer cancel()
+	b.load(ctx, now)
+	b.retry(ctx, now)
 	if !automatic {
-		attempt := &autoSpawnAttempt{key: key, clears: map[autoSpawnKey]*autoSpawnStreak{}}
+		attempt := &autoSpawnAttempt{key: key, clears: map[autoSpawnKey]*autoSpawnStreak{}, unloaded: b.store != nil && !b.loaded, settings: settings}
 		for other := range b.streaks {
 			// Match first: current drops streaks whose settings differ, which
 			// must never touch another project's or configuration's pause.
 			if !other.sameLaunch(key) {
 				continue
 			}
-			if streak := b.current(other, settings); streak != nil {
+			if streak := b.current(ctx, other, settings); streak != nil {
 				attempt.clears[other] = streak
 			}
 		}
 		return attempt, nil
 	}
-	streak := b.current(key, settings)
+	streak := b.current(ctx, key, settings)
 	if streak == nil {
 		streak = &autoSpawnStreak{settings: settings}
 		b.streaks[key] = streak
@@ -158,22 +324,27 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 			return nil, &pause
 		}
 		streak.probing, streak.pausedAt = true, now
+		b.save(ctx, key, streak)
 	}
 	return &autoSpawnAttempt{key: key, state: streak, automatic: true}, nil
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
 // An empty code is a success or a transient failure and clears this streak.
-func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message string, now time.Time) bool {
+func (b *autoSpawnBreaker) finish(ctx context.Context, attempt *autoSpawnAttempt, code, message string, now time.Time) bool {
 	if attempt == nil {
 		return false
 	}
+	now = autoSpawnTime(now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if attempt.settled {
 		return false
 	}
 	attempt.settled = true
+	ctx, cancel := b.storeContext(ctx)
+	defer cancel()
+	b.retry(ctx, now)
 	if !attempt.automatic {
 		// A manual success proves the launch configuration works, so it ends the
 		// pauses of tracker intake and every automation that shares it. Manual
@@ -181,8 +352,11 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 		if code == "" {
 			for key, streak := range attempt.clears {
 				if b.streaks[key] == streak {
-					delete(b.streaks, key)
+					b.forget(ctx, key, streak)
 				}
+			}
+			if attempt.unloaded {
+				b.clearUnseen(ctx, autoSpawnManualClear{key: attempt.key, settings: attempt.settings})
 			}
 		}
 		return false
@@ -197,7 +371,7 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	if code == "" || attempt.key.agent && !agentSpawnPausable(code) {
 		// Retire the identity so already-running old attempts cannot recreate
 		// the streak after a successful start or transient recovery.
-		delete(b.streaks, attempt.key)
+		b.forget(ctx, attempt.key, streak)
 		return false
 	}
 	if streak.code != code {
@@ -215,24 +389,43 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	}
 	streak.failedAt = now
 	streak.message = message
-	if streak.probing || (streak.count >= autoSpawnFailureLimit && streak.pausedAt.IsZero()) {
+	paused := streak.probing || (streak.count >= autoSpawnFailureLimit && streak.pausedAt.IsZero())
+	if paused {
 		streak.probing = false
 		streak.pausedAt = now
-		return true
 	}
-	return false
+	b.save(ctx, attempt.key, streak)
+	return paused
+}
+
+// clearUnseen ends stored streaks a manual attempt admitted before the store was read missed.
+func (b *autoSpawnBreaker) clearUnseen(ctx context.Context, missed autoSpawnManualClear) {
+	if !b.loaded {
+		b.manualClears = append(b.manualClears, missed)
+		return
+	}
+	for key, streak := range b.streaks {
+		if streak.restored && missed.covers(key, streak.settings) {
+			b.forget(ctx, key, streak)
+		}
+	}
 }
 
 // pauses lists the pauses in force for a project.
-func (b *autoSpawnBreaker) pauses(project domain.ProjectID, settings string, now time.Time) []domain.AutoSpawnPause {
+func (b *autoSpawnBreaker) pauses(ctx context.Context, project domain.ProjectID, settings string, now time.Time) []domain.AutoSpawnPause {
+	now = autoSpawnTime(now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	ctx, cancel := b.storeContext(ctx)
+	defer cancel()
+	b.load(ctx, now)
+	b.retry(ctx, now)
 	var out []domain.AutoSpawnPause
 	for key := range b.streaks {
 		if key.project != project {
 			continue
 		}
-		if streak := b.current(key, settings); streak != nil && !streak.pausedAt.IsZero() && (streak.probing || now.Before(streak.pausedAt.Add(autoSpawnCooldown))) {
+		if streak := b.current(ctx, key, settings); streak != nil && !streak.pausedAt.IsZero() && (streak.probing || now.Before(streak.pausedAt.Add(autoSpawnCooldown))) {
 			out = append(out, streak.pause(key))
 		}
 	}
@@ -263,7 +456,7 @@ func autoSpawnHarness(cfg ports.SpawnConfig, project domain.ProjectRecord) domai
 // AutoSpawnPauses lists the automatic-start pauses in force for a project,
 // for the project list the desktop reads.
 func (s *Service) AutoSpawnPauses(ctx context.Context, project domain.ProjectRecord) []domain.AutoSpawnPause {
-	return s.autoSpawns.pauses(domain.ProjectID(project.ID), autoSpawnSettings(project), s.now())
+	return s.autoSpawns.pauses(ctx, domain.ProjectID(project.ID), autoSpawnSettings(project), s.now())
 }
 
 // spawnUnlessAutoPaused runs spawn, refusing an automatic start whose project
@@ -280,7 +473,7 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			byAgent := agentSpawn(cfg)
 			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, agent: byAgent}
 			var pause *domain.AutoSpawnPause
-			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
+			attempt, pause = s.autoSpawns.begin(ctx, key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
 			if pause != nil && byAgent {
 				// The agent reads this, so it says what to fix and not to retry.
 				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
@@ -298,19 +491,18 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 	}
 	sess, promptBytes, systemPromptBytes, err := spawn(ctx)
 	if err != nil || sess.ProvisionState != domain.SessionProvisionProvisioning {
-		s.settleAutoSpawn(attempt, err == nil, err)
+		s.settleAutoSpawn(ctx, attempt, err == nil, err)
 	}
 	return sess, promptBytes, systemPromptBytes, err
 }
 
-// Settlement is in-memory and uses admission-time identity. It performs no
-// blocking project lookup and cannot attach an old outcome to new settings.
-func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err error) {
+// Settlement uses admission-time identity and performs no project lookup.
+func (s *Service) settleAutoSpawn(ctx context.Context, attempt *autoSpawnAttempt, ready bool, err error) {
 	if attempt == nil {
 		return
 	}
 	if ready {
-		s.autoSpawns.finish(attempt, "", "", s.now())
+		s.autoSpawns.finish(ctx, attempt, "", "", s.now())
 		return
 	}
 	if !attempt.automatic {
@@ -324,7 +516,7 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 		return
 	}
 	if code == "SPAWN_CANCELLED" || errors.Is(err, context.Canceled) {
-		s.autoSpawns.finish(attempt, "", "", s.now())
+		s.autoSpawns.finish(ctx, attempt, "", "", s.now())
 		return
 	}
 	// Every other failure counts, whatever its kind or code: a start that fails
@@ -342,7 +534,7 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 			message += "."
 		}
 	}
-	if s.autoSpawns.finish(attempt, code, message, s.now()) && s.logger != nil {
+	if s.autoSpawns.finish(ctx, attempt, code, message, s.now()) && s.logger != nil {
 		s.logger.Warn("session: automatic launch configuration paused", "project", attempt.key.project, "harness", attempt.key.harness, "code", code)
 	}
 }
