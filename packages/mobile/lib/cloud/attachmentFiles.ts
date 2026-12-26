@@ -23,7 +23,15 @@ const downloads = new Map<string, Promise<string>>();
 export function cloudAttachmentUri(client: Pick<CloudClient, "attachmentRequest">, orgId: string, sessionId: string, file: MessageFile): Promise<string> {
 	const key = `${orgId}/${sessionId}/${file.id}`;
 	const known = downloads.get(key);
-	if (known) return known;
+	if (known) {
+		// The OS may reclaim cache files while the chat is away. A resolved
+		// promise alone is not proof that its local URI still names a file.
+		return known.then((uri) => {
+			if (new File(uri).exists) return uri;
+			if (downloads.get(key) === known) downloads.delete(key);
+			return cloudAttachmentUri(client, orgId, sessionId, file);
+		});
+	}
 	const download = (async () => {
 		const directory = new Directory(Paths.cache, "cloud-attachments");
 		if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
