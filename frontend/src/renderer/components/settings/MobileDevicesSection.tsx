@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Laptop, Loader2, Smartphone, Trash2, Users } from "@/components/app-icons";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../../lib/api-client";
+import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
 import { usesPreviewWorkspaceData } from "../../lib/preview-mode";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./SettingsRow";
@@ -114,6 +115,7 @@ export function MobileDevicesSection() {
 			invalidate();
 		},
 		onSettled: (_data, _error, id) => {
+			void queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey });
 			// On failure the row simply comes back, with the error shown below.
 			setPendingRemovals((prev) => without(prev, id));
 			setDeletingIds((prev) => without(prev, id));

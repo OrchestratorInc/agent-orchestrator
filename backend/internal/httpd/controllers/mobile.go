@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -108,7 +109,7 @@ func (c *MobileController) NewPairingCode(w http.ResponseWriter, r *http.Request
 // pairing code or the pairing password and receives its own token.
 func (c *MobileController) PairDevice(w http.ResponseWriter, r *http.Request) {
 	pairing, ok := c.Bridge.(interface {
-		PairDevice(code, name, platform string) (PairDeviceResponse, error)
+		PairDevice(ctx context.Context, kind requestscope.CredentialKind, secret, name, platform string) (PairDeviceResponse, error)
 	})
 	if !ok {
 		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "DEVICE_PAIRING", "device pairing is unavailable", nil)
@@ -127,12 +128,15 @@ func (c *MobileController) PairDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	code := ""
-	if credential.Kind == requestscope.CredentialPairingCode {
-		code = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	}
-	result, err := pairing.PairDevice(code, req.Name, req.Platform)
+	secret := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	result, err := pairing.PairDevice(r.Context(), credential.Kind, secret, req.Name, req.Platform)
 	switch {
+	case errors.Is(err, errRemoteAccessOff):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REMOTE_ACCESS_OFF", err.Error(), nil)
+		return
+	case errors.Is(err, errPairingPasswordChanged):
+		envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_CREDENTIAL_REQUIRED", err.Error(), nil)
+		return
 	case errors.Is(err, errPairingCodeUsed):
 		envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "PAIRING_CODE_USED", err.Error(), nil)
 		return
@@ -419,6 +423,10 @@ type BridgeService struct {
 	// state, listener state, or connector state. Status deliberately does not
 	// take it, so a slow listener or connector operation cannot freeze polling.
 	transitionMu sync.Mutex
+
+	// Pairing handlers must be able to finish while transitionMu drains the listener.
+	pairingMu     sync.Mutex
+	pairingPaused bool
 
 	// Guards Tunnel, which ensureTunnel may replace while HTTP handlers read it.
 	tunnelMu sync.RWMutex
@@ -976,6 +984,22 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	wasRunning := b.LAN.Running()
 	prevSt, _ := mobilebridge.Load(b.ConfigPath)
 
+	retired := prevSt.RetiredPasswordHash
+	rotating := prevSt.Password != "" && prevSt.Password != pw
+	if rotating {
+		var err error
+		retired, err = mobilebridge.HashRetiredPassword(prevSt.Password)
+		if err != nil {
+			return MobileStatusResponse{}, err
+		}
+	}
+	if wasRunning {
+		b.pairingMu.Lock()
+		defer b.pairingMu.Unlock()
+	} else {
+		b.setPairingPaused(true)
+		defer b.setPairingPaused(false)
+	}
 	b.applyPasswordLogin(prevSt)
 
 	// A fresh listener must be armed before binding. For an already-running
@@ -998,14 +1022,10 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 	}
 	// Preserve the persisted SecurePairing and KeepAwake flags while selecting
 	// whether this enable is allowed to start a managed public tunnel.
-	retired := prevSt.RetiredPasswordHash
 	accountTokenHash := prevSt.AccountTokenHash
 	accountToken := prevSt.AccountToken
 	accountTokenOwner := prevSt.AccountTokenOwner
-	if prevSt.Password != "" && prevSt.Password != pw {
-		// ponytail: retain only one revoked password across daemon restarts;
-		// keep more history only if multi-rotation stale clients are observed.
-		retired = mobilebridge.HashPassword(prevSt.Password)
+	if rotating {
 		// Password rotation is the user's credential-revocation action. A
 		// previously synced account token must not bypass it.
 		accountTokenHash = ""
@@ -1090,6 +1110,8 @@ func (b *BridgeService) startConnectorsLocked(port int, st mobilebridge.State) {
 func (b *BridgeService) RestoreOnBoot(state mobilebridge.State) error {
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
+	b.pairingMu.Lock()
+	defer b.pairingMu.Unlock()
 
 	// Restore wake ownership even with mobile disabled or a failed listener bind.
 	// This path must not start listeners, connectors, or rotate credentials.
@@ -1166,7 +1188,8 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 	}
 	// A current account token is already the desired credential. Returning it
 	// makes retries safe even when the cloud registration request was lost.
-	if state.AccountToken != "" && mobilebridge.PasswordMatches(state.AccountTokenHash, password) {
+	validAccount := state.AccountToken != "" && mobilebridge.TokenMatches(state.AccountTokenHash, state.AccountToken)
+	if validAccount && subtle.ConstantTimeCompare([]byte(state.AccountToken), []byte(password)) == 1 {
 		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
 	}
 	if !device && !mobilebridge.PasswordMatches(mobilebridge.HashPassword(state.Password), password) {
@@ -1178,8 +1201,7 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 	}
 	// A pairing-password retry from the same signed-in account reuses the
 	// durable token. A different account intentionally rotates it.
-	if accountID != "" && accountID == state.AccountTokenOwner && state.AccountToken != "" &&
-		mobilebridge.PasswordMatches(state.AccountTokenHash, state.AccountToken) {
+	if accountID != "" && accountID == state.AccountTokenOwner && validAccount {
 		return RemoteHostAccountTokenResponse{HostID: b.HostID, Token: state.AccountToken, HostKey: b.hostPublicKey()}, nil
 	}
 	setter, ok := b.LAN.(interface{ SetAccountTokenHash(string) })
@@ -1191,7 +1213,7 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 		return RemoteHostAccountTokenResponse{}, err
 	}
 	token := hex.EncodeToString(secret)
-	state.AccountTokenHash = mobilebridge.HashPassword(token)
+	state.AccountTokenHash = mobilebridge.HashToken(token)
 	state.AccountToken = token
 	state.AccountTokenOwner = accountID
 	if err := mobilebridge.Save(b.ConfigPath, state); err != nil {
@@ -1207,8 +1229,9 @@ func (b *BridgeService) issueAccountToken(password string, device bool, accountI
 }
 
 var (
-	errRemoteAccessOff = errors.New("remote access is off; turn it on before pairing a device")
-	errPairingCodeUsed = errors.New("the pairing code is used or expired; make a new one")
+	errRemoteAccessOff        = errors.New("remote access is off; turn it on before pairing a device")
+	errPairingPasswordChanged = errors.New("the pairing password is no longer accepted; use a new pairing code")
+	errPairingCodeUsed        = errors.New("the pairing code is used or expired; make a new one")
 )
 
 func (b *BridgeService) applyPasswordLogin(st mobilebridge.State) {
@@ -1241,17 +1264,35 @@ func (b *BridgeService) revokeAllDevices() error {
 	return nil
 }
 
+func (b *BridgeService) setPairingPaused(paused bool) {
+	b.pairingMu.Lock()
+	defer b.pairingMu.Unlock()
+	b.pairingPaused = paused
+}
+
+func (b *BridgeService) pairingStateLocked() (mobilebridge.State, error) {
+	if b.pairingPaused || !b.LAN.Running() {
+		return mobilebridge.State{}, errRemoteAccessOff
+	}
+	st, err := mobilebridge.Load(b.ConfigPath)
+	if err != nil {
+		return mobilebridge.State{}, err
+	}
+	if !st.Enabled {
+		return mobilebridge.State{}, errRemoteAccessOff
+	}
+	return st, nil
+}
+
 // NewPairingCode makes a one-time code for a new device.
 func (b *BridgeService) NewPairingCode() (PairingCodeResponse, error) {
 	if b.Codes == nil || b.Devices == nil {
 		return PairingCodeResponse{}, errors.New("device pairing is unavailable")
 	}
-	st, err := mobilebridge.Load(b.ConfigPath)
-	if err != nil {
+	b.pairingMu.Lock()
+	defer b.pairingMu.Unlock()
+	if _, err := b.pairingStateLocked(); err != nil {
 		return PairingCodeResponse{}, err
-	}
-	if !st.Enabled || !b.LAN.Running() {
-		return PairingCodeResponse{}, errRemoteAccessOff
 	}
 	code, expiresAt, err := b.Codes.Issue()
 	if err != nil {
@@ -1260,29 +1301,45 @@ func (b *BridgeService) NewPairingCode() (PairingCodeResponse, error) {
 	return PairingCodeResponse{Code: code, ExpiresAt: expiresAt.UTC()}, nil
 }
 
-// PairDevice gives a device its own token. An empty code means it presented the password.
-func (b *BridgeService) PairDevice(code, name, platform string) (PairDeviceResponse, error) {
+// PairDevice gives a device its own token.
+func (b *BridgeService) PairDevice(ctx context.Context, kind requestscope.CredentialKind, secret, name, platform string) (PairDeviceResponse, error) {
 	if b.Codes == nil || b.Devices == nil {
 		return PairDeviceResponse{}, errors.New("device pairing is unavailable")
 	}
-	credential := string(requestscope.CredentialPassword)
-	if code != "" {
-		if !b.Codes.Consume(code) {
+	b.pairingMu.Lock()
+	defer b.pairingMu.Unlock()
+	st, err := b.pairingStateLocked()
+	if err != nil {
+		return PairDeviceResponse{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return PairDeviceResponse{}, err
+	}
+	switch kind {
+	case requestscope.CredentialPairingCode:
+		if !b.Codes.Consume(secret) {
 			return PairDeviceResponse{}, errPairingCodeUsed
 		}
-		credential = string(requestscope.CredentialPairingCode)
+	case requestscope.CredentialPassword:
+		if st.RequireDeviceCredentials || !mobilebridge.PasswordMatches(b.LAN.PasswordHash(), secret) {
+			return PairDeviceResponse{}, errPairingPasswordChanged
+		}
+	default:
+		return PairDeviceResponse{}, errPairingCodeUsed
 	}
 	device, token, err := b.Devices.Issue(name, platform, time.Now())
 	if err != nil {
 		return PairDeviceResponse{}, err
 	}
-	return PairDeviceResponse{HostID: b.HostID, DeviceID: device.ID, Token: token, Credential: credential}, nil
+	return PairDeviceResponse{HostID: b.HostID, DeviceID: device.ID, Token: token, Credential: string(kind)}, nil
 }
 
 // SetRequireDeviceCredentials turns the pairing password off or on.
 func (b *BridgeService) SetRequireDeviceCredentials(on bool) (MobileStatusResponse, error) {
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
+	b.pairingMu.Lock()
+	defer b.pairingMu.Unlock()
 	st, err := mobilebridge.Load(b.ConfigPath)
 	if err != nil {
 		return MobileStatusResponse{}, err
@@ -1305,7 +1362,7 @@ func (b *BridgeService) AccessDevices() []mobilebridge.AccessDevice {
 	return b.Devices.List()
 }
 
-// ConnectedCredentials returns the SHA-256 of each credential with an open connection.
+// ConnectedCredentials returns the digest of each credential with an open connection.
 func (b *BridgeService) ConnectedCredentials() map[string]bool {
 	if lan, ok := b.LAN.(interface{ ConnectedCredentials() map[string]bool }); ok {
 		return lan.ConnectedCredentials()
@@ -1324,8 +1381,36 @@ func (b *BridgeService) AccountDevices() (tokenHash string, lastUsed time.Time) 
 
 // RevokeDevice revokes a device and returns its push install ID.
 func (b *BridgeService) RevokeDevice(id string) (installID string, found bool, err error) {
-	if b.Devices == nil {
+	b.transitionMu.Lock()
+	defer b.transitionMu.Unlock()
+	b.pairingMu.Lock()
+	defer b.pairingMu.Unlock()
+	if b.Devices == nil || !b.Devices.Has(id) {
 		return "", false, nil
+	}
+	st, err := mobilebridge.Load(b.ConfigPath)
+	if err != nil {
+		return "", true, err
+	}
+	if st.Password != "" {
+		pw, err := mobilebridge.GeneratePassword()
+		if err != nil {
+			return "", true, err
+		}
+		st.RetiredPasswordHash, err = mobilebridge.HashRetiredPassword(st.Password)
+		if err != nil {
+			return "", true, err
+		}
+		st.Password = pw
+		if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
+			return "", true, err
+		}
+		hash := mobilebridge.HashPassword(pw)
+		if lan, ok := b.LAN.(interface{ SetPairingPasswordHash(string) }); ok {
+			lan.SetPairingPasswordHash(hash)
+		} else {
+			b.LAN.SetPasswordHash(hash)
+		}
 	}
 	device, found, err := b.Devices.Revoke(id)
 	if err != nil || !found {
@@ -1717,6 +1802,8 @@ func (b *BridgeService) Regenerate() (MobileStatusResponse, error) {
 func (b *BridgeService) Disable() error {
 	b.transitionMu.Lock()
 	defer b.transitionMu.Unlock()
+	b.setPairingPaused(true)
+	defer b.setPairingPaused(false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

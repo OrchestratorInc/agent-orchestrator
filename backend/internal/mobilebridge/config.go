@@ -4,6 +4,7 @@
 package mobilebridge
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,6 +12,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
@@ -160,15 +165,66 @@ func GeneratePassword() (string, error) {
 	return string(buf), nil
 }
 
-// HashPassword returns the hex-encoded SHA-256 of pw, the in-memory auth hash the
-// LAN listener validates against (the plaintext is never used for comparison).
+// Live passwords and one-time codes need a fast lookup under the listener
+// lock. Key that lookup per process and never persist the result.
+var passwordKey = []byte(rand.Text())
+
+// HashPassword identifies a password or pairing code in this process only.
 func HashPassword(pw string) string {
-	sum := sha256.Sum256([]byte(pw))
+	mac := hmac.New(sha256.New, passwordKey)
+	_, _ = mac.Write([]byte(pw))
+	return "live:" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// PasswordMatches accepts only live password digests.
+func PasswordMatches(hash, pw string) bool {
+	return hmac.Equal([]byte(hash), []byte(HashPassword(pw)))
+}
+
+// HashRetiredPassword protects the one stale credential retained across restarts.
+func HashRetiredPassword(pw string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
+	return string(hash), err
+}
+
+// RetiredPassword recognizes stale retries for lockout accounting only.
+type RetiredPassword struct {
+	mu   sync.Mutex
+	hash string
+}
+
+// NewRetiredPassword accepts a stored verifier or an in-memory digest.
+func NewRetiredPassword(hash string) *RetiredPassword {
+	return &RetiredPassword{hash: hash}
+}
+
+// Matches replaces a verified bcrypt hash with a process-local digest until eviction.
+func (p *RetiredPassword) Matches(candidate string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case strings.HasPrefix(p.hash, "live:"):
+		return PasswordMatches(p.hash, candidate)
+	case len(p.hash) == sha256.Size*2:
+		// Read-only compatibility with the old on-disk SHA-256 digest.
+		return TokenMatches(p.hash, candidate)
+	default:
+		if bcrypt.CompareHashAndPassword([]byte(p.hash), []byte(candidate)) != nil {
+			return false
+		}
+		p.hash = HashPassword(candidate)
+		return true
+	}
+}
+
+// HashToken is the stable digest used by device and account token registries.
+// Both tokens are generated from 32 random bytes.
+func HashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
 
-// PasswordMatches reports whether pw hashes to hash, using a constant-time
-// comparison to avoid leaking the hash via timing.
-func PasswordMatches(hash, pw string) bool {
-	return subtle.ConstantTimeCompare([]byte(hash), []byte(HashPassword(pw))) == 1
+// TokenMatches checks a high-entropy token against its stored digest.
+func TokenMatches(hash, token string) bool {
+	return hash != "" && subtle.ConstantTimeCompare([]byte(hash), []byte(HashToken(token))) == 1
 }

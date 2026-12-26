@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "./ui/tooltip";
@@ -7,6 +7,7 @@ import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { fetchPairingCode } from "../lib/mobile-pairing-code";
 import { useUiStore } from "../stores/ui-store";
+import { MobileDevicesSection, REMOVE_UNDO_MS } from "./settings/MobileDevicesSection";
 
 // vi.mock is hoisted above module-level consts, so the shared double has to be
 // created inside vi.hoisted to exist by the time the factory runs.
@@ -81,6 +82,7 @@ vi.mock("../lib/api-client", () => ({
 				? { data: { devices: [] }, error: undefined }
 				: { data: mobileStatus, error: undefined },
 		POST: vi.fn(async () => ({ data: structuredClone(mobileStatus), error: undefined })),
+		DELETE: vi.fn(),
 	},
 	apiErrorMessage: () => "failed",
 }));
@@ -1161,6 +1163,39 @@ test("keeps the password hidden until asked for, and the QR never carries it", a
 	expect(password).toHaveTextContent("fake-password-for-testing");
 	await userEvent.click(screen.getByRole("button", { name: "Hide password" }));
 	expect(document.body).not.toHaveTextContent("fake-password-for-testing");
+});
+
+test.each(["success", "failure"])("shows and copies the rotated password after device removal %s", async (outcome) => {
+	const user = userEvent.setup();
+	let devices = [{ id: "dev_1", kind: "device", deviceName: "Test phone", live: false }];
+	const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) =>
+		path === "/api/v1/mobile/devices" ? { data: { devices }, error: undefined } : { data: { ...mobileStatus }, error: undefined });
+	vi.mocked(apiClient.DELETE).mockImplementationOnce(async () => {
+		mobileStatus.password = "rotated-password";
+		if (outcome === "failure") throw new Error("Could not remove device");
+		devices = [];
+		return { data: undefined, error: undefined };
+	});
+
+	try {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderMobileSettings(client);
+		render(<QueryClientProvider client={client}><MobileDevicesSection /></QueryClientProvider>);
+		await user.click(await screen.findByRole("button", { name: "Show password" }));
+		expect(screen.getByTestId("mobile-pairing-password")).toHaveTextContent("fake-password-for-testing");
+
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		fireEvent.click(await screen.findByRole("button", { name: "Remove Test phone" }));
+		await act(() => vi.advanceTimersByTimeAsync(REMOVE_UNDO_MS));
+
+		await waitFor(() => expect(screen.getByTestId("mobile-pairing-password")).toHaveTextContent("rotated-password"));
+		await user.click(screen.getByRole("button", { name: "Copy password" }));
+		expect(await navigator.clipboard.readText()).toBe("rotated-password");
+		if (outcome === "failure") expect(screen.getByText("Could not remove device")).toBeVisible();
+	} finally {
+		vi.useRealTimers();
+		get.mockRestore();
+	}
 });
 
 test("takes the password off the panel once the host refuses it", async () => {
