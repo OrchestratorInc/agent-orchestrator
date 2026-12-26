@@ -78,7 +78,7 @@ import {
 	type NotificationSource,
 	withRevampKinds,
 } from "../lib/notification-preferences";
-import { requestInputReveal, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
+import { sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
 import { captureRendererEvent } from "../lib/telemetry";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
@@ -242,7 +242,7 @@ function useNotificationTargetNavigation() {
 			void captureRendererEvent("ao.notifications.opened", notificationOpenedProperties(notification, "session", channel, hostId === LOCAL_HOST));
 			const target = sessionNavigateTarget(notification.projectId, sessionId, hostId);
 			if (notification.type === "needs_input") {
-				const inputNotification = requestInputReveal(sessionUiKey(sessionId, hostId));
+				const inputNotification = { sessionId: sessionUiKey(sessionId, hostId), nonce: crypto.randomUUID() };
 				void navigate({ ...target, state: { inputNotification } });
 			} else {
 				void navigate(target);

@@ -11,10 +11,8 @@ declare module "@tanstack/history" {
 
 let pendingInputNotification: string | undefined;
 
-export function requestInputReveal(sessionId: string) {
-	const nonce = crypto.randomUUID();
+export function setPendingInputReveal(nonce: string | undefined) {
 	pendingInputNotification = nonce;
-	return { sessionId, nonce };
 }
 
 export function consumeInputReveal(nonce: string): boolean {
