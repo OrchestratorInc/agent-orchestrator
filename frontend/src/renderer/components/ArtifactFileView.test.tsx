@@ -1239,6 +1239,22 @@ describe("an unsaved edit", () => {
 		expect(save).toHaveBeenLastCalledWith({ content: "first and more", expectedFileFingerprint: "fp:first", path: "notes.md" });
 	});
 
+	it.each([["first", undefined], ["first and more", "fp:first"]])("settles a save begun before the file's identity was known, with %s typed", async (typed, left) => {
+		const pending = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
+		const save = () => pending.promise;
+		const first = renderWithQuery(view("sess-1", "notes.md", { save }));
+		await type("first");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		fireEvent.change(await editor(), { target: { value: typed } });
+		first.unmount();
+
+		renderWithQuery(view("sess-1", "notes.md", { artifact: { id: "artifact-1" }, save }));
+		expect(await editor()).toHaveValue(typed);
+		await act(async () => pending.resolve({ fileFingerprint: "fp:first", size: 5 }));
+		await waitFor(() => expect(Object.values(useArtifactDraftsStore.getState().drafts)[0]?.fingerprint).toBe(left));
+		expect(screen.queryAllByRole("textbox", { name: "Markdown source" })).toHaveLength(left ? 1 : 0);
+	});
+
 	it("does not move a new edit onto the version an earlier edit's save wrote", async () => {
 		const pending = Promise.withResolvers<{ fileFingerprint: string; size: number }>();
 		const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ fileFingerprint: "fp:second", size: 5 });

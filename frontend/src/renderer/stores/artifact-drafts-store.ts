@@ -37,6 +37,21 @@ export function discardArtifactDraft(keys: readonly string[]) {
 	useArtifactDraftsStore.setState(({ drafts }) => ({ drafts: withoutKeys(drafts, keys) }));
 }
 
+/**
+ * Ends an edit whose text was saved, or moves it onto the saved version when more was typed meanwhile (then true).
+ * Found by the edit, not its keys: the draft may have moved to the artifact's identity since the save began.
+ */
+export function settleArtifactDraft(edit: string, savedContent: string, fingerprint: string): boolean {
+	const { drafts } = useArtifactDraftsStore.getState();
+	const key = Object.keys(drafts).find((candidate) => drafts[candidate]!.edit === edit);
+	if (key === undefined) return false;
+	const draft = drafts[key]!;
+	const typedOn = draft.content !== savedContent;
+	if (typedOn) keepArtifactDraft([key], { ...draft, fingerprint });
+	else discardArtifactDraft([key]);
+	return typedOn;
+}
+
 function withoutKeys(drafts: Record<string, ArtifactDraft>, keys: readonly string[]) {
 	return Object.fromEntries(Object.entries(drafts).filter(([key]) => !keys.includes(key)));
 }

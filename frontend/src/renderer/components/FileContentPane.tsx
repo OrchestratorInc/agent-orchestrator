@@ -30,7 +30,7 @@ import { cn } from "../lib/utils";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { fileMediaKind, type FileMediaKind } from "../lib/file-media";
 import { officeKind } from "../lib/office-files";
-import { artifactDraft, discardArtifactDraft, keepArtifactDraft, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
+import { artifactDraft, discardArtifactDraft, keepArtifactDraft, settleArtifactDraft, useArtifactDraftsStore } from "../stores/artifact-drafts-store";
 import { rememberedFileDisplayMode, useUiStore, type FileDisplayMode } from "../stores/ui-store";
 import { isAbsoluteFileReference } from "../lib/workspace-file-path";
 import { statusLabel, statusTone } from "../lib/workspace-file-status";
@@ -352,16 +352,8 @@ export function FileContentPane({
 				});
 				// The session's artifact list carries each file's modified time.
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-				const kept = artifactDraft(draftKeys);
-				// Cancelled and started over while the save was on its way: that edit is based on the version before it.
-				if (kept && kept.edit !== savedEdit) return;
-				if (draftKeys && kept && kept.content !== draft) {
-					// Typed on while the save was on its way: that text is still unsaved.
-					keepArtifactDraft(draftKeys, { ...kept, fingerprint: saved.fileFingerprint });
-					return;
-				}
-				if (draftKeys) discardArtifactDraft(draftKeys);
-				endEditing();
+				const typedOn = savedEdit !== undefined && settleArtifactDraft(savedEdit, draft, saved.fileFingerprint);
+				if (!typedOn && !artifactDraft(draftKeys)) endEditing();
 				return;
 			}
 			if (source.kind === "memory") {
