@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
 
 const photo = (id: string): ComposerAttachment => ({ id, kind: "image", name: `${id}.jpg`, bytes: 3, image: { mimeType: "image/jpeg", data: "/9j/" } });
+import { longPasteIn, pastedTextAttachment } from "./longPaste";
 
 describe("composer attachments", () => {
 	it("keeps each session's attachments apart and updates from the stored value", () => {
@@ -43,5 +44,17 @@ describe("composer attachments", () => {
 			{ key: "one", name: "one.jpg", previewUri: "data:image/jpeg;base64,/9j/" },
 			{ key: "notes", name: "notes.md" },
 		]);
+	});
+});
+
+describe("a long paste", () => {
+	it("moves only the pasted text into a file, keeping what was typed around it", () => {
+		const log = "error: build failed\n".repeat(400);
+		const typed = "Why does this fail?  Thanks";
+		const paste = longPasteIn(typed, `Why does this fail? ${log} Thanks`);
+		expect(paste).toEqual({ pasted: log, rest: typed });
+		expect(pastedTextAttachment(log, [], 500_000)).toMatchObject({ name: "error: build failed.txt", resource: { text: log } });
+		expect(pastedTextAttachment(log, [], 100)).toBeUndefined();
+		expect(longPasteIn("a", "a".repeat(4_000))).toBeUndefined();
 	});
 });

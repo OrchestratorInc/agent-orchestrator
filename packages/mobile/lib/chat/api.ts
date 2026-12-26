@@ -321,6 +321,11 @@ export async function promoteQueuedConversationTurn(cfg: ServerConfig, sessionId
 	await apiRequest(cfg, conversationPath(sessionId, `/turns/${encodeURIComponent(turnId)}/steer`), { method: "POST" });
 }
 
+/** Tells the daemon whether this chat's composer holds unsent text. */
+export async function reportComposerDraft(cfg: ServerConfig, sessionId: string, hasDraft: boolean): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, "/composer-draft"), { method: "PUT", body: JSON.stringify({ hasDraft }) }, undefined, { priority: "background" });
+}
+
 /** Sends a failed turn's prompt again, as a new turn. */
 export async function retryConversationTurn(cfg: ServerConfig, sessionId: string, turnId: string): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, `/turns/${encodeURIComponent(turnId)}/retry`), { method: "POST" });

@@ -1601,6 +1601,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}
 					pullRequestListRequest={pullRequestListRequest}
 					onExpandedChange={composerOpen.set}
+					reportsDraft={chatViewing && !isCloudHost(currentHostId)}
 					sessionId={session.id}
 					config={config}
 					machine={machine}
