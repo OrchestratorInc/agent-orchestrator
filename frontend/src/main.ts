@@ -2415,19 +2415,13 @@ function daemonIdentityError(launch: DaemonLaunchSpec, probe: DaemonProbe): stri
 	if (probe.pid <= 1 || !processAlive(probe.pid) || !probe.workingDirectory || !sameCanonicalPath(probe.workingDirectory, desktopDataDir)) {
 		return daemonConflict().message;
 	}
-	if (launch.source === "dev") {
-		const startupCwdMatches = probe.startupWorkingDirectory
-			? sameCanonicalPath(probe.startupWorkingDirectory, launch.cwd)
-			: false;
-		const executableMatches = probe.executablePath ? canonicalPathInside(probe.executablePath, launch.cwd) : false;
-		if (!startupCwdMatches && !executableMatches) return daemonConflict().message;
-		return null;
-	}
-
 	if (launch.source === "bundled") {
 		return bundledDaemonIdentityError(probe, launch.command, process.env.APPIMAGE, sameCanonicalPath);
 	}
-	return null;
+	// A custom shell command need not name the executable it ultimately runs.
+	if (probe.startupWorkingDirectory && sameCanonicalPath(probe.startupWorkingDirectory, launch.cwd)) return null;
+	if (launch.source === "dev" && probe.executablePath && canonicalPathInside(probe.executablePath, launch.cwd)) return null;
+	return daemonConflict().message;
 }
 
 function dropBrowserRuntimeLink(): void {
@@ -3185,7 +3179,15 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	// confirmed sources race — the "daemon listening" slog line (stderr, but both
 	// streams are scanned) and the running.json handshake — first one wins.
 	const spawnedAtMs = Date.now();
-	let portConfirmed = false;
+	// A shell or systemd-run can remain the parent of the daemon. The app
+	// run ID spans automatic restarts, so also exclude the previous child.
+	const wrapped = launch.shell || isolation.kind === "scope";
+	const matchesSpawn = (info: RunFileInfo) =>
+		info.startedAtMs >= spawnedAtMs - RUN_FILE_FRESHNESS_SKEW_MS &&
+		info.pid !== autoRestartIntent?.crashedPid &&
+		(wrapped ? info.appRunId === appRunId : info.pid === child.pid);
+	let boundPort: number | undefined;
+	let boundPid: number | undefined;
 	// Set as soon as the child exits: its pipes can still deliver a listen line
 	// while the exit waits for them to drain, and a dead child is never ready.
 	let childExited = false;
@@ -3199,10 +3201,9 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		fallbackTimer = undefined;
 	};
 
-	let boundPid = child.pid;
-	const reportBoundPort = (port: number, pid = child.pid) => {
-		if (portConfirmed || childExited || daemonProcess !== child || daemonStoppingProcess === child) return;
-		portConfirmed = true;
+	const reportBoundPort = (port: number, pid = wrapped ? undefined : child.pid) => {
+		if (boundPort || childExited || daemonProcess !== child || daemonStoppingProcess === child) return;
+		boundPort = port;
 		boundPid = pid;
 		stopDiscovery();
 		lifecycleLog("daemon_ready", { daemonPid: pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
@@ -3263,10 +3264,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			readFile(handshakePath, "utf8")
 				.then((contents) => {
 					const info = parseRunFile(contents);
-					if (!info || info.startedAtMs < spawnedAtMs - RUN_FILE_FRESHNESS_SKEW_MS) return;
-					// A shell or systemd-run can remain the parent of the daemon.
-					const wrapped = launch.shell || isolation.kind === "scope";
-					if (wrapped ? info.appRunId === appRunId : info.pid === child.pid) reportBoundPort(info.port, info.pid);
+					if (info && matchesSpawn(info)) reportBoundPort(info.port, info.pid);
 				})
 				.catch(() => undefined); // absent until the daemon binds; keep polling
 		}, RUN_FILE_POLL_MS);
@@ -3277,7 +3275,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	// than a failure. A later listen line or running.json handshake still moves
 	// the same launch to ready.
 	fallbackTimer = setTimeout(() => {
-		if (portConfirmed || daemonProcess !== child || daemonStoppingProcess === child) return;
+		if (boundPort || daemonProcess !== child || daemonStoppingProcess === child) return;
 		// Keep running.json polling alive after surfacing slow startup. In
 		// keep-daemon mode there are no stdout/stderr scanners, so the run file is
 		// the only way a slow-but-successful boot can still recover to ready.
@@ -3313,7 +3311,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			code,
 			signal,
 			uptimeMs: Date.now() - spawnedAtMs,
-			portConfirmed,
+			portConfirmed: boundPort !== undefined,
 			current: daemonProcess === child,
 			requestedStop: daemonStoppingProcess === child,
 			restartAfterStop: daemonRestartAfterExitProcess === child,
@@ -3349,7 +3347,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		// A scoped launch that exits with a code before it is ready may be
 		// systemd-run failing (user manager gone, slice or property refused):
 		// stop using the scope for this run and retry once without it.
-		if (isolation.kind === "scope" && !portConfirmed && signal === null && !browserQuitRequested && !daemonScopeLaunchFailed) {
+		if (isolation.kind === "scope" && !boundPort && signal === null && !browserQuitRequested && !daemonScopeLaunchFailed) {
 			daemonScopeLaunchFailed = true;
 			lifecycleLog("daemon_restart_decision", {
 				daemonPid: child.pid ?? null,
@@ -3376,9 +3374,14 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			signal,
 			exitReason: daemonExitReason(daemonOutput, code),
 		});
-		const exitedPid = boundPid ?? null;
 		const generation = daemonAutoRestartGeneration;
 		void readRunFileState().then((runFile) => {
+			// A listen line confirms the port before running.json can tell us
+			// which process behind the wrapper actually served it.
+			const info = runFile.info;
+			const exitedPid = boundPid ?? (wrapped && info && info.port === boundPort && matchesSpawn(info)
+				? info.pid
+				: child.pid ?? null);
 			const observed = { daemonPid: exitedPid, code, signal, runFilePresent: runFile.present, runFilePid: runFile.pid };
 			if (generation !== daemonAutoRestartGeneration || browserQuitRequested || daemonProcess) {
 				lifecycleLog("daemon_restart_decision", {
@@ -3460,11 +3463,12 @@ function killDaemon(child: ChildProcess): void {
 	}
 }
 
-async function readRunFileState(): Promise<{ present: boolean; pid: number | null }> {
+async function readRunFileState(): Promise<{ present: boolean; pid: number | null; info?: RunFileInfo | null }> {
 	const rfp = runFilePath();
 	if (rfp === null) return { present: true, pid: null };
 	try {
-		return { present: true, pid: parseRunFile(await readFile(rfp, "utf8"))?.pid ?? null };
+		const info = parseRunFile(await readFile(rfp, "utf8"));
+		return { present: true, pid: info?.pid ?? null, info };
 	} catch (error) {
 		return { present: (error as NodeJS.ErrnoException).code !== "ENOENT", pid: null };
 	}
