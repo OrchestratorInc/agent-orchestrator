@@ -57,7 +57,7 @@ import { PRAvatar } from "../PRComments";
 import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import { FileChip } from "./ChatFileIcon";
-import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
+import { ChatMarkdown, FileReference, SessionLabelLink, useWorkspaceFile } from "./ChatMarkdown";
 import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
 import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
@@ -916,7 +916,6 @@ function Reviewers({ authors }: { authors: readonly string[] }) {
  */
 function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: string }) {
 	const file = useWorkspaceFile(comment.path);
-	const browserOpen = useChatBrowserOpen();
 	const pr = forgeURL(prUrl);
 	const prBase = pr?.replace(/[?#].*$/, "").replace(/\/+$/, "");
 	const changes = comment.path && prBase ? `${prBase}/${new URL(prBase).hostname === "gitlab.com" ? "diffs" : "files"}` : undefined;
@@ -924,7 +923,7 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 	const open = file
 		? () => file.open(comment.line)
 		: changes
-			? () => (browserOpen ? browserOpen(changes) : void openLinkInSystemBrowser(changes))
+			? () => void openLinkInSystemBrowser(changes)
 			: undefined;
 	const openFromRow = (event: MouseEvent<HTMLDivElement>) => {
 		if ((event.target as HTMLElement).closest("a, button, [role='button'], summary, input, textarea") || window.getSelection()?.toString()) return;
