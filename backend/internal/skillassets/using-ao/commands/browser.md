@@ -167,6 +167,9 @@ because an application postcondition is unknown or unmet.
 auto-handles alerts and `beforeunload`; guarded navigation is reported through
 `--expect-navigation` as `cancelled (beforeunload)` when the page remains.
 
+`dialog status` prints `No browser dialog is open.`, or the type and message of
+the dialog that is waiting for `dialog accept|dismiss`.
+
 - Matched: Orchestrator resolved the element and dispatched `--action`; inspect the
   postcondition result when one was requested.
 - Ambiguous: multiple elements matched about equally well; it returns the
