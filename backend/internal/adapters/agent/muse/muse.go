@@ -29,10 +29,7 @@ import (
 
 const adapterID = "muse"
 
-// Muse's own launcher forwards this process-local override to the runtime.
-// Unlike AGENTS.md, it applies only to this process and cannot dirty the
-// project. Muse's base-instructions override is rejected by the Meta provider,
-// so AO's standing instructions must ride the developer-prompt channel.
+// DeveloperPromptEnvVar appends process-local standing instructions to Muse's developer prompt.
 const DeveloperPromptEnvVar = "TBH_EVAL_APPEND_DEVELOPER_PROMPT"
 
 // Plugin is the Muse Code CLI agent adapter. It is safe for concurrent use;
