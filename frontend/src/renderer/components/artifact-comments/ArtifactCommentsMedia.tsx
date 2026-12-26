@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
@@ -195,8 +195,15 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const shownNow = active && mainViewVisible;
 	// A file the person paused before stays paused when the player is rebuilt.
 	const [mayAutoplay, setMayAutoplay] = useState(autoPlay && (restored?.autoplay ?? true));
-	const mayAutoplayRef = useRef(mayAutoplay);
-	mayAutoplayRef.current = mayAutoplay;
+	const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+	const shouldAutoplay = mayAutoplay && shownNow && !autoplayBlocked;
+	const requestAutoplay = useCallback((video: HTMLVideoElement) => {
+		void video.play()?.catch((error) => {
+			if (error?.name !== "NotAllowedError" || video !== videoRef.current || !video.paused) return;
+			setAutoplayBlocked(true);
+			setLoading(false);
+		});
+	}, []);
 	const wasShown = useRef(shownNow);
 	// A pause the player made because it was hidden, not the person's.
 	const hidePause = useRef(false);
@@ -205,14 +212,14 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		wasShown.current = shownNow;
 		const video = videoRef.current;
 		if (kind !== "video" || !video || !shownNow) return;
-		if (shown && mayAutoplayRef.current && video.paused && (video.played?.length ?? 0) === 0) void Promise.resolve(video.play()).catch(() => {});
+		if (shown && video.autoplay && video.paused && (video.played?.length ?? 0) === 0) requestAutoplay(video);
 		else repaintPausedFrame(video);
 		return () => {
 			if (video.paused) return;
 			hidePause.current = true;
 			video.pause();
 		};
-	}, [kind, shownNow]);
+	}, [kind, shownNow, requestAutoplay]);
 	// The element stops downloading once it leaves the page (not while a hidden <Activity> keeps it).
 	useEffect(() => {
 		const video = videoRef.current;
@@ -321,6 +328,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	seekRef.current = seek;
 	useEffect(() => {
 		if (selectedTime === null) return;
+		setMayAutoplay(false);
 		videoRef.current?.pause();
 		seekRef.current(selectedTime);
 	}, [selectedTime]);
@@ -596,13 +604,13 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 			>
 				<video
 					aria-label={title}
-					autoPlay={mayAutoplay && shownNow}
+					autoPlay={shouldAutoplay}
 					crossOrigin={crossOrigin}
 					className="absolute inset-0 h-full w-full object-contain"
 					onCanPlay={(event) => {
 						const video = event.currentTarget;
 						showWhenReady(video);
-						if (video === videoRef.current && video.autoplay && video.paused && !started) void video.play()?.catch(() => undefined);
+						if (video === videoRef.current && video.autoplay && video.paused && !started) requestAutoplay(video);
 					}}
 					onCanPlayThrough={() => setLoading(false)}
 					onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
@@ -639,6 +647,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						hidePause.current = false;
 						setPlaying(true);
 						setStarted(true);
+						setAutoplayBlocked(false);
 						// Played again after a pause: it may start on its own again. The comment workspace never does.
 						if (autoPlay) setMayAutoplay(true);
 					}}
@@ -669,7 +678,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					src={src}
 				/>
 				{/* A spinner while it loads (a video about to autoplay included); otherwise a play mark when paused, except in comment mode, where the frame stays clear to draw on. */}
-				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !(mayAutoplay && shownNow))} waiting={loading} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !shouldAutoplay)} waiting={loading} />
 				{overlay}
 			</div>
 			<TooltipProvider>
