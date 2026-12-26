@@ -4165,7 +4165,7 @@ function ReviewPanel({
 									const button = (
 										<Button
 											aria-label={t("inspector.review.prActionLabel", { action, number: pr.number, repository: repositoryPrefix })}
-											className="shrink-0 px-1.5"
+											className="shrink-0"
 											disabled={perPRLocked || ineligible}
 											onClick={() => onTriggerPR?.(pr.url, headReviewed)}
 											size="sm"
