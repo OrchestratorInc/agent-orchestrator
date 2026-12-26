@@ -631,6 +631,27 @@ it("cancels an account's pending sign-in when the panel goes away mid sign-in", 
 	await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/agents/accounts/login/{operationId}/cancel", { params: { path: { operationId: "acct-op" } } }));
 });
 
+it("cancels an account's failed sign-in before trying again", async () => {
+	const user = userEvent.setup();
+	const { getAgentUILogin } = await import("../../hooks/useAgentAuth");
+	vi.mocked(getAgentUILogin).mockReset().mockResolvedValue({ id: "auth-1", agentId: "claude-code", method: "browser", status: "failed", expiresAt: "2026-11-17T10:00:00Z" } as never);
+	const calls: string[] = [];
+	postMock.mockImplementation((path: string, options: { params?: { path: { operationId: string } } }) => {
+		if (path === "/api/v1/agents/accounts/login") {
+			calls.push("start");
+			return Promise.resolve({ data: { operationId: `acct-op-${calls.length}`, provider: "claude", authOperationId: "auth-1" } });
+		}
+		if (path.endsWith("/cancel")) calls.push(`cancel ${options.params?.path.operationId}`);
+		return Promise.resolve({ data: {} });
+	});
+	renderPanelWithMethods();
+	await user.click(await screen.findByRole("button", { name: "Add account" }));
+	await user.click(screen.getByRole("button", { name: "Claude subscription" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Claude subscription" })).toBeEnabled());
+	await user.click(screen.getByRole("button", { name: "Claude subscription" }));
+	await waitFor(() => expect(calls).toEqual(["start", "cancel acct-op-1", "start"]));
+});
+
 it("cancels an account sign-in that starts after the panel went away", async () => {
 	const user = userEvent.setup();
 	const { getAgentUILogin } = await import("../../hooks/useAgentAuth");
