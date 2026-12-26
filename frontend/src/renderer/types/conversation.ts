@@ -122,6 +122,8 @@ export interface ConversationPlan {
 	spansTurns?: boolean;
 	/** A later turn or run carries a newer copy of this list; the daemon sets it. */
 	superseded?: boolean;
+	/** An earlier attempt of the turn left this plan and the attempt running since has sent none, so a row where that attempt ended shows it instead of the turn. */
+	earlier?: boolean;
 }
 
 export interface ConversationUsageLimit {
@@ -827,6 +829,8 @@ export interface PlanDetail {
 	spansTurns?: boolean;
 	/** See ConversationPlan.superseded. */
 	superseded?: boolean;
+	/** See ConversationPlan.earlier. */
+	earlier?: boolean;
 }
 
 export interface UsageDetail {

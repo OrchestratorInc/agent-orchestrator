@@ -4945,6 +4945,7 @@
 	"chat.draftDiscard.stay": "Stay",
 	"chat.draftDiscard.leaveAnyway": "Leave anyway",
 	"chat.promptSuggestion.description": "Suggested next message: {{prompt}}. Press Tab to use it, or Escape to dismiss.",
+	"chat.plan.earlier": "Earlier plan",
 	"chat.dictation.placeholder": "Start speaking",
 	"chat.dictation.transcribing": "Transcribing…",
 	"chat.edit.abandonRecovery": "Abandon edit recovery",

@@ -3969,7 +3969,7 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
  */
 function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 	const plannedTurns = new Set(
-		snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id),
+		snapshot.turns.filter((turn) => turn.plan?.steps.length && !turn.plan.earlier).map((turn) => turn.id),
 	);
 	// A run's copy of a cross-turn list that a later turn superseded is still that
 	// run's work, and each turn shows its own part of the list (groupByTurn), so it
@@ -9029,7 +9029,7 @@ const TimelineItem = memo(function TimelineItem({
 	if (item.activityKind === "plan") {
 		if (bubbleChat) return null;
 		const plan = activityPlan(item);
-		return plan ? <TurnPlan plan={plan} stateKey={item.id} /> : <ActivityRow activity={item} />;
+		return plan ? <TurnPlan plan={plan} stateKey={item.id} earlier={item.detail?.earlier === true} /> : <ActivityRow activity={item} />;
 	}
 	return <ActivityRow activity={item} />;
 });
@@ -10342,6 +10342,8 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 				// whole list rather than subtracting a copy the reader never saw.
 				if (current) previousSpanning = turn.plan;
 			}
+			// An earlier attempt's plan is drawn by its own row, where that attempt ended.
+			if (turn.plan.earlier) group.plan = undefined;
 		}
 		const orphaned = controllerStopped && turn.state === "running";
 		group.live = turn.state === "running" && !orphaned;

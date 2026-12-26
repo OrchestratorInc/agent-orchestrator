@@ -4826,6 +4826,7 @@
 	"chat.draftDiscard.stay": "Kal",
 	"chat.draftDiscard.leaveAnyway": "Yine de ayrıl",
 	"chat.promptSuggestion.description": "Önerilen sonraki mesaj: {{prompt}}. Kullanmak için Tab, kapatmak için Escape tuşuna basın.",
+	"chat.plan.earlier": "Önceki plan",
 	"chat.dictation.placeholder": "Konuşmaya başlayın",
 	"chat.edit.abandonRecovery": "Düzenleme kurtarmasından vazgeç",
 	"chat.welcome.heading": "Ne üzerinde çalışmak istiyorsunuz?",

@@ -4883,6 +4883,7 @@
 	"chat.draftDiscard.stay": "Bleiben",
 	"chat.draftDiscard.leaveAnyway": "Trotzdem verlassen",
 	"chat.promptSuggestion.description": "Vorschlag für die nächste Nachricht: {{prompt}}. Mit Tab übernehmen oder mit Escape verwerfen.",
+	"chat.plan.earlier": "Früherer Plan",
 	"chat.dictation.placeholder": "Sprich jetzt",
 	"chat.dictation.transcribing": "Wird transkribiert…",
 	"chat.edit.abandonRecovery": "Bearbeitungswiederherstellung aufgeben",
