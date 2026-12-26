@@ -1,7 +1,8 @@
 import type { ToastMarker } from "../components/ui/toast-art";
 import type { QueryClient } from "@tanstack/react-query";
-import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import type { AgentProvider, WorkspaceSummary } from "../types/workspace";
+import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import type { CloudCpSession } from "./cloud-cp";
+import { toAgentProvider, type AgentProvider, type WorkspaceSummary } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
 import { ringNotificationBell } from "./notification-bell-anchor";
 import { notificationsRevampEnabled } from "./notifications-revamp";
@@ -122,9 +123,16 @@ export function notificationMarker(type: string): ToastMarker {
 }
 
 /** The agent running a local session, from the workspace list already loaded. */
-export function sessionProvider(queryClient: QueryClient, sessionId: string | undefined): AgentProvider | undefined {
+export function sessionProvider(queryClient: QueryClient, sessionId: string | undefined, place: { hostId?: string; cloud?: boolean } = {}): AgentProvider | undefined {
 	if (!sessionId) return undefined;
-	for (const workspace of queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []) {
+	if (place.cloud) {
+		for (const [, sessions] of queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })) {
+			const session = Array.isArray(sessions) ? sessions.find((candidate) => candidate.id === sessionId) : undefined;
+			if (session) return toAgentProvider(session.harness);
+		}
+		return undefined;
+	}
+	for (const workspace of queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(place.hostId)) ?? []) {
 		const session = workspace.sessions.find((candidate) => candidate.id === sessionId);
 		if (session) return session.provider;
 	}
