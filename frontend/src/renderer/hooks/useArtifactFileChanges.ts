@@ -13,18 +13,19 @@ const CLOUD_ARTIFACT_REFRESH_MS = 250;
 
 /**
  * While enabled, rereads a session's open artifact as soon as its file
- * changes, so an agent's edits show without reopening it. A local session's
- * files are followed through the daemon's artifact stream. A cloud session's
+ * changes, so an agent's edits show without reopening it. A local or remote
+ * session's files are followed through its daemon's artifact stream. A cloud session's
  * ride its shared event stream: an artifact.changed event rereads the
  * session's file list, whose new updatedAt changes the open file's URL.
  */
-export function useArtifactFileChanges(session: Pick<WorkspaceSession, "id" | "cloud">, enabled: boolean) {
+export function useArtifactFileChanges(session: Pick<WorkspaceSession, "id" | "cloud" | "hostId">, enabled: boolean) {
 	const queryClient = useQueryClient();
 	const cloud = Boolean(session.cloud);
+	const hostId = session.hostId;
 	useEffect(() => {
 		if (!enabled || cloud || !session.id) return;
-		return subscribeArtifactFileChanges(session.id, queryClient);
-	}, [cloud, enabled, queryClient, session.id]);
+		return subscribeArtifactFileChanges(session.id, queryClient, hostId);
+	}, [cloud, enabled, hostId, queryClient, session.id]);
 	useCloudArtifactChanges(session.cloud?.orgId, session.id, enabled && cloud);
 }
 
