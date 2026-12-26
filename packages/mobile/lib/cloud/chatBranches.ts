@@ -1,0 +1,58 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CloudClient } from "./client";
+import { CHAT_BRANCH_ACTIVATED_EVENT } from "./conversation";
+import { cloudErrorMessage } from "./errors";
+import type { CloudClientEvent } from "./types";
+
+const RETRY_MS = 5_000;
+const NONE_HIDDEN: ReadonlySet<string> = new Set();
+
+/** The hidden turns read for each branch switch this app has seen, so a chat reopened shows at once. */
+const known = new Map<string, ReadonlySet<string>>();
+
+export type ShownCloudChat = { events: CloudClientEvent[]; hiddenTurnIds: ReadonlySet<string> };
+
+/**
+ * The events to draw and which of their turns are on branches not shown. Each
+ * edit or version switch says so with an event, and which turns that hides is
+ * read after it; until then the chat stays as it was, or loads.
+ */
+export function useShownCloudChat(input: {
+	client: CloudClient; orgId: string | undefined; sessionId: string; chatKey: string | undefined; events: CloudClientEvent[]; active: boolean;
+}): { shown?: ShownCloudChat; error?: string } {
+	const { client, orgId, sessionId, chatKey, events, active } = input;
+	const activation = useMemo(() => events.findLast((event) => event.type === CHAT_BRANCH_ACTIVATED_EVENT)?.sequence, [events]);
+	const branchKey = chatKey && activation !== undefined ? `${chatKey}#${activation}` : undefined;
+	const [read, setRead] = useState<{ key: string; hidden?: ReadonlySet<string>; error?: string }>();
+	const hidden = !branchKey ? NONE_HIDDEN : (read?.key === branchKey ? read.hidden : undefined) ?? known.get(branchKey);
+	const waiting = hidden === undefined;
+	useEffect(() => {
+		if (!active || !waiting || !orgId || !branchKey) return;
+		const abort = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const load = async () => {
+			try {
+				const { hiddenTurnIds } = await client.getChatBranches(orgId, sessionId, abort.signal);
+				if (abort.signal.aborted) return;
+				const next = new Set(hiddenTurnIds);
+				known.set(branchKey, next);
+				setRead({ key: branchKey, hidden: next });
+			} catch (cause) {
+				if (abort.signal.aborted) return;
+				setRead({ key: branchKey, error: cloudErrorMessage(cause) });
+				timer = setTimeout(() => void load(), RETRY_MS);
+			}
+		};
+		void load();
+		return () => { abort.abort(); clearTimeout(timer); };
+	}, [active, branchKey, client, orgId, sessionId, waiting]);
+	const current = useMemo(() => hidden ? { events, hiddenTurnIds: hidden } : undefined, [events, hidden]);
+	const settled = useRef<{ chatKey: string | undefined; chat: ShownCloudChat }>(undefined);
+	useEffect(() => {
+		if (current) settled.current = { chatKey, chat: current };
+	}, [chatKey, current]);
+	return {
+		shown: current ?? (settled.current?.chatKey === chatKey ? settled.current?.chat : undefined),
+		...(waiting && read?.key === branchKey && read?.error ? { error: read.error } : {}),
+	};
+}

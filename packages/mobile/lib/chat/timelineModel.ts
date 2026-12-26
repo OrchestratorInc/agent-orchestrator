@@ -653,6 +653,7 @@ export function compactionLine(activity: ConversationActivity): string {
 		const reason = activity.detail?.error || (activity.status === "cancelled" ? "Stopped" : "");
 		return reason ? `Couldn't compact conversation · ${reason}` : "Couldn't compact conversation";
 	}
+	if (activity.detail?.restartsFromSummary) return activity.summary;
 	const reclaimed = activity.detail?.tokensReclaimed;
 	const after = activity.detail?.tokensAfter;
 	const window = activity.detail?.contextWindow;

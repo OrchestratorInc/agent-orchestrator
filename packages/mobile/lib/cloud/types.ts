@@ -498,7 +498,12 @@ export type CloudSendMessageInput = {
 	approvalMode?: CloudApprovalMode;
 	/** The composer lease's grant, when someone else has the session open (CloudComposerLease). */
 	composerEpoch?: number;
+	/** Carries on with the turn the person stopped (offering turn-continue). */
+	continuation?: boolean;
 };
+
+/** A session's conversation branches; `hiddenTurnIds` are on the ones not shown. */
+export type CloudChatBranches = { activeBranchId: string; hiddenTurnIds: string[] };
 
 export type CloudChatModel = {
 	unavailableReason?: string;

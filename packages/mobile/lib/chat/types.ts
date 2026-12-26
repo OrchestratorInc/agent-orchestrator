@@ -256,6 +256,8 @@ export type ActivityDetail = {
 	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** compaction: an AO Cloud agent starts afresh from a summary. */
+	restartsFromSummary?: boolean;
 	fromModel?: string;
 	toModel?: string;
 	origin?: string;
@@ -363,6 +365,8 @@ export type ConversationSnapshot = {
 	capabilities?: string[];
 	/** The branch these rows belong to; an edit or branch switch changes it. Absent on older hosts. */
 	activeBranchId?: string;
+	/** The stopped turn a continue would pick up; "" or absent when there is none. */
+	continueTurnId?: string;
 	/** Human prompts after this sequence can fork natively; 0 or absent means none. */
 	nativeForkAvailableAfterSequence?: number;
 };

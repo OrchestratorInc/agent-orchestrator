@@ -43,7 +43,8 @@ import { LatticeLoader } from "./LatticeLoader";
 import { TurnPlan } from "./TurnPlan";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
-import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
+import { TurnAgainButton, useTurnAgain } from "./TurnAgainButton";
+import { ContinuedMarker, ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { OrchestratorEraMarker, OrchestratorMessageRow } from "./OrchestratorMessage";
 import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChatContext";
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
@@ -1671,7 +1672,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 				{workers.length ? <StartedWorkers workers={workers} {...joins?.get(workersId ?? "")} /> : null}
 				{ended && group.turn?.state === "failed" && !group.turn.errorMessage && !group.turn.usageLimit ? <View style={styles.assistantRow}><ReplyBubble><Text style={styles.bubbleText}>I ran into a problem and could not finish.</Text></ReplyBubble></View> : null}
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
-				{ended && group.turn && reply && !joinBelow ? <TurnActions turn={group.turn} reply={reply} /> : null}
+				{ended && group.turn && !joinBelow ? reply ? <TurnActions turn={group.turn} reply={reply} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
 				{waiting}
 				{roomEnd(roomStyle)}
@@ -1815,6 +1816,7 @@ const TimelineItem = memo(function TimelineItem({
 	const joinedOwn = [above === "bubble" && styles.ownJoinsAbove, below === "bubble" && styles.ownJoinsBelow];
 	if (item.kind === "message") {
 		if (item.role === "user" && item.origin === "human") {
+			if (item.continuation) return <ContinuedMarker />;
 			if (editor) return <View style={styles.userRow}>{editor}</View>;
 			const delivery = deliveryCopy(item.delivery);
 			// Reports the daemon folded in while the orchestrator was busy are drawn as
@@ -1959,11 +1961,18 @@ function TurnActions({ turn, reply, onRollback, onFork }: { turn: ConversationTu
 			{copyText ? <CopyResponseButton text={copyText} /> : null}
 			{canFork && onFork ? <TurnForkButton turnId={turn.id} onFork={onFork} compact /> : null}
 			{canRollBack && onRollback ? <TurnRollbackButton turnId={turn.id} onRollback={onRollback} compact /> : null}
+			<TurnAgainButton turnId={turn.id} />
 			{/* The row's height is fixed, so the time stops growing where its line
 			    still fits it; uncapped, the largest text sizes cut it off. */}
 			{time ? <Text style={styles.turnTime} maxFontSizeMultiplier={fontScaleCap.chrome} accessibilityLabel={`Written ${time}`}>{time}</Text> : null}
 		</View>
 	);
+}
+
+/** The same row for a turn that ended with no reply to act on. */
+function TurnAgainRow({ turnId }: { turnId: string }) {
+	const styles = useThemedStyles(makeStyles);
+	return useTurnAgain(turnId) ? <View style={styles.turnActions}><TurnAgainButton turnId={turnId} /></View> : null;
 }
 
 /** The same row under what an orchestrator told the user outside a reply. */

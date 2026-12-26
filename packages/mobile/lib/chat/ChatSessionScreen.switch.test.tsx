@@ -188,6 +188,7 @@ vi.mock("./conversationErrors", () => ({ conversationActionError: () => undefine
 vi.mock("./types", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./types")>();
 	return {
+		activeTurn: actual.activeTurn,
 		brokenMcpServers: () => [],
 		can: () => false,
 		queueHeldByFailure: actual.queueHeldByFailure,

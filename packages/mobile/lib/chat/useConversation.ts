@@ -54,6 +54,7 @@ import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCa
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
 import { sameJson } from "../keepUnchanged";
+import { CONTINUE_STOPPED_TURN_PROMPT } from "./turnRetry";
 import { MachineUnreachableError } from "../machineConnection";
 
 /** A send stopped because the chat it started in was left while it got ready. */
@@ -143,6 +144,7 @@ export type ConversationAction =
 	| "compact"
 	| "rollback"
 	| "retry"
+	| "continue"
 	| "autoResume"
 	| "edit"
 	| "settings"
@@ -225,6 +227,8 @@ export type MobileConversation = {
 	rollback(turnId: string): Promise<number>;
 	/** Sends a failed turn's prompt again now. */
 	retryTurn(turnId: string): Promise<void>;
+	/** Asks the agent to carry on with the turn the person stopped. */
+	continueTurn(turnId: string): Promise<void>;
 	/** Asks the daemon to send a usage-limited prompt again at the reset, or stops it. */
 	setTurnAutoResume(turnId: string, enabled: boolean): Promise<void>;
 	/** Retry an uncertain edit with the same `clientMessageId`; the daemon will not branch it twice. */
@@ -1208,6 +1212,15 @@ export function useMobileConversation(
 		(turnId: string) => runAction("retry", () => withConnection((c) => retryConversationTurn(c, sessionId, turnId)), false, false),
 		[withConnection, runAction, sessionId],
 	);
+	// One id per stopped turn until the machine answers, so a tap after a lost answer cannot continue it twice.
+	const continueIntent = useRef<{ key: string; id: string }>(undefined);
+	const continueTurn = useCallback(async (turnId: string) => {
+		const key = `${sessionId}:${turnId}`;
+		if (continueIntent.current?.key !== key) continueIntent.current = { key, id: clientMessageId() };
+		const intent = continueIntent.current;
+		await runAction("continue", () => withConnection((c) => sendConversationMessage(c, sessionId, { text: CONTINUE_STOPPED_TURN_PROMPT, clientMessageId: intent.id, continuation: true })), false, false);
+		if (continueIntent.current === intent) continueIntent.current = undefined;
+	}, [withConnection, runAction, sessionId]);
 	const setTurnAutoResume = useCallback(
 		(turnId: string, enabled: boolean) =>
 			runAction("autoResume", () => withConnection((c) => setConversationTurnAutoResume(c, sessionId, turnId, enabled)), false, false),
@@ -1330,6 +1343,7 @@ export function useMobileConversation(
 		compact,
 		rollback,
 		retryTurn,
+		continueTurn,
 		setTurnAutoResume,
 		editMessage,
 		chooseSettings,
