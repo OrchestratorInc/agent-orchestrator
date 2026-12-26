@@ -122,7 +122,7 @@ func New(opts Options) *Runtime {
 		registerHost:   ptyregistry.Register,
 		unregisterHost: unregisterHost,
 		handlePrefix:   opts.HandlePrefix,
-		destroyWait:    500 * time.Millisecond,
+		destroyWait:    hostExitWait(),
 		destroyPoll:    25 * time.Millisecond,
 		processTable:   snapshotProcesses,
 		sessions:       make(map[string]*hostSession),
@@ -232,7 +232,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		r.mu.Lock()
 		r.sessions[id] = &hostSession{addr: addr, pid: pid, launchID: cfg.Env[runtimeLaunchIDEnv], currentOwner: true, startedBy: spawnedBy}
 		r.mu.Unlock()
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*r.destroyWait+time.Second)
 		cleanupErr := r.Destroy(cleanupCtx, handle)
 		cancel()
 		if cleanupErr != nil {
@@ -258,7 +258,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		RegisteredAt: time.Now().UTC().Format(time.RFC3339),
 	}); err != nil {
 		handle := ports.RuntimeHandle{ID: r.handlePrefix + id}
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*r.destroyWait+time.Second)
 		cleanupErr := r.Destroy(cleanupCtx, handle)
 		cancel()
 		cause := errors.Errorf("conpty: register pty-host for %q: %w", id, err)
@@ -269,6 +269,19 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 	}
 
 	return ports.RuntimeHandle{ID: r.handlePrefix + id}, nil
+}
+
+// windowsTreeKillLimit bounds how long a Windows host waits for taskkill to end
+// the agent's process tree.
+const windowsTreeKillLimit = 5 * time.Second
+
+// hostExitWait is how long Destroy gives a host to exit by itself. Killing a
+// Windows host earlier would cut off its tree kill and orphan the agent.
+func hostExitWait() time.Duration {
+	if goruntime.GOOS == "windows" {
+		return windowsTreeKillLimit + time.Second
+	}
+	return 500 * time.Millisecond
 }
 
 // Destroy gracefully kills the pty-host, then force-kills it when necessary.

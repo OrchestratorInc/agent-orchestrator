@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 const supervisedExitReportTimeout = 5 * time.Second
@@ -85,6 +87,12 @@ func (c *commandContext) runSupervisedProcess(ctx context.Context, sessionID, re
 	child.Stdin = c.deps.In
 	child.Stdout = c.deps.Out
 	child.Stderr = c.deps.Err
+
+	if release, err := aoprocess.EndDescendantsWithSelf(); err != nil {
+		_, _ = fmt.Fprintf(c.deps.Err, "ao: tie managed agent to its supervisor: %v\n", err)
+	} else {
+		defer release()
+	}
 
 	if err := child.Start(); err != nil {
 		_, _ = fmt.Fprintf(c.deps.Err, "ao: start managed agent: %v\n", err)

@@ -30,6 +30,9 @@ import (
 var (
 	// ErrChatUnsupported means the harness has no Chat driver at all.
 	ErrChatUnsupported = errors.New("chat mode unsupported for harness")
+	// ErrChatStopBookkeeping means a stop ended the provider and its controller
+	// but could not clear the session's leftover chat state.
+	ErrChatStopBookkeeping = errors.New("chat stopped but its leftover state was not cleared")
 	// ErrChatDriverUnavailable means the driver exists but its binary or
 	// bridge is missing.
 	ErrChatDriverUnavailable = errors.New("chat driver unavailable")

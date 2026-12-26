@@ -4374,14 +4374,11 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 		if err := m.store.DeleteSessionWorktrees(ctx, rec.ID); err != nil {
 			return errors.Errorf("retire replacement %s: clear restore markers: %w", id, err)
 		}
-		handle := runtimeHandle(rec.Metadata)
 		if err := m.terminateNativeSession(ctx, rec); err != nil {
 			return errors.Errorf("retire replacement %s: native session: %w", id, err)
 		}
-		if handle.ID != "" {
-			if err := m.destroySessionRuntime(ctx, handle); err != nil {
-				return errors.Errorf("retire replacement %s: runtime: %w", id, err)
-			}
+		if err := m.stopRetiringController(ctx, rec); err != nil {
+			return errors.Errorf("retire replacement %s: runtime: %w", id, err)
 		}
 		if err := m.lcm.MarkTerminated(ctx, id); err != nil {
 			return errors.Errorf("retire replacement %s: mark terminated: %w", id, err)
@@ -4423,11 +4420,8 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 		staleWorkspace = true
 		m.logger.Warn("retire replacement: stale workspace; skipping preserve", "sessionID", id, "path", ws.Path, "error", err)
 	}
-	handle := runtimeHandle(rec.Metadata)
-	if handle.ID != "" {
-		if err := m.destroySessionRuntime(ctx, handle); err != nil {
-			return errors.Errorf("retire replacement %s: runtime: %w", id, err)
-		}
+	if err := m.stopRetiringController(ctx, rec); err != nil {
+		return errors.Errorf("retire replacement %s: runtime: %w", id, err)
 	}
 	if err := m.recordTermination(ctx, rec.ID, true); err != nil {
 		return err
@@ -4443,6 +4437,38 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 	}
 	m.cleanupAgentWorkspace(ctx, rec, ws.Path)
 	return nil
+}
+
+// stopRetiringController stops the single controller a retiring orchestrator
+// owns, mirroring kill. A chat session has no runtime handle: its controller
+// owns the app-server child process directly, so skipping it would leave the
+// agent running with its cwd inside the worktree the retirement is about to
+// force-remove (on Windows that removal then fails with "file in use").
+//
+// Unlike kill, an unconfirmed chat stop is returned rather than logged:
+// retirement always force-removes the worktree next. The worktree then stays,
+// and an orchestrator that lost its controller is left exited, so it can be
+// resumed or retired again. A confirmed stop whose bookkeeping failed goes on.
+func (m *Manager) stopRetiringController(ctx context.Context, rec domain.SessionRecord) error {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if m.chat == nil {
+			return nil
+		}
+		err := m.chat.StopChat(ctx, rec.ID)
+		if errors.Is(err, ports.ErrChatStopBookkeeping) {
+			m.logger.Warn("retire replacement: chat stopped with leftover bookkeeping", "sessionID", rec.ID, "error", err)
+			return nil
+		}
+		if err != nil && !m.chat.HasLiveChatController(rec.ID) {
+			err = errors.Join(err, m.recordAgentExited(ctx, rec))
+		}
+		return err
+	}
+	handle := runtimeHandle(rec.Metadata)
+	if handle.ID == "" {
+		return nil
+	}
+	return m.destroySessionRuntime(ctx, handle)
 }
 
 func (m *Manager) stopPreviewBestEffort(ctx context.Context, id domain.SessionID) {
@@ -4533,11 +4559,8 @@ func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec 
 			m.logger.Warn("retire replacement: stale workspace repo; skipping preserve", "sessionID", rec.ID, "repo", row.RepoName, "path", row.Path, "error", err)
 		}
 	}
-	handle := runtimeHandle(rec.Metadata)
-	if handle.ID != "" {
-		if err := m.destroySessionRuntime(ctx, handle); err != nil {
-			return errors.Errorf("retire replacement %s: runtime: %w", rec.ID, err)
-		}
+	if err := m.stopRetiringController(ctx, rec); err != nil {
+		return errors.Errorf("retire replacement %s: runtime: %w", rec.ID, err)
 	}
 	if err := m.recordTermination(ctx, rec.ID, false); err != nil {
 		return err
