@@ -1,5 +1,5 @@
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
-import { StrictMode, useEffect, useState, type ReactNode } from "react";
+import { StrictMode, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import type { ChatFileReference, FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { noPRDetails } from "../lib/pr-display";
 import { queryShown } from "../lib/dom-selectors";
@@ -865,6 +865,7 @@ function ArtifactsViewMock({
 }
 const realArtifactsView = vi.hoisted(() => ({
 	current: undefined as undefined | typeof import("./SessionArtifactsView").SessionArtifactsView,
+	file: undefined as undefined | typeof import("./ArtifactFileView").ArtifactFileView,
 }));
 const deviceRevealWatcherProps = vi.hoisted(() => ({
 	current: undefined as undefined | { enabled: boolean; onReveal: () => void; sessionId: string; terminated: boolean },
@@ -875,7 +876,9 @@ vi.mock("./DeviceRevealWatcher", () => ({
 		return null;
 	},
 }));
-vi.mock("./ArtifactFileView", () => ({ ArtifactFileView: () => null }));
+vi.mock("./ArtifactFileView", () => ({
+	ArtifactFileView: (props: ComponentProps<typeof import("./ArtifactFileView").ArtifactFileView>) => realArtifactsView.file ? <realArtifactsView.file {...props} /> : null,
+}));
 vi.mock("../hooks/useArtifactFileChanges", () => ({ useArtifactFileChanges: () => undefined }));
 vi.mock("./SessionInspector", async () => {
 	const { createContext, useContext } = await import("react");
@@ -6889,6 +6892,7 @@ describe("SessionView", () => {
 
 	async function withRealArtifactsView(run: (view: { choose: (file: string, item: string) => Promise<void>; register: (file: string) => void }) => Promise<void>) {
 		realArtifactsView.current = (await import("./SessionArtifactsView")).SessionArtifactsView;
+		realArtifactsView.file = (await vi.importActual<typeof import("./ArtifactFileView")>("./ArtifactFileView")).ArtifactFileView;
 		vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(`saved text of ${url.split("/").pop()!.replace(".md", "")}`)));
 		const worker = workerSession("sess-1");
 		worker.artifactFiles = [];
@@ -6910,6 +6914,7 @@ describe("SessionView", () => {
 			});
 		} finally {
 			realArtifactsView.current = undefined;
+			realArtifactsView.file = undefined;
 			vi.unstubAllGlobals();
 			delete worker.artifactFiles;
 		}
