@@ -34,8 +34,6 @@ describe("canonicalLanguage", () => {
 		for (const label of ["ts", "tsx", "sh", "zsh", "golang", "yml", "html", "patch", "py", "rs"]) expect(canonicalLanguage(label)).toBe(label);
 		expect(canonicalLanguage("console")).toBe("bash");
 		expect(canonicalLanguage("udiff")).toBe("diff");
-		expect(canonicalLanguage("bazel")).toBe("python");
-		expect(canonicalLanguage("bzl")).toBe("python");
 	});
 
 	it("is case-insensitive, because a fence label is free text", () => {

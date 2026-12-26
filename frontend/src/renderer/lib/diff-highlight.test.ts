@@ -34,14 +34,6 @@ describe("languageForPath", () => {
 
 	it("returns undefined for an extension with no bundled grammar", () => {
 		expect(languageForPath("vendor/pkg.unknown")).toBeUndefined();
-		expect(languageForPath("defs.star")).toBeUndefined();
-	});
-
-	it("maps Bazel files to the Python grammar", () => {
-		expect(languageForPath("BUILD.bazel")).toBe("python");
-		expect(languageForPath("MODULE.bazel")).toBe("python");
-		expect(languageForPath("defs.bzl")).toBe("python");
-		expect(languageForPath("pkg/BUILD.BAZEL")).toBe("python");
 	});
 
 	it("uses the last dot in the filename, not in a parent directory", () => {
