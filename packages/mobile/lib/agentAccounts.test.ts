@@ -359,6 +359,31 @@ describe("useAgentAccounts", () => {
 		act(() => renderer.unmount());
 	});
 
+	it("keeps a late paired usage refresh out of cloud and another machine with the same account id", async () => {
+		const pending = Promise.withResolvers<Response>();
+		const usage = (usedPercent: number) => json({ accounts: [{ id: "a", provider: "claude", signedIn: true, limits: { windows: [{ label: "Week", usedPercent }] } }] });
+		vi.mocked(fetch).mockResolvedValueOnce(usage(20)).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(usage(80));
+		let accounts!: ReturnType<typeof useAgentAccounts>;
+		function Probe({ host }: { host?: string }) {
+			accounts = useAgentAccounts(host ? { ...cfg, host } : null, host ? "claude-code" : undefined);
+			return null;
+		}
+		let tree!: ReactTestRenderer;
+		await act(async () => { tree = create(createElement(Probe, { host: "first.test" })); });
+		expect(agentAccountPeakUsage(accounts.accounts[0])).toBe(20);
+		const late = accounts.reload();
+		await act(async () => tree.update(createElement(Probe, {})));
+		expect(accounts.accounts).toEqual([]);
+		await expect(accounts.reload()).resolves.toBeUndefined();
+		expect(fetch).toHaveBeenCalledTimes(2);
+		await act(async () => tree.update(createElement(Probe, { host: "second.test" })));
+		await act(async () => { pending.resolve(usage(100)); await late; });
+		await expect(late).resolves.toBeUndefined();
+		expect(agentAccountPeakUsage(accounts.accounts[0])).toBe(80);
+		expect(accountUsageAccessibilityLabel("Work", accounts.accounts[0])).toBe("Account, Work, 80% of usage limit used");
+		act(() => tree.unmount());
+	});
+
 	it("reads an agy session's account", async () => {
 		vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("/sessions/")
 			? json({ agy: "a2" })

@@ -1063,7 +1063,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// Another agent picked for the next message cannot be switched to until this move is done.
 	const accountMoveQueues = mobileAccountMoveQueues(accountMove) && !pendingSwitch;
 	// The account sheet follows the accounts while it is up (see `AccountPickerEntry`).
-	const accountPicker = useMemo(() => ({ options: agentAccountOptions(accountSwitch.accounts, accountSwitch.current), selected: accountSwitch.current ?? "" }), [accountSwitch.accounts, accountSwitch.current]);
+	const { accounts: pickerAccounts, current: pickerAccount } = accountSwitch;
+	const accountPicker = useMemo(() => ({ options: agentAccountOptions(pickerAccounts, pickerAccount), selected: pickerAccount ?? "" }), [pickerAccounts, pickerAccount]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
 	const { retryTurn, continueTurn, setTurnAutoResume, acknowledgeSend, retrySend, pendingSends } = conversation;
@@ -1216,6 +1217,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				options: agentAccountOptions(accounts, current),
 				selected: current ?? "",
 				subscribe: subscribeAccountPicker,
+				reload: accountSwitch.reload,
 				onSelect: accountSwitch.choose,
 			});
 		},

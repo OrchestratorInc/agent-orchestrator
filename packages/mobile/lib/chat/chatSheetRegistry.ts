@@ -29,6 +29,7 @@ export type AccountPickerEntry = {
 	selected: string;
 	/** Calls back at once with the latest rows and pick, then on every change (usage read again, an account signed out). */
 	subscribe?(listener: (state: AccountPickerState) => void): () => void;
+	reload?(): Promise<unknown>;
 	onSelect(accountId: string): void;
 };
 

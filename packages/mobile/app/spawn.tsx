@@ -1252,6 +1252,7 @@ function SpawnPage() {
 			subtitle: [harnessLabel, machine].filter(Boolean).join(" on "),
 			...accountPicker,
 			subscribe: subscribeAccountPicker,
+			reload: spawnAccounts.reload,
 			onSelect: edited(setAccountPick),
 		}));
 	};
