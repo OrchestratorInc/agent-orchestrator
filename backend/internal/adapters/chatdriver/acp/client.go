@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorpolicy"
 )
 
 // AO deliberately advertises neither client-side filesystem nor terminal
@@ -78,7 +79,7 @@ func (c *conversation) RequestPermission(
 	if noFileEdits {
 		// AO decides for a V2 orchestrator and does not ask the user: what it leaves
 		// to workers is refused with the reason, and the rest runs.
-		if reason := c.blockedForOrchestrator(params.ToolCall, localshell.Policy{WorkDir: workDir, Artifacts: writableDir}); reason != "" {
+		if reason := c.blockedForOrchestrator(params.ToolCall, localshell.Policy(workDir, writableDir)); reason != "" {
 			if c.log != nil {
 				// Only the call's shape is logged: its input and a free-text title can carry credentials.
 				title := pointerValue(params.ToolCall.Title)
@@ -343,7 +344,7 @@ func editTargetPaths(call acpsdk.ToolCallUpdate) []string {
 
 // blockedForOrchestrator says why a V2 orchestrator may not make call, or "".
 // An edit or a command whose target cannot be read is blocked too.
-func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy localshell.Policy) string {
+func (c *conversation) blockedForOrchestrator(call acpsdk.ToolCallUpdate, policy orchestratorpolicy.Policy) string {
 	edits, kind := changesFiles(call.Kind), pointerValue(call.Kind)
 	if edits || kind == "" {
 		paths := editTargetPaths(call)
