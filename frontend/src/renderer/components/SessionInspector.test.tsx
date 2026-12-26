@@ -222,6 +222,11 @@ const prSummary = (
   };
 };
 
+const listedCloudPR = <T extends { url: string }>(pr: T) => ({
+  ...pr,
+  mergeability: { state: "unknown", reasons: [], pullRequestUrl: pr.url, conflictFiles: [] },
+});
+
 function seedPRSummaries(client: QueryClient, prs: SessionPRSummary[]) {
   client.setQueryData(sessionScmSummaryQueryKey("sess-1"), { prs, linkedPrs: [] });
 }
@@ -7700,7 +7705,7 @@ describe("SessionInspector Cloud reviews", () => {
     const readyPR = prSummary(7, "open", { headSha: "abc123" });
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
-      pullRequests: [{ url: readyPR.url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+      pullRequests: [listedCloudPR({ url: readyPR.url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
       sessionId: "sess-1",
@@ -7766,7 +7771,7 @@ describe("SessionInspector Cloud reviews", () => {
     // The board's facts now show the draft; the list has it too on its next read.
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
-      pullRequests: [{ url: "https://example.com/pr/2", number: 2, state: "draft", updatedAt: "2026-06-15T00:00:00Z" }],
+      pullRequests: [listedCloudPR({ url: "https://example.com/pr/2", number: 2, state: "draft", updatedAt: "2026-06-15T00:00:00Z" })],
     });
     rerender(
       <QueryClientProvider client={queryClient}>
@@ -7780,12 +7785,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
@@ -7847,7 +7852,7 @@ describe("SessionInspector Cloud reviews", () => {
   it("shows the worker's own cloud reviewer as ready when no credentials are listed", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
-      pullRequests: [{ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+      pullRequests: [listedCloudPR({ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
       sessionId: "sess-1",
@@ -7922,12 +7927,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
@@ -7996,7 +8001,7 @@ describe("SessionInspector Cloud reviews", () => {
   it("picks a cloud reviewer's model and effort, as a local reviewer's", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
-      pullRequests: [{ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+      pullRequests: [listedCloudPR({ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
       sessionId: "sess-1",
@@ -8154,12 +8159,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({
@@ -8243,12 +8248,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     let rejectSave: (error: Error) => void = () => {};
@@ -8289,12 +8294,12 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
       pullRequests: [
-        {
+        listedCloudPR({
           url: "https://github.com/acme/repo/pull/7",
           number: 7,
           state: "open",
           updatedAt: "2026-06-15T00:00:00Z",
-        },
+        }),
       ],
     });
     cloudCpMock.getSessionReviewState.mockResolvedValue({

@@ -59,6 +59,11 @@ export function statusOnlyCloudCpMessage(status: number): string {
 	return `Cloud control plane request failed with status ${status}.`;
 }
 
+/** Too many requests of this kind at once (429): the same one works in a moment. */
+export function isCloudCpBusy(error: unknown): boolean {
+	return error instanceof CloudCpError && error.code === "rate_limited";
+}
+
 /** A gateway in front of the org's Coder, such as Cloudflare Access, wants request headers that its connection lacks or has wrong. */
 export function isCoderGatewayRefusal(error: unknown): boolean {
 	return error instanceof CloudCpError && error.code === "coder_gateway_refused";

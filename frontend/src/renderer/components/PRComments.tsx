@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../lib/chat-context-bus";
 import { formatTimeCompact } from "../lib/format-time";
@@ -390,10 +391,28 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const addToChat = useAddTextToChat(session.id, hostId);
 	// Who AO posts as. Reply is for other people's comments, as on GitHub; until
 	// the login is known, every comment offers it.
-	// A Cloud session posts as the person's linked GitHub account, which the local daemon does not know.
-	const localLogin = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite && !session.cloud }).data?.login;
-	// The local GitHub account is not the person's on AO Cloud, even from a cached read.
-	const login = session.cloud ? undefined : localLogin;
+	// A Cloud session posts as the person's linked GitHub account; a remote one as its host's.
+	const { client: cloudClient, baseUrl: cloudBaseUrl, ready: cloudReady } = useCloudCp(Boolean(session.cloud));
+	const daemonLogin = useQuery({
+		queryKey: hostId ? ["github-status", hostId] : ["github-status"],
+		queryFn: hostId
+			? async () => {
+				const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/github/status");
+				if (error) throw apiErrorException(error, `Failed to read GitHub status (${response.status})`);
+				return data;
+			}
+			: getGitHubStatus,
+		staleTime: 5 * 60_000,
+		enabled: canWrite && !session.cloud,
+	}).data?.login;
+	const cloudLogin = useQuery({
+		queryKey: ["cloud-github-user", cloudBaseUrl],
+		queryFn: ({ signal }) => cloudClient.getGitHubUser({ signal }),
+		staleTime: 5 * 60_000,
+		enabled: canWrite && Boolean(session.cloud) && cloudReady,
+	}).data?.login;
+	// This computer's GitHub account is not the person's on AO Cloud, even from a cached read.
+	const login = session.cloud ? cloudLogin : daemonLogin;
 	const viewer = login?.toLowerCase();
 	const mine = (author: string) => viewer !== undefined && author.replace(/^@/, "").toLowerCase() === viewer;
 	const post = useMutation({

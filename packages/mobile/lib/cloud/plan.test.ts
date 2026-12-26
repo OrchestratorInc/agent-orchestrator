@@ -94,7 +94,7 @@ describe("an entitled plan without its limits", () => {
 
 // Plans sell the Cloud VM (boat, or Freestyle), and Coder for an organization that doesn't run it
 // free; one with its own Coder or the coder capability keeps its Coder sessions
-// on Free. Every organization may connect a Coder (customCoder), which alone
+// on Free. That an organization may connect a Coder (customCoder) alone
 // gives it none to run on.
 describe("what a plan pays for", () => {
 	const coderFree = { providers: ["boat", "coder"], defaultProvider: "coder", customCoder: true };
