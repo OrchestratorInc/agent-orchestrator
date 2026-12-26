@@ -61,7 +61,7 @@ export function resizeLineSpan(handle: Pick<DOMRect, "top" | "bottom">, edge: Pi
 	};
 }
 
-export function ResizeHandle({ className, side, edge, span: panelSpan, lineCenter, widthRange, onFocus, onKeyDown, onLostPointerCapture, onPointerEnter, ...props }: ResizeHandleProps) {
+export function ResizeHandle({ className, side, edge, span: panelSpan, lineCenter, widthRange, onFocus, onKeyDown, onPointerEnter, ...props }: ResizeHandleProps) {
 	const lineRef = useRef<HTMLSpanElement>(null);
 	const [range, setRange] = useState({ now: 0, min: 0, max: 0 });
 	const syncRange = useCallback(() => {
@@ -73,12 +73,10 @@ export function ResizeHandle({ className, side, edge, span: panelSpan, lineCente
 		let panel = lineRef.current?.parentElement?.parentElement;
 		while (panel && getComputedStyle(panel).display === "contents") panel = panel.parentElement;
 		if (!panel) return;
-		// Follows a window resize or a reset; a drag reports once, when it ends.
-		const observer = new ResizeObserver(() => {
-			if (!document.body.classList.contains("is-resizing-x")) syncRange();
-		});
+		// The panel gives the width; the space it sits in gives the limits.
+		const observer = new ResizeObserver(syncRange);
 		observer.observe(panel);
-		observer.observe(document.documentElement);
+		if (panel.parentElement) observer.observe(panel.parentElement);
 		return () => observer.disconnect();
 	}, [syncRange]);
 	const placeLine = (strip: HTMLElement) => {
@@ -122,10 +120,6 @@ export function ResizeHandle({ className, side, edge, span: panelSpan, lineCente
 			}}
 			onKeyDown={(event) => {
 				onKeyDown?.(event);
-				syncRange();
-			}}
-			onLostPointerCapture={(event) => {
-				onLostPointerCapture?.(event);
 				syncRange();
 			}}
 			{...props}

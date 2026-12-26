@@ -1398,7 +1398,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			{/* useResizable owns clamp. */}
 			<ResizeHandle
 				aria-label={t("common.sidebar")}
-				className="group-data-[state=collapsed]:hidden"
+				className={isMobile ? "hidden" : "group-data-[state=collapsed]:hidden"}
 				edge={centerPanelEdge}
 				onDoubleClick={onResizeDoubleClick}
 				onKeyDown={onResizeKeyDown}
