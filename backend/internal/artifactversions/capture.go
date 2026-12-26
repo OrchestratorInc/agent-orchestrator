@@ -435,7 +435,7 @@ func (c *Capturer) recordScanned(ctx context.Context, sess domain.SessionRecord,
 	info, err := root.Stat(filepath.FromSlash(relPath))
 	if err != nil && reread {
 		// Windows refuses the first for a file another program has locked.
-		info, err = os.Lstat(filepath.Join(dir, filepath.FromSlash(relPath)))
+		info, err = blobs.listed(relPath)
 	}
 	if err != nil {
 		return domain.SessionArtifactVersion{}, err

@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -128,6 +129,21 @@ func (b blobStore) stillHolds(relPath, sum string, size int64, ifUnreadable bool
 		return ifUnreadable
 	}
 	return hex.EncodeToString(h.Sum(nil)) == sum
+}
+
+// listed describes the file at relPath from its folder's listing, without
+// opening the file.
+func (b blobStore) listed(relPath string) (fs.FileInfo, error) {
+	entries, err := fs.ReadDir(b.root.FS(), path.Dir(relPath))
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.Name() == path.Base(relPath) {
+			return e.Info()
+		}
+	}
+	return nil, fs.ErrNotExist
 }
 
 // remove deletes the blob named by sum. A blob that is already gone is not an
