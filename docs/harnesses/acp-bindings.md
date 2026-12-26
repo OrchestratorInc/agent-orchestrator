@@ -15,7 +15,7 @@ agent plugin. AO never downloads, packages, or substitutes the provider CLI.
 | Harness | Launch | Model | Permissions | Standing instructions |
 | --- | --- | --- | --- | --- |
 | Auggie | `auggie --acp` | `--model` at launch and `session/set_model` | ACP requests; `accept-edits`/`bypass` auto-resolve | session-private `--rules` file |
-| Autohand | `autohand --acp` | `session/set_config_option` or legacy `session/set_model` (catalog `provider/model` matched to the listed id) | Interactive launch baseline; Ask mode raises ACP requests; `accept-edits` auto-approves file changes only; `auto`/`bypass` auto-approve requests | first-prompt preamble (ACP ignores `--sys-prompt`/`--append-system-prompt`) |
+| Autohand | `autohand --acp` | `session/set_config_option` or legacy `session/set_model` (catalog `provider/model` matched to the listed id; an unlisted optional opening model keeps the provider default and logs a warning) | Interactive launch baseline; Ask mode raises ACP requests; `accept-edits` auto-approves file changes only; `auto`/`bypass` auto-approve requests | first-prompt preamble (ACP ignores `--sys-prompt`/`--append-system-prompt`) |
 | Cline | `cline --acp` | `CLINE_MODEL`/`CLINE_PROVIDER` env (saved model forwarded) and `session/set_config_option` | `--auto-approve true` for `auto`/`bypass`; `accept-edits` auto-resolves edit tools | not injectable (ACP ignores `--system`) |
 | Goose | `goose acp` | session-advertised model options | `GOOSE_MODE` env (`approve`/`smart_approve`/`auto`) | not injectable |
 | Kilo Code | `kilocode acp` | `session/set_config_option` (`model`, `effort`) | `KILO_CONFIG_CONTENT` permission map | `KILO_CONFIG_CONTENT` generated primary agent |
@@ -29,7 +29,10 @@ AO reports a usable local account token as signed in unless its recorded expiry
 is parseable and in the past; durable `ahc_` tokens carry no expiry. Missing or
 unparseable expiry is inconclusive, and the provider decides whether sign-in
 is still valid. A missing or known-expired token offers **Log in to Autohand**. Chat runs
-the CLI's built-in ACP server (`autohand --acp`, 0.9.8 or newer). The separate
+the CLI's built-in ACP server (`autohand --acp`, 0.9.8 or newer). The uncached
+Chat admission probe checks the daemon's account config before project launch
+environment overrides; a project-specific
+`AUTOHAND_CONFIG` alone cannot satisfy that admission check. The separate
 `@autohandai/autohand-acp` adapter is archived and is not used: it rejects
 durable tokens because it requires `auth.expiresAt`, and it lists only an
 OpenRouter model. On Autohand 0.9.14, set `ui.completionReportEnabled` to
