@@ -74,6 +74,18 @@ Default to **`Tests kept: none`** when verification proof is enough:
 - **No network in tests** unless the package already has an integration/e2e pattern for it. Prefer `httptest`, fakes, and injected dependencies.
 - **CI visibility:** The `changes` job runs `scripts/ci-test-delta.mjs` on PRs to report net test files, lines, and cases so reviewers can apply this keep bar.
 
+## Writing tests
+
+The repo has about as much test code as source code, mostly from near-copies and repeated setup (#7181). New tests should add coverage, not lines.
+
+- Add a new case as a table row (Go) or an `it.each` entry (vitest). Do not copy a test and change one value.
+- Reuse the package's existing fakes, builders and test helpers. Search for one before writing a new `fakeStore`, `fakeRuntime` or inline `New(Deps{...})` setup.
+- Test behavior through the public surface. Do not assert private fields, exact `err.Error()` text when an error type or code exists, or exact call counts that are not part of the contract.
+- No tests that read source files and match their text (`*.source.test.ts`), and no assertions on Tailwind class names, inline styles or easing strings. Put layout checks in renderer smoke (Playwright).
+- Behavior shared by all agent adapters belongs in one test over the adapter registry, not a copy in each adapter package.
+- Frontend tests that render nothing use the Node environment (`// @vitest-environment node`), not jsdom.
+- Do not wait with sleeps or real backoff. Wait on a signal, or inject a clock.
+
 ## Hard rules and boundaries
 
 These hold everywhere. The area guides add their own.
