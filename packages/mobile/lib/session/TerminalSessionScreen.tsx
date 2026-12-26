@@ -877,7 +877,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 			return index === 0 ? section.actions : [<Stack.Toolbar.Menu key={section.kind} inline>{section.actions}</Stack.Toolbar.Menu>];
 		});
 		return (
-			<Stack.Toolbar placement="right">
+			<Stack.Toolbar placement="right" buttonContainerColor={!ios && !shellOnly ? t.bgSurface : undefined}>
 				<Stack.Toolbar.Menu icon={toolbarIcon("more")} accessibilityLabel="Terminal actions">
 					{/* The bar button's own title, which UIKit shows in the Large
 					    Content Viewer and an overflowing bar. */}
@@ -886,7 +886,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 				</Stack.Toolbar.Menu>
 			</Stack.Toolbar>
 		);
-	}, [headerRightReady, menuSections]);
+	}, [headerRightReady, menuSections, shellOnly, t.bgSurface]);
 
 	const webViewOptions = useMemo(
 		() => ({

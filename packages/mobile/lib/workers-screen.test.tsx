@@ -135,7 +135,7 @@ vi.mock("./workers-idle-state", () => ({ WorkersIdleState: "WorkersIdleState" })
 vi.mock("./api", () => ({ getArchivedSessions: fixtures.getArchivedSessions }));
 vi.mock("./frost", () => ({
 	useTabBarFrost: () => ({ inset: 0, frost: null }),
-	Frost: "Frost", FROST_TAIL: 56, frostStops: () => [], pillFrostStops: () => [],
+	Frost: "Frost", FROST_TAIL: 56, frostStops: () => [],
 }));
 // As the real hook places the title's accessory: back to the page on iOS,
 // pinned under the bar (inside the edge) on Android.

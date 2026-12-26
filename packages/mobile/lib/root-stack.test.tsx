@@ -5,7 +5,7 @@ const fixtures = vi.hoisted(() => ({
 	platform: { OS: "ios" },
 	theme: new Proxy({}, { get: (_target, property) => `#${String(property)}` }),
 }));
-vi.mock("./headerPill", () => ({ pillHeaderOptions: () => ({}), pillScreenLayout: undefined, PillHeaderFrame: ({ children }: { children: unknown }) => children }));
+vi.mock("./headerPill", () => ({ pillBackOptions: () => ({ headerTitleAlign: "center" }), pillHeaderOptions: () => ({}), pillScreenLayout: undefined, PillHeaderFrame: ({ children }: { children: unknown }) => children }));
 vi.mock("react-native", () => ({ Platform: fixtures.platform, View: "View" }));
 vi.mock("expo-router", async () => {
 	const React = await import("react");
@@ -175,6 +175,11 @@ describe("root stack", () => {
 				expect(options).not.toHaveProperty("headerBackVisible");
 				expect(options.headerShown).not.toBe(false);
 			}
+			// A session's own Back and centred title are the route's, so its chat, its
+			// terminal and the states before either is ready all share them.
+			const sessionOptions = renderer.root.findByProps({ name: "session/[id]" }).props.options;
+			expect(sessionOptions({ route: {} })).toEqual({ title: "Session", headerTitleAlign: "center" });
+			expect(sessionOptions({ route: { params: { made: "1" } } })).toEqual({ title: "Session", headerTitleAlign: "center", animation: "none" });
 			// Titled before the page renames itself to the project.
 			expect(renderer.root.findByProps({ name: "project/[id]" }).props.options.title).toBe("Project");
 			// Settings, Notifications and Pull Requests are pages pushed over the
