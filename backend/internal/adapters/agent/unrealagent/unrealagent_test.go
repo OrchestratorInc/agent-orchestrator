@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -22,6 +23,19 @@ func TestAdapterIsBuiltInAndChatOnly(t *testing.T) {
 	manifest := plugin.Manifest()
 	if manifest.ID != adapterID || manifest.Name != "Unreal Agent" || !reflect.DeepEqual(manifest.Capabilities, []adapters.Capability{adapters.CapabilityAgent}) {
 		t.Fatalf("manifest = %#v", manifest)
+	}
+}
+
+func TestResolveBinaryFollowsPlatformSupport(t *testing.T) {
+	for goos, supported := range map[string]bool{"darwin": true, "linux": true, "windows": false} {
+		plugin := &Plugin{executable: func() (string, error) { return "/ao", nil }, goos: goos}
+		_, err := plugin.ResolveBinary(context.Background())
+		if domain.HarnessUnreal.BuiltInOn(goos) != supported || (err == nil) != supported {
+			t.Fatalf("%s: built in = %v, err = %v", goos, domain.HarnessUnreal.BuiltInOn(goos), err)
+		}
+		if !supported && !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+			t.Fatalf("%s: err = %v, want binary not found", goos, err)
+		}
 	}
 }
 

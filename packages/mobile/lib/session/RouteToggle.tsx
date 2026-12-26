@@ -1,10 +1,10 @@
-import { Host } from "@expo/ui";
 import { Image, Toggle } from "@expo/ui/swift-ui";
 import { accessibilityLabel, background, buttonStyle, contentShape, frame, shapes, toggleStyle } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet } from "react-native";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import { iconSize, touchTarget } from "../tokens";
 import { ROUTE_TOGGLE_LABEL, type RouteToggleProps } from "./RouteToggle.types";
+import { InlineHost } from "../native-host";
 
 export type { RouteToggleProps } from "./RouteToggle.types";
 
@@ -20,7 +20,7 @@ export function RouteToggle({ on, onChange }: RouteToggleProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	return (
-		<Host style={styles.slot} colorScheme={scheme}>
+		<InlineHost style={styles.slot} colorScheme={scheme}>
 			<Toggle
 				isOn={on}
 				onIsOnChange={onChange}
@@ -38,7 +38,7 @@ export function RouteToggle({ on, onChange }: RouteToggleProps) {
 					]}
 				/>
 			</Toggle>
-		</Host>
+		</InlineHost>
 	);
 }
 

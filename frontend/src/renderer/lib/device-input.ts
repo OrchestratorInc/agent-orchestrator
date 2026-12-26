@@ -5,9 +5,14 @@ import type { DevicePlatform } from "../../../../packages/shared/devices/device-
 
 export { encodeButton, encodeTouch, normalizedPoint, type DeviceButton, type DevicePlatform, type TouchPhase } from "../../../../packages/shared/devices/device-input";
 
+/** Where the daemon forwards a session's device hub routes. */
+export function deviceHubUrl(apiBaseUrl: string, sessionId: string) {
+	return `${apiBaseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/hub`;
+}
+
 /** The stream and input routes the daemon forwards for a leased device. */
 export function deviceStreamRoutes(apiBaseUrl: string, sessionId: string, platform: DevicePlatform, deviceId: string) {
-	const hub = `${apiBaseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/hub`;
+	const hub = deviceHubUrl(apiBaseUrl, sessionId);
 	const ws = hub.replace(/^http/, "ws");
 	const device = encodeURIComponent(deviceId);
 	// Each route names the platform: a session may hold a device of each, and

@@ -204,6 +204,9 @@ type ConversationRecord struct {
 	// fields mean the provider's own default, which is why a conversation nobody
 	// configures behaves exactly as it did before these existed.
 	Settings ConversationSettings `json:"settings"`
+	// ReplacedApprovalMode is the user's mode that Orchestrator V2's fixed one
+	// replaced, restored in V1. Nil when nothing was replaced.
+	ReplacedApprovalMode *PermissionMode `json:"-"`
 	// Usage is how full this conversation is. Nil until the provider reports.
 	Usage *ConversationUsage `json:"usage,omitempty"`
 	// RateLimits is where the account stands. Nil until the provider reports.
@@ -249,6 +252,8 @@ type ConversationBranchStrategy string
 const (
 	// ConversationBranchStrategyNative preserves the provider's exact history.
 	ConversationBranchStrategyNative ConversationBranchStrategy = "native"
+	// ConversationBranchStrategyContextReset starts without inherited provider context.
+	ConversationBranchStrategyContextReset ConversationBranchStrategy = "context_reset"
 	// ConversationBranchStrategyApproximateContext starts a fresh provider
 	// session from bounded AO-owned context.
 	ConversationBranchStrategyApproximateContext ConversationBranchStrategy = "approximate_context"
@@ -514,6 +519,8 @@ type ConversationMCPServer struct {
 	// FailureReason is the provider's classification, e.g.
 	// "reauthenticationRequired", which is actionable in a way a message is not.
 	FailureReason string `json:"failureReason,omitempty"`
+	// Origin is a remote server's scheme and host, for showing its site icon.
+	Origin string `json:"origin,omitempty"`
 }
 
 // PlanStepStatus is where one plan step stands.
@@ -607,6 +614,10 @@ type ConversationTurn struct {
 	HandledByReviewID string `json:"handledByReviewId,omitempty"`
 	// ProviderTurnID correlates back to the provider's own turn. Opaque.
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// Model and ReasoningEffort record what the turn was dispatched with so
+	// pending changes during active execution stay distinct from what is running.
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	// ProviderInputText identifies a combined native prompt during history replay.
 	// The public transcript continues to use the individual message rows.
 	ProviderInputText string `json:"-"`
@@ -782,6 +793,36 @@ func WithoutRelayHeader(text string) string {
 	return text[len(RelayHeader.FindString(text)):]
 }
 
+// TurnStart is who started a turn, from the message that led it, and the last
+// thing the agent said in it.
+type TurnStart struct {
+	TurnID          string
+	Origin          MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  bool
+	// FirstUserMessage marks the conversation's first user message: a spawned
+	// session's opening task.
+	FirstUserMessage bool
+	Reply            string
+}
+
+// UserSent reports whether the user's own message started the turn.
+func (t TurnStart) UserSent() bool {
+	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
+}
+
+// SteerHold is what a running turn does with the messages the user sent into it.
+type SteerHold struct {
+	// Untaken are the turns of the messages the agent has not read yet.
+	Untaken []string
+	// Joined reports a message of the user's that it has read.
+	Joined bool
+	// Tools are the tool calls it is waiting on now.
+	Tools []string
+	// Asking reports an open approval or question.
+	Asking bool
+}
+
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
 func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUser bool) bool {
 	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")
@@ -816,7 +857,8 @@ const (
 // PRFeedbackClientID reports whether a client message id is PR feedback AO
 // relayed, as opposed to a message a person or another agent sent.
 func PRFeedbackClientID(id string) bool {
-	return strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
+	return strings.HasPrefix(id, PRNudgeClientIDPrefix) ||
+		strings.HasPrefix(id, SCMFeedbackClientIDPrefix) ||
 		strings.HasPrefix(id, ReviewFeedbackClientIDPrefix) ||
 		strings.HasPrefix(id, ReviewDoneClientIDPrefix)
 }
@@ -864,6 +906,30 @@ type ConversationMessage struct {
 	SenderDisplayName string    `json:"senderDisplayName,omitempty"`
 	CreatedAt         time.Time `json:"createdAt"`
 	UpdatedAt         time.Time `json:"updatedAt"`
+}
+
+// AssistantDeltaResult holds the committed message metadata from appending an assistant delta.
+type AssistantDeltaResult struct {
+	MessageID string
+	TurnID    string
+	Sequence  int64
+	Revision  int64
+	Streaming bool
+	CreatedAt time.Time
+}
+
+// ChatDeltaEvent is a committed assistant text delta pushed to opt-in live subscribers.
+type ChatDeltaEvent struct {
+	SessionID      SessionID `json:"sessionId"`
+	ConversationID string    `json:"conversationId"`
+	BranchID       string    `json:"branchId,omitempty"`
+	TurnID         string    `json:"turnId,omitempty"`
+	MessageID      string    `json:"messageId"`
+	Sequence       int64     `json:"sequence"`
+	Revision       int64     `json:"revision"`
+	Delta          string    `json:"delta"`
+	Streaming      bool      `json:"streaming"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // ConversationActivity is one non-message timeline entry: a command, a diff, a
@@ -924,6 +990,18 @@ var ErrNoConversation = errors.New("session has no conversation")
 // ErrNoQueuedTurn reports that nothing is waiting to be sent. Draining an empty
 // queue is the normal case, not an error.
 var ErrNoQueuedTurn = errors.New("no queued turn")
+
+// ErrQueuedTurnNotAvailable means the selected turn cannot be reserved: it is
+// absent from this conversation, no longer queued, or another promotion already
+// owns it. The caller must not contact the provider after this outcome.
+var ErrQueuedTurnNotAvailable = errors.New("queued turn is not available for promotion")
+
+// ErrInvalidQueuedTurnOrder means the requested queue order does not match the
+// current undispatched queue exactly.
+var ErrInvalidQueuedTurnOrder = errors.New("invalid queued turn order")
+
+// ErrQueuedEditDeliveryConflict refuses reuse of a key for a different mutation.
+var ErrQueuedEditDeliveryConflict = errors.New("queued edit delivery key reused")
 
 // ErrSessionNotProvisioning rejects a pre-controller turn after startup ended.
 var ErrSessionNotProvisioning = errors.New("session is not provisioning")

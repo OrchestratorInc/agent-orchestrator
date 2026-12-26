@@ -49,6 +49,10 @@ const (
 	MaxReportTextCharacters = 1000
 	// MaxReportNoteCharacters is what a stored note holds: a subagent's result, which AO writes itself.
 	MaxReportNoteCharacters = 4000
+	// MinReportWaitingFor is the shortest ao report --waiting --for.
+	MinReportWaitingFor = time.Minute
+	// MaxReportWaitingFor is the longest ao report --waiting --for.
+	MaxReportWaitingFor = 24 * time.Hour
 	// ReportBatchFallback is the fixed informational-report fallback deadline.
 	ReportBatchFallback = time.Hour
 	// ReportSettlementWindow is the upper bound a done report waits for other
@@ -74,7 +78,11 @@ const (
 	ReportStuck      ReportState = "stuck"
 	ReportDone       ReportState = "done"
 	// ReportWaiting says the worker's quiet spell is expected, such as CI running.
+	// Its SettlementDeadline, when set, is when the wait was expected to end (ao report --waiting --for).
 	ReportWaiting ReportState = "waiting"
+	// ReportBlocked is Orchestrator V2's one state for a worker that has a question or cannot proceed.
+	// It replaces needs_input and stuck in V2.
+	ReportBlocked ReportState = "blocked"
 	// ReportSilent is written by Orchestrator, never a worker: the worker's turn
 	// ended mid-task without a report.
 	ReportSilent ReportState = "silent"
@@ -83,11 +91,29 @@ const (
 // Valid reports whether s is a state a worker can report.
 func (s ReportState) Valid() bool {
 	switch s {
-	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportWaiting:
+	case ReportCheckpoint, ReportNeedsInput, ReportStuck, ReportDone, ReportWaiting, ReportBlocked:
 		return true
 	default:
 		return false
 	}
+}
+
+// ReportReasonGather is the filter reason of a V2 report that wakes after the gather window.
+const ReportReasonGather = "wakes after the gather window"
+
+// Blocking reports whether s says the worker has a question or cannot proceed: V2's blocked, or V1's needs_input and stuck.
+func (s ReportState) Blocking() bool {
+	return s == ReportBlocked || s == ReportNeedsInput || s == ReportStuck
+}
+
+// AnswersFollowUp reports a state whose report, naming a follow-up with --follow-up, closes it:
+// done or blocked (and V1's checkpoint, needs_input and stuck). A waiting report is not an answer.
+func (s ReportState) AnswersFollowUp() bool {
+	switch s {
+	case ReportDone, ReportBlocked, ReportCheckpoint, ReportNeedsInput, ReportStuck:
+		return true
+	}
+	return false
 }
 
 // ReportOutputKind identifies a durable output reference attached to a report.
@@ -139,7 +165,9 @@ type ReportRecord struct {
 	// intentionally not persisted with the durable report row.
 	SessionDisplayName string
 	// SessionHidden marks, at delivery time, a report from a hidden routine worker. Not persisted.
-	SessionHidden      bool
+	SessionHidden bool
+	// RoutineResult is, at delivery time, the text of a hidden routine worker's reported artifacts. Not persisted.
+	RoutineResult      string
 	State              ReportState
 	Note               string
 	Message            string
@@ -168,6 +196,14 @@ type ReportRecord struct {
 	WakeKey string
 }
 
+// WaitingUntil is when a waiting report expected its wait to end, or zero when it named no duration.
+func (r ReportRecord) WaitingUntil() time.Time {
+	if r.State != ReportWaiting {
+		return time.Time{}
+	}
+	return r.SettlementDeadline
+}
+
 // SubagentOutcome is one of a subagent's turns and the last thing it said in it.
 type SubagentOutcome struct {
 	TurnID       string
@@ -194,6 +230,10 @@ const (
 	ReportFilterRideAlong ReportFilterDecision = "ride_along"
 	ReportFilterHold      ReportFilterDecision = "hold"
 )
+
+// ReportReasonUserStarted is why a report of a worker the user started themselves rides along
+// on the orchestrator's next turn without waking it or reaching the user's digest.
+const ReportReasonUserStarted = "the user started this task; rides along on the next turn"
 
 // ReportLane is the queue a report waits in.
 type ReportLane struct {
@@ -225,7 +265,7 @@ func (r ReportRecord) Validate() error {
 		if r.SettlementDeadline.IsZero() {
 			return ErrInvalidReport
 		}
-	} else if !r.SettlementDeadline.IsZero() {
+	} else if !r.SettlementDeadline.IsZero() && r.State != ReportWaiting {
 		return ErrInvalidReport
 	}
 	switch r.DeliveryState {
@@ -257,6 +297,14 @@ func (r ReportRecord) Validate() error {
 // ValidateReportContent checks the authoritative report payload contract.
 func ValidateReportContent(state ReportState, note, message string, outputs []ReportOutput) error {
 	return validateReportContent(state, note, message, outputs, MaxReportTextCharacters)
+}
+
+// ValidateRoutineReportContent checks a routine worker's report, whose done note carries its whole result.
+func ValidateRoutineReportContent(state ReportState, note, message string, outputs []ReportOutput) error {
+	if state != ReportDone {
+		return ValidateReportContent(state, note, message, outputs)
+	}
+	return validateReportContent(state, note, message, outputs, MaxReportNoteCharacters)
 }
 
 func validateReportContent(state ReportState, note, message string, outputs []ReportOutput, maxNote int) error {

@@ -21,8 +21,9 @@ import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterface
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
 import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
 
-const { locationMock, navigateMock, onKilledMock, paramsMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
+const { locationMock, modeMock, navigateMock, onKilledMock, paramsMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
 	locationMock: { pathname: "/" },
+	modeMock: { current: "v1" as "v1" | "v2" },
 	navigateMock: vi.fn(),
 	onKilledMock: vi.fn(),
 	paramsMock: { hostId: undefined as string | undefined, projectId: undefined as string | undefined, sessionId: undefined as string | undefined },
@@ -90,6 +91,10 @@ vi.mock("../hooks/useHostConnection", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useHostConnection")>(),
 	useConnectedHosts: () => ["box-a"],
 }));
+vi.mock("../hooks/useOrchestratorMode", async (importOriginal) => ({
+	...await importOriginal<typeof import("../hooks/useOrchestratorMode")>(),
+	useOrchestratorMode: () => modeMock.current,
+}));
 vi.mock("../lib/telemetry", () => ({
 	addRendererExceptionStep: vi.fn(),
 	captureRendererEvent: vi.fn(),
@@ -100,8 +105,6 @@ vi.mock("./NotificationCenter", () => ({
 }));
 // The move buttons decide for themselves whether a session can move; here they
 // only mark where the top bar mounts them.
-vi.mock("./cloud-suggestions/ContinueInCloudButton", () => ({ ContinueInCloudButton: () => <span data-testid="topbar-continue-in-cloud" /> }));
-vi.mock("./cloud-suggestions/ContinueHereButton", () => ({ ContinueHereButton: () => <span data-testid="topbar-continue-here" /> }));
 
 const worker: WorkspaceSession = {
 	id: "sess-1",
@@ -192,7 +195,7 @@ function BoardActionsHarness({ workspace }: { workspace: WorkspaceSummary }) {
 	return <ProjectBoardActions actions={actions} placement="header" />;
 }
 
-function renderBoardActions(sessions: WorkspaceSession[]) {
+function renderBoardActions(sessions: WorkspaceSession[], overrides: Partial<WorkspaceSummary> = {}) {
 	const workspace: WorkspaceSummary = {
 		id: sessions[0].workspaceId,
 		name: sessions[0].workspaceName,
@@ -200,6 +203,7 @@ function renderBoardActions(sessions: WorkspaceSession[]) {
 		orchestratorAgent: "claude-code",
 		kind: "single_repo",
 		sessions,
+		...overrides,
 	};
 	useWorkspaceQueryMock.mockReturnValue({ data: [workspace], isError: false, isLoading: false, isSuccess: true });
 	const queryClient = new QueryClient();
@@ -252,6 +256,7 @@ async function clickKillDialogConfirm() {
 
 beforeEach(() => {
 	locationMock.pathname = "/";
+	modeMock.current = "v1";
 	navigateMock.mockReset();
 	onKilledMock.mockReset();
 	paramsMock.projectId = undefined;
@@ -359,26 +364,6 @@ describe("SessionTopbarActions embedded actions", () => {
 		renderTopbar(sessionWith({ cloud: { orgId: "org", shared: true } }));
 		openArchiveConfirm();
 		expect(screen.queryByRole("dialog")).toBeNull();
-	});
-
-	it("leaves the move between this computer and Cloud to Quick Details while the modular sidebar is on", () => {
-		const local = renderTopbar(sessionWith());
-		expect(screen.getByTestId("topbar-continue-in-cloud")).toBeInTheDocument();
-		local.unmount();
-		const cloud = renderTopbar(sessionWith({ cloud: { orgId: "org" } }));
-		expect(screen.getByTestId("topbar-continue-here")).toBeInTheDocument();
-		cloud.unmount();
-
-		useUiStore.setState({ developerMode: true, modularSidebar: true });
-		try {
-			const localModular = renderTopbar(sessionWith());
-			expect(screen.queryByTestId("topbar-continue-in-cloud")).not.toBeInTheDocument();
-			localModular.unmount();
-			renderTopbar(sessionWith({ cloud: { orgId: "org" } }));
-			expect(screen.queryByTestId("topbar-continue-here")).not.toBeInTheDocument();
-		} finally {
-			useUiStore.setState({ developerMode: false, modularSidebar: false });
-		}
 	});
 
 	it("renders only session actions when embedded in the terminal bar", () => {
@@ -493,6 +478,21 @@ describe("SessionTopbarActions orchestrator actions", () => {
 
 		expect(await screen.findByRole("alert")).toHaveTextContent("resume request failed");
 		expect(navigateMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("opens a V2 orchestrator's page at once and leaves its resume to that page", async () => {
+		modeMock.current = "v2";
+		const exitedOrchestrator = {
+			...orchestrator,
+			activity: { state: "exited", lastActivityAt: "2026-06-10T00:00:00Z" },
+			status: "exited",
+		} satisfies WorkspaceSession;
+		renderBoardActions([worker, exitedOrchestrator], { identity: { name: "Nova", color: "blue", nameSet: true, setUp: true } });
+
+		await userEvent.click(screen.getByRole("button", { name: "Orchestrator, Exited" }));
+
+		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "proj-1" }, search: {} });
+		expect(postMock).not.toHaveBeenCalled();
 	});
 
 	it("opens the board from a labeled Board button on orchestrator sessions", async () => {

@@ -139,7 +139,7 @@ type timeoutProbeSessionMover struct {
 	budget chan time.Duration
 }
 
-func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _, _ string) ([]sessionsvc.MoveTarget, error) {
+func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _ []string, _ string) ([]sessionsvc.MoveTarget, error) {
 	m.budget <- remainingRequestBudget(ctx)
 	return nil, nil
 }
@@ -660,14 +660,14 @@ type timeoutProbeDevices struct {
 
 func (d *timeoutProbeDevices) probe(ctx context.Context) { d.budget <- remainingRequestBudget(ctx) }
 
-func (d *timeoutProbeDevices) Install(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ string) (devices.Lease, error) {
+func (d *timeoutProbeDevices) Install(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ devices.InstallRequest) (devices.Installed, error) {
 	d.probe(ctx)
-	return devices.Lease{}, nil
+	return devices.Installed{}, nil
 }
 
-func (d *timeoutProbeDevices) Launch(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ string) (devices.Lease, error) {
+func (d *timeoutProbeDevices) Launch(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ devices.LaunchRequest) (devices.Launched, error) {
 	d.probe(ctx)
-	return devices.Lease{}, nil
+	return devices.Launched{}, nil
 }
 
 func (d *timeoutProbeDevices) Close(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ bool) error {
@@ -683,8 +683,6 @@ func (d *timeoutProbeDevices) PressButton(ctx context.Context, _ domain.SessionI
 func (d *timeoutProbeDevices) Lease(domain.SessionID, ports.DevicePlatform) (devices.Lease, bool) {
 	return devices.Lease{}, false
 }
-
-func (d *timeoutProbeDevices) SetAvailable(bool) {}
 
 func (d *timeoutProbeDevices) Status(ctx context.Context) devices.Status {
 	d.probe(ctx)

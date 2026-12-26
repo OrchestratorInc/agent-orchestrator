@@ -1,4 +1,4 @@
-import { Check, Copy, LoaderCircle, RefreshCw } from "@/components/app-icons";
+import { Check, Copy, RefreshCw } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
 import { MiddleTruncatedText } from "../../MiddleTruncatedText";
@@ -21,7 +21,8 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 	const { t } = useTranslation();
 	const { readinessAgent, advisory, isInstalled, renewsOnRun } = details;
 	const installation = readinessAgent?.installation;
-	const installState: { tone: HarnessTone; label: string } = installation?.state === "installed" ? { tone: "ok", label: t("settings.harness.installed") }
+	const installState: { tone: HarnessTone; label: string } = details.isBuiltIn ? { tone: "off", label: t("settings.harness.builtIn") }
+		: installation?.state === "installed" ? { tone: "ok", label: t("settings.harness.installed") }
 		: installation?.state === "not_installed" ? { tone: "off", label: t("settings.harness.notInstalled") }
 		: { tone: "off", label: t("settings.harness.installationUnknown") };
 	// The daemon could not finish the sign-in check in time, so any result kept below is from an earlier check.
@@ -60,7 +61,7 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 		</HarnessDetailGroup>
 		{hasDetails ? <HarnessDetailGroup title={t("settings.harness.health.details")}>
 			{/* One version row: the installed release with how it compares to the latest. */}
-			{isInstalled && details.currentVersion ? <HarnessDetailRow label={t(details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")}>
+			{isInstalled && details.currentVersion ? <HarnessDetailRow label={t(details.isBuiltIn ? "settings.harness.orchestratorVersion" : details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")}>
 				<MiddleTruncatedText className="whitespace-nowrap font-mono text-xs text-settings-label" text={details.versionText} />
 				{details.updateAvailable ? <MiddleTruncatedText className="whitespace-nowrap text-xs font-medium text-settings-accent" text={versionLabel(advisory!.latestVersion!)} format={(version) => t("settings.harness.versionAvailable", { version })} />
 					: advisory?.latestVersion && !details.updateUnknown ? <span className="text-xs text-settings-muted">{t(advisory.status === "ahead_of_latest" ? "settings.harness.aheadOfLatest" : "settings.harness.latest")}</span> : null}
@@ -74,9 +75,9 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 			</HarnessDetailRow> : null}
 		</HarnessDetailGroup> : null}
 		<div className="flex flex-wrap gap-2">
-			<Button type="button" size="sm" variant="secondary" disabled={checking || details.busy} onClick={onCheckAgain}>
-				{checking ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
-				{t(checking ? "settings.harness.health.checking" : "settings.harness.health.checkAgain")}
+			<Button loading={checking} loadingLabel={t("settings.harness.health.checking")} type="button" size="sm" variant="secondary" disabled={details.busy} onClick={onCheckAgain}>
+				<RefreshCw aria-hidden="true" />
+				{t("settings.harness.health.checkAgain")}
 			</Button>
 			<Button type="button" size="sm" variant="ghost" onClick={onCopyReport}>
 				{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.copied" : "settings.harness.copyDiagnostics")}

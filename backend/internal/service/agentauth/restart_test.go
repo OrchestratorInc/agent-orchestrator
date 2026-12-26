@@ -111,6 +111,11 @@ func TestTerminalLoginExclusionSurvivesDaemonRestart(t *testing.T) {
 
 func TestManagedAccountLoginDoesNotExcludeMainAuthentication(t *testing.T) {
 	for _, provider := range domain.AgentAccountProviders {
+		if provider == domain.AgentAccountProviderOpencode {
+			// OpenCode's account is the computer's own login and refuses every
+			// isolated sign-in, so it has no managed login to place here.
+			continue
+		}
 		for _, flow := range []string{"add", "sign-in-again"} {
 			for _, action := range []string{"inline", "terminal", "logout"} {
 				t.Run(string(provider)+"/"+flow+"/"+action, func(t *testing.T) {
@@ -179,6 +184,9 @@ func (isolatedAccountProvider) Limits(context.Context, string) (domain.AgentAcco
 	return domain.AgentAccountLimits{}, nil
 }
 func (p isolatedAccountProvider) LoginArgv(context.Context) ([]string, error) {
+	if p.provider == domain.AgentAccountProviderOpencode {
+		return nil, ports.ErrAgentAccountProviderMismatch
+	}
 	if p.provider == domain.AgentAccountProviderClaude {
 		return []string{"claude", "auth", "login"}, nil
 	}

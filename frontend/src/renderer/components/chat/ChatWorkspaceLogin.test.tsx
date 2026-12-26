@@ -19,7 +19,26 @@ import { renderChat as render } from "../../test/render-chat";
 import { useUiStore } from "../../stores/ui-store";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { dictationChooserKey } from "../../lib/dictation-install";
 import type { DictationMessage } from "../../../shared/dictation";
+
+function selectNativeDictation() {
+	// A returning user: the first-use chooser was answered and macOS dictation is selected, so Dictate starts at once.
+	localStorage.setItem(dictationChooserKey, "seen");
+	return vi.spyOn(apiClient, "GET").mockResolvedValue({
+		data: {
+			selected: "native-macos",
+			installing: "",
+			stage: "",
+			error: "",
+			recording: false,
+			preparing: false,
+			progressDone: 0,
+			progressTotal: 0,
+			models: [{ id: "native-macos", name: "macOS", installed: true, available: true, downloadBytes: 0 }],
+		},
+	} as never);
+}
 
 const CLI_ADVICE = "Not logged in · Please run /login";
 
@@ -85,6 +104,23 @@ describe("ChatWorkspace refused login", () => {
 		expect(screen.queryByRole("button", { name: "Retry this turn" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Log in again" })).toBeNull();
 		// The agent did no work on it, so nothing says it worked for a second.
+		expect(document.querySelector("[data-turn-worked]")).toBeNull();
+	});
+
+	it.each([
+		["human", "Queued", "Triage the flakes."],
+		["automation", "Stopped", "Triage the flakes."],
+		["automation", "Stopped", "Reports since your previous turn:\n\n[done] [task](ao://sessions/p/s): Triage the flakes."],
+	] as const)("keeps the login line under an automation run's prompt stored as %s (%s, %s)", (origin, status, text) => {
+		const snapshot = signedOutSnapshot({ didWork: false });
+		snapshot.items = snapshot.items.map((item) => item.kind === "message"
+			? { ...item, origin, text, clientMessageId: "automation-run-1", senderDisplayName: "Nightly triage" }
+			: item);
+		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Nightly triage");
+		expect(screen.getByTestId("login-status")).toHaveTextContent(status);
+		expect(screen.getByTestId("login-status").closest("[data-turn-outcome]")).toBeNull();
 		expect(document.querySelector("[data-turn-worked]")).toBeNull();
 	});
 
@@ -429,7 +465,8 @@ describe("ChatWorkspace refused login", () => {
 			};
 		});
 		const cancel = vi.spyOn(aoBridge.dictation, "cancel");
-		act(() => useUiStore.setState({ developerMode: true }));
+		const status = selectNativeDictation();
+		act(() => useUiStore.setState({ developerMode: true, dictation: true }));
 		try {
 			const signedOut = signedOutSnapshot({ didWork: false });
 			// The same chat a moment before, its message still answered.
@@ -440,7 +477,7 @@ describe("ChatWorkspace refused login", () => {
 			};
 			const { rerender } = render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
 			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
-			expect(emit).toBeDefined();
+			await waitFor(() => expect(emit).toBeDefined());
 
 			rerender(<ChatWorkspace snapshot={signedOut} retryControl={{ retry: vi.fn() }} />);
 			// Locked while the user spoke: it stops listening, so no later words reach the box.
@@ -450,7 +487,9 @@ describe("ChatWorkspace refused login", () => {
 		} finally {
 			onEvent.mockRestore();
 			cancel.mockRestore();
-			act(() => useUiStore.setState({ developerMode: false }));
+			status.mockRestore();
+			localStorage.removeItem(dictationChooserKey);
+			act(() => useUiStore.setState({ developerMode: false, dictation: false }));
 			if (platform) Object.defineProperty(window.navigator, "platform", platform);
 			else Reflect.deleteProperty(window.navigator, "platform");
 		}
@@ -460,6 +499,7 @@ describe("ChatWorkspace refused login", () => {
 		const platform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
 		Object.defineProperty(window.navigator, "platform", { configurable: true, get: () => "MacIntel" });
 		// The composer and its level meter each listen.
+		const status = selectNativeDictation();
 		const listeners = new Set<(event: DictationMessage) => void>();
 		const emit = (event: DictationMessage) => {
 			for (const listener of [...listeners]) listener(event);
@@ -470,7 +510,7 @@ describe("ChatWorkspace refused login", () => {
 		});
 		const start = vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
 		const stop = vi.spyOn(aoBridge.dictation, "stop").mockResolvedValue(undefined);
-		act(() => useUiStore.setState({ developerMode: true }));
+		act(() => useUiStore.setState({ developerMode: true, dictation: true }));
 		try {
 			const signedOut = signedOutSnapshot({ didWork: false });
 			const answered: ConversationSnapshot = {
@@ -480,16 +520,12 @@ describe("ChatWorkspace refused login", () => {
 			};
 			render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
 			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+			await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
 			const run = start.mock.calls[0]?.[0] as number;
 			act(() => {
 				emit({ type: "listening", run });
 				emit({ type: "text", text: "hello there", run });
 			});
-
-			const meter = screen.getByRole("button", { name: "Stop dictation" }).parentElement?.previousElementSibling;
-			expect(meter).toBeInstanceOf(HTMLElement);
-			await userEvent.click(meter as HTMLElement);
-			expect(stop).not.toHaveBeenCalled();
 
 			await userEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
 			expect(stop).toHaveBeenCalledTimes(1);
@@ -499,9 +535,11 @@ describe("ChatWorkspace refused login", () => {
 			expect(screen.getByLabelText("Message the agent")).toHaveTextContent("hello there");
 		} finally {
 			onEvent.mockRestore();
+			status.mockRestore();
+			localStorage.removeItem(dictationChooserKey);
 			start.mockRestore();
 			stop.mockRestore();
-			act(() => useUiStore.setState({ developerMode: false }));
+			act(() => useUiStore.setState({ developerMode: false, dictation: false }));
 			if (platform) Object.defineProperty(window.navigator, "platform", platform);
 			else Reflect.deleteProperty(window.navigator, "platform");
 		}

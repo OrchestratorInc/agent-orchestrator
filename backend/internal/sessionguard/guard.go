@@ -59,8 +59,7 @@ const (
 	// or about to be reaped.
 	SuppressedTerminated
 	// SuppressedExited means the managed pane remains available but its agent
-	// process exited. The pane may now contain an interactive shell, so writing
-	// an agent prompt would execute it as shell input.
+	// process exited, so nothing would read an agent prompt.
 	SuppressedExited
 	// SuppressedAwaitingUser means the session awaits the human — blocked on a
 	// permission decision (Deliver and Nudge), or waiting at the prompt for
@@ -127,6 +126,9 @@ type Guard struct {
 
 	startupGateMu           sync.RWMutex
 	startupSignalGatesInput func(domain.AgentHarness) bool
+
+	encoderMu              sync.RWMutex
+	terminalMessageEncoder func(domain.SessionRecord, string) (string, error)
 }
 
 var _ ports.AgentMessenger = (*Guard)(nil)
@@ -186,6 +188,13 @@ func (g *Guard) SetStartupSignalGate(pred func(domain.AgentHarness) bool) {
 	g.startupGateMu.Lock()
 	g.startupSignalGatesInput = pred
 	g.startupGateMu.Unlock()
+}
+
+// SetTerminalMessageEncoder supplies native terminal framing at the final write boundary.
+func (g *Guard) SetTerminalMessageEncoder(encode func(domain.SessionRecord, string) (string, error)) {
+	g.encoderMu.Lock()
+	g.terminalMessageEncoder = encode
+	g.encoderMu.Unlock()
 }
 
 // Send satisfies ports.AgentMessenger so a Guard can sit in for the raw
@@ -473,6 +482,17 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 				return SuppressedAwaitingUser, nil
 			}
 			return SuppressedUnknown, errors.Errorf("guard %s: terminal input: %w", id, err)
+		}
+	}
+	if msg != "" && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		g.encoderMu.RLock()
+		encode := g.terminalMessageEncoder
+		g.encoderMu.RUnlock()
+		if encode != nil {
+			msg, err = encode(rec, msg)
+			if err != nil {
+				return SuppressedUnknown, errors.Errorf("guard %s: encode terminal message: %w", id, err)
+			}
 		}
 	}
 	// Composer-occupancy check runs last, under the held input lease and on the

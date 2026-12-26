@@ -536,6 +536,7 @@ func TestFailedTakeoverSaveKeepsTheServingMac(t *testing.T) {
 	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
 	pro.hello(t, KindScreen)
 	waitServing(t, l, KindScreen, "MacBook Pro")
+	waitConnected(t, l)
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
