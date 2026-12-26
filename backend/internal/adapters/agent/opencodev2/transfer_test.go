@@ -49,7 +49,7 @@ func TestResumeFindsMediaInThePreviousOpenCodeStore(t *testing.T) {
 		}
 	}
 	missing := filepath.Join(t.TempDir(), "missing")
-	if _, err := sessionDataHome(t.Context(), "unused", "ses_old", map[string]string{"XDG_DATA_HOME": missing}); err != nil {
+	if _, err := sessionDataHome(t.Context(), filepath.Join(t.TempDir(), "absent"), "ses_old", map[string]string{"XDG_DATA_HOME": missing}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
@@ -87,6 +87,7 @@ func TestResumeFindsMediaInThePreviousOpenCodeStore(t *testing.T) {
 		t.Setenv("CALLS", filepath.Join(dir, "calls"))
 		script := `#!/bin/sh
 if [ "$1" = --version ]; then echo 2.6.6; exit; fi
+if [ "$1 $2" = "debug paths" ]; then mkdir -p "$XDG_DATA_HOME/opencode"; exit; fi
 echo "$2" >> "$CALLS"
 if [ "$2" = export ] && [ "$3" = ses_absent ]; then echo "Session not found: $3" >&2; exit 1; fi
 if [ "$2" = export ] && [ -n "$COMPLETE" ]; then printf '%s' "$COMPLETE"; exit; fi
@@ -111,6 +112,20 @@ printf '%s' '{"info":{"id":"ses_other"},"messages":[]}'
 		}
 		if _, err := p.ImportConversation(t.Context(), []byte(`{"info":{"id":"ses_absent"},"messages":[]}`), t.TempDir(), map[string]string{"XDG_DATA_HOME": missing}); err != nil {
 			t.Fatalf("absent session required an existing media directory: %v", err)
+		}
+		fresh := map[string]string{"XDG_DATA_HOME": missing}
+		binary := filepath.Join(dir, "opencode")
+		if _, err := sessionDataHome(t.Context(), binary, "ses_absent", fresh); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(missing); !os.IsNotExist(err) {
+			t.Fatalf("resume initialized a data home without attachment references: %v", err)
+		}
+		if _, err := sessionDataHome(t.Context(), binary, "ses_other", fresh); err != nil {
+			t.Fatal(err)
+		}
+		if content, err := os.ReadFile(filepath.Join(missing, "opencode", "blobs", hashes["ses_other"])); err != nil || string(content) != "ses_other" {
+			t.Fatalf("attachment on first resume in a fresh data home = %q, %v", content, err)
 		}
 		if err := os.Rename(filepath.Join(store, "blobs"), filepath.Join(store, "previous")); err != nil {
 			t.Fatal(err)

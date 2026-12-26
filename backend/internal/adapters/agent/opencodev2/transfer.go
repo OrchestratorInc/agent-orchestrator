@@ -42,32 +42,39 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 	return exportSession(ctx, binary, home, "", id, env, true)
 }
 
-func exportSession(ctx context.Context, binary, home, cwd, id string, env map[string]string, requireMedia bool, previousHomes ...string) ([]byte, error) {
-	// OpenCode creates its own native data root. Retry recovery there once if it was absent.
-	for attempt := 0; ; attempt++ {
-		hashes, restoreErr := opencode.RestoreV2SessionMedia(ctx, home, id, env, previousHomes...)
-		out, err := runSessionCommand(ctx, binary, home, cwd, env, "session", "export", id, "--standalone")
-		if err != nil {
-			return nil, err
-		}
-		got, err := ExportedSessionID(out)
-		if err != nil {
-			return nil, err
-		}
-		if got != id {
-			return nil, errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
-		}
-		if attempt == 0 && errors.Is(restoreErr, os.ErrNotExist) {
-			continue
-		}
-		if mediaErr := errors.Join(restoreErr, verifySessionMedia(out, hashes)); mediaErr != nil {
-			if requireMedia {
-				return nil, errors.Errorf("opencode-v2: verify exported attachments: %w", mediaErr)
-			}
-			slog.WarnContext(ctx, "opencode-v2: resuming previous conversation with unavailable attachments", "error", mediaErr)
-		}
-		return out, nil
+func restoreSessionMedia(ctx context.Context, binary, home, id string, env map[string]string, previousHomes ...string) ([]string, error) {
+	hashes, err := opencode.RestoreV2SessionMedia(ctx, home, id, env, previousHomes...)
+	if len(hashes) == 0 || !errors.Is(err, os.ErrNotExist) {
+		return hashes, err
 	}
+	// A fresh project may not have a data directory yet. Let OpenCode create
+	// its own root before we restore files inside it, even on the first resume.
+	if _, initErr := runSessionCommand(ctx, binary, home, home, env, "debug", "paths"); initErr != nil {
+		return hashes, errors.Join(err, initErr)
+	}
+	return opencode.RestoreV2SessionMedia(ctx, home, id, env, previousHomes...)
+}
+
+func exportSession(ctx context.Context, binary, home, cwd, id string, env map[string]string, requireMedia bool, previousHomes ...string) ([]byte, error) {
+	hashes, restoreErr := restoreSessionMedia(ctx, binary, home, id, env, previousHomes...)
+	out, err := runSessionCommand(ctx, binary, home, cwd, env, "session", "export", id, "--standalone")
+	if err != nil {
+		return nil, err
+	}
+	got, err := ExportedSessionID(out)
+	if err != nil {
+		return nil, err
+	}
+	if got != id {
+		return nil, errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
+	}
+	if mediaErr := errors.Join(restoreErr, verifySessionMedia(out, hashes)); mediaErr != nil {
+		if requireMedia {
+			return nil, errors.Errorf("opencode-v2: verify exported attachments: %w", mediaErr)
+		}
+		slog.WarnContext(ctx, "opencode-v2: resuming previous conversation with unavailable attachments", "error", mediaErr)
+	}
+	return out, nil
 }
 
 // OpenCode can return the right session ID but substitute text for unavailable media.
@@ -118,7 +125,7 @@ func sessionDataHome(ctx context.Context, binary, id string, env map[string]stri
 	if err != nil || id == "" {
 		return home, err
 	}
-	if _, err := opencode.RestoreV2SessionMedia(ctx, home, id, env); err != nil {
+	if _, err := restoreSessionMedia(ctx, binary, home, id, env); err != nil {
 		slog.WarnContext(ctx, "opencode-v2: could not restore session attachments", "error", err)
 	}
 	return home, ctx.Err()

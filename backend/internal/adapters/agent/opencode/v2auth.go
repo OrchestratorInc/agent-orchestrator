@@ -366,6 +366,9 @@ func exportV2Source(ctx context.Context, binary, dataHome string) ([]v2Credentia
 			return nil, errors.Errorf("snapshot OpenCode legacy credentials: %w", err)
 		}
 		cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+snapshotHome)
+	} else if filepath.Clean(os.Getenv("XDG_DATA_HOME")) == dataHome {
+		// When AO itself inherited the private home, the source auth.json is still in its parent.
+		cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+sourceHome)
 	}
 	source, err := exportV2Credentials(cmd)
 	if err != nil {
