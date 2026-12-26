@@ -1,3 +1,4 @@
+import { botReplyOf, replacedBotNotices } from "./botMentions";
 import type {
 	ActivityDetail,
 	ConversationActivity,
@@ -79,16 +80,17 @@ export function queuedConversationMessages(snapshot: ConversationSnapshot, openi
  * turn's PR review comments and failing CI stay: they draw as the PR's line
  * that says it goes "after this turn", as on the desktop.
  */
-export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string): ConversationItem[] {
+export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string, botReplies = false): ConversationItem[] {
+	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
-	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined).filter((item) => item.kind === "message" || (
+	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
 		// The model picker already names the model that answered.
 		item.detail?.event !== "model.rerouted" &&
-		// The phone has no bubble for a mentioned bot, so its progress would read as stuck.
-		!(item.detail?.event === "bot_reply" && (item.detail as { botReply?: { status?: string } }).botReply?.status === "working") &&
+		// Without its bubble, a mentioned bot's progress would read as stuck.
+		!(replaced ? replaced.has(item.id) : botReplyOf(item)?.status === "working") &&
 		!(item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) &&
 		// An older copy of a list that spans turns; a later turn or run carries it.
 		!(item.activityKind === "plan" && item.detail?.superseded) &&
@@ -177,6 +179,9 @@ export function groupConversationByTurn(
 	const carried = carriedTurns(snapshot);
 	const byTurn = new Map<string, ConversationGroup>();
 	const groups: ConversationGroup[] = [];
+	// A turn keeps the place of its first item, one that is not drawn too (a wake's hidden prompt).
+	const firstSequence = new Map<string, number>();
+	for (const item of snapshot.items) if (item.turnId && !firstSequence.has(item.turnId)) firstSequence.set(item.turnId, item.sequence);
 	// A turn's rows above a seam, each with when the rows below it begin.
 	const cutAt = new Map<ConversationGroup, string>();
 	for (const item of items) {
@@ -195,7 +200,7 @@ export function groupConversationByTurn(
 			// durable turn identity cannot, so use it as the React/FlatList key and
 			// preserve expanded rows and scroll measurements across pagination.
 			const turn = turns.get(turnId);
-			const group = { key: `turn-${turnId}`, turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
+			const group = { key: `turn-${turnId}`, turnId, anchor: existing?.anchor ?? turn?.anchorSequence ?? firstSequence.get(turnId) ?? item.sequence, items: [item], turn } satisfies ConversationGroup;
 			if (existing) cutAt.set(existing, item.createdAt);
 			byTurn.set(turnId, group);
 			groups.push(group);
@@ -265,9 +270,10 @@ function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string> | undefin
  * behind the running turn ("after this turn"), and they sort after it; the
  * turn a send started is still the newest row the person is reading.
  */
-export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>): number {
+export function newestLiveGroupIndex(groups: ReadonlyArray<Pick<ConversationGroup, "turn">>, nextTurnId?: string): number {
 	for (let index = groups.length - 1; index >= 0; index--) {
-		if (groups[index]!.turn?.state !== "queued") return index;
+		const turn = groups[index]!.turn;
+		if (turn?.state !== "queued" || turn.id === nextTurnId) return index;
 	}
 	return groups.length - 1;
 }

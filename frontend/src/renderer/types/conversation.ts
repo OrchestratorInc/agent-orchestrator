@@ -1153,6 +1153,8 @@ export interface McpServer {
 export interface ConversationSnapshot {
 	switchingTurnId?: string;
 	supportsFileReferences?: boolean;
+	/** The daemon takes a steer's chat excerpts; an older one drops them, so a reply waits in the queue. */
+	supportsSteerExcerpts?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;
 	conversationId: string;

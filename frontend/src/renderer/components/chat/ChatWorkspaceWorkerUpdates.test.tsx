@@ -1613,6 +1613,25 @@ describe("messages an outside tool relayed", () => {
 		expect(message.querySelector("img")).not.toBeNull();
 	});
 
+	it("matches a capitalized harness token name to its logo without matching unrelated multi-word names", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "[via Perplexity] Check SEO."), senderDisplayName: "Perplexity" },
+			reply("t1", 2, "Checked."),
+			{ ...automation("t2", 3, "[via Claude Code] Review diff."), senderDisplayName: "Claude Code" },
+			reply("t2", 4, "Reviewed."),
+			{ ...automation("t3", 5, "[via Continue Bot] Ping."), senderDisplayName: "Continue Bot" },
+			reply("t3", 6, "Pong."),
+		]);
+
+		const [perplexity, claude, other] = screen.getAllByTestId("agent-message");
+		expect(perplexity).toHaveTextContent(/^Perplexity.*Check SEO\.$/);
+		expect(perplexity!.querySelector("img")).not.toBeNull();
+		expect(claude).toHaveTextContent(/^Claude Code.*Review diff\.$/);
+		expect(claude!.querySelector("img")).not.toBeNull();
+		expect(other).toHaveTextContent(/^Continue Bot.*Ping\.$/);
+		expect(other!.querySelector("img")).toBeNull();
+	});
+
 	it("reads the sender name AO stored, with or without the prefix", () => {
 		renderOrchestrator([
 			{ ...automation("t1", 1, "[via ao send on mac-pro] Ship it."), senderDisplayName: "claude-code on mac-pro" },
@@ -1939,7 +1958,7 @@ describe("Orchestrator V2 chat", () => {
 		const { container } = render(
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds({ items: all, turns: [] })} sessionRole="orchestrator" orchestratorV2 />
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
@@ -1963,7 +1982,7 @@ describe("Orchestrator V2 chat", () => {
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
 					<BubbleReplies.Provider value>
-						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds({ items: all, turns: [] })} sessionRole="orchestrator" orchestratorV2 />
 					</BubbleReplies.Provider>
 				</TooltipProvider>
 			</QueryClientProvider>,

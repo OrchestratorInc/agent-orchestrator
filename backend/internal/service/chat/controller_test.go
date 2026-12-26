@@ -539,6 +539,9 @@ func (r *recordingActivity) ApplyActivitySignal(
 ) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if signal.UnlessExited && len(r.signals) > 0 && r.signals[len(r.signals)-1].State == domain.ActivityExited {
+		return nil
+	}
 	r.signals = append(r.signals, signal)
 	return nil
 }

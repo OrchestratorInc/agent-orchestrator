@@ -4,12 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { SessionFiles } from "./SessionFiles";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
 import { sessionSourceFileQueryOptions, type ReviewTarget, type WorkspaceBranches, type WorkspaceCommitSummary, type WorkspaceHistoryResponse } from "../hooks/useSessionWorkspaceFiles";
 import { sessionUiKey } from "../lib/hosts";
 import type { TreeNode } from "../hooks/useSessionWorkspaceTree";
+import type { WorkspaceSession } from "../types/workspace";
 
 const { getMock, postMock, hostAGetMock, hostBGetMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), hostAGetMock: vi.fn(), hostBGetMock: vi.fn() }));
 
@@ -136,6 +138,13 @@ describe("SessionFileExplorer", () => {
 		renderWithQuery(<SessionFileExplorer sessionId="starting-session" workspacePending />);
 		expect(screen.getByText("Setting up this session's workspace…")).toBeTruthy();
 		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("reads the files of a session whose start failed instead of waiting for its worktree", async () => {
+		const session = { id: "failed-session", workspacePublished: false, provisionState: "failed" } as WorkspaceSession;
+		renderWithQuery(<SessionFiles session={session} />);
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+		expect(screen.queryByText("Setting up this session's workspace…")).toBeNull();
 	});
 
 	it("warms the exact file query on hover so opening it needs no second request", async () => {

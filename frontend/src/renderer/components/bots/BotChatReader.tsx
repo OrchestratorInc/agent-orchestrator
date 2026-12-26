@@ -79,6 +79,8 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 		onSideChatTabsChange,
 		onOpenFiles,
 		onOpenArtifact,
+		subagentContainer,
+		onRevealSubagents,
 	};
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
@@ -108,8 +110,6 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 								{...chat}
 								pullRequestPanelSessions={ops.prSessions ?? ops.sessions.data}
 								connectorsContainer={connectorsContainer}
-								subagentContainer={subagentContainer}
-								onRevealSubagents={onRevealSubagents}
 								subagentTabs={subagentTabs}
 							/>
 						)}

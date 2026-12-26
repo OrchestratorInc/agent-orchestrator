@@ -69,6 +69,10 @@ export function useProjectBotViewActive(workspace: Pick<WorkspaceSummary, "id" |
 
 export type BotWorkspace = WorkspaceSummary & { identity: NonNullable<WorkspaceSummary["identity"]> };
 
+export function isOwnOrchestrator(project: BotWorkspace, cloudUserId?: string): boolean {
+	return !project.shared && (project.kind !== CLOUD_PROJECT_KIND || !project.cloudCreatedByUserId || project.cloudCreatedByUserId === cloudUserId);
+}
+
 export function sidebarOrchestrators(
 	projects: readonly WorkspaceSummary[],
 	remoteProjects: readonly WorkspaceSummary[],
@@ -82,9 +86,7 @@ export function sidebarOrchestrators(
 	const key = (project: WorkspaceSummary) => sessionUiKey(project.id, project.hostId);
 	const byId = new Map(bots.map((project) => [key(project), project]));
 	const pinned = new Set(pinnedOrchestratorIds);
-	const own = (project: BotWorkspace) => !project.shared
-		&& (project.kind !== CLOUD_PROJECT_KIND || !project.cloudCreatedByUserId || project.cloudCreatedByUserId === cloudUserId);
-	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => own(project) && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(key)]);
+	const projectIds = new Set([...(orchestratorProjectIds ?? []), ...bots.filter((project) => isOwnOrchestrator(project, cloudUserId) && (project.identity.setUp || project.sessions.some(isOrchestratorSession))).map(key)]);
 	for (const owner of workerOwners.values()) projectIds.add(key(owner));
 	const listed = [...projectIds].flatMap((id) => (pinned.has(id) ? [] : byId.get(id) ?? []));
 	const pins = pinnedOrchestratorIds.flatMap((id) => byId.get(id) ?? []);

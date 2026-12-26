@@ -967,6 +967,21 @@ func TestObserve_SecondaryRateLimit(t *testing.T) {
 	}
 }
 
+func TestGraphQLRateLimitCarriesReset(t *testing.T) {
+	f := newFakeGH(t)
+	reset := time.Now().Add(20 * time.Minute).Unix()
+	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
+		_, _ = w.Write([]byte(`{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1."}]}`))
+	})
+	_, err := newProviderForTest(t, f).ListPRsByRepo(ctx(), prListRepo, time.Time{})
+	var rle *RateLimitError
+	if !errors.As(err, &rle) || rle.ResetAt.Unix() != reset {
+		t.Fatalf("err = %v, want a rate limit that resets at %d", err, reset)
+	}
+}
+
 func TestObserve_AuthFailedSurfacesAsErrAuthFailed(t *testing.T) {
 	f := newFakeGH(t)
 	fx := basePRFixture()

@@ -673,6 +673,43 @@ describe("registerRemotesIpc", () => {
 		}
 	});
 
+	it("renames an offline host on the account without contacting it or changing its address, token or saved password", async () => {
+		const file = await tempFile();
+		const url = "https://old.example";
+		await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_workbox", label: "workbox", url, password: "pairing-password", accountUserId: TEST_ACCOUNT }] }));
+		let listed = [{ hostId: "h_workbox", label: "workbox", url: "https://moved.example", token: "b".repeat(64) }];
+		const puts: unknown[] = [];
+		let account = TEST_ACCOUNT;
+		let switchTo = "";
+		const offline = vi.fn(async () => { throw new Error("offline"); });
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, {
+			file, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, getAccountId: async () => account, identity: offline, probe: offline,
+			cloudRequest: async (method, path, options) => {
+				if (method === "GET") return { status: 200, body: JSON.stringify({ hosts: listed }) };
+				puts.push([path, options?.body, options?.account]);
+				account = switchTo || account;
+				return { status: 204, body: "" };
+			},
+		});
+		await expect(ipc.invoke("remotes:rename", url, ` ${"日".repeat(30)} `)).resolves.toBe(true);
+		const label = "日".repeat(21);
+		expect(puts).toEqual([["/api/cloud/v1/me/hosts/h_workbox", { label, url: "https://moved.example", token: "b".repeat(64) }, TEST_ACCOUNT]]);
+		expect(JSON.parse(await readFile(file, "utf8")).remotes).toEqual([expect.objectContaining({ label, url, password: "pairing-password" })]);
+		expect(offline).not.toHaveBeenCalled();
+		listed = [];
+		await expect(ipc.invoke("remotes:rename", url, "Office")).resolves.toBe(false);
+		expect(puts).toHaveLength(1);
+
+		const unowned = { hostId: "h_workbox", label: "workbox", url, password: "pairing-password" };
+		await writeFile(file, JSON.stringify({ remotes: [unowned] }));
+		listed = [{ hostId: "h_workbox", label: "workbox", url, token: "b".repeat(64) }];
+		switchTo = "other-account";
+		await ipc.invoke("remotes:rename", url, "Office");
+		expect(puts).toHaveLength(2);
+		expect(JSON.parse(await readFile(file, "utf8")).remotes).toEqual([unowned]);
+	});
+
 	it("lists saved hosts while AO Cloud is slow to list the account's machines", async () => {
 		let answer: (response: { status: number; body: string }) => void = () => {};
 		const cloudRequest = vi.fn<RemotesIpcDeps["cloudRequest"]>(() => new Promise((resolve) => { answer = resolve; }));

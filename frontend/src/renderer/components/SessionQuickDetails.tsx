@@ -716,7 +716,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
-							<button
+							<Pressable
 								aria-expanded={routinesExpanded}
 								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								data-testid="quick-details-routine-overflow-toggle"
@@ -725,7 +725,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", routinesExpanded && "rotate-180")} />
 								<span className="truncate">{routinesExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							</Pressable>
 						) : null}
 					</div>
 				</>

@@ -14,7 +14,7 @@ import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import type { ArtifactOpenRequest } from "../SessionArtifactsView";
-import { SessionFileExplorer } from "../SessionFileExplorer";
+import { SessionFiles } from "../SessionFiles";
 import { SessionInspector, subagentTabId, subagentTabView } from "../SessionInspector";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
@@ -345,7 +345,7 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 			artifactRequest={artifactRequest}
 			onArtifactRequestConsumed={onArtifactRequestConsumed}
 			onOpenArtifact={onOpenArtifact}
-			filesView={<SessionFileExplorer hostId={hostId} session={home} sessionId={home.id} checkedOutBranch={home.branch} />}
+			filesView={<SessionFiles hostId={hostId} session={home} />}
 			sideChatTabs={sideChatTabs}
 			sideChatView={sideChatView}
 			subagentsView={subagentsView}

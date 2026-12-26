@@ -72,9 +72,30 @@ export type CloudProject = {
 	standalone?: boolean;
 	/** A standalone agent's own project: its owner's one worker, with no orchestrator. Only its owner lists it. */
 	standaloneAgent?: boolean;
+	/** An orchestrator made on its own: its owner's, listed only for them. */
+	privateOrchestrator?: boolean;
+	/** The orchestrator's name, look and objective. Absent from an older control plane. */
+	identity?: unknown;
+	/** Which orchestrator the project runs, for everyone in it. Absent from an older control plane. */
+	orchestratorMode?: "v1" | "v2";
+	createdByUserId?: string;
 	config: CloudProjectConfig;
 	createdAt: string;
 	updatedAt: string;
+};
+
+/** One of a project's repositories, its main one first. */
+export type CloudProjectRepository = { name: string; url: string; fullName?: string; githubRepositoryId?: string };
+
+export type CloudProjectRoutine = {
+	id: string;
+	name: string;
+	scheduleText: string;
+	timezone: string;
+	paused: boolean;
+	lastResult?: string;
+	/** Orchestrator's own, for the objective; a client lists only the others. */
+	objectiveManaged?: boolean;
 };
 
 export type CloudGitHubInstallation = {
@@ -89,6 +110,8 @@ export type CloudGitHubInstallation = {
 	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
+	/** The caller's GitHub authorization ended: its repositories return once they authorize again. */
+	userAuthorizationRequired?: boolean;
 };
 
 export type CloudGitHubRepository = {

@@ -594,6 +594,10 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 			return replaySteerDelivery(delivery, requestJSON)
 		}
 	}
+	excerpted := len(msg.Excerpts) > 0
+	if err := hydrateExcerptReferences(ctx, c, &msg); err != nil {
+		return SteerResult{}, err
+	}
 	if c.handoffActive() {
 		return c.rejectSteerBeforeDispatch(ctx, msg.ClientMessageID, requestJSON,
 			durableSteerRefusal{
@@ -654,6 +658,9 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	if len(batch) == 0 {
+		if excerpted {
+			providerMessage = excerptDeliveryMessage(providerMessage)
+		}
 		providerMessage = c.fitAgentMessage(ctx, providerMessage)
 	} else {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
@@ -894,16 +901,17 @@ func steerOrSendReceipt(
 }
 
 type steerDeliveryRequest struct {
-	Text            string                  `json:"text"`
-	Content         []ports.ChatContent     `json:"content,omitempty"`
-	Origin          domain.MessageOrigin    `json:"origin"`
-	SenderSessionID string                  `json:"senderSessionId,omitempty"`
-	Settings        deliveryRequestSettings `json:"settings"`
+	Text            string                       `json:"text"`
+	Content         []ports.ChatContent          `json:"content,omitempty"`
+	Excerpts        []ports.ChatExcerptReference `json:"excerpts,omitempty"`
+	Origin          domain.MessageOrigin         `json:"origin"`
+	SenderSessionID string                       `json:"senderSessionId,omitempty"`
+	Settings        deliveryRequestSettings      `json:"settings"`
 }
 
 func encodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
 	encoded, err := json.Marshal(steerDeliveryRequest{
-		Text: msg.Text, Content: msg.Content, Origin: normalizeOrigin(msg.Origin),
+		Text: msg.Text, Content: msg.Content, Excerpts: msg.Excerpts, Origin: normalizeOrigin(msg.Origin),
 		SenderSessionID: msg.SenderSessionID,
 		Settings: deliveryRequestSettings{
 			Model: msg.Settings.Model, Effort: msg.Settings.Effort, Approval: msg.Settings.Approval,
