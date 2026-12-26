@@ -953,7 +953,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	margin-inline-end: var(--floating-tab-gap);
 }
 
-/* Modular inspector tabs wrap reorderable items in a Reorder.Group inside the
+/* Modular inspector tabs wrap reorderable items in a group inside the
  * scroll strip. */
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > :last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame],
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > [data-terminal-tab-key]:last-child [data-terminal-tab-frame] {
@@ -970,14 +970,9 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	padding-inline-start: 0;
 }
 
-/* Draggable tab wrappers are opaque so a dragged tab hides the tabs it
- * crosses; on the floating bar that fill is the chrome, and only while dragging. */
+/* Tab wrappers take the strip's fill; on the floating bar that fill is the chrome. */
 .center-panel-shell--floating-topbar [data-terminal-tab-key] {
 	background: transparent;
-}
-
-.center-panel-shell--floating-topbar [data-terminal-tab-key][data-dragging] {
-	background: var(--color-bg-sidebar);
 }
 
 /* The bars themselves carry no fill or divider: the frame's top edge is the
@@ -7628,40 +7623,6 @@ html[data-shell-linux] body > .files-popout-overlay {
 	mask-image: none;
 }
 
-.browser-panel__tab--drag-placeholder {
-	opacity: 0;
-	pointer-events: none;
-}
-
-/* The dragged tab: its hover pill on the panel's fill, so it hides the tabs
- * it crosses, as a dragged session tab does. */
-.browser-panel__tab--drag-overlay {
-	width: 100%;
-	min-width: 0;
-	flex: none;
-	height: 100%;
-	background: var(--bg);
-	cursor: grabbing;
-	pointer-events: none;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame] {
-	margin-inline-end: 0;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame]::after {
-	content: none;
-}
-
-.browser-panel__tab--drag-overlay [data-terminal-tab-frame]::before {
-	background-color: var(--color-interactive-hover);
-}
-
-.browser-panel__tab-new--dragging {
-	visibility: hidden;
-	pointer-events: none;
-}
-
 .browser-panel__url-wrap {
 	display: flex;
 	align-items: center;
@@ -8797,6 +8758,36 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 }
 
 /* ── Reference drag: a sidebar session lifted toward a chat ──────────────── */
+/* Set by product-ui's drop-line.ts: rows stay put, the cursor and one accent line show the drag. */
+:root[data-row-drag],
+:root[data-row-drag] * {
+	cursor: grabbing !important;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+:root[data-row-drag="none"],
+:root[data-row-drag="none"] * {
+	cursor: not-allowed !important;
+}
+
+:root[data-row-drag] iframe,
+:root[data-row-drag] webview {
+	pointer-events: none;
+}
+
+.drop-line {
+	position: fixed;
+	top: 0;
+	left: 0;
+	z-index: calc(var(--z-overlay) + 1);
+	border-radius: 1px;
+	background: var(--bridge-accent);
+	pointer-events: none;
+	contain: strict;
+	visibility: hidden;
+}
+
 /* Set by lib/reference-drag.ts. Only the cursor shows the drag; it turns to
  * copy over a chat that takes it, whose composer lights itself. */
 :root[data-reference-drag],
