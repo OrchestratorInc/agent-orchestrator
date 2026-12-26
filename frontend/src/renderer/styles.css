@@ -8909,9 +8909,7 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 	left: 0;
 	z-index: calc(var(--z-overlay) + 1);
 	pointer-events: none;
-	border-radius: var(--radius-lg);
 	background: color-mix(in oklch, var(--primary) 7%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 32%, transparent);
 	contain: strict;
 }
 

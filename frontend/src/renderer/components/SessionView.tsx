@@ -5132,7 +5132,7 @@ function resolveSplitDrop(
 		if (target === key || !state.splittableKeys.has(target)) return null;
 		const edge = edgeAt(rect, x, y);
 		if (!edge) return null;
-		return { area: halfOf(rect, edge), commit: place(target, edge) };
+		return { area: { ...halfOf(rect, edge), within: screen }, commit: place(target, edge) };
 	}
 	for (const [paneKey, box] of layoutBoxes(shown.root).leaves) {
 		const paneRect = toClientRect(rect, box);
@@ -5140,7 +5140,7 @@ function resolveSplitDrop(
 		if (paneKey === key) return null;
 		const edge = edgeAt(paneRect, x, y);
 		if (!edge) return null;
-		return { area: halfOf(paneRect, edge), commit: place(paneKey, edge) };
+		return { area: { ...halfOf(paneRect, edge), within: screen }, commit: place(paneKey, edge) };
 	}
 	return null;
 }

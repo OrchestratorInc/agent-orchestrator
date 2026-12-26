@@ -17,8 +17,8 @@ import type { ClientRect } from "./pane-split";
 export type PaneDropResolution = {
 	/** Where a tab lands in a strip: the drop line against a tab or the strip's end. */
 	line?: { target: Element; edge: DropEdge; axis: DropAxis };
-	/** Where a new pane opens: the part of the screen it will take, highlighted. */
-	area?: ClientRect;
+	/** Where a new pane opens: the part of the screen it will take, highlighted, and the screen it is in. */
+	area?: ClientRect & { within?: Element };
 	commit: () => void;
 };
 
@@ -32,12 +32,28 @@ export function showPaneDrop(resolution: PaneDropResolution | null | undefined):
 		areaElement.style.transform = `translate3d(${area.left}px, ${area.top}px, 0)`;
 		areaElement.style.width = `${area.width}px`;
 		areaElement.style.height = `${area.height}px`;
+		areaElement.style.borderRadius = panelCorners(area);
 	} else {
 		areaElement?.remove();
 		areaElement = null;
 	}
 	if (resolution?.line) showDropLine(resolution.line.target, resolution.line.edge, resolution.line.axis);
 	else hideDropLine();
+}
+
+/** Rounds only the corners of the area that sit on the rounded corners of the panel around it. */
+function panelCorners(area: ClientRect & { within?: Element }): string {
+	let panel = area.within ?? null;
+	while (panel && panel !== document.body && getComputedStyle(panel).borderTopLeftRadius === "0px") panel = panel.parentElement;
+	if (!panel || panel === document.body) return "0";
+	const frame = panel.getBoundingClientRect();
+	const radius = getComputedStyle(panel).borderTopLeftRadius;
+	const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+	const top = near(area.top, frame.top);
+	const bottom = near(area.top + area.height, frame.bottom);
+	const left = near(area.left, frame.left);
+	const right = near(area.left + area.width, frame.right);
+	return [top && left, top && right, bottom && right, bottom && left].map((round) => (round ? radius : "0")).join(" ");
 }
 
 export function hidePaneDrop(): void {
