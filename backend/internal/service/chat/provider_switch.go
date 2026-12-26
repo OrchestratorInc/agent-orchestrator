@@ -554,7 +554,7 @@ func (s *Service) commitPicks(ctx context.Context, controller *Controller, id do
 	if err != nil || picked == controller.Settings() {
 		return err == nil, err
 	}
-	switchModel := request.ResumeTurnID == "" && picked.Model != controller.Settings().Model && !controller.busy()
+	switchModel := request.ResumeTurnID == "" && picked.Model != controller.Settings().Model
 	if _, err := s.applyTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), picked, switchModel); err != nil {
 		return false, picksRefused(request, err)
 	}

@@ -4748,6 +4748,17 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 		if enabled {
 			return holdQueueForTurn(ctx, q, turn, nil)
 		}
+		if resumeError == "" && turn.UsageLimitAutoResume != 0 {
+			conversation, err := q.SelectConversationByID(ctx, conversationID)
+			if err != nil {
+				return err
+			}
+			if conversation.QueueHeldTurnID.String == turn.ID && conversation.Model.Valid && conversation.Model.String != turn.Model {
+				return q.ReleaseConversationQueueHeldByTurn(ctx, gen.ReleaseConversationQueueHeldByTurnParams{
+					ConversationID: conversationID, TurnID: conversation.QueueHeldTurnID,
+				})
+			}
+		}
 		return nil
 	})
 }
