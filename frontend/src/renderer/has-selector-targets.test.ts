@@ -38,9 +38,10 @@ function splitTopLevel(text: string, at: (char: string) => boolean, keepEmpty = 
 	return parts.map((part) => part.trim()).filter((part) => keepEmpty || part);
 }
 
-/** Takes the named pseudo-classes out of `text`, at any nesting depth, returning what is left and their arguments. */
-function extractPseudo(text: string, names: string[]): { rest: string; args: string[] } {
+/** Takes the named pseudo-classes out of `text`, at any nesting depth, returning what is left, their arguments and their names. */
+function extractPseudo(text: string, names: string[]): { rest: string; args: string[]; found: string[] } {
 	const args: string[] = [];
+	const found: string[] = [];
 	let rest = "";
 	let i = 0;
 	while (i < text.length) {
@@ -59,9 +60,10 @@ function extractPseudo(text: string, names: string[]): { rest: string; args: str
 			end += 1;
 		}
 		args.push(text.slice(start, end - 1));
+		found.push(name);
 		i = end;
 	}
-	return { rest, args };
+	return { rest, args, found };
 }
 
 /** Whether a compound carries a key rarer than a tag or `data-slot`, counting each `:is()`/`:where()` branch. */
@@ -75,11 +77,25 @@ function hasSpecificKey(compound: string): boolean {
 
 const compoundsOf = (selector: string) => splitTopLevel(selector.replace(/\s*([>+~])\s*/g, "$1"), (char) => /[\s>+~]/.test(char));
 
+/** A compound's own text, whether it carries a `:has()`, and the branches of its `:is()`/`:where()` (`naming`) and of those plus `:not()` (`all`), each as compounds. */
+function topLevel(compound: string) {
+	const { rest, args, found } = extractPseudo(compound, ["is", "where", "not", "has"]);
+	const lists = (names: string[]) => args.filter((_, index) => names.includes(found[index]!)).map((list) => splitTopLevel(list, (char) => char === ",", true).map(compoundsOf));
+	return { rest, has: found.includes("has"), naming: lists(["is", "where"]), all: lists(["is", "where", "not"]) };
+}
+
 /** Whether a compound names a class, an id or an attribute other than a bare `[data-slot]`, in itself or in the last compound of every `:is()`/`:where()` branch. */
-function hasAnchorKey(compound: string): boolean {
-	const { rest: outside, args: lists } = extractPseudo(extractPseudo(compound, ["not", "has"]).rest, ["is", "where"]);
-	if (/[.#]-?[_a-zA-Z\\]|\[(?!data-slot\])[a-zA-Z-]+/.test(outside)) return true;
-	return lists.length > 0 && lists.every((list) => splitTopLevel(list, (char) => char === ",", true).every((branch) => hasAnchorKey(compoundsOf(branch).at(-1) ?? "")));
+function namesKey(compound: string): boolean {
+	const { rest, naming } = topLevel(compound);
+	return /[.#]-?[_a-zA-Z\\]|\[(?!data-slot\])[a-zA-Z-]+/.test(rest) || (naming.length > 0 && naming.every((branches) => branches.every((branch) => namesKey(branch.at(-1) ?? ""))));
+}
+
+/** Whether every element that carries a `:has()` in a compound has a key. A `:has()` on an earlier compound of a branch sits on another element, which needs its own. */
+function hasAnchorKey(compound: string, named = false): boolean {
+	const { has, all } = topLevel(compound);
+	const keyed = named || namesKey(compound);
+	if (has && !keyed) return false;
+	return all.every((branches) => branches.every((branch) => branch.every((inner, index) => !inner.includes(":has(") || hasAnchorKey(inner, keyed && index === branch.length - 1))));
 }
 
 function hasAnchors(): { selector: string; anchor: string }[] {
@@ -135,6 +151,8 @@ describe("styles.css :has() rules", () => {
 		expect(hasAnchorKey(":is(:has(.b), .c)")).toBe(false);
 		expect(hasAnchorKey(":where(:has(>.x))")).toBe(false);
 		expect(hasAnchorKey("[data-slot]:has(.x)")).toBe(false);
+		expect(hasAnchorKey(":where(:has(>.chat-question-card) [data-new-messages])")).toBe(false);
+		expect(hasAnchorKey(":where(.card:has(>.chat-question-card) [data-new-messages])")).toBe(true);
 		expect(hasAnchorKey(":where(.strip .tab, [data-dock]>[data-tab]):has(+*)")).toBe(true);
 		expect(hasAnchorKey(":where([data-bubble-row]):has(>.chat-question-card)")).toBe(true);
 		expect(hasAnchorKey(":where([data-bot-question], [data-answered-questions]):has(>[data-bubble-row]>.chat-question-card)")).toBe(true);
