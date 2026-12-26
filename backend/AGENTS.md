@@ -42,6 +42,7 @@ go test -race ./...              # CI runs with -race
 ## Storage
 
 - Create a migration with `npm run migration:create -- <snake_case_name>` from the repo root, then append its ID and filename to `shippedMigrations` in `internal/storage/sqlite/migrate_burned_versions_test.go`. Never edit a merged one.
+- After writing a migration's SQL, run `npm run sqlite:snapshot` from the repo root and commit `internal/storage/sqlite/schema_snapshot.sql`. A database with no schema is created from that file in one transaction instead of replaying every migration; a database that already has a schema is always migrated. `TestSchemaSnapshotIsCurrent` fails while the file does not match the migrations. Never hand-edit it.
 - Never hand-edit `internal/storage/sqlite/gen/`. Change `queries/` or add a migration, then run `npm run sqlc`.
 - Change events come from DB triggers into `change_log`. Do not emit CDC events from store methods.
 - Status is derived at read time from `activity_state`, `is_terminated` and PR facts. Never store it.

@@ -84,7 +84,7 @@ Do not copy those imports into new code.
 **A product resource**
 
 1. Add shared IDs and vocabulary to `domain`.
-2. Add a migration with `npm run migration:create -- <name>`, queries, and a store; run `npm run sqlc`.
+2. Add a migration with `npm run migration:create -- <name>`, queries, and a store; run `npm run sqlc` and `npm run sqlite:snapshot`.
 3. Add `service/<resource>`, and a port with an adapter if it needs an external system.
 4. Wire it in `daemon`.
 
