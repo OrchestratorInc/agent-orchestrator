@@ -28,7 +28,8 @@ import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentEntry, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
-import { agentModelDisplayLabel, recordedModelName } from "../../lib/agent-model-choices";
+import { agentModelDisplayLabel } from "../../lib/agent-model-choices";
+import { readableModelLabel } from "../../lib/model-variants";
 import { BubbleReplies, ChatHostId, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
 import { useWorkerUpdateIndex } from "./WorkerUpdates";
@@ -352,7 +353,8 @@ function SubagentConversation({
 			const fallback = catalog.find((model) => model.default)?.displayName;
 			return fallback ? agentModelDisplayLabel(childHarness, fallback) : undefined;
 		}
-		return recordedModelName(childHarness ?? "", ranModel, catalog.map((model) => ({ id: model.id, label: model.displayName })));
+		// A family alias such as "haiku" can run an older model, so it is never given a version.
+		return agentModelDisplayLabel(childHarness, catalog.find((model) => model.id === ranModel)?.displayName ?? readableModelLabel(ranModel));
 	}, [childHarness, harness, models, ranModel]);
 	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);

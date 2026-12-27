@@ -196,7 +196,7 @@ describe("SubagentPanel", () => {
 			],
 		});
 		const composer = within(screen.getByTestId("subagent-read-only-composer"));
-		expect(composer.getByTestId("subagent-read-only-model")).toHaveTextContent("Sonnet 5.6");
+		expect(composer.getByTestId("subagent-read-only-model")).toHaveTextContent(/^Model\s*Sonnet$/);
 		expect(composer.queryByRole("button", { name: /model/i })).not.toBeInTheDocument();
 	});
 
