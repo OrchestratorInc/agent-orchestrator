@@ -1,3 +1,4 @@
+import { RECENT_PLACES_READ_CHANNEL, RECENT_PLACES_SAVE_CHANNEL, type RecentPlaces } from "./shared/recent-places";
 import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
@@ -1147,6 +1148,11 @@ const api = {
 				ipcRenderer.off(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 			};
 		},
+	},
+	recentPlaces: {
+		/** Synchronous so the first page painted is the restored one. */
+		read: () => ipcRenderer.sendSync(RECENT_PLACES_READ_CHANNEL) as RecentPlaces | null,
+		save: (places: RecentPlaces) => ipcRenderer.send(RECENT_PLACES_SAVE_CHANNEL, places),
 	},
 	appState: {
 		/** Whether this launch opens straight onto first-run onboarding (read once, at load). */

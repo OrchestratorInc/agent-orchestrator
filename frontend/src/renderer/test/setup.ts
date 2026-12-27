@@ -619,6 +619,10 @@ if (typeof window !== "undefined") {
 			setAttentionState: () => undefined,
 			onOpenOrchestrator: () => () => undefined,
 		},
+		recentPlaces: {
+			read: () => null,
+			save: () => undefined,
+		},
 		appState: {
 			firstRunLaunch: () => false,
 			sideBySide: () => false,

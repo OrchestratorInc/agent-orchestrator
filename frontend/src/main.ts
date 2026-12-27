@@ -293,6 +293,8 @@ import { createCredentialFiller } from "./main/browser-vault-fill";
 import { registerBrowserVaultIpc } from "./main/browser-vault-ipc";
 import { VaultStore } from "./main/browser-vault-store";
 import { vaultPlatformSupported } from "./main/browser-vault";
+import { readRecentPlaces, writeRecentPlaces } from "./main/recent-places";
+import { RECENT_PLACES_READ_CHANNEL, RECENT_PLACES_SAVE_CHANNEL } from "./shared/recent-places";
 import { createWindowComposition, type WindowComposition } from "./main/window-composition";
 import {
 	captureWindowState,
@@ -4978,6 +4980,12 @@ let firstRunLaunch = (() => {
 })();
 ipcMain.on("appState:firstRunLaunch", (event) => {
 	event.returnValue = firstRunLaunch;
+});
+ipcMain.on(RECENT_PLACES_READ_CHANNEL, (event) => {
+	event.returnValue = event.sender === getShellWebContents() ? readRecentPlaces(app.getPath("userData")) : null;
+});
+ipcMain.on(RECENT_PLACES_SAVE_CHANNEL, (event, places: unknown) => {
+	if (event.sender === getShellWebContents()) writeRecentPlaces(app.getPath("userData"), places);
 });
 ipcMain.on("appState:sideBySide", (event) => {
 	event.returnValue = !cliShadowEnabled(process.env, app.isPackaged);

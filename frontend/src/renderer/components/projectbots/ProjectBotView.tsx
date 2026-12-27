@@ -23,6 +23,7 @@ import { useShellMaybe } from "../../lib/shell-context";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { earlierTerminalOrchestrator, isOrchestratorSession, isProjectBotWorkspace, newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
+import { useLeaveMissingPlace } from "../../hooks/useLeaveMissingPlace";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
@@ -218,9 +219,10 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
 	}, [guest, homeId, homeStillLive, refetchEnsure]);
 	const gone = hostUnsaved || (!loading && !workspace && !offline);
+	const leaving = useLeaveMissingPlace(gone || (offline && !workspace), projectId, hostId);
 	useEffect(() => {
-		if (gone) void navigate({ to: "/" });
-	}, [gone, navigate]);
+		if (gone && !leaving) void navigate({ to: "/" });
+	}, [gone, leaving, navigate]);
 
 	const terminalDraft = ensure.data?.reasonCode === "TERMINAL_DRAFT";
 	const working = ((terminalDraft || !target.cloudOrgId) && ensure.data?.state === "waiting") || drains;
@@ -229,7 +231,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const terminalBusy = ensure.data?.state === "failed" && TERMINAL_BUSY_CODES.includes(ensure.data.reasonCode ?? "");
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
-	if (hostUnsaved) return null;
+	if (hostUnsaved || leaving) return null;
 	if (!workspace) return offline ? reconnecting : loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
 		// A control plane without orchestrators, or a host whose daemon predates

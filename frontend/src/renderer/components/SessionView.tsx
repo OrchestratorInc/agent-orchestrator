@@ -1,3 +1,4 @@
+import { useLeaveMissingPlace } from "../hooks/useLeaveMissingPlace";
 import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
@@ -4448,7 +4449,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	// both sources have settled.
 	// A session that just moved here is missing from the list read before it arrived; wait for the first read after that.
 	const remoteListSettled = !remoteSessionQuery.isFetching || remoteSessionQuery.isFetchedAfterMount;
-	if (!session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
+	const sessionMissing = !session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving);
+	const leaving = useLeaveMissingPlace(sessionMissing && (Boolean(hostId) || workspaceQuery.isSuccess), sessionId, hostId);
+	if (sessionMissing) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
 			: hostUnreachable
@@ -4467,8 +4470,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
 				<PageTopbar />
-				<div className="grid min-h-0 flex-1 place-items-center p-6 text-center font-mono text-xs text-passive" role={remoteError ? "alert" : undefined}>
-					{remoteError ?? t(noLongerShared ? "session.noLongerShared" : "session.notFound")}
+				<div className="grid min-h-0 flex-1 place-items-center p-6 text-center font-mono text-xs text-passive" role={remoteError && !leaving ? "alert" : undefined}>
+					{leaving ? null : remoteError ?? t(noLongerShared ? "session.noLongerShared" : "session.notFound")}
 				</div>
 			</div>
 		);

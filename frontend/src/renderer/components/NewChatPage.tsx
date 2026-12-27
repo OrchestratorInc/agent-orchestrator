@@ -9,6 +9,8 @@ import type { TFunction } from "i18next";
 import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { usePlaceLookupPending } from "../hooks/useLeaveMissingPlace";
+import { onRestoredPlace } from "../lib/recent-places";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
@@ -343,6 +345,13 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			replace: true,
 		});
 	}, [agentWorkspace, navigate, pagePath, pendingLaunch, report]);
+	const projectMissing = !hostId && projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID
+		&& listedWorkspaces !== undefined && !listedWorkspaces.some((workspace) => workspace.id === projectId);
+	const projectLookupPending = usePlaceLookupPending(projectMissing);
+	useEffect(() => {
+		if (!projectMissing || projectLookupPending || pendingLaunch || !onRestoredPlace(projectId)) return;
+		void navigate({ to: pagePath, search: {}, replace: true });
+	}, [navigate, pagePath, pendingLaunch, projectId, projectLookupPending, projectMissing]);
 	const resolveLaunch = (clientMessageId: string) => {
 		clearPendingLaunch(hostKey, clientMessageId);
 		setLaunchRevision((revision) => revision + 1);

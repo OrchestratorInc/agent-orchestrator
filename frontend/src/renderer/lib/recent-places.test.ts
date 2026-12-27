@@ -1,0 +1,118 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createHashHistory, type RouterHistory } from "@tanstack/react-router";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { readRecentPlaces, writeRecentPlaces } from "../../main/recent-places";
+import { useUiStore } from "../stores/ui-store";
+import { aoBridge } from "./bridge";
+import { lastPlaceIndex, leaveMissingPlace, restoreRecentPlaces, trackRecentPlaces } from "./recent-places";
+
+const ONE = "/projects/shop/sessions/one";
+const TWO = "/projects/shop/sessions/two";
+const REMOTE = "/host/h1/project/docs/session/three";
+
+let dir: string;
+let history: RouterHistory;
+let stop: (() => void) | undefined;
+
+async function relaunch() {
+	stop?.();
+	history?.destroy();
+	window.history.pushState(null, "", "/");
+	useUiStore.setState({ inspectorSessions: {} });
+	await restoreRecentPlaces();
+	history = createHashHistory();
+	stop = trackRecentPlaces(history);
+}
+
+async function visit(...hrefs: string[]) {
+	for (const href of hrefs) {
+		history.push(href);
+		await Promise.resolve();
+	}
+}
+
+async function travel(step: () => void) {
+	const landed = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+	step();
+	await landed;
+	return history.location.href;
+}
+
+beforeEach(async () => {
+	dir = mkdtempSync(path.join(tmpdir(), "ao-places-"));
+	vi.spyOn(aoBridge.recentPlaces, "read").mockImplementation(() => readRecentPlaces(dir));
+	vi.spyOn(aoBridge.recentPlaces, "save").mockImplementation((places) => writeRecentPlaces(dir, places));
+	await relaunch();
+});
+
+afterEach(() => {
+	stop?.();
+	stop = undefined;
+	history.destroy();
+	useUiStore.setState({ firstRunLaunch: false });
+	vi.restoreAllMocks();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+it("reopens the open page with the same places behind and ahead of it", async () => {
+	await visit(ONE, REMOTE, "/usage?view=spend", TWO);
+	await travel(() => history.back());
+	await travel(() => history.back());
+	useUiStore.getState().setInspectorView("remote:h1:three", "files");
+	useUiStore.getState().setInspectorOpen("remote:h1:three", true);
+
+	await relaunch();
+
+	expect(history.location.href).toBe(REMOTE);
+	expect(lastPlaceIndex()).toBe(4);
+	expect(useUiStore.getState().inspectorSessions["remote:h1:three"]).toMatchObject({ isOpen: true, view: "files" });
+	expect(await travel(() => history.forward())).toBe("/usage?view=spend");
+	expect(await travel(() => history.forward())).toBe(TWO);
+	expect(await travel(() => history.go(-3))).toBe(ONE);
+	expect(await travel(() => history.back())).toBe("/");
+	expect(history.canGoBack()).toBe(false);
+});
+
+it("saves a short list of ids, never other text, and ignores a damaged file", async () => {
+	await visit(...Array.from({ length: 60 }, (_, i) => `/sessions/s${i}`), "/new?project=shop&report=true&prompt=secret", "/unknown/secret");
+	const file = path.join(dir, "recent-places.json");
+	expect(readFileSync(file, "utf8")).not.toContain("secret");
+	expect(readRecentPlaces(dir)?.places).toHaveLength(30);
+
+	await relaunch();
+	expect(history.location.href).toBe("/new?project=shop");
+
+	writeFileSync(file, '{"at":0,"places":[{"at":0,"href":"//evil"}');
+	await relaunch();
+	expect(history.location.href).toBe("/");
+});
+
+it("skips restored pages that are gone, and goes Home when none is left", async () => {
+	await visit(ONE, "/projects/gone", TWO, "/sessions/gone");
+	await relaunch();
+
+	expect(await travel(() => leaveMissingPlace("gone"))).toBe(TWO);
+	expect(leaveMissingPlace("gone")).toBe(false);
+	await travel(() => history.forward());
+	expect(await travel(() => leaveMissingPlace("gone"))).toBe(TWO);
+	await travel(() => history.back());
+	expect(await travel(() => leaveMissingPlace("gone"))).toBe(ONE);
+
+	await travel(() => history.back());
+	await visit("/sessions/gone");
+	expect(leaveMissingPlace("gone")).toBe(false);
+
+	writeRecentPlaces(dir, { at: 0, places: [{ at: 0, href: "/sessions/gone" }] });
+	await relaunch();
+	expect(leaveMissingPlace("gone")).toBe(true);
+	expect(history.location.href).toBe("/");
+});
+
+it("leaves a first run on its own start page", async () => {
+	await visit(ONE);
+	useUiStore.setState({ firstRunLaunch: true });
+	await relaunch();
+	expect(history.location.href).toBe("/");
+});

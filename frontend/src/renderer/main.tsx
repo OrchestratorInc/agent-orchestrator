@@ -11,6 +11,7 @@ import { installWindowActivityState } from "./lib/window-activity";
 import { queryClient } from "./lib/query-client";
 import { mergeUnreadNotification, unreadNotificationsQueryKey } from "./lib/notifications";
 import { playNotificationSound } from "./lib/notification-sound-player";
+import { restoreRecentPlaces } from "./lib/recent-places";
 import { createAppRouter } from "./router";
 import { TelemetryBoundary } from "./components/TelemetryBoundary";
 import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
@@ -40,6 +41,7 @@ bindRendererErrorHandlers();
 installFocusVisibleWithin();
 installWindowActivityState();
 void preloadMarkdownFonts();
+await restoreRecentPlaces();
 const router = createAppRouter(queryClient);
 
 // Main owns consent and only acknowledges opt-out after every live AO shell

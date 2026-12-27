@@ -60,6 +60,7 @@ import { offlineReason } from "../lib/remote-host-offline";
 import { cn } from "../lib/utils";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
+import { useLeaveMissingPlace } from "../hooks/useLeaveMissingPlace";
 import { useShellMaybe } from "../lib/shell-context";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { ProjectTerminationFeedback } from "./SessionTopbarActions";
@@ -110,6 +111,11 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		: projectId ? all.filter((candidate) => candidate.id === projectId
 			&& (cloudScope === undefined || (candidate.kind === CLOUD_PROJECT_KIND) === cloudScope)) : all;
 	const workspace = projectId ? workspaces[0] : undefined;
+	const leaving = useLeaveMissingPlace(
+		Boolean(projectId) && !workspace && (hostId ? hostOffline || !(remoteProjectQuery.isPending || remoteProjectQuery.isFetching) : localWorkspaceQuery.isSuccess),
+		projectId ?? "",
+		hostId,
+	);
 	const workerLabels = Boolean(workspace && isProjectBotWorkspace(workspace));
 	// A Freestyle or boat cloud project's orchestrator starts in place (see
 	// OrchestratorStartingChat); its session does not exist yet, so the
@@ -388,6 +394,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		/>;
 	}
 
+	if (leaving) return null;
 	return (
 		<WorkerLabelContext.Provider value={workerLabels}>
 		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="board" data-telemetry-surface="board" ref={boardRef} data-host-id={hostId} data-project-id={projectId}>

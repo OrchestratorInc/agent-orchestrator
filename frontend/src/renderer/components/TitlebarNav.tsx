@@ -2,6 +2,7 @@ import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { lastPlaceIndex } from "../lib/recent-places";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
@@ -27,13 +28,15 @@ const noDragStyle = isMac
 // stack still reads as "forward available" and the arrow no-ops. Instead,
 // track the highest router index reachable on the live stack: a PUSH discards
 // the forward entries (the new index is the tip); BACK/FORWARD/GO only move
-// within it. After a mid-stack reload the tip resets to the current entry —
-// forward greys out rather than dangle on entries we can no longer see.
+// within it. Entries restored from the last run, or kept across a reload,
+// count too.
 export function useCanGoForward(): boolean {
   const router = useRouter();
-  const [canGoForward, setCanGoForward] = useState(false);
+  const [canGoForward, setCanGoForward] = useState(
+    () => router.history.location.state.__TSR_index < lastPlaceIndex(),
+  );
   useEffect(() => {
-    let tip = router.history.location.state.__TSR_index;
+    let tip = Math.max(router.history.location.state.__TSR_index, lastPlaceIndex());
     return router.history.subscribe(({ location, action }) => {
       const index = location.state.__TSR_index;
       tip = action.type === "PUSH" ? index : Math.max(tip, index);
