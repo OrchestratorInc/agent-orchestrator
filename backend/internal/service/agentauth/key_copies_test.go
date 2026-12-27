@@ -173,3 +173,29 @@ func TestRemoveProviderKeyClearsCopiesAOWroteEarlier(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedPanelSaveDoesNotClaimTheUsersOwnCopy(t *testing.T) {
+	stubDeviceEnvironment(t)
+	continueDir, geminiDir := keyCopyHomes(t)
+	writeKeyFile(t, filepath.Join(continueDir, "config.json"), "{}")
+	writeKeyFile(t, filepath.Join(geminiDir, "settings.json"), "not json")
+	store := t.TempDir()
+	svc := NewWithAgentResolver(foundExecutable("cn"), nil, nil, store)
+	if _, err := svc.StartLoginWithModel(t.Context(), "continue", "env_ANTHROPIC_API_KEY", "same-key", "claude-new"); err == nil {
+		t.Fatal("saved into a legacy Continue setup")
+	}
+	gemini := NewWithAgentResolver(foundExecutable("gemini"), nil, nil, store)
+	if _, err := gemini.StartLogin(t.Context(), "gemini", "gemini_api_key", "same-key"); err == nil {
+		t.Fatal("saved beside invalid Gemini settings")
+	}
+	for name, path := range map[string]string{"ANTHROPIC_API_KEY": filepath.Join(continueDir, ".env"), "GEMINI_API_KEY": filepath.Join(geminiDir, ".env")} {
+		writeKeyFile(t, path, name+"=same-key\n")
+		if _, err := svc.SaveProviderKey(t.Context(), name, "same-key", false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.RemoveProviderKey(t.Context(), name, ""); err != nil {
+			t.Fatal(err)
+		}
+		wantFile(t, path, name+"=same-key\n")
+	}
+}

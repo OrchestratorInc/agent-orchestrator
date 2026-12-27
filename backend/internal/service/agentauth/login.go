@@ -1700,7 +1700,7 @@ func directKeyWriter(agentID string) (func(context.Context, string, string) erro
 
 // saveLoginKey saves the credential of a key method in its store and reports
 // isKey=false for a method that runs a native CLI login instead.
-func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, model string, opts LoginOptions, withdrawFailed *bool) (isKey bool, err error) {
+func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, model string, opts LoginOptions, withdrawFailed *bool) (isKey bool, saveErr error) {
 	// store saves an AO-managed key and notes when AO could not take its copy
 	// back out of the OS user environment, so the panel can say so.
 	store := func(name, value string, share *bool, harness string) error {
@@ -1712,9 +1712,15 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 	if agentID == "continue" || agentID == "gemini" {
 		s.keyFilesMu.Lock()
 		defer s.keyFilesMu.Unlock()
-		if err := s.noteKeyCopy(ctx, agentID, method, secret); err != nil {
+		withdrawNote, err := s.noteKeyCopy(ctx, agentID, method, secret)
+		if err != nil {
 			return true, err
 		}
+		defer func() {
+			if saveErr != nil {
+				withdrawNote()
+			}
+		}()
 	}
 	if method == catalogKeyMethod {
 		return true, s.saveCatalogKey(ctx, plan, opts.Provider, secret)

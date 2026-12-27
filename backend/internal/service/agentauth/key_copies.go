@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -20,20 +21,53 @@ import (
 )
 
 // noteKeyCopy records a key that agentID's panel is about to write into that
-// harness's own files. The caller holds keyFilesMu.
-func (s *Service) noteKeyCopy(ctx context.Context, agentID, method, secret string) error {
+// harness's own files. The caller holds keyFilesMu and calls the returned
+// function when the save failed: it withdraws a new record unless the
+// harness's .env changed after all.
+func (s *Service) noteKeyCopy(ctx context.Context, agentID, method, secret string) (func(), error) {
+	keep := func() {}
 	name, ok := environmentMethod(agentID, method)
 	if agentID == "gemini" && method == "gemini_api_key" {
 		name, ok = geminiEnvKey, true
 	}
 	secret = strings.TrimSpace(secret)
 	if _, written := continueProviders[name]; !ok || !written || secret == "" || strings.TrimSpace(s.dataDir) == "" {
-		return nil
+		return keep, nil
 	}
-	if err := providerkeys.NoteCopy(ctx, s.dataDir, name, agentID, secret); err != nil {
-		return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be updated.")
+	path, err := keyCopyEnvFile(agentID)
+	if err != nil {
+		return keep, err
 	}
-	return nil
+	before, beforeErr := readContinueFile(path)
+	added, err := providerkeys.NoteCopy(ctx, s.dataDir, name, agentID, secret)
+	if err != nil {
+		return keep, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be updated.")
+	}
+	if !added {
+		return keep, nil
+	}
+	return func() {
+		after, afterErr := readContinueFile(path)
+		if !bytes.Equal(before, after) || (beforeErr == nil) != (afterErr == nil) {
+			return
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = providerkeys.ForgetCopy(cleanupCtx, s.dataDir, name, agentID, secret)
+	}, nil
+}
+
+// keyCopyEnvFile is the file Continue's or Gemini's panel saves a key in.
+func keyCopyEnvFile(agentID string) (string, error) {
+	if agentID == "continue" {
+		dir, err := continueGlobalDir()
+		return filepath.Join(dir, ".env"), err
+	}
+	home, err := geminiConfigHome()
+	if err != nil || home == "" {
+		return "", apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "Gemini's configuration home is unavailable.")
+	}
+	return filepath.Join(home, ".gemini", ".env"), nil
 }
 
 // removeKeyCopies clears the copies of name that a harness's own panel saved
@@ -74,27 +108,27 @@ func removeContinueKeyCopies(ctx context.Context, name string, ours func(string)
 	if _, written := continueProviders[name]; !written {
 		return nil
 	}
-	dir, err := continueGlobalDir()
+	path, err := keyCopyEnvFile("continue")
 	if err != nil {
 		return err
 	}
-	if err := rewriteKeyFile(ctx, filepath.Join(dir, ".env"), func(data []byte) ([]byte, error) {
+	if err := rewriteKeyFile(ctx, path, func(data []byte) ([]byte, error) {
 		return withoutEnvKey(data, name, ours), nil
 	}); err != nil {
 		return err
 	}
 	// Continue's own first run copies the key it was given into config.yaml.
-	return rewriteKeyFile(ctx, filepath.Join(dir, "config.yaml"), func(data []byte) ([]byte, error) {
+	return rewriteKeyFile(ctx, filepath.Join(filepath.Dir(path), "config.yaml"), func(data []byte) ([]byte, error) {
 		return continueConfigWithoutKey(data, name, ours)
 	})
 }
 
 func removeGeminiKeyCopy(ctx context.Context, name string, ours func(string) bool) error {
-	home, err := geminiConfigHome()
-	if err != nil || home == "" {
-		return errors.New("Gemini's configuration home is unavailable")
+	path, err := keyCopyEnvFile("gemini")
+	if err != nil {
+		return err
 	}
-	return rewriteKeyFile(ctx, filepath.Join(home, ".gemini", ".env"), func(data []byte) ([]byte, error) {
+	return rewriteKeyFile(ctx, path, func(data []byte) ([]byte, error) {
 		return withoutEnvKey(data, name, ours), nil
 	})
 }

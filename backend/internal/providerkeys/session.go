@@ -68,11 +68,27 @@ func ClaimedBy(dataDir, name, harness string) (bool, error) {
 
 // NoteCopy records that AO writes value for name into harness's own files.
 // Unlike a claim it outlasts another sign-in or a replaced key, until name is
-// removed.
-func NoteCopy(ctx context.Context, dataDir, name, harness, value string) error {
+// removed. It reports whether the record is new.
+func NoteCopy(ctx context.Context, dataDir, name, harness, value string) (bool, error) {
 	if !validName(name) || harness == "" || value == "" {
-		return errors.New("invalid provider credential")
+		return false, errors.New("invalid provider credential")
 	}
+	mu.Lock()
+	defer mu.Unlock()
+	copies, err := loadEntries(dataDir, copiesFilename)
+	if err != nil {
+		return false, err
+	}
+	entry := copyEntry(name, harness, value)
+	if claimed(copies[name], entry) {
+		return false, nil
+	}
+	copies[name] = append(copies[name], entry)
+	return true, writeJSON(ctx, dataDir, copiesFilename, copies)
+}
+
+// ForgetCopy withdraws a record NoteCopy added for a write that never happened.
+func ForgetCopy(ctx context.Context, dataDir, name, harness, value string) error {
 	mu.Lock()
 	defer mu.Unlock()
 	copies, err := loadEntries(dataDir, copiesFilename)
@@ -80,10 +96,10 @@ func NoteCopy(ctx context.Context, dataDir, name, harness, value string) error {
 		return err
 	}
 	entry := copyEntry(name, harness, value)
-	if claimed(copies[name], entry) {
-		return nil
+	copies[name] = slices.DeleteFunc(copies[name], func(noted string) bool { return noted == entry })
+	if len(copies[name]) == 0 {
+		delete(copies, name)
 	}
-	copies[name] = append(copies[name], entry)
 	return writeJSON(ctx, dataDir, copiesFilename, copies)
 }
 
