@@ -64,7 +64,8 @@ func TestJCodeFirstInstallRunsTheOfficialInstallerIntoAManagedRelease(t *testing
 	var scripts []ports.InstallScriptCommand
 	s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
 		scripts = append(scripts, command)
-		if s.harnessGate(domain.HarnessJCode).TryLock() {
+		if gate := s.harnessGate(domain.HarnessJCode); gate.TryRLock() {
+			gate.RUnlock()
 			t.Error("release cleanup and launches can run during the install")
 		}
 		// Like jcode.sh/install: the launcher goes to $JCODE_INSTALL_DIR.
