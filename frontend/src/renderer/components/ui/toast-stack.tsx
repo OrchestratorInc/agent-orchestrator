@@ -104,6 +104,11 @@ export function useToastAnchor(): ToastAnchor {
 			frame = 0;
 			const next = measureToastAnchor(panel, notice);
 			setAnchor((current) => (sameAnchor(current, next) ? current : next));
+			for (const rail of resized) {
+				if (rail.isConnected) continue;
+				resized.delete(rail);
+				resizes.unobserve(rail);
+			}
 			for (const rail of document.querySelectorAll(RAIL_MOTION_SELECTOR)) {
 				if (resized.has(rail)) continue;
 				resized.add(rail);
