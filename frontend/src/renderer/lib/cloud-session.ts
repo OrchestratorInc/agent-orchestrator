@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { aoBridge } from "./bridge";
 import { noteCloudSession } from "./cloud-telemetry";
-import { forgetSidebarSnapshots, resumeSidebarSnapshots } from "./sidebar-snapshot";
+import { forgetSidebarSnapshots, keepOnlySidebarSnapshot, resumeSidebarSnapshots } from "./sidebar-snapshot";
 import type { CloudAccount } from "../../shared/cloud-account";
 
 export type { CloudAccount };
@@ -141,9 +141,8 @@ function subscribe(listener: () => void): () => void {
       // token refreshes re-send the same user and are not counted.
       noteCloudSession(s, false);
       // Main signed the account out by itself, such as one deleted on another device.
-      if (!s && snapshot.session) forgetSidebarSnapshots();
+      if (!s && snapshot.session) keepOnlySidebarSnapshot(undefined);
       publishChange(s);
-      resumeSidebarSnapshots();
     });
   }
   return () => {
