@@ -17,14 +17,24 @@ approval prompt or sandbox.
   launches `pi-acp` with no arguments over stdio.
 - AO never invokes `npx`, `npm install`, `bun install`, or another download
   fallback. Install and update pi-acp separately before selecting Chat mode.
-- Pi provider credentials and configuration remain in Pi's normal agent
-  directory (`PI_CODING_AGENT_DIR`, or `~/.pi/agent`). AO passes the project
-  environment through unchanged and uses the existing Pi adapter's auth probe.
+- Interactive sessions use the credentials and configuration in Pi's normal
+  agent directory (`PI_CODING_AGENT_DIR`, or `~/.pi/agent`). AO passes the
+  project environment through unchanged and uses the Pi adapter's auth probe.
 
 pi-acp 0.17 runs a background daemon. AO assigns each AO session a private
 socket directory under `AO_DATA_DIR`, preventing the daemon started for one
 project from retaining another project's provider environment. Pi's durable
 conversation files remain in Pi's own session directory.
+
+For short background calls such as task naming, AO copies `settings.json`,
+`auth.json`, `models.json` and `models-store.json` when present into a private
+Pi agent directory. Kimchi also embeds Pi, so its background calls use a
+private home with the same files from Kimchi's harness and a copy of Kimchi's
+`config.json` if present. Both helpers can save the model and thinking level
+without changing the user's defaults. AO removes the workspace, copies and
+helper transcript when the call ends and reports any cleanup error. After an
+interruption, the next daemon with an exclusive data directory lock removes
+abandoned workspaces.
 
 ## Protocol mapping
 

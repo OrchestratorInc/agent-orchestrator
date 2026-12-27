@@ -129,7 +129,8 @@ function StagedAttachmentItem({
 	const image = imageIndex >= 0;
 	// An image with no preview URL shows as a file chip, but it still can't go.
 	const remove = image ? undefined : onRemove;
-	const previewKind = attachmentPreviewKind(path);
+	// The staged copy is named for its MIME type, which can lose the real extension.
+	const previewKind = attachmentPreviewKind(name) ?? attachmentPreviewKind(path);
 	return image && url ? (
 		<li className="max-w-full">
 			<ChatImage src={url} alt={t("chat.image.numbered", { index: imageIndex + 1 })} onError={local.onError} />

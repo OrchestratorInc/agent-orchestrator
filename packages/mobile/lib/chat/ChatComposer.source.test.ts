@@ -112,7 +112,8 @@ describe("chat composer pill", () => {
 	});
 
 	it("uses the latest native text when a pasted draft grows before React renders", () => {
-		expect(composer).toContain("onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}");
+		expect(composer).toContain("onChangeText={takeTyped}");
+		expect(composer).toContain("latestText.current = next;\n\t\tsetText(next);");
 		expect(composer).toContain('latestText.current = "";\n\t\t\tsetText("");');
 	});
 

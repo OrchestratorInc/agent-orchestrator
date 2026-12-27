@@ -3,8 +3,10 @@ import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
+import { agentAccountsQueryKeyFor, refreshAccountQueries } from "./account-queries";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
+import { sessionFoldersQueryKey } from "../hooks/useSessionFolders";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
@@ -143,6 +145,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 	return {
 		connect() {
 			let healthAttempt = 0;
+			let connectedOnce = false;
 			let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 			let conversationRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 			const pendingConversationSessions = new Set<string>();
@@ -162,6 +165,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// sessions kept.
 			let allPRSummariesInvalidationPending = false;
 			let shellTerminalsInvalidationPending = false;
+			let sessionFoldersInvalidationPending = false;
 			let backgroundMembershipInvalidationPending = false;
 			let allConversationsInvalidationPending = false;
 			let allEditorHandoffsInvalidationPending = false;
@@ -427,6 +431,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					})
 					.then(settled, settled);
 			};
+			const refreshAccounts = (hostId?: string) => {
+				const queryKey = agentAccountsQueryKeyFor(hostId);
+				if (!queryClient.getQueryCache().find({ queryKey, exact: false })) return;
+				void refreshAccountQueries(queryClient, {
+					queryKey,
+					predicate: (query) => query.queryKey.length === queryKey.length || query.queryKey[queryKey.length] === "session",
+				});
+			};
 			const refreshRemote = (hostId: string, reconnect = false, pushed?: ReadonlySet<string>) => {
 				const connection = remoteSources.get(hostId);
 				if (connection) {
@@ -438,6 +450,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				}
 				notifyManager.batch(() => {
 					invalidate(["remote-workspaces", hostId]);
+					invalidate(sessionFoldersQueryKey(hostId));
 					invalidate(["project", hostId]);
 					invalidate(["project-config", hostId]);
 					// A reconnect may follow a host restart, which settles stranded rows.
@@ -504,6 +517,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (remoteSources.get(hostId)?.base === base) return;
 				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, lastEventFlushAt: Number.NEGATIVE_INFINITY, failures: 0, closedAt: new Map(), graceTimers: new Set() };
 				remoteSources.set(hostId, connection);
+				refreshAccounts(hostId);
 				refreshRemote(hostId, true);
 				connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
 				// A planned reopen follows other chats: it resumes after the last event the
@@ -594,11 +608,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown };
+									payload?: { conversationId?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown; sessionFolders?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
-								if (payload?.reviewSurface === true && sessionId) {
+								if (payload?.sessionFolders === true) {
+									invalidate(sessionFoldersQueryKey(hostId));
+									conversationOnly = true;
+								} else if (payload?.reviewSurface === true && sessionId) {
 									invalidate(sessionReviewsQueryKey(sessionId, hostId));
 									if (typeof payload.reviewId === "string" && payload.reviewId) {
 										invalidate(["reviewer-conversation", hostId, payload.reviewId]);
@@ -631,6 +648,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
+						if (connection.failures > 0) refreshAccounts(hostId);
 						connection.failures = 0;
 						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 						connection.pollTimer = undefined;
@@ -727,6 +745,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (shellTerminalsInvalidationPending) {
 						invalidate(shellTerminalsQueryKey);
 						shellTerminalsInvalidationPending = false;
+					}
+					if (sessionFoldersInvalidationPending) {
+						invalidate(sessionFoldersQueryKey());
+						sessionFoldersInvalidationPending = false;
 					}
 					if (workspaceInvalidationPending) {
 						invalidate(workspaceQueryKey);
@@ -834,6 +856,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const prSummarySessions: string[] = [];
 				if (event === undefined || event.type === "session_created" || event.type === "session_deleted") backgroundMembershipInvalidationPending = true;
 				if (event === undefined) {
+					sessionFoldersInvalidationPending = true;
 					clearLiveChatDeltas(queryClient);
 					allConversationsInvalidationPending = true;
 					allEditorHandoffsInvalidationPending = true;
@@ -870,6 +893,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 										fromSession?: unknown;
 										toSession?: unknown;
 										projectId?: unknown;
+										sessionFolders?: unknown;
 								  })
 								: undefined;
 						if (typeof decoded.sessionId === "string" && decoded.sessionId) prSummarySessions.push(decoded.sessionId);
@@ -881,6 +905,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// A PR moved between sessions changes both of their summaries.
 						for (const sessionId of [payload?.fromSession, payload?.toSession]) {
 							if (typeof sessionId === "string" && sessionId) prSummarySessions.push(sessionId);
+						}
+						if (payload?.sessionFolders === true) {
+							sessionFoldersInvalidationPending = true;
+							conversationOnly = true;
 						}
 						// A shell's program title changed; only the shell list shows it.
 						if (typeof payload?.shellTerminalHandleId === "string") {
@@ -993,6 +1021,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					backgroundMembershipInvalidationPending ||
 					pendingTaskSessions.size > 0 ||
 					shellTerminalsInvalidationPending ||
+					sessionFoldersInvalidationPending ||
 					workspaceInvalidationPending ||
 					allEventScopedCachesInvalidationPending ||
 					allEditorHandoffsInvalidationPending ||
@@ -1136,6 +1165,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// Each connection says again whether it pushes rows.
 						stream.sawFirst = false;
 						stream.pushed = undefined;
+						if (!(planned && !reopened) && (connectedOnce || getEventsConnectionState() === "disconnected")) {
+							refreshAccounts();
+							void queryClient.invalidateQueries({ queryKey: ["agent-readiness"], exact: true });
+						}
+						connectedOnce = true;
 						setEventsConnectionState("connected");
 						if (planned && !reopened) return;
 						// Events emitted during the gap were lost; refetch once on (re)open.

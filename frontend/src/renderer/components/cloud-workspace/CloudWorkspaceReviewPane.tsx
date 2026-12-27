@@ -9,7 +9,7 @@ import { filePatch } from "../../lib/cloud-diff-patch";
 import { cn } from "../../lib/utils";
 import { useUiStore, type CloudReviewUiState } from "../../stores/ui-store";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
-import { cancelFileAnnotations, FileAnnotationComposer, FileAnnotationSendBar, PanelMessage, RetryButton } from "../WorkspaceDiffView";
+import { cancelFileAnnotations, FileAnnotationComposer, FileAnnotationSendBar, focusReviewFile, PanelMessage, RetryButton } from "../WorkspaceDiffView";
 import { Button } from "../ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
@@ -290,7 +290,7 @@ export function CloudWorkspaceReviewPane({
 				return <section className="border-b border-border" key={`${selectionKey}:${file.path}`}>
 					<Popover onOpenChange={(open) => { if (!open && fileAnnotationTarget) annotation.cancel(fileAnnotationTarget); }} open={fileAnnotationTarget != null}>
 					<PopoverAnchor asChild>
-					<header className="flex h-10 min-w-0 items-center gap-2 bg-surface px-2">
+					<header className="flex h-10 min-w-0 items-center gap-2 bg-surface px-2" data-review-item-id={file.path}>
 						<Button aria-label={closed ? t("files.expandFile", { file: file.path }) : t("files.collapseFile", { file: file.path })} onClick={() => toggleCollapsed(file.path)} size="icon-sm" variant="ghost">{closed ? <ChevronRight /> : <ChevronDown />}</Button>
 						<span className={cn("font-mono text-xs font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
 						<Pressable className="min-w-0 flex-1 truncate font-mono text-xs hover:underline" onClick={() => toggleCollapsed(file.path)}>{file.path}</Pressable>
@@ -308,12 +308,13 @@ export function CloudWorkspaceReviewPane({
 						aria-label={t("files.addFeedback")}
 						className="w-[min(32rem,var(--radix-popover-trigger-width))] rounded-2xl border-0 bg-transparent p-0"
 						hideWhenDetached
+						onCloseAutoFocus={() => { if (document.activeElement === document.body) focusReviewFile(file.path); }}
 						onInteractOutside={(event) => event.preventDefault()}
 						onOpenAutoFocus={(event) => event.preventDefault()}
 						side="bottom"
 						sideOffset={0}
 					>
-						{fileAnnotationTarget ? <FileAnnotationComposer annotation={annotation} target={fileAnnotationTarget} /> : null}
+						{fileAnnotationTarget ? <FileAnnotationComposer annotation={annotation} returnFocus={() => focusReviewFile(file.path)} target={fileAnnotationTarget} /> : null}
 					</PopoverContent>
 					</Popover>
 					{/* A sibling repository's paths are relative to it, so they would not name the file in the session's chat. */}

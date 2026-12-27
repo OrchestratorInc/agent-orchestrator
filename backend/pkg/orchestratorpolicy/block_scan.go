@@ -1,4 +1,4 @@
-package localshell
+package orchestratorpolicy
 
 import (
 	"maps"
@@ -101,9 +101,11 @@ type scan struct {
 	frame  *frame                  // the innermost of them
 	loops  []*state                // what break and continue leave, for each loop being read
 	steps  *int                    // shared with subshells
+	listed *int                    // folder entries read to expand globs, shared with subshells
 	reason string
 	depth  int
-	input  string // what the command reads, as far as known
+	input  string   // what the command reads, as far as known
+	passed []string // what functions and loops were given so far (refuse)
 
 	traps   []string // commands this shell runs on a signal or at its end
 	visited state    // its folders and functions since the first trap
@@ -124,7 +126,7 @@ type frame struct {
 
 func newScan(policy Policy, dir string) *scan {
 	s := &scan{
-		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int),
+		policy: policy, called: map[*syntax.Stmt]bool{}, frames: map[*syntax.Stmt]*frame{}, steps: new(int), listed: new(int),
 		visited: state{dead: true}, exits: state{dead: true},
 		at: state{dirs: []string{dir}, vars: map[string]string{"TMPDIR": os.TempDir()}, made: map[string]string{}, funcs: map[string][]*syntax.Stmt{}},
 	}
@@ -306,6 +308,7 @@ func (s *scan) redirected(n *syntax.Stmt) (failed state, sure bool) {
 	before, opens := s.at.clone(), true
 	defer func(input string) { s.input = input }(s.input)
 	for _, r := range n.Redirs {
+		s.refuse(r)
 		s.substitutions(r)
 		s.redirect(r)
 		s.reads(r)
@@ -349,6 +352,7 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 	switch n := cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
+		s.refuse(n)
 		s.substitutions(n)
 		if len(n.Args) == 0 {
 			s.assign(n.Assigns)
@@ -363,6 +367,7 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 			break
 		}
 		if bodies := s.at.funcs[args[0].text]; len(bodies) > 0 && args[0].known {
+			s.pass(n.Args[1:])
 			return s.functions(bodies, args)
 		}
 		return s.call(args)
@@ -390,9 +395,14 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 			s.at = join(join(s.at, failed), after)
 		})
 	case *syntax.ForClause:
+		s.refuse(n.Loop)
 		s.substitutions(n.Loop)
+		iter, words := n.Loop.(*syntax.WordIter)
+		if words {
+			s.pass(iter.Items)
+		}
 		s.loop(func() {
-			if iter, ok := n.Loop.(*syntax.WordIter); ok {
+			if words {
 				delete(s.at.vars, iter.Name.Value)
 			}
 			s.settle(s.list(n.Do))
@@ -400,6 +410,7 @@ func (s *scan) command(cmd syntax.Command) (failed state, sure bool) {
 	case *syntax.CaseClause:
 		s.caseClause(n)
 	case *syntax.DeclClause:
+		s.refuse(n)
 		s.substitutions(n)
 		s.assign(n.Args)
 	default:

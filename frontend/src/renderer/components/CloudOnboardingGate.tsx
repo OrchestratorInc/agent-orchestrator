@@ -7,6 +7,7 @@ import { cloudBillingQueryKey } from "../hooks/useCloudOffering";
 import { cloudMeQueryKey } from "../lib/cloud-offering";
 import { cloudProjectsQueryKey, cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
+import { cloudTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { cloudAgentAccountsQueryKey } from "../hooks/useCloudAgentAccounts";
 import { cloudCustomModelsQueryKey } from "../hooks/useCloudCustomModels";
 import { CloudLocalSignInDialog } from "./CloudLocalSignInDialog";
@@ -33,6 +34,7 @@ export function CloudOnboardingGate() {
 		queryClient.removeQueries({ queryKey: providerConnectionsQueryKey });
 		// The person's Cloud coding-agent accounts and their plan-usage readings.
 		queryClient.removeQueries({ queryKey: cloudAgentAccountsQueryKey });
+		queryClient.removeQueries({ queryKey: cloudTransitionQueryKey, predicate: ({ queryKey }) => queryKey.length > 3 });
 		// The person's own custom model endpoints: their URLs and model lists.
 		queryClient.removeQueries({ queryKey: cloudCustomModelsQueryKey });
 		// A chat's events (kept an hour after it closes) and what they hold of

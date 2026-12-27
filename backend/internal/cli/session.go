@@ -743,10 +743,18 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
-	return writeClaimPRResult(cmd, res, opts.review)
+	asked := ""
+	if c.daemonHosted() {
+		asked = resolvedRef
+	}
+	return writeClaimPRResult(cmd, res, opts.review, asked)
 }
 
 func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (projectDetails, error) {
+	if c.host != "" && c.daemonHosted() {
+		defer func(host string) { c.host = host }(c.host)
+		c.host = ""
+	}
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
 		return projectDetails{}, err
@@ -754,9 +762,13 @@ func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (pr
 	return res.Project, nil
 }
 
-func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool) error {
+func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool, asked string) error {
 	out := cmd.OutOrStdout()
-	if len(res.PRs) == 0 {
+	if len(res.PRs) == 0 && asked != "" {
+		if _, err := fmt.Fprintf(out, "asked session %s to claim PR %s; it runs the claim itself\n", res.SessionID, asked); err != nil {
+			return err
+		}
+	} else if len(res.PRs) == 0 {
 		if _, err := fmt.Fprintf(out, "session %s claimed PR\n", res.SessionID); err != nil {
 			return err
 		}

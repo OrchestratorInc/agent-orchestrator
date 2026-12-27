@@ -1,6 +1,11 @@
-package localshell
+// Package orchestratorpolicy decides what an Orchestrator V2 orchestrator may
+// do: everything but changing a repo and publishing. The desktop daemon and AO
+// Cloud both decide with it, so a rule changed here changes for both; what
+// differs between them is in the Policy each one builds.
+package orchestratorpolicy
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,9 +14,11 @@ import (
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
-// Policy blocks what a local V2 orchestrator leaves to its workers: changing
+// Policy blocks what a V2 orchestrator leaves to its workers: changing
 // files in a repo, git commands that change one, and publishing (gh, package
 // registries). Everything else runs, and nothing is put to the user.
 //
@@ -23,6 +30,26 @@ type Policy struct {
 	WorkDir string
 	// Artifacts is the orchestrator's own folder, always writable.
 	Artifacts string
+	// AO holds the host's ao commands an orchestrator may run; the zero Shell
+	// allows none.
+	AO orchestratorshell.Shell
+	// Merge is the reason gh pr merge is refused with, since hosts merge differently.
+	Merge string
+	// Protected are more folders whose files it may not change, such as the
+	// host's own tools and the agent's settings.
+	Protected []string
+	// Refused are texts a command may not contain, such as the name of a
+	// credential only the host's own programs use.
+	Refused []Refusal
+}
+
+// Refusal refuses a command that contains Text. The arguments of ao, gh and glab
+// are not read, since they are mostly prose for people and workers. With Programs,
+// only the arguments of those programs are read.
+type Refusal struct {
+	Text     string
+	Programs []string
+	Reason   string
 }
 
 const useWorker = "; if the task needs it, start a worker with ao spawn (or message the one that owns the task) without asking the user"
@@ -38,6 +65,9 @@ func (p Policy) Edit(path string) string {
 	if p.protected(path) {
 		return "an orchestrator can't change files in a repo (" + path + ")" + useWorker
 	}
+	if p.hosts(path) {
+		return "an orchestrator can't change Orchestrator's own files or the agent's settings (" + path + ")"
+	}
 	return ""
 }
 
@@ -51,6 +81,47 @@ func (p Policy) Command(command, dir string) string {
 	s.source(command)
 	s.finish()
 	return s.reason
+}
+
+// hosts reports a path in one of the Protected folders.
+func (p Policy) hosts(path string) bool {
+	resolved := resolveLinks(path)
+	if p.Artifacts != "" && inside(resolveLinks(p.Artifacts), resolved) {
+		return false
+	}
+	return slices.ContainsFunc(p.Protected, func(dir string) bool {
+		return dir != "" && (inside(dir, filepath.Clean(path)) || inside(resolveLinks(dir), resolved))
+	})
+}
+
+// holdsHost reports a folder that one of the Protected folders is in.
+func (p Policy) holdsHost(path string) bool {
+	return slices.ContainsFunc(p.Protected, func(dir string) bool {
+		return dir != "" && (inside(resolveLinks(path), resolveLinks(dir)) || inside(filepath.Clean(path), filepath.Clean(dir)))
+	})
+}
+
+// globMatches reports whether part of a glob may match name. What brackets and
+// braces match is not worked out: they may match anything.
+func globMatches(part, name string) bool {
+	matched, err := filepath.Match(part, name)
+	return matched || err != nil || strings.ContainsAny(part, "[{")
+}
+
+// globCovers reports whether the first of parts may name dir.
+func globCovers(parts []string, dir string) bool {
+	for i, name := range strings.Split(dir, string(filepath.Separator)) {
+		if i == len(parts) {
+			return false
+		}
+		if strings.Contains(parts[i], "{") { // may hold a separator
+			return true
+		}
+		if !globMatches(parts[i], name) {
+			return false
+		}
+	}
+	return true
 }
 
 // protected reports a path in the workspace or in any git repo or worktree,
@@ -148,6 +219,11 @@ func (p Policy) holdsRepo(path string, depth int, whole bool) string {
 	}
 	if work := resolveLinks(p.WorkDir); p.WorkDir != "" && inside(root, work) && (levels(work) < depth || (levels(work) == depth && emptyFolder(work))) {
 		return holds + work + ")" + useWorker
+	}
+	for _, dir := range p.Protected {
+		if at := resolveLinks(dir); dir != "" && inside(root, at) && levels(at) <= depth {
+			return "an orchestrator can't change a folder that holds Orchestrator's own files (" + at + ")"
+		}
 	}
 	reason, seen := "", 0
 	_ = filepath.WalkDir(root, func(at string, entry os.DirEntry, err error) error {
@@ -381,6 +457,9 @@ func (s *scan) write(target value) {
 			break
 		}
 		reason := s.policy.Edit(path)
+		if reason == "" && s.mayHost(path) {
+			reason = "an orchestrator can't change Orchestrator's own files or the agent's settings, which " + path + " may match; write the path out"
+		}
 		if s.found != "" && reason == "" && inside(s.found, filepath.Clean(path)) {
 			reason = s.policy.holdsRepo(filepath.Dir(s.found), s.foundDepth, false)
 		}
@@ -391,6 +470,97 @@ func (s *scan) write(target value) {
 	}
 	if unread {
 		s.block("can't tell which file this writes; name it with an absolute path outside any repo")
+	}
+}
+
+// mayHost reports a glob that may name something in one of the Protected
+// folders, or that matches too much to tell. It reads a quoted glob as one too.
+func (s *scan) mayHost(glob string) bool {
+	if len(s.policy.Protected) == 0 || !strings.ContainsAny(glob, "*?[{") {
+		return false
+	}
+	matches, ok := s.expand(glob)
+	if !ok {
+		return true
+	}
+	artifacts := s.policy.Artifacts
+	exempt := func(path string) bool { return artifacts != "" && inside(resolveLinks(artifacts), path) }
+	matches = slices.DeleteFunc(matches, exempt)
+	parts := strings.Split(filepath.Clean(glob), string(filepath.Separator))
+	named := artifacts == "" || !inside(artifacts, filepath.Clean(glob))
+	return slices.ContainsFunc(s.policy.Protected, func(dir string) bool {
+		if dir == "" {
+			return false
+		}
+		resolved := resolveLinks(dir)
+		return slices.ContainsFunc(matches, func(path string) bool { return inside(resolved, path) }) ||
+			(named && (globCovers(parts, filepath.Clean(dir)) || globCovers(parts, resolved)))
+	})
+}
+
+// expand is the paths glob matches, with their links resolved, so folders that
+// link to each other are read once for each part of it. ok is false once the
+// command's globs have read maxEntries.
+func (s *scan) expand(glob string) (paths []string, ok bool) {
+	root := filepath.VolumeName(glob) + string(filepath.Separator)
+	paths = []string{root}
+	for _, part := range strings.Split(filepath.FromSlash(glob[len(filepath.VolumeName(glob)):]), string(filepath.Separator)) {
+		next := map[string]bool{}
+		for _, at := range paths {
+			if !strings.ContainsAny(part, "*?[{") {
+				next[resolveLinks(at+string(filepath.Separator)+part)] = true
+				continue
+			}
+			if *s.listed > maxEntries {
+				return nil, false
+			}
+			if info, err := os.Stat(at); err != nil || !info.IsDir() {
+				continue // opening a pipe would wait for its writer
+			}
+			folder, err := os.Open(at)
+			if err != nil {
+				continue
+			}
+			entries, _ := folder.ReadDir(maxEntries - *s.listed + 1)
+			_ = folder.Close()
+			if *s.listed += len(entries); *s.listed > maxEntries {
+				return nil, false
+			}
+			for _, entry := range entries {
+				if !globMatches(part, entry.Name()) {
+					continue
+				}
+				path := filepath.Join(at, entry.Name())
+				if entry.Type()&os.ModeSymlink != 0 {
+					path = resolveLinks(path)
+				}
+				next[path] = true
+			}
+		}
+		paths = slices.Collect(maps.Keys(next))
+	}
+	return paths, true
+}
+
+// merge checks a change that may write anywhere under target, such as unpacking
+// an archive there.
+func (s *scan) merge(target value) {
+	s.write(target)
+	if len(s.policy.Protected) == 0 || s.reason != "" {
+		return
+	}
+	for _, path := range s.paths(target.text) {
+		matches, ok := s.expand(path)
+		if !ok {
+			s.block("can't tell which folder " + path + " is; write the path out")
+			return
+		}
+		for _, at := range append(matches, path) {
+			if s.policy.holdsHost(at) {
+				s.block("an orchestrator can't copy or unpack into a folder that holds Orchestrator's own files (" + at + "); use a folder of its own")
+				return
+			}
+		}
 	}
 }
 
@@ -727,7 +897,7 @@ func (s *scan) cd(name string, args []value) (failed state, sure bool) {
 }
 
 // ao keeps out the ao commands that run a program, change this machine or grant
-// access (aoCommands), and --run, which types into the user's terminal.
+// access (Policy.AO), and --run, which types into the user's terminal.
 func (s *scan) ao(args []value) {
 	var path []string
 	for _, a := range args {
@@ -742,7 +912,7 @@ func (s *scan) ao(args []value) {
 			path = append(path, a.text)
 		}
 	}
-	if !Orchestrator.AOCommandAllowed(path...) {
+	if !s.policy.AO.AOCommandAllowed(path...) {
 		s.block("ao " + strings.Join(path, " ") + " is not available to an orchestrator")
 		return
 	}
