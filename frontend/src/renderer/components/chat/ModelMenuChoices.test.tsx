@@ -310,6 +310,35 @@ describe("ModelMenuChoices", () => {
 		expect(available).toHaveFocus();
 	});
 
+	it("loads the next page on a downward wheel at the auto-revealed exact match", async () => {
+		const user = userEvent.setup();
+		const models = [...generateModels(100), { id: "Model", label: "Exact" }];
+		const reveal = vi.fn(() => { list.scrollTop = 800; });
+		const { container } = render(
+			<ModelMenuChoices models={models} searchable>
+				{(matches, _active, optionID) => matches.map((model) => (
+					<button key={model.id} id={optionID?.(model.id)} role="menuitemradio" type="button"
+						ref={(item) => { if (item) item.scrollIntoView = reveal; }}>{model.label}</button>
+				))}
+			</ModelMenuChoices>,
+		);
+		const list = container.querySelector(".model-menu-scroll")!;
+		scrollToBottom(list);
+		const input = screen.getByRole("searchbox");
+		await user.click(input);
+		await user.paste("Model");
+		const exact = screen.getByText("Exact");
+		expect(input).toHaveAttribute("aria-activedescendant", exact.id);
+		expect(list.scrollTop).toBe(800);
+		fireEvent.scroll(list);
+		fireEvent.wheel(list, { deltaY: -10 });
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(50);
+		fireEvent.wheel(list, { deltaY: 10 });
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(100);
+		expect(screen.getByText("Model 49")).toBeInTheDocument();
+		expect(reveal).toHaveBeenCalledOnce();
+	});
+
 	it("keeps an exact ID beyond the search cap reachable and ignores disabled matches", async () => {
 		const user = userEvent.setup();
 		const picked = vi.fn();

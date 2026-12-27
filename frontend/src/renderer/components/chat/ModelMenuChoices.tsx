@@ -142,7 +142,9 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 		if (hasMore) setLoaded({ list: listKey, count: matches.length + BATCH_SIZE });
 	}, [hasMore, matches.length, listKey]);
 	const searchActiveID = searchFocused ? searchTarget?.id : undefined;
-	const activeIndex = searchFocused && searchTarget ? matches.indexOf(searchTarget) : -1;
+	// Only a change in the results should reveal the target again. Paging moves its
+	// pinned copy down the rendered list, and following it would skip the new rows.
+	const activeIndex = searchFocused && searchTarget ? allMatches.indexOf(searchTarget) : -1;
 	const optionIDPrefix = useId();
 	const optionID = useCallback(
 		(id: string) => `${optionIDPrefix}-option-${encodeURIComponent(id)}`,
@@ -385,6 +387,13 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 					id={optionIDPrefix}
 					className="model-menu-scroll min-h-0 overflow-y-auto overscroll-contain px-(--space-1)"
 					onScroll={handleScroll}
+					onWheel={(event) => {
+						// Revealing the Enter target can put us at the bottom, where a
+						// downward wheel gesture won't produce another scroll event.
+						const list = event.currentTarget;
+						if (!hasMore || event.deltaY <= 0 || event.ctrlKey || !list.contains(event.target as Node)) return;
+						if (list.scrollHeight - list.scrollTop - list.clientHeight <= 1) loadMore();
+					}}
 					onFocus={(event) => {
 						listFocusedRef.current = true;
 						const row = searching && matches.find((model) => optionID(model.id) === event.target.id);
