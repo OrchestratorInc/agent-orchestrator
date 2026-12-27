@@ -37,12 +37,13 @@ export const CLOUD_LIMIT_GRID = "@container flex flex-col";
  * the Limits view shows this computer's logins: one row per limit window with
  * how much is used and when it resets. Without such accounts it says how to add one.
  */
-export function CloudUsageLimits({ accounts, limits, now, className, refreshFailed, illustration = !refreshFailed }: {
+export function CloudUsageLimits({ accounts, limits, now, className, loading, refreshFailed, illustration = !refreshFailed }: {
 	accounts: readonly CloudCpAgentAccount[];
 	limits: readonly CloudCpAgentAccountLimits[];
 	now: Date;
 	className?: string;
 	illustration?: boolean;
+	loading?: boolean;
 	refreshFailed?: boolean;
 }) {
 	const { t } = useTranslation();
@@ -64,7 +65,7 @@ export function CloudUsageLimits({ accounts, limits, now, className, refreshFail
 				return (
 					<LimitProvider key={group.agent} cloud harness={group.agent} name={agentLabel(group.agent)} count={group.accounts.length} now={now} checkedAt={checkedAt}>
 						{group.accounts.map((account) => (
-							<CloudAccountLimitRows key={account.id} showAge={!checkedAt} account={account} reading={readings.get(account.id)} refreshFailed={refreshFailed} now={now} />
+							<CloudAccountLimitRows key={account.id} showAge={!checkedAt} account={account} reading={readings.get(account.id)} loading={loading} refreshFailed={refreshFailed} now={now} />
 						))}
 					</LimitProvider>
 				);
@@ -73,10 +74,11 @@ export function CloudUsageLimits({ accounts, limits, now, className, refreshFail
 	);
 }
 
-function CloudAccountLimitRows({ showAge, account, reading, refreshFailed, now }: {
+function CloudAccountLimitRows({ showAge, account, reading, loading, refreshFailed, now }: {
 	showAge: boolean;
 	account: CloudCpAgentAccount;
 	reading: CloudCpAgentAccountLimits | undefined;
+	loading?: boolean;
 	refreshFailed?: boolean;
 	now: Date;
 }) {
@@ -101,6 +103,7 @@ function CloudAccountLimitRows({ showAge, account, reading, refreshFailed, now }
 			showAge={showAge}
 			observedAt={reading?.observedAt}
 			now={now}
+			refreshing={loading && !signedOut}
 			cached={Boolean(signedOut || refreshFailed)}
 			issue={issue ? <CloudReadingIssue issue={issue} /> : null}
 		/>

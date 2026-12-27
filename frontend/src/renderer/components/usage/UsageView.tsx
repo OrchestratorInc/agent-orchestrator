@@ -212,9 +212,17 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			);
 		}
 		// The account list can succeed independently of its first limits read.
-		const cloudReadings = cloudLimits.data ?? (cloudLimits.error && cloudAccounts.data?.length ? [] : undefined);
+		const cloudReadings = cloudLimits.data ?? (cloudAccounts.data?.length ? [] : undefined);
 		const content = isCloud
-			? cloudAccounts.data && cloudReadings && <CloudUsageLimits accounts={cloudAccounts.data} limits={cloudReadings} now={now} refreshFailed={Boolean(limitsError)} />
+			? cloudAccounts.data && cloudReadings && (
+				<CloudUsageLimits
+					accounts={cloudAccounts.data}
+					limits={cloudReadings}
+					now={now}
+					loading={cloudLimits.data === undefined && cloudLimits.isFetching}
+					refreshFailed={Boolean(limitsError)}
+				/>
+			)
 			: accounts.data && <UsageLimits accounts={accounts.data} now={now} refreshFailed={Boolean(limitsError)} />;
 		if (!content) return limitsError ? failed(limitsError) : loading;
 		return (

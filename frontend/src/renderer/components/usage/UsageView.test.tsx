@@ -332,13 +332,24 @@ describe("UsageView", () => {
 		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
 	});
 
-	it("keeps loaded Cloud subscriptions visible if the first limits request fails", async () => {
+	it("keeps loaded Cloud subscriptions visible while the first limits request is pending and after it fails", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
 		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json", email: "work@example.org" }];
 		mocks.cloudLimits = undefined;
-		mocks.cloudError = new Error("Limits unavailable");
 		renderView({ initialScope: "cloud" });
+		const account = within(screen.getByRole("group", { name: "work@example.org" }));
+		expect(account.getByRole("status")).toHaveTextContent("Checking usage limits");
+		expect(account.queryByText(/No reading yet/)).not.toBeInTheDocument();
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		expect(screen.queryByText("work@example.org")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+
+		mocks.cloudError = new Error("Limits unavailable");
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		expect(screen.getByRole("alert")).toHaveTextContent("Limits unavailable");
 		expect(screen.getByText("work@example.org")).toBeInTheDocument();
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
