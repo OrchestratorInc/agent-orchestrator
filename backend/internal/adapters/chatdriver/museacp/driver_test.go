@@ -149,6 +149,16 @@ func TestVersionFloor(t *testing.T) {
 	}
 }
 
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "chat-host" {
+		if err := persistenthost.RunCommand(context.Background(), os.Args[2:]); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
 func TestLiveMuseACP(t *testing.T) {
 	if os.Getenv("AO_LIVE_MUSE_ACP") != "1" {
 		t.Skip("set AO_LIVE_MUSE_ACP=1 with a signed-in Muse Code installation")
