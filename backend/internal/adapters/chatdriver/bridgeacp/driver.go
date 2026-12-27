@@ -8,6 +8,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
@@ -50,6 +53,14 @@ func New(recipe Recipe, plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDri
 }
 
 func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string, error), log *slog.Logger) ports.ChatDriver {
+	var options func(ports.ChatTurnSettings) []acpdriver.SessionOption
+	if recipe.Models != nil {
+		options = sessionOptions
+	}
+	var closeWait time.Duration
+	if recipe.Stop != nil {
+		closeWait = providerInterruptGrace + outputGrace + providerStopTimeout
+	}
 	return nativeacp.New(bridgePlugin{provider: plugin, executable: executable}, nativeacp.Config{
 		Harness: recipe.Harness,
 		Capabilities: ports.ChatCapabilities{
@@ -68,9 +79,45 @@ func newDriver(recipe Recipe, plugin nativeacp.Plugin, executable func() (string
 		VersionProbe: func(ctx context.Context, _ string) error {
 			return checkVersion(ctx, recipe, plugin)
 		},
-		SessionMode:     SessionModeID,
-		SessionPreamble: acpdriver.StandingPreamble,
+		SessionMode:        SessionModeID,
+		SessionOptions:     options,
+		SessionPreamble:    acpdriver.StandingPreamble,
+		SessionCloseWait:   closeWait,
+		PromptErrorFailure: promptErrorFailure(recipe),
 	}, log)
+}
+
+func promptErrorFailure(recipe Recipe) func(error, bool) error {
+	if recipe.RestateError == nil {
+		return nil
+	}
+	return func(err error, _ bool) error {
+		if message := recipe.RestateError(promptErrorText(err)); message != "" {
+			return ports.NewChatProviderFailure(message, "", err)
+		}
+		return nil
+	}
+}
+
+func promptErrorText(err error) string {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return ""
+	}
+	data, _ := requestErr.Data.(map[string]any)
+	if provider, ok := data["providerData"].(map[string]any); ok {
+		data = provider
+	}
+	text, _ := data["error"].(string)
+	return text
+}
+
+// sessionOptions leaves the effort optional: a model or mode without that level keeps its own.
+func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
+	return []acpdriver.SessionOption{
+		{ID: modelOptionID, Value: strings.TrimSpace(settings.Model)},
+		{ID: effortOptionID, Value: strings.TrimSpace(settings.Effort), Optional: true},
+	}
 }
 
 // configure resolves the provider executable and builds the bridge argv.

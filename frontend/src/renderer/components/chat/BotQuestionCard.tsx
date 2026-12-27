@@ -335,7 +335,7 @@ function PagerDots({ total, at }: { total: number; at: number }) {
 }
 
 /** The box in front of an option of a question that takes several picks: the shared checkbox's look, drawn (a button cannot hold a button). */
-function PickBox({ checked }: { checked: boolean }) {
+export function PickBox({ checked }: { checked: boolean }) {
 	return (
 		<span
 			aria-hidden="true"
@@ -471,7 +471,7 @@ export function AnsweredQuestions({ activity, harness, content, ending, open = f
 	const question = shown[Math.min(at, shown.length - 1)]!;
 	const stepping = shown.length > 1;
 	return (
-		<section aria-label={t("bots.question.history")} className="flex min-w-0 flex-col gap-1">
+		<section aria-label={t("bots.question.history")} className="flex min-w-0 flex-col gap-1" data-answered-questions="">
 			<AnsweredCard
 				key={question.name}
 				prompt={question.prompt}

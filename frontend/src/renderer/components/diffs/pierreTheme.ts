@@ -37,6 +37,10 @@ export const AO_PIERRE_SURFACE_CSS = `
 [data-gutter-buffer="annotation"][data-gutter-buffer] {
 	--diffs-annotation-bg: var(--diffs-bg);
 }
+[data-expand-button]:focus-visible {
+	outline: 2px solid var(--color-ring);
+	outline-offset: -2px;
+}
 
 /* The gutter + (AO's line feedback button) sits in the line-number column's
    leading space, clear of both the code and the digits, so a drag that starts

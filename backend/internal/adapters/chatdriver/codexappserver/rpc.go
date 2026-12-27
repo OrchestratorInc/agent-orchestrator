@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -49,10 +50,7 @@ func (e *rpcError) Error() string {
 }
 
 // notification is a server->client message with no id.
-type notification struct {
-	Method string
-	Params json.RawMessage
-}
+type notification = codexreader.Notification
 
 // serverRequest is a server->client message that expects a reply. Approvals and
 // user-input requests arrive this way, and the provider blocks on them.
@@ -69,6 +67,10 @@ type serverRequestHandler func(context.Context, serverRequest) (any, error)
 
 // ErrConnClosed reports use of a connection whose process has exited.
 var ErrConnClosed = errors.New("app-server connection closed")
+
+type unwrittenFrameError struct{ error }
+
+func (e *unwrittenFrameError) Unwrap() error { return e.error }
 
 // conn is one live stdio connection to an app-server process.
 //
@@ -421,13 +423,20 @@ func (c *conn) answer(req serverRequest) {
 func (c *conn) write(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return errors.Errorf("encode frame: %w", err)
+		return &unwrittenFrameError{errors.Errorf("encode frame: %w", err)}
 	}
 	b = append(b, '\n')
 
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if _, err := c.w.Write(b); err != nil {
+	n, err := c.w.Write(b)
+	if n < len(b) {
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		return &unwrittenFrameError{errors.Errorf("write frame: %w", err)}
+	}
+	if err != nil {
 		return errors.Errorf("write frame: %w", err)
 	}
 	return nil
@@ -442,7 +451,7 @@ func (c *conn) request(ctx context.Context, method string, params, out any) erro
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return errors.Errorf("%s: %w", method, ErrConnClosed)
+		return &unwrittenFrameError{errors.Errorf("%s: %w", method, ErrConnClosed)}
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()

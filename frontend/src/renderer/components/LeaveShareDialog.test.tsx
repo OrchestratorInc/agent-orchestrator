@@ -63,7 +63,7 @@ describe("LeaveShareDialog", () => {
 	it("asks in plain words and leaves nothing on Cancel", async () => {
 		mount(projectTarget);
 		expect(screen.getByRole("dialog", { name: "Leave Project One?" })).toBeTruthy();
-		expect(screen.getByText("You'll lose access to Project One and every session in it. The owner can invite you again.")).toBeTruthy();
+		expect(screen.getByText("You'll lose access to Project One and every worker in it. The owner can invite you again.")).toBeTruthy();
 		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		expect(useUiStore.getState().leaveShareTarget).toBeNull();
 		expect(mocks.client.leaveSharedProject).not.toHaveBeenCalled();

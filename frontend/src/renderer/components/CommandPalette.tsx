@@ -71,6 +71,7 @@ import { useSoundNotificationsStore } from "../stores/sound-notifications-store"
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog } from "./SessionArchiveDialog";
+import { WorkerLabelContext } from "./WorkerLabelContext";
 import { useCopyToClipboard, useSessionMenuEntries } from "./SessionContextMenuItems";
 import type { MenuEntry } from "./menu-model";
 import { useSplitPanesEnabled } from "../lib/split-panes";
@@ -89,16 +90,19 @@ import { useShell } from "../lib/shell-context";
 import { sessionUiKey } from "../lib/hosts";
 import { beginModalHandoff } from "../lib/modal-handoff";
 import { cn } from "../lib/utils";
-import { getSessionRowIndicator } from "../lib/session-presentation";
+import { getSessionRowIndicator, getSessionRowMarker } from "../lib/session-presentation";
 import { SessionStatusDot } from "./Sidebar";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import {
 	CLOUD_PROJECT_KIND,
 	findProjectOrchestrator,
 	isOrchestratorSession,
+	isProjectBotWorkspace,
+	isWorkerTarget,
 	openPRs,
 	STANDALONE_WORKSPACE_ID,
 	workerSessions,
+	worksOutOfSight,
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
@@ -350,7 +354,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const sessionHeading = currentSession ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
 			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
-				<SessionStatusDot indicator={getSessionRowIndicator(currentSession)} session={currentSession} />
+				<SessionStatusDot indicator={worksOutOfSight(currentSession, orchestrators) && currentSession.provisionState !== "provisioning" ? getSessionRowMarker(currentSession) : getSessionRowIndicator(currentSession)} session={currentSession} />
 			</span>
 			<span className="truncate">{currentSession.title}</span>
 		</span>
@@ -481,7 +485,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const sessionsWithOpenPRs = useMemo(
 		() =>
 			(reviewActionsReady ? workspaces : []).flatMap((workspace) =>
-				workerSessions(workspace.sessions).filter((session) => openPRs(session).length > 0),
+				workerSessions(workspace.sessions).filter((session) => !session.cloud && openPRs(session).length > 0),
 			),
 		[reviewActionsReady, workspaces],
 	);
@@ -640,15 +644,17 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		: view.mode === "menu-submenu" || view.mode === "rename-session"
 			? findSession(workspaces, view.sessionId)?.session
 			: undefined;
-	const [archiveTarget, setArchiveTarget] = useState<WorkspaceSession | null>(null);
+	const [archiveTarget, setArchiveTarget] = useState<{ session: WorkspaceSession; worker: boolean } | null>(null);
 	const [removeTarget, setRemoveTarget] = useState<WorkspaceSummary | null>(null);
 	const { mutate: terminateSession } = useTerminateSession();
 	const copyToClipboard = useCopyToClipboard();
 	const pinnedProjectIds = useSidebarOrderStore((state) => state.pinnedProjectIds);
+	const worker = isWorkerTarget(menuSession, workspaces);
 	const sessionMenuEntries = useSessionMenuEntries(menuSession, {
+		workerLabels: worker,
 		// Archive asks first, as from the sidebar; the confirm outlives the palette.
 		onArchive: menuSession && !menuSession.cloud?.shared ? () => {
-			setArchiveTarget(menuSession);
+			setArchiveTarget({ session: menuSession, worker });
 			closePalette();
 		} : undefined,
 		onRename: menuSession && !isOrchestratorSession(menuSession) ? () => {
@@ -840,21 +846,26 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		const recents = normalizedSessionQuery === "";
 		// The open session heads the list with its own actions, so it is listed too.
 		const listed = new Set([
-			...(currentSession ? [currentSession.id] : []),
+			...(recents && currentSession ? [currentSession.id] : []),
 			// Needs attention and session rows are "attention:<id>" and "session:<id>".
 			...commandGroups.flatMap((group) => (group.id === "attention" || group.id === "sessions"
 				? group.items.map((item) => item.id.slice(item.id.indexOf(":") + 1))
 				: [])),
 		]);
-		const searchRows = recents
-			? sessionSearchItems.filter((item) => item.action?.kind !== "open-search-result" || !listed.has(item.action.sessionId)).slice(0, PALETTE_RECENTS_LIMIT)
-			: sessionSearchItems;
+		// A typed query keeps a listed session's text row when it opens at a message,
+		// or when the name lacks the words, so its session row may be far down.
+		const repeated = new Set(sessionSearchHits
+			.filter((hit) => !hit.hostId && listed.has(hit.sessionId) && (recents || (hit.namedForQuery && !hit.messageId)))
+			.map((hit) => hit.sessionId));
+		const searchRows = sessionSearchItems
+			.filter((item) => item.action?.kind !== "open-search-result" || item.action.hostId || !repeated.has(item.action.sessionId))
+			.slice(0, recents ? PALETTE_RECENTS_LIMIT : undefined);
 		if (searchRows.length === 0) return commandGroups;
 		const searchGroup = { id: "search" as const, label: recents ? t("command.recentSessions") : t("command.sessionText"), items: searchRows };
 		if (recents) return [...commandGroups, searchGroup];
 		const at = commandGroups.findIndex((group) => isSearchGroup(group.id as CommandItemModel["group"]));
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
-	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
+	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, sessionSearchHits, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
 
 	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	// Rows a search found for an earlier query stay visible while the next one
@@ -1650,21 +1661,23 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					</>
 			</CommandDialog>
 
-			<SessionArchiveDialog
-				open={archiveTarget !== null}
-				session={archiveTarget ?? undefined}
-				onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
-				onConfirm={({ deleteArtifacts }) => {
-					if (archiveTarget) terminateSession({ ...archiveTarget, deleteArtifacts });
-					setArchiveTarget(null);
-				}}
-			/>
+			<WorkerLabelContext.Provider value={archiveTarget?.worker ?? false}>
+				<SessionArchiveDialog
+					open={archiveTarget !== null}
+					session={archiveTarget?.session}
+					onOpenChange={(open) => { if (!open) setArchiveTarget(null); }}
+					onConfirm={({ deleteArtifacts }) => {
+						if (archiveTarget) terminateSession({ ...archiveTarget.session, deleteArtifacts });
+						setArchiveTarget(null);
+					}}
+				/>
+			</WorkerLabelContext.Provider>
 			<ConfirmDialog
 				open={removeTarget !== null}
 				title={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectTitle") : t("shell.removeProjectTitle")}
 				description={removeTarget?.kind === CLOUD_PROJECT_KIND
 					? t("shell.deleteCloudProjectLead", { name: removeTarget.name })
-					: t("shell.removeProjectBody")}
+					: t(removeTarget && isProjectBotWorkspace(removeTarget) ? "shell.removeOrchestratorBody" : "shell.removeProjectBody")}
 				confirmLabel={removeTarget?.kind === CLOUD_PROJECT_KIND ? t("shell.deleteCloudProjectConfirm") : t("shell.remove")}
 				destructive
 				onOpenChange={(open) => { if (!open) setRemoveTarget(null); }}

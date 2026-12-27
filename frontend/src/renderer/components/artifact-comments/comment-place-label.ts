@@ -1,10 +1,7 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import type { ArtifactCommentPlace } from "../../../shared/artifact-comment-batch";
-import { formatArtifactCommentTime } from "../../../shared/artifact-comments";
-
-/** Starts every picked element's description, so its label can be told from a media comment's place. */
-export const PICKED_ELEMENT_PREFIX = "the picked ";
+import { formatArtifactCommentTime, PICKED_ELEMENT_PREFIX } from "../../../shared/artifact-comments";
 
 /** An image's place shows on the image, so it has no label; the agent still gets every place in full. */
 export function useCommentPlaceLabel() {

@@ -595,6 +595,9 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		}
 		return false, err
 	}
+	if opts.promptRefresh {
+		s.noteStoppedForPrompt(id)
+	}
 	controller.mu.Lock()
 	controller.handoff = controllerHandoffHibernate
 	controller.suppressStoppedActivity = true
@@ -664,6 +667,7 @@ func (s *Service) clearHibernation(ctx context.Context, id domain.SessionID) err
 	s.wakeMu.Lock()
 	delete(s.updateStops, id)
 	delete(s.launchStops, id)
+	delete(s.promptStops, id)
 	s.wakeMu.Unlock()
 	if s.sessions == nil {
 		return nil
@@ -794,6 +798,15 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, admi
 					return controller, release, nil
 				}
 			}
+			if held := s.sendHold(id); held != nil {
+				gate.unlock()
+				select {
+				case <-held:
+					continue
+				case <-ctx.Done():
+					return nil, nil, ctx.Err()
+				}
+			}
 			if !s.isWaking(id) {
 				gate.unlock()
 				return nil, nil, ErrNoController
@@ -807,6 +820,26 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, admi
 			return nil, nil, err
 		}
 	}
+}
+
+// HoldSends makes messages for id wait for its controller until release.
+func (s *Service) HoldSends(id domain.SessionID) (release func()) {
+	held := make(chan struct{})
+	s.wakeMu.Lock()
+	s.sendHolds[id] = held
+	s.wakeMu.Unlock()
+	return func() {
+		s.wakeMu.Lock()
+		delete(s.sendHolds, id)
+		s.wakeMu.Unlock()
+		close(held)
+	}
+}
+
+func (s *Service) sendHold(id domain.SessionID) chan struct{} {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	return s.sendHolds[id]
 }
 
 // ErrChatWakeTimedOut reports a wake that ran out of time on every attempt.
@@ -903,6 +936,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Lock()
 		run.err = resultErr
 		delete(s.wakeRuns, id)
+		delete(s.promptStops, id)
 		s.waking[id]--
 		if s.waking[id] == 0 {
 			delete(s.waking, id)
@@ -911,7 +945,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Unlock()
 		return resultErr
 	}
-	if err := s.wakeWithRetry(ctx, id); err != nil {
+	if err := s.wakeStopped(ctx, id); err != nil {
 		return finish(err)
 	}
 	if !s.HasLiveChatController(id) {
@@ -929,26 +963,33 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 // as the deadline passes. Each attempt resumes the stopped agent: a failed wake
 // has already cleared the hibernation marker.
 func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error {
-	wake := s.wakeCallback()
-	if wake == nil {
-		return ErrNoController
-	}
 	for attempt := 1; ; attempt++ {
-		wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
-		err := wake(wakeCtx, id)
-		timedOut := wakeTimedOut(wakeCtx, err)
-		cancel()
+		timedOut, err := s.tryWake(ctx, id)
 		if !timedOut {
 			return err
-		}
-		if s.HasLiveChatController(id) {
-			return nil
 		}
 		if attempt == chatWakeAttempts || s.stoppedForUpdate(id) {
 			return errors.Errorf("%w: tried %d times, %s each: %w", ErrChatWakeTimedOut, attempt, chatWakeLimit, err)
 		}
 		s.log.Warn("chat wake timed out; trying again", "session", id, "attempt", attempt, "err", err)
 	}
+}
+
+func (s *Service) tryWake(ctx context.Context, id domain.SessionID) (timedOut bool, err error) {
+	wake := s.wakeCallback()
+	if wake == nil {
+		return false, ErrNoController
+	}
+	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
+	defer cancel()
+	err = wake(wakeCtx, id)
+	if !wakeTimedOut(wakeCtx, err) {
+		return false, err
+	}
+	if s.HasLiveChatController(id) {
+		return false, nil
+	}
+	return true, err
 }
 
 // wakeTimedOut reports whether a failed wake attempt ran out of time. A

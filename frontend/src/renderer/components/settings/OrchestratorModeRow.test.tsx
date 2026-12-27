@@ -2,9 +2,10 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { state, leave } = vi.hoisted(() => ({
+const { state, leave, capture } = vi.hoisted(() => ({
 	state: { mode: "v1", save: vi.fn(), switchMine: vi.fn() },
 	leave: vi.fn(),
+	capture: vi.fn(),
 }));
 
 vi.mock("../../hooks/useOrchestratorMode", () => ({
@@ -13,12 +14,16 @@ vi.mock("../../hooks/useOrchestratorMode", () => ({
 	useUpdateOrchestratorMode: () => ({ save: state.save, saving: false, error: undefined }),
 }));
 vi.mock("../../hooks/useCloudOrchestratorMode", () => ({ useSwitchMyCloudProjects: () => state.switchMine }));
+vi.mock("../../lib/telemetry", () => ({ captureRendererEvent: capture }));
 vi.mock("../projectbots/ProjectBotsSidebar", () => ({ useLeaveSettingsForOrchestrator: () => leave }));
 
 import { OrchestratorModeRow } from "./OrchestratorModeRow";
 
 describe("OrchestratorModeRow", () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		state.mode = "v1";
+	});
 
 	it("turning V2 on shows the intro; Got it leaves Settings once V2 is saved", async () => {
 		state.save.mockResolvedValue(true);
@@ -31,6 +36,15 @@ describe("OrchestratorModeRow", () => {
 		expect(leave).toHaveBeenCalledTimes(1);
 		// The person's own Cloud projects follow, once this app's mode is saved.
 		expect(state.switchMine).toHaveBeenCalledWith("v2");
+		expect(capture).toHaveBeenCalledWith("ao.orchestrators.mode_changed", { from: "v1", to: "v2", source: "intro_got_it" });
+	});
+
+	it("turning V2 off reports the switch back to V1", async () => {
+		state.mode = "v2";
+		state.save.mockResolvedValue(true);
+		render(<OrchestratorModeRow />);
+		await userEvent.click(screen.getByRole("switch", { name: "Orchestrator V2" }));
+		await waitFor(() => expect(capture).toHaveBeenCalledWith("ao.orchestrators.mode_changed", { from: "v2", to: "v1", source: "settings" }));
 	});
 
 	it("stays in Settings when V2 did not save", async () => {
@@ -40,6 +54,7 @@ describe("OrchestratorModeRow", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Got it" }));
 		expect(leave).not.toHaveBeenCalled();
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(capture).not.toHaveBeenCalled();
 	});
 
 	it("Not now turns V2 back off once its save settles, and stays in Settings", async () => {
@@ -58,6 +73,8 @@ describe("OrchestratorModeRow", () => {
 		await waitFor(() => expect(toggle).toHaveFocus());
 		// The person's Cloud projects, which everyone in them sees, never moved.
 		expect(state.switchMine).not.toHaveBeenCalled();
+		await waitFor(() => expect(capture).toHaveBeenCalledWith("ao.orchestrators.mode_changed", { from: "v1", to: "v1", source: "intro_not_now" }));
+		expect(capture).toHaveBeenCalledTimes(1);
 	});
 
 	it("Not now saves nothing when V2 did not save", async () => {
@@ -81,5 +98,6 @@ describe("OrchestratorModeRow", () => {
 		await waitFor(() => expect(toggle).toHaveFocus());
 		// Closing keeps V2, so their Cloud projects follow.
 		await waitFor(() => expect(state.switchMine).toHaveBeenCalledWith("v2"));
+		expect(capture).toHaveBeenCalledWith("ao.orchestrators.mode_changed", { from: "v1", to: "v2", source: "intro_dismissed" });
 	});
 });

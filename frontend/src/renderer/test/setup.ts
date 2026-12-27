@@ -232,6 +232,7 @@ if (typeof window !== "undefined") {
 	document.elementFromPoint = (() => null) as typeof document.elementFromPoint;
 
 	window.ao = {
+		wrapped: { stats: async () => null },
 		triage: { launch: async () => ({ ok: true }) },
 		awake: {
 			pushes: false,
@@ -361,6 +362,11 @@ if (typeof window !== "undefined") {
 			invite: async () => ({ people: [], teams: [], workspaces: [] }),
 			removeGrant: async () => undefined,
 			onProgress: () => () => undefined,
+		},
+		cloudMove: {
+			uploadArtifacts: async () => ({ left: [] }),
+			downloadArtifacts: async () => ({ files: [], left: [] }),
+			onArtifactsProgress: () => () => undefined,
 		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
@@ -605,10 +611,11 @@ if (typeof window !== "undefined") {
 		},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		appState: {
 			firstRunLaunch: () => false,
+			sideBySide: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -663,6 +670,7 @@ if (typeof window !== "undefined") {
 		remotes: {
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
+			rename: async () => false,
 			linkAccountHost: async () => undefined,
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
