@@ -2121,8 +2121,8 @@ function OrchestratorPlaceGroup({ place, host, detailed, labelled, consumeDragCl
 	const retry = useHostRetry(host);
 	const label = fold ? fold.label : place.kind === "local" ? t("remote.thisComputer") : place.kind === "cloud" ? t("shell.cloudProjectBadge") : (place.label ?? "");
 	const remote = !fold && place.kind === "host";
-	const away = remote && (host?.status !== "connected" || host.missedCheck === true);
-	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck === true || (!host && !listSettled));
+	const away = remote && (host?.status !== "connected" || host.missedCheck !== undefined);
+	const attempting = away && (retry.retrying || host?.status === "connecting" || host?.missedCheck !== undefined || (!host && !listSettled));
 	const state = hostConnectionState(host, listSettled);
 	const pending = isHostPending(state);
 	const placeCollapsed = useSidebarViewStore((state) => labelled && !fold && state.collapsedPlaces.includes(place.key));

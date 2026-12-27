@@ -1,6 +1,6 @@
 import { checksSayUnreachable, countFailedCheck, type FailedChecks } from "../shared/remote-host-health";
 
-type Outage = { failed: FailedChecks; codes: Set<string>; unreachable: boolean };
+type Outage = { failed: FailedChecks; silent?: FailedChecks; codes: Set<string>; unreachable: boolean };
 
 /** Logs a host's connection changes, not every retry. Only the host's ID, a fixed code and numbers are written. */
 export class RemoteCheckLog {
@@ -25,11 +25,12 @@ export class RemoteCheckLog {
 		const outage = this.outages.get(hostId) ?? { failed: { since: Date.now(), checks: 0 }, codes: new Set<string>(), unreachable: false };
 		this.outages.set(hostId, outage);
 		outage.failed = countFailedCheck(outage.failed);
+		outage.silent = kind === "silent" ? countFailedCheck(outage.silent) : undefined;
 		if (!outage.codes.has(code)) {
 			outage.codes.add(code);
 			this.line(hostId, `check failed code=${code} attempt=${outage.failed.checks} durationMs=${durationMs}${kind === "answering" ? " connection=answering" : ""}`);
 		}
-		if (kind !== "silent" || outage.unreachable || !checksSayUnreachable(outage.failed)) return;
+		if (outage.unreachable || !checksSayUnreachable(outage.silent)) return;
 		outage.unreachable = true;
 		this.line(hostId, `unreachable code=${code} attempt=${outage.failed.checks} afterMs=${Date.now() - outage.failed.since}`);
 	}

@@ -151,7 +151,7 @@ export function registerRemotesIpc(
 			return { health: "offline", code: remoteFailureCode(error) };
 		}
 		refuseSelf(actual, localHostId);
-		if (actual !== entry.hostId) throw new RemoteCheckError("identity-mismatch", `remote host identity changed for ${entry.url}; connection refused`);
+		if (actual !== entry.hostId) throw new RemoteCheckError("identity-mismatch", "remote host identity changed; connection refused");
 		await checkConnectionContext(localHostId, account);
 		const answer = await probe(entry);
 		await checkConnectionContext(localHostId, account);
@@ -437,7 +437,7 @@ export function registerRemotesIpc(
 				return error instanceof IncompatibleRemoteVersionError ? "incompatible" : "offline";
 			}
 			refuseSelf(actual, localHostId);
-			if (typed.hostId && actual !== typed.hostId) throw new ExpectedIpcError(`remote host identity changed for ${typed.url}; connection refused`);
+			if (typed.hostId && actual !== typed.hostId) throw new ExpectedIpcError("remote host identity changed; connection refused");
 			await checkConnectionContext(localHostId, account);
 			const paired = await pairOrReuse(account, typed);
 			if (paired.result === "unauthorized") return "unauthorized";
@@ -494,7 +494,7 @@ export function registerRemotesIpc(
 			if (health === "unauthorized" && current.fallbackPassword && current.password.startsWith(DEVICE_TOKEN_PREFIX)
 				&& await authErrorCode(current) === "BAD_PASSWORD") {
 				const previous: RemoteEntry = { ...current, password: current.fallbackPassword, fallbackPassword: undefined };
-				if (await checkedProbe(previous, account) === "online") {
+				if ((await checkHost(previous, account)).health === "online") {
 					current = previous;
 					health = "online";
 				}
@@ -679,7 +679,7 @@ export function registerRemotesIpc(
 			if (!(error instanceof IncompatibleRemoteVersionError)) return null;
 			actual = error.hostId;
 		}
-		if (actual !== entry.hostId) throw new ExpectedIpcError(`remote host identity changed for ${entry.url}; connection refused`);
+		if (actual !== entry.hostId) throw new ExpectedIpcError("remote host identity changed; connection refused");
 		await checkConnectionContext(localHostId, account);
 		return entry;
 	};
@@ -689,13 +689,13 @@ export function registerRemotesIpc(
 	});
 	ipcMain.handle("remotes:checkHostUpdate", async (_event, url: string) => {
 		const entry = await updatableHost(url);
-		if (!entry) throw new ExpectedIpcError(`host ${url} is offline`);
+		if (!entry) throw new ExpectedIpcError("host is offline");
 		try { return await hostUpdate.check(entry); }
 		catch (error) { throw new ExpectedIpcError(error instanceof Error ? error.message : String(error)); }
 	});
 	ipcMain.handle("remotes:startHostUpdate", async (_event, url: string, version?: string) => {
 		const entry = await updatableHost(url);
-		if (!entry) throw new ExpectedIpcError(`host ${url} is offline`);
+		if (!entry) throw new ExpectedIpcError("host is offline");
 		try { return await hostUpdate.start(entry, typeof version === "string" && version ? version : undefined); }
 		catch (error) { throw new ExpectedIpcError(error instanceof Error ? error.message : String(error)); }
 	});

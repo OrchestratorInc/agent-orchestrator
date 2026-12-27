@@ -72,7 +72,7 @@ it.each<[string, Partial<RemoteHost>, string, string | undefined]>([
 });
 
 it("reads as reconnecting, not offline, while a connected host misses its checks", () => {
-	renderStatus({ ...dead, status: "connected", unreachable: undefined, missedCheck: true }, vi.fn());
+	renderStatus({ ...dead, status: "connected", unreachable: undefined, missedCheck: "silent" }, vi.fn());
 	expect(screen.getByTestId("host-offline")).toHaveTextContent("Reconnecting to Old Mac…");
 	expect(screen.getByTestId("host-offline")).not.toHaveTextContent("Offline");
 });

@@ -1117,7 +1117,7 @@ describe("Sessions and orchestrators", () => {
 		cleanup();
 		renderSidebar({
 			workspaces: [botProject("Project One"), adhoc],
-			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected", missedCheck: true }],
+			remoteHosts: [{ hostId: "box-b", label: "Box B", url: "http://box-b", status: "connected", missedCheck: "silent" }],
 			remoteWorkspaces: [mac],
 		});
 		const missed = screen.getByRole("group", { name: "Box B" });

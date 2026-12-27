@@ -106,7 +106,7 @@ export function RemoteHostsSection({ hosts, workspaces, failedHostIds = [], rend
 			const state = hostConnectionState(host, true);
 			if (state !== "connected") {
 				const attempting = host.status === "connecting" || retrying.has(host.hostId);
-				const connecting = attempting || host.missedCheck === true;
+				const connecting = attempting || host.missedCheck !== undefined;
 				const offline = !connecting;
 				const reason = offline ? offlineReason(host, t) : undefined;
 				const showReason = offline && (state === "unreachable" || retried.has(host.hostId));

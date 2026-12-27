@@ -15,8 +15,8 @@ export type SavedRemoteHost = {
 	status: "connecting" | "connected" | "offline";
 	/** Why its connection ended, when the machine said: a refused password or an AO this desktop cannot talk to. */
 	failureReason?: "unauthorized" | "incompatible";
-	/** Still connected, but its last check went unanswered. */
-	missedCheck?: true;
+	/** Still connected, but its last check went unanswered: while the connection still carried traffic, or in silence. */
+	missedCheck?: "answering" | "silent";
 };
 
 const listeners = new Set<() => void>();
