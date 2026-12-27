@@ -9,6 +9,7 @@ import { aoBridge } from "../../lib/bridge";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { OfficeTooLargeError } from "../../lib/office-zip";
 import { cn } from "../../lib/utils";
+import { useUiStore } from "../../stores/ui-store";
 import { CopySaveMenu } from "../MediaContextMenu";
 import { useMediaGalleryItem, ViewerAction } from "../MediaViewer";
 import { Button } from "../ui/button";
@@ -119,15 +120,7 @@ async function readFileForSave(src: string, signal: AbortSignal) {
 	}
 }
 
-async function saveFile(src: string, name: string, signal: AbortSignal) {
-	const blob = await readFileForSave(src, signal);
-	signal.throwIfAborted();
-	if (blob && blob.size <= MAX_CLOUD_CP_BINARY_BYTES) {
-		const bytes = new Uint8Array(await blob.arrayBuffer());
-		signal.throwIfAborted();
-		await aoBridge.chatImage.save({ name, bytes });
-		return;
-	}
+function downloadFile(src: string, name: string, blob?: Blob) {
 	const link = document.createElement("a");
 	link.href = blob ? URL.createObjectURL(blob) : src;
 	link.download = name;
@@ -257,14 +250,27 @@ function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 	const save = async () => {
 		const signal = viewerSignal.current;
 		if (saving || !signal) return;
+		const fileName = name.trim() || "pasted-text.txt";
+		let writing = false;
 		setSaving(true);
 		setError(undefined);
 		try {
-			await saveFile(src, name.trim() || "pasted-text.txt", signal);
+			const blob = await readFileForSave(src, signal);
+			if (signal.aborted) return;
+			if (!blob || blob.size > MAX_CLOUD_CP_BINARY_BYTES) {
+				downloadFile(src, fileName, blob);
+				return;
+			}
+			const bytes = new Uint8Array(await blob.arrayBuffer());
+			if (signal.aborted) return;
+			writing = true;
+			await aoBridge.chatImage.save({ name: fileName, bytes });
 		} catch {
-			setError(t("chat.attachment.saveFailed"));
+			const message = t("chat.attachment.saveFailed");
+			if (!signal.aborted) setError(message);
+			else if (writing) useUiStore.getState().showGlobalToast(message, fileName, "error");
 		} finally {
-			setSaving(false);
+			if (!signal.aborted) setSaving(false);
 		}
 	};
 
