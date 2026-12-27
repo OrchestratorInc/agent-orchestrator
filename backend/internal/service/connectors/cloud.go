@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -75,7 +76,8 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 			out = append(out, one)
 			continue
 		}
-		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth {
+		// Automatic mode also covers servers that confirmed anonymous access.
+		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth && !anonymousConnection(*rec) {
 			token, source, err := s.cloudToken(renewCtx, *rec, renew)
 			if err != nil || token == nil || token.AccessToken == "" || !token.Valid() {
 				one.URL, one.Headers = "", nil
@@ -112,7 +114,8 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 		j := s.index(rec.ID)
 		if j < 0 || !s.records[j].Enabled || !sameTarget(rec, s.records[j]) || rec.Key != s.records[j].Key ||
 			s.records[j].ProjectID != "" || len(s.records[j].ProjectIDs) > 0 || len(s.records[j].ExcludedProjectIDs) > 0 ||
-			(rec.Auth == AuthOAuth && s.sources[rec.ID] != sources[rec.ID]) {
+			(rec.Auth == AuthOAuth && s.sources[rec.ID] != sources[rec.ID]) ||
+			(anonymousConnection(rec) && !anonymousConnection(s.records[j])) {
 			one.URL, one.Headers, one.SignInMissing = "", nil, true
 			continue
 		}
@@ -126,13 +129,22 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 	return out, ctx.Err()
 }
 
-// Resolve once per host before copying values or attempting renewal. Share a
-// bounded DNS budget so unreachable names cannot stall the entire snapshot.
+func anonymousConnection(rec record) bool {
+	return rec.Auth == AuthOAuth && rec.OAuth == nil && rec.Status == StatusConnected
+}
+
+// Resolve distinct hosts in parallel with a deadline per lookup and an
+// overall budget, so a stalled resolver doesn't starve unrelated entries.
 func (s *Service) cloudTargets(ctx context.Context, records []record, resolve bool) map[string]bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	public := make(map[string]bool)
-	hosts := make(map[string]bool)
+	type lookup struct {
+		host   string
+		ids    []string
+		public bool
+	}
+	hosts := make(map[string]*lookup)
 	for _, rec := range records {
 		if !rec.Enabled || rec.Transport != TransportHTTP || rec.ProjectID != "" || len(rec.ProjectIDs)+len(rec.ExcludedProjectIDs) != 0 {
 			continue
@@ -149,11 +161,36 @@ func (s *Service) cloudTargets(ctx context.Context, records []record, resolve bo
 		if !resolve || !strings.Contains(host, ".") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
 			continue
 		}
-		if _, known := hosts[host]; !known {
-			addrs, err := s.lookupIP(ctx, "ip", host)
-			hosts[host] = err == nil && len(addrs) > 0 && !slices.ContainsFunc(addrs, func(a netip.Addr) bool { return !cloudAddress(a) })
+		if hosts[host] == nil {
+			hosts[host] = &lookup{host: host}
 		}
-		public[rec.ID] = hosts[host]
+		hosts[host].ids = append(hosts[host].ids, rec.ID)
+	}
+	jobs := make(chan *lookup, len(hosts))
+	for _, job := range hosts {
+		jobs <- job
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	for range min(8, len(hosts)) {
+		workers.Go(func() {
+			for job := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				resolveCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				addrs, err := s.lookupIP(resolveCtx, "ip", job.host)
+				job.public = err == nil && resolveCtx.Err() == nil && len(addrs) > 0 &&
+					!slices.ContainsFunc(addrs, func(a netip.Addr) bool { return !cloudAddress(a) })
+				cancel()
+			}
+		})
+	}
+	workers.Wait()
+	for _, job := range hosts {
+		for _, id := range job.ids {
+			public[id] = job.public
+		}
 	}
 	return public
 }

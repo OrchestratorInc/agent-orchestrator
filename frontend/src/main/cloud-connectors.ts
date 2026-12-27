@@ -125,12 +125,21 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	const checkAccount = async (target: Scope) => {
 		if (target.userId !== await deps.accountId()) throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account changed.");
 	};
+	const persistStop = async (target: Scope) => {
+		// A locked keychain must suspend this workspace, but a known different
+		// account cannot schedule deletion on the owner's next sign-in.
+		const user = await deps.accountId().catch(() => undefined);
+		if (!user || user === target.userId) unsavedStops.add(target.id);
+		if (user !== target.userId) throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account changed.");
+		await updateConsent(target.id, prior => prior && { ...prior, removing: true });
+		unsavedStops.delete(target.id);
+	};
 	const call = async (target: Scope, method: "GET" | "PUT" | "DELETE", revision?: string, upload?: { started: number; body: string }) => {
 		const credential = await deps.getCredential();
 		if (!credential?.token || credential.userId !== target.userId || checkedBase(await deps.controlPlaneUrl()) !== target.base) {
 			throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account or server changed.");
 		}
-		if (upload) await checkAccount(target);
+		if (method !== "GET") await checkAccount(target);
 		// Stop can be persisted while either account lookup is pending.
 		// There must be no await between this check and dispatch.
 		if (upload && (unsavedStops.has(target.id) || (changes.get(target.id) ?? 0) > upload.started)) return null;
@@ -222,13 +231,7 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			}
 			// Start persistence immediately, but reserve the network queue position
 			// synchronously so a later resync cannot overtake the stop.
-			const recorded = removing
-				? checkAccount(target).then(async () => {
-					unsavedStops.add(target.id);
-					await updateConsent(target.id, prior => prior && { ...prior, removing: true });
-					unsavedStops.delete(target.id);
-				})
-				: Promise.resolve();
+			const recorded = removing ? persistStop(target) : Promise.resolve();
 			const sent = serial(async () => {
 				await recorded;
 				await checkAccount(target);
@@ -266,8 +269,10 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			queuedResync = serial(async () => {
 				queuedResync = null;
 				const state = await read();
-				const targets = Object.keys(state).map(savedScope).filter((value): value is Scope => !!value);
-				targets.sort((a, b) => Number(state[b.id].removing) - Number(state[a.id].removing));
+				const ids = new Set([...Object.keys(state), ...unsavedStops]);
+				const targets = Array.from(ids, savedScope).filter((value): value is Scope => !!value);
+				const stopping = (id: string) => unsavedStops.has(id) || state[id]?.removing === true;
+				targets.sort((a, b) => Number(stopping(b.id)) - Number(stopping(a.id)));
 				if (!targets.length) return false;
 				const user = await deps.accountId();
 				if (!user) return false;
@@ -275,9 +280,15 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 				let changed = false;
 				let failure: unknown;
 				for (const target of targets) {
-					if (target.base !== base || target.userId !== user || unsavedStops.has(target.id)) continue;
+					if (target.base !== base || target.userId !== user) continue;
 					const { id } = target;
+					// A later stop owns its persistence and queued deletion.
+					if ((changes.get(id) ?? 0) > started) continue;
 					try {
+						if (unsavedStops.has(id)) {
+							await persistStop(target);
+							if (state[id]) state[id].removing = true;
+						}
 						if (await send(target, state, started)) changed = true;
 						failed.delete(id);
 					} catch (error) {
