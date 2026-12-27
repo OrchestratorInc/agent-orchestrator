@@ -917,7 +917,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			data-chat-chip={fileChip ? "" : undefined}
 			data-message-token={sessionChip ? "session" : undefined}
 			data-pr-chip={!sessionChip && chip ? "" : undefined}
-			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
+			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? PULL_REQUEST_CHIP_CLASS : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{sessionChip && route ? (
 				canReadSessions
@@ -1459,7 +1459,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 								>
 									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
-										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+										<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 									</span>
 									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
 										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />

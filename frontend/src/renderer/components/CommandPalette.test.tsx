@@ -20,7 +20,7 @@ const openExternalMock = vi.hoisted(() => vi.fn());
 const writeTextMock = vi.hoisted(() => vi.fn());
 const restoreMock = vi.hoisted(() => vi.fn());
 const workspaceSubscriptionMock = vi.hoisted(() => vi.fn());
-const cloudSearchMock = vi.hoisted(() => vi.fn());
+const sessionHostMock = vi.hoisted(() => vi.fn());
 const cloudChatSearchMock = vi.hoisted(() => vi.fn());
 const createProjectFlowMock = vi.hoisted(() => ({
 	props: null as null | {
@@ -135,7 +135,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
-		client: { searchWorkspaceReview: cloudSearchMock, searchChats: cloudChatSearchMock },
+		client: { searchChats: cloudChatSearchMock },
 		ready: true,
 		baseUrl: "https://cloud.example.test",
 		userId: "user-1",
@@ -196,7 +196,10 @@ vi.mock("../hooks/useRemoteMachineSearch", () => ({
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: () => ({ GET: getMock, POST: postMock }),
+	clientForSessionHost: (hostId?: string) => {
+		sessionHostMock(hostId);
+		return { GET: getMock, POST: postMock };
+	},
 	clientForHost: () => ({ GET: getMock, POST: postMock }),
 	// The session menu's hooks read the connected hosts.
 	subscribeConnectedHosts: () => () => {},
@@ -328,7 +331,7 @@ beforeEach(() => {
 	writeTextMock.mockReset();
 	restoreMock.mockReset();
 	workspaceSubscriptionMock.mockReset();
-	cloudSearchMock.mockReset();
+	sessionHostMock.mockReset();
 	cloudChatSearchMock.mockReset().mockResolvedValue({ results: [] });
 	createProjectFlowMock.props = null;
 	createProjectFlowMock.lastOpenSignal = 0;
@@ -630,24 +633,16 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		ctx.workspaces[0].kind = "cloud";
 		ctx.workspaces[0].sessions[1]!.cloud = { orgId: "org-1" };
-		cloudSearchMock.mockResolvedValue({
-			query: "cloud",
-			results: [{ path: "src/cloud.ts", status: "added", size: 10, binary: false, fileFingerprint: "v1" }],
-			truncated: false,
-		});
+		getMock.mockImplementation(async (path: string) => path.endsWith("/workspace/search")
+			? { data: { query: "cloud", results: [{ path: "src/cloud.ts", status: "added", size: 10, binary: false, fileFingerprint: "v1" }], truncated: false } }
+			: { data: { results: [] } });
 		renderPalette();
 		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
 		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "cloud" } });
 
 		expect(await screen.findByText(rowTitle("cloud.ts"), {}, { timeout: 2_000 })).toBeInTheDocument();
-		expect(cloudSearchMock).toHaveBeenCalledWith(
-			"org-1",
-			"w-fix",
-			{ query: "cloud", limit: 20 },
-			expect.objectContaining({ signal: expect.any(AbortSignal) }),
-		);
-		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
+		expect(sessionHostMock).toHaveBeenCalledWith("cloud:org-1");
 	});
 
 	it("goes quiet and stops asking while Cloud chat search is rate limited", async () => {
@@ -2148,7 +2143,7 @@ describe("CommandPalette session-text search", () => {
 		expect(await screen.findByText("fix flake", {}, { timeout: 2_000 })).toBeInTheDocument();
 		// The request is a recency browse, not a text search.
 		const searchCall = getMock.mock.calls.find(([path]) => String(path).includes("/search/sessions"));
-		expect(searchCall?.[1]).toMatchObject({ params: { query: { sort: "recent", limit: 8 } } });
+		expect(searchCall?.[1]).toMatchObject({ params: { query: { sort: "recent", limit: 20 } } });
 	});
 
 	function groupText(heading: string): string | undefined {
@@ -2199,6 +2194,26 @@ describe("CommandPalette session-text search", () => {
 			expect(headings.indexOf("Sessions")).toBeLessThan(headings.indexOf("Past sessions"));
 			expect(headings.indexOf("Past sessions")).toBeLessThan(headings.indexOf("In chats"));
 		}, { timeout: 2_000 });
+	});
+
+	it.each([
+		["once when both rows only open it", { kind: "title", messageId: "" }, 0],
+		["again when that row opens at a message", {}, 1],
+	])("lists a session found by name %s, and keeps the same id on another machine", async (_name, match, rows) => {
+		const named = { ...hit, ...match, sessionName: "fix flake", namedForQuery: true };
+		mockSearch([named, { ...hit, sessionId: "w-archived", sessionName: "archived cleanup" }]);
+		remoteSearchMock.value = {
+			settled: true,
+			answers: [{ hostId: "h_air", label: "MacBook Air", outcome: "searched", results: [{ ...named, snippet: "on the other machine" }], total: 1 }],
+		};
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "fix" } });
+
+		await waitFor(() => expect(groupText("Past sessions")).toContain("archived cleanup"), { timeout: 2_000 });
+		expect(groupText("Sessions")).toContain("fix flake");
+		expect(document.querySelectorAll('[cmdk-item][data-value^="search::w-fix:"]')).toHaveLength(rows);
+		expect(document.querySelectorAll('[cmdk-item][data-value^="search:h_air:w-fix:"]')).toHaveLength(1);
 	});
 
 	// The recent sessions once sat under Past sessions while a typed search

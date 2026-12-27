@@ -3,7 +3,7 @@ import type { CloudCpClient } from "./cloud-cp";
 import { CloudCpError } from "./cloud-cp/errors";
 import { apiClient } from "./api-client";
 import { clientForSessionHost } from "./host-clients";
-import { cloudWorkspaceReviewSearchQueryOptions } from "../hooks/useCloudWorkspaceReview";
+import { cloudHostId } from "./hosts";
 import { sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import type { WorkspaceFileSearchItem, WorkspaceFileSearchTarget } from "./command-palette";
 
@@ -18,18 +18,13 @@ type CommandPaletteFileSearchArgs = {
 	target: WorkspaceFileSearchTarget;
 	query: string;
 	errorMessage: string;
-	cloud: {
-		client: CloudCpClient;
-		baseUrl: string;
-		ready: boolean;
-	};
 };
+
+const targetHostId = (target: WorkspaceFileSearchTarget) => (target.cloudOrgId ? cloudHostId(target.cloudOrgId) : target.hostId);
 
 type CommandPaletteFileSearchQueryOptions = {
 	queryKey: readonly unknown[];
 	queryFn: (context?: { signal?: AbortSignal }) => Promise<CommandPaletteFileSearchResponse>;
-	retry?: (failureCount: number, error: Error) => boolean;
-	retryDelay?: (failureCount: number, error: Error) => number;
 };
 
 function normalizeSearchResponse(response: {
@@ -57,26 +52,11 @@ export function commandPaletteFileSearchQueryOptions(
 	args: CommandPaletteFileSearchArgs,
 ): CommandPaletteFileSearchQueryOptions {
 	const { target } = args;
-	if (target.cloudOrgId) {
-		const options = cloudWorkspaceReviewSearchQueryOptions({
-			client: args.cloud.client,
-			baseUrl: args.cloud.baseUrl,
-			orgId: target.cloudOrgId,
-			sessionId: target.sessionId,
-			query: { query: args.query, limit: COMMAND_PALETTE_FILE_SEARCH_LIMIT },
-		});
-		return {
-			...options,
-			queryFn: async (context: { signal?: AbortSignal } = {}) =>
-				normalizeSearchResponse(await options.queryFn(context)),
-		};
-	}
-
 	const options = sessionWorkspaceSearchQueryOptions(
 		target.sessionId,
 		args.query,
 		args.errorMessage,
-		target.hostId,
+		targetHostId(target),
 		COMMAND_PALETTE_FILE_SEARCH_LIMIT,
 	);
 	return {
@@ -106,30 +86,16 @@ export function markSearchMatches(text: string, query: string): string {
 	return marked + text.slice(from);
 }
 
-/**
- * Lines inside a session's files: the daemon's for a local session, the
- * worker's for a Cloud one (a worker that predates line matches lists none,
- * and its files still show among the file-name hits).
- */
+/** Lines inside a session's files. */
 export function commandPaletteContentSearchQueryOptions(
 	target: WorkspaceFileSearchTarget,
 	query: string,
 	errorMessage: string,
-	cloud?: { client: CloudCpClient; baseUrl: string },
 ) {
 	return {
-		queryKey: ["palette-content-search", target.cloudOrgId ? `cloud:${cloud?.baseUrl ?? ""}:${target.cloudOrgId}` : target.hostId ?? "", target.sessionId, query] as const,
+		queryKey: ["palette-content-search", targetHostId(target) ?? "", target.sessionId, query] as const,
 		queryFn: async ({ signal }: { signal?: AbortSignal } = {}): Promise<{ results: Array<{ path: string; line: number; text: string }> }> => {
-			if (target.cloudOrgId) {
-				if (!cloud) throw new Error(errorMessage);
-				const response = await cloud.client.searchWorkspaceReview(target.cloudOrgId, target.sessionId,
-					{ query, limit: COMMAND_PALETTE_FILE_SEARCH_LIMIT, mode: "content" }, { signal });
-				return {
-					results: response.results.flatMap((result) =>
-						(result.matches ?? []).map((match) => ({ path: result.path, line: match.line, text: markSearchMatches(match.text, query) }))),
-				};
-			}
-			const { data, error } = await clientForSessionHost(target.hostId).GET("/api/v1/sessions/{sessionId}/workspace/search/content", {
+			const { data, error } = await clientForSessionHost(targetHostId(target)).GET("/api/v1/sessions/{sessionId}/workspace/search/content", {
 				params: { path: { sessionId: target.sessionId }, query: { query } },
 				signal,
 			});
