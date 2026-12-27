@@ -5985,6 +5985,21 @@ AssertionError: expected refusal telemetry to match
 		expect(JSON.stringify(openStream.mock.calls[0])).toContain("after=1&");
 	});
 
+	it("starts an uncached chat's stream just before it opened, so the panels get what changed during its first read", async () => {
+		const event = (sequence: number, type: string, createdAt: string): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, payload: { text: `Message ${sequence}`, turnId: `turn-${sequence}` }, createdAt });
+		const now = new Date().toISOString();
+		cloudSetup.baseUrl = "https://cloud.test";
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [event(7, "chat.user_message", "2026-01-01T00:00:00Z"), event(8, "workspace.changed", now), event(9, "chat.user_message", now)], hasMore: false, nextAfter: 9, hasOlder: false, nextBefore: 7 });
+		const openStream = vi.spyOn(aoBridge.cloudCp, "openStream").mockResolvedValue({ streamId: "stream-1" });
+		vi.spyOn(aoBridge.cloudCp, "onStreamEvent").mockReturnValue(() => undefined);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+		onTestFinished(() => { view.unmount(); cloudSetup.baseUrl = ""; vi.restoreAllMocks(); });
+		await waitFor(() => expect(openStream).toHaveBeenCalled());
+		expect(JSON.stringify(openStream.mock.calls[0])).toContain("after=7&");
+	});
+
 	it("reads a plan refusal only in the shape the control plane reports it", () => {
 		const tool = (activityKind: string, status: string, detail: Record<string, unknown>) =>
 			({ kind: "activity", id: "a", activityKind, status, detail }) as unknown as Parameters<typeof planRefusalCode>[0];

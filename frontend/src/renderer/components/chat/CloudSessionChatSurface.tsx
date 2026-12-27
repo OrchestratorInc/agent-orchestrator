@@ -618,6 +618,8 @@ const STREAM_FLUSH_MS = 32;
 const STREAM_HOLD_STEP_MS = 100;
 /** How long a cached chat holds stream events for that read, so a hung one cannot freeze it. */
 const STREAM_CATCH_UP_MAX_MS = 15_000;
+/** How far before a chat opened its stream starts, allowing for clock skew, when nothing was cached. */
+const STREAM_OPEN_OVERLAP_MS = 30_000;
 /** How often the chat's events are read while its stream is up: a safety net. */
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
 /** How often they are read while the stream is down or still opening. */
@@ -644,9 +646,12 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	const catchUpUntil = useRef(0);
 	/** The newest event cached as the chat opened, until its stream is up. */
 	const openedAfter = useRef<number>(undefined);
+	/** When the chat opened, until its stream is up. */
+	const openedAt = useRef<number>(undefined);
 	const streamKey = `${orgId ?? ""}|${sessionId}`;
 	useEffect(() => {
 		catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
+		openedAt.current = Date.now();
 		openedAfter.current = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId])?.at(-1)?.sequence;
 		return () => {
 			if (batch.current.timer !== undefined) window.clearTimeout(batch.current.timer);
@@ -677,10 +682,15 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	}, [orgId, queryClient, sessionId, streamKey]);
 	// Before the poll's first page there is nothing to resume from, and the
 	// poll loads the history: the stream waits for it. A reopened chat starts
-	// where its cache ended, so the panels sharing the stream miss nothing.
+	// where its cache ended, and one with no cache just before it opened, so the
+	// panels sharing the stream miss nothing.
 	const resumeAfter = useCallback(() => {
 		const loaded = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId]);
-		return loaded ? openedAfter.current ?? loaded.at(-1)?.sequence ?? 0 : "loading" as const;
+		if (!loaded) return "loading" as const;
+		if (openedAfter.current !== undefined) return openedAfter.current;
+		const since = openedAt.current === undefined ? Infinity : openedAt.current - STREAM_OPEN_OVERLAP_MS;
+		const recent = loaded.find((event) => Date.parse(event.createdAt) >= since);
+		return recent ? recent.sequence - 1 : loaded.at(-1)?.sequence ?? 0;
 	}, [orgId, queryClient, sessionId]);
 	const open = useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
 	// A reopened stream reads the chat again, so a turn that ended while it was down cannot stay running.
@@ -688,6 +698,7 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	useEffect(() => {
 		if (!open || !orgId) return;
 		openedAfter.current = undefined;
+		openedAt.current = undefined;
 		if (openedFor.current === streamKey) {
 			catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
 			void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
