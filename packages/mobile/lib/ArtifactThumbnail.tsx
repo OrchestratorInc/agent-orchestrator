@@ -71,7 +71,7 @@ function PageThumbnail({ versionOf, backend, sessionId, artifact, visible, width
 	const linked = useCallback((path: string) => {
 		return !attempt || attempt.dependOn(path, versions.current(path) !== undefined);
 	}, [attempt]);
-	const inlined = useInlinedArtifactPage({ linked, enabled: visible, backend, sessionId, path: artifact.path, version: attempt ? undefined : artifact.updatedAt, signal: attempt?.signal, limits: CARD_PAGE_LIMITS });
+	const inlined = useInlinedArtifactPage({ linked, preservePreview: attempt?.hasPreview, enabled: visible, backend, sessionId, path: artifact.path, version: attempt ? undefined : artifact.updatedAt, signal: attempt?.signal, limits: CARD_PAGE_LIMITS });
 	// The app's theme is written in, so the card paints in it rather than the
 	// system's. Cloud's page has none to take: it is drawn on white, as the
 	// desktop draws it.

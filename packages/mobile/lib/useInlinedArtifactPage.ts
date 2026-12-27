@@ -54,8 +54,9 @@ export function artifactAssetLoader(config: ServerConfig, sessionId: string, sig
  * a rewritten page; without one the page is read afresh on each mount.
  * `failed` asks the caller to fall back to the page's URL.
  */
-export function useInlinedArtifactPage({ linked, enabled, backend, sessionId, path, version, signal, limits = CARD_PAGE_LIMITS }: {
+export function useInlinedArtifactPage({ linked, preservePreview, enabled, backend, sessionId, path, version, signal, limits = CARD_PAGE_LIMITS }: {
 	linked?(path: string): boolean;
+	preservePreview?: boolean;
 	enabled: boolean;
 	/** The machine's daemon or Orchestrator Cloud (artifactsBackend.ts). */
 	backend: ArtifactsBackend | null | undefined;
@@ -84,8 +85,9 @@ export function useInlinedArtifactPage({ linked, enabled, backend, sessionId, pa
 				try {
 					return await load();
 				} catch (error) {
-					if (accessLost(error) === "file") return undefined;
-					throw error;
+					if (accessLost(error) !== "file") throw error;
+					if (preservePreview) throw new Error("Incomplete artifact preview");
+					return undefined;
 				}
 			}
 			return (await inlineArtifactPage(html, path, {
@@ -96,7 +98,7 @@ export function useInlinedArtifactPage({ linked, enabled, backend, sessionId, pa
 			.then((html) => { if (live) setState({ key, html, failed: false }); })
 			.catch((error) => { if (live) setState({ key, failed: true, error }); });
 		return () => { live = false; };
-	}, [active, backend, key, limits, linked, page, path, sessionId, signal, version]);
+	}, [active, backend, key, limits, linked, page, path, preservePreview, sessionId, signal, version]);
 	if (!active || state.key !== key) return { failed: false };
 	return { html: state.html, failed: state.failed, error: state.error };
 }

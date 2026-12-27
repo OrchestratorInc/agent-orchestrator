@@ -10,6 +10,7 @@ type Start = (attempt: Attempt | undefined, previous?: Attempt) => void;
 export type Attempt = {
 	id: number;
 	signal: AbortSignal;
+	hasPreview: boolean;
 	dependOn(path: string, listed?: boolean): boolean;
 	painted(): void;
 	keepLive(): void;
@@ -192,6 +193,7 @@ function pump() {
 		const attempt: Attempt = {
 			id: ++nextAttempt,
 			signal: controller.signal,
+			hasPreview: !!display.image || display.live.has(owner),
 			dependOn(path, listed = true) {
 				if (controller.signal.aborted || display.excluded?.has(path)) return false;
 				if (!listed) return true;
