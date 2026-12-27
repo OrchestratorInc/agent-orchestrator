@@ -282,8 +282,11 @@ Terminate a session and move it to the archive, as Archive in the app does. Alia
 When the user asks you to archive sessions:
 
 - Do it yourself, once for each session they mean, and say which ones you
-  couldn't. After an error, check `ao session get <id>`, since the session may
-  have ended anyway.
+  couldn't.
+- After an error, run the same kill once more. The session may have ended with
+  its cleanup unfinished, and Orchestrator could then start it again after a
+  restart. If it fails again, tell the user the error, even if
+  `ao session get <id>` shows that the session ended.
 - Before archiving one that is still working or has an open PR, ask first,
   unless they clearly included it.
 - On the user's computer, `ao session restore <id>` brings it back, unless it
