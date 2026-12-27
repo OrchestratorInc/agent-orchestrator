@@ -332,8 +332,9 @@ function ScopedModelCombobox({
 		try {
 			await onRefresh();
 			setRefreshState("idle");
-		} catch {
-			setRefreshState("failed");
+		} catch (error) {
+			const aborted = error !== null && typeof error === "object" && "name" in error && error.name === "AbortError";
+			setRefreshState(aborted ? "idle" : "failed");
 		}
 	};
 

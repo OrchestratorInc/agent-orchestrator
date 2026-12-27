@@ -175,6 +175,31 @@ describe("AgentModelCombobox", () => {
 			expect(onChange).toHaveBeenCalledExactlyOnceWith("beta");
 		});
 
+		it("ignores an aborted refresh, then reports a real failure and allows retry", async () => {
+			const user = userEvent.setup();
+			const pending = Promise.withResolvers<void>();
+			const onRefresh = vi.fn().mockReturnValueOnce(pending.promise)
+				.mockRejectedValueOnce(new DOMException("Request timed out", "TimeoutError"))
+				.mockResolvedValueOnce(undefined);
+			const { onChange, onCustom } = renderCombobox(models, { ...props, onRefresh });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "missing");
+			const refresh = () => screen.getByRole("menuitem", { name: "Refresh models" });
+			await user.click(refresh());
+			const controller = new AbortController();
+			controller.abort();
+			await act(async () => pending.reject(controller.signal.reason));
+			expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+			expect(search).toHaveValue("missing");
+			await user.click(refresh());
+			await user.click(await screen.findByRole("menuitem", { name: "Retry refresh" }));
+			expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+			expect(onRefresh).toHaveBeenCalledTimes(3);
+			expect(onChange).not.toHaveBeenCalled();
+			expect(onCustom).not.toHaveBeenCalled();
+		});
+
 		it("isolates pending refreshes when switching scopes and ignores the old rejection", async () => {
 			const user = userEvent.setup();
 			const old = Promise.withResolvers<void>();
