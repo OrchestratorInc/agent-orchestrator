@@ -123,6 +123,7 @@ func (s *Supervisor) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
+// SystemShutdown reports whether the desktop signaled OS shutdown over its supervisor link.
 func (s *Supervisor) SystemShutdown() bool {
 	return s.systemShutdown.Load()
 }
