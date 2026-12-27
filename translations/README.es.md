@@ -33,7 +33,7 @@
 
 ## Por qué Orchestrator.inc
 
-Un agente de programación puede encargarse de una tarea. Ejecutar varios implica dividir el trabajo, evitar que las ramas choquen y seguir cada cambio a través de la CI, la revisión y la integración. Orchestrator.inc es un espacio de trabajo local de escritorio pensado para eso: cada tarea tiene su propio agente, rama y worktree, y tu código se queda en tu máquina.
+Un agente de programación puede encargarse de una tarea. Ejecutar varios implica dividir el trabajo, evitar que las ramas choquen y seguir cada cambio a través de la CI, la revisión y la integración. Orchestrator.inc ofrece un espacio de trabajo de escritorio para eso. En los proyectos locales, cada worker trabaja en su propio worktree de Git en tu máquina.
 
 ## Funciones
 
@@ -61,7 +61,7 @@ Elige el agente y el modelo para cada tarea y trabaja desde el Chat estructurado
 
 #### Agentes compatibles
 
-La compatibilidad como worker, en Chat y como revisor varía según el agente; las [guías de configuración de agentes](https://docs.orchestrator.inc/plugins/agents) recogen la matriz actualizada.
+La compatibilidad como worker, en Chat y como revisor varía según el agente; las [guías de configuración de agentes](https://docs.orchestrator.inc/plugins/agents) recogen la matriz actualizada. La versión `v0.16.3-rc.1` añade compatibilidad con Freebuff y Perplexity.
 
 <table>
   <tr valign="middle">
@@ -139,13 +139,16 @@ La compatibilidad como worker, en Chat y como revisor varía según el agente; l
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
+  </tr>
 </table>
 
 <br />
 
 ### Orchestrator for Mobile
 
-Controla desde el teléfono los agentes que se ejecutan en tu escritorio. Instala la aplicación para [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) o [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Escanea el código QR en **Settings → Mobile** para vincularla con tu escritorio. Funciona en el Wi-Fi de casa y fuera de ella.
+Controla desde el teléfono los agentes que se ejecutan en tu escritorio. Instala la aplicación para [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) o [Android](https://play.google.com/store/apps/details?id=aoagents.dev). En la aplicación de escritorio, abre **Settings → Mobile**, pulsa **Generate** si es necesario y escanea el código QR con el teléfono. Fuera de casa necesitas acceso remoto a tu equipo.
 
 - **Recibe avisos.** Una notificación push te avisa cuando un agente tiene una pregunta o necesita aprobación.
 - **Responde.** Contesta en el chat, aprueba la solicitud o abre la terminal del agente.
@@ -156,7 +159,7 @@ Controla desde el teléfono los agentes que se ejecutan en tu escritorio. Instal
 
 ### Cloud Agents
 
-Ejecuta workers en espacios de trabajo alojados en lugar de en tu máquina. Elige **New cloud project** y un repositorio de GitHub para empezar.
+Puedes ejecutar workers en espacios de trabajo alojados. Si tienes acceso a la nube, abre **New project** y elige **Cloud** u **Orchestrator Cloud**. Inicia sesión y selecciona un repositorio de GitHub autorizado.
 
 - **Sigue funcionando.** Las tareas continúan con el portátil cerrado.
 - **Síguelo de cerca.** Abre el chat, los archivos y la terminal desde la aplicación de escritorio.
@@ -177,7 +180,7 @@ Descarga desde [orchestrator.inc/download](https://orchestrator.inc/download/) o
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Abre Orchestrator.inc y selecciona el repositorio que quieres que gestione. La aplicación de escritorio ejecuta el daemon por ti, así que no necesitas ninguna CLI. Consulta la [guía de instalación](https://docs.orchestrator.inc/installation) para configurar las CLI de los agentes y resolver problemas.
+Abre Orchestrator.inc y selecciona el repositorio que quieres que gestione. La aplicación de escritorio inicia el daemon e incluye la CLI `ao`. Consulta la [guía de instalación](https://docs.orchestrator.inc/installation) para configurar las CLI de los agentes y resolver problemas.
 
 ## Documentación
 
@@ -218,7 +221,7 @@ Si necesitas ayuda para describir un problema, únete al [canal de triaje de bug
 
 ## Telemetría del producto
 
-Orchestrator.inc recopila telemetría limitada de uso y fiabilidad, nunca tu código, prompts, conversaciones con agentes ni credenciales. Incluye un ID de instalación y tu nombre de usuario de GitHub; si inicias sesión en AO Cloud, también incluye tu ID de usuario de AO Cloud y la dirección de correo de esa cuenta, que se registra una sola vez como propiedad de persona en PostHog (nunca se lee de la configuración de git). Desactívala por completo en Settings > General > Privacy > Share usage analytics; esto abarca el escritorio, el daemon y un teléfono vinculado. [Consulta exactamente qué recopilamos y cómo desactivarlo](../docs/telemetry.md).
+Orchestrator.inc recopila telemetría limitada de uso y fiabilidad, nunca tu código, prompts, conversaciones con agentes ni credenciales. Incluye un ID de instalación y tu nombre de usuario de GitHub; si inicias sesión en AO Cloud, también incluye tu ID de usuario de AO Cloud y la dirección de correo de esa cuenta, que se registra como propiedad de persona en PostHog (nunca se lee de la configuración de Git). En Settings > General > Privacy, desactiva **Share usage analytics** para dejar de compartir datos de uso desde el escritorio, el daemon y el teléfono vinculado. El envío de informes de errores se desactiva por separado con **Share error events**. [Consulta exactamente qué recopilamos y cómo desactivarlo](../docs/telemetry.md).
 
 ## Licencia
 

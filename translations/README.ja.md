@@ -33,7 +33,7 @@
 
 ## Orchestrator.inc を使う理由
 
-1 つのコーディングエージェントなら、1 つのタスクを処理できます。しかし複数を動かすとなると、作業を分割し、ブランチの衝突を防ぎ、すべての変更を CI、レビュー、マージまで見届ける必要があります。Orchestrator.inc はそのためのローカルのデスクトップワークスペースです。タスクごとに専用のエージェント、ブランチ、worktree が用意され、コードは手元のマシンから出ません。
+1 つのコーディングエージェントなら、1 つのタスクを処理できます。しかし複数を動かすとなると、作業を分割し、ブランチの衝突を防ぎ、すべての変更を CI、レビュー、マージまで見届ける必要があります。Orchestrator.inc はそのためのデスクトップワークスペースです。ローカルプロジェクトでは、各ワーカーが手元のマシン上で専用の Git worktree を使って作業します。
 
 ## 機能
 
@@ -61,7 +61,7 @@
 
 #### 対応エージェント
 
-ワーカー、Chat、レビュアーとしての対応状況はエージェントによって異なります。最新の対応表は[エージェントのセットアップガイド](https://docs.orchestrator.inc/plugins/agents)をご覧ください。
+ワーカー、Chat、レビュアーとしての対応状況はエージェントによって異なります。最新の対応表は[エージェントのセットアップガイド](https://docs.orchestrator.inc/plugins/agents)をご覧ください。 `v0.16.3-rc.1` で Freebuff と Perplexity に対応しました。
 
 <table>
   <tr valign="middle">
@@ -139,13 +139,16 @@
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
+  </tr>
 </table>
 
 <br />
 
 ### Orchestrator for Mobile
 
-デスクトップで動くエージェントをスマートフォンから操作できます。[iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) または [Android](https://play.google.com/store/apps/details?id=aoagents.dev) 用のアプリをインストールし、**Settings → Mobile** の QR コードをスキャンしてデスクトップとペアリングします。自宅の Wi-Fi でも外出先でも使えます。
+デスクトップで動くエージェントをスマートフォンから操作できます。[iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) または [Android](https://play.google.com/store/apps/details?id=aoagents.dev) 用のアプリをインストールしてください。デスクトップアプリで **Settings → Mobile** を開き、必要に応じて **Generate** を押して、スマートフォンで QR コードをスキャンします。外出先から使うには、パソコンへのリモートアクセスが必要です。
 
 - **通知を受け取る**：エージェントに質問があるときや承認が必要なときに、プッシュ通知が届きます。
 - **返信する**：チャットで答える、リクエストを承認する、またはエージェントのターミナルを開きます。
@@ -156,7 +159,7 @@
 
 ### Cloud Agents
 
-ワーカーを自分のマシンではなく、ホストされたワークスペースで実行します。**New cloud project** を選び、GitHub リポジトリを選択すれば始められます。
+ホストされたワークスペースでもワーカーを実行できます。クラウドが利用できる場合は、**New project** で **Cloud** または **Orchestrator Cloud** を選びます。サインインして、アクセスが許可された GitHub リポジトリを選択します。
 
 - **動き続ける**：ノート PC を閉じてもタスクは続きます。
 - **進捗を追う**：デスクトップアプリからチャット、ファイル、ターミナルを開けます。
@@ -177,7 +180,7 @@
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Orchestrator.inc を開き、管理させたいリポジトリを指定します。デスクトップアプリがデーモンを実行するため、CLI は不要です。エージェント CLI のセットアップとトラブルシューティングは[インストールガイド](https://docs.orchestrator.inc/installation)を参照してください。
+Orchestrator.inc を開き、管理させたいリポジトリを指定します。デスクトップアプリには `ao` CLI が同梱されており、デーモンは自動で起動します。エージェント CLI のセットアップとトラブルシューティングは[インストールガイド](https://docs.orchestrator.inc/installation)を参照してください。
 
 ## ドキュメント
 
@@ -218,7 +221,7 @@ Orchestrator.inc を開き、管理させたいリポジトリを指定します
 
 ## 製品テレメトリ
 
-Orchestrator.inc は限定的な利用状況と信頼性のテレメトリを収集しますが、コード、プロンプト、エージェントとの会話、認証情報を収集することはありません。収集対象にはインストール ID と GitHub ユーザー名が含まれます。AO Cloud にサインインしている場合は、AO Cloud のユーザー ID とそのアカウントのメールアドレスも含まれ、PostHog の person プロパティとして一度だけ設定されます（git config から読み取ることはありません）。Settings > General > Privacy > Share usage analytics ですべてオフにでき、この設定はデスクトップ、デーモン、ペアリングしたスマートフォンに適用されます。[収集内容とオプトアウト方法の詳細](../docs/telemetry.md)。
+Orchestrator.inc は限定的な利用状況と信頼性のテレメトリを収集しますが、コード、プロンプト、エージェントとの会話、認証情報を収集することはありません。収集対象にはインストール ID と GitHub ユーザー名が含まれます。AO Cloud にサインインしている場合は、AO Cloud のユーザー ID とそのアカウントのメールアドレスも含まれます。メールアドレスは PostHog の person プロパティとして設定されます（Git の設定から読み取ることはありません）。Settings > General > Privacy で **Share usage analytics** をオフにすると、デスクトップ、デーモン、ペアリングしたスマートフォンでの利用状況の共有が停止します。エラー報告の送信は **Share error events** で個別にオフにできます。[収集内容とオプトアウト方法の詳細](../docs/telemetry.md)。
 
 ## ライセンス
 

@@ -33,7 +33,7 @@
 
 ## Warum Orchestrator.inc
 
-Ein Coding-Agent kann eine Aufgabe erledigen. Mehrere parallel zu betreiben heißt: die Arbeit aufteilen, Branch-Konflikte vermeiden und jede Änderung durch CI, Review und Merge begleiten. Orchestrator.inc ist ein lokaler Desktop-Workspace genau dafür: Jede Aufgabe erhält einen eigenen Agenten, Branch und Worktree, und dein Code bleibt auf deinem Rechner.
+Ein Coding-Agent kann eine Aufgabe erledigen. Mehrere parallel zu betreiben heißt: die Arbeit aufteilen, Branch-Konflikte vermeiden und jede Änderung durch CI, Review und Merge begleiten. Orchestrator.inc bietet dafür einen Desktop-Workspace. Bei lokalen Projekten arbeiten die Worker in separaten Git-Worktrees auf deinem Rechner.
 
 ## Funktionen
 
@@ -61,7 +61,7 @@ Wähle Agent und Modell pro Aufgabe und arbeite dann im strukturierten Chat oder
 
 #### Unterstützte Agenten
 
-Die Unterstützung für Worker, Chat und Reviewer unterscheidet sich je nach Agent; die aktuelle Übersicht steht in den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents).
+Die Unterstützung für Worker, Chat und Reviewer unterscheidet sich je nach Agent; die aktuelle Übersicht steht in den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents). Mit `v0.16.3-rc.1` kommen Freebuff und Perplexity hinzu.
 
 <table>
   <tr valign="middle">
@@ -139,13 +139,16 @@ Die Unterstützung für Worker, Chat und Reviewer unterscheidet sich je nach Age
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
+  </tr>
 </table>
 
 <br />
 
 ### Orchestrator for Mobile
 
-Steuere die Agenten auf deinem Desktop vom Smartphone aus. Installiere die App für [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) oder [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Scanne den QR-Code unter **Settings → Mobile**, um sie mit deinem Desktop zu koppeln. Das funktioniert im heimischen WLAN und unterwegs.
+Steuere die Agenten auf deinem Desktop vom Smartphone aus. Installiere die App für [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) oder [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Öffne **Settings → Mobile** auf dem Desktop, klicke bei Bedarf auf **Generate** und scanne den QR-Code mit dem Smartphone. Unterwegs brauchst du Fernzugriff auf deinen Rechner.
 
 - **Benachrichtigungen.** Eine Push-Nachricht meldet sich, wenn ein Agent eine Frage hat oder eine Freigabe braucht.
 - **Antworten.** Antworte im Chat, gib die Anfrage frei oder öffne das Terminal des Agenten.
@@ -156,7 +159,7 @@ Steuere die Agenten auf deinem Desktop vom Smartphone aus. Installiere die App f
 
 ### Cloud Agents
 
-Lass Worker in gehosteten Workspaces statt auf deinem Rechner laufen. Wähle **New cloud project** und ein GitHub-Repository, um loszulegen.
+Worker können auch in gehosteten Workspaces laufen. Wenn Cloud verfügbar ist, wähle unter **New project** die Option **Cloud** oder **Orchestrator Cloud**. Melde dich an und wähle ein freigegebenes GitHub-Repository.
 
 - **Läuft weiter.** Aufgaben laufen auch bei zugeklapptem Laptop weiter.
 - **Mitverfolgen.** Öffne Chat, Dateien und Terminal in der Desktop-App.
@@ -177,7 +180,7 @@ Lade die App von [orchestrator.inc/download](https://orchestrator.inc/download/)
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Öffne Orchestrator.inc und wähle das Repository aus, das es verwalten soll. Die Desktop-App führt den Daemon für dich aus, eine CLI ist daher nicht erforderlich. Im [Installationsleitfaden](https://docs.orchestrator.inc/installation) findest du Hinweise zur Einrichtung der Agenten-CLI und zur Fehlerbehebung.
+Öffne Orchestrator.inc und wähle das Repository aus, das es verwalten soll. Die Desktop-App startet den Daemon und bringt die CLI `ao` mit. Im [Installationsleitfaden](https://docs.orchestrator.inc/installation) findest du Hinweise zur Einrichtung der Agenten-CLI und zur Fehlerbehebung.
 
 ## Dokumentation
 
@@ -218,7 +221,7 @@ Komm auf unseren [Discord](https://discord.com/invite/UZv7JjxbwG), wenn du Hilfe
 
 ## Produkttelemetrie
 
-Orchestrator.inc erfasst begrenzte Nutzungs- und Zuverlässigkeitstelemetrie, niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten. Sie umfasst eine Installations-ID und deinen GitHub-Benutzernamen; wenn du dich bei AO Cloud anmeldest, zusätzlich deine AO-Cloud-Benutzer-ID und die E-Mail-Adresse dieses Kontos, einmalig als PostHog-Personeneigenschaft gesetzt (niemals aus der Git-Konfiguration gelesen). Unter Settings > General > Privacy > Share usage analytics schaltest du alles ab, für Desktop, Daemon und ein gekoppeltes Smartphone. [Genau nachlesen, was wir erfassen und wie du widersprichst](../docs/telemetry.md).
+Orchestrator.inc erfasst begrenzte Nutzungs- und Zuverlässigkeitstelemetrie, niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten. Sie umfasst eine Installations-ID und deinen GitHub-Benutzernamen; wenn du dich bei AO Cloud anmeldest, zusätzlich deine AO-Cloud-Benutzer-ID und die E-Mail-Adresse dieses Kontos, die als PostHog-Personeneigenschaft gespeichert wird (niemals aus der Git-Konfiguration gelesen). Unter Settings > General > Privacy deaktivierst du mit **Share usage analytics** die Nutzungsanalyse für Desktop, Daemon und gekoppeltes Smartphone. Den Versand von Fehlerberichten schaltest du separat über **Share error events** ab. [Genau nachlesen, was wir erfassen und wie du widersprichst](../docs/telemetry.md).
 
 ## Lizenz
 

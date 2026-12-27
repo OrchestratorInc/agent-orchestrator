@@ -33,7 +33,7 @@
 
 ## Por que o Orchestrator.inc
 
-Um agente de programação dá conta de uma tarefa. Rodar vários significa dividir o trabalho, evitar conflitos entre branches e acompanhar cada mudança pela CI, pela revisão e pelo merge. O Orchestrator.inc é um workspace desktop local feito para isso: cada tarefa ganha seu próprio agente, branch e worktree, e seu código continua na sua máquina.
+Um agente de programação dá conta de uma tarefa. Rodar vários significa dividir o trabalho, evitar conflitos entre branches e acompanhar cada mudança pela CI, pela revisão e pelo merge. O Orchestrator.inc é um workspace desktop feito para isso. Em projetos locais, cada worker trabalha em uma worktree Git separada na sua máquina.
 
 ## Recursos
 
@@ -61,7 +61,7 @@ Escolha o agente e o modelo para cada tarefa e trabalhe pelo Chat estruturado ou
 
 #### Agentes compatíveis
 
-O suporte a Worker, Chat e revisor varia de acordo com o agente; os [guias de configuração dos agentes](https://docs.orchestrator.inc/plugins/agents) trazem a matriz atualizada.
+O suporte a Worker, Chat e revisor varia de acordo com o agente; os [guias de configuração dos agentes](https://docs.orchestrator.inc/plugins/agents) trazem a matriz atualizada. A versão `v0.16.3-rc.1` adiciona suporte ao Freebuff e ao Perplexity.
 
 <table>
   <tr valign="middle">
@@ -139,13 +139,16 @@ O suporte a Worker, Chat e revisor varia de acordo com o agente; os [guias de co
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
+  </tr>
 </table>
 
 <br />
 
 ### Orchestrator for Mobile
 
-Controle pelo celular os agentes que rodam no seu desktop. Instale o app para [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) ou [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Escaneie o QR code em **Settings → Mobile** para parear com o desktop. Funciona no Wi-Fi de casa e fora dela.
+Controle pelo celular os agentes que rodam no seu desktop. Instale o app para [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) ou [Android](https://play.google.com/store/apps/details?id=aoagents.dev). No app desktop, abra **Settings → Mobile**, clique em **Generate** se necessário e escaneie o QR code com o celular. Fora de casa, é preciso ter acesso remoto ao computador.
 
 - **Receba alertas.** Uma notificação push avisa quando um agente tem uma pergunta ou precisa de aprovação.
 - **Responda.** Responda no chat, aprove a solicitação ou abra o terminal do agente.
@@ -156,7 +159,7 @@ Controle pelo celular os agentes que rodam no seu desktop. Instale o app para [i
 
 ### Cloud Agents
 
-Rode workers em espaços de trabalho hospedados em vez de na sua máquina. Escolha **New cloud project** e um repositório do GitHub para começar.
+Você também pode rodar workers em espaços de trabalho hospedados. Se a opção estiver disponível, abra **New project** e escolha **Cloud** ou **Orchestrator Cloud**. Entre na sua conta e selecione um repositório autorizado do GitHub.
 
 - **Continua rodando.** As tarefas seguem mesmo com o notebook fechado.
 - **Acompanhe.** Abra o chat, os arquivos e o terminal pelo app desktop.
@@ -177,7 +180,7 @@ Baixe em [orchestrator.inc/download](https://orchestrator.inc/download/) ou nas 
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Abra o Orchestrator.inc e indique o repositório que você quer que ele gerencie. O aplicativo desktop executa o daemon para você, então não é preciso usar a CLI. Consulte o [guia de instalação](https://docs.orchestrator.inc/installation) para configurar as CLIs dos agentes e resolver problemas.
+Abra o Orchestrator.inc e indique o repositório que você quer que ele gerencie. O aplicativo desktop inicia o daemon e já inclui a CLI `ao`. Consulte o [guia de instalação](https://docs.orchestrator.inc/installation) para configurar as CLIs dos agentes e resolver problemas.
 
 ## Documentação
 
@@ -218,7 +221,7 @@ Participe do [Discord](https://discord.com/invite/UZv7JjxbwG) para receber ajuda
 
 ## Telemetria do produto
 
-O Orchestrator.inc coleta telemetria limitada de uso e confiabilidade, nunca seu código, prompts, conversas com agentes ou credenciais. Ela inclui um ID de instalação e seu nome de usuário do GitHub; se você entrar no AO Cloud, também inclui seu ID de usuário do AO Cloud e o endereço de e-mail dessa conta, definido uma única vez como propriedade de pessoa no PostHog (nunca lido da configuração do git). Desative tudo em Settings > General > Privacy > Share usage analytics, o que abrange o desktop, o daemon e um celular pareado. [Saiba exatamente o que coletamos e como desativar](../docs/telemetry.md).
+O Orchestrator.inc coleta telemetria limitada de uso e confiabilidade, nunca seu código, prompts, conversas com agentes ou credenciais. Ela inclui um ID de instalação e seu nome de usuário do GitHub; se você entrar no AO Cloud, também inclui seu ID de usuário do AO Cloud e o endereço de e-mail dessa conta, registrado como propriedade de pessoa no PostHog (nunca lido da configuração do Git). Em Settings > General > Privacy, desative **Share usage analytics** para interromper o compartilhamento de dados de uso do desktop, do daemon e do celular pareado. Para desativar também o envio de relatórios de erro, desligue **Share error events**. [Saiba exatamente o que coletamos e como desativar](../docs/telemetry.md).
 
 ## Licença
 

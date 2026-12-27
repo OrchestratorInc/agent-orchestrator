@@ -33,7 +33,7 @@
 
 ## 为什么选择 Orchestrator.inc
 
-一个编程智能体可以完成一项任务。同时运行多个智能体，就意味着要拆分工作、避免分支冲突，并跟踪每项变更走完 CI、评审和合并。Orchestrator.inc 正是为此打造的本地桌面工作区：每项任务都有自己的智能体、分支和 worktree，你的代码始终留在你自己的机器上。
+一个编程智能体可以完成一项任务。同时运行多个智能体，就意味着要拆分工作、避免分支冲突，并跟踪每项变更走完 CI、评审和合并。Orchestrator.inc 正是为此打造的桌面工作区。在本地项目中，每个 worker 都在你的电脑上使用独立的 Git worktree。
 
 ## 功能
 
@@ -61,7 +61,7 @@
 
 #### 支持的智能体
 
-各智能体对 Worker、Chat 和评审者的支持情况不同；当前的支持矩阵请查看[智能体设置指南](https://docs.orchestrator.inc/plugins/agents)。
+各智能体对 Worker、Chat 和评审者的支持情况不同；当前的支持矩阵请查看[智能体设置指南](https://docs.orchestrator.inc/plugins/agents)。 `v0.16.3-rc.1` 新增了对 Freebuff 和 Perplexity 的支持。
 
 <table>
   <tr valign="middle">
@@ -139,13 +139,16 @@
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
+  </tr>
 </table>
 
 <br />
 
 ### Orchestrator for Mobile
 
-用手机操控在桌面端运行的智能体。安装适用于 [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) 或 [Android](https://play.google.com/store/apps/details?id=aoagents.dev) 的应用，在 **Settings → Mobile** 中扫描二维码即可与桌面端配对。在家里的 Wi-Fi 和外出时都能使用。
+用手机操控在桌面端运行的智能体。安装适用于 [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) 或 [Android](https://play.google.com/store/apps/details?id=aoagents.dev) 的应用。在桌面应用中打开 **Settings → Mobile**，如有需要，点击 **Generate**，然后用手机扫描二维码。外出时需要能远程访问这台电脑。
 
 - **接收提醒**：智能体有问题或需要批准时，会收到推送通知。
 - **回复**：在聊天中回答、批准请求，或打开智能体的终端。
@@ -156,7 +159,7 @@
 
 ### Cloud Agents
 
-让工作者在托管的工作区中运行，而不是在你的机器上。选择 **New cloud project** 并挑选一个 GitHub 仓库即可开始。
+你也可以在托管的工作区中运行 worker。如果已开通云端功能，请在 **New project** 中选择 **Cloud** 或 **Orchestrator Cloud**，登录后选择已授权的 GitHub 仓库。
 
 - **持续运行**：合上笔记本，任务也会继续。
 - **随时跟进**：在桌面应用中打开聊天、文件和终端。
@@ -177,7 +180,7 @@
 | **Linux**（Debian/Ubuntu） | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux**（Fedora/RHEL） | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-打开 Orchestrator.inc，并选择你希望它管理的仓库。桌面应用会为你运行守护进程，因此无需使用 CLI。有关智能体 CLI 的设置和故障排除，请参阅[安装指南](https://docs.orchestrator.inc/installation)。
+打开 Orchestrator.inc，并选择你希望它管理的仓库。桌面应用内置了 `ao` 命令行工具，会自动启动守护进程。有关智能体 CLI 的设置和故障排除，请参阅[安装指南](https://docs.orchestrator.inc/installation)。
 
 ## 文档
 
@@ -218,7 +221,7 @@
 
 ## 产品遥测
 
-Orchestrator.inc 收集有限的使用情况和可靠性遥测数据，绝不收集你的代码、提示词、智能体对话或凭据。这些数据包括安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的 AO Cloud 用户 ID 和该账号的电子邮件地址，它们只会作为 PostHog 人员属性设置一次（绝不从 git config 读取）。你可以在 Settings > General > Privacy > Share usage analytics 中将其全部关闭，该设置同时适用于桌面端、守护进程和已配对的手机。[详细了解我们收集哪些数据以及如何选择退出](../docs/telemetry.md)。
+Orchestrator.inc 收集有限的使用情况和可靠性遥测数据，绝不收集你的代码、提示词、智能体对话或凭据。这些数据包括安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的 AO Cloud 用户 ID 和该账号的电子邮件地址。邮箱地址会作为用户属性记录在 PostHog 中（绝不会从 Git 配置中读取）。在 Settings > General > Privacy 中关闭 **Share usage analytics**，即可停止共享桌面端、守护进程和已配对手机的使用数据。错误报告需通过 **Share error events** 单独关闭。[详细了解我们收集哪些数据以及如何选择退出](../docs/telemetry.md)。
 
 ## 许可证
 

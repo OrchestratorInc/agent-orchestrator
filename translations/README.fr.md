@@ -33,7 +33,7 @@
 
 ## Pourquoi Orchestrator.inc
 
-Un agent de développement peut prendre en charge une tâche. En faire tourner plusieurs implique de découper le travail, d'éviter les collisions entre branches et de suivre chaque changement à travers la CI, la revue et la fusion. Orchestrator.inc est un espace de travail de bureau local conçu pour cela : chaque tâche reçoit son propre agent, sa propre branche et son propre worktree, et votre code reste sur votre machine.
+Un agent de développement peut prendre en charge une tâche. En faire tourner plusieurs implique de découper le travail, d'éviter les collisions entre branches et de suivre chaque changement à travers la CI, la revue et la fusion. Orchestrator.inc propose un espace de travail de bureau conçu pour cela. Pour les projets locaux, chaque worker travaille dans son propre worktree Git sur votre machine.
 
 ## Fonctionnalités
 
@@ -61,7 +61,7 @@ Choisissez l'agent et le modèle pour chaque tâche, puis travaillez dans le Cha
 
 #### Agents pris en charge
 
-La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les [guides de configuration des agents](https://docs.orchestrator.inc/plugins/agents) présentent la matrice à jour.
+La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les [guides de configuration des agents](https://docs.orchestrator.inc/plugins/agents) présentent la matrice à jour. La version `v0.16.3-rc.1` ajoute la prise en charge de Freebuff et de Perplexity.
 
 <table>
   <tr valign="middle">
@@ -139,13 +139,16 @@ La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
+  </tr>
 </table>
 
 <br />
 
 ### Orchestrator for Mobile
 
-Pilotez depuis votre téléphone les agents qui tournent sur votre ordinateur. Installez l'application pour [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) ou [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Scannez le QR code dans **Settings → Mobile** pour l'associer à votre ordinateur. Elle fonctionne sur le Wi-Fi de la maison comme en déplacement.
+Pilotez depuis votre téléphone les agents qui tournent sur votre ordinateur. Installez l'application pour [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) ou [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Dans l'application de bureau, ouvrez **Settings → Mobile**, cliquez sur **Generate** si nécessaire et scannez le QR code avec votre téléphone. En déplacement, il vous faut un accès à distance à votre ordinateur.
 
 - **Alertes.** Une notification push vous prévient quand un agent a une question ou attend une approbation.
 - **Réponses.** Répondez dans le chat, approuvez la demande ou ouvrez le terminal de l'agent.
@@ -156,7 +159,7 @@ Pilotez depuis votre téléphone les agents qui tournent sur votre ordinateur. I
 
 ### Cloud Agents
 
-Exécutez des workers dans des espaces de travail hébergés plutôt que sur votre machine. Choisissez **New cloud project** puis un dépôt GitHub pour commencer.
+Vous pouvez exécuter des workers dans des espaces de travail hébergés. Si le cloud est disponible, ouvrez **New project** et choisissez **Cloud** ou **Orchestrator Cloud**. Connectez-vous et sélectionnez un dépôt GitHub autorisé.
 
 - **Toujours actif.** Les tâches continuent, même ordinateur portable fermé.
 - **Suivi en direct.** Ouvrez le chat, les fichiers et le terminal depuis l'application de bureau.
@@ -177,7 +180,7 @@ Téléchargez l'application depuis [orchestrator.inc/download](https://orchestra
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Ouvrez Orchestrator.inc et sélectionnez le dépôt qu'il doit gérer. L'application de bureau exécute le daemon pour vous, aucune CLI n'est donc nécessaire. Consultez le [guide d'installation](https://docs.orchestrator.inc/installation) pour configurer les CLI des agents et résoudre les problèmes.
+Ouvrez Orchestrator.inc et sélectionnez le dépôt qu'il doit gérer. L'application de bureau lance le daemon et inclut la CLI `ao`. Consultez le [guide d'installation](https://docs.orchestrator.inc/installation) pour configurer les CLI des agents et résoudre les problèmes.
 
 ## Documentation
 
@@ -218,7 +221,7 @@ Rejoignez [Discord](https://discord.com/invite/UZv7JjxbwG) pour obtenir de l'aid
 
 ## Télémétrie produit
 
-Orchestrator.inc collecte une télémétrie limitée d'usage et de fiabilité, jamais votre code, vos prompts, vos conversations avec les agents ni vos identifiants de connexion. Elle inclut un identifiant d'installation et votre nom d'utilisateur GitHub ; si vous vous connectez à AO Cloud, elle inclut aussi votre identifiant utilisateur AO Cloud et l'adresse e-mail de ce compte, définie une seule fois comme propriété de personne PostHog (jamais lue depuis la configuration git). Désactivez-la entièrement dans Settings > General > Privacy > Share usage analytics, ce qui couvre l'application de bureau, le daemon et un téléphone associé. [Découvrez précisément ce que nous collectons et comment la désactiver](../docs/telemetry.md).
+Orchestrator.inc collecte une télémétrie limitée d'usage et de fiabilité, jamais votre code, vos prompts, vos conversations avec les agents ni vos identifiants de connexion. Elle inclut un identifiant d'installation et votre nom d'utilisateur GitHub ; si vous vous connectez à AO Cloud, elle inclut aussi votre identifiant utilisateur AO Cloud et l'adresse e-mail de ce compte, enregistrée comme propriété de personne dans PostHog (jamais lue depuis la configuration Git). Dans Settings > General > Privacy, désactivez **Share usage analytics** pour arrêter le partage des données d'usage sur l'application de bureau, le daemon et le téléphone associé. L'envoi des rapports d'erreur se désactive séparément avec **Share error events**. [Découvrez précisément ce que nous collectons et comment la désactiver](../docs/telemetry.md).
 
 ## Licence
 

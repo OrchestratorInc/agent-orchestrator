@@ -33,7 +33,7 @@
 
 ## 왜 Orchestrator.inc인가
 
-코딩 에이전트 하나는 작업 하나를 처리할 수 있습니다. 여러 에이전트를 실행하려면 작업을 나누고, 브랜치 충돌을 막고, 모든 변경 사항을 CI, 리뷰, 머지까지 추적해야 합니다. Orchestrator.inc는 이를 위한 로컬 데스크톱 워크스페이스입니다. 모든 작업은 전용 에이전트, 브랜치, worktree를 가지며, 코드는 내 컴퓨터를 벗어나지 않습니다.
+코딩 에이전트 하나는 작업 하나를 처리할 수 있습니다. 여러 에이전트를 실행하려면 작업을 나누고, 브랜치 충돌을 막고, 모든 변경 사항을 CI, 리뷰, 머지까지 추적해야 합니다. Orchestrator.inc는 이를 위한 데스크톱 워크스페이스입니다. 로컬 프로젝트에서는 각 워커가 내 컴퓨터의 별도 Git worktree에서 작업합니다.
 
 ## 기능
 
@@ -61,7 +61,7 @@
 
 #### 지원 에이전트
 
-워커, Chat, 리뷰어 지원 여부는 에이전트마다 다릅니다. 최신 지원 현황은 [에이전트 설정 가이드](https://docs.orchestrator.inc/plugins/agents)를 확인하세요.
+워커, Chat, 리뷰어 지원 여부는 에이전트마다 다릅니다. 최신 지원 현황은 [에이전트 설정 가이드](https://docs.orchestrator.inc/plugins/agents)를 확인하세요. `v0.16.3-rc.1`에서 Freebuff와 Perplexity 지원이 추가되었습니다.
 
 <table>
   <tr valign="middle">
@@ -139,13 +139,16 @@
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/stakpak.png" alt="Stakpak" width="24" height="24" align="middle" /> &nbsp; <b>Stakpak</b></td>
     <td valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/perplexity.svg" alt="Perplexity" width="24" height="24" align="middle" /> &nbsp; <b>Perplexity</b></td>
   </tr>
+  <tr valign="middle">
+    <td colspan="3" valign="middle" nowrap><img src="../frontend/src/renderer/assets/agents/freebuff.png" alt="Freebuff" width="24" height="24" align="middle" /> &nbsp; <b>Freebuff</b></td>
+  </tr>
 </table>
 
 <br />
 
 ### Orchestrator for Mobile
 
-데스크톱에서 실행 중인 에이전트를 휴대폰으로 제어하세요. [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) 또는 [Android](https://play.google.com/store/apps/details?id=aoagents.dev)용 앱을 설치하세요. **Settings → Mobile**의 QR 코드를 스캔해 데스크톱과 페어링하세요. 집 Wi-Fi에서도, 외부에서도 작동합니다.
+데스크톱에서 실행 중인 에이전트를 휴대폰으로 제어하세요. [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) 또는 [Android](https://play.google.com/store/apps/details?id=aoagents.dev)용 앱을 설치하세요. 데스크톱 앱에서 **Settings → Mobile**을 열고 필요하면 **Generate**를 누른 뒤 휴대폰으로 QR 코드를 스캔하세요. 외부에서 사용하려면 컴퓨터에 원격으로 접속할 수 있어야 합니다.
 
 - **알림 받기.** 에이전트에게 질문이 있거나 승인이 필요하면 푸시 알림이 옵니다.
 - **답하기.** 채팅으로 답하거나, 요청을 승인하거나, 에이전트의 터미널을 여세요.
@@ -156,7 +159,7 @@
 
 ### Cloud Agents
 
-워커를 내 컴퓨터가 아닌 호스팅된 작업 공간에서 실행하세요. **New cloud project**를 선택하고 GitHub 저장소를 고르면 시작됩니다.
+호스팅된 작업 공간에서도 워커를 실행할 수 있습니다. 클라우드를 사용할 수 있다면 **New project**에서 **Cloud** 또는 **Orchestrator Cloud**를 선택하세요. 로그인한 뒤 접근이 허용된 GitHub 저장소를 선택하세요.
 
 - **계속 실행.** 노트북을 덮어도 작업이 계속됩니다.
 - **진행 상황 확인.** 데스크톱 앱에서 채팅, 파일, 터미널을 여세요.
@@ -177,7 +180,7 @@
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Orchestrator.inc를 열고 관리할 저장소를 지정하세요. 데스크톱 앱이 데몬을 실행하므로 CLI는 필요하지 않습니다. 에이전트 CLI 설정 및 문제 해결은 [설치 가이드](https://docs.orchestrator.inc/installation)를 참고하세요.
+Orchestrator.inc를 열고 관리할 저장소를 지정하세요. 데스크톱 앱은 데몬을 시작하며 `ao` CLI를 기본으로 제공합니다. 에이전트 CLI 설정 및 문제 해결은 [설치 가이드](https://docs.orchestrator.inc/installation)를 참고하세요.
 
 ## 문서
 
@@ -218,7 +221,7 @@ Orchestrator.inc를 열고 관리할 저장소를 지정하세요. 데스크톱 
 
 ## 제품 텔레메트리
 
-Orchestrator.inc는 제한된 사용 및 안정성 텔레메트리를 수집하며, 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 수집하지 않습니다. 여기에는 설치 ID와 GitHub 사용자 이름이 포함됩니다. AO Cloud에 로그인하면 AO Cloud 사용자 ID와 해당 계정의 이메일 주소도 포함되며, 이는 PostHog person 속성으로 한 번 설정됩니다(git config에서 읽지 않음). Settings > General > Privacy > Share usage analytics에서 모두 끌 수 있으며, 이 설정은 데스크톱, 데몬, 페어링된 휴대폰에 모두 적용됩니다. [수집 항목과 옵트아웃 방법 자세히 보기](../docs/telemetry.md).
+Orchestrator.inc는 제한된 사용 및 안정성 텔레메트리를 수집하며, 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 수집하지 않습니다. 여기에는 설치 ID와 GitHub 사용자 이름이 포함됩니다. AO Cloud에 로그인하면 AO Cloud 사용자 ID와 해당 계정의 이메일 주소도 포함됩니다. 이메일 주소는 PostHog의 사용자 속성으로 설정됩니다(Git 설정에서 읽지 않음). Settings > General > Privacy에서 **Share usage analytics**를 끄면 데스크톱, 데몬, 페어링된 휴대폰의 사용 데이터 공유가 중단됩니다. 오류 보고는 **Share error events**에서 별도로 끌 수 있습니다. [수집 항목과 옵트아웃 방법 자세히 보기](../docs/telemetry.md).
 
 ## 라이선스
 
