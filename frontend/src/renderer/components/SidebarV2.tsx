@@ -1078,11 +1078,6 @@ export const SidebarV2 = memo(function SidebarV2({
 								<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
 									<Package aria-hidden="true" />
 								</SidebarStripButton>
-								{IS_DEV ? (
-									<SidebarStripButton active={selection.isWrapped} label="Wrapped 2026" onClick={selection.goWrapped}>
-										<WandSparkles aria-hidden="true" />
-									</SidebarStripButton>
-								) : null}
 								{threads.supported ? (
 									<SidebarStripButton
 										active={selection.isThreads}
@@ -1241,6 +1236,18 @@ export const SidebarV2 = memo(function SidebarV2({
 					) : null}
 				</SidebarMenu>
 				</>
+				) : IS_DEV ? (
+					<SidebarMenu className="mb-2 gap-1">
+						<SidebarMenuItem>
+							<SidebarTopNavRow
+								active={selection.isWrapped}
+								icon={<WandSparkles aria-hidden="true" />}
+								label="Wrapped"
+								onClick={selection.goWrapped}
+								trailing="2026"
+							/>
+						</SidebarMenuItem>
+					</SidebarMenu>
 				) : null}
 				{/* At the collapsed rail the project list is hidden, so in V2 each
 				    orchestrator stays reachable here as its face. Bounded and
