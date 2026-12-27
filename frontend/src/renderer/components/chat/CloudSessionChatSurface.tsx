@@ -1386,6 +1386,18 @@ export function cloudAnnotationContent(excerpts: readonly ChatDraftExcerptRefere
 	].sort((a, b) => (a.annotationOrder ?? 0) - (b.annotationOrder ?? 0));
 }
 
+/** A queued message's quotes as a steer row reads them, under excerpt.reference. */
+function steerContent(content: readonly ConversationContentSummary[] | undefined): ConversationContentSummary[] | undefined {
+	if (!content?.length) return undefined;
+	return content.map((block) => block.type !== "excerpt" ? block : {
+		type: "excerpt", text: block.text,
+		excerpt: { selectedText: block.text, reference: {
+			id: block.annotationId, order: block.annotationOrder, conversationId: block.sourceConversationId,
+			messageId: block.sourceMessageId, revision: block.sourceRevision, text: block.text, comment: block.comment, snapshot: block.snapshot,
+		} },
+	});
+}
+
 /** A message event's recorded content blocks: the quotes and captures its transcript shows. */
 function eventContent(payload: EventPayload): ConversationContentSummary[] | undefined {
 	if (!Array.isArray(payload.content)) return undefined;
@@ -2108,7 +2120,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const queuedTurnID = queuedSteerTurnID(event);
 			// A queued message with quotes or captures reads as it did in the queue, not as the agent's text.
 			const quoted = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
-			const quotedContent = quoted?.content?.length ? quoted.content : undefined;
+			const quotedContent = steerContent(quoted?.content);
 			const steerText = quotedContent ? quoted!.text : attachments.length > 0 && payload.displayText === "" ? "" : text ?? "";
 			const sentId = queuedTurnID ? sentIds?.get(queuedTurnID) : undefined;
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
@@ -2229,7 +2241,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			detail: {
 				event: "steer", pending: true, text: steerText, origin: "human", clientMessageId: message?.clientMessageId ?? key,
 				...(message
-					? { queuedTurnId: queuedTurnID, cloudAttachments: message.cloudAttachments, mentions: message.mentions, asideId: message.asideId, content: message.content }
+					? { queuedTurnId: queuedTurnID, cloudAttachments: message.cloudAttachments, mentions: message.mentions, asideId: message.asideId, content: steerContent(message.content) }
 					: mentionsOf(payload)),
 			},
 			createdAt: event.createdAt,

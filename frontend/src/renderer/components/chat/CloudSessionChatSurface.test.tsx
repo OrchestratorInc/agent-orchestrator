@@ -6198,12 +6198,12 @@ describe("what this device sends, from the keypress", () => {
 		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
 		await act(async () => { sent[0].resolve({ event: message(4, "turn-2", "Explain this") }); });
 		expect(await outcome).toEqual({ status: "accepted", queuedTurnId: "turn-2" });
-		const quote = [{ type: "excerpt", text: "the cache" }];
+		const quote = [{ type: "excerpt", text: "the cache", annotationId: "bot-reply:m-1", comment: "why?" }];
 		const steered = { turnId: "turn-1", queuedTurnId: "turn-2", text: body.text, clientMessageId: "key-2" };
 		await deliver(message(4, "turn-2", body.text, { displayText: "Explain this", content: quote }),
 			at(5, "chat.turn_steer_requested", steered), at(6, "chat.turn_steered", steered), at(7, "chat.turn_interrupted", { turnId: "turn-2", reason: "steered" }));
 		expect(steers()).toEqual([{ id: "cloud-steer-client-1", turnId: "turn-1", text: "Explain this", pending: false }]);
-		expect(items().find((item) => item.id === "cloud-steer-client-1")).toMatchObject({ detail: { content: [expect.objectContaining({ type: "excerpt", text: "the cache" })] } });
+		expect(items().find((item) => item.id === "cloud-steer-client-1")).toMatchObject({ detail: { content: [expect.objectContaining({ type: "excerpt", text: "the cache", excerpt: expect.objectContaining({ reference: expect.objectContaining({ id: "bot-reply:m-1", comment: "why?" }) }) })] } });
 	});
 
 	it("queues a saved reply with its quote where the control plane cannot steer it from the queue, and refuses one it rejects", async () => {
