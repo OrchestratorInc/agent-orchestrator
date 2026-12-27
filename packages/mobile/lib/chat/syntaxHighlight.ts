@@ -4,7 +4,7 @@ export type SyntaxToken = { text: string; kind: SyntaxTokenKind };
 const LANGUAGE_ALIASES: Record<string, string> = {
 	js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
 	ts: "typescript", tsx: "typescript",
-	py: "python", rs: "rust", sh: "shell", bash: "shell", zsh: "shell",
+	py: "python", pyi: "python", rs: "rust", sh: "shell", bash: "shell", zsh: "shell",
 	yml: "yaml", html: "markup", xml: "markup", md: "markdown",
 };
 
