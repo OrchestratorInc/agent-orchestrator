@@ -32,7 +32,11 @@ export default function ModelSheetRoute() {
 			return agentModelCatalog(client, orgId, agentId).then((models) => cloudModelCatalog(agentId, models));
 		}
 		if (!config || hostConfig(getAppState(), hostId) !== config) return;
-		return refresh ? refreshAgentModels(config, agentId, projectId) : getAgentModels(config, agentId, projectId, signal);
+		if (!refresh) return getAgentModels(config, agentId, projectId, signal);
+		return refreshAgentModels(config, agentId, projectId).then((catalog) => {
+			const discovering = catalog.refreshState === "refreshing" || catalog.refreshState === "queued";
+			return discovering && !catalog.models?.length && !signal.aborted ? getAgentModels(config, agentId, projectId, signal) : catalog;
+		});
 	}, [account, agentId, client, config, getAppState, hostId, isCloud, orgId, projectId]);
 	const picker = usePickerCatalog(scope, read, userFacingError);
 	return <ModelPickerSheet key={scope} {...picker} selected={selected} onClose={() => backOr(router)} onSelect={(value) => takeSheetResult<string>(resultKey)?.(value)} />;

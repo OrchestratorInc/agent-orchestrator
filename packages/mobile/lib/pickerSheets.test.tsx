@@ -67,6 +67,18 @@ it("keeps a refreshed local harness list when its initial read finishes late", a
 	expect(picker().agents.map((agent: { id: string }) => agent.id)).toEqual(["codex"]);
 });
 
+it("keeps polling a cold paired catalog when refresh supersedes the initial discovery", async () => {
+	const old = Promise.withResolvers<unknown>();
+	fixture.api.getAgentModels.mockReturnValueOnce(old.promise).mockResolvedValueOnce(catalog("discovered"));
+	fixture.api.refreshAgentModels.mockResolvedValueOnce({ models: [], refreshState: "refreshing" });
+	await act(async () => { renderer = create(<ModelSheetRoute />); });
+	await act(async () => sheet().onRefresh());
+	await act(async () => old.resolve(catalog("stale")));
+	expect(model()).toBe("discovered");
+	expect(fixture.api.getAgentModels.mock.calls[0][3].aborted).toBe(true);
+	expect(fixture.api.getAgentModels.mock.calls[1][3].aborted).toBe(false);
+});
+
 it.each(["local", CLOUD_HOST_ID])("keeps the newest %s model list through late reads, failures and retry", async (hostId) => {
 	fixture.hostId = hostId;
 	const cloud = hostId === CLOUD_HOST_ID;

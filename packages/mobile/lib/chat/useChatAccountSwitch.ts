@@ -121,7 +121,7 @@ export function useChatAccountSwitch({ cfg, hostId, sessionId, harness, terminat
 			}
 			await refresh();
 		} catch (cause) {
-			if (latest.current?.chat !== chat || latest.current.route !== route || inFlight.current !== request) return;
+			if (latest.current?.chat !== chat || inFlight.current !== request) return;
 			if (isUnreachableError(cause) && await moveStarted(accountId, previousMove) !== false) return;
 			Alert.alert("Couldn't switch account", userFacingError(cause));
 		} finally {
