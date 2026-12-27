@@ -29,6 +29,7 @@ export const NOTIFICATION_KINDS = [
 	{ id: "pr_merged", types: ["pr_merged"] },
 	{ id: "pr_closed", types: ["pr_closed_unmerged"] },
 	{ id: "automations", types: ["automation_run_completed", "automation_run_failed", "automation_run_skipped"] },
+	{ id: "sharing", types: ["share_left", "share_reinvited"] },
 	{ id: "other", types: [] },
 ] as const satisfies readonly { id: string; types: readonly string[] }[];
 

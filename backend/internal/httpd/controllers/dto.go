@@ -125,6 +125,7 @@ type CreateFollowUpRequest struct {
 	MaxAttempts    int    `json:"maxAttempts,omitempty" minimum:"1" maximum:"10" description:"With unless: how many nudges before the item moves to the digest. Default 1."`
 	RelatedRef     string `json:"relatedRef,omitempty" maxLength:"200" description:"The notification, question or digest item a user follow-up is about."`
 	PR             string `json:"pr,omitempty" maxLength:"300" description:"Watch this GitHub pull request, as owner/repo#12 or its link, instead of a worker."`
+	RequestedBy    string `json:"requestedBy,omitempty" enum:"user,orchestrator" description:"Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted."`
 }
 
 // FollowUpResponse is one orchestrator follow-up.
@@ -146,6 +147,9 @@ type FollowUpResponse struct {
 	CreatedAt       time.Time  `json:"createdAt"`
 	ClosedAt        *time.Time `json:"closedAt,omitempty"`
 	FiredReportID   string     `json:"firedReportId,omitempty"`
+	CreatedTurnID   string     `json:"createdTurnId,omitempty" description:"The orchestrator chat turn whose reply set it up. Empty when it was set outside a turn or before the daemon recorded it."`
+	FiredTurnID     string     `json:"firedTurnId,omitempty" description:"The orchestrator chat turn its last firing was delivered into, so that reply can say what woke it."`
+	RequestedBy     string     `json:"requestedBy,omitempty" enum:"user,orchestrator" description:"Whose idea it was. Empty when it was not recorded."`
 }
 
 // ListFollowUpsResponse is a project's follow-ups, oldest first.
@@ -804,6 +808,31 @@ type SessionArchiveSummary struct {
 	ByProject map[string]int `json:"byProject"`
 }
 
+// CloudSpawnRequest is the body of POST /api/v1/cloud-spawns: a session a Cloud
+// session starts on this computer, sent through the relay.
+type CloudSpawnRequest struct {
+	ProjectID       domain.ProjectID    `json:"projectId"`
+	Kind            domain.SessionKind  `json:"kind,omitempty" enum:"worker,orchestrator"`
+	Harness         domain.AgentHarness `json:"harness,omitempty"`
+	Prompt          string              `json:"prompt,omitempty" maxLength:"102400"`
+	Mode            domain.SessionMode  `json:"mode,omitempty" enum:"chat,tui"`
+	DisplayName     string              `json:"displayName,omitempty" maxLength:"100"`
+	Model           string              `json:"model,omitempty" maxLength:"256"`
+	Effort          string              `json:"effort,omitempty" maxLength:"32"`
+	Branch          string              `json:"branch,omitempty"`
+	ClientRequestID string              `json:"clientRequestId,omitempty" maxLength:"128"`
+	// Walled runs the session in the sandbox: Start sessions, not Full access.
+	Walled bool             `json:"walled"`
+	Origin CloudSpawnOrigin `json:"origin"`
+}
+
+// CloudSpawnOrigin is the Cloud session that asked for the start.
+type CloudSpawnOrigin struct {
+	SessionID   string `json:"sessionId" minLength:"1" maxLength:"128"`
+	Name        string `json:"name" maxLength:"200"`
+	ProjectName string `json:"projectName" maxLength:"200"`
+}
+
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
 	ClientRequestID string `json:"clientRequestId,omitempty" maxLength:"128"`
@@ -818,14 +847,14 @@ type SpawnSessionRequest struct {
 	// Isolation is where a subagent works: its parent's folder (shared, the
 	// default) or its own worktree at the parent's commit.
 	Isolation string `json:"isolation,omitempty" enum:"shared,worktree"`
-	// SenderSessionID is the session whose agent starts a subagent. The result
-	// is sent to the parent only when it is the parent; any other caller reads
-	// it from subagent-result.
+	// SenderSessionID is the session whose agent starts this one, and wrote its
+	// prompt. A subagent's result is sent to the parent only when it is the
+	// parent; any other caller reads it from subagent-result.
 	SenderSessionID domain.SessionID `json:"senderSessionId,omitempty"`
 	// AwaitResult says the sender reads the subagent's result itself, so it
 	// need not be able to receive it.
 	AwaitResult bool                `json:"awaitResult,omitempty"`
-	Harness     domain.AgentHarness `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
+	Harness     domain.AgentHarness `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity,freebuff"`
 	Branch      string              `json:"branch,omitempty"`
 	// BaseBranch starts the session's branch from this branch instead of the
 	// project's default, to stack its work on another pull request.
@@ -860,6 +889,10 @@ type SpawnSessionRequest struct {
 	// write a file in its artifact directory instead of opening a PR. Omitted is
 	// the ordinary task flow.
 	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	// BrowserTemporary opens the session's browser signed out, separate from every
+	// other session, and cleared when the session ends. A profile the user picks
+	// for the session still wins.
+	BrowserTemporary bool `json:"browserTemporary,omitempty"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -1692,12 +1725,20 @@ type CleanupSessionsResponse struct {
 	Skipped     []CleanupSkippedSession `json:"skipped"`
 }
 
+// MessageSenderHost is a sender on another machine (ao send --host), as cooperative attribution like senderSessionId.
+type MessageSenderHost struct {
+	HostID    string `json:"hostId" minLength:"1" maxLength:"128"`
+	SessionID string `json:"sessionId" minLength:"1" maxLength:"128"`
+	ProjectID string `json:"projectId,omitempty" maxLength:"128"`
+}
+
 // SendSessionMessageRequest is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageRequest struct {
 	// SenderSessionID is cooperative loopback attribution, not authentication.
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
-	Message         string `json:"message" minLength:"1" maxLength:"4096"`
+	SenderSessionID string             `json:"senderSessionId,omitempty"`
+	SenderName      string             `json:"senderName,omitempty" maxLength:"60"`
+	Message         string             `json:"message" minLength:"1" maxLength:"4096"`
+	SenderHost      *MessageSenderHost `json:"senderHost,omitempty"`
 	// UserAuthored marks content written directly by the user but delivered via
 	// AO's automation relay, such as inline document feedback.
 	UserAuthored bool `json:"userAuthored,omitempty"`
@@ -1713,6 +1754,9 @@ type SendSessionMessageResponse struct {
 	SessionID domain.SessionID `json:"sessionId"`
 	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
+	// Delivery is what the daemon knew about the message when it answered. It is
+	// omitted by older daemons; a client treats that as accepted.
+	Delivery string `json:"delivery,omitempty" enum:"seen_active,dispatched,queued,accepted" description:"What the daemon knew when it answered: seen_active, a terminal agent was seen taking the message up; dispatched, a Chat turn was started with it, which the provider can still refuse; queued, it is held behind the running turn, a sleeping session, or an interface handoff, and its delivery is not confirmed; accepted, it was written or recorded with no signal that the agent took it up. None of these means the agent acted on it."`
 }
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
@@ -1725,7 +1769,7 @@ type DelegateTaskRequest struct {
 	// BaseBranch starts the worker from this branch instead of the project's
 	// default, to stack its work on another pull request.
 	BaseBranch string              `json:"baseBranch,omitempty" maxLength:"255"`
-	Agent      domain.AgentHarness `json:"agent,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,fake"`
+	Agent      domain.AgentHarness `json:"agent,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity,freebuff,fake"`
 	Model      string              `json:"model,omitempty" maxLength:"256"`
 	// Effort is an explicit, provider-advertised model tuning override. Nil
 	// inherits the project default; an empty string selects the provider default.
@@ -2567,6 +2611,17 @@ type AgentModelsRefreshQuery struct {
 // AgentModelsResponse is the normalized model picker for one agent.
 type AgentModelsResponse = ports.AgentModelCatalog
 
+// AgentModelEffortsQuery selects one advertised model whose reasoning levels
+// to probe. The probe is independent from model discovery and never changes
+// the saved model list.
+type AgentModelEffortsQuery struct {
+	Model     string `query:"model" required:"true" description:"Model ID from the agent's catalog whose advertised reasoning levels to probe."`
+	ProjectID string `query:"projectId,omitempty" description:"Ignored: effort probes are device-local and never depend on a project or cloud credential scope."`
+}
+
+// AgentModelEffortsResponse is the reasoning levels one selected model advertised.
+type AgentModelEffortsResponse = ports.AgentModelEfforts
+
 // ListUsageSessionsQuery is the query string accepted by GET
 // /api/v1/usage/sessions.
 type ListUsageSessionsQuery struct {
@@ -2892,7 +2947,7 @@ type GitHubAuthRequirementResponse = systemcheck.Requirement
 
 // InstallTargetParam is the {target} path parameter for /system/install routes.
 type InstallTargetParam struct {
-	Target string `path:"target" enum:"tmux,gh,claude,codex,opencode,opencode-v2,copilot,cloudflared,cua-driver" description:"Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver."`
+	Target string `path:"target" enum:"gh,claude,codex,opencode,opencode-v2,copilot,cloudflared,cua-driver" description:"Install target identifier: gh, claude, codex, opencode, opencode-v2, copilot, cloudflared, or cua-driver."`
 }
 
 // ComputerUseStatusQuery narrows GET /api/v1/computer-use/status to in-memory
@@ -3243,6 +3298,7 @@ type OpenShellTerminalRequest struct {
 	Title         string `json:"title,omitempty" description:"Tab title for the new shell, for a client that already shows its tab. Trimmed; omitted or empty numbers it after the existing shells (Terminal N)."`
 	Cols          int    `json:"cols,omitempty" description:"Initial terminal columns. With rows, the shell starts immediately at this grid instead of waiting for the client to attach (startOnAttach is then ignored)."`
 	Rows          int    `json:"rows,omitempty" description:"Initial terminal rows. See cols."`
+	Agent         string `json:"agent,omitempty" description:"Coding agent (harness id, such as claude-code or codex) to start in the new shell once it reaches its first prompt. Quitting the agent leaves the shell open. Needs bash, zsh, sh or fish (on Windows: PowerShell, Command Prompt, bash or sh). Chat-only agents are refused."`
 }
 
 // UpdateShellTerminalRequest is the body of PATCH /api/v1/shell-terminals/{handleId}.
@@ -4045,7 +4101,35 @@ type RegisterPushDeviceRequest struct {
 	Token      string `json:"token,omitempty" description:"Expo push token, e.g. ExponentPushToken[...]. Optional: omitted when the phone has no push token yet."`
 	Platform   string `json:"platform,omitempty" enum:"ios,android" description:"Device platform."`
 	DeviceName string `json:"deviceName,omitempty" description:"Human-friendly device label."`
-	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; used in OS push notification titles."`
+	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; shown in OS push notifications."`
+	OnlyHost   bool   `json:"onlyHost,omitempty" description:"This phone is paired with no other host, so its push notifications leave the host's name out."`
+	// Optional so a tokenless identity announce, and builds without the phone's
+	// notification settings, leave the stored choice alone.
+	Notifications *PushDeviceNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification."`
+}
+
+// PushDeviceNotifications is which of a daemon's notifications a phone wants pushed.
+type PushDeviceNotifications struct {
+	Enabled    bool     `json:"enabled" description:"False when the phone has muted this machine: none of its notifications are pushed."`
+	MutedKinds []string `json:"mutedKinds,omitempty" maxItems:"32" itemMinLength:"1" itemMaxLength:"64" description:"Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters."`
+
+	enabledPresent bool
+}
+
+// UnmarshalJSON tells an omitted or null enabled from an explicit false, which
+// stops every push from this machine.
+func (n *PushDeviceNotifications) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Enabled    *bool    `json:"enabled"`
+		MutedKinds []string `json:"mutedKinds"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	n.Enabled = wire.Enabled != nil && *wire.Enabled
+	n.enabledPresent = wire.Enabled != nil
+	n.MutedKinds = wire.MutedKinds
+	return nil
 }
 
 // PushDeviceResponse is the stored view of a registered push device.
@@ -4117,6 +4201,19 @@ type SendConversationMessageRequest struct {
 	FileReferences  []ConversationFileReferenceRequest    `json:"fileReferences,omitempty"`
 	// Continuation marks the user's request to continue an interrupted task.
 	Continuation bool `json:"continuation,omitempty"`
+	// BotMentions are the other orchestrators picked in the composer. The message
+	// is also sent to each. Only a picked mention goes here, never text naming one.
+	BotMentions []ConversationBotMentionRequest `json:"botMentions,omitempty" maxItems:"5"`
+}
+
+// ConversationBotMentionRequest names one mentioned orchestrator by its project.
+type ConversationBotMentionRequest struct {
+	ProjectID domain.ProjectID `json:"projectId"`
+	// Name is what the composer showed, used to say which orchestrator was removed.
+	Name string `json:"name,omitempty"`
+	// Host is the name of the user's other machine the orchestrator runs on.
+	// The desktop delivers to it; the daemon only tells this chat's orchestrator.
+	Host string `json:"host,omitempty" maxLength:"200"`
 }
 
 // ResolveFileReferenceResponse describes the current availability of captured source.
@@ -4179,6 +4276,44 @@ type ProviderSwitchResponse struct {
 	// SwitchPending says Message is queued behind the agent still working and the
 	// switch has not run yet. A retry of that message says so too.
 	SwitchPending bool `json:"switchPending,omitempty"`
+}
+
+// SwitchAndContinueConfigOptionRequest sets one provider-owned config option
+// during an explicit switch-and-continue action.
+type SwitchAndContinueConfigOptionRequest struct {
+	Value   string `json:"value,omitempty"`
+	Enabled *bool  `json:"enabled,omitempty"`
+}
+
+// SwitchAndContinueConversationRequest switches the active model, settings, or
+// agent mid-turn and continues the interrupted task without discarding queued messages.
+type SwitchAndContinueConversationRequest struct {
+	ExpectedTurnID    string                                          `json:"expectedTurnId" minLength:"1"`
+	IdempotencyKey    string                                          `json:"idempotencyKey" minLength:"1" maxLength:"200"`
+	TargetHarness     string                                          `json:"targetHarness,omitempty" maxLength:"64"`
+	Model             string                                          `json:"model,omitempty" maxLength:"200"`
+	ReasoningEffort   string                                          `json:"reasoningEffort,omitempty" maxLength:"64"`
+	FastMode          *bool                                           `json:"fastMode,omitempty"`
+	PlanMode          *bool                                           `json:"planMode,omitempty"`
+	PermissionMode    string                                          `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	Ultracode         bool                                            `json:"ultracode,omitempty"`
+	AutoCompactWindow string                                          `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
+	ConfigOptions     map[string]SwitchAndContinueConfigOptionRequest `json:"configOptions,omitempty"`
+}
+
+// SwitchAndContinueConversationResponse describes the applied settings and any
+// continuation turn dispatched ahead of preserved queued messages.
+type SwitchAndContinueConversationResponse struct {
+	Status               string                             `json:"status"`
+	Harness              string                             `json:"harness"`
+	Outcome              string                             `json:"outcome" enum:"switched_and_continued,switched_without_continuation,already_completed,continuation_failed"`
+	AlreadyApplied       bool                               `json:"alreadyApplied,omitempty"`
+	Continued            bool                               `json:"continued"`
+	PreservedQueuedCount int                                `json:"preservedQueuedCount"`
+	Turn                 *SendConversationMessageResponse   `json:"turn,omitempty"`
+	Settings             ConversationTurnSettingsPayload    `json:"settings"`
+	ConfigOptions        []ConversationConfigOptionResponse `json:"configOptions,omitempty"`
+	Warnings             []string                           `json:"warnings,omitempty"`
 }
 
 // SessionHistoryQuery pages GET /api/v1/sessions/{sessionId}/history.
@@ -4257,10 +4392,13 @@ type SteerConversationRequest struct {
 	Text string `json:"text"`
 	// SenderSessionID identifies the AO session that authored an automation steer.
 	// It is optional so older callers and in-app human steering remain unchanged.
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
+	SenderSessionID string             `json:"senderSessionId,omitempty"`
+	SenderName      string             `json:"senderName,omitempty" maxLength:"60"`
+	SenderHost      *MessageSenderHost `json:"senderHost,omitempty"`
 	// Attachments are native image prompt blocks delivered with the correction.
 	Attachments []ConversationImageContentRequest `json:"attachments,omitempty"`
+	// Excerpts are chat selections the correction replies to, verified as on a send.
+	Excerpts []ConversationExcerptReferenceRequest `json:"excerpts,omitempty"`
 	// ClientMessageID makes a retry idempotent at AO's durable daemon boundary. The
 	// provider does not promise to honor this handle, so AO reserves it before I/O
 	// and replays only a known result on every later request.
@@ -4471,6 +4609,41 @@ type ResolveConversationInputRequest struct {
 	Content map[string]any `json:"content,omitempty"`
 }
 
+// AskConversationQuestionsRequest is an agent's ask_user call: questions to
+// show in the chat's question card.
+type AskConversationQuestionsRequest struct {
+	Questions []AskConversationQuestion `json:"questions"`
+}
+
+// AskConversationQuestion is one question of an ask_user call.
+type AskConversationQuestion struct {
+	Question    string                          `json:"question"`
+	Header      string                          `json:"header,omitempty"`
+	Options     []AskConversationQuestionOption `json:"options,omitempty"`
+	MultiSelect bool                            `json:"multiSelect,omitempty"`
+}
+
+// AskConversationQuestionOption is one choice a question offers.
+type AskConversationQuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+}
+
+// AskConversationQuestionsResponse is the user's answer, a skip, or pending
+// when the user has not answered within the wait; a pending question's answer
+// is sent to the agent as the user's next message.
+type AskConversationQuestionsResponse struct {
+	Status    string                          `json:"status" enum:"answered,skipped,pending"`
+	RequestID string                          `json:"requestId,omitempty"`
+	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
+}
+
+// AskConversationQuestionAnswer is the user's answers to one question.
+type AskConversationQuestionAnswer struct {
+	Question string   `json:"question"`
+	Answers  []string `json:"answers"`
+}
+
 // CompactConversationResponse reports a compaction the provider accepted.
 //
 // Accepted, not finished. The provider takes the request and does the work as its
@@ -4490,10 +4663,12 @@ type CompactConversationResponse struct {
 
 // ConversationTurnResponse is one request and the work that followed it.
 type ConversationTurnResponse struct {
-	ResetContext   bool   `json:"resetContext,omitempty"`
-	ID             string `json:"id"`
-	State          string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
-	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	ResetContext    bool   `json:"resetContext,omitempty"`
+	ID              string `json:"id"`
+	State           string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
+	ProviderTurnID  string `json:"providerTurnId,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	// SwitchTo is the agent a queued turn waits to switch to: its message was sent
 	// to that agent while another was working. The turns queued behind it run there.
 	SwitchTo string `json:"switchTo,omitempty"`
@@ -4635,6 +4810,7 @@ type ConversationMessageResponse struct {
 	SenderSessionID   string                               `json:"senderSessionId,omitempty"`
 	SenderProjectID   string                               `json:"senderProjectId,omitempty"`
 	SenderDisplayName string                               `json:"senderDisplayName,omitempty"`
+	SenderHost        *MessageSenderHost                   `json:"senderHost,omitempty"`
 	// ClientMessageID echoes the sender's idempotency key so a client can match its
 	// local echo to this row without comparing text or clocks.
 	ClientMessageID string `json:"clientMessageId,omitempty"`
@@ -4708,9 +4884,11 @@ type ConversationActivityResponse struct {
 type ConversationSnapshotResponse struct {
 	ContinueTurnID string `json:"continueTurnId"`
 	// SupportsExcerpts advertises daemon-owned source verification separately from
-	// provider capabilities. Older daemons silently ignore the excerpts input.
+	// provider capabilities. Older daemons silently ignore the excerpts input,
+	// so SupportsSteerExcerpts says a steer may carry them too.
 	SupportsExcerpts           bool   `json:"supportsExcerpts,omitempty"`
 	SupportsFileReferences     bool   `json:"supportsFileReferences,omitempty"`
+	SupportsSteerExcerpts      bool   `json:"supportsSteerExcerpts,omitempty"`
 	ConversationID             string `json:"conversationId"`
 	ActiveBranchID             string `json:"activeBranchId,omitempty"`
 	BranchedFromEarlierMessage bool   `json:"branchedFromEarlierMessage"`
@@ -5549,7 +5727,7 @@ type AgentAccountUsageQuery struct {
 // AgentAccountResponse is one account with its latest readings.
 type AgentAccountResponse struct {
 	ID       string                      `json:"id"`
-	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
+	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode"`
 	// Harness is the agent that runs on the account, so a client matches a
 	// session's harness to its accounts without its own copy of the providers.
 	Harness domain.AgentHarness `json:"harness,omitempty"`
@@ -5598,7 +5776,7 @@ type AgentAccountsResponse struct {
 // background and the app follows it as a UI login (its authOperationId). A
 // setup token is saved at once.
 type StartAgentAccountLoginRequest struct {
-	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
+	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode"`
 	// Method is the sign-in method; Secret its credential when it takes one
 	// (a setup token, an OpenAI API key or access token).
 	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token,cloud_project"`
@@ -5645,7 +5823,7 @@ type ReplaceAgentAccountAPIKeyRequest struct {
 type StartAgentAccountLoginResponse struct {
 	// OperationID verifies or cancels the sign-in; empty when Account is set.
 	OperationID string                      `json:"operationId,omitempty"`
-	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
+	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy,opencode"`
 	// ShellTerminal is a sign-in running in a terminal. AuthOperationID is one
 	// running in the background, read and answered through the harness's
 	// /auth/operations routes. Account is the account a setup token saved.
@@ -5703,9 +5881,10 @@ type AgentAccountUsageByModel struct {
 
 // SessionAgentAccountsResponse is the account a session uses per provider.
 type SessionAgentAccountsResponse struct {
-	Claude string `json:"claude,omitempty"`
-	Codex  string `json:"codex,omitempty"`
-	Agy    string `json:"agy,omitempty"`
+	Claude   string `json:"claude,omitempty"`
+	Codex    string `json:"codex,omitempty"`
+	Agy      string `json:"agy,omitempty"`
+	Opencode string `json:"opencode,omitempty"`
 }
 
 // SwitchSessionAgentAccountRequest moves a session to another account.
@@ -5729,10 +5908,12 @@ type SessionImportResponse struct {
 // DictationStatusResponse reports local model readiness.
 type DictationStatusResponse = dictation.Status
 
-// DictationRequest changes a catalog model, releases it, or cancels its installation.
+// DictationRequest changes a catalog model, releases it, cancels its installation, or sets the shared language.
 type DictationRequest struct {
-	Action string `json:"action" enum:"install,select,delete,cancel,unload"`
-	Model  string `json:"model,omitempty"`
+	Action   string `json:"action" enum:"install,select,delete,cancel,unload,language"`
+	Model    string `json:"model,omitempty"`
+	Language string `json:"language,omitempty"`
+	IfUnset  bool   `json:"ifUnset,omitempty"`
 }
 
 // SessionForkOptionsResponse is the body of GET /sessions/{sessionId}/fork-options.
@@ -5924,10 +6105,26 @@ type MovePreviewResponse struct {
 	Branch        string             `json:"branch"`
 	DefaultBranch string             `json:"defaultBranch,omitempty" description:"The repository's default branch: the project's configured one, else origin's. Absent when neither is known."`
 	Changes       []MoveChange       `json:"changes"`
+	Repositories  []MovePreviewRepo  `json:"repositories,omitempty" description:"Every repository the move carries, the main one first, for a session of several."`
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
 	// Artifacts are outside the worktree, so a move carries none of them.
 	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
+}
+
+// MovePreviewQuery asks about a session of several repositories.
+type MovePreviewQuery struct {
+	Repositories bool `query:"repositories,omitempty" description:"True when the caller carries every repository of the session. Without it a session of several is refused with MOVE_UNSUPPORTED_PROJECT."`
+}
+
+// MovePreviewRepo is one repository a move of several would carry.
+type MovePreviewRepo struct {
+	RepoKey       string `json:"repoKey" description:"Lower-case github.com/<owner>/<name>."`
+	URL           string `json:"url"`
+	Directory     string `json:"directory" description:"The folder the session has it in."`
+	Main          bool   `json:"main,omitempty"`
+	DefaultBranch string `json:"defaultBranch,omitempty"`
+	Changed       bool   `json:"changed" description:"The move pushes its branch. One with nothing its origin lacks goes by its commit alone."`
 }
 
 // MoveTranscriptInfo says whether a move would carry the agent's conversation
@@ -5953,7 +6150,8 @@ type MoveChange struct {
 	Status string `json:"status" enum:"added,modified,deleted"`
 	// Untracked marks an added file git did not track, which the user may not
 	// expect the move to commit and push.
-	Untracked bool `json:"untracked,omitempty"`
+	Untracked  bool   `json:"untracked,omitempty"`
+	Repository string `json:"repository,omitempty"`
 }
 
 // MoveExportRequest asks this machine to push a stopped session for a move to
@@ -5964,6 +6162,23 @@ type MoveExportRequest struct {
 	// SourceLabel is this machine's name as the user knows it, for the note
 	// and the WIP commit.
 	SourceLabel string `json:"sourceLabel,omitempty" maxLength:"100"`
+	// ArtifactsCopied says the app copies the session's artifact files to
+	// Orchestrator Cloud too, so the handoff note does not say they stay here.
+	ArtifactsCopied bool `json:"artifactsCopied,omitempty"`
+	Repositories    bool `json:"repositories,omitempty"`
+}
+
+// MoveArtifactsResponse lists a session's artifact files for a move.
+type MoveArtifactsResponse struct {
+	Files []MoveArtifactFile `json:"files"`
+}
+
+// MoveArtifactFile is one artifact file of a session that moves.
+type MoveArtifactFile struct {
+	Path       string    `json:"path" description:"Relative to the session's artifact directory, with / between folders."`
+	Size       int64     `json:"size"`
+	ModifiedAt time.Time `json:"modifiedAt"`
+	Registered bool      `json:"registered" description:"The agent registered the file, or a bundle that holds it, as a deliverable."`
 }
 
 // MoveExportResponse is the pushed session: the manifest and handoff note
@@ -5987,6 +6202,15 @@ type MoveImportRequest struct {
 	// Transcript is the agent's conversation from Orchestrator Cloud's
 	// move/export; the session resumes it instead of the note.
 	Transcript *MoveImportTranscript `json:"transcript,omitempty"`
+	// Artifacts are the session's artifact files, which the app downloaded to
+	// this move's folder in the data directory first.
+	Artifacts []MoveImportArtifact `json:"artifacts,omitempty"`
+}
+
+// MoveImportArtifact is an artifact file that moved here with its session.
+type MoveImportArtifact struct {
+	Path       string `json:"path" minLength:"1"`
+	Registered bool   `json:"registered,omitempty"`
 }
 
 // MoveImportTranscript is an agent conversation an Orchestrator Cloud sandbox kept.
@@ -6000,14 +6224,15 @@ type MoveImportTranscript struct {
 // MoveTargetsQuery names the repository and branch a session from
 // Orchestrator Cloud would move into.
 type MoveTargetsQuery struct {
-	RepoKey string `query:"repoKey" required:"true" description:"The repository's key, lower-case github.com/<owner>/<name>."`
-	Branch  string `query:"branch" required:"true" description:"The branch the session continues on."`
+	RepoKey []string `query:"repoKey" required:"true" description:"The repository's key, lower-case github.com/<owner>/<name>; repeated for a session of several, which lists the workspace projects with exactly those."`
+	Branch  string   `query:"branch" required:"true" description:"The branch the session continues on."`
 }
 
 // MoveTargetsResponse lists the projects here a session from Orchestrator
 // Cloud could move into.
 type MoveTargetsResponse struct {
-	Targets []MoveTargetView `json:"targets"`
+	Targets      []MoveTargetView `json:"targets"`
+	Repositories bool             `json:"repositories,omitempty" description:"Every repoKey was taken into account."`
 }
 
 // MoveTargetView is one project; refusal says why the session cannot move into it.
@@ -6030,6 +6255,7 @@ type MoveImportResponse struct {
 	Session                SessionView `json:"session"`
 	Warnings               []string    `json:"warnings,omitempty"`
 	ConversationIncomplete bool        `json:"conversationIncomplete,omitempty" description:"The conversation, or its subagent transcripts and saved tool output, came with the move but was not placed here. The source holds the only full copy, so keep it."`
+	ArtifactsMissing       []string    `json:"artifactsMissing,omitempty" description:"The paths in the request's artifacts the session does not have here."`
 }
 
 // MoveCompleteRequest records the AO Cloud session the session moved to.
@@ -6062,6 +6288,7 @@ type DevicePlatformStatus struct {
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
 	Phones    bool   `json:"phones,omitempty" description:"Set when only connected phones can be used: adb is installed but the emulator tools are not."`
+	CanCreate bool   `json:"canCreate,omitempty" description:"Set when opening with own can make a new simulator or emulator of this platform."`
 }
 
 // DeviceSummary is one iOS Simulator, Android Emulator or connected phone.
@@ -6074,6 +6301,7 @@ type DeviceSummary struct {
 	Physical bool   `json:"physical,omitempty" description:"A real phone connected to this machine, not a simulator or emulator."`
 	Problem  string `json:"problem,omitempty" enum:"unauthorized,offline,disconnected,no_permission" description:"Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, it is no longer connected, or Linux does not let this user open it (no udev rule)."`
 	Wireless bool   `json:"wireless,omitempty" description:"A connected phone reached over Wireless debugging rather than a cable."`
+	MadeFor  string `json:"madeFor,omitempty" description:"In the device list: the session Orchestrator made this simulator or emulator for. Opening with own answers that session with it."`
 }
 
 // WirelessPairingView is a QR code an Android phone scans to pair over Wireless
@@ -6118,7 +6346,7 @@ type DeviceLease struct {
 
 // DeviceStatusResponse is the body of GET /api/v1/devices.
 type DeviceStatusResponse struct {
-	Available bool                   `json:"available" description:"Whether devices are available: the desktop app's Developer mode is on. While false, only status, a session's lease and releasing a device are served."`
+	Available bool                   `json:"available" description:"Always true. Phone apps released before devices left Developer mode show them only when it is."`
 	Enabled   bool                   `json:"enabled" description:"Whether the user turned device support on."`
 	State     string                 `json:"state" enum:"off,installing,ready,error"`
 	Error     string                 `json:"error,omitempty"`
@@ -6132,15 +6360,34 @@ type DeviceStatusQuery struct {
 	Summary bool `query:"summary,omitempty" description:"When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on."`
 }
 
-// DeviceAvailabilityRequest turns devices on or off; the desktop app sends its
-// Developer mode.
-type DeviceAvailabilityRequest struct {
-	Enabled *bool `json:"enabled"`
+// StorageItem is one thing on this computer's disk its user can delete.
+type StorageItem struct {
+	Kind         string     `json:"kind" enum:"simulator,emulator,session,build" description:"session is the installed packages and app builds in a session's folder. build is a debug app saved for a project's sessions, named by its platform."`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Detail       string     `json:"detail,omitempty" description:"A device's OS version, or the id of a session's or build's project."`
+	Bytes        *int64     `json:"bytes,omitempty" description:"What deleting it frees. Absent until measured."`
+	UsedAt       *time.Time `json:"usedAt,omitempty"`
+	State        string     `json:"state" enum:"free,in_use,running" description:"Only a free item can be deleted."`
+	SessionID    string     `json:"sessionId,omitempty" description:"The session that holds the device, else the one it was made for."`
+	SessionTitle string     `json:"sessionTitle,omitempty"`
+	Ended        bool       `json:"ended,omitempty" description:"The files of a session that ended."`
+	DeletesAt    *time.Time `json:"deletesAt,omitempty" description:"When Orchestrator deletes a device it made for a session that ended."`
 }
 
-// DeviceAvailabilityResponse is whether devices are now available.
-type DeviceAvailabilityResponse struct {
-	Enabled bool `json:"enabled"`
+// StorageResponse is the body of GET /api/v1/storage.
+type StorageResponse struct {
+	FreeBytes  int64             `json:"freeBytes" description:"0 when it cannot be read."`
+	TotalBytes int64             `json:"totalBytes"`
+	Measuring  bool              `json:"measuring" description:"Session folders are still being measured: read again shortly."`
+	Items      []StorageItem     `json:"items"`
+	Errors     map[string]string `json:"errors" description:"Why the items of a kind could not be read, by kind."`
+}
+
+// StorageDeleteRequest names the item to delete.
+type StorageDeleteRequest struct {
+	Kind string `json:"kind" enum:"simulator,emulator,session,build"`
+	ID   string `json:"id"`
 }
 
 // SessionDeviceResponse carries a session's lease, null when it has none.
@@ -6149,6 +6396,23 @@ type SessionDeviceResponse struct {
 	// Leases is every device the session holds, at most one per platform,
 	// oldest first. Set by GET; actions answer with the lease they acted on.
 	Leases []DeviceLease `json:"leases,omitempty" description:"Every device the session holds (at most one per platform), oldest first. Set when reading the session's device."`
+	// Build and DevServer are what an install or launch did with them.
+	Build     *DeviceBuild     `json:"build,omitempty" description:"The build an install used. Set when installing."`
+	DevServer *DeviceDevServer `json:"devServer,omitempty" description:"The dev server a launch pointed the app at. Set when launching with devServerPort."`
+}
+
+// DeviceBuild is what an install did with a build saved for other sessions.
+type DeviceBuild struct {
+	Reused    bool       `json:"reused" description:"The app was one saved from an earlier install."`
+	SavedAt   *time.Time `json:"savedAt,omitempty" description:"When the reused app was saved."`
+	Shared    bool       `json:"shared" description:"The app was saved for the project's other sessions."`
+	NotShared string     `json:"notShared,omitempty" description:"Why an app that could have been saved was not."`
+}
+
+// DeviceDevServer is the dev server an app was pointed at.
+type DeviceDevServer struct {
+	Port      int  `json:"port"`
+	Answering bool `json:"answering" description:"Something listens on the port."`
 }
 
 // DevicePlatformQuery names which of a session's devices a read means. Omitted,
@@ -6157,25 +6421,34 @@ type DevicePlatformQuery struct {
 	Platform string `query:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices: ios or android."`
 }
 
-// OpenSessionDeviceRequest narrows the device a session wants. Both fields
-// are optional: the resolver picks from the project and this machine. A
+// OpenSessionDeviceRequest narrows the device a session wants. Every field
+// is optional: the resolver picks from the project and this machine. A
 // session holds one device per platform, so opening the other platform adds
 // one; with no platform named it reopens the session's only device.
 type OpenSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android"`
 	DeviceID string `json:"deviceId,omitempty" description:"Simulator UDID, emulator serial, or device name."`
+	Own      bool   `json:"own,omitempty" description:"Open a simulator or emulator made for this session, making it if there is none."`
+	Model    string `json:"model,omitempty" description:"Like own, for one of this model, such as iPhone 17 Pro or Pixel 9."`
 }
 
-// InstallSessionDeviceRequest installs a built app on the session's device.
+// InstallSessionDeviceRequest installs a built app on the session's device, or
+// with no path one the project saved from an earlier install.
 type InstallSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
-	Path     string `json:"path" minLength:"1" description:"Absolute path to a .app bundle (iOS) or .apk (Android)."`
+	Path     string `json:"path,omitempty" description:"Absolute path to a .app bundle (iOS) or .apk (Android). Without it, the build saved for this fingerprint is installed."`
+	// Fingerprint and Toolchain say which saved build fits.
+	Fingerprint string `json:"fingerprint,omitempty" description:"Expo fingerprint of the app's native code for the device's platform. Required without a path."`
+	Toolchain   string `json:"toolchain,omitempty" description:"Xcode build version that makes the session's iOS apps, such as 27C47."`
+	Private     bool   `json:"private,omitempty" description:"Do not save this build for the project's other sessions."`
 }
 
 // LaunchSessionDeviceRequest starts an installed app.
 type LaunchSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
 	AppID    string `json:"appId" minLength:"1" description:"Bundle identifier (iOS) or package name (Android)."`
+	// DevServerPort is on this machine; the address is cleared when the device is released.
+	DevServerPort int `json:"devServerPort,omitempty" minimum:"1" maximum:"65535" description:"Port of the app's dev server on this machine, for a debug app."`
 }
 
 // SetSessionDeviceQualityRequest sets how much the session's device stream costs the link.

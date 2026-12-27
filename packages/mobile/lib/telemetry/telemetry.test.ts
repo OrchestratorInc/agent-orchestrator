@@ -423,3 +423,17 @@ describe("createMobileTelemetry", () => {
 		});
 	});
 });
+
+describe("an event sent later than it happened", () => {
+	it("carries its own time, and only then", () => {
+		const sent: unknown[][] = [];
+		const { client } = fakeClient();
+		const t = createMobileTelemetry({ ...client, capture: (...args) => void sent.push(args) }, {});
+		t.capture(MOBILE_EVENTS.journeyStep, { screen: "board", step_number: 1, session_id: "s1" }, 1_000);
+		t.capture(MOBILE_EVENTS.active);
+		expect(sent[0][1]).toMatchObject({ screen: "board", step_number: 1 });
+		expect(sent[0][1]).not.toHaveProperty("session_id");
+		expect(sent[0][2]).toEqual({ timestamp: new Date(1_000) });
+		expect(sent[1]).toHaveLength(2);
+	});
+});

@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { LayoutDashboard, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
 import type { OpenTargetId } from "../../shared/editor-handoff";
+import { useSettings } from "../hooks/useSettings";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -20,6 +21,7 @@ import {
 } from "../types/workspace";
 import { useWorkspaceScope, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { focusedPaneSessionId, useFocusedPaneSessionId } from "../lib/session-pane-target";
 import {
 	clearTerminateSessionState,
 	useProjectTerminateSessionStates,
@@ -75,6 +77,7 @@ export function SessionTopbarActions({
 	// /sessions/$sessionId route still resolves its project.
 	const projectId = session?.workspaceId ?? params.projectId;
 	const project = workspaceScope?.project;
+	const { settings } = useSettings(undefined, false);
 	const orchestrator = workspaceScope?.orchestrator;
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
@@ -128,7 +131,7 @@ export function SessionTopbarActions({
 			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
 			{/* A worker's way back to its orchestrator leads the row. */}
-			{!isOrchestrator && supportsProjectActions ? (
+			{!isOrchestrator && supportsProjectActions && settings?.orchestratorMode !== "v2" ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex" style={noDragStyle}>
@@ -316,6 +319,7 @@ export function SessionArchiveShortcut({
 	const queryClient = useQueryClient();
 	const kill = useTerminateSession();
 	const { error, isPending } = useTerminateSessionState(session.id, session.hostId);
+	const paneFocused = useFocusedPaneSessionId(session.id) !== undefined;
 
 	const confirmKill = ({ deleteArtifacts }: SessionArchiveChoice) => {
 		setConfirmOpen(false);
@@ -323,11 +327,13 @@ export function SessionArchiveShortcut({
 		onKilled(session.workspaceId, orchestratorId);
 	};
 	useSessionShortcut("archive-session", () => {
-		if (isPending) return;
+		// Another session's pane has focus: archiving this one would act on a
+		// session other than the one underlined.
+		if (isPending || focusedPaneSessionId(session.id)) return;
 		clearTerminateSessionState(queryClient, session.id, session.hostId);
 		setConfirmOpen(true);
 	});
-	useSessionMenuAvailable("archive-session", !isPending);
+	useSessionMenuAvailable("archive-session", !isPending && !paneFocused);
 
 	return (
 		<>

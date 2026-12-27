@@ -80,6 +80,7 @@ type SpawnConfig struct {
 	// saved Settings default. One the model refuses is dropped; a refused
 	// effort the request named still fails.
 	EffortFromSettings bool
+	StandsInForRole    bool
 	// AgentConfigResolved means AgentConfig already contains the fully merged
 	// project/role/task settings and may intentionally clear inherited values.
 	AgentConfigResolved bool
@@ -132,16 +133,26 @@ type SpawnConfig struct {
 	// IsolateSubagent gives a subagent its own worktree instead of its
 	// parent's folder.
 	IsolateSubagent bool
-	// SenderSessionID is the session whose agent starts a subagent, if one
-	// does. Its parent is sent the result only when it is that one.
+	// SenderSessionID is the session whose agent started this one, if one
+	// did: it wrote the opening prompt. A subagent's parent is sent the result
+	// only when it is that one.
 	SenderSessionID domain.SessionID
 	// AwaitSubagent says the caller reads the subagent's result itself.
 	AwaitSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
+	// Walled runs the session inside the sandbox in its own worktree.
+	Walled bool
+	// CloudOrigin is the Cloud session that asked for this one.
+	CloudOrigin *domain.CloudOrigin
+	// BrowserTemporary opens the session's browser signed out, with its own data.
+	BrowserTemporary bool
 	// Transfer, when set, continues a session moved from another machine
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
+	// BeforeStart, when set, runs once the session has its worktree and artifact
+	// directory, before its agent starts. An Async spawn does not call it.
+	BeforeStart func(ctx context.Context, rec domain.SessionRecord)
 	// FastMode and AutoCompactWindow are a Chat session's starting Fast mode
 	// and auto-compaction ("200k", "500k", "1m" or "off"), saved with its new
 	// conversation. They are chat settings, not launch options: a spawn that

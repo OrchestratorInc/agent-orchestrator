@@ -98,7 +98,7 @@ describe("PRDescriptionBody", () => {
     const pane = within(screen.getByTestId("pr-description"));
     await userEvent.click(pane.getByRole("button", { name: "Open image: two" }));
     expect(within(screen.getByTestId("pr-image-gallery")).getByText("2 of 2")).toBeInTheDocument();
-    await userEvent.click(within(screen.getByTestId("pr-image-gallery")).getByRole("button", { name: "Next image" }));
+    await userEvent.keyboard("{ArrowRight}");
     expect(within(screen.getByTestId("pr-image-gallery")).getByText("1 of 2")).toBeInTheDocument();
   });
 

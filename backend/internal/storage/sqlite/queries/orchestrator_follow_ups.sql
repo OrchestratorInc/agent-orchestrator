@@ -1,18 +1,33 @@
 -- name: CreateOrchestratorFollowUp :one
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
-    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen
+    created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen,
+    requested_by, created_turn_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (
+    sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(kind), sqlc.arg(target_session_id), sqlc.arg(due_at),
+    sqlc.arg(match_state), sqlc.arg(instruction), sqlc.arg(created_by_session_id), sqlc.arg(created_at),
+    sqlc.arg(target_kind), sqlc.arg(match_event), sqlc.arg(fire_mode), sqlc.arg(related_ref), sqlc.arg(max_attempts),
+    sqlc.arg(pr_seen), sqlc.arg(requested_by),
+    COALESCE((
+        SELECT t.id FROM conversation_turns AS t
+        WHERE t.handled_by_session_id = sqlc.arg(created_by_session_id) AND t.state = 'running'
+        ORDER BY t.started_at DESC, t.requested_at DESC
+        LIMIT 1
+    ), '')
+)
 RETURNING *;
 
 -- name: GetOrchestratorFollowUp :one
 SELECT * FROM orchestrator_follow_ups WHERE id = ?;
 
 -- name: ListOrchestratorFollowUpsByProject :many
-SELECT * FROM orchestrator_follow_ups
-WHERE project_id = ?
-ORDER BY created_at, id;
+-- A queued wake can join another turn, whose reply then answers it.
+SELECT sqlc.embed(f), CAST(COALESCE(t.promoted_to_turn_id, f.fired_turn_id) AS TEXT) AS reply_turn_id
+FROM orchestrator_follow_ups AS f
+LEFT JOIN conversation_turns AS t ON t.id = f.fired_turn_id
+WHERE f.project_id = ?
+ORDER BY f.created_at, f.id;
 
 -- name: ListOpenOrchestratorWatchesBySession :many
 SELECT * FROM orchestrator_follow_ups
@@ -91,5 +106,15 @@ WHERE id = sqlc.arg(id) AND status = 'open';
 
 -- name: MatchOrchestratorPRWatch :execrows
 UPDATE orchestrator_follow_ups
-SET due_at = sqlc.arg(due_at), outcome = sqlc.arg(outcome)
+SET due_at = sqlc.arg(due_at), outcome = sqlc.arg(outcome), pr_seen = sqlc.arg(pr_seen)
 WHERE id = sqlc.arg(id) AND status = 'open' AND target_kind = 'pr' AND due_at IS NULL;
+
+-- name: SetOrchestratorFollowUpFiredTurn :exec
+UPDATE orchestrator_follow_ups
+SET fired_turn_id = sqlc.arg(fired_turn_id)
+WHERE id = sqlc.arg(id);
+
+-- name: SetReportWatchesFiredTurn :exec
+UPDATE orchestrator_follow_ups
+SET fired_turn_id = sqlc.arg(fired_turn_id)
+WHERE kind = 'event_watch' AND fired_report_id IN (sqlc.slice(report_ids));

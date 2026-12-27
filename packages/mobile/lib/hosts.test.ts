@@ -96,9 +96,9 @@ describe("host store", () => {
 	});
 
 	it("renames a machine without changing its endpoint or credential", async () => {
-		const { saveHost, renameHost, loadHosts } = await mod();
+		const { saveHost, renameHeldHost, loadHosts } = await mod();
 		await saveHost({ id: "h_one", name: "old", platform: "linux", endpoints: [lan("host")], token: "secret", lastConnected: 1 });
-		await renameHost("h_one", " AzureLinux ");
+		await renameHeldHost({ id: "h_one" }, " AzureLinux ");
 		expect((await loadHosts())[0]).toEqual(expect.objectContaining({ name: "AzureLinux", endpoints: [lan("host")], token: "secret" }));
 	});
 
@@ -427,6 +427,25 @@ describe("adopting an identity", () => {
 		expect(hosts).toHaveLength(1);
 		expect(hosts[0]).toMatchObject({ id: "h_a", name: "Studio Mac", endpoints: [lan("192.168.1.43")], token: "new-pw", appearance: { symbol: "server" }, unidentifiedKey: held.unidentifiedKey });
 		expect(secure.has("ao.hostToken.")).toBe(false);
+	});
+
+	it("keeps a name the account changed while an address edit was checked, and marks a typed one in the same write", async () => {
+		const { saveHost, loadHosts, saveHeldHost, renameHeldHost, updateHost } = await mod();
+		await saveHost({ id: "h_a", name: "Studio", platform: "", endpoints: [lan("192.168.1.42")], token: "pw", lastConnected: 1, nameUnsentTo: "user-a" });
+		const [held] = await loadHosts();
+		await updateHost("h_a", () => ({ name: "Office", accountLabel: "Office", nameUnsentTo: undefined }));
+		await saveHeldHost(held, { ...held, endpoints: [lan("192.168.1.43")] }, "user-a");
+		let [saved] = await loadHosts();
+		expect(saved).toMatchObject({ name: "Office", accountLabel: "Office", token: "pw", endpoints: [lan("192.168.1.43")] });
+		expect(saved.nameUnsentTo).toBeUndefined();
+
+		await saveHeldHost(held, { ...held, name: "Travel" }, "user-a");
+		[saved] = await loadHosts();
+		expect(saved).toMatchObject({ name: "Travel", accountLabel: "Office", nameUnsentTo: "user-a" });
+
+		await updateHost("h_a", () => ({ nameUnsentTo: undefined }));
+		await renameHeldHost(held, "Desk", "user-a");
+		expect((await loadHosts())[0]).toMatchObject({ name: "Desk", nameUnsentTo: "user-a" });
 	});
 
 	// The machine adopts its id while an edit of it saves: the token the edit

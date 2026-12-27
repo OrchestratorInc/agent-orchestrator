@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 
 describe("side delivery draft ownership", () => {
-	let accept: (value: { error?: object }) => void;
+	let accept: (value: { error?: object; response?: { status: number } }) => void;
 	let reject: (error: Error) => void;
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -209,6 +209,29 @@ describe("side delivery draft ownership", () => {
 		expect(delivery?.[1].params.path.sideId).toBe("new-side");
 		expect(delivery?.[1].body.text).toBe("first");
 	});
+	it("keeps an identical follow-up when the first question is accepted", async () => {
+		const hook = await beginSend("again");
+		act(() => hook.result.current.setQuestionDraft("side", "again"));
+		await act(async () => { accept({}); await hook.sending; });
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson).text).toBe("again");
+	});
+
+	it.each([false, true])("retains a rejected question separately from the next draft (retry %s)", async (retry) => {
+		const hook = await beginSend("original");
+		act(() => hook.result.current.setQuestionDraft("side", "next"));
+		let sending = hook.sending;
+		if (retry) {
+			await act(async () => { reject(new Error("response lost")); await sending; });
+			act(() => { sending = hook.result.current.send("side", ""); });
+			await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+		}
+		await act(async () => {
+			accept({ error: {}, response: { status: 400 } });
+			await sending;
+		});
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson)).toMatchObject({ text: "next", failedQuestions: ["original"] });
+	});
+
 	it("reuses an uncertain receipt and preserves a newer draft", async () => {
 		const hook = await beginSend("original");
 		const original = post.mock.calls[0][1].body;
@@ -530,6 +553,44 @@ describe("side panel navigation and recovery", () => {
 		remove.mockResolvedValue({});
 	});
 
+	it.each([
+		["keeps loaded history when a tab is chosen again", "latest", true, true],
+		["drops loaded history a returning tab cannot join without a gap", "much-later", true, false],
+		["drops loaded history the open tab cannot join without a gap", "much-later", false, false],
+	])("%s", async (_name, newest, leaves, kept) => {
+		const normalGet = get.getMockImplementation()!;
+		let latest = "latest";
+		const page = (id: string, name: string, second: number, hasMore: boolean) => ({ data: { snapshot: {
+			side: panelSides.find((side) => side.id === id), activities: [], hasMore,
+			turns: [{ id: `${id}-${name}`, state: "completed", createdAt: `2026-01-01T00:00:0${second}Z` }],
+			messages: [{ id: `${id}-${name}-message`, turnId: `${id}-${name}`, role: "assistant", text: `${name} answer ${id}`, revision: 1, sequence: second, createdAt: `2026-01-01T00:00:0${second}Z` }],
+		} } });
+		get.mockImplementation(async (path, options) => {
+			if (!path.endsWith("/{sideId}")) return normalGet(path, options);
+			const id = options.params.path.sideId;
+			return options.params.query?.before ? page(id, "older", 1, false) : page(id, latest, latest === "latest" ? 2 : 3, true);
+		});
+		await act(async () => { render(<SidePanelHarness />); });
+		await userEvent.click(await screen.findByRole("button", { name: "Load earlier messages" }));
+		await screen.findByText("older answer side");
+		if (leaves) {
+			await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+			await screen.findByText("latest answer other");
+			expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+		}
+		latest = newest;
+		const reads = get.mock.calls.length;
+		if (leaves) await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		else act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+		await waitFor(() => expect(get.mock.calls.slice(reads).some(([path]) => path.endsWith("/{sideId}"))).toBe(true));
+		await screen.findByText(`${newest} answer side`);
+		if (kept) expect(screen.getByText("older answer side")).toBeInTheDocument();
+		else {
+			expect(screen.queryByText("older answer side")).not.toBeInTheDocument();
+			expect(screen.queryByText("latest answer side")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
+		}
+	});
 	it("ignores older-page results from a tab that is no longer active", async () => {
 		const normalGet = get.getMockImplementation()!;
 		const pending = new Map<string, (value: object) => void>();
@@ -794,7 +855,7 @@ describe("side panel navigation and recovery", () => {
 	it("shows the quick-question description without info or collapse controls", async () => {
         render(<SidePanelHarness />);
         await screen.findByLabelText("Side chat question");
-        expect(screen.getByText("Explore a quick question without interrupting the main chat.")).toBeVisible();
+        expect(await screen.findByText("Explore a quick question without interrupting the main chat.")).toBeVisible();
         expect(screen.queryByRole("button", { name: "About side-chat isolation" })).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Hide side chat" })).not.toBeInTheDocument();
     });
@@ -1037,8 +1098,12 @@ describe("side panel navigation and recovery", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 		await waitFor(() => expect(post).toHaveBeenCalledOnce());
 		expect(screen.queryByText(/Delivery is unconfirmed/)).not.toBeInTheDocument();
+		expect(field).toHaveFocus();
+		expect(lexicalEditorText(field)).toBe("");
+		expect(field).toHaveAttribute("aria-description", "Next message you send will be queued");
 		await act(async () => fail(new Error("Connection lost")));
 		expect(await screen.findByText(/Delivery is unconfirmed/)).toBeInTheDocument();
+		await waitFor(() => expect(lexicalEditorText(field)).toBe("First draft"));
 	});
 
 	it("explicit New requests a separate side chat", async () => {

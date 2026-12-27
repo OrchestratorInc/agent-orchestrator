@@ -35,3 +35,27 @@ func TestOrchestratorPRWatchesMigratesUpAndDown(t *testing.T) {
 	}
 	upTo(t, db, version)
 }
+
+func TestFollowUpRequesterOfRowsFromBeforeItWasRecorded(t *testing.T) {
+	const before, version = 20261225210433599, 20261226075709114
+	db := openMigratedDatabaseCopy(t, before)
+	mustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('web', '/tmp/web', CURRENT_TIMESTAMP)`)
+	mustExec(t, db, `INSERT INTO orchestrator_follow_ups (id, project_id, kind, due_at, target_session_id, match_state, instruction, created_at, target_kind, match_event, fire_mode, related_ref) VALUES
+		('worker-timer', 'web', 'timer', CURRENT_TIMESTAMP, 'web-1', 'done', 'x', CURRENT_TIMESTAMP, 'worker', '', 'at_time', ''),
+		('worker-watch', 'web', 'event_watch', NULL, 'web-1', 'done', 'x', CURRENT_TIMESTAMP, 'worker', '', 'on_event', ''),
+		('nudge', 'web', 'timer', CURRENT_TIMESTAMP, '', '', 'x', CURRENT_TIMESTAMP, 'user', 'user_replied', 'unless_event_by', ''),
+		('timer', 'web', 'timer', CURRENT_TIMESTAMP, '', '', 'x', CURRENT_TIMESTAMP, 'worker', '', 'at_time', ''),
+		('user-timer', 'web', 'timer', CURRENT_TIMESTAMP, '', '', 'x', CURRENT_TIMESTAMP, 'user', '', 'at_time', ''),
+		('pr-watch', 'web', 'event_watch', NULL, '', '', 'x', CURRENT_TIMESTAMP, 'pr', 'closed', 'on_event', 'acme/web#1')`)
+	upTo(t, db, version)
+	for id, want := range map[string]string{
+		"worker-timer": "orchestrator", "worker-watch": "orchestrator", "nudge": "orchestrator", "timer": "", "user-timer": "", "pr-watch": "",
+	} {
+		var got string
+		if err := db.QueryRow(`SELECT requested_by FROM orchestrator_follow_ups WHERE id = ?`, id).Scan(&got); err != nil || got != want {
+			t.Errorf("%s requested_by = %q, %v; want %q", id, got, err, want)
+		}
+	}
+	downTo(t, db, before)
+	upTo(t, db, version)
+}

@@ -87,6 +87,11 @@ func (c *PushController) register(w http.ResponseWriter, r *http.Request) {
 			"installId or token is required", nil)
 		return
 	}
+	if n := req.Notifications; n != nil && (!n.enabledPresent || !validMutedKinds(n.MutedKinds)) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_NOTIFICATIONS",
+			"notifications needs enabled true or false, and at most 32 mutedKinds of 1 to 64 characters", nil)
+		return
+	}
 	installID := req.InstallID
 	if installID == "" {
 		// Phone builds installed before install IDs existed don't send one. Synthesize
@@ -102,8 +107,12 @@ func (c *PushController) register(w http.ResponseWriter, r *http.Request) {
 		Platform:   req.Platform,
 		DeviceName: req.DeviceName,
 		HostName:   req.HostName,
+		OnlyHost:   req.OnlyHost,
 		CreatedAt:  now,
 		LastSeenAt: now,
+	}
+	if n := req.Notifications; n != nil {
+		dev.Notifications = &mobilebridge.PushNotifications{Off: !n.Enabled, MutedKinds: n.MutedKinds}
 	}
 	err = c.Registry.Upsert(dev)
 	switch {

@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   decryptString: vi.fn((value: Buffer) => value.toString("utf8")),
   encryptString: vi.fn((value: string) => Buffer.from(value, "utf8")),
   encryptionAvailable: true,
+  hasSwitch: vi.fn((_name: string) => false),
+  appendSwitch: vi.fn(),
+  execFileSync: vi.fn(),
   selectedStorageBackend: "gnome_libsecret",
   getAuthorizationUrlWithPKCE: vi.fn(),
   ipcHandle: vi.fn(),
@@ -29,6 +32,12 @@ const mocks = vi.hoisted(() => ({
   storeReadFailures: [] as string[],
   storeReads: 0,
 }));
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  const mocked = { ...actual, execFileSync: mocks.execFileSync };
+  return { ...mocked, default: mocked };
+});
 
 // Reads of the login file can be made to fail with a chosen code; every other
 // file operation is the real one.
@@ -64,6 +73,7 @@ vi.mock("@workos-inc/node", () => ({
 
 vi.mock("electron", () => ({
   app: {
+    commandLine: { hasSwitch: mocks.hasSwitch, appendSwitch: mocks.appendSwitch },
     isDefaultProtocolClient: vi.fn(() => false),
     once: vi.fn(),
     removeAsDefaultProtocolClient: vi.fn(),
@@ -99,7 +109,10 @@ import {
   resolveCloudAuthRedirect,
   showCloudSignInFailure,
   signOutCloud,
+  signOutDeletedCloudAccount,
+  selectLinuxKeyring,
   writeAuthStore,
+  type StoredSession,
 } from "./cloud-auth";
 
 describe("native WorkOS authentication", () => {
@@ -230,6 +243,32 @@ describe("native WorkOS authentication", () => {
     await expect(handleCloudDeepLink(callback, dataDir)).rejects.toThrow("No WorkOS sign-in is pending");
     await expect(getCloudSession(dataDir)).resolves.toBeNull();
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("signs out only the named account, keeping one signed in since", async () => {
+    await beginCloudSignIn(dataDir);
+    const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
+    if (!account) throw new Error("expected a signed-in account");
+
+    await expect(signOutCloud(dataDir, "user_other")).resolves.toBe(false);
+    await expect(getCloudSession(dataDir)).resolves.toMatchObject({ user: { id: account.user.id } });
+    await expect(signOutCloud(dataDir, account.user.id)).resolves.toBe(true);
+    await expect(getCloudSession(dataDir)).resolves.toBeNull();
+  });
+
+  it("keeps a sign-in it cannot check when signing out one account", async () => {
+    await beginCloudSignIn(dataDir);
+    const account = (await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir))?.account;
+    if (!account) throw new Error("expected a signed-in account");
+
+    mocks.storeReadFailures = ["EACCES"];
+    await expect(signOutCloud(dataDir, "user_other")).rejects.toThrow("could not be read");
+    mocks.encryptionAvailable = false;
+    await expect(signOutCloud(dataDir, "user_other")).rejects.toThrow("can't be checked right now");
+    mocks.encryptionAvailable = true;
+    await expect(getCloudSession(dataDir)).resolves.toMatchObject({ user: { id: account.user.id } });
+    await expect(signOutCloud(dataDir, "user_other")).resolves.toBe(false);
+    await expect(signOutCloud(dataDir, account.user.id)).resolves.toBe(true);
   });
 
   it("keeps a newer pending login when an already completed callback repeats", async () => {
@@ -1528,6 +1567,38 @@ describe("registerCloudProtocol", () => {
   });
 });
 
+describe("selectLinuxKeyring", () => {
+  const OPEN = "([objectpath '/org/freedesktop/secrets/aliases/default'], objectpath '/')\n";
+  const NEEDS_PASSWORD = "(@ao [], objectpath '/org/freedesktop/secrets/prompt/u1')\n";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["an open keyring on Hyprland", { XDG_CURRENT_DESKTOP: "Hyprland" }, OPEN, true],
+    ["a keyring that would ask for its password", { XDG_CURRENT_DESKTOP: "Hyprland" }, NEEDS_PASSWORD, false],
+    ["KDE, which has KWallet", { XDG_CURRENT_DESKTOP: "KDE" }, OPEN, false],
+  ])("%s", (_name, env, reply, used) => {
+    mocks.execFileSync.mockReturnValue(reply);
+    selectLinuxKeyring(env);
+    expect(mocks.appendSwitch.mock.calls).toEqual(used ? [["password-store", "gnome-libsecret"]] : []);
+  });
+
+  it("starts without a keyring service", () => {
+    mocks.execFileSync.mockImplementation(() => {
+      throw new Error("ServiceUnknown");
+    });
+    selectLinuxKeyring({ XDG_CURRENT_DESKTOP: "Hyprland" });
+    expect(mocks.appendSwitch).not.toHaveBeenCalled();
+  });
+});
+
 describe("resolveCloudAuthDir", () => {
   it("keeps the sign-in in the configured data dir, so instances with their own data dir never share an account", () => {
     const home = "/Users/someone";
@@ -1633,6 +1704,138 @@ describe("cloud:signOut", () => {
     await handler();
     expect(order).toEqual(["telemetry retired", "notified"]);
     await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it("asks to try again, without telling the renderers they are signed out, when a saved sign-in is hidden after the cleanup", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockReset();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => {
+      await writeAuthStore(dataDir, {
+        session: { accessToken: "token_B", refreshToken: "refresh_B", authProvider: "workos", user: { id: "user_B", email: "b@example.com", displayName: "B" }, storedAt: new Date().toISOString() },
+        pkce: null,
+      });
+      mocks.encryptionAvailable = false;
+    });
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as () => Promise<boolean>;
+    try {
+      await expect(handler()).rejects.toThrow("can't be checked right now");
+      expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    } finally {
+      mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("cloud:signOut for one account", () => {
+  it("keeps an account signed in during the cleanup, and does not tell the renderers otherwise", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    const session = (id: string): StoredSession => ({
+      accessToken: `token_${id}`,
+      refreshToken: `refresh_${id}`,
+      authProvider: "workos",
+      user: { id, email: `${id}@example.com`, displayName: id },
+      storedAt: new Date().toISOString(),
+    });
+    await writeAuthStore(dataDir, { session: session("user_A"), pkce: null });
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockClear();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => {
+      await writeAuthStore(dataDir, { session: session("user_B"), pkce: null });
+    });
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
+
+    await expect(handler({}, "user_A")).resolves.toBe(false);
+    expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: { user: { id: "user_B" } } });
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["cannot be read", () => { mocks.storeReadFailures = ["EACCES"]; }],
+    ["holds a sign-in hidden by a storage outage", async (dataDir: string) => {
+      await writeAuthStore(dataDir, { session: { accessToken: "token_B", refreshToken: "refresh_B", authProvider: "workos", user: { id: "user_B", email: "b@example.com", displayName: "B" }, storedAt: new Date().toISOString() }, pkce: null });
+      mocks.encryptionAvailable = false;
+    }],
+  ])("asks to try again, without telling the renderers they are signed out, when the store %s after the cleanup", async (_case, hide: (dataDir: string) => void | Promise<void>) => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    await writeAuthStore(dataDir, {
+      session: { accessToken: "token_A", refreshToken: "refresh_A", authProvider: "workos", user: { id: "user_A", email: "a@example.com", displayName: "A" }, storedAt: new Date().toISOString() },
+      pkce: null,
+    });
+    mocks.ipcHandle.mockClear();
+    mocks.notifyRenderers.mockClear();
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, async () => hide(dataDir));
+    const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
+
+    try {
+      await expect(handler({}, "user_A")).rejects.toThrow("can't be checked right now");
+      expect(mocks.notifyRenderers).not.toHaveBeenCalledWith(null);
+    } finally {
+      mocks.storeReadFailures = [];
+      mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("cloud:signOut with secure storage out", () => {
+  const session = (id: string): StoredSession => ({
+    accessToken: `token_${id}`, refreshToken: `refresh_${id}`, authProvider: "workos",
+    user: { id, email: `${id}@example.com`, displayName: id }, storedAt: new Date().toISOString(),
+  });
+
+  it("signs out a sign-in only ever held in memory, which leaves no file behind", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    mocks.encryptionAvailable = false;
+    try {
+      await writeAuthStore(dataDir, { session: session("user_A"), pkce: null });
+      mocks.ipcHandle.mockClear();
+      mocks.notifyRenderers.mockClear();
+      installCloudIPC(() => dataDir, mocks.notifyRenderers);
+      const handler = mocks.ipcHandle.mock.calls.find(([channel]) => channel === "cloud:signOut")?.[1] as (event: unknown, account?: string) => Promise<boolean>;
+      await expect(handler({}, "user_A")).resolves.toBe(true);
+      expect(mocks.notifyRenderers).toHaveBeenCalledWith(null);
+      await expect(handler({}, "user_A")).resolves.toBe(true);
+    } finally {
+      mocks.encryptionAvailable = true;
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a sign-in started since when an account already signed out is signed out again", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    const pkce = { codeVerifier: "verifier", state: "state", expiresAt: Date.now() + 60_000 };
+    await writeAuthStore(dataDir, { session: null, pkce });
+    await expect(signOutCloud(dataDir, "user_A")).resolves.toBe(true);
+    await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: null, pkce });
+    await rm(dataDir, { recursive: true, force: true });
+  });
+});
+
+describe("signing out an account deleted elsewhere", () => {
+  it("signs out only the sign-in whose token the control plane refused, and runs the sign-out cleanup", async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), "ao-cloud-auth-"));
+    await writeAuthStore(dataDir, {
+      session: { accessToken: "token_A", refreshToken: "refresh_A", authProvider: "workos", user: { id: "user_A", email: "a@example.com", displayName: "A" }, storedAt: new Date().toISOString() },
+      pkce: null,
+    });
+    mocks.notifyRenderers.mockClear();
+    const cleanup = vi.fn(async () => undefined);
+    installCloudIPC(() => dataDir, mocks.notifyRenderers, cleanup);
+    try {
+      await expect(signOutDeletedCloudAccount(dataDir, "token_refreshed")).resolves.toBe(false);
+      await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: { user: { id: "user_A" } } });
+      expect(cleanup).not.toHaveBeenCalled();
+
+      await expect(signOutDeletedCloudAccount(dataDir, "token_A")).resolves.toBe(true);
+      await expect(readAuthStore(dataDir)).resolves.toMatchObject({ session: null });
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(mocks.notifyRenderers).toHaveBeenCalledWith(null);
+    } finally {
+      await rm(dataDir, { recursive: true, force: true });
+    }
   });
 });
 

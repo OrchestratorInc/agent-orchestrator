@@ -1,8 +1,9 @@
-import { render as rtlRender, screen, within } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isMacPlatform } from "../../lib/platform";
 import { ActivityRow, TurnChangedFiles, TurnResults } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ActivityRun } from "./ActivityRun";
@@ -772,6 +773,22 @@ describe("TurnResults", () => {
 		// By artifact path, never through the workspace-file opener.
 		expect(onOpenArtifact).toHaveBeenCalledWith({ path: "guide.md" });
 		expect(onOpenFile).not.toHaveBeenCalled();
+	});
+
+	it("asks for full screen on the platform's modifier with a click or Enter, and never on the other one", () => {
+		const { onOpenArtifact } = renderResults();
+		const card = screen.getByRole("button", { name: "Open guide.md, created in this turn" });
+		const [primary, other] = isMacPlatform() ? [{ metaKey: true }, { ctrlKey: true }] : [{ ctrlKey: true }, { metaKey: true }];
+		fireEvent.click(card, primary);
+		expect(onOpenArtifact).toHaveBeenLastCalledWith({ fullscreen: true, path: "guide.md" });
+		fireEvent.click(card, other);
+		expect(onOpenArtifact).toHaveBeenLastCalledWith({ path: "guide.md" });
+		onOpenArtifact.mockClear();
+		expect(fireEvent.keyDown(card, { key: "Enter", ...primary })).toBe(false);
+		expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith({ fullscreen: true, path: "guide.md" });
+		fireEvent.keyDown(card, { key: "Enter", ...other });
+		fireEvent.keyDown(card, { key: "Enter" });
+		expect(onOpenArtifact).toHaveBeenCalledOnce();
 	});
 
 	it("shows cards for artifacts a shell command wrote, with no turn diff", () => {
