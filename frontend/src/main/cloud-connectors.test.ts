@@ -47,7 +47,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 		desktopToken: "fixture", daemonUrl: () => "http://127.0.0.1:9",
 		controlPlaneUrl: vi.fn(async (): Promise<string | null> => daemonReady ? "https://cp.example.test/" : null),
 		getCredential: vi.fn(async () => ({ token: `bearer-${user}`, userId: user })),
-		accountId: async () => user,
+		accountId: vi.fn(async (): Promise<string | undefined> => user),
 		stateFile,
 		trustedSender: () => true,
 		confirmOptIn: vi.fn(async () => true),
@@ -63,6 +63,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 		stateFile,
 		controlPlaneUrl: deps.controlPlaneUrl,
 		getCredential: deps.getCredential,
+		accountId: deps.accountId,
 		confirmOptIn: deps.confirmOptIn,
 		change: (next: unknown[]) => { current = next; },
 		setDaemonReady: (ready: boolean) => { daemonReady = ready; },
@@ -97,17 +98,44 @@ describe("cloud connectors", () => {
 		expect(calls.map(call => call.method)).toEqual(["PUT", "PUT", "DELETE"]);
 	});
 
+	it.each(["missing", "locked"])("suspends renewal while the account is %s during stop", async failure => {
+		const { connectors, accountId, calls, signInAs } = setup();
+		await connectors.sync(scope);
+		if (failure === "locked") accountId.mockRejectedValueOnce(new Error("locked"));
+		else accountId.mockResolvedValueOnce(undefined);
+		await expect(connectors.stop(scope)).rejects.toThrow();
+		expect(await connectors.status(scope)).toMatchObject({ failed: true, stopNotSaved: true });
+		signInAs("other");
+		expect(await connectors.resync()).toBe(false);
+		expect(calls).toHaveLength(1);
+		signInAs(scope.userId);
+		expect(await connectors.resync()).toBe(true);
+		expect(await connectors.resync()).toBe(false);
+		expect(calls.map(call => call.method)).toEqual(["PUT", "DELETE"]);
+		expect(await connectors.status(scope)).toMatchObject({ sending: false, removalPending: false, stopNotSaved: undefined });
+	});
+
+	it("rejects a stop for another signed-in user without scheduling a later deletion", async () => {
+		const { connectors, calls, signInAs } = setup();
+		await connectors.sync(scope);
+		signInAs("other");
+		await expect(connectors.stop(scope)).rejects.toThrow();
+		signInAs(scope.userId);
+		await connectors.resync();
+		expect(calls.map(call => call.method)).toEqual(["PUT", "PUT"]);
+	});
+
 	it("blocks renewal after a stop cannot be saved and shows that it needs a retry", async () => {
 		const { stateFile, connectors, calls } = setup();
 		await connectors.sync(scope);
 		const temp = `${stateFile}.${process.pid}.tmp`;
 		mkdirSync(temp);
 		await expect(connectors.stop(scope)).rejects.toThrow();
-		rmdirSync(temp);
-		await connectors.resync();
+		await expect(connectors.resync()).rejects.toThrow();
 		expect(calls.map(call => call.method)).toEqual(["PUT"]);
 		expect(await connectors.status(scope)).toMatchObject({ stopNotSaved: true });
-		await connectors.stop(scope);
+		rmdirSync(temp);
+		await connectors.resync();
 		expect(await connectors.resync()).toBe(false);
 		expect(calls.map(call => call.method)).toEqual(["PUT", "DELETE"]);
 	});

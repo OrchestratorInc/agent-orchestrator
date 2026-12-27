@@ -616,3 +616,69 @@ func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
 		t.Fatalf("with values = %d, last = %+v", withValues, got[65])
 	}
 }
+
+func TestCloudExportOnlyAllowsAnonymousAutomaticAfterSuccessfulProbe(t *testing.T) {
+	svc := New(t.TempDir(), testBaseURL)
+	svc.lookupIP = syntheticLookup
+	for key, status := range map[string]Status{"anonymous": StatusConnected, "required": StatusNeedsSignIn} {
+		c, err := svc.Create(t.Context(), httpInput(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.setStatus(c.ID, status, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := svc.CloudExport(t.Context(), true)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("export: %v", err)
+	}
+	if got[0].URL != httpInput("anonymous").URL || got[0].SignInMissing || len(got[0].Headers) != 0 {
+		t.Error("anonymous connection was not available")
+	}
+	if !got[1].SignInMissing || got[1].URL != "" || got[1].Headers != nil {
+		t.Error("connector requiring sign-in exposed values")
+	}
+}
+
+func TestCloudExportIsolatesSlowDNSAndResolvesEachHostOnce(t *testing.T) {
+	svc := New(t.TempDir(), testBaseURL)
+	for _, name := range []string{"slow", "healthy", "healthy-copy"} {
+		host := strings.TrimSuffix(name, "-copy")
+		_, err := svc.Create(t.Context(), Input{Name: name, Transport: TransportHTTP, URL: "https://" + host + ".example.test/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Fixture": "example"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var calls atomic.Int32
+	started := make(chan struct{})
+	svc.lookupIP = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		if host == "slow.example.test" {
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Error("slow host blocked the healthy lookup")
+			}
+			return nil, context.DeadlineExceeded
+		}
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		return syntheticLookup(ctx, network, host)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	got, err := svc.CloudExport(ctx, true)
+	if err != nil || len(got) != 3 || calls.Load() != 1 {
+		t.Fatalf("healthy lookups %d, export error %v", calls.Load(), err)
+	}
+	for _, c := range got {
+		if c.Key == "slow" {
+			if !c.LocalAddress || c.URL != "" || c.Headers != nil {
+				t.Error("failed lookup exposed values")
+			}
+		} else if c.LocalAddress || c.URL == "" || c.Headers["X-Fixture"] != "example" {
+			t.Error("healthy connector lost its values")
+		}
+	}
+}
