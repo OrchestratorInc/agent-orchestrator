@@ -6051,6 +6051,7 @@ export function TurnArtifacts({
 	 */
 	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
+	const hostId = useContext(ChatHostId);
 	return (
 		<section aria-label={artifacts.length === 1 ? "Artifact" : `${artifacts.length} Artifacts`} className="flex min-w-0 flex-col gap-2">
 			<span className="text-xs text-muted-foreground">
@@ -6058,12 +6059,12 @@ export function TurnArtifacts({
 			</span>
 			<ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2.5">
 				{artifacts.map(({ artifact, status }) => {
-					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud };
+					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud, hostId };
 					const verb = fileChangeVerb(status);
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-								<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+								<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
