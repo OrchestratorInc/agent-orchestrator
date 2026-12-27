@@ -579,6 +579,67 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "last" });
 	});
 
+	it("holds Resume for a local model until live permissions distinguish owner from guest", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		await act(async () => chat.chooseSettings({ model: "next" }));
+		await expect(chat.shareModelForResume()).rejects.toThrow(/permission/i);
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "next" });
+		act(() => streams.onLive?.(undefined));
+		await expect(chat.shareModelForResume()).rejects.toThrow(/permission/i);
+		act(() => streams.onLive?.(live({ chatSettings: { model: "owner" } })));
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["saved", "failed"])("applies the newest model last before Resume when the older write is %s", async (outcome) => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		const first = Promise.withResolvers<object>();
+		const latest = Promise.withResolvers<object>();
+		const applied: string[] = [];
+		client.setSessionChatSettings
+			.mockImplementationOnce(async () => { await first.promise; applied.push("early"); return {}; })
+			.mockImplementationOnce(async () => { await latest.promise; applied.push("latest"); return {}; });
+		await act(async () => chat.chooseSettings({ model: "early" }));
+		await act(async () => chat.chooseSettings({ model: "latest" }));
+		const resumed = chat.shareModelForResume().then(() => applied.at(-1));
+		await act(async () => latest.resolve({}));
+		expect(applied).toEqual([]);
+		await act(async () => {
+			if (outcome === "failed") first.reject(new Error("offline"));
+			else first.resolve({});
+		});
+		expect(await resumed).toBe("latest");
+		expect(applied).toEqual(outcome === "failed" ? ["latest"] : ["early", "latest"]);
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "latest" });
+	});
+
+	it("drops an owner's queued model and holds Resume when the stream reconnects as a guest", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		const first = Promise.withResolvers<object>();
+		client.setSessionChatSettings.mockReturnValueOnce(first.promise);
+		await act(async () => chat.chooseSettings({ model: "early" }));
+		await act(async () => chat.chooseSettings({ model: "queued" }));
+		const resumed = chat.shareModelForResume().catch((error: Error) => error);
+		act(() => streams.onLive?.(undefined));
+		act(() => streams.onLive?.(live({ chatSettings: { model: "owner" } })));
+		await act(async () => first.resolve({}));
+		expect(await resumed).toBeInstanceOf(Error);
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "early" });
+		expect(chat.settings.model).toBe("owner");
+	});
+
 	it("shows a guest the owner's settings, read-only", async () => {
 		const client = withSettings();
 		await open(client);
