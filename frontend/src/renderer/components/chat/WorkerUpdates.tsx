@@ -906,7 +906,15 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 			</>
 		);
 	}
-	if (!update || !source) return <>{children}</>;
+	if (!update) return <>{children}</>;
+	if (!source) {
+		if (!update.paths?.length && !update.cloudAttachments?.length) return <>{children}</>;
+		return (
+			<SenderBubble avatar={<SenderAvatar />} name={update.name} href={sessionHref(update)} createdAt={update.createdAt} queued={queued}>
+				<AgentBody files={update} />
+			</SenderBubble>
+		);
+	}
 	const { session, workspace } = source;
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });

@@ -1895,6 +1895,11 @@ func (m *Manager) queueDuringInterfaceTransition(
 	if err != nil || !active {
 		return false, err
 	}
+	// The transition outbox stores only text. Let the CLI retry with the
+	// same handle and the complete native input once the handoff finishes.
+	if len(options.Content) > 0 {
+		return false, ErrInterfaceTransitionInProgress
+	}
 	if strings.TrimSpace(clientMessageID) == "" {
 		clientMessageID = "interface-transition:" + m.newLaunchID()
 	}

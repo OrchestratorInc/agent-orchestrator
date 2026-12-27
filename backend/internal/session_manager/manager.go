@@ -7520,6 +7520,25 @@ func (m *Manager) sendWithConfirmationStop(
 		return state, err
 	}
 
+	if options.ClientMessageID != "" && !options.AuthoredByUser {
+		rec, found, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "", ErrNotFound
+		}
+		if receipts, ok := m.store.(semanticDeliveryStore); ok {
+			accepted, err := receipts.SemanticDeliveryAccepted(ctx, id, rec.Metadata.RuntimeLaunchID, clientMessageID)
+			if err != nil {
+				return "", err
+			}
+			if accepted || semanticMessageAccepted(rec, clientMessageID) {
+				return ports.MessageDeliveryAccepted, nil
+			}
+		}
+	}
+
 	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {

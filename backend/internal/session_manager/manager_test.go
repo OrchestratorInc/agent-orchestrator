@@ -12960,6 +12960,24 @@ func TestSendSemanticTUIDoesNotAcceptPaneWrite(t *testing.T) {
 	}
 }
 
+func TestFileSendSkipsAcceptedTerminalDelivery(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{
+		ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch-1"},
+	})
+	receipts := newFakeSemanticReceiptStore(st)
+	receipts.accept("s1", "launch-1", "orbit")
+	msg := &fakeMessenger{}
+	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
+	m.store = receipts
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "read the notes", nil, ports.MessageDeliveryOptions{ClientMessageID: "orbit"})
+	if err != nil || state != ports.MessageDeliveryAccepted || len(msg.msgs) != 0 {
+		t.Fatalf("delivery = %s, writes = %d, %v", state, len(msg.msgs), err)
+	}
+}
+
 func TestSendSemanticTUIReadsReceiptBeforeLaterOwnerExit(t *testing.T) {
 	const deliveryID = "report-batch:late123"
 	st := newFakeStore()
