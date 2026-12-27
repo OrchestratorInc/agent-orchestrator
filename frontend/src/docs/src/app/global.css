@@ -419,6 +419,19 @@ body {
   box-shadow: var(--shadow-popover) !important;
 }
 
+@media (max-height: 35rem) {
+  .docs-search-dialog {
+    top: 1rem;
+    display: flex;
+    max-height: calc(100dvh - 2rem);
+    flex-direction: column;
+  }
+
+  .docs-search-results {
+    display: contents;
+  }
+}
+
 .docs-search-dialog button[aria-selected] {
   border-radius: var(--radius-overlay-row);
 }
