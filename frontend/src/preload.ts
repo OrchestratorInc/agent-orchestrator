@@ -28,11 +28,11 @@ import type {
 } from "./main/browser-view-host";
 import type { UserBrowser } from "./main/user-browser";
 import {
-	TRAY_OPEN_SESSION_CHANNEL,
+	TRAY_OPEN_ORCHESTRATOR_CHANNEL,
 	TRAY_RENDERER_READY_CHANNEL,
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
 	type TrayAttentionState,
-	type TrayOpenSessionTarget,
+	type TrayOpenOrchestratorTarget,
 } from "./shared/tray";
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
@@ -1123,12 +1123,12 @@ const api = {
 	},
 	tray: {
 		setAttentionState: (state: TrayAttentionState) => ipcRenderer.send(TRAY_SET_ATTENTION_STATE_CHANNEL, state),
-			onOpenSession: (listener: (target: TrayOpenSessionTarget) => void) => {
-				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenSessionTarget) => listener(target);
-				ipcRenderer.on(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+			onOpenOrchestrator: (listener: (target: TrayOpenOrchestratorTarget) => void) => {
+				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenOrchestratorTarget) => listener(target);
+				ipcRenderer.on(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 				ipcRenderer.send(TRAY_RENDERER_READY_CHANNEL);
 			return () => {
-				ipcRenderer.off(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+				ipcRenderer.off(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 			};
 		},
 	},

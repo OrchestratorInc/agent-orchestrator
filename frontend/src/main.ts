@@ -4999,6 +4999,7 @@ ipcMain.handle("keybindings:set", async (_event, overrides: KeybindingOverrides)
 	keybindingOverrides = await writeKeybindingOverrides(path.dirname(runFile), overrides);
 	// Menu items show the user's own bindings.
 	if (process.platform === "darwin" && getShellWebContents()) installMacAppMenu();
+	trayController?.refreshMenu();
 	return keybindingOverrides;
 });
 ipcMain.handle("keybindings:setRecording", (event, active: unknown): void => {
@@ -5960,7 +5961,12 @@ void app.whenReady().then(async () => {
 	if (isTrayEnabled(process.platform)) {
 		trayController = createTrayController({
 			focusWindow: focusMainWindow,
-			openSession: trayLifecycle.openSession,
+			openOrchestrator: trayLifecycle.openOrchestrator,
+			openSettings: trayLifecycle.openSettings,
+			settingsAccelerator: () => {
+				const binding = effectiveShortcutBindings("open-settings", process.platform === "darwin", keybindingOverrides)[0];
+				return binding ? shortcutBindingAccelerator(binding) : undefined;
+			},
 			quitCompletely: () => {
 				quitTelemetry.begin("tray_quit_completely");
 				desktopQuit.quitCompletely();
