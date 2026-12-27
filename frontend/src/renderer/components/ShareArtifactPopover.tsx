@@ -71,6 +71,8 @@ type Phase =
 		grants?: CloudShareGrants;
 		/** Reading who the link is shared with failed: say so and offer to try again. */
 		grantsError?: boolean;
+		/** A concurrent invitation may leave a different grant for the same recipient. */
+		verifyRemoved?: ReadonlySet<string>;
 		checkingGrants?: boolean;
 		inviting?: boolean;
 		/** The file changed while it was being republished: say so, and offer its newest version. */
@@ -762,7 +764,7 @@ function SharePanel({
 		void aoBridge.cloud.signIn();
 	};
 
-	const grantChanges = useRef({ shareId: "", revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<CloudShareGrants | undefined>>() });
+	const grantChanges = useRef({ shareId: "", revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<boolean>>() });
 	// Every action taken in the panel (publish, unpublish, access, people)
 	// takes the next number. The refresh behind an opening from a cached list
 	// only applies while none started since: it never overwrites what an
@@ -778,14 +780,19 @@ function SharePanel({
 		setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, checkingGrants: true, grantsError: undefined } : current);
 		void aoBridge.cloudShare.grants(baseUrl, shareId)
 			.then((grants) => setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
-				? { ...current, grants, checkingGrants: false, grantsError: undefined } : current))
+				? {
+					...current, grants, checkingGrants: false, grantsError: undefined,
+					verifyRemoved: new Set([...current.verifyRemoved ?? []].filter((key) =>
+						grants.people.some((person) => person.email.toLowerCase() === key)
+						|| grants.teams.some((team) => team.teamId && teamRemovingKey({ teamId: team.teamId }) === key))),
+				} : current))
 			.catch(() => setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
 				? { ...current, checkingGrants: false, grantsError: true } : current));
 	};
 	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
 		if (grantChanges.current.shareId !== share.id) {
 			setRemoving(new Set());
-			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<CloudShareGrants | undefined>>() };
+			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<boolean>>() };
 		}
 		setPhase({ kind: "published", share, ...extra });
 		// Who it is shared with; listed when it answers.
@@ -1072,36 +1079,35 @@ function SharePanel({
 	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		const changes = grantChanges.current;
 		const keys = [...(input.emails ?? []).map((email) => email.toLowerCase()), ...(input.teamIds ?? []).map((teamId) => teamRemovingKey({ teamId }))];
-		const sent = changes.tail.then(() => changes === grantChanges.current && changes.shareId === shareId ? sendSubjects(shareId, input, failed) : undefined);
+		const sent = changes.tail.then(() => changes === grantChanges.current && changes.shareId === shareId ? sendSubjects(shareId, input, failed) : false);
 		for (const key of keys) changes.pending.set(key, sent);
-		changes.tail = sent.then((grants) => {
+		changes.tail = sent.finally(() => {
 			for (const key of keys) {
 				if (changes.pending.get(key) === sent) changes.pending.delete(key);
 			}
-			return Boolean(grants);
 		});
 		return changes.tail;
 	};
-	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<CloudShareGrants | undefined> => {
+	const sendSubjects = async (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		startAction();
 		const changes = grantChanges.current;
 		const revision = changes.revision;
 		setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, inviting: true } : current);
 		try {
 			const grants = await aoBridge.cloudShare.invite(baseUrl, shareId, input);
-			if (changes !== grantChanges.current) return grants;
+			if (changes !== grantChanges.current) return true;
 			if (revision !== changes.revision) {
 				loadGrants(shareId);
-				return grants;
+				return true;
 			}
 			++changes.revision;
 			setPhase((current) => current.kind === "published" && current.share.id === shareId
 				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, checkingGrants: false, grantsError: undefined, error: undefined }
 				: current);
-			return grants;
+			return true;
 		} catch (error) {
 			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, error: t(failed, { message: errorMessage(error) }) } : current);
-			return undefined;
+			return false;
 		} finally {
 			setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, inviting: false } : current);
 		}
@@ -1122,14 +1128,9 @@ function SharePanel({
 		const pending = changes.pending.get(removingKey);
 		try {
 			await aoBridge.cloudShare.removeGrant(baseUrl, shareId, grantId);
-			if (pending) {
-				const invited = await pending;
-				const replacement = invited?.people.find((person) => person.email.toLowerCase() === removingKey)
-					?? invited?.teams.find((team) => team.teamId && teamRemovingKey({ teamId: team.teamId }) === removingKey);
-				if (replacement && replacement.id !== grantId) {
-					await aoBridge.cloudShare.removeGrant(baseUrl, shareId, replacement.id);
-				}
-			}
+			// Invite returns the whole list. A different ID could be a grant
+			// restored in another window. Only the owner can select it for removal.
+			if (pending) await pending;
 			if (changes !== grantChanges.current) return true;
 			const superseded = revision !== changes.revision;
 			if (pending || superseded || shown.checkingGrants) loadGrants(shareId);
@@ -1142,7 +1143,10 @@ function SharePanel({
 					teams: before.teams.filter((grant) => grant.id !== grantId),
 					workspaces: before.workspaces.filter((grant) => grant.id !== grantId),
 				};
-				return { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, error: superseded ? current.error : undefined };
+				const verifyRemoved = new Set(current.verifyRemoved);
+				if (pending) verifyRemoved.add(removingKey);
+				else verifyRemoved.delete(removingKey);
+				return { ...current, grants, verifyRemoved, share: { ...current.share, grantCount: grants.people.length }, error: superseded ? current.error : undefined };
 			});
 			return true;
 		} catch (error) {
@@ -1161,10 +1165,14 @@ function SharePanel({
 		}
 	};
 	const removePerson = (shown: Extract<Phase, { kind: "published" }>, person: ArtifactPerson) => {
-		if (person.id) void removeGrant(shown, person.id, person.email.toLowerCase());
+		if (!person.id) return;
+		recipientInput.current?.focus();
+		void removeGrant(shown, person.id, person.email.toLowerCase());
 	};
 	const removeTeam = (shown: Extract<Phase, { kind: "published" }>, team: ArtifactTeam) => {
-		if (team.id) void removeGrant(shown, team.id, teamRemovingKey(team));
+		if (!team.id) return;
+		recipientInput.current?.focus();
+		void removeGrant(shown, team.id, teamRemovingKey(team));
 	};
 
 	// Every state is a title, its body, and one action row whose primary
@@ -1394,6 +1402,10 @@ function SharePanel({
 			const people: ArtifactPerson[] = (grants?.people ?? []).map((grant) => ({ email: grant.email, id: grant.id }));
 			const teams: ArtifactTeam[] = (grants?.teams ?? []).flatMap((grant) => grant.teamId
 				? [{ teamId: grant.teamId, name: grant.name, memberCount: grant.memberCount, id: grant.id }] : []);
+			const stillShared = phase.checkingGrants || phase.grantsError ? [] : [
+				...people.filter((person) => phase.verifyRemoved?.has(person.email.toLowerCase())).map((person) => person.email),
+				...teams.filter((team) => phase.verifyRemoved?.has(teamRemovingKey(team))).map((team) => team.name),
+			];
 			return (
 				<>
 					{titled(t("artifacts.share.title.published"))}
@@ -1407,7 +1419,7 @@ function SharePanel({
 									onSubmit={(recipients) => invite(phase, recipients)}
 									orgId={org?.id ?? ""}
 									teams={Boolean(teamWorkspace)}
-									unavailable={new Set([...people.map((person) => `email:${person.email}`), ...teams.map(teamRemovingKey)])}
+									unavailable={new Set([...people.map((person) => `email:${person.email.toLowerCase()}`), ...teams.map(teamRemovingKey)])}
 								/>
 								{phase.grantsError ? (
 									<div className="-mt-1 flex items-center justify-between gap-2" role="alert" data-share-grants-error="">
@@ -1419,6 +1431,11 @@ function SharePanel({
 									</div>
 								) : null}
 								{checkingRecipients ? <p role="status" className="-mt-1 text-xs text-muted-foreground">{t("share.summary.checking")}</p> : null}
+								{stillShared.map((name) => (
+									<p key={name} role="alert" className="text-caption text-error wrap-anywhere">
+										{t("artifacts.share.people.stillShared", { name })}
+									</p>
+								))}
 								<ArtifactPeopleList
 									onRemove={(person) => removePerson(phase, person)}
 									onRemoveTeam={(team) => removeTeam(phase, team)}

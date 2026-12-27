@@ -4561,6 +4561,7 @@
 	"artifacts.share.people.loadFailed": "Bu bağlantının kimlerle paylaşıldığı yüklenemedi.",
 	"artifacts.share.people.pending": "Yayımladığınızda erişim kazanır",
 	"artifacts.share.people.inviteFailed": "Davet edilemedi: {{message}}",
+	"artifacts.share.people.stillShared": "{{name}} hâlâ erişebiliyor. İptal etmek için Erişimi kaldır seçeneğini tekrar seçin.",
 	"artifacts.share.people.removeFailed": "Erişim kaldırılamadı: {{message}}",
 	"artifacts.share.access.title": "Genel erişim",
 	"artifacts.share.access.onlyYou": "Yalnızca siz",

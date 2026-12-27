@@ -4680,6 +4680,7 @@
 	"artifacts.share.people.loadFailed": "Couldn't load who this link is shared with.",
 	"artifacts.share.people.pending": "Gets access when you publish",
 	"artifacts.share.people.inviteFailed": "Inviting failed: {{message}}",
+	"artifacts.share.people.stillShared": "{{name}} still has access. Select Remove access again to revoke it.",
 	"artifacts.share.people.removeFailed": "Removing access failed: {{message}}",
 	"artifacts.share.access.title": "General access",
 	"artifacts.share.access.onlyYou": "Only you",

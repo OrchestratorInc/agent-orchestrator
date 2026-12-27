@@ -4695,6 +4695,7 @@
 	"artifacts.share.people.loadFailed": "이 링크를 공유한 사람 목록을 불러오지 못했습니다.",
 	"artifacts.share.people.pending": "게시하면 액세스할 수 있습니다",
 	"artifacts.share.people.inviteFailed": "초대하지 못했습니다: {{message}}",
+	"artifacts.share.people.stillShared": "{{name}} 님에게 여전히 액세스 권한이 있습니다. 취소하려면 액세스 권한 삭제를 다시 선택하세요.",
 	"artifacts.share.people.removeFailed": "액세스를 삭제하지 못했습니다: {{message}}",
 	"artifacts.share.access.title": "일반 액세스",
 	"artifacts.share.access.onlyYou": "나만",

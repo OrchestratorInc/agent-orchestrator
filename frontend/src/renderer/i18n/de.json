@@ -4695,6 +4695,7 @@
 	"artifacts.share.people.loadFailed": "Konnte nicht laden, mit wem dieser Link geteilt ist.",
 	"artifacts.share.people.pending": "Erhält Zugriff, wenn du veröffentlichst",
 	"artifacts.share.people.inviteFailed": "Einladen fehlgeschlagen: {{message}}",
+	"artifacts.share.people.stillShared": "{{name}} hat weiterhin Zugriff. Wähle erneut „Zugriff entfernen“, um ihn zu entziehen.",
 	"artifacts.share.people.removeFailed": "Entfernen des Zugriffs fehlgeschlagen: {{message}}",
 	"artifacts.share.access.title": "Allgemeiner Zugriff",
 	"artifacts.share.access.onlyYou": "Nur du",

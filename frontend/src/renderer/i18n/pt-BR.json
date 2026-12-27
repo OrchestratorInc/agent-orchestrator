@@ -4840,6 +4840,7 @@
 	"artifacts.share.people.loadFailed": "Não foi possível carregar com quem este link está compartilhado.",
 	"artifacts.share.people.pending": "Terá acesso quando você publicar",
 	"artifacts.share.people.inviteFailed": "Falha ao convidar: {{message}}",
+	"artifacts.share.people.stillShared": "{{name}} ainda tem acesso. Selecione Remover acesso novamente para revogá-lo.",
 	"artifacts.share.people.removeFailed": "Falha ao remover o acesso: {{message}}",
 	"artifacts.share.access.title": "Acesso geral",
 	"artifacts.share.access.onlyYou": "Só você",

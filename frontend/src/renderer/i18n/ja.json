@@ -4695,6 +4695,7 @@
 	"artifacts.share.people.loadFailed": "このリンクの共有相手を読み込めませんでした。",
 	"artifacts.share.people.pending": "公開するとアクセスできるようになります",
 	"artifacts.share.people.inviteFailed": "招待できませんでした: {{message}}",
+	"artifacts.share.people.stillShared": "{{name}} は引き続きアクセスできます。取り消すには、もう一度アクセス権を削除してください。",
 	"artifacts.share.people.removeFailed": "アクセスを削除できませんでした: {{message}}",
 	"artifacts.share.access.title": "一般的なアクセス",
 	"artifacts.share.access.onlyYou": "自分のみ",

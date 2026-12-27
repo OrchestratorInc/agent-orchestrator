@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { looksLikeEmail } from "../../../hooks/useTeams";
 import { NewTeamDialog } from "../../teams/NewTeamDialog";
@@ -52,15 +52,26 @@ export function ArtifactRecipientField({ inputRef, orgId, teams: teamsOffered, u
 	}, [newTeamFor !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 	// Picks not yet shared: being sent, or refused and waiting for a retry.
 	const [held, setHeld] = useState<Recipient[]>([]);
-	const send = (picked: readonly Recipient[]) => {
+	// A delayed lookup can confirm an address while its invitation is in flight.
+	// Retire that pick so Enter cannot re-invite it after the owner removes it.
+	useEffect(() => {
+		if (held.some((recipient) => unavailable?.has(recipientKey(recipient)))) {
+			setHeld((current) => current.filter((recipient) => !unavailable?.has(recipientKey(recipient))));
+		}
+	}, [held, unavailable]);
+	const sending = useRef(new Set<string>());
+	const send = (recipients: readonly Recipient[]) => {
+		const picked = recipients.filter((recipient) => !sending.current.has(recipientKey(recipient)) && !unavailable?.has(recipientKey(recipient)));
 		const emails = picked.flatMap((recipient) => recipient.kind === "person" ? [recipient.email] : []);
 		const teams = picked.filter((recipient): recipient is Extract<Recipient, { kind: "team" }> => recipient.kind === "team");
 		if (emails.length === 0 && teams.length === 0) return;
 		const sent = new Set(picked.map(recipientKey));
+		for (const key of sent) sending.current.add(key);
 		void Promise.resolve()
 			.then(() => onSubmit({ emails, teams }))
 			.catch(() => false)
 			.then((taken) => {
+				for (const key of sent) sending.current.delete(key);
 				if (taken) setHeld((current) => current.filter((recipient) => !sent.has(recipientKey(recipient))));
 			});
 	};

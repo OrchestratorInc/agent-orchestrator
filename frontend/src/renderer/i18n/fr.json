@@ -4840,6 +4840,7 @@
 	"artifacts.share.people.loadFailed": "Impossible de charger les personnes avec qui ce lien est partagé.",
 	"artifacts.share.people.pending": "Aura accès à la publication",
 	"artifacts.share.people.inviteFailed": "Échec de l’invitation : {{message}}",
+	"artifacts.share.people.stillShared": "{{name}} a toujours accès au lien. Sélectionnez à nouveau « Retirer l’accès » pour le révoquer.",
 	"artifacts.share.people.removeFailed": "Échec du retrait de l’accès : {{message}}",
 	"artifacts.share.access.title": "Accès général",
 	"artifacts.share.access.onlyYou": "Vous seul",
