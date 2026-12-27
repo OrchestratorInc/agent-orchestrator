@@ -266,8 +266,8 @@ func (s *Service) updateInUse(ctx context.Context, target Target, advisory Updat
 		ids = append(ids, string(id))
 	}
 	level := updateWhileRunningLevel(s.goos, target, advisory.MaintenanceMethod, advisory.maintenanceCask, advisory.maintenancePackage)
-	_, officialRecipe := officialManagedRecipes[target]
-	officialManaged := advisory.MaintenanceMethod == "official-installer" && officialRecipe && (s.goos == "darwin" || s.goos == "linux")
+	_, officialRecipe := officialManagedRecipesOn(s.goos)[target]
+	officialManaged := advisory.MaintenanceMethod == "official-installer" && officialRecipe
 	if _, ok := officialManagedCaskFor(s.goos, Plan{Target: target, Method: advisory.MaintenanceMethod, PackageCask: advisory.maintenanceCask, Package: advisory.maintenancePackage}); ok {
 		officialManaged = true
 	}
