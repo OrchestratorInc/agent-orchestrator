@@ -667,10 +667,12 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		await userEvent.click(within(page).getByRole("tab", { name: "Models" }));
-		expect((await within(page).findAllByText("GPT Cached")).length).toBeGreaterThan(0);
+		const list = await within(page).findByRole("list", { name: "Available models" });
+		expect(within(list).getByText("GPT Cached")).toBeInTheDocument();
 		refreshed = true;
 		expect(within(page).queryByText("Loading models…")).toBeNull();
-		expect(await within(page).findByText("GPT Fresh", undefined, { timeout: 6_000 })).toBeInTheDocument();
+		expect(await within(list).findByText("GPT Fresh", undefined, { timeout: 6_000 })).toBeInTheDocument();
+		expect(within(list).queryByText("GPT Cached")).toBeNull();
 	}, 15_000);
 
 	it("pages Claude models in New Task order without folding", async () => {
