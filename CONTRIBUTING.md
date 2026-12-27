@@ -35,10 +35,7 @@ Need the product/run overview first? Start with [README.md](README.md),
 [docs/architecture.md](docs/architecture.md), and
 [docs/development.md](docs/development.md).
 
-Two onboarding notes matter on current `main`:
-
-- On fresh Linux setups, prefer `cd frontend && npm run package` unless you have also installed distro packaging tools such as `rpm`/`rpmbuild` for `npm run make`.
-- Mobile companion app docs are still being filled in. Do not assume `packages/mobile/README.md` is a complete headless setup guide on this branch.
+On fresh Linux setups, prefer `cd frontend && npm run package` unless you have also installed distro packaging tools such as `rpm`/`rpmbuild` for `npm run make`.
 
 ### Bugs and features
 
@@ -69,7 +66,7 @@ Review the draft and attachments before submitting. A clear observation is usefu
 
 ### Pull requests
 
-New PRs are prefilled from [`.github/pull_request_template.md`](.github/pull_request_template.md).
+GitHub suggests a [template](.github/pull_request_template.md). Adapt it to the change. The [guide and examples](.agents/skills/pr-description/SKILL.md) show how to explain the benefit, strongest objection and proof in a few lines.
 Also follow **PR hygiene** in [AGENTS.md](AGENTS.md): branch from `main`, one issue per PR, conventional commits, explain intentional omissions, and keep CI green for the area you touched.
 
 The AO Cloud control plane (the hosted service behind Cloud Agents) is not in this repository and does not take outside contributions. Changes to the desktop's cloud features, the CLI, and the cloud contract in `contracts/cloud/` are welcome here.

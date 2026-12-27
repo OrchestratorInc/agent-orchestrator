@@ -10,7 +10,7 @@ import {
 } from "./cloud-chat-history";
 import type { CloudCpClient } from "./cloud-cp/client";
 import type { CloudCpClientEvent, CloudCpNotification, CloudCpSession } from "./cloud-cp/types";
-import { asideReplyMetadata, mentionMetadata } from "./cloud-notifications";
+import { asideReplyMetadata, mentionMetadata, ORCHESTRATOR_MESSAGE } from "./cloud-notifications";
 import { prefetchAside } from "./cloud-asides";
 
 // Opening a mention is instant: when a mention notification arrives, the
@@ -30,7 +30,7 @@ import { prefetchAside } from "./cloud-asides";
 export interface MentionOpenTarget {
 	notificationId: string;
 	/** A mention, or a reply in an aside (whose body is the reply, not the message). */
-	kind: "mention" | "aside_reply";
+	kind: "mention" | "aside_reply" | "orchestrator_message";
 	orgId: string;
 	projectId?: string;
 	sessionId: string;
@@ -54,6 +54,9 @@ export function mentionOpenTarget(row: CloudCpNotification): MentionOpenTarget |
 	const mention = mentionMetadata(row);
 	const reply = mention ? undefined : asideReplyMetadata(row);
 	const metadata = mention ?? reply;
+	if (row.type === ORCHESTRATOR_MESSAGE) {
+		return { notificationId: row.id, kind: "orchestrator_message", orgId: row.orgId, projectId: row.projectId, sessionId: row.sessionId, body: row.body, createdAt: row.updatedAt || row.createdAt };
+	}
 	if (!metadata) return undefined;
 	return {
 		notificationId: row.id,

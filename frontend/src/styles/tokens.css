@@ -302,6 +302,8 @@
 	/* Buttons, inputs and select triggers. */
 	--radius-control: var(--radius-md);
 	--radius-panel: calc(var(--radius) * 1.4);
+	/* A chat message's bubble and the cards beside it (a bot's question, its setup). A question card's rows are --radius-md and sit 6px in from its edge, so the card is that plus the 6px. */
+	--radius-chat-bubble: calc(var(--radius-md) + 6px);
 	--radius-full: 999px; /* pills, avatars, status dots */
 	--radius-swatch: 2px; /* board lane squares: square-reading, not a dot */
 
@@ -488,12 +490,12 @@
 	--size-sidebar-project-actions: 58px;
 	/* A pinned row adds a third 24px action and its 2px gap. */
 	--size-sidebar-project-actions-pinned: 84px;
-	/* A project label's 20px buttons: orchestrator and menu (two, a 2px gap, 4px
-	   inset, 4px clearance); pinned adds unpin and a gap. */
-	--size-sidebar-project-header-actions: 50px;
+	/* A project label's 20px buttons: menu (4px inset, 4px clearance);
+	   pinned adds unpin and a 2px gap. */
+	--size-sidebar-project-header-actions: 28px;
 	/* A detailed row's top line stops short of its activity label ("Changes requested"). */
 	--size-sidebar-session-activity: 116px;
-	--size-sidebar-project-header-actions-pinned: 72px;
+	--size-sidebar-project-header-actions-pinned: 50px;
 
 	/* Shared inset-panel geometry (welcome board + settings page) */
 	--size-center-panel-inset: 24px;
@@ -554,7 +556,6 @@
 	--font-size-composer-input: 16px; /* chat composer textarea */
 	--tracking-settings-title: -0.015em;
 	--tracking-settings-section: 0.06em;
-	--tracking-settings-mono: 0.08em;
 	--radius-settings-panel: var(--radius-lg);
 	--radius-settings-row: 16px;
 	--size-settings-row: 52px;
@@ -600,12 +601,6 @@
 	--size-settings-mobile-warning: 400px;
 	--size-settings-mobile-label: 55px;
 	--size-settings-mobile-regen-width: 179px;
-	--size-settings-mobile-switch-w: 42px;
-	--size-settings-mobile-switch-h: 26px;
-	--size-settings-mobile-details-pad-x: 19px;
-	--size-settings-mobile-switch-travel: 18px;
-	--leading-settings-mobile-title: 22px;
-	--leading-settings-mobile-hint: 14px;
 	--leading-settings-mobile-warning: 15px;
 	--size-settings-action-height: 38px;
 	--size-composer-toolbar-height: var(--size-control-form);

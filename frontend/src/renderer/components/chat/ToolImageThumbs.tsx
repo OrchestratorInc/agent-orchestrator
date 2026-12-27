@@ -7,10 +7,11 @@
  * inside the session's workspace has one: anything else draws no picture.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConversationActivity } from "../../types/conversation";
 import { mediaCrossOrigin } from "../../lib/file-media";
+import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
 import { useChatArtifactFiles, useChatImageSrc, useChatSessionId, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { Pressable } from "../ui/pressable";
@@ -124,7 +125,9 @@ export function ToolImageThumbsRow({
 		>
 			{children(true)}
 			<span data-tool-image-thumbs="" className="ml-1 flex shrink-0 items-center gap-1">
-				{paths.map((path) => <ToolImageThumb key={path} path={path} />)}
+				<MediaGalleryProvider>
+					{paths.map((path) => <ToolImageThumb key={path} path={path} />)}
+				</MediaGalleryProvider>
 			</span>
 		</div>
 	);
@@ -147,13 +150,25 @@ function ToolImageThumbView({ path, src }: { path: string; src: string | undefin
 	// The source that failed, not a flag: a repaired image's new source gets its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const [open, setOpen] = useState(false);
-	if (!src || src === failedSrc) return null;
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
 	const name = path.split("/").pop() || path;
+	const usable = Boolean(src && src !== failedSrc);
+	const openInGallery = useMediaGalleryItem(
+		galleryId,
+		usable && src ? { kind: "image", src, name } : null,
+		triggerRef,
+	);
+	if (!src || src === failedSrc) return null;
 	return (
 		<>
 			<Pressable
+				ref={triggerRef}
 				type="button"
-				onClick={() => setOpen(true)}
+				onClick={() => {
+					if (openInGallery) openInGallery();
+					else setOpen(true);
+				}}
 				aria-label={t("chat.image.open", { name })}
 				title={name}
 				className="text-center block shrink-0 cursor-zoom-in rounded-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
@@ -171,7 +186,7 @@ function ToolImageThumbView({ path, src }: { path: string; src: string | undefin
 					className="block h-5 w-8 rounded-xs bg-surface object-cover object-top ring-1 ring-border"
 				/>
 			</Pressable>
-			<AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />
+			{openInGallery ? null : <AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />}
 		</>
 	);
 }

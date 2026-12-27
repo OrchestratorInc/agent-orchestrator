@@ -747,3 +747,74 @@ func TestNotificationStore_MarkNotificationsReadOnlyTouchesGivenIDs(t *testing.T
 		t.Fatalf("unread count = %d err=%v, want 1 (ntf_3 must stay reachable)", count, err)
 	}
 }
+
+func TestNotificationStore_TurnFinishedKeepsOneRowPerTurn(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "trn")
+	sess, err := s.CreateSession(ctx, sampleRecord("trn"))
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	reply := func(id, turnID string) bool {
+		t.Helper()
+		_, inserted, err := s.CreateNotification(ctx, domain.NotificationRecord{
+			ID: id, SessionID: sess.ID, ProjectID: sess.ProjectID,
+			Type: domain.NotificationTurnFinished, Title: "checkout-flow replied",
+			Status: domain.NotificationUnread, CreatedAt: now, SourceKey: "turn_finished:" + turnID,
+		})
+		if err != nil {
+			t.Fatalf("CreateNotification %s: %v", id, err)
+		}
+		return inserted
+	}
+	if !reply("ntf_turn_1", "turn-1") {
+		t.Fatal("first reply was not stored")
+	}
+	if reply("ntf_turn_1_again", "turn-1") {
+		t.Fatal("the same turn was stored twice")
+	}
+	// Each reply is its own notification, even while the last is unread.
+	if !reply("ntf_turn_2", "turn-2") {
+		t.Fatal("a later turn's reply was deduped away")
+	}
+}
+
+// Turning the Notifications revamp off takes away the session replies it let
+// in, from every list, and leaves other notifications alone.
+func TestNotificationStore_RevampOffDismissesSessionReplies(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "rvp")
+	sess, err := s.CreateSession(ctx, sampleRecord("rvp"))
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, rec := range []domain.NotificationRecord{
+		{ID: "ntf_reply", Type: domain.NotificationTurnFinished, SourceKey: "turn_finished:turn-1"},
+		{ID: "ntf_input", Type: domain.NotificationNeedsInput},
+	} {
+		rec.SessionID, rec.ProjectID, rec.Title, rec.Status, rec.CreatedAt = sess.ID, sess.ProjectID, "t", domain.NotificationUnread, now
+		if _, _, err := s.CreateNotification(ctx, rec); err != nil {
+			t.Fatalf("CreateNotification %s: %v", rec.ID, err)
+		}
+	}
+	if err := s.SetNotificationsRevamp(ctx, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.ListNotifications(ctx, domain.NotificationListAll, time.Time{}, "", 10); err != nil || len(rows) != 2 {
+		t.Fatalf("with the revamp on: %d rows, %v; want both", len(rows), err)
+	}
+	if err := s.SetNotificationsRevamp(ctx, false, now); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListNotifications(ctx, domain.NotificationListAll, time.Time{}, "", 10)
+	if err != nil || len(rows) != 1 || rows[0].ID != "ntf_input" {
+		t.Fatalf("with the revamp off: %+v, %v; want only the needs-input row", rows, err)
+	}
+	if unread, err := s.CountUnreadNotifications(ctx); err != nil || unread != 1 {
+		t.Fatalf("unread = %d, %v; want 1", unread, err)
+	}
+}

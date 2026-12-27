@@ -37,10 +37,6 @@ export const SETTINGS_MENU_ITEM =
 export const SETTINGS_MENU_ROW =
 	"min-w-0 rounded-md px-2 py-1.5 text-control text-muted-foreground outline-none focus:bg-interactive-hover focus:text-foreground data-highlighted:bg-interactive-hover data-highlighted:text-foreground";
 
-/** A heading inside the panel, inset to the entries rather than the panel edge. */
-export const SETTINGS_MENU_LABEL =
-	"px-2 py-1.5 text-caption text-muted-foreground";
-
 /**
  * The trigger. Pass it to DropdownMenuTrigger with `asChild`; the chevron is
  * appended after whatever the caller renders and flips when the menu opens.

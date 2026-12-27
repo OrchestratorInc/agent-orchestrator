@@ -7,7 +7,7 @@ import { haptics } from "../haptics";
 import { Feather } from "../icons";
 import { ImageViewer } from "../ImageViewer";
 import { usePressFeedback } from "../pressFeedback";
-import { useApp } from "../store";
+import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
@@ -76,7 +76,7 @@ function VideoCard({ media, rowWidth }: { media: MediaRef; rowWidth: number }) {
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const feedback = usePressFeedback("row", { foreground: true });
-	const { currentHostId } = useApp();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
 	const { available } = useRenderSource(media.path);
 	if (!available) return <MediaFallback media={media} />;
 	const width = Math.min(Math.floor(rowWidth), VIDEO_CARD_MAX_WIDTH);

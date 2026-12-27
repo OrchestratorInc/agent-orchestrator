@@ -13,15 +13,17 @@
  */
 
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
 import { Copy, Download } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
+import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
+import { COMPOSER_CHIP_LINK_CLASS, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { copyChatImage, saveChatImage } from "./chat-image-actions";
 import { useChatImageSrc, useCloudChatImagePath, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { ATTACHMENT_TILE_CLASS } from "./messageAttachments";
@@ -55,14 +57,20 @@ export function ChatImageGallery({ children }: { children: ReactNode }) {
 	const { t } = useTranslation();
 	return (
 		<div role="group" aria-label={t("chat.image.gallery")} className="my-2 flex flex-wrap gap-2 first:mt-0 last:mb-0">
-			<InGallery.Provider value={true}>{children}</InGallery.Provider>
+			<InGallery.Provider value={true}>
+				<MediaGalleryProvider>{children}</MediaGalleryProvider>
+			</InGallery.Provider>
 		</div>
 	);
 }
 
 /** A message's attached images: each is a tile the same height as any other attachment. */
 export function ChatImageAttachmentRow({ children }: { children: ReactNode }) {
-	return <InAttachmentRow.Provider value={true}>{children}</InAttachmentRow.Provider>;
+	return (
+		<InAttachmentRow.Provider value={true}>
+			<MediaGalleryProvider>{children}</MediaGalleryProvider>
+		</InAttachmentRow.Provider>
+	);
 }
 
 export function ChatImageLinkScope({ children }: { children: ReactNode }) {
@@ -130,11 +138,27 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 	const inAttachmentRow = useContext(InAttachmentRow);
 	const inLink = useContext(InLink);
 	const [open, setOpen] = useState(false);
+	const focusBeforePress = useRef<HTMLElement | null>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
 	// The failed URL rather than a boolean: a new URL deserves its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const rawUrl = typeof src === "string" ? src : undefined;
 	const url = useChatImageSrc(rawUrl);
 	const label = alt ?? "";
+	const usable = Boolean(url && url !== failedSrc && !inLink);
+	const openInGallery = useMediaGalleryItem(
+		galleryId,
+		usable && url
+			? {
+				kind: "image",
+				src: url,
+				name: label || t("chat.image.untitled"),
+				wrapMedia: (media) => <ChatImageMenu url={url} label={label}>{media}</ChatImageMenu>,
+			}
+			: null,
+		triggerRef,
+	);
 
 	if (!url || url === failedSrc)
 		return (
@@ -173,21 +197,33 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 		<>
 			<ChatImageMenu url={url} label={label}>
 				<Pressable
-					onClick={() => setOpen(true)}
+					ref={triggerRef}
+					onMouseDown={(event) => {
+						if (event.button === 0) focusBeforePress.current = document.activeElement as HTMLElement | null;
+					}}
+					onClick={(event) => {
+						if (event.detail > 0) focusBeforePress.current?.focus({ preventScroll: true });
+						focusBeforePress.current = null;
+						if (openInGallery) openInGallery();
+						else setOpen(true);
+					}}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
+					data-image-chip={inline ? "" : undefined}
 					className={cn(
-						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-						// A tile's edge is on the image, so its border counts inside the 64px.
-						!inAttachmentRow && "border border-border bg-background",
+						"cursor-zoom-in",
 						inline
-							? "mx-0.5 inline-flex items-center gap-1 py-0.5 pl-0.5 pr-1.5 align-middle text-[0.9em] leading-none"
-							: "inline-block align-top",
+							? cn(IMAGE_CHIP_CLASS, COMPOSER_CHIP_LINK_CLASS)
+							: cn(
+								"inline-block max-w-full overflow-hidden rounded-md align-top transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+								// A tile's edge is on the image, so its border counts inside the 64px.
+								!inAttachmentRow && "border border-border bg-background",
+							),
 					)}
 				>
 					{inline ? (
 						<>
-							<img crossOrigin={mediaCrossOrigin(url)} src={url} alt="" onError={onError} className="size-4 shrink-0 rounded-sm object-cover" />
-							<span>{label}</span>
+							<img crossOrigin={mediaCrossOrigin(url)} src={url} alt="" onError={onError} className={IMAGE_CHIP_THUMB_CLASS} />
+							<span className="min-w-0 overflow-clip text-ellipsis">{label}</span>
 						</>
 					) : (
 					<img
@@ -217,7 +253,7 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 					)}
 				</Pressable>
 			</ChatImageMenu>
-			<ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label} />
+			{openInGallery ? null : <ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label} />}
 		</>
 	);
 }

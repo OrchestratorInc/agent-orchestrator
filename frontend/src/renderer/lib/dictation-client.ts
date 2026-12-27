@@ -2,6 +2,14 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl } from "./api-client";
 import type { DictationEvent } from "../../shared/dictation";
+import { checkDictationInput } from "./dictation-preflight";
+import {
+	dictationLanguageForModel,
+	dictationMicrophoneId,
+	dictationMode,
+	dictationStopAfterSilenceMs,
+	migrateDictationLanguage,
+} from "./dictation-preferences";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
@@ -46,6 +54,13 @@ export const dictationClient = {
 		const { data, error } = await apiClient.GET("/api/v1/dictation");
 		if (started !== generation) return;
 		if (error || !data) throw new AoError("DICTATION_STATUS_LOAD_FAILED", "Could not load dictation settings.");
+		const { language: sharedLanguage } = await migrateDictationLanguage(data, async (next) => {
+			const saved = await apiClient.POST("/api/v1/dictation", { body: { action: "language", language: next, ifUnset: true } });
+			return saved.error ? undefined : saved.data;
+		});
+		if (started !== generation) return;
+		const selectedModel = data.models?.find((model) => model.id === data.selected);
+		const language = dictationLanguageForModel(sharedLanguage, selectedModel);
 		if (data.selected === "native-macos") {
 			if (!nativeDictationAvailable())
 				throw new AoError("DICTATION_NATIVE_DESKTOP_REQUIRED", "macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
@@ -59,7 +74,7 @@ export const dictationClient = {
 					void aoBridge.dictation.cancel();
 				},
 			};
-			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true });
+			const accepted = await aoBridge.dictation.start(started, { onDeviceOnly: true, ...(language ? { language } : {}) });
 			if (started !== generation) return;
 			if (!accepted) {
 				active = undefined;
@@ -70,10 +85,17 @@ export const dictationClient = {
 		}
 		if (!data.models.some((model) => model.id === data.selected && model.installed))
 			throw new AoError("DICTATION_MODEL_REQUIRED", "Install a model in Settings → Dictation first.");
+		const preflight = await checkDictationInput();
+		if (started !== generation) return;
+		if (!preflight.ok) throw new AoError("DICTATION_INPUT_UNAVAILABLE", preflight.message);
 		base.pathname = "/api/v1/dictation/stream";
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.search = "";
 		base.hash = "";
+		// The daemon passes this to the worker's decoder. Always sent: an empty
+		// value asks for automatic detection, so a preference changed by another
+		// client between this snapshot and the socket opening cannot override it.
+		base.searchParams.set("language", language ?? "");
 		const socket = new WebSocket(base);
 		let stream: MediaStream | undefined;
 		let context: AudioContext | undefined;
@@ -138,6 +160,15 @@ export const dictationClient = {
 				fail("Could not send microphone audio.");
 			}
 		};
+		// An automatic stop (the recording limit, leaving the app) has no caller to
+		// observe its rejection: the run is already cleaned up by then, which fail()
+		// treats as finished. Deliver the terminal event here so the composer leaves
+		// "Transcribing" and keeps the words it has.
+		const stopAutomatically = () => {
+			void session.stop().catch((error: unknown) => {
+				emit({ type: "error", message: error instanceof Error ? error.message : "The microphone did not finish. Try recording again." });
+			});
+		};
 		const session = {
 			async stop() {
 				if (stopping || finished) return;
@@ -189,8 +220,9 @@ export const dictationClient = {
 			}
 		};
 		const capture = async () => {
+			const deviceId = dictationMicrophoneId();
 			stream = await navigator.mediaDevices.getUserMedia({
-				audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+				audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) },
 				video: false,
 			});
 			if (finished || stopping || started !== generation) {
@@ -205,6 +237,11 @@ export const dictationClient = {
 				return;
 			}
 			node = new AudioWorkletNode(context, "ao-dictation");
+			// Automatic mode finishes on silence; an explicit stop-after-silence does the same in any mode.
+			const silenceMs = dictationStopAfterSilenceMs() || (dictationMode() === "auto" ? 2000 : 0);
+			let silentMs = 0;
+			let spoke = false;
+			let autoStopped = false;
 			node.port.onmessage = ({ data: block }: MessageEvent<Float32Array | "flushed">) => {
 				if (block === "flushed") {
 					flush?.();
@@ -223,6 +260,16 @@ export const dictationClient = {
 				pump();
 				const rms = Math.sqrt(block.reduce((sum, sample) => sum + sample * sample, 0) / block.length);
 				emit({ type: "levels", values: [Math.min(1, Math.max(0, (20 * Math.log10(Math.max(rms, 1e-6)) + 60) / 50))] });
+				if (rms > 0.012) {
+					spoke = true;
+					silentMs = 0;
+				} else if (spoke && silenceMs > 0 && !autoStopped) {
+					silentMs += 50;
+					if (silentMs >= silenceMs) {
+						autoStopped = true;
+						stopAutomatically();
+					}
+				}
 			};
 			context.createMediaStreamSource(stream).connect(node);
 			node.connect(context.destination);
@@ -232,12 +279,10 @@ export const dictationClient = {
 				await session.stop();
 				return;
 			}
-			recordTimer = window.setTimeout(() => {
-				void session.stop().catch((error) => fail(error.message));
-			}, 299_000);
+			recordTimer = window.setTimeout(stopAutomatically, 299_000);
 			// Leaving the app finishes dictation, as it does for the native helper (see main.ts). Armed only now,
 			// so the system's first-use microphone prompt, which takes focus, cannot end it.
-			onBlur = () => void session.stop().catch((error) => fail(error.message));
+			onBlur = stopAutomatically;
 			window.addEventListener("blur", onBlur);
 			emit({ type: "listening" });
 		};

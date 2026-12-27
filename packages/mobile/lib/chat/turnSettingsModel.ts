@@ -205,7 +205,10 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const grouped = partitionConfigOptions(shown, harness !== "agy");
 	// Claude Code's catalog lists "default" as a model; it is no model to pick.
 	const nativeModels = harness === "claude-code" ? catalog.filter((model) => model.id !== "default") : catalog;
-	const selectedModel = nativeModels.find((model) => model.id === snapshot.settings.model) ?? nativeModels.find((model) => model.default);
+	const savedModel = sentValue(snapshot.settings.model);
+	const selectedModel = savedModel
+		? listedSavedModel(harness, nativeModels, savedModel, snapshot.settings.reasoningEffort)
+		: nativeModels.find((model) => model.default);
 	const providerMode = options.some(isPermissionModeOption);
 	const providerControls = usesProviderControls(snapshot, options);
 	const rows: TurnSettingRow[] = [];
@@ -309,6 +312,16 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	// What is left: a second model or effort, and anything else the agent offers.
 	for (const option of [...otherModels, ...otherEfforts, ...grouped.extra]) rows.push(providerRow(option, "other", false));
 	return rows.sort((a, b) => controlPriority(a) - controlPriority(b));
+}
+
+function listedSavedModel(harness: string | undefined, models: ChatModel[], saved: string, effort: string | undefined): ChatModel | undefined {
+	const exact = models.find((model) => model.id === saved);
+	if (exact || !listsModelVariants(harness)) return exact;
+	const family = modelFamilies(models.map((model) => ({ ...model, label: model.displayName }))).find((item) => item.id === saved);
+	if (!family) return undefined;
+	const level = sentValue(effort);
+	const variant = level ? pickModelVariant(family, { effort: level }) : family.defaultVariant;
+	return models.find((model) => model.id === variant.id);
 }
 
 // A Cloud AGY chat lists Cloud's catalog, a model once per effort: folded as foldModelVariants folds the option.

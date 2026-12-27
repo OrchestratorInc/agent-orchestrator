@@ -1,12 +1,26 @@
 import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { dirname, join, win32 } from "node:path";
 
 const ROOT_BUILD_TOOLS = ["corepack", "corepack.cmd", "npm", "npm.cmd", "npx", "npx.cmd"];
 const BIN_BUILD_TOOLS = ["corepack", "npm", "npx"];
 const BUILD_ONLY_CONTENT = ["include", "lib", "node_modules", "share", "CHANGELOG.md", "README.md"];
 
 export function runtimeSourceFiles() {
-	return ["package.json", "package-lock.json", "claude-host.mjs"];
+	return ["package.json", "package-lock.json", "claude-host.mjs", "sandbox-launcher.mjs", "sandbox-policy.mjs"];
+}
+
+export function patchClaudeSteering(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const priority = "userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);";
+	const turn = "const turnInFlight = (session.turnQueue ?? []).find((turn) => !turn.settled);";
+	if (source.split(priority).length !== 2 || !source.includes(turn) || !source.includes("function blocksForeground(session, agentID)") ||
+		!source.includes("turn.foregroundToolCallIds") || !source.includes("session.emittedToolCalls.has(")) {
+		throw new Error("claude-agent-acp no longer matches Orchestrator's steering patch");
+	}
+	writeFileSync(adapterPath, source.replace(priority, `const aoInterruptGeneration = params._meta?.["orchestrator.inc/interrupt"] === true &&
+            !Array.from(turnInFlight.foregroundToolCallIds ?? []).some(id => session.emittedToolCalls.has(id)) &&
+            !Array.from(session.liveBackgroundTasks).some(([id, task]) => !task.endedPerLevel && blocksForeground(session, id));
+        userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt || aoInterruptGeneration);`));
 }
 
 export function patchClaudeSharedHost(adapterPath) {
@@ -46,6 +60,26 @@ export function patchClaudeHistoryReplay(adapterPath) {
 	}
 	const limited = source.replace(replay, `: !this.aoTransport ? ${read} : current.some(aoStartsTurn) ? current : aoFromLatestPrompt(${read});`);
 	writeFileSync(adapterPath, `${[aoStartsTurn, aoFromLatestPrompt].map(String).join("\n")}\n${limited}`);
+}
+
+export function patchClaudePlaceholderTurn(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const tasks = readFileSync(join(dirname(adapterPath), "..", "async-tasks.js"), "utf8");
+	const result = "const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();";
+	const idle = 'if (message.state === "idle") {';
+	const output = "this.startAutonomousCycle(params.sessionId, session, message);";
+	if ([result, idle, output].some(marker => source.split(marker).length !== 2) ||
+		["    autonomousTurn;", "async autonomousTurnEnded(state) {"].some(marker => tasks.split(marker).length !== 2)) {
+		throw new Error("claude-agent-acp no longer matches Orchestrator's placeholder turn patch");
+	}
+	writeFileSync(adapterPath, source
+		.replace(result, `${result}
+                        session.aoPlaceholderTurn = endsOwnCycle && !(message.num_turns > 0 || message.is_error) ? asyncTasks.autonomousTurn : undefined;`)
+		.replace(idle, `${idle}
+                                    if (session.aoPlaceholderTurn && session.aoPlaceholderTurn === asyncTasks.autonomousTurn) await asyncTasks.autonomousTurnEnded("completed");
+                                    session.aoPlaceholderTurn = undefined;`)
+		.replace(output, `if ((message.type === "assistant" || message.type === "stream_event") && message.parent_tool_use_id === null) session.aoPlaceholderTurn = undefined;
+                ${output}`));
 }
 
 export function createWorkDirectory(outputRoot) {
@@ -511,6 +545,23 @@ export function patchClaudePermissionFallback(modePath, adapterPath) {
 		.replace(fallback, 'export const AUTO_MODE_FALLBACK = "default";')
 		.replace(reason, "the selected model does not support Auto mode; using Manual instead."));
 	writeFileSync(adapterPath, adapter.replace(fork, "permissionMode: undefined,"));
+}
+
+// AO answers some permission requests itself and says why in the answer's _meta.
+// Without this the agent is told that the user refused.
+export function patchClaudeDenyReason(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const marker = "}, toolName, signal, parentToolUseId, sessionId, agentID, toolInput, previewContent);";
+	const aborted = `${marker}
+            if (signal.aborted)
+                throw new Error("Tool use aborted");`;
+	if (source.split(aborted).length !== 2) {
+		throw new Error("claude-agent-acp no longer matches AO's deny reason patch");
+	}
+	writeFileSync(adapterPath, source.replace(aborted, `${aborted}
+            const aoDenyReason = response._meta?.["orchestrator.inc/denyReason"];
+            if (typeof aoDenyReason === "string" && aoDenyReason)
+                return { behavior: "deny", message: aoDenyReason, toolUseID };`));
 }
 
 export function pruneNodeDistribution(nodeRoot) {

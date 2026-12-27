@@ -22,12 +22,7 @@ import {
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
 import { EmptyState } from "./EmptyState";
 import { ShareArtifactButton } from "./ShareArtifactPopover";
-import { ArtifactCommentsButton } from "./artifact-comments/ArtifactComments";
-import { ArtifactCommentsReadOnlyList } from "./artifact-comments/ArtifactCommentsPanel";
-import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comments/artifact-comment-popover";
-import type { ArtifactCommentsSendTarget } from "./artifact-comments/SendThreadToAgentDialog";
-import { useArtifactComments } from "./artifact-comments/useArtifactComments";
-import { groupArtifactCommentThreads } from "../../shared/artifact-comments";
+import { CanvasCloudCommentsButton, CanvasCloudCommentsOverlay } from "./CanvasCloudComments";
 import type { CloudShareLink } from "../../shared/cloud-share";
 import type { WorkspaceSession } from "../types/workspace";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
@@ -887,7 +882,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								/>
 							) : null}
 							{!hostId && publishedShare ? (
-								<ArtifactCommentsButton
+								<CanvasCloudCommentsButton
 									onToggle={() => setCloudCommentsOpen((open) => !open)}
 									open={cloudCommentsOpen}
 									slug={publishedShare.slug}
@@ -1001,7 +996,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					{!hostId && cloudCommentsOpen && publishedShare ? (
 						<CanvasCloudCommentsOverlay
 							onClose={() => setCloudCommentsOpen(false)}
-							sendTarget={session ? { session, hostId, path: "Canvas.json", name: "Canvas" } : undefined}
+							session={session}
 							slug={publishedShare.slug}
 						/>
 					) : null}
@@ -1484,33 +1479,6 @@ function CommentDraftCard({
 					</div>
 				</div>
 			</div>
-		</div>
-	);
-}
-
-const CLOUD_COMMENTS_OVERLAY_CLASS = `absolute top-2 right-2 z-overlay max-h-[calc(100%-1rem)] max-w-[calc(100%-1rem)] ${ARTIFACT_COMMENT_POPOVER_CLASS}`;
-
-function CanvasCloudCommentsOverlay({
-	slug,
-	sendTarget,
-	onClose,
-}: {
-	slug: string;
-	sendTarget?: ArtifactCommentsSendTarget;
-	onClose: () => void;
-}) {
-	const comments = useArtifactComments(slug, { panelOpen: true });
-	const groups = useMemo(() => groupArtifactCommentThreads(comments.snapshot?.threads ?? []), [comments.snapshot?.threads]);
-	return (
-		<div data-canvas-chrome="" onDoubleClick={(event) => event.stopPropagation()}>
-			<ArtifactCommentsReadOnlyList
-				className={CLOUD_COMMENTS_OVERLAY_CLASS}
-				comments={comments}
-				groups={groups}
-				interactive
-				onClose={onClose}
-				sendTarget={sendTarget}
-			/>
 		</div>
 	);
 }

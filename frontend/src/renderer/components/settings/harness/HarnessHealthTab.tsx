@@ -21,7 +21,8 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 	const { t } = useTranslation();
 	const { readinessAgent, advisory, isInstalled, renewsOnRun } = details;
 	const installation = readinessAgent?.installation;
-	const installState: { tone: HarnessTone; label: string } = installation?.state === "installed" ? { tone: "ok", label: t("settings.harness.installed") }
+	const installState: { tone: HarnessTone; label: string } = details.isBuiltIn ? { tone: "off", label: t("settings.harness.builtIn") }
+		: installation?.state === "installed" ? { tone: "ok", label: t("settings.harness.installed") }
 		: installation?.state === "not_installed" ? { tone: "off", label: t("settings.harness.notInstalled") }
 		: { tone: "off", label: t("settings.harness.installationUnknown") };
 	// The daemon could not finish the sign-in check in time, so any result kept below is from an earlier check.
@@ -60,7 +61,7 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 		</HarnessDetailGroup>
 		{hasDetails ? <HarnessDetailGroup title={t("settings.harness.health.details")}>
 			{/* One version row: the installed release with how it compares to the latest. */}
-			{isInstalled && details.currentVersion ? <HarnessDetailRow label={t(details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")}>
+			{isInstalled && details.currentVersion ? <HarnessDetailRow label={t(details.isBuiltIn ? "settings.harness.orchestratorVersion" : details.versionUnverified ? "settings.harness.lastObservedVersion" : "settings.harness.installedVersion")}>
 				<MiddleTruncatedText className="whitespace-nowrap font-mono text-xs text-settings-label" text={details.versionText} />
 				{details.updateAvailable ? <MiddleTruncatedText className="whitespace-nowrap text-xs font-medium text-settings-accent" text={versionLabel(advisory!.latestVersion!)} format={(version) => t("settings.harness.versionAvailable", { version })} />
 					: advisory?.latestVersion && !details.updateUnknown ? <span className="text-xs text-settings-muted">{t(advisory.status === "ahead_of_latest" ? "settings.harness.aheadOfLatest" : "settings.harness.latest")}</span> : null}

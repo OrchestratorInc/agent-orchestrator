@@ -91,6 +91,34 @@ describe("HarnessAccountTab diagnostics", () => {
 	});
 });
 
+describe("HarnessAccountTab npm install failure", () => {
+	const rawError = "exit status 1";
+	const rawOutput = "npm error code ENOTFOUND\nnpm error network request to https://registry.example.test/goose failed, reason: getaddrinfo ENOTFOUND registry.example.test";
+	function failedNpmInstall(failureCause: InstallJob["failureCause"]) {
+		const job = { agentId: "goose", status: "failed", method: "npm", error: rawError, output: rawOutput, failureCause } as unknown as InstallJob;
+		return describeHarness({
+			agentId: "goose", t: appI18n.t.bind(appI18n) as TFunction, language: "en", job,
+			installed: false, pending: false, readinessPending: false, readinessFailed: false,
+			authPlansPending: false, authPlansFailed: false, authWorkflow: null,
+		});
+	}
+
+	it("summarizes a registry failure and keeps the raw output in diagnostics", () => {
+		renderTab({ details: failedNpmInstall("network"), diagnosticsExpanded: true });
+		const alert = screen.getByRole("alert");
+		expect(alert).toHaveTextContent("Couldn't reach the npm registry. Check this machine's network or proxy, then try again.");
+		expect(alert).not.toHaveTextContent(rawError);
+		expect(alert).not.toHaveTextContent("registry.example.test");
+		expect(document.querySelector("[data-harness-diagnostics]")).toHaveTextContent(rawError);
+		expect(document.querySelector("[data-harness-diagnostics] pre")).toHaveTextContent("registry.example.test");
+	});
+
+	it("keeps the existing message for a failure it does not recognize", () => {
+		renderTab({ details: failedNpmInstall("exit_nonzero") });
+		expect(screen.getByRole("alert")).toHaveTextContent(rawError);
+	});
+});
+
 describe("HarnessAccountTab with accounts", () => {
 	it("hands the CLI's sign-in to the accounts list, with no Account card of its own", () => {
 		const claude = describeHarness({

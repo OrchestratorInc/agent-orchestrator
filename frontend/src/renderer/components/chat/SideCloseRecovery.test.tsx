@@ -23,7 +23,7 @@ function summary(sides: SideCloseEntry[] = [], revision = 0, recovery: SideClose
 function entry(status: SideCloseEntry["status"], version = 1, id = "side", operationId?: string): SideCloseEntry { return { id, sessionId: "session", label: id === "side" ? "Side" : id, status, version, operationId }; }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 async function publish(next: SideCloseState) { state = next; await act(async () => { for (const listener of listeners) listener({ ...next, sessionId: null }); }); }
-function snapshot(id = "side", sideState = "ready", queued = false) { return { side: { ...row(id), state: sideState }, messages: [], turns: queued ? [{ id: `${id}-queued`, state: "queued", text: `${id} queued text`, createdAt: "2026-01-01T00:00:00Z" }] : [], activities: [] }; }
+function snapshot(id = "side", sideState = "ready", queued = false) { return { side: { ...row(id), state: sideState }, messages: [], turns: queued ? [{ id: `${id}-running`, state: "running", text: "", createdAt: "2025-12-31T00:00:00Z" }, { id: `${id}-queued`, state: "queued", text: `${id} queued text`, createdAt: "2026-01-01T00:00:00Z" }] : [], activities: [] }; }
 
 beforeEach(() => {
  vi.resetAllMocks(); listeners.clear(); daemonListeners.clear(); state = summary(); rows = [row()];

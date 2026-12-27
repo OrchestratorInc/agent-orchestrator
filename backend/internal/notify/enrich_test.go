@@ -51,3 +51,38 @@ func TestEnrichReadyToMergeFallsBackWithoutPRTitle(t *testing.T) {
 		t.Fatalf("title = %q, want %q", rec.Title, want)
 	}
 }
+
+func TestEnrichTurnFinishedNamesTheSessionAndShowsTheReply(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	rec, err := enrich(Intent{
+		Type:               domain.NotificationTurnFinished,
+		SessionID:          "sess-1",
+		SessionDisplayName: "Checkout flow",
+		Body:               "Fixed the totals and added a test.",
+		SourceKey:          "turn_finished:turn-1",
+		CreatedAt:          at,
+	})
+	if err != nil {
+		t.Fatalf("enrich turn finished: %v", err)
+	}
+	if want := "Checkout flow replied"; rec.Title != want {
+		t.Fatalf("title = %q, want %q", rec.Title, want)
+	}
+	if want := "Fixed the totals and added a test."; rec.Body != want {
+		t.Fatalf("body = %q, want %q", rec.Body, want)
+	}
+
+	rec, err = enrich(Intent{Type: domain.NotificationTurnFinished, SessionID: "sess-1", SourceKey: "turn_finished:turn-2", CreatedAt: at})
+	if err != nil {
+		t.Fatalf("enrich turn finished without a reply: %v", err)
+	}
+	if want := "Finished replying to your message."; rec.Body != want {
+		t.Fatalf("body without a reply = %q, want %q", rec.Body, want)
+	}
+
+	if _, err := enrich(Intent{Type: domain.NotificationTurnFinished, SessionID: "sess-1", CreatedAt: at}); err == nil {
+		t.Fatal("a turn notification without its turn's key must be refused: it would dedupe every later reply away")
+	}
+}

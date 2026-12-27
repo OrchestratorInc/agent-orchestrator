@@ -6,6 +6,7 @@ import {
 	isSourceAllowed,
 	notificationKind,
 	remoteNotificationSource,
+	withRevampKinds,
 	type NotificationPreferences,
 } from "./notification-preferences";
 
@@ -24,6 +25,7 @@ describe("notification preferences", () => {
 					"review_changes_requested",
 					"review_feedback",
 					"agent_completed",
+					"turn_finished",
 					"agent_failed",
 					"pr_opened",
 					"merge_requested",
@@ -32,6 +34,8 @@ describe("notification preferences", () => {
 					"automation_run_completed",
 					"automation_run_failed",
 					"automation_run_skipped",
+					"share_left",
+					"share_reinvited",
 				].map((type) => [type, notificationKind(type)]),
 			),
 		).toEqual({
@@ -43,6 +47,7 @@ describe("notification preferences", () => {
 			review_changes_requested: "review_changes",
 			review_feedback: "review_changes",
 			agent_completed: "agent_completed",
+			turn_finished: "turn_finished",
 			agent_failed: "agent_failed",
 			pr_opened: "pr_opened",
 			merge_requested: "merge_requests",
@@ -51,6 +56,8 @@ describe("notification preferences", () => {
 			automation_run_completed: "automations",
 			automation_run_failed: "automations",
 			automation_run_skipped: "automations",
+			share_left: "sharing",
+			share_reinvited: "sharing",
 		});
 	});
 
@@ -98,9 +105,24 @@ describe("notification preferences", () => {
 		expect(allowsEveryNotification(preferences)).toBe(false);
 		expect(isNotificationAllowed(preferences, "pr_merged", "cloud")).toBe(false);
 		expect(isNotificationAllowed(preferences, "brand_new_type", "cloud")).toBe(false);
+		// The daemon keeps its own switches for orchestrator messages.
+		expect(isNotificationAllowed(preferences, "orchestrator_message", "local")).toBe(true);
+		expect(isNotificationAllowed(preferences, "orchestrator_message", "remote:host-a")).toBe(false);
 		expect(isNotificationAllowed(preferences, "needs_input", "remote:host-a")).toBe(false);
 		expect(isNotificationAllowed(preferences, "needs_input", "remote:host-b")).toBe(true);
 		expect(isNotificationAllowed({ ...everything, enabled: false }, "needs_input", "local")).toBe(false);
 		expect(allowsEveryNotification({ ...everything, enabled: false })).toBe(false);
+	});
+
+	it("keeps a session's replies out while the Notifications revamp is off", () => {
+		const off = withRevampKinds(everything, false);
+		expect(isNotificationAllowed(off, "turn_finished", "local")).toBe(false);
+		expect(isNotificationAllowed(off, "needs_input", "local")).toBe(true);
+		// Counts then subtract the hidden rows instead of trusting the servers' totals.
+		expect(allowsEveryNotification(off)).toBe(false);
+		expect(withRevampKinds(everything, true)).toBe(everything);
+		const muted: NotificationPreferences = { enabled: true, filters: { mutedKinds: ["turn_finished"], mutedSources: [] } };
+		expect(withRevampKinds(muted, false)).toBe(muted);
+		expect(isNotificationAllowed(withRevampKinds(muted, true), "turn_finished", "local")).toBe(false);
 	});
 });

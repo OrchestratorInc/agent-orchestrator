@@ -1283,7 +1283,11 @@ describe("CommandPalette actions", () => {
 		await waitFor(() => expect(createProjectFlowMock.props?.onCreateStandaloneAgent).toBeTypeOf("function"));
 
 		act(() => createProjectFlowMock.props?.onCreateStandaloneAgent?.());
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("opens an already registered project selected by the import flow", async () => {
@@ -1653,7 +1657,45 @@ describe("CommandPalette New task", () => {
 		fireEvent.click(document.querySelector('[cmdk-item][data-value="current-new-task"]')!);
 
 		await waitFor(() => expect(paletteInput()).toBeNull());
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
+	it("treats /new with a fragment hash as the new chat route without confusing /sessions#new", async () => {
+		ctx.params = { projectId: "proj-1" };
+		const original = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+		try {
+			window.history.replaceState(null, "", "/new#composer");
+			renderPalette();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			await screen.findByPlaceholderText(/search sessions/i);
+			fireEvent.click(document.querySelector('[cmdk-item][data-value="current-new-task"]')!);
+
+			await waitFor(() => expect(paletteInput()).toBeNull());
+			expect(navigateMock).toHaveBeenLastCalledWith({
+				to: "/new",
+				search: { project: "proj-1", host: undefined, report: undefined },
+				replace: true,
+			});
+
+			navigateMock.mockClear();
+			window.history.replaceState(null, "", "/sessions/s-1#new");
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			await screen.findByPlaceholderText(/search sessions/i);
+			fireEvent.click(document.querySelector('[cmdk-item][data-value="current-new-task"]')!);
+
+			await waitFor(() => expect(paletteInput()).toBeNull());
+			expect(navigateMock).toHaveBeenLastCalledWith({
+				to: "/new",
+				search: { project: "proj-1", host: undefined, report: undefined },
+				replace: false,
+			});
+		} finally {
+			window.history.replaceState(null, "", original || "/");
+		}
 	});
 });
 

@@ -499,11 +499,6 @@ func (f *fakeStore) RemoveSessionArtifact(_ context.Context, id domain.SessionID
 	return nil
 }
 
-func (f *fakeStore) ClearSessionArtifacts(_ context.Context, id domain.SessionID) error {
-	delete(f.artifacts, id)
-	return nil
-}
-
 func (f *fakeStore) GetSessionByClientRequestID(_ context.Context, id string) (domain.SessionRecord, bool, error) {
 	for _, rec := range f.sessions {
 		if id != "" && rec.ClientRequestID == id {
@@ -529,6 +524,11 @@ func (f *fakeStore) ListAllSessions(_ context.Context) ([]domain.SessionRecord, 
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+func (f *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
 }
 
 func (f *fakeStore) RenameSession(_ context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error) {
@@ -2929,6 +2929,7 @@ type backgroundTaskCall struct {
 	id           domain.SessionID
 	systemPrompt string
 	prompt       string
+	attachments  []ports.SpawnAttachment
 }
 
 func (f *fakeCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
@@ -3026,8 +3027,11 @@ func (f *fakeCommander) SendWithOptions(_ context.Context, id domain.SessionID, 
 	return f.Send(context.Background(), id, message, nil)
 }
 func (f *fakeCommander) RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error) {
+	return f.RunBackgroundTaskWithAttachments(ctx, id, systemPrompt, prompt, nil)
+}
+func (f *fakeCommander) RunBackgroundTaskWithAttachments(ctx context.Context, id domain.SessionID, systemPrompt, prompt string, attachments []ports.SpawnAttachment) (string, error) {
 	call := backgroundTaskCall{
-		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt,
+		ctx: ctx, id: id, systemPrompt: systemPrompt, prompt: prompt, attachments: attachments,
 	}
 	f.backgroundCalls = append(f.backgroundCalls, call)
 	if f.backgroundFunc != nil {
@@ -4127,9 +4131,7 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 		{"not fetched", fmt.Errorf("spawn mer-1: workspace: %w: \"x\" has no local head", ports.ErrWorkspaceBranchNotFetched), apierr.KindInvalid, "BRANCH_NOT_FETCHED"},
 		{"invalid branch", fmt.Errorf("spawn mer-1: workspace: %w: \"bad!!\" (exit 1)", ports.ErrWorkspaceBranchInvalid), apierr.KindInvalid, "INVALID_BRANCH"},
 		{"agent binary not found", fmt.Errorf("spawn mer-1: %w", ports.ErrAgentBinaryNotFound), apierr.KindInvalid, "AGENT_BINARY_NOT_FOUND"},
-		{"runtime prerequisite missing", fmt.Errorf("spawn: %w: tmux required on macOS/Linux but not in PATH", ports.ErrRuntimePrerequisite), apierr.KindInvalid, "RUNTIME_PREREQUISITE_MISSING"},
 		{"Windows command line too long", fmt.Errorf("spawn: %w: escaped command line is 32769 UTF-16 code units", ports.ErrRuntimeCommandLineTooLong), apierr.KindInvalid, "WINDOWS_COMMAND_LINE_TOO_LONG"},
-		{"runtime workspace cwd mismatch", fmt.Errorf("spawn mer-1: runtime: %w: session mer-1 started in \"/deleted/shipit\", want \"/tmp/ws\"", ports.ErrRuntimeWorkspaceCwdMismatch), apierr.KindConflict, "WORKSPACE_CWD_MISMATCH"},
 		{"workspace locked", fmt.Errorf("restore mer-1: %w: \"/tmp/ws\" (branch \"ao/mer-1\") is registered but its directory is missing", ports.ErrWorkspaceLocked), apierr.KindConflict, "WORKSPACE_LOCKED"},
 		{"workspace path occupied", fmt.Errorf("spawn todo-app-orchestrator: %w: \"/tmp/ws\" exists but is not a worktree of \"/tmp/repo\"", ports.ErrWorkspacePathOccupied), apierr.KindConflict, "WORKSPACE_PATH_OCCUPIED"},
 		{"project not a repo", fmt.Errorf("spawn mer-1: workspace: gitworktree: worktree list: %w", ports.ErrWorkspaceNotARepo), apierr.KindInvalid, "PROJECT_NOT_A_REPO"},
@@ -4160,6 +4162,9 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 		{"chat driver unavailable", fmt.Errorf("spawn: %w", ports.ErrChatDriverUnavailable), apierr.KindConflict, "CHAT_DRIVER_UNAVAILABLE"},
 		{"chat driver incompatible", fmt.Errorf("spawn: %w", ports.ErrChatDriverIncompatible), apierr.KindConflict, "CHAT_DRIVER_INCOMPATIBLE"},
 		{"chat auth required", fmt.Errorf("spawn: %w", ports.ErrChatAuthRequired), apierr.KindConflict, "CHAT_AUTH_REQUIRED"},
+		{"chat agent too old", fmt.Errorf("spawn: %w: %w", ports.ErrChatDriverIncompatible,
+			&ports.ChatAgentVersionError{Harness: domain.HarnessCopilot, Product: "GitHub Copilot CLI", Installed: "1.0.80", Minimum: "1.0.93"}),
+			apierr.KindConflict, "CHAT_AGENT_UPDATE_REQUIRED"},
 		{"agent auth required", fmt.Errorf("spawn: %w", ports.ErrAgentAuthRequired), apierr.KindConflict, "AGENT_AUTH_REQUIRED"},
 		{"chat resume refused its login", &sessionmanager.RelaunchError{Step: "chat start", Err: fmt.Errorf(
 			"resume agent mer-1: resume chat: %w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, ports.ErrAgentAuthRequired)},
@@ -4172,6 +4177,11 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 		{"native conversation unverified", fmt.Errorf("switch interface: %w", sessionmanager.ErrNativeConversationUnverified), apierr.KindConflict, "NATIVE_SESSION_UNVERIFIED"},
 		{"unsupported effort", fmt.Errorf("spawn: %w", ports.ErrUnsupportedEffort), apierr.KindInvalid, "UNSUPPORTED_EFFORT"},
 		{"model capabilities unavailable", fmt.Errorf("spawn: %w", ports.ErrModelCapabilitiesUnavailable), apierr.KindInvalid, "MODEL_CAPABILITIES_UNAVAILABLE"},
+		{"standing instructions unsupported on spawn", fmt.Errorf("spawn mer-1: %w: freebuff: %w", sessionmanager.ErrSpawnPromptDelivery, ports.ErrStandingInstructionsUnsupported),
+			apierr.KindInvalid, "STANDING_INSTRUCTIONS_UNSUPPORTED"},
+		{"standing instructions unsupported on restore", &sessionmanager.RelaunchError{Step: "launch command", Err: fmt.Errorf(
+			"restore mer-1: restore command: freebuff: %w", ports.ErrStandingInstructionsUnsupported)},
+			apierr.KindInvalid, "STANDING_INSTRUCTIONS_UNSUPPORTED"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -4182,6 +4192,9 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 			}
 			if strings.Contains(e.Message, "secret output") {
 				t.Fatalf("mapped message leaked script output: %q", e.Message)
+			}
+			if tc.wantCode == ChatAgentUpdateRequiredCode && (e.Details["agent"] != "copilot" || e.Details["minimumVersion"] != "1.0.93" || e.Details["installedVersion"] != "1.0.80") {
+				t.Fatalf("details = %v, want the agent and its versions", e.Details)
 			}
 		})
 	}
@@ -4213,6 +4226,14 @@ func TestToSpawnAPIErrorMapsProjectNotARepo(t *testing.T) {
 	}
 }
 
+func TestMapSessionErrorDescribesResumeDeadline(t *testing.T) {
+	err := mapSessionError(fmt.Errorf("initialize: %w: %w", ports.ErrChatResumeFailed, context.DeadlineExceeded))
+	var mapped *apierr.Error
+	if !errors.As(err, &mapped) || mapped.Code != "CHAT_RESUME_FAILED" || !strings.Contains(mapped.Message, "timed out") {
+		t.Fatalf("mapSessionError() = %v, want CHAT_RESUME_FAILED describing the timeout", err)
+	}
+}
+
 func TestToSpawnAPIErrorMapsSpawnStageSentinels(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -4234,7 +4255,7 @@ func TestToSpawnAPIErrorMapsSpawnStageSentinels(t *testing.T) {
 		},
 		{
 			"runtime create",
-			fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: context deadline exceeded", sessionmanager.ErrRuntimeCreate),
+			fmt.Errorf("spawn mer-1: %w: runtime: create session mer-1: context deadline exceeded", sessionmanager.ErrRuntimeCreate),
 			apierr.KindInternal,
 			"RUNTIME_CREATE_FAILED",
 		},
@@ -4296,7 +4317,7 @@ func TestSpawnEmitsTypedErrorCodeForRuntimeFailure(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	fc := &fakeCommander{
-		spawnErr: fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate),
+		spawnErr: fmt.Errorf("spawn mer-1: %w: runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate),
 	}
 	ts := &fakeTelemetrySink{}
 	svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: ts, Clock: func() time.Time { return time.Unix(1700000000, 0).UTC() }})
@@ -4331,7 +4352,7 @@ func TestEmitSpawnFailedClassifiesRawStageSentinel(t *testing.T) {
 		Clock:     func() time.Time { return time.Unix(1700000000, 0).UTC() },
 	})
 
-	raw := fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
+	raw := fmt.Errorf("spawn mer-1: %w: runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
 	svc.emitSpawnFailed(spawnFailure{
 		projectID: "mer",
 		kind:      domain.KindWorker,
@@ -4350,7 +4371,7 @@ func TestEmitSpawnFailedClassifiesRawStageSentinel(t *testing.T) {
 }
 
 func TestToSpawnAPIErrorIsIdempotentForMappedErrors(t *testing.T) {
-	raw := fmt.Errorf("spawn mer-1: %w: tmux runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
+	raw := fmt.Errorf("spawn mer-1: %w: runtime: create session mer-1: boom", sessionmanager.ErrRuntimeCreate)
 	first := toSpawnAPIError(raw)
 	second := toSpawnAPIError(first)
 
@@ -6222,7 +6243,7 @@ func TestToSessionWithFactsRemapsTransferredAliasReviewRuns(t *testing.T) {
 		CreatedAt: rec.UpdatedAt,
 	}}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6280,7 +6301,7 @@ func TestToSessionWithFactsCanonicalAliasRunSupersedesOlderAliasRun(t *testing.T
 		},
 	}
 
-	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{})
+	sess, err := (&Service{store: st, clock: func() time.Time { return rec.UpdatedAt.Add(2 * time.Minute) }}).toSessionWithFacts(context.Background(), rec, st.prFacts[rec.ID], st.reviewRuns[rec.ID], false, nil, domain.SessionCleanupRecord{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -6352,7 +6373,7 @@ func TestSpawnTelemetryCarriesRequestID(t *testing.T) {
 			name: "spawn failure",
 			ctx:  requestCtx,
 			spawnErr: fmt.Errorf(
-				"spawn mer-1: %w: tmux runtime: create session mer-1: boom",
+				"spawn mer-1: %w: runtime: create session mer-1: boom",
 				sessionmanager.ErrRuntimeCreate,
 			),
 			want: "req-1",
@@ -6622,7 +6643,7 @@ func TestResumeAgentMapsRelaunchFailureToConflict(t *testing.T) {
 		sentryTags = append(sentryTags, tags)
 	}
 	t.Cleanup(func() { captureRelaunchError = originalCapture })
-	cause := sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("tmux: secret-token failed")}
+	cause := sessionmanager.RelaunchError{Step: "runtime", Err: errors.New("runtime: secret-token failed")}
 	fc := &fakeCommander{restoreErr: fmt.Errorf("resume agent mer-1: %w", &cause)}
 	sink := &fakeTelemetrySink{}
 	svc := NewWithDeps(Deps{Manager: fc, Store: newFakeStore(), Telemetry: sink})

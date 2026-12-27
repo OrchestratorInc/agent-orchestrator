@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -31,6 +33,9 @@ func fakeBinary(t *testing.T, version string) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	// Resolve only this fake: a real OpenCode on PATH or in a well-known
+	// install location must not satisfy the version probe (#9601).
+	t.Cleanup(opencode.SetBinaryCandidatesForTest(binary))
 	return binary
 }
 
@@ -413,12 +418,12 @@ func TestSemanticMessageAcceptanceIsNotAdvertised(t *testing.T) {
 	}
 }
 
-// withoutDataHome drops the XDG_DATA_HOME isolation entry (covered in
+// withoutDataHome drops the OPENCODE_DB isolation entry (covered in
 // datahome_test.go) so these tests can assert the rest of the launch argv.
 func withoutDataHome(cmd []string) []string {
 	out := make([]string, 0, len(cmd))
 	for _, arg := range cmd {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && arg != "OPENCODE_DB=opencode.db" {
+		if !strings.HasPrefix(arg, "OPENCODE_DB=") {
 			out = append(out, arg)
 		}
 	}
@@ -446,8 +451,9 @@ func TestPrepareACPConfigContentAsksForEditsWithoutFileEdits(t *testing.T) {
 	if err := json.Unmarshal([]byte(content), &config); err != nil {
 		t.Fatal(err)
 	}
-	if got := config.Agents["build"].Permissions; len(got) != 1 || got[0] != (permissionRule{Action: "edit", Resource: "*", Effect: "ask"}) {
-		t.Fatalf("build permissions = %+v, want one edit ask", got)
+	want := []permissionRule{{Action: "edit", Resource: "*", Effect: "ask"}, {Action: "bash", Resource: "*", Effect: "ask"}}
+	if got := config.Agents["build"].Permissions; !slices.Equal(got, want) {
+		t.Fatalf("build permissions = %+v, want edit and bash asks %+v", got, want)
 	}
 }
 
@@ -465,8 +471,8 @@ func TestPrepareACPConfigContentKeepsInlineBuildRulesWithoutFileEdits(t *testing
 	if err := json.Unmarshal([]byte(content), &config); err != nil {
 		t.Fatal(err)
 	}
-	want := []permissionRule{{Action: "bash", Resource: "rm *", Effect: "deny"}, {Action: "edit", Resource: "*", Effect: "ask"}}
-	if got := config.Agents["build"].Permissions; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+	want := []permissionRule{{Action: "bash", Resource: "rm *", Effect: "deny"}, {Action: "edit", Resource: "*", Effect: "ask"}, {Action: "bash", Resource: "*", Effect: "ask"}}
+	if got := config.Agents["build"].Permissions; !slices.Equal(got, want) {
 		t.Fatalf("build permissions = %+v, want %+v", got, want)
 	}
 }

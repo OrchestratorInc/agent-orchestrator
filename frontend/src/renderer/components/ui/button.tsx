@@ -76,6 +76,8 @@ const buttonVariants = cva(
 				default: "",
 				/** Fully rounded — prompt chips and composer pills only. */
 				pill: "rounded-full",
+				/** A comment's pin: round, its lower left corner pointing at what it is on. */
+				pin: "rounded-full rounded-bl-none",
 			},
 		},
 		defaultVariants: {
@@ -124,7 +126,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 		const working = useDelayedLoading(loading === true, loadingLabel !== undefined || typeof children !== "string");
 		const resolvedSize = variant === "link" ? "none" : size;
 		const classes = buttonVariants({ variant, size: resolvedSize, shape, className });
-		if (asChild) return <Slot className={cn(classes)} ref={ref} {...props}>{children}</Slot>;
+		if (asChild) return <Slot className={cn(classes)} data-variant={variant ?? undefined} ref={ref} {...props}>{children}</Slot>;
 		const standardLoading = working && (resolvedSize ?? "default") === "default";
 		let content = loading === undefined ? children : <HeldContent hold={loading && !working}>{children}</HeldContent>;
 		if (working) {
@@ -139,6 +141,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 			<button
 				className={cn(classes, loading && "disabled:opacity-100", working && "button-loading", standardLoading && "gap-2")}
 				ref={loading === undefined ? ref : buttonRef}
+				data-variant={variant ?? undefined}
 				{...props}
 				disabled={loading || props.disabled}
 				aria-busy={loading || props["aria-busy"]}

@@ -28,6 +28,7 @@ describe("notification toasts", () => {
 		expect(notificationMarker("pr_merged")).toBe("merged");
 		expect(notificationMarker("pr_closed_unmerged")).toBe("closed");
 		expect(notificationMarker("agent_completed")).toBe("done");
+		expect(notificationMarker("turn_finished")).toBe("done");
 		expect(notificationMarker("something_new")).toBe("info");
 	});
 

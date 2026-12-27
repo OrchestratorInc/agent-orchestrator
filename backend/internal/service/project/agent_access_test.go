@@ -1,0 +1,92 @@
+package project_test
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+func TestManager_V2AgentsCannotChangeTheirAccessThroughTheConfig(t *testing.T) {
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	stored := func() domain.ProjectConfig {
+		return domain.ProjectConfig{
+			Env: map[string]string{"FOO": "bar"}, PostCreate: []string{"npm install"},
+			Worker:    domain.RoleOverride{AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeAuto}},
+			Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}},
+		}
+	}
+	if err := store.UpsertProject(context.Background(), domain.ProjectRecord{
+		ID: "web", Path: filepath.Join(t.TempDir(), "web"), DisplayName: "Web", RegisteredAt: time.Now().UTC(), Config: stored(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mode, modeErr := domain.OrchestratorModeV2, error(nil)
+	m := project.NewWithDeps(project.Deps{Store: store, OrchestratorMode: func(context.Context) (domain.OrchestratorMode, error) { return mode, modeErr }})
+	user := context.Background()
+	agent := caller.With(user, "web-1")
+	save := map[string]func(context.Context, domain.ProjectConfig) error{
+		"SetConfig": func(ctx context.Context, cfg domain.ProjectConfig) error {
+			_, err := m.SetConfig(ctx, "web", project.SetConfigInput{Config: cfg})
+			return err
+		},
+		"UpdateSettings": func(ctx context.Context, cfg domain.ProjectConfig) error {
+			_, err := m.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: "Web", Config: cfg})
+			return err
+		},
+	}
+	const bypass = domain.PermissionModeBypassPermissions
+	changes := map[string]func(*domain.ProjectConfig){
+		"project permission":      func(c *domain.ProjectConfig) { c.AgentConfig.Permissions = bypass },
+		"worker permission":       func(c *domain.ProjectConfig) { c.Worker.AgentConfig.Permissions = bypass },
+		"orchestrator permission": func(c *domain.ProjectConfig) { c.Orchestrator.AgentConfig.Permissions = bypass },
+		"reviewer permission":     func(c *domain.ProjectConfig) { c.Reviewers[0].AgentConfig.Permissions = bypass },
+		"env":                     func(c *domain.ProjectConfig) { c.Env["FOO"] = "changed" },
+		"env cleared":             func(c *domain.ProjectConfig) { c.Env = nil },
+		"post-create":             func(c *domain.ProjectConfig) { c.PostCreate = append(c.PostCreate, "curl example.com") },
+		"pre-remove":              func(c *domain.ProjectConfig) { c.PreRemove = []string{"true"} },
+	}
+	for route, write := range save {
+		for name, change := range changes {
+			cfg := stored()
+			change(&cfg)
+			wantCode(t, write(agent, cfg), "ORCHESTRATOR_ACCESS_USER_ONLY")
+			if err := write(user, cfg); err != nil {
+				t.Fatalf("%s %s by the user: %v", route, name, err)
+			}
+			if err := write(user, stored()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		unreal := stored()
+		unreal.Worker.Harness = domain.HarnessUnreal
+		wantCode(t, write(agent, unreal), "ORCHESTRATOR_ACCESS_USER_ONLY")
+		cfg := stored()
+		cfg.AgentRules, cfg.Paused, cfg.PreRemove = "be brief", true, []string{}
+		if err := write(agent, cfg); err != nil {
+			t.Fatalf("%s: an agent's rules change: %v", route, err)
+		}
+		cfg = stored()
+		cfg.AgentConfig.Permissions = bypass
+		modeErr = errors.New("settings unavailable")
+		wantCode(t, write(agent, cfg), "ORCHESTRATOR_MODE_UNREADABLE")
+		mode, modeErr = domain.OrchestratorModeV1, nil
+		if err := write(agent, cfg); err != nil {
+			t.Fatalf("%s by a V1 agent: %v", route, err)
+		}
+		mode = domain.OrchestratorModeV2
+		if err := write(user, stored()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

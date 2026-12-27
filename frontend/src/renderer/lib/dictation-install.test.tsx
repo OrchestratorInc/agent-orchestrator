@@ -16,6 +16,7 @@ vi.mock("./api-client", () => ({ apiClient: api }));
 const texts = { loadFailed: "load failed", updateFailed: "update failed" };
 const idle: DictationStatus = {
 	selected: "native-macos",
+	language: "",
 	installing: "",
 	stage: "",
 	error: "",
@@ -23,7 +24,13 @@ const idle: DictationStatus = {
 	progressDone: 0,
 	progressTotal: 0,
 	preparing: false,
-	models: [{ id: "phonon-2.5", name: "Phonon 2.5", installed: false, available: true, downloadBytes: 1 }],
+	platform: "darwin",
+	arch: "arm64",
+	supported: true,
+	platformReason: "",
+	compute: "mlx",
+	loaded: false,
+	models: [{ id: "phonon-2.5", name: "Phonon 2.5", installed: false, available: true, downloadBytes: 1, languageControl: false }],
 };
 const busy = (done: number): DictationStatus => ({
 	...idle,

@@ -15,6 +15,8 @@ const (
 	installScriptURL    = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.sh"
 	selfHostedScriptURL = "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/setup-self-hosted.sh"
 	updateScript        = `script="$(curl --proto =https --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1")" || exit
+# With --retry, curl on macOS 27 exits 0 after a failed download.
+[ -n "$script" ] || exit 1
 shell="$2"
 shift 2
 printf '%s\n' "$script" | "$shell" -s -- "$@"`

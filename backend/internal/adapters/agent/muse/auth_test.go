@@ -63,6 +63,53 @@ func TestMuseAuthJSONStatusOAuthRequiresAccessToken(t *testing.T) {
 	}
 }
 
+func TestMuseAuthJSONStatusReportsKeychainOAuthLoginAsConfigured(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	writeMuseAuthFixture(t, path, `{"schema_version":1,"providers":{"meta":{"mechanism":"oauth","obtained_via":"device_code","storage":"keychain","user_email":"dev@example.com","user_full_name":"Dev"}}}`)
+	status, identity, ok, err := museAuthJSON(path)
+	if err != nil || !ok || status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("status = (%q, %v, %v), want (configured, true, nil)", status, ok, err)
+	}
+	if identity.Email != "dev@example.com" {
+		t.Fatalf("identity email = %q, want dev@example.com", identity.Email)
+	}
+}
+
+func TestMuseLocalAuthStatusKeepsKeychainLoginConfigured(t *testing.T) {
+	clearMuseAuthEnv(t)
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	writeMuseAuthFixture(t, filepath.Join(root, "muse", "auth.json"), `{"providers":{"meta":{"mechanism":"oauth","storage":"keychain","user_email":"dev@example.com"}}}`)
+	status, ok, err := museLocalAuthStatus(context.Background())
+	if err != nil || !ok || status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("status = (%q, %v, %v), want (configured, true, nil)", status, ok, err)
+	}
+}
+
+func TestMuseLocalAuthStatusEnvironmentKeyOverridesKeychainLogin(t *testing.T) {
+	clearMuseAuthEnv(t)
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv(museAPIKeyEnvVar, "test-api-key")
+	writeMuseAuthFixture(t, filepath.Join(root, "muse", "auth.json"), `{"providers":{"meta":{"mechanism":"oauth","storage":"keychain","user_email":"dev@example.com"}}}`)
+	status, ok, err := museLocalAuthStatus(context.Background())
+	if err != nil || !ok || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("status = (%q, %v, %v), want (authorized, true, nil)", status, ok, err)
+	}
+}
+
+func TestMuseAuthJSONStatusKeychainOAuthRequiresAccount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	writeMuseAuthFixture(t, path, `{"providers":{"meta":{"mechanism":"oauth","storage":"keychain"}}}`)
+	status, ok, err := museAuthJSONStatus(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok || status != ports.AgentAuthStatusUnknown {
+		t.Fatalf("status = (%q, %v), want (%q, false)", status, ok, ports.AgentAuthStatusUnknown)
+	}
+}
+
 func TestMuseAuthJSONStatusSupportsStoredMetaAPIKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "auth.json")
 	writeMuseAuthFixture(t, path, `{"providers":{"meta":{"mechanism":"api_key","api_key":"fixture-api-key"}}}`)
@@ -140,5 +187,7 @@ func clearMuseAuthEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv(museAPIKeyEnvVar, "")
 	t.Setenv("MUSE_AUTH_PATH", "")
-	t.Setenv("XDG_CONFIG_HOME", "")
+	// An empty config root keeps the probe off the developer's real
+	// ~/.config/muse/auth.json.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 }
