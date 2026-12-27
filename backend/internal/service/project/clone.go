@@ -181,7 +181,7 @@ func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bo
 		return Project{}, false, nil
 	}
 	for _, folder := range folders {
-		if _, err := os.Stat(filepath.Join(folder, ".git")); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(folder, ".git")); err != nil {
 			return Project{}, false, apierr.Conflict("PROJECT_PATH_MISSING", folder+" belongs to a project here, but the folder or its Git data is missing. Restore it or remove the project, then try again.", map[string]any{"path": folder})
 		}
 	}
@@ -304,7 +304,7 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput, onProgress 
 }
 
 // rollBackWorkspaceClone keeps every folder when another request registered root meanwhile, and one that is or holds a
-// registered project.
+// registered project or holds somebody's work.
 func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepared []ClonePreparationResult) {
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
@@ -325,7 +325,7 @@ func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepa
 		if slices.ContainsFunc(projects, func(p domain.ProjectRecord) bool {
 			registered, cloned := comparablePath(p.Path), comparablePath(clone.Path)
 			return samePath(registered, cloned) || isDescendantPath(registered, cloned)
-		}) {
+		}) || hasLocalWork(ctx, clone.Path) {
 			removeClonePreparationMarker(clone.Path)
 			continue
 		}
@@ -333,6 +333,15 @@ func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepa
 			m.logger.Warn("project: failed to clean up prepared clone", "path", clone.Path, "error", err)
 		}
 	}
+}
+
+func hasLocalWork(ctx context.Context, clone string) bool {
+	files, err := gitOutput(ctx, clone, "status", "--porcelain", "--ignored")
+	if err != nil || files != "" {
+		return true
+	}
+	commits, err := gitOutput(ctx, clone, "rev-list", "-n", "1", "--all", "--not", "--remotes", "--tags")
+	return err != nil || commits != ""
 }
 
 func errCloneEmptyRepository() error {

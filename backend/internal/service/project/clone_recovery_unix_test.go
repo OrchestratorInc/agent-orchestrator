@@ -194,6 +194,11 @@ func TestCloneForMoveReturnsTheProjectAnEarlierRequestMade(t *testing.T) {
 			_, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
 			wantCode(t, err, "PROJECT_PATH_MISSING")
 		}
+		if err := os.WriteFile(filepath.Join(parent, folder), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+		wantCode(t, err, "PROJECT_PATH_MISSING")
 	}
 }
 
@@ -291,11 +296,30 @@ func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {
 	}
 }
 
-func TestFailedWorkspaceCloneKeepsFoldersAnotherRequestRegistered(t *testing.T) {
-	for name, register := range map[string]projectsvc.AddInput{
-		"the workspace":               {Path: "shop", AsWorkspace: true},
-		"a project in its repository": {Path: "shop/api/tools"},
-		"its repository by a link":    {Path: "link"},
+func TestFailedWorkspaceCloneKeepsFoldersInUse(t *testing.T) {
+	register := func(in projectsvc.AddInput) func(*testing.T, projectsvc.Manager, string) error {
+		return func(t *testing.T, m projectsvc.Manager, parent string) error {
+			in.Path = filepath.Join(parent, in.Path)
+			if err := os.Symlink(filepath.Join(parent, "shop", "api"), filepath.Join(parent, "link")); err != nil {
+				return err
+			}
+			if _, err := os.Stat(in.Path); err != nil {
+				gitRepoWithCommit(t, in.Path)
+			}
+			_, err := m.Add(t.Context(), in)
+			return err
+		}
+	}
+	for name, use := range map[string]func(*testing.T, projectsvc.Manager, string) error{
+		"the workspace is registered":     register(projectsvc.AddInput{Path: "shop", AsWorkspace: true}),
+		"it holds a registered project":   register(projectsvc.AddInput{Path: "shop/api/tools"}),
+		"it is registered through a link": register(projectsvc.AddInput{Path: "link"}),
+		"someone changed a file": func(_ *testing.T, _ projectsvc.Manager, parent string) error {
+			return os.WriteFile(filepath.Join(parent, "shop", "api", "notes.txt"), nil, 0o600)
+		},
+		"someone committed": func(_ *testing.T, _ projectsvc.Manager, parent string) error {
+			return exec.Command("git", "-C", filepath.Join(parent, "shop", "api"), "commit", "-q", "--allow-empty", "-m", "mine").Run()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			configureCommitter(t)
@@ -322,24 +346,15 @@ func TestFailedWorkspaceCloneKeepsFoldersAnotherRequestRegistered(t *testing.T) 
 					t.Fatal("the second repository was never cloned")
 				}
 			}
-			register.Path = filepath.Join(parent, register.Path)
-			if err := os.Symlink(filepath.Join(parent, "shop", "api"), filepath.Join(parent, "link")); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(register.Path); err != nil {
-				gitRepoWithCommit(t, register.Path)
-			}
-			_, addErr := m.Add(t.Context(), register)
+			useErr := use(t, m, parent)
 			if err := os.WriteFile(resume, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := <-failed; addErr != nil || err == nil {
-				t.Fatalf("add = %v, clone = %v; want only the clone refused", addErr, err)
+			if err := <-failed; useErr != nil || err == nil {
+				t.Fatalf("use = %v, clone = %v; want only the clone refused", useErr, err)
 			}
-			for _, kept := range []string{filepath.Join(parent, "shop", "api"), register.Path} {
-				if _, err := os.Stat(filepath.Join(kept, ".git")); err != nil {
-					t.Fatalf("the failed clone removed a registered project's folder: %v", err)
-				}
+			if _, err := os.Stat(filepath.Join(parent, "shop", "api", ".git")); err != nil {
+				t.Fatalf("the failed clone removed a folder in use: %v", err)
 			}
 		})
 	}
