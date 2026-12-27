@@ -10,7 +10,7 @@ import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { artifactEventsMock, getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ artifactEventsMock: vi.fn((_sessionId: string, _client: QueryClient) => vi.fn()), getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
+const { artifactEventsMock, editorTexts, getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ artifactEventsMock: vi.fn((_sessionId: string, _client: QueryClient) => vi.fn()), editorTexts: [] as string[], getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
 
 vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: artifactEventsMock }));
 vi.mock("../lib/workspace-file-events", () => ({ subscribeWorkspaceFileChanges: subscribeMock }));
@@ -22,15 +22,20 @@ vi.mock("../hooks/usePierreFileHighlight", () => ({
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock, PUT: putMock },
 	getApiBaseUrl: () => "",
-	apiErrorCode: () => undefined,
+	apiErrorCode: (error: { code?: string } | undefined) => error?.code,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => {
 		if (error instanceof Error) return error.message;
 		return fallback;
 	},
 }));
 
+vi.mock("../lib/cloud-cp/daemon-client", () => ({
+	cloudDaemonBaseUrl: () => "https://cp.test/daemon",
+	cloudDaemonClient: () => ({ GET: getMock, PUT: putMock }),
+}));
+
 vi.mock("./ReadOnlyFileView", () => ({
-	ReadOnlyFileView: ({ detail, side, editing, onEditChange, annotationReady }: { annotationReady?: boolean; side?: string; detail: { content: string; path: string; imageMediaType?: string }; editing?: boolean; onEditChange?: (content: string) => void }) => detail.imageMediaType ? (
+	ReadOnlyFileView: ({ detail, side, editing, onEditChange, annotationReady }: { annotationReady?: boolean; side?: string; detail: { content: string; path: string; imageMediaType?: string }; editing?: boolean; onEditChange?: (content: string) => void }) => (editing && editorTexts.push(`${detail.path}: ${detail.content}`), detail.imageMediaType) ? (
 		<img alt={detail.path} src="/api/v1/sessions/sess-1/workspace/file/blob" />
 	) : editing ? (
 		<textarea
@@ -825,6 +830,106 @@ describe("FileContentPane", () => {
 		expect(screen.queryByTestId("unsaved-file-indicator")).not.toBeInTheDocument();
 	});
 
+	it("opens the editor with the file's text when the edit started before it loaded", async () => {
+		editorTexts.length = 0;
+		getMock.mockResolvedValue({ data: {
+			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
+		} });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialEditing initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
+		await screen.findByRole("textbox", { name: "Edit a.ts" });
+		expect(new Set(editorTexts)).toEqual(new Set(["a.ts: original"]));
+	});
+
+	it("never puts one file's unsaved text in the editor of the next file", async () => {
+		editorTexts.length = 0;
+		getMock.mockImplementation(async (_url: string, options: { params: { query: { path: string } } }) => ({ data: {
+			sessionId: "sess-1", path: options.params.query.path, status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: `text of ${options.params.query.path}`, contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: options.params.query.path,
+		} }));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const pane = (path: string) => <QueryClientProvider client={client}><TooltipProvider><FileContentPane annotation={noopAnnotation()} initialMode="file" path={path} sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>;
+		const view = render(pane("b.ts"));
+		await screen.findByRole("button", { name: "Edit file" });
+		view.rerender(pane("a.ts"));
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "typed in a" } });
+		view.rerender(pane("b.ts"));
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		expect(new Set(editorTexts.filter((text) => text.startsWith("b.ts")))).toEqual(new Set(["b.ts: text of b.ts"]));
+	});
+
+	it.each(["SESSION_PAUSED", "SESSION_TERMINATED"])("keeps an open Cloud file and its edit when reads and saves answer %s", async (code) => {
+		const detail = {
+			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
+		};
+		getMock.mockResolvedValue({ data: detail });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
+		const refused = { error: { code, message: "refused" }, response: { status: 409 } };
+		getMock.mockResolvedValue(refused);
+		putMock.mockResolvedValue(refused);
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(putMock).toHaveBeenCalledOnce();
+		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
+		await act(async () => {
+			await client.invalidateQueries();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(client.getQueryCache().getAll().some((query) => query.state.status === "error")).toBe(true);
+		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
+	});
+
+	it("lets a Cloud save be tried again when the newer version cannot be read", async () => {
+		getMock.mockResolvedValue({ data: {
+			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
+		} });
+		putMock.mockResolvedValue({ error: { code: "WORKSPACE_FILE_STALE", message: "stale" } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
+		getMock.mockResolvedValue({ error: { code: "SESSION_PAUSED", message: "paused" }, response: { status: 409 } });
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Allow overwrite" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
+	});
+
+	it("asks before a Cloud save overwrites a newer version of the file", async () => {
+		const detail = {
+			sessionId: "sess-1", path: "a.ts", status: "unmodified", additions: 0, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
+		};
+		getMock.mockResolvedValue({ data: detail });
+		putMock.mockResolvedValueOnce({ error: { code: "WORKSPACE_FILE_STALE", message: "stale" } })
+			.mockResolvedValue({ data: { ...detail, content: "mine", fileFingerprint: "file-3" } });
+		const fingerprints = () => putMock.mock.calls.map(([, options]) => options.body.expectedFileFingerprint);
+
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		getMock.mockResolvedValue({ data: { ...detail, status: "modified", content: "the agent's", fileFingerprint: "file-2" } });
+		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("The file changed. Saving will overwrite the newer version.");
+		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		fireEvent.keyDown(window, { key: "s", metaKey: true });
+		expect(fingerprints()).toEqual(["file-1"]);
+
+		await userEvent.click(screen.getByRole("button", { name: "Allow overwrite" }));
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(fingerprints()).toEqual(["file-1", "file-2"]));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
 	it.each([
 		["Command+S", { metaKey: true }],
 		["Control+S", { ctrlKey: true }],
@@ -1207,7 +1312,7 @@ it("offers Retry when only the live revision fails during annotation navigation"
  const detail={sessionId:"sess-1",path:"src/revision.ts",status:"modified",content:"captured();",size:11,binary:false,deleted:false,contentTruncated:false,diff:"",diffTruncated:false};
  let failing=true;
  getMock.mockImplementation(async(path:string)=>path.endsWith("/revision")
-  ? failing?{error:new Error("revision failed")}:{data:{exists:true,binary:false,truncated:false,content:detail.content,size:11,revision:"fresh"}}
+  ? failing?{error:new Error("revision failed"),response:{status:422}}:{data:{exists:true,binary:false,truncated:false,content:detail.content,size:11,revision:"fresh"}}
   :{data:detail});
  const range={requestKey:21,side:"file" as const,line:1,endLine:1,lines:[{kind:"context" as const,oldNo:1,newNo:1,text:"captured();"}]};
  renderWithQuery(<FileContentPane annotation={noopAnnotation()} sessionId="sess-1" path={detail.path} split={false} initialMode="file" annotationRange={range}/>);
