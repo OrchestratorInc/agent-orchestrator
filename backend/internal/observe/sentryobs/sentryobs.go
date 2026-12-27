@@ -198,6 +198,7 @@ var safeErrorCodes = map[string]struct{}{
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
 	"AGENT_AUTH_TERMINAL_UNAVAILABLE":           {},
 	"AGENT_AUTH_WORKSPACE_UNAVAILABLE":          {},
+	"AGENT_CONNECT_HOME_UNAVAILABLE":            {},
 	"AUTOMATION_CREATE_FAILED":                  {},
 	"AUTOMATION_DELETE_FAILED":                  {},
 	"AUTOMATION_LIST_FAILED":                    {},
