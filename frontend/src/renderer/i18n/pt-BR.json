@@ -7577,7 +7577,7 @@
 	"moveHere.looseFiles_one": "{{count}} arquivo ou pasta não está em nenhum repositório, por isso não é movido. Ele é excluído com a sessão do Cloud.",
 	"moveHere.looseFiles_many": "{{count}} arquivos ou pastas não estão em nenhum repositório, por isso não são movidos. Eles são excluídos com a sessão do Cloud.",
 	"moveHere.looseFiles_other": "{{count}} arquivos ou pastas não estão em nenhum repositório, por isso não são movidos. Eles são excluídos com a sessão do Cloud.",
-	"moveHere.effortResetRequired": "A sessão local começou com um nível de raciocínio definido. A cópia no Cloud continua parada. Restaure aqui o nível de raciocínio padrão do provedor e tente novamente.",
+	"moveHere.effortResetRequired": "A cópia no Cloud continua parada porque a sessão local começou com um nível de raciocínio definido. Restaure aqui o nível de raciocínio padrão do provedor.",
 	"moveHere.looseFilesChanged": "Os arquivos que seriam excluídos com a sessão do Cloud mudaram. Confira a lista e tente novamente.",
 	"moveHere.noRepository": "Esta sessão do Cloud não tem um repositório do GitHub para mover.",
 	"moveHere.agentNotSetUp": "{{agent}} não está configurado neste computador. Configure-o nas Configurações e depois mova a sessão.",

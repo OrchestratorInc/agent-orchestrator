@@ -29,7 +29,6 @@ const MOVE_STATE_TEXT = {
  */
 const MOVE_REFUSAL_TEXT = {
 	INTERFACE_TRANSITION_IN_PROGRESS: "move.switchInProgress",
-	MOVE_EFFORT_RESET_REQUIRED: "moveHere.effortResetRequired",
 	MOVE_LOOSE_FILES: "moveHere.looseFilesChanged",
 	// Connecting the repository to Cloud found neither the GitHub App nor a saved GitHub token.
 	token_missing: "move.githubAccessNeeded",

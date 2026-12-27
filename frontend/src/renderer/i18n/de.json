@@ -7336,7 +7336,7 @@
 	"moveHere.consequenceClean": "{{branch}} wird zu GitHub gepusht. Danach wird die Cloud-Sitzung gelöscht, einschließlich ignorierter Dateien wie .env.",
 	"moveHere.looseFiles_one": "{{count}} Datei oder Ordner liegt in keinem Repository und wird nicht verschoben, sondern mit der Cloud-Sitzung gelöscht.",
 	"moveHere.looseFiles_other": "{{count}} Dateien oder Ordner liegen in keinem Repository und werden nicht verschoben, sondern mit der Cloud-Sitzung gelöscht.",
-	"moveHere.effortResetRequired": "Die lokale Sitzung wurde mit einem festgelegten Denkaufwand gestartet. Die Cloud-Kopie bleibt angehalten. Setze den Denkaufwand hier auf den Standardwert des Anbieters zurück und versuche es erneut.",
+	"moveHere.effortResetRequired": "Die Cloud-Kopie bleibt angehalten, weil die lokale Sitzung mit einem festgelegten Denkaufwand gestartet wurde. Setze den Denkaufwand hier auf den Standardwert des Anbieters zurück.",
 	"moveHere.looseFilesChanged": "Die Dateien, die mit der Cloud-Sitzung gelöscht würden, haben sich geändert. Prüfe die Liste und versuche es erneut.",
 	"moveHere.noRepository": "Diese Cloud-Sitzung hat kein GitHub-Repository, das verschoben werden kann.",
 	"moveHere.agentNotSetUp": "{{agent}} ist auf diesem Computer nicht eingerichtet. Richte ihn in den Einstellungen ein und verschiebe dann.",

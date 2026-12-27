@@ -715,12 +715,13 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			onClose();
 			navigateToSession(moved.projectId, moved.sessionId);
 			const body = [t("moveHere.doneBody", { title: session.title, project: agreed.projectName }), ...(moved.copyInUse ? [t("moveHere.keptInUse")] : moved.keptInCloud ? [t("moveHere.doneKeptInCloud")] : []),
+				...(moved.effortResetRequired ? [t("moveHere.effortResetRequired")] : []),
 				...(moved.artifactsLeft ? [t("moveHere.artifactsLeft", { count: moved.artifactsLeft.files, size: formatBytes(moved.artifactsLeft.bytes) }), nameFiles(moved.artifactsLeft.paths ?? [])] : []),
 				...(moved.artifactsUnconfirmed ? [t("moveHere.artifactsUnconfirmed")] : []),
 				...(moved.artifactsUnlisted ? [t("moveHere.artifactsUnlisted")] : []),
 				...moved.warnings];
 			// Files that are only in Cloud are said until the person has read it.
-			showGlobalToast(t("moveHere.done"), body.join(" "), { tone: "success", ...(moved.artifactsLeft || moved.artifactsUnconfirmed || moved.artifactsUnlisted ? { durationMs: 0, dismissible: true } : {}) });
+			showGlobalToast(t("moveHere.done"), body.join(" "), { tone: "success", ...(moved.effortResetRequired || moved.artifactsLeft || moved.artifactsUnconfirmed || moved.artifactsUnlisted ? { durationMs: 0, dismissible: true } : {}) });
 		} catch (failure) {
 			// Kept only while the import here may have started a session, or
 			// Orchestrator Cloud may still be running the export.

@@ -7577,7 +7577,7 @@
 	"moveHere.looseFiles_one": "{{count}} fichier ou dossier n'est dans aucun dépôt et n'est donc pas déplacé. Il est supprimé avec la session Cloud.",
 	"moveHere.looseFiles_many": "{{count}} fichiers ou dossiers ne sont dans aucun dépôt et ne sont donc pas déplacés. Ils sont supprimés avec la session Cloud.",
 	"moveHere.looseFiles_other": "{{count}} fichiers ou dossiers ne sont dans aucun dépôt et ne sont donc pas déplacés. Ils sont supprimés avec la session Cloud.",
-	"moveHere.effortResetRequired": "La session locale a démarré avec un niveau de raisonnement défini. La copie Cloud reste arrêtée. Rétablissez ici le niveau de raisonnement par défaut du fournisseur, puis réessayez.",
+	"moveHere.effortResetRequired": "La copie Cloud reste arrêtée car la session locale a démarré avec un niveau de raisonnement défini. Rétablissez ici le niveau de raisonnement par défaut du fournisseur.",
 	"moveHere.looseFilesChanged": "Les fichiers qui seraient supprimés avec la session Cloud ont changé. Vérifiez la liste, puis réessayez.",
 	"moveHere.noRepository": "Cette session Cloud n'a pas de dépôt GitHub à déplacer.",
 	"moveHere.agentNotSetUp": "{{agent}} n'est pas configuré sur cet ordinateur. Configurez-le dans les Réglages, puis déplacez la session.",
