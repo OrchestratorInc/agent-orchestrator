@@ -234,7 +234,8 @@ func (c *Controller) fitAgentText(ctx context.Context, items []batchInputItem) [
 		c.log.Warn("chat: Orchestrator text stays inline; overflow file write failed", "session", c.sessionID, "err", err)
 		return items
 	}
-	fitted := make([]batchInputItem, 0, len(items)-len(texts)+1)
+	// Replacing one or more items with a single pointer cannot grow the batch.
+	fitted := make([]batchInputItem, 0, len(items))
 	for i, item := range items {
 		switch {
 		case i == first:
