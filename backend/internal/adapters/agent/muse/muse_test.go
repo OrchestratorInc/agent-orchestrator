@@ -116,7 +116,7 @@ func TestGetLaunchCommandInjectsSystemPromptWithoutProjectFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"env", museDeveloperPromptEnvVar + "=follow AO rules",
+		"env", DeveloperPromptEnvVar + "=follow AO rules",
 		"muse", "--trust-workspace", "fix it",
 	}
 	if !reflect.DeepEqual(cmd, want) {
@@ -165,7 +165,7 @@ func TestGetLaunchCommandCombinesSystemPromptAndManagedHooksEnvironment(t *testi
 	}
 	want := []string{
 		"env",
-		museDeveloperPromptEnvVar + "=follow AO rules",
+		DeveloperPromptEnvVar + "=follow AO rules",
 		museManagedHooksEnvVar + "=" + hooksPath,
 		"muse", "--trust-workspace",
 	}
@@ -184,7 +184,7 @@ func TestGetLaunchCommandReadsSystemPromptFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"env", museDeveloperPromptEnvVar + "=file rules", "muse", "--trust-workspace"}
+	want := []string{"env", DeveloperPromptEnvVar + "=file rules", "muse", "--trust-workspace"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("cmd = %#v, want %#v", cmd, want)
 	}
@@ -533,7 +533,7 @@ func TestGetRestoreCommandInjectsPromptAndManagedHooksEnvironment(t *testing.T) 
 	}
 	want := []string{
 		"env",
-		museDeveloperPromptEnvVar + "=follow AO rules",
+		DeveloperPromptEnvVar + "=follow AO rules",
 		museManagedHooksEnvVar + "=" + hooksPath,
 		"muse", "--trust-workspace", "resume", "muse-native-1",
 	}

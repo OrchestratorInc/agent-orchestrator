@@ -30,6 +30,8 @@ type sessionWaitOptions struct {
 	after             map[string]time.Time
 	// result, when set, receives the outcome and nothing is printed.
 	result *sessionWaitResult
+	turn   string
+	reply  *string
 }
 
 const (
@@ -210,6 +212,39 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			}
 			if sent && !moved && (state == "idle" || state == "turn_failed" || state == "needs_input" || state == "unverified") {
 				state = ""
+			}
+			if opts.turn != "" && (state == "" || state == "idle" || state == "turn_failed" || state == "needs_input") {
+				conv, err := c.fetchTaskConversation(waitCtx, taskID{session: id, turn: opts.turn})
+				if err != nil {
+					if waitCtx.Err() != nil && cmd.Context().Err() == nil {
+						return timedOut()
+					}
+					if passing(id, err) {
+						pause = min(pause, opts.interval)
+						continue
+					}
+					return fmt.Errorf("%s: %w", id, err)
+				}
+				index := conv.findTurn(opts.turn)
+				if index < 0 || !conv.turnEnded(opts.turn) {
+					if state != "needs_input" {
+						state = ""
+						pause = min(pause, opts.interval)
+					}
+				} else {
+					turn := conv.Turns[index]
+					if turn.State == "completed" || turn.State == "recovered" {
+						state = "idle"
+						if opts.reply != nil {
+							*opts.reply = conv.finalReply(turn.ID)
+						}
+					} else {
+						if err := emit(sessionWaitResult{SessionID: id, URL: res.Session.URL, State: "turn_failed", Status: res.Session.Status}); err != nil {
+							return err
+						}
+						return exitError{code: 1, err: fmt.Errorf("the sent turn %s in %s ended %s: %s", turn.ID, id, turn.State, readableTurnError(turn.ErrorMessage))}
+					}
+				}
 			}
 			if state == "" {
 				continue

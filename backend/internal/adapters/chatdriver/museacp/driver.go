@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/muse"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -30,17 +31,22 @@ var launch = nativeacp.RefuseDisabledTools("Muse ACP", configure)
 
 // New launches `muse acp --trust-workspace`, matching the TUI launch, which already trusts the AO-created session workspace.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
-	return nativeacp.New(plugin, nativeacp.Config{
+	return nativeacp.New(plugin, driverConfig(), log)
+}
+
+func driverConfig() nativeacp.Config {
+	return nativeacp.Config{
 		Harness:              domain.HarnessMuse,
 		Configure:            launch,
 		SessionMode:          sessionMode,
 		SessionOptions:       acpdriver.ModelOption,
 		SessionPreamble:      acpdriver.StandingPreamble,
+		VersionProbe:         versionProbe,
 		SuppressSessionModes: true,
 		HideCommand:          hiddenCommands,
 		PermissionPolicy:     acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("Muse ACP sandbox", sandboxState),
-	}, log)
+	}
 }
 
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
@@ -51,7 +57,11 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 	if model := strings.TrimSpace(cfg.Model); model != "" {
 		args = append(args, "--model", model)
 	}
-	return args, map[string]string{experimentalACPEnv: "on"}, nil
+	env := map[string]string{experimentalACPEnv: "on"}
+	if prompt := strings.TrimSpace(cfg.SystemPrompt); prompt != "" {
+		env[muse.DeveloperPromptEnvVar] = prompt
+	}
+	return args, env, nil
 }
 
 func sessionMode(mode ports.PermissionMode) string {
