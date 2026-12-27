@@ -9,6 +9,7 @@
 **Builds**
 - Never run `npm install --force`.
 - Metro defaults to 8081, and another session's app can load your code or you theirs. Start it with your own `--port`, and pass that port to every `ao device launch` with `--dev-server`.
+- If a rebase changed `packages/mobile/patches`, run `npm ci` there, even when the lockfile is the same. Old patches stay in `node_modules` and end up in your builds and tests.
 - Start Metro with `--clear` after installing dependencies.
 - "Reached nothing" while pairing on iOS: the app was built with `CODE_SIGNING_ALLOWED=NO`, so it can't use the keychain. Sign with `CODE_SIGN_IDENTITY=-`.
 - A release build can replace its own JavaScript with a published update. `swap-build.sh` turns updates off; an Android `.apk` you hand it with `native android PATH` keeps its own setting, so check that your change is on screen.
