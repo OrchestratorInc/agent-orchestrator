@@ -620,12 +620,11 @@ const quitConfirm = createQuitConfirmController({
 	canConfirm: () => {
 		if (exitFeedbackWouldShow()) return false;
 		const hidesToTray = process.platform === "darwin" && trayController !== null;
-		const filesOnly = daemonStatus.state !== "ready" && chatDraftRisks.includes("unsaved-files");
-		if (!hidesToTray && !filesOnly) return false;
+		if (!hidesToTray && !chatDraftRisks.includes("unsaved-files")) return false;
 		const shell = getShellWebContents();
 		return Boolean(mainWindow?.isVisible() && !mainWindow.isMinimized() && shell && !shell.isDestroyed() && !shell.isCrashed());
 	},
-	hasUnsavedFiles: () => !quitFallback && quitConfirmReady && !chatDraftQuitConfirmed && chatDraftRisks.includes("unsaved-files"),
+	hasUnsavedFiles: () => chatDraftRisks.includes("unsaved-files"),
 	requestConfirm: (work) => {
 		if (systemSessionEnding || shouldPreserveAgentsOnQuit() || browserQuitRequested) return;
 		quitTelemetry.confirmShown();
@@ -650,6 +649,7 @@ const quitConfirm = createQuitConfirmController({
 		app.quit();
 	},
 	cancelStop: () => {
+		chatDraftFlushGate.reset();
 		chatDraftQuitConfirmed = false;
 		chatDraftWindowCloseConfirmed = false;
 		desktopQuit.cancelQuit();
@@ -1704,7 +1704,7 @@ async function createWindowInternal(): Promise<void> {
 		if (
 			systemSessionEnding || quitTeardownActive ||
 			(chatDraftRisks.length > 0 &&
-				(chatDraftQuitConfirmed ||
+				((chatDraftQuitConfirmed && !quitConfirm.awaitingStop()) ||
 					chatDraftWindowCloseConfirmed ||
 					confirmUnsafeChatDraftLeave(chatDraftRisks, (options) => dialog.showMessageBoxSync(options), chatDraftDialog)))
 		) {
@@ -1741,7 +1741,7 @@ async function createWindowInternal(): Promise<void> {
 			!shouldBypassChatDraftWindowCloseGate({
 				...quitTeardownState,
 				systemSessionEnding,
-				chatDraftQuitConfirmed,
+				chatDraftQuitConfirmed: chatDraftQuitConfirmed && !quitConfirm.awaitingStop(),
 				chatDraftWindowCloseConfirmed,
 			}) &&
 			chatDraftFlushGate.intercept(() => {
@@ -1753,7 +1753,7 @@ async function createWindowInternal(): Promise<void> {
 		}
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
-			systemSessionEnding || quitTeardownActive || chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
+			systemSessionEnding || quitTeardownActive || (chatDraftQuitConfirmed && !quitConfirm.awaitingStop()) || chatDraftWindowCloseConfirmed,
 			(options) => dialog.showMessageBoxSync(options),
 			chatDraftDialog,
 		);
@@ -2707,6 +2707,8 @@ function establishBrowserStreamLink(): void {
 }
 
 function establishSupervisorLink(): void {
+	const canConnect = () => !agentQuitCleanupPromise && !agentQuitCleanupComplete && !browserQuitRequested;
+	if (!canConnect()) return;
 	const rfp = runFilePath();
 	const addr =
 		process.platform === "win32"
@@ -2717,6 +2719,7 @@ function establishSupervisorLink(): void {
 	if (addr) {
 		supervisorLink?.dispose();
 		supervisorLink = connectSupervisor(addr, {
+			canConnect,
 			log: (msg) => console.log(`AO: ${msg}`),
 		});
 	} else {
@@ -2894,7 +2897,7 @@ async function repairDevAcpRuntime(): Promise<void> {
 
 async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAutoRestartIntent | undefined, trigger: DaemonStartTrigger, keepAliveOverride?: boolean): Promise<DaemonStatus> {
 	// Once quit is past its point of no return, no start of any kind may spawn.
-	const startCancelled = () => startEpoch !== daemonStartEpoch || browserQuitRequested ||
+	const startCancelled = () => startEpoch !== daemonStartEpoch || browserQuitRequested || agentQuitCleanupPromise !== null || agentQuitCleanupComplete ||
 		(autoRestartIntent !== undefined && autoRestartIntent.generation !== daemonAutoRestartGeneration);
 	if (daemonProcess) {
 		return daemonStatus;
@@ -6272,7 +6275,7 @@ app.on("before-quit", (event) => {
 	const quitTeardownActive = agentQuitCleanupComplete || agentQuitCleanupPromise !== null || browserQuitRequested;
 	if (
 		!systemSessionEnding &&
-		!chatDraftQuitConfirmed &&
+		(!chatDraftQuitConfirmed || quitConfirm.awaitingStop()) &&
 		!quitTeardownActive &&
 		chatDraftFlushGate.intercept(() => app.quit())
 	) {
@@ -6293,18 +6296,6 @@ app.on("before-quit", (event) => {
 		exitFeedbackGate.reset();
 		return;
 	}
-	if (
-		!quitTeardownActive &&
-		!systemSessionEnding &&
-		!shouldPreserveAgentsOnQuit() &&
-		quitConfirm.interceptStop(daemonAttachmentGeneration, daemonStatus.state === "ready"
-			? () => readQuitRisk(desktopDaemonForQuit(), fetch)
-			: undefined)
-	) {
-		chatDraftQuitConfirmed = false;
-		event.preventDefault();
-		return;
-	}
 	if (chatDraftConfirmPending) {
 		event.preventDefault();
 		if (confirmUnsafeChatDraftLeave(
@@ -6322,6 +6313,17 @@ app.on("before-quit", (event) => {
 			quitConfirm.reset();
 			exitFeedbackGate.reset();
 		}
+		return;
+	}
+	if (
+		!quitTeardownActive &&
+		!systemSessionEnding &&
+		!shouldPreserveAgentsOnQuit() &&
+		quitConfirm.interceptStop(daemonAttachmentGeneration, daemonStatus.state === "ready"
+			? () => readQuitRisk(desktopDaemonForQuit(), fetch)
+			: undefined)
+	) {
+		event.preventDefault();
 		return;
 	}
 	if (mainWindow && !mainWindow.isDestroyed()) {
