@@ -205,7 +205,8 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 	// One flush per session at a time, from snapshot to release, so an older
 	// flush cannot overwrite what a newer one parked.
 	defer m.react.lockKey("flush:" + string(id))()
-	if hold, err := m.wakeForReview(ctx, id); hold || err != nil {
+	res, err := m.wakeForReview(ctx, id)
+	if res.hold || err != nil {
 		return err
 	}
 	m.batch.mu.Lock()
@@ -228,9 +229,12 @@ func (m *Manager) flushFeedback(ctx context.Context, id domain.SessionID) error 
 	}
 	m.batch.mu.Unlock()
 
-	rec, found, err := m.store.GetSession(ctx, id)
-	if err != nil {
-		return err
+	rec, found := res.rec, res.found
+	if !res.hasRec {
+		rec, found, err = m.store.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
 	}
 	if !found || rec.IsTerminated {
 		m.batch.mu.Lock()
@@ -370,8 +374,16 @@ func (m *Manager) rescheduleWakeRetry(id domain.SessionID) {
 	}
 }
 
+type wakeResult struct {
+	rec    domain.SessionRecord
+	found  bool
+	hasRec bool
+	hold   bool
+}
+
 // wakeForReview restarts id's exited agent for due review feedback; hold keeps the batch.
-func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold bool, err error) {
+// When hasRec is true, rec/found is the fresh session snapshot so flushFeedback can avoid a second GetSession.
+func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (wakeResult, error) {
 	var (
 		sb         *sessionBatch
 		wake       func(context.Context, domain.SessionID) error
@@ -383,7 +395,11 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 	)
 	for {
 		m.batch.mu.Lock()
-		preSB := m.batch.sessions[id]
+		preSB, wakeAgent := m.batch.sessions[id], m.batch.wakeAgent
+		if wakeAgent == nil {
+			m.batch.mu.Unlock()
+			return wakeResult{}, nil
+		}
 		var preGen uint64
 		if preSB != nil {
 			preGen = preSB.wakeGen
@@ -393,20 +409,20 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 		rec, found, err := m.store.GetSession(ctx, id)
 		if err != nil {
 			m.rescheduleWakeRetry(id)
-			return true, err
+			return wakeResult{hold: true}, err
 		}
 		mayWake := m.reviewMayWake(rec)
 		m.batch.mu.Lock()
 		sb, wake, window = m.batch.sessions[id], m.batch.wakeAgent, m.batch.window
 		if !found || rec.IsTerminated || sb == nil {
 			m.batch.mu.Unlock()
-			return false, nil
+			return wakeResult{rec: rec, found: found, hasRec: true}, nil
 		}
 		if rec.Activity.State != domain.ActivityExited {
 			if sb == preSB && sb.wakeGen == preGen {
 				clearWakeEligibility(sb)
 				m.batch.mu.Unlock()
-				return false, nil
+				return wakeResult{rec: rec, found: found, hasRec: true}, nil
 			}
 			if sb.mayWake {
 				// A wake was armed after our session snapshot; re-read the session
@@ -414,21 +430,21 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 				m.batch.mu.Unlock()
 				if err := ctx.Err(); err != nil {
 					m.rescheduleWakeRetry(id)
-					return true, err
+					return wakeResult{hold: true}, err
 				}
 				continue
 			}
 			m.batch.mu.Unlock()
-			return false, nil
+			return wakeResult{rec: rec, found: found, hasRec: true}, nil
 		}
 		if !mayWake {
 			m.batch.mu.Unlock()
-			return false, nil
+			return wakeResult{rec: rec, found: found, hasRec: true}, nil
 		}
 		if !sb.mayWake {
 			hold := len(sb.prs) > 0
 			m.batch.mu.Unlock()
-			return hold, nil
+			return wakeResult{rec: rec, found: found, hasRec: true, hold: hold}, nil
 		}
 		prs = make([]prBatch, 0, len(sb.prs))
 		for _, pr := range sb.prs {
@@ -444,7 +460,7 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 	if due, err := m.reviewFeedbackDue(ctx, id, prs); err != nil || !due {
 		if err != nil {
 			m.rescheduleWakeRetry(id)
-			return true, err
+			return wakeResult{hold: true}, err
 		}
 		m.batch.mu.Lock()
 		cur := m.batch.sessions[id]
@@ -453,26 +469,26 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 		}
 		hold := cur != nil && cur.mayWake
 		m.batch.mu.Unlock()
-		return hold, nil
+		return wakeResult{hold: hold}, nil
 	}
 	if outOfTries {
-		return true, nil
+		return wakeResult{hold: true}, nil
 	}
 	if pause > 0 {
 		if window > 0 {
 			m.scheduleFlush(id, pause)
 		}
-		return true, nil
+		return wakeResult{hold: true}, nil
 	}
 
 	wakeCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
-	err = wake(wakeCtx, id)
+	err := wake(wakeCtx, id)
+	var wokenRec domain.SessionRecord
+	var wokenFound bool
 	if err == nil {
-		var rec domain.SessionRecord
-		var found bool
-		rec, found, err = m.store.GetSession(ctx, id)
-		if err == nil && found && !rec.IsTerminated && rec.Activity.State == domain.ActivityExited {
+		wokenRec, wokenFound, err = m.store.GetSession(ctx, id)
+		if err == nil && wokenFound && !wokenRec.IsTerminated && wokenRec.Activity.State == domain.ActivityExited {
 			err = errors.New("agent is still exited")
 		}
 	}
@@ -483,7 +499,7 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 			sb.wakes, sb.wakeAfter = 0, time.Time{}
 		}
 		m.batch.mu.Unlock()
-		return false, nil
+		return wakeResult{rec: wokenRec, found: wokenFound, hasRec: true}, nil
 	}
 	retry := false
 	if m.batch.sessions[id] == sb && sb.wakeGen == gen {
@@ -495,7 +511,7 @@ func (m *Manager) wakeForReview(ctx context.Context, id domain.SessionID) (hold 
 	if retry {
 		m.scheduleFlush(id, agentWakeRetryDelay)
 	}
-	return true, errors.Errorf("restart exited agent for review feedback: %w", err)
+	return wakeResult{hold: true}, errors.Errorf("restart exited agent for review feedback: %w", err)
 }
 
 func (m *Manager) reviewFeedbackDue(ctx context.Context, id domain.SessionID, prs []prBatch) (bool, error) {
