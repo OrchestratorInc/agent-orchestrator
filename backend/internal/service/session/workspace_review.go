@@ -608,8 +608,7 @@ func readWorktreeRevision(root, rel string) ([]byte, int64, bool, bool, error) {
 func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, bool, bool, error) {
 	sizeOut, err := gitWorkspaceOutput(ctx, root, "cat-file", "-s", spec)
 	if err != nil {
-		//nolint:nilerr // A path missing from this comparison side is an absent revision.
-		return nil, 0, false, false, nil
+		return nil, 0, false, false, gitRevisionReadError(ctx, root, spec, err)
 	}
 	size, err := strconv.ParseInt(strings.TrimSpace(sizeOut), 10, 64)
 	if err != nil {
@@ -620,10 +619,29 @@ func readGitRevision(ctx context.Context, root, spec string) ([]byte, int64, boo
 	}
 	out, err := gitWorkspaceOutput(ctx, root, "cat-file", "blob", spec)
 	if err != nil {
-		//nolint:nilerr // A disappearing object is surfaced as an absent stale side.
-		return nil, 0, false, false, nil
+		return nil, 0, false, false, gitRevisionReadError(ctx, root, spec, err)
 	}
 	return []byte(out), size, true, false, nil
+}
+
+// gitRevisionReadError is readErr when spec names a blob Git cannot read, or
+// nil when the path is not a file on that side or the side has no tree.
+func gitRevisionReadError(ctx context.Context, root, spec string, readErr error) error {
+	rev, path, _ := strings.Cut(spec, ":")
+	if rev == "" {
+		return nil
+	}
+	out, err := gitWorkspaceOutput(ctx, root, "--literal-pathspecs", "ls-tree", "--full-tree", rev, "--", path)
+	if err != nil {
+		if _, ok := gitRevision(ctx, root, rev); !ok && ctx.Err() == nil {
+			return nil
+		}
+		return err
+	}
+	if fields := strings.Fields(out); len(fields) > 1 && fields[1] == "blob" {
+		return readErr
+	}
+	return nil
 }
 
 // SearchWorkspaceFiles performs a bounded case-insensitive path search over
