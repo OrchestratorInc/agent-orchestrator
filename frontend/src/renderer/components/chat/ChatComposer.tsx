@@ -553,6 +553,7 @@ export const ChatComposer = memo(function ChatComposer({
 	quietWork = false,
 	onContinue,
 	canSteer,
+	pendingCloudSwitch,
 	sendPending,
 	steerPending,
 	steerRefusal,
@@ -761,6 +762,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onContinue?: () => Promise<unknown> | void;
 	/** A turn is actually running, so there is something to steer into. */
 	canSteer?: boolean;
+	pendingCloudSwitch?: boolean;
 	/** A send mutation is in flight for this session. */
 	sendPending?: boolean;
 	steerPending?: boolean;
@@ -1920,9 +1922,9 @@ export const ChatComposer = memo(function ChatComposer({
 	// A steer carries chat excerpts only where onSteer delivers them, and file
 	// annotations never; a draft with what it cannot carry queues instead.
 	const canSteerDraft =
-		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && steerableReferences && !draftMentionsBot;
+		Boolean(canSteer && onSteer) && !(pendingCloudSwitch && staged) && !resetContext && !savingQueuedEdit && steerableReferences && !draftMentionsBot;
 	const sendsDirectly = useContext(SendsDirectly);
-	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
+	const defaultSteers = !pendingCloudSwitch && (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
 	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
 	const steersDraft = canSteerDraft && (!sendsDirectly && enterSends && modifierHeld ? !defaultSteers : defaultSteers);
 	const showsSteer = steersDraft && !durableDelivery && !queuedEditRecovery;

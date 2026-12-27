@@ -3058,6 +3058,28 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend.mock.calls[0]?.[3]).toEqual(onSteer.mock.calls[0]?.[5]);
 	});
 
+	it("keeps guidance separate from a pending Cloud switch even when Steer is the default", async () => {
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		const snapshot = { ...chatFixtureEmpty, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: "2026-08-11T10:01:00Z" }], items: [] };
+		const agentSwitch = { projectId: "p", cloudOrgId: "org", pending: { harness: "codex" }, onPendingChange: vi.fn(), disabled: true };
+		const previous = useUiStore.getState().chatFollowUpMode;
+		useUiStore.setState({ chatFollowUpMode: "steer" });
+		try {
+			render(<QueryClientProvider client={new QueryClient()}><ChatWorkspace snapshot={snapshot} onSteer={onSteer} onSend={onSend} agentSwitch={agentSwitch} /></QueryClientProvider>);
+			const editor = screen.getByRole("combobox", { name: "Message the agent" });
+			await typeInLexicalEditor(editor, "Check tests");
+			await userEvent.keyboard("{Control>}{Enter}{/Control}");
+			await waitFor(() => expect(onSteer).toHaveBeenCalledOnce());
+			await waitFor(() => expect(editor).toHaveTextContent("Check tests"));
+			expect(onSend).not.toHaveBeenCalled();
+			await userEvent.keyboard("{Enter}");
+			await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		} finally {
+			useUiStore.setState({ chatFollowUpMode: previous });
+		}
+	});
+
 	it("sends a Cloud steer refused TURN_FINISHED as a message", async () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
 		const onSend = vi.fn().mockResolvedValue(undefined);

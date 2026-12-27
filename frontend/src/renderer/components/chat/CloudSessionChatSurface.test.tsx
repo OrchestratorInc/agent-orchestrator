@@ -694,7 +694,27 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(chat().snapshot.items).toMatchObject([{ kind: "activity", status: "completed" }]));
 		});
 
-		it("keeps one marker above the optimistic message while the switch event leads confirmation", async () => {
+		it("keeps explicit guidance on the active turn without consuming the next agent", async () => {
+			const client = new QueryClient();
+			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			const pick = { harness: "claude-code", model: claudeModel, effort: "high" };
+			act(() => chat().agentSwitch.onPendingChange(pick));
+			const events = ["chat.user_message", "chat.turn_started", "chat.turn_capabilities"].map((type, i) => ({
+				type, sequence: i + 1, sessionId: session.id, createdAt: session.updatedAt, payload: { text: "Run", turnId: "active", steering: true },
+			}));
+			cloudMocks.listChatEvents.mockResolvedValue({ events, hasMore: false, nextAfter: 3 });
+			cloudMocks.steerTurn.mockReset().mockResolvedValue({ event: { sequence: 4 } });
+			act(() => client.setQueryData(["cloud-chat-events", "org-1", session.id], events));
+			await waitFor(() => expect(chat().onSteer).toBeTypeOf("function"));
+			await act(async () => { await chat().onSteer("Check tests", undefined, "guide"); });
+			expect(cloudMocks.steerTurn).toHaveBeenCalledWith("org-1", session.id, "active", { text: "Check tests" }, { idempotencyKey: "guide" });
+			expect(chat().agentSwitch.pending).toEqual(pick);
+			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+		});
+
+		it.each([true, false])("keeps one marker above the optimistic message with the switch event loaded=%s", async (loaded) => {
 			const client = new QueryClient();
 			const surface = <QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>;
 			const view = render(surface);
@@ -713,8 +733,9 @@ describe("CloudSessionChatSurface", () => {
 			act(() => { delivered = pending.onSend(text, undefined, "switch"); });
 			await waitFor(() => expect(cloudMocks.startInterfaceTransition).toHaveBeenCalled());
 			const event = { type: "chat.agent_switched", sessionId: session.id, createdAt: session.updatedAt, sequence: 1, payload: { ...transition, transitionId: transition.id } };
-			cloudMocks.listChatEvents.mockResolvedValue({ events: [event], hasMore: false, nextAfter: 1 });
-			act(() => client.setQueryData(["cloud-chat-events", "org-1", session.id], [event]));
+			const history = loaded ? [event] : [];
+			cloudMocks.listChatEvents.mockResolvedValue({ events: history, hasMore: false, nextAfter: history.length });
+			act(() => client.setQueryData(["cloud-chat-events", "org-1", session.id], history));
 			view.unmount();
 			render(surface);
 			await waitFor(() => expect(chat().agentSwitch.pending).toEqual(pick));
@@ -726,7 +747,7 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
 			cloudMocks.getSession.mockResolvedValue({ session: { harness: "codex" } });
 			const returned = { ...event, sequence: 3, payload: { transitionId: "another", sourceHarness: "claude-code", targetHarness: "codex" } };
-			act(() => client.setQueryData(["cloud-chat-events", "org-1", session.id], [event, returned]));
+			act(() => client.setQueryData(["cloud-chat-events", "org-1", session.id], [...history, returned]));
 			await waitFor(() => expect(chat().sendBlockedReason).toBeUndefined());
 			expect(chat().agentSwitch.pending).toBeUndefined();
 		});

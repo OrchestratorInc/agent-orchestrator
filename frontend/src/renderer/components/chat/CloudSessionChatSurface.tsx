@@ -2835,13 +2835,21 @@ export function CloudSessionChatSurface({
 	const lastSwitch = useMemo(() => lastSwitchEvent && agentSwitchedActivity(lastSwitchEvent)?.detail, [lastSwitchEvent]);
 	useEffect(() => {
 		if (!cloud || !recentSwitch || !progress?.awaitingProvider) return;
-		if (session.provider !== progress.pick.harness) {
-			const confirmedAt = eventsQuery.data?.find((event) => event.type === "chat.agent_switched" &&
-				progress.transitionId && eventPayload(event).transitionId === progress.transitionId)?.sequence ?? recentSwitch.sequence;
-			if (confirmedAt === undefined || !lastSwitchEvent || lastSwitchEvent.sequence <= confirmedAt || lastSwitch?.targetHarness !== session.provider) return;
+		const clearPending = () => settleCloudSend(queryClient, cloud.orgId, session.id, recentSwitch.clientMessageId, { agentSwitch: { ...progress, awaitingProvider: false } });
+		if (session.provider === progress.pick.harness) return clearPending();
+		if (!lastSwitchEvent || lastSwitch?.targetHarness !== session.provider || lastSwitchEvent.sequence <= (recentSwitch.after ?? 0)) return;
+		const confirmedAt = eventsQuery.data?.find((event) => event.type === "chat.agent_switched" &&
+			progress.transitionId && eventPayload(event).transitionId === progress.transitionId)?.sequence;
+		if (confirmedAt !== undefined) {
+			if (lastSwitchEvent.sequence > confirmedAt) clearPending();
+			return;
 		}
-		settleCloudSend(queryClient, cloud.orgId, session.id, recentSwitch.clientMessageId, { agentSwitch: { ...progress, awaitingProvider: false } });
-	}, [cloud, eventsQuery.data, lastSwitch, lastSwitchEvent, progress, queryClient, recentSwitch, session.id, session.provider]);
+		const controller = new AbortController();
+		void client.getSession(cloud.orgId, session.id, { signal: controller.signal }).then(({ session: latest }) => {
+			if (!controller.signal.aborted && latest.harness === session.provider) clearPending();
+		}).catch(() => {});
+		return () => controller.abort();
+	}, [client, cloud, eventsQuery.data, eventsQuery.dataUpdatedAt, lastSwitch, lastSwitchEvent, progress, queryClient, recentSwitch, session.id, session.provider]);
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
 	// While the catalog stands in for the worker's list, the composer names that
@@ -3566,7 +3574,7 @@ export function CloudSessionChatSurface({
 	// message shown as running that no worker has taken yet (unclaimed) is still
 	// queued on the control plane, and cancelling it would withdraw it.
 	const workerTurn = activeTurn && !activeTurn.unclaimed ? activeTurn : undefined;
-	const canSteer = workerTurn && !chosenSwitch && !switchingSend && !agentUnsettled && snapshot.capabilities?.includes("steer");
+	const canSteer = workerTurn && (!chosenSwitch || pendingSwitch) && !switchingSend && !agentUnsettled && snapshot.capabilities?.includes("steer");
 	// A palette chat hit opens here scrolled to its message. A reply hit names
 	// the reply by its first event, which is the reply's own sequence.
 	const snapshotRef = useRef(snapshot);
@@ -4518,7 +4526,7 @@ export function CloudSessionChatSurface({
 			} : undefined}
 			onSteer={canSteer ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				const files = splitCloudAttachmentReferences(text);
-				if (files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
+				if (!pendingSwitch && files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
 					const problem = deliveryGuard.current.deliveryProblem;
 					if (problem) return Promise.resolve({ status: "not-accepted" as const, reason: problem });
 					// Sent as a message, which carries its files, then steered in from the queue: a steer
