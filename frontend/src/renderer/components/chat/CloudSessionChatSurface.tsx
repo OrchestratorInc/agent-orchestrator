@@ -2622,6 +2622,7 @@ export function CloudSessionChatSurface({
 			if (!approvalOnly) modelUnsavedRef.current.set(settingsKey, {});
 			const modelUnsaved = modelUnsavedRef.current.get(settingsKey);
 			const agent = agentsRef.current.get(session.id);
+			const listedAtPick = listedModelsRef.current;
 			const share = async () => {
 				if (!cloud) return;
 				// A pick for the agent before a switch is not the new one's.
@@ -2631,7 +2632,7 @@ export function CloudSessionChatSurface({
 				const next = shown ? { ...picked, approvalMode: settingsRef.current.settings.approvalMode } : picked;
 				const held = shown ? liveStateRef.current : undefined;
 				const saved = approvalOnly && !modelUnsavedRef.current.has(settingsKey) && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
-				const { models: listed, pendingModel: pending } = listedModelsRef.current;
+				const { models: listed, pendingModel: pending } = shown ? listedModelsRef.current : listedAtPick;
 				const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
 				const leftOut = !saved && next.fastMode && !model?.supportsFast;
 				if (leftOut) setFastLeftOut(settingsKey);
@@ -3161,12 +3162,17 @@ export function CloudSessionChatSurface({
 	 */
 	const settingsToSend = async (): Promise<CloudTurnSettings> => {
 		if (settingsRef.current.key !== settingsKey) return {};
-		const before = settingsRef.current.settings;
+		let before = settingsRef.current.settings;
 		if (sessionApprovalModes.length === 0 || cloud?.orchestratorV2 || before.executionMode === "plan") return before;
 		const agent = agentsRef.current.get(session.id);
-		const sentBefore = sentApprovalRef.current;
+		let sentBefore = sentApprovalRef.current;
 		const shown = () => settingsRef.current.key === settingsKey;
-		const settled = () => !shown() || approvalReadyRef.current === settingsKey || Boolean(settingsRef.current.settings.unsavedApproval);
+		const settled = () => {
+			if (!shown()) return true;
+			before = settingsRef.current.settings;
+			sentBefore = sentApprovalRef.current;
+			return approvalReadyRef.current === settingsKey || Boolean(before.unsavedApproval);
+		};
 		const ready = liveMissingRef.current === settingsKey ? settled() : await cloudSettingsReady(settled);
 		// Another chat was opened meanwhile: Cloud's mode never came for this one. A switched agent takes none of the old one's picks.
 		if (!shown()) return agentsRef.current.get(session.id) === agent ? { ...before, approvalMode: stricterApproval(session.provider, before.approvalMode, sentBefore) } : {};

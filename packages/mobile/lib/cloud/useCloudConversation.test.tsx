@@ -1171,7 +1171,6 @@ describe("the owner's permission mode across devices", () => {
 	it("sends a waiting message with the stricter mode when another chat is opened", async () => {
 		keep({ approvalMode: "bypass-permissions" });
 		const client = owner();
-		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" })]));
 		function Switching({ sessionId }: { sessionId: string }) {
 			chat = useCloudConversation({ client, orgId: "org", sessionId, active: true });
 			return null;
@@ -1180,6 +1179,9 @@ describe("the owner's permission mode across devices", () => {
 		await settle();
 		let sent: Promise<void> | undefined;
 		act(() => { sent = chat.send("hi"); });
+		// Sent from another device during the wait.
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" })]));
+		await act(async () => { await chat.refresh(); await new Promise((resolve) => setTimeout(resolve, 150)); });
 		act(() => { renderer!.update(<Switching sessionId="s2" />); });
 		await act(async () => { await sent; });
 		expect(client.sendMessage.mock.lastCall?.[1]).toBe("s1");

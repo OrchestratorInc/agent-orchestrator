@@ -789,10 +789,14 @@ export function useCloudConversation(input: {
 	 * comes, the stricter of the kept mode and the last one sent goes.
 	 */
 	const settingsToSend = useCallback(async () => {
-		const own = latest.current;
+		let own = latest.current;
 		if (own.ready || own.kept.unsavedApproval || own.settings.plan || own.session?.isTerminated) return own;
 		const shown = () => latest.current.key === own.key;
-		const ready = liveMissing.current !== own.key && await cloudSettingsReady(() => !shown() || latest.current.ready || Boolean(latest.current.kept.unsavedApproval));
+		const ready = liveMissing.current !== own.key && await cloudSettingsReady(() => {
+			if (!shown()) return true;
+			own = latest.current;
+			return own.ready || Boolean(own.kept.unsavedApproval);
+		});
 		// Another chat was opened meanwhile: Cloud's mode never came for this one.
 		if (!shown()) return own.session ? { ...own, settings: { ...own.settings, approvalMode: stricterApproval(own.session.harness, own.settings.approvalMode, own.sentApproval) } } : own;
 		const now = latest.current;
