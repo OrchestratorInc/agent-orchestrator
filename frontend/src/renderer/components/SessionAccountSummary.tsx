@@ -341,7 +341,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const bound = savedId && current.fetchStatus === "idle" && accounts.isSuccess && accounts.fetchStatus === "idle"
 		? providerAccounts.find((account) => account.id === savedId) : undefined;
-	const agentMismatch = readBinding && current.isSuccess && Boolean(current.data.agent && current.data.agent !== session.provider);
+	const agentMismatch = readBinding && Boolean(current.data?.agent && current.data.agent !== session.provider);
 	return { shown, loading, agentMismatch, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
 }
 

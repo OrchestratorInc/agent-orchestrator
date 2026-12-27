@@ -3,7 +3,7 @@ import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { SessionOpenOptions } from "../../lib/session-panel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSubagents, useCloudSubagentStarts } from "../../hooks/useCloudSubagents";
@@ -130,6 +130,7 @@ import { CloudChatNudge } from "../nudges/Nudges";
 import { isPlanPausedReason, latestPlanPauseNotice, planHoldsOpenWake, planResetPassed, planPauseFromNotice, planPauseFromRefusal, planPauseFromSession, type CloudPlanPause } from "../../lib/cloud-plan-pause";
 
 type EventPayload = {
+	transitionId?: unknown;
 	attempt?: unknown;
 	/** The chat's own end for a turn the control plane said had ended (withEndedTurns): its outcome is not read yet. */
 	synthetic?: unknown;
@@ -1056,11 +1057,11 @@ function withRunningAgentSwitch(
 	const arrived = items.find((item) => item.kind === "activity" && item.detail?.event === "provider_switch" &&
 		item.detail.targetHarness === targetHarness && (id ? item.id === `cloud-agent-switched-${id}`
 			: sent?.after !== undefined ? item.sequence > sent.after : sent && Date.parse(item.createdAt) >= Date.parse(sent.createdAt)));
-	if (arrived && local?.confirmed) return items;
+	if (arrived && (!local || local.confirmed)) return items;
 	if (local && !message) return items;
 	const confirmed = local?.confirmed;
 	const sourceHarness = local?.sourceHarness ?? running?.sourceHarness;
-	const before = message ?? arrived ?? items.find((item) => item.kind === "message" && item.role === "user" &&
+	const before = message ?? items.find((item) => item.kind === "message" && item.role === "user" &&
 		running && Date.parse(item.createdAt) >= Date.parse(running.createdAt));
 	const marker: ConversationActivity = {
 		kind: "activity", id: sent ? `local-switch:${sent.clientMessageId}` : `cloud-agent-switched-${id}`,
@@ -2578,11 +2579,6 @@ export function CloudSessionChatSurface({
 	const recentSwitch = sends.findLast((sent) => sent.agentSwitch && !sent.unanswered);
 	const progress = recentSwitch?.agentSwitch;
 	const switchingSend = progress && (!progress.confirmed || (progress.awaitingProvider && session.provider === progress.sourceHarness)) ? recentSwitch : undefined;
-	useEffect(() => {
-		if (cloud && recentSwitch && progress?.awaitingProvider && session.provider === progress.pick.harness) {
-			settleCloudSend(queryClient, cloud.orgId, session.id, recentSwitch.clientMessageId, { agentSwitch: { ...progress, awaitingProvider: false } });
-		}
-	}, [cloud, progress, queryClient, recentSwitch, session.id, session.provider]);
 	const runningSwitch = progress?.confirmed && cloudSwitch.running?.id === progress.transitionId ? undefined : cloudSwitch.running;
 	const switching = Boolean(switchingSend || runningSwitch || accountSwitch.agentMismatch);
 	useEffect(() => {
@@ -2640,7 +2636,9 @@ export function CloudSessionChatSurface({
 	const settings = settingsLocked && live ? fromSessionChatSettings(live.chatSettings) : ownSettings;
 	const [rememberedMode, setRememberedMode] = useState<{ key: string; mode?: ApprovalMode }>(() => ({ key: projectKey, mode: readRememberedApprovalMode(projectKey) }));
 	const settingsRef = useRef({ key: settingsKey, settings });
-	settingsRef.current = { key: settingsKey, settings };
+	useLayoutEffect(() => {
+		settingsRef.current = { key: settingsKey, settings };
+	}, [settingsKey, settings]);
 	const manualSelectionRef = useRef({ key: settingsKey, version: 0 });
 	if (manualSelectionRef.current.key !== settingsKey) manualSelectionRef.current = { key: settingsKey, version: 0 };
 	// The selection version when the worker's catalog was last read. A choice
@@ -2833,6 +2831,17 @@ export function CloudSessionChatSurface({
 		refetchOnWindowFocus: false,
 	});
 	const fallbackCatalog = allowFallback ? catalogQuery.data : undefined;
+	const lastSwitchEvent = useMemo(() => eventsQuery.data?.findLast((entry) => entry.type === "chat.agent_switched"), [eventsQuery.data]);
+	const lastSwitch = useMemo(() => lastSwitchEvent && agentSwitchedActivity(lastSwitchEvent)?.detail, [lastSwitchEvent]);
+	useEffect(() => {
+		if (!cloud || !recentSwitch || !progress?.awaitingProvider) return;
+		if (session.provider !== progress.pick.harness) {
+			const confirmedAt = recentSwitch.sequence ?? eventsQuery.data?.find((event) => event.type === "chat.agent_switched" &&
+				progress.transitionId && eventPayload(event).transitionId === progress.transitionId)?.sequence;
+			if (confirmedAt === undefined || !lastSwitchEvent || lastSwitchEvent.sequence <= confirmedAt || lastSwitch?.targetHarness !== session.provider) return;
+		}
+		settleCloudSend(queryClient, cloud.orgId, session.id, recentSwitch.clientMessageId, { agentSwitch: { ...progress, awaitingProvider: false } });
+	}, [cloud, eventsQuery.data, lastSwitch, lastSwitchEvent, progress, queryClient, recentSwitch, session.id, session.provider]);
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
 	// While the catalog stands in for the worker's list, the composer names that
@@ -2841,10 +2850,6 @@ export function CloudSessionChatSurface({
 	// catalog's default to the session's model: until then no default is marked
 	// and nothing falls back to one. It is only shown: it is not saved as a pick, and a
 	// turn still carries no model unless one is picked.
-	const lastSwitch = useMemo(() => {
-		const event = eventsQuery.data?.findLast((entry) => entry.type === "chat.agent_switched");
-		return event && agentSwitchedActivity(event)?.detail;
-	}, [eventsQuery.data]);
 	const lastChosen = useMemo(() => lastChosenChatSettings(eventsQuery.data), [eventsQuery.data]);
 	// With no model named, the default is the control plane's catalog's, once it
 	// has answered (or failed): the device's own may differ.
@@ -2983,7 +2988,8 @@ export function CloudSessionChatSurface({
 		// with the default's name or with a turn Chat ran is no such change.
 		const seen = readSeenNativeSettings(nativeKey);
 		const same = (a: string, b: string) => sameCloudModel(catalog, a, b);
-		if (seen?.switched && (current.model || current.reasoningEffort)) return;
+		if (seen?.switched && ((current.model && (!native.model || !same(current.model, native.model))) ||
+			(current.reasoningEffort && current.reasoningEffort !== native.reasoningEffort))) return;
 		const unlisted = current.model && current.model === seen?.model && !seen.terminal &&
 			catalog.length > 0 && !cloudCatalogOffers(catalog, current.model) && current.model !== native.customModel;
 		if (unlisted && !eventsSettled) return;
@@ -3427,9 +3433,14 @@ export function CloudSessionChatSurface({
 	const pickProblem = pendingSwitch
 		? unavailableTarget && appI18n.t("newTask.cloudModelUnavailable", { model: unavailableTarget.id, agent: agentLabel(pendingSwitch.harness) })
 		: unavailablePickReason;
-	const agentUnsettled = switching || modelsQuery.failureReason instanceof CloudAgentChanged ||
+	const agentUnsettled = runningSwitch || accountSwitch.agentMismatch || modelsQuery.failureReason instanceof CloudAgentChanged ||
 		(!pendingSwitch && verifyingNative && modelsQuery.isFetching && lastSwitch?.sourceModel === settings.model);
-	const sendProblem = agentUnsettled ? appI18n.t("agentSwitch.switchingNow") : pickProblem;
+	const deliveryProblem = agentUnsettled ? appI18n.t("agentSwitch.switchingNow") : pickProblem;
+	const sendProblem = switchingSend ? appI18n.t("agentSwitch.switchingNow") : deliveryProblem;
+	const deliveryGuard = useRef({ settingsKey, pendingSwitch, deliveryProblem, switchingSend });
+	useLayoutEffect(() => {
+		deliveryGuard.current = { settingsKey, pendingSwitch, deliveryProblem, switchingSend };
+	}, [settingsKey, pendingSwitch, deliveryProblem, switchingSend]);
 	const restoreInFlight = useSessionRestoreInFlight(session);
 	const agentSignedOut = agentAccounts
 		? bound?.validationState === "invalid"
@@ -4558,7 +4569,19 @@ export function CloudSessionChatSurface({
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
 			onSend={async (text, _attachments, sendId, excerpts, fileReferences, displayText, mentions) => {
 				const clientMessageId = sendId ?? crypto.randomUUID();
-				if (sendProblem) throw new Error(sendProblem);
+				const guard = deliveryGuard.current;
+				const changed = guard.settingsKey !== settingsKey || guard.pendingSwitch !== pendingSwitch;
+				const anotherSwitch = guard.switchingSend && guard.switchingSend.clientMessageId !== clientMessageId;
+				if (changed || anotherSwitch || guard.deliveryProblem) {
+					settleSend(cloud?.orgId, session.id, clientMessageId);
+					const reason = guard.deliveryProblem || appI18n.t("agentSwitch.switchFailed");
+					if (chosenSwitch || changed || anotherSwitch) {
+						const error = new AoError(AGENT_SWITCH_FAILED, reason);
+						setSwitchError(error);
+						throw error;
+					}
+					throw new AoError("validation_error", reason);
+				}
 				// /btw opens a side chat and asks it there; the main chat keeps its place.
 				if (sideAvailable && sideBackend && !sideChatsHosted && /^\/btw(?:\s+|$)/i.test(displayText ?? text)) {
 					throw new AoError("CHAT_SIDE_NEEDS_SESSION_PAGE", appI18n.t("sideChat.needsSessionPage"));

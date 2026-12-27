@@ -341,6 +341,22 @@ describe("CloudSessionChatSurface", () => {
 			expect(JSON.parse(localStorage.getItem(key)!)).toEqual({});
 		});
 
+		it("adopts a later native change once the worker has confirmed the switch choice", async () => {
+			const client = new QueryClient();
+			const key = `cloud-chat-native:org-1:${session.id}:codex`;
+			localStorage.setItem(key, JSON.stringify({ switched: true }));
+			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model: codexModel, reasoningEffort: "high" }));
+			const models = [{ id: "gpt-5", displayName: "Default", default: true }, { id: codexModel, displayName: "Astra" }];
+			cloudMocks.listChatModels.mockResolvedValue({ models, model: codexModel, reasoningEffort: "high" });
+			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+			await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ model: codexModel, reasoningEffort: "high" }));
+			cloudMocks.listChatModels.mockResolvedValue({ models, model: "gpt-5", reasoningEffort: "medium" });
+			await act(async () => { await client.invalidateQueries({ queryKey: ["cloud-chat-models"] }); });
+			await waitFor(() => expect(chat().snapshot.settings).toMatchObject({ model: "gpt-5", reasoningEffort: "medium" }));
+			await act(async () => { await chat().onSend("Continue"); });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ model: "gpt-5", reasoningEffort: "medium" });
+		});
+
 		it("refuses a send when its switch disappeared from the picker", async () => {
 			const view = renderSurface();
 			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
@@ -377,14 +393,26 @@ describe("CloudSessionChatSurface", () => {
 			});
 
 			it("pauses sends while the session's account binding identifies another agent", async () => {
-				cloudMocks.getSessionAgentAccount.mockResolvedValue({ accountId: "claude", agent: "claude-code" });
-				const client = new QueryClient();
+				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				const refresh = async () => { await act(async () => { await client.invalidateQueries({ queryKey: ["cloud-agent-accounts", "session"] }); }); };
 				render(<QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
-				await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+				await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+				act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", model: claudeModel }));
+				const prepared = chat();
+				act(() => { prepared.onPrepareSend("upload", { text: "wait", files: [] }); });
+				cloudMocks.getSessionAgentAccount.mockResolvedValue({ accountId: "claude", agent: "claude-code" });
+				await refresh();
+				await waitFor(() => expect(chat().agentSwitch.disabled).toBe(true));
+				await act(async () => { await expect(prepared.onSend("wait", undefined, "upload")).rejects.toMatchObject({ code: "AGENT_SWITCH_FAILED" }); });
+				await waitFor(() => expect(chat().snapshot.items).toHaveLength(0));
+				cloudMocks.getSessionAgentAccount.mockRejectedValue(new Error("offline"));
+				await refresh();
+				expect(chat().sendBlockedReason).toBeTruthy();
 				await expect(chat().onSend("wait")).rejects.toThrow();
+				expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
 				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 				cloudMocks.getSessionAgentAccount.mockResolvedValue({ accountId: "a-1", agent: "codex" });
-				await act(async () => { await client.invalidateQueries({ queryKey: ["cloud-agent-accounts", "session"] }); });
+				await refresh();
 				await waitFor(() => expect(chat().sendBlockedReason).toBeUndefined());
 			});
 
@@ -657,6 +685,15 @@ describe("CloudSessionChatSurface", () => {
 			},
 		);
 
+		it("keeps another client's committed event while its transition status catches up", async () => {
+			cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, transition });
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [{ type: "chat.agent_switched", sessionId: session.id,
+				sequence: 1, createdAt: session.updatedAt, payload: { ...transition, transitionId: transition.id } }], hasMore: false, nextAfter: 1 });
+			renderSurface();
+			await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+			await waitFor(() => expect(chat().snapshot.items).toMatchObject([{ kind: "activity", status: "completed" }]));
+		});
+
 		it("keeps one marker above the optimistic message while the switch event leads confirmation", async () => {
 			const client = new QueryClient();
 			const surface = <QueryClientProvider client={client}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>;
@@ -686,6 +723,11 @@ describe("CloudSessionChatSurface", () => {
 			await act(async () => { started.resolve({ transition }); await delivered; });
 			await waitFor(() => expect(rows()).toEqual(["completed", "message"]));
 			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
+			cloudMocks.getSession.mockResolvedValue({ session: { harness: "codex" } });
+			const returned = { ...event, sequence: 3, payload: { transitionId: "another", sourceHarness: "claude-code", targetHarness: "codex" } };
+			act(() => client.setQueryData(["cloud-chat-events", "org-1", session.id], [event, returned]));
+			await waitFor(() => expect(chat().sendBlockedReason).toBeUndefined());
+			expect(chat().agentSwitch.pending).toBeUndefined();
 		});
 
 		it("keeps the session's agent where the control plane cannot switch it", async () => {
