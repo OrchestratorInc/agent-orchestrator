@@ -931,6 +931,17 @@ describe("ChatMarkdown", () => {
 		expect(container.querySelectorAll("[data-link-favicon]")).toHaveLength(1);
 	});
 
+	it.each([
+		["[**bold** and `a > b`](https://example.com/x)", true],
+		["[**the full migration guide** for context isolation and `sandboxed` preloads](https://example.com/x)", false],
+	])("draws a formatted link the same while streaming as once settled: %s", (text, chip) => {
+		for (const streaming of [true, false]) {
+			const view = renderWithQueries(<ChatMarkdown streaming={streaming} text={text} />);
+			expect(screen.getByRole("link").hasAttribute("data-link-chip")).toBe(chip);
+			view.unmount();
+		}
+	});
+
 	it("keeps a web link's icon in one unbreakable unit that adds no text to the link", () => {
 		renderWithQueries(<ChatMarkdown text="take a look at https://auth.orchestrator.inc/" />);
 		const link = screen.getByRole("link", { name: "https://auth.orchestrator.inc/" });

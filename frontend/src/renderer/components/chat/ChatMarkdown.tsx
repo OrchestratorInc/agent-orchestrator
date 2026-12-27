@@ -583,6 +583,7 @@ const LINKED_IMAGE: HastElement = { type: "element", tagName: "a", properties: {
 const StreamLink = memo(function StreamLink({ href, label, image }: { href: string; label: string; image: boolean }) {
 	const ref = useRef<HTMLSpanElement>(null);
 	const html = useMemo(() => ({ __html: label }), [label]);
+	const formattedWords = useMemo(() => (label.includes("<") ? new DOMParser().parseFromString(label, "text/html").body.textContent : undefined), [label]);
 	const [images, setImages] = useState<{ content: Element; src: string; alt: string }[]>([]);
 	useLayoutEffect(() => setImages([...ref.current?.querySelectorAll(`[data-words-island="${IMAGE_ISLAND}"]`) ?? []].map((host) => {
 		host.querySelector("[data-words-island-fallback]")?.remove();
@@ -590,7 +591,12 @@ const StreamLink = memo(function StreamLink({ href, label, image }: { href: stri
 		return { content: host.querySelector("[data-words-island-content]")!, src, alt };
 	})), [label]);
 	return (
-		<MarkdownLink href={href} node={image ? LINKED_IMAGE : undefined} labelText={label.includes("<") ? undefined : unescapeHtml(label)}>
+		<MarkdownLink
+			href={href}
+			node={image ? LINKED_IMAGE : label.includes(IMAGE_ISLAND) ? EMPHASIZED_LINKED_IMAGE : undefined}
+			labelText={label.includes("<") ? undefined : unescapeHtml(label)}
+			words={formattedWords}
+		>
 			<span ref={ref} dangerouslySetInnerHTML={html} />
 			{images.map(({ content, src, alt }, index) => createPortal(<MarkdownImage src={src} alt={alt} />, content, index))}
 		</MarkdownLink>
