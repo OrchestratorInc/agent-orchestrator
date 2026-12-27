@@ -42,6 +42,7 @@ const shellMocks = vi.hoisted(() => {
 		workspaces: [] as WorkspaceSummary[],
 		remoteWorkspaces: [] as WorkspaceSummary[],
 		remoteFailedHostIds: [] as string[],
+		openRemoteOrchestrator: undefined as ((hostId: string, projectId: string) => void) | undefined,
 		removeRemoteProject: undefined as ((hostId: string, projectId: string) => void) | undefined,
 		configureRemoteProject: undefined as ((hostId: string, projectId: string) => void) | undefined,
 		workspaceQuery: {
@@ -481,11 +482,13 @@ vi.mock("../components/Sidebar", async () => {
 	const { useUiStore: useStore } = await vi.importActual<typeof import("../stores/ui-store")>("../stores/ui-store");
 	return {
 		SIDEBAR_DEFAULT_WIDTH: 240,
-		Sidebar: ({ topbarOffset, onRemoveRemoteProject, onConfigureRemoteProject }: {
+		Sidebar: ({ topbarOffset, onOpenRemoteOrchestrator, onRemoveRemoteProject, onConfigureRemoteProject }: {
 			topbarOffset?: string;
+			onOpenRemoteOrchestrator: (hostId: string, projectId: string) => void;
 			onRemoveRemoteProject: (hostId: string, projectId: string) => void;
 			onConfigureRemoteProject: (hostId: string, projectId: string) => void;
 		}) => {
+			shellMocks.state.openRemoteOrchestrator = onOpenRemoteOrchestrator;
 			shellMocks.state.removeRemoteProject = onRemoveRemoteProject;
 			shellMocks.state.configureRemoteProject = onConfigureRemoteProject;
 			const nonce = useStore((state) => state.createProjectNonce);
@@ -755,6 +758,25 @@ describe("shell workspace startup", () => {
 		act(() => shellMocks.state.removeRemoteProject?.("box-a", "kept"));
 		await waitFor(() => expect(shellMocks.remoteDelete).toHaveBeenCalledTimes(1));
 		expect(shellMocks.remoteDelete).toHaveBeenCalledWith(expect.anything(), { params: { path: { id: "kept" } } });
+	});
+
+	it("opens a saved row's own orchestrator while its machine's sessions are still unread, and starts none", async () => {
+		useUiStore.setState({ developerMode: true, remoteHosts: true });
+		shellMocks.state.cloudSessionStatus = "authenticated";
+		const project = (sessions: unknown[]) => ({ hostId: "box-a", id: "infra", name: "Infra", path: "/infra", sessions }) as unknown as WorkspaceSummary;
+		writeSidebarSnapshot(sidebarScope("", "test-user"), {
+			workspaces: [], remoteWorkspaces: [project([{ id: "infra-orch", kind: "orchestrator", status: "working", hostId: "box-a" }])],
+			hosts: [{ hostId: "box-a", label: "Box A", url: "https://box-a.test" }],
+		});
+		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connected" }], listed: true, settled: true, refresh: async () => undefined };
+		shellMocks.state.remoteLoadedProjectHostIds = ["box-a"];
+		shellMocks.state.remoteLoadedSessionHostIds = [];
+		shellMocks.state.remoteWorkspaces = [project([])];
+		await renderShell();
+		act(() => shellMocks.state.openRemoteOrchestrator?.("box-a", "infra"));
+		expect(shellMocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { hostId: "box-a", projectId: "infra", sessionId: "infra-orch" } }));
+		localStorage.clear();
+		Object.assign(shellMocks.state, { remoteWorkspaces: [], remoteLoadedProjectHostIds: [], remoteHostsState: { hosts: [], listed: false, settled: true, refresh: async () => undefined } });
 	});
 
 	it("resyncs Developer Mode when an attached daemon restarts on the same port", async () => {

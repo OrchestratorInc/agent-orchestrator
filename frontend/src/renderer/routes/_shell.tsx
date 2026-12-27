@@ -69,6 +69,7 @@ import { loadedSessionView, loadSessionView } from "../lib/session-view-chunk";
 import type { SessionView as LoadedSessionView } from "../components/SessionView";
 import { agentModelsQueryOptions } from "../hooks/useAgentModelsQuery";
 import { useDaemonStatus } from "../hooks/useDaemonStatus";
+import { savedRowState } from "../lib/sidebar-snapshot";
 import { useOpenShellTerminal } from "../hooks/useShellTerminals";
 import { useDocumentFlag } from "../hooks/useElementFlag";
 import { useIsMobile } from "../hooks/use-mobile";
@@ -1271,7 +1272,7 @@ function ShellLayout() {
 	);
 	const openRemoteProjectOrchestrator = useCallback(async (hostId: string, projectId: string) => {
 		const isProject = (item: WorkspaceSummary) => item.hostId === hostId && item.id === projectId;
-		const listed = remoteWorkspaces.find(isProject);
+		const listed = savedRowState("project", projectId, hostId) === undefined ? remoteWorkspaces.find(isProject) : undefined;
 		const workspace = listed ?? sidebarListsRef.current.remoteWorkspaces.find(isProject);
 		if (!workspace) return;
 		// A saved row opens a page, which waits for the machine; it never starts an orchestrator.
@@ -2047,7 +2048,7 @@ function ShellLayout() {
 								startingSteps={startingSteps}
 								startingCoderWorkspaceUrl={startingOrchestratorSession?.cloud?.coderWorkspaceUrl}
 								startingHarness={startingWorkspace?.orchestratorAgent ?? startingOrchestratorSession?.provider}
-							/> : <div className="fixed inset-0"><DaemonStartupLoader /></div>}
+							/> : <DaemonStartupLoader besideSidebar />}
 							<SwipeNavigation containerRef={centerPaneRef} navigation={settingsPage?.navigation ?? {
 								canGoBack: !isHomeRoute && router.history.canGoBack(),
 								canGoForward,

@@ -5,6 +5,7 @@ import { AOMascot } from "./AOMascot";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { InstallDependencyDialog } from "./InstallDependencyDialog";
 import { aoBridge } from "../lib/bridge";
+import { cn } from "../lib/utils";
 import { useOnboardingStep } from "../lib/onboarding-telemetry";
 import type { OnboardingMissing } from "../lib/onboarding-telemetry-schema";
 
@@ -30,7 +31,8 @@ function useOnboardingPending(): boolean {
 	return pending;
 }
 
-export function DaemonStartupLoader() {
+/** `besideSidebar`: the saved sidebar shows with it, so it paints nothing over the shell and does not hide it. */
+export function DaemonStartupLoader({ besideSidebar = false }: { besideSidebar?: boolean }) {
 	const { t } = useTranslation();
 	const {
 		query: requirementsQuery,
@@ -49,14 +51,15 @@ export function DaemonStartupLoader() {
 		.filter(Boolean)
 		.join(",");
 	useOnboardingStep("dependencies", requirementsBlocked && onboardingPending, { autoComplete: false, viewed: { missing } });
-	useAncestorFlag(screenRef, ".app-shell-root", "data-startup-screen", true);
+	useAncestorFlag(screenRef, ".app-shell-root", "data-startup-screen", !besideSidebar);
 
 	return (
 		<div
 			aria-busy="true"
 			aria-label={t("startup.aria", { brand: "Orchestrator" })}
 			ref={screenRef}
-			className="ao-startup-screen flex h-full w-full items-center justify-center bg-sidebar text-foreground"
+			className={cn("ao-startup-screen flex h-full w-full items-center justify-center text-foreground", besideSidebar ? "pointer-events-none" : "bg-sidebar")}
+			data-beside-sidebar={besideSidebar || undefined}
 			data-testid="daemon-startup-loader"
 			role="status"
 		>

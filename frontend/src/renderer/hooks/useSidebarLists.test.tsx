@@ -133,6 +133,18 @@ describe("useSidebarLists", () => {
 		expect(stored()).not.toContain("growth");
 	});
 
+	it("starts without a saved list that is damaged", () => {
+		savedBy(everything);
+		const key = localStorage.key(0) ?? "";
+		const good = JSON.parse(localStorage.getItem(key) ?? "{}");
+		for (const damage of [{ hosts: [null] }, { workspaces: [null] }, { workspaces: [{ id: "web", sessions: [null] }] }]) {
+			localStorage.setItem(key, JSON.stringify({ ...good, ...damage }));
+			const { result, unmount } = open(nothing);
+			expect(result.current.loading).toBe(true);
+			unmount();
+		}
+	});
+
 	it("never shows one account's saved projects to another, and forgets them on sign-out", () => {
 		savedBy(everything);
 		account.userId = "user-2";

@@ -36,7 +36,9 @@ export function readSidebarSnapshot(scope: string): SidebarSnapshot | undefined 
 		const saved = JSON.parse(localStorage.getItem(STORAGE_PREFIX + scope) ?? "null") as (SidebarSnapshot & { version: number }) | null;
 		if (saved?.version !== VERSION) return undefined;
 		const lists = [saved.workspaces, saved.remoteWorkspaces, saved.hosts];
-		if (!lists.every(Array.isArray) || ![...saved.workspaces, ...saved.remoteWorkspaces].every((workspace) => Array.isArray(workspace.sessions))) return undefined;
+		if (!lists.every(Array.isArray) || !saved.hosts.every((host) => typeof host?.hostId === "string")) return undefined;
+		if (![...saved.workspaces, ...saved.remoteWorkspaces].every((workspace) =>
+			typeof workspace?.id === "string" && Array.isArray(workspace.sessions) && workspace.sessions.every((session) => typeof session?.id === "string"))) return undefined;
 		return { workspaces: saved.workspaces, remoteWorkspaces: saved.remoteWorkspaces, hosts: saved.hosts };
 	} catch {
 		return undefined;
@@ -191,6 +193,11 @@ function subscribeRows(listener: () => void): () => void {
 }
 
 /** What is known of a row shown from the saved sidebar; undefined for any other row and once its source listed it. */
+/** Set while the row on screen is a saved one its source has not confirmed. */
+export function savedRowState(kind: "project" | "session", id: string, hostId?: string): SavedRowState | undefined {
+	return rowStates.get(kind === "project" ? projectRow(id, hostId) : sessionRow(id, hostId));
+}
+
 export function useSavedRowState(kind: "project" | "session", id: string, hostId?: string): SavedRowState | undefined {
-	return useSyncExternalStore(subscribeRows, () => rowStates.get(kind === "project" ? projectRow(id, hostId) : sessionRow(id, hostId)));
+	return useSyncExternalStore(subscribeRows, () => savedRowState(kind, id, hostId));
 }

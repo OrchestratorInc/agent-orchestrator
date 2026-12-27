@@ -308,6 +308,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			} catch { /* Cloud outage must not hide locally paired machines. */ }
 		}
 		if (!current()) return;
+		// Before the disconnects, so a removed machine that connects meanwhile is let go too.
+		savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
 		await Promise.all(connectedHosts().filter((hostId) => !saved.some((host) => host.hostId === hostId)).map(disconnectHost));
 		if (!current()) return;
 		show(saved);

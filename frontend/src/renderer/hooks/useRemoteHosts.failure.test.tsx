@@ -72,14 +72,20 @@ it("connects a saved host while the account's list is read, once, and drops one 
 	let synced: () => void = () => undefined;
 	mocks.remotes.list.mockResolvedValueOnce([mocks.host, gone]);
 	mocks.remotes.syncAccountHosts.mockReturnValueOnce(new Promise<undefined>((resolve) => { synced = () => resolve(undefined); }));
-	mocks.remotes.connect.mockImplementation(async (url: string, hostId?: string) => ({ hostId, label: "x", url, base: "http://127.0.0.1:4999" }));
+	let lateConnect: () => void = () => undefined;
+	const late = new Promise<void>((resolve) => { lateConnect = resolve; });
+	mocks.remotes.connect.mockImplementation(async (url: string, hostId?: string) => {
+		if (url === gone.url) await late;
+		return { hostId, label: "x", url, base: "http://127.0.0.1:4999" };
+	});
 	const { result } = renderHook(() => useRemoteHosts());
-	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connecting"]));
 	expect(result.current.settled).toBe(false);
 	await act(async () => synced());
 	await waitFor(() => expect(result.current.settled).toBe(true));
+	await act(async () => lateConnect());
+	await waitFor(() => expect(mocks.remotes.disconnect).toHaveBeenCalledWith(gone.url));
 	expect(result.current.hosts).toEqual([{ ...mocks.host, status: "connected" }]);
-	expect(mocks.remotes.disconnect).toHaveBeenCalledWith(gone.url);
 	expect(mocks.remotes.connect).toHaveBeenCalledTimes(2);
 });
 
