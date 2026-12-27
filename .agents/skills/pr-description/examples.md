@@ -6,8 +6,9 @@ facts. Choose the approach that best explains your own change.
 ## A one-line fix
 
 **One obsolete style name in the bot demo is blocking every frontend PR.**
-Removing it clears the only design lint error without changing how the
-message bubble looks.
+CI first flagged it on #13093, an unrelated PR. The demo
+referenced an animation whose CSS had already been removed. Dropping
+the name clears design lint without changing the message bubble.
 
 I'd merge with high confidence. The name suggests an animation, but a search
 found no CSS or test using it. Restoring motion would be a separate design
@@ -40,12 +41,11 @@ fail on main. Tests kept: none.
 ## A product decision inside a small fix
 
 **The Windows installer switches from winget to npm for OpenCode.**
-Winget dropped the package, so installs currently fail. The proposed
-fix requires Windows users to have npm installed.
+The app recorded 63 attempts to install OpenCode through winget on Windows
+in 14 days. All failed, affecting 40 people. Winget had dropped the package.
 
-In 14 days the app recorded 63 attempts to install OpenCode through winget
-on Windows. All failed, affecting 40 people. Removing the two-line override
-reuses the existing npm plan.
+Removing the two-line override reuses the existing npm plan. Windows users
+will need npm installed first.
 
 I'm sure the old plan is broken. I'd wait on the replacement. Are we willing
 to require Windows users to install npm first? I'd also want one real Windows
