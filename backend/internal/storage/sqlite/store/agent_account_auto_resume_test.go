@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 // failureStorePragmas opens a second connection the way the store does.
@@ -263,6 +265,54 @@ func TestSetTurnAutoResumeCannotRearmRetriedSource(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAutoResumeProbeRegistrationHonorsCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := store.NewStore(nil, nil)
+		release := s.HoldWriterForTest()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, err := s.BeginAutoResumeProbe(ctx, "source", 1)
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("registration: %v", err)
+			}
+		default:
+			t.Error("registration still waiting for the writer")
+		}
+		release()
+	})
+}
+
+func TestAutoResumeProbeCleanupAfterCancellation(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	session, conversation := seedAccountAutoResume(t, s, domain.HarnessAgy)
+	id := "turn-" + string(session.ID)
+	source, err := s.TurnByID(ctx, id)
+	mustNoError(t, err)
+	read, cancel := context.WithCancel(ctx)
+	finish, err := s.BeginAutoResumeProbe(read, id, source.UsageLimit.ArmVersion)
+	mustNoError(t, err)
+	cancel()
+	finish()
+	mustNoError(t, s.SetTurnAutoResume(ctx, conversation.ID, id, nil, true, ""))
+	if _, err := s.BeginAutoResumeProbe(ctx, id, source.UsageLimit.ArmVersion); !errors.Is(err, domain.ErrConversationAutoResumeNotDue) {
+		t.Fatalf("registered superseded arm: %v", err)
+	}
+	current, err := s.TurnByID(ctx, id)
+	mustNoError(t, err)
+	if current.UsageLimit == nil || !current.UsageLimit.AutoResume || current.UsageLimit.RequiresVerification {
+		t.Fatalf("cancelled registration leaked: %+v", current.UsageLimit)
 	}
 }
 

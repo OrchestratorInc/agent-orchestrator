@@ -374,7 +374,10 @@ func TestUsageLimitLateProbeAfterConsentChange(t *testing.T) {
 			calls := 0
 			h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
 				calls++
-				if calls > 1 {
+				if calls > 2 {
+					return handoffSource, domain.AgentAccountLimits{}, nil
+				}
+				if calls == 2 {
 					return handoffSource, domain.AgentAccountLimits{}, context.DeadlineExceeded
 				}
 				arm(false)
@@ -395,16 +398,23 @@ func TestUsageLimitLateProbeAfterConsentChange(t *testing.T) {
 			}))
 			_ = h.svc.ResumeUsageLimitedTurns(ctx)
 			got, err := h.st.TurnByID(ctx, source.ID)
-			if err != nil || got.UsageLimit == nil || got.UsageLimit.AutoResume != (result != "cancel") || got.UsageLimit.RequiresVerification || !got.UsageLimit.ResetsAt.Equal(reset) || got.UsageLimit.ResumeError != "" || len(h.conv.sentMessages()) != 1 {
+			if err != nil || got.UsageLimit == nil || got.UsageLimit.AutoResume != (result != "cancel") || !got.UsageLimit.RequiresVerification || !got.UsageLimit.ResetsAt.Equal(reset) || got.UsageLimit.ResumeError != "" || len(h.conv.sentMessages()) != 1 {
 				t.Fatalf("late probe changed consent: %+v, %v", got.UsageLimit, err)
 			}
 			h.advance(time.Minute)
-			want := 2
+			err = h.svc.ResumeUsageLimitedTurns(ctx)
 			if result == "cancel" {
-				want = 1
+				if err != nil || calls != 1 || len(h.conv.sentMessages()) != 1 {
+					t.Fatalf("cancelled retry: calls=%d err=%v", calls, err)
+				}
+				return
 			}
-			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || len(h.conv.sentMessages()) != want {
-				t.Fatalf("rearm inherited stale probe: sends=%d err=%v", len(h.conv.sentMessages()), err)
+			if !errors.Is(err, context.DeadlineExceeded) || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("rearm used an old reading: sends=%d err=%v", len(h.conv.sentMessages()), err)
+			}
+			h.advance(30 * time.Second)
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || calls != 3 || len(h.conv.sentMessages()) != 2 {
+				t.Fatalf("verified rearm: calls=%d sends=%d err=%v", calls, len(h.conv.sentMessages()), err)
 			}
 		})
 	}

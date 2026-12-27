@@ -2058,8 +2058,7 @@ func (s *Store) moveEventAutoResume(ctx context.Context, q *gen.Queries, turn ge
 	} else if limit.ResetsAt != nil {
 		newResetsAt = timeToNullTime(*limit.ResetsAt)
 	}
-	probe := autoResumeProbe{turnID: armed.ID, armVersion: armed.UsageLimitArmVersion}
-	verify := armed.UsageLimitRequiresVerification != 0 || s.autoResumeProbes[probe] > 0
+	verify := armed.UsageLimitRequiresVerification != 0 || s.probePending(armed.ID, armed.UsageLimitArmVersion)
 	if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
 		ID: turn.ID, ConversationID: turn.ConversationID, ResetsAt: newResetsAt, Enabled: 1, RequiresVerification: boolInt(verify),
 	}); err != nil {
@@ -4563,52 +4562,49 @@ func (s *Store) TurnByID(ctx context.Context, turnID string) (domain.Conversatio
 // SetTurnAutoResume keeps user consent on the failed source, separate from the
 // new attempt. The retry transaction consumes it before provider dispatch.
 func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID string, resetsAt *time.Time, enabled bool, resumeError string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if enabled || resumeError != "" {
-		turn, err := s.qw.SelectConversationTurnByID(ctx, turnID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.ErrNoConversationTurn
-		}
-		if err != nil {
-			return errors.Errorf("read turn auto-resume consent: %w", err)
-		}
-		if turn.ConversationID != conversationID {
-			return domain.ErrNoConversationTurn
-		}
-		// A manual retry or cancellation may have consumed the scanned intent.
-		if !enabled && turn.UsageLimitAutoResume == 0 {
-			return nil
-		}
-		if enabled {
-			_, retryErr := s.qw.SelectConversationRetryTurnIDBySource(ctx, gen.SelectConversationRetryTurnIDBySourceParams{
-				ConversationID: conversationID, RetryOfTurnID: sql.NullString{String: turnID, Valid: true},
-			})
-			if retryErr == nil {
-				return domain.ErrNoConversationTurn
-			}
-			if !errors.Is(retryErr, sql.ErrNoRows) {
-				return errors.Errorf("read turn retry receipt: %w", retryErr)
-			}
-			changed, err := sessionAgentAccountChangedSince(ctx, s.qw, turn.HandledBySessionID, turn.RequestedAt)
-			if err != nil {
-				return errors.Errorf("read turn account binding: %w", err)
-			}
-			if changed {
-				return ports.ErrAgentAccountChanged
-			}
-		}
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
 	}
-	var armed int64
+	defer s.writeMu.Unlock()
+	turn, err := s.qw.SelectConversationTurnByID(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrNoConversationTurn
+	}
+	if err != nil {
+		return errors.Errorf("read turn auto-resume consent: %w", err)
+	}
+	if turn.ConversationID != conversationID {
+		return domain.ErrNoConversationTurn
+	}
+	// A manual retry or cancellation may have consumed the scanned intent.
+	if !enabled && resumeError != "" && turn.UsageLimitAutoResume == 0 {
+		return nil
+	}
 	if enabled {
-		armed = 1
+		_, retryErr := s.qw.SelectConversationRetryTurnIDBySource(ctx, gen.SelectConversationRetryTurnIDBySourceParams{
+			ConversationID: conversationID, RetryOfTurnID: sql.NullString{String: turnID, Valid: true},
+		})
+		if retryErr == nil {
+			return domain.ErrNoConversationTurn
+		}
+		if !errors.Is(retryErr, sql.ErrNoRows) {
+			return errors.Errorf("read turn retry receipt: %w", retryErr)
+		}
+		changed, err := sessionAgentAccountChangedSince(ctx, s.qw, turn.HandledBySessionID, turn.RequestedAt)
+		if err != nil {
+			return errors.Errorf("read turn account binding: %w", err)
+		}
+		if changed {
+			return ports.ErrAgentAccountChanged
+		}
 	}
 	var reset sql.NullTime
 	if resetsAt != nil {
 		reset = timeToNullTime(*resetsAt)
 	}
 	n, err := s.qw.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
-		ID: turnID, ConversationID: conversationID, ResetsAt: reset, Enabled: armed, ResumeError: resumeError,
+		ID: turnID, ConversationID: conversationID, ResetsAt: reset, Enabled: boolInt(enabled), ResumeError: resumeError,
+		RequiresVerification: boolInt(s.probePending(turnID, turn.UsageLimitArmVersion)),
 	})
 	if err != nil {
 		return errors.Errorf("set turn auto-resume: %w", err)
@@ -4624,12 +4620,28 @@ type autoResumeProbe struct {
 	armVersion int64
 }
 
-// BeginAutoResumeProbe marks the authorization so a successor inherits the need to verify.
-func (s *Store) BeginAutoResumeProbe(turnID string, armVersion int64) func() {
+func (s *Store) probePending(turnID string, armVersion int64) bool {
+	return s.autoResumeProbes[autoResumeProbe{turnID: turnID, armVersion: armVersion}] > 0
+}
+
+// BeginAutoResumeProbe checks and registers the authorization under the same lock as consent transfers.
+func (s *Store) BeginAutoResumeProbe(ctx context.Context, turnID string, armVersion int64) (func(), error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer s.writeMu.Unlock()
+	turn, err := s.qw.SelectConversationTurnByID(ctx, turnID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, domain.ErrConversationAutoResumeNotDue
+	}
+	if err != nil {
+		return nil, errors.Errorf("read auto-resume probe authorization: %w", err)
+	}
+	if turn.UsageLimitAutoResume == 0 || turn.UsageLimitArmVersion != armVersion {
+		return nil, domain.ErrConversationAutoResumeNotDue
+	}
 	key := autoResumeProbe{turnID: turnID, armVersion: armVersion}
-	s.writeMu.Lock()
 	s.autoResumeProbes[key]++
-	s.writeMu.Unlock()
 	return func() {
 		s.writeMu.Lock()
 		defer s.writeMu.Unlock()
@@ -4637,7 +4649,7 @@ func (s *Store) BeginAutoResumeProbe(turnID string, armVersion int64) func() {
 		if s.autoResumeProbes[key] == 0 {
 			delete(s.autoResumeProbes, key)
 		}
-	}
+	}, nil
 }
 
 // UpdateArmedTurn applies a probe only to the authorization it started with.

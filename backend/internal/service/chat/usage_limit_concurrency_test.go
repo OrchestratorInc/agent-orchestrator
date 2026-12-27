@@ -374,3 +374,49 @@ func TestUsageLimitAutoResumeRechecksConsentInRetryTransaction(t *testing.T) {
 		})
 	}
 }
+
+type probeRegistrationStore struct {
+	*sqlite.Store
+	started, release chan struct{}
+}
+
+func (s *probeRegistrationStore) BeginAutoResumeProbe(ctx context.Context, turnID string, version int64) (func(), error) {
+	close(s.started)
+	<-s.release
+	return s.Store.BeginAutoResumeProbe(ctx, turnID, version)
+}
+
+func TestUsageLimitEventSettlesBeforeProbeRegistration(t *testing.T) {
+	ctx := t.Context()
+	wrapped := &probeRegistrationStore{started: make(chan struct{}), release: make(chan struct{})}
+	h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
+		wrapped.Store = st
+		return wrapped
+	}, domain.HarnessAgy)
+	source := failUsageLimitedEvent(t, h, "first", timedUsageLimit)
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		calls.Add(1)
+		return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
+	}))
+	release := sync.OnceFunc(func() { close(wrapped.release) })
+	defer release()
+	done := make(chan error, 1)
+	go func() { done <- h.svc.ResumeUsageLimitedTurns(ctx) }()
+	select {
+	case <-wrapped.started:
+	case err := <-done:
+		t.Fatalf("no registration: %v", err)
+	}
+	next := failUsageLimitedEvent(t, h, "second", timedUsageLimit)
+	release()
+	if err := <-done; err != nil || calls.Load() != 0 {
+		t.Fatalf("stale registration called provider %d times: %v", calls.Load(), err)
+	}
+	if next.UsageLimit == nil || !next.UsageLimit.AutoResume || next.UsageLimit.RequiresVerification {
+		t.Fatalf("unprobed transfer: %+v", next.UsageLimit)
+	}
+}

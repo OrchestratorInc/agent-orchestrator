@@ -370,7 +370,7 @@ func TestUsageLimitAutoResumeStopsAfterNewerCompletedTurn(t *testing.T) {
 }
 
 func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
-	for _, scenario := range []string{"ordinary", "unverified", "rebind", "enable again", "off and on", "transfer", "cancel transfer", "rebind transfer"} {
+	for _, scenario := range []string{"ordinary", "unverified", "rebind", "enable again", "off and on", "transfer", "cancel transfer", "rebind transfer", "enable during check", "toggle during check"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := newHarnessForHarness(t, domain.HarnessAgy)
 			ctx := context.Background()
@@ -388,7 +388,7 @@ func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
 			if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			if transfer {
+			if transfer || scenario == "enable during check" || scenario == "toggle during check" {
 				started, release := make(chan struct{}), make(chan struct{})
 				finish := sync.OnceFunc(func() { close(release) })
 				defer finish()
@@ -404,12 +404,19 @@ func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
 				case err := <-done:
 					t.Fatalf("no predecessor probe: %v", err)
 				}
-				source = failUsageLimitedEvent(t, h, "second", timedUsageLimit)
-				if source.UsageLimit == nil || !source.UsageLimit.AutoResume || !source.UsageLimit.RequiresVerification {
-					t.Fatalf("successor before probe returned: %+v", source.UsageLimit)
+				if transfer {
+					source = failUsageLimitedEvent(t, h, "second", timedUsageLimit)
+					if source.UsageLimit == nil || !source.UsageLimit.AutoResume || !source.UsageLimit.RequiresVerification {
+						t.Fatalf("successor before probe returned: %+v", source.UsageLimit)
+					}
 				}
-				if scenario == "cancel transfer" {
+				if scenario == "cancel transfer" || scenario == "toggle during check" {
 					if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if !transfer {
+					if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
 						t.Fatal(err)
 					}
 				}
