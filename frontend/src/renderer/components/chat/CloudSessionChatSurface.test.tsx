@@ -745,9 +745,20 @@ describe("CloudSessionChatSurface", () => {
 			await act(async () => { started.resolve({ transition }); await delivered; });
 			await waitFor(() => expect(rows()).toEqual(["completed", "message"]));
 			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
-			cloudMocks.getSession.mockResolvedValue({ session: { harness: "codex" } });
+			const slowRead = Promise.withResolvers<{ session: { harness: string } }>();
+			const check = vi.fn(() => slowRead.promise);
+			cloudMocks.getSession.mockImplementation(check);
 			const returned = { ...event, sequence: 3, payload: { transitionId: "another", sourceHarness: "claude-code", targetHarness: "codex" } };
-			act(() => client.setQueryData(["cloud-chat-events", "org-1", session.id], [...history, returned]));
+			const eventsKey = ["cloud-chat-events", "org-1", session.id];
+			act(() => client.setQueryData(eventsKey, [...history, returned]));
+			if (!loaded) {
+				await waitFor(() => expect(check).toHaveBeenCalledOnce());
+				act(() => client.setQueryData(eventsKey, [...history, returned], { updatedAt: Date.now() + 1 }));
+				await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+				expect(check).toHaveBeenCalledOnce();
+				expect(chat().sendBlockedReason).toBeTruthy();
+			}
+			await act(async () => { slowRead.resolve({ session: { harness: "codex" } }); });
 			await waitFor(() => expect(chat().sendBlockedReason).toBeUndefined());
 			expect(chat().agentSwitch.pending).toBeUndefined();
 		});

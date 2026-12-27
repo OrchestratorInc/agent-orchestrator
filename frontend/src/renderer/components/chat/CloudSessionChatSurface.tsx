@@ -2833,23 +2833,24 @@ export function CloudSessionChatSurface({
 	const fallbackCatalog = allowFallback ? catalogQuery.data : undefined;
 	const lastSwitchEvent = useMemo(() => eventsQuery.data?.findLast((entry) => entry.type === "chat.agent_switched"), [eventsQuery.data]);
 	const lastSwitch = useMemo(() => lastSwitchEvent && agentSwitchedActivity(lastSwitchEvent)?.detail, [lastSwitchEvent]);
+	const returnedAt = progress?.awaitingProvider && session.provider !== progress.pick.harness && lastSwitch?.targetHarness === session.provider &&
+		lastSwitchEvent && lastSwitchEvent.sequence > (recentSwitch?.after ?? 0) ? lastSwitchEvent.sequence : undefined;
+	const confirmedAt = returnedAt !== undefined && progress?.transitionId
+		? eventsQuery.data?.find((event) => event.type === "chat.agent_switched" && eventPayload(event).transitionId === progress.transitionId)?.sequence : undefined;
+	const returnedProvider = useQuery({
+		queryKey: ["cloud-switch-provider", baseUrl, userId, cloud?.orgId, session.id, recentSwitch?.clientMessageId, returnedAt],
+		enabled: Boolean(cloud && ready && returnedAt !== undefined && confirmedAt === undefined),
+		gcTime: 0,
+		refetchInterval: CHAT_EVENTS_FALLBACK_POLL_MS,
+		queryFn: async ({ signal }) => (await client.getSession(cloud!.orgId, session.id, { signal })).session.harness ?? null,
+	});
 	useEffect(() => {
 		if (!cloud || !recentSwitch || !progress?.awaitingProvider) return;
-		const clearPending = () => settleCloudSend(queryClient, cloud.orgId, session.id, recentSwitch.clientMessageId, { agentSwitch: { ...progress, awaitingProvider: false } });
-		if (session.provider === progress.pick.harness) return clearPending();
-		if (!lastSwitchEvent || lastSwitch?.targetHarness !== session.provider || lastSwitchEvent.sequence <= (recentSwitch.after ?? 0)) return;
-		const confirmedAt = eventsQuery.data?.find((event) => event.type === "chat.agent_switched" &&
-			progress.transitionId && eventPayload(event).transitionId === progress.transitionId)?.sequence;
-		if (confirmedAt !== undefined) {
-			if (lastSwitchEvent.sequence > confirmedAt) clearPending();
-			return;
-		}
-		const controller = new AbortController();
-		void client.getSession(cloud.orgId, session.id, { signal: controller.signal }).then(({ session: latest }) => {
-			if (!controller.signal.aborted && latest.harness === session.provider) clearPending();
-		}).catch(() => {});
-		return () => controller.abort();
-	}, [client, cloud, eventsQuery.data, eventsQuery.dataUpdatedAt, lastSwitch, lastSwitchEvent, progress, queryClient, recentSwitch, session.id, session.provider]);
+		const switchedBack = returnedAt !== undefined && (confirmedAt !== undefined
+			? returnedAt > confirmedAt : returnedProvider.data === session.provider);
+		if (session.provider !== progress.pick.harness && !switchedBack) return;
+		settleCloudSend(queryClient, cloud.orgId, session.id, recentSwitch.clientMessageId, { agentSwitch: { ...progress, awaitingProvider: false } });
+	}, [cloud, confirmedAt, progress, queryClient, recentSwitch, returnedAt, returnedProvider.data, session.id, session.provider]);
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
 	// While the catalog stands in for the worker's list, the composer names that
