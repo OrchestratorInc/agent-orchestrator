@@ -7557,7 +7557,10 @@ paths:
         Whether the person is signed in in the copy AO saved, which the window
         shows opened fresh (state checking). With signedIn false the copy is
         deleted, notSaved says it cannot be saved, and the sign-in lasts for
-        this session only.
+        this session only. When notSaved is keeps_password already, there is no
+        copy to look at: signedIn true lets the agent have the sign-in for this
+        session although the typed password is in it, and false gives it up,
+        back to state asked.
       requestBody:
         required: true
         content:
@@ -15802,7 +15805,8 @@ components:
             starting. open: the person signs in there. saving: the person is
             done and AO takes the sign-in over. checking: the window shows the
             saved copy opened fresh, and the person says whether it is signed
-            in. loading: it is being put on the agent's desktop. signed_in:
+            in; or notSaved is keeps_password, and the person says whether the
+            agent may have it all the same. loading: it is being put on the agent's desktop. signed_in:
             the agent's desktop has it. declined: the person said no. ended:
             it is not on the agent's desktop any more (endedReason).
         warnings:
@@ -15828,11 +15832,11 @@ components:
         notSaved:
           type: string
           description: >-
-            Why it could not be saved although the person asked for it, so it
-            lasts for this session only. signed_out: the copy was signed out
+            Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out
             when it was opened fresh, as for a tool that ties its sign-in to
             one computer. keeps_password: the program wrote the typed password
-            or code into its files. too_big: it is over 10 MB. failed: AO
+            or code into its files, where the agent could read it, so AO asks
+            the person first (state checking). too_big: it is over 10 MB. failed: AO
             could not store it.
         problem:
           type: string

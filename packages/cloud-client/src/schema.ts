@@ -3657,7 +3657,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Whether the person is signed in in the copy AO saved, which the window shows opened fresh (state checking). With signedIn false the copy is deleted, notSaved says it cannot be saved, and the sign-in lasts for this session only. */
+        /** @description Whether the person is signed in in the copy AO saved, which the window shows opened fresh (state checking). With signedIn false the copy is deleted, notSaved says it cannot be saved, and the sign-in lasts for this session only. When notSaved is keeps_password already, there is no copy to look at: signedIn true lets the agent have the sign-in for this session although the typed password is in it, and false gives it up, back to state asked. */
         post: operations["checkSessionSignIn"];
         delete?: never;
         options?: never;
@@ -7570,7 +7570,7 @@ export interface components {
             /** @description Why the agent asks, in its own words on one line. Show it as a quote of the agent. Absent for a sign-in saved earlier. */
             reason?: string;
             /**
-             * @description asked: it waits for the person. opening: the private window is starting. open: the person signs in there. saving: the person is done and AO takes the sign-in over. checking: the window shows the saved copy opened fresh, and the person says whether it is signed in. loading: it is being put on the agent's desktop. signed_in: the agent's desktop has it. declined: the person said no. ended: it is not on the agent's desktop any more (endedReason).
+             * @description asked: it waits for the person. opening: the private window is starting. open: the person signs in there. saving: the person is done and AO takes the sign-in over. checking: the window shows the saved copy opened fresh, and the person says whether it is signed in; or notSaved is keeps_password, and the person says whether the agent may have it all the same. loading: it is being put on the agent's desktop. signed_in: the agent's desktop has it. declined: the person said no. ended: it is not on the agent's desktop any more (endedReason).
              * @enum {string}
              */
             state: "asked" | "opening" | "open" | "saving" | "checking" | "loading" | "signed_in" | "declined" | "ended";
@@ -7583,7 +7583,7 @@ export interface components {
              * @description When the saved copy is deleted. Absent when saved is false.
              */
             savedUntil?: string;
-            /** @description Why it could not be saved although the person asked for it, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files. too_big: it is over 10 MB. failed: AO could not store it. */
+            /** @description Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files, where the agent could read it, so AO asks the person first (state checking). too_big: it is over 10 MB. failed: AO could not store it. */
             notSaved?: string;
             /** @description Why the last window did not end in a sign-in; the state is asked again. window_failed: it could not open. not_private: the agent could look into it on this machine, so AO does not offer it. timed_out: nobody used it. nothing_found: nothing was signed in. own_orchestrator_account: the person signed in with their own Orchestrator account, which the agent must not hold. load_failed: it could not be put on the agent's desktop. */
             problem?: string;
