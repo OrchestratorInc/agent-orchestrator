@@ -196,7 +196,7 @@ export function buildWindowsAppMenuTemplate(onToggleDevTools?: () => void, optio
 		},
 		{
 			label: "Window",
-			submenu: [{ role: "minimize" }, { role: "close" }],
+			submenu: [{ registerAccelerator: false, role: "minimize" }, { role: "close" }],
 		},
 	];
 }

@@ -20,6 +20,13 @@ function viewSubmenu(template: MenuItem[] = buildWindowsAppMenuTemplate()): read
 }
 
 describe("buildWindowsAppMenuTemplate", () => {
+	it("keeps Minimize in the Window menu without registering Ctrl+M", () => {
+		const windowMenu = buildWindowsAppMenuTemplate().find((item) => item.label === "Window");
+		const submenu = Array.isArray(windowMenu?.submenu) ? windowMenu.submenu : [];
+
+		expect(submenu).toContainEqual(expect.objectContaining({ registerAccelerator: false, role: "minimize" }));
+	});
+
 	it("registers both plus key forms for zoom in", () => {
 		const zoomInItems = viewSubmenu().filter((item) => item.role === "zoomIn");
 
@@ -37,6 +44,13 @@ describe("buildWindowsAppMenuTemplate", () => {
 });
 
 describe("buildLinuxAppMenuTemplate", () => {
+	it("keeps Minimize in the Window menu without registering Ctrl+M", () => {
+		const windowMenu = buildLinuxAppMenuTemplate().find((item) => item.label === "Window");
+		const submenu = Array.isArray(windowMenu?.submenu) ? windowMenu.submenu : [];
+
+		expect(submenu).toContainEqual(expect.objectContaining({ registerAccelerator: false, role: "minimize" }));
+	});
+
 	it("registers zoom and standard accelerators matching Linux expectations", () => {
 		const zoomInItems = viewSubmenu(buildLinuxAppMenuTemplate()).filter((item) => item.role === "zoomIn");
 
