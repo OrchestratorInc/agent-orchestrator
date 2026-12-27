@@ -593,7 +593,8 @@ export function TurnSettingsBar({
 								loading={configPending && !nativeModelMenu}
 								loadingModels={modelsLoading && !keptSource}
 								savedModel={settings.model || lastModel}
-								title={lockedReason ?? (reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined)}
+								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
+								lockedReason={lockedReason}
 								extras={pickerExtras}
 								autoCompact={pickerAutoCompact}
 								onCloseAutoFocus={restoreComposerFocus}
@@ -1502,6 +1503,7 @@ export function ComposerMenuRow({
 	icon: Icon,
 	title,
 	description,
+	lockedReason,
 	checked,
 	disabled,
 	onSelect,
@@ -1509,12 +1511,13 @@ export function ComposerMenuRow({
 	icon: AppIcon;
 	title: string;
 	description?: string;
+	lockedReason?: string;
 	checked?: boolean;
 	disabled?: boolean;
 	onSelect: () => void;
 }) {
 	return (
-		<OptionMenuItem disabled={disabled} onSelect={onSelect} className="gap-2">
+		<OptionMenuItem disabled={disabled} onSelect={onSelect} title={lockedReason} className="gap-2">
 			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 text-foreground">{title}</span>
 			{description ? <span className="min-w-0 truncate text-muted-foreground">{description}</span> : null}
@@ -1581,6 +1584,7 @@ export function ComposerModeItems({
 			icon={row.icon}
 			title={row.title}
 			description={lockedReason ?? `Turn ${row.title.toLowerCase()} ${row.on ? "off" : "on"}`}
+			lockedReason={lockedReason}
 			checked={row.on}
 			disabled={disabled}
 			onSelect={row.toggle}
@@ -1633,7 +1637,8 @@ function Picker({
 					showCaret={showCaret}
 					aria-label={title}
 					aria-description={folds ? label : undefined}
-					title={lockedReason ?? (folds ? `${title}: ${label}` : title)}
+					title={folds ? `${title}: ${label}` : title}
+					lockedReason={lockedReason}
 					disabled={disabled}
 					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>

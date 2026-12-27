@@ -5885,11 +5885,14 @@ describe("ChatWorkspace timeline", () => {
 		for (const control of controls) {
 			expect(control).toBeDisabled();
 			expect(control).toHaveAttribute("title", reason);
+			fireEvent.pointerDown(control, { button: 0, ctrlKey: false });
+			expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 		}
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		const plan = await screen.findByRole("menuitem", { name: /Plan mode/ });
 		expect(plan).toHaveAttribute("aria-disabled", "true");
 		expect(plan).toHaveTextContent(reason);
+		expect(plan).toHaveAttribute("title", reason);
 		expect(onChooseSettings).not.toHaveBeenCalled();
 	});
 

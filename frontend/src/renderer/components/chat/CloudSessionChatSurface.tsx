@@ -4343,7 +4343,7 @@ export function CloudSessionChatSurface({
 					void invalidate();
 				}
 			}}
-			onDecide={myRole === "viewer" ? undefined : (requestId, decisionId) => decide.mutate({
+			onDecide={readOnly ? undefined : (requestId, decisionId) => decide.mutate({
 				requestId, decisionId, key: settingsKey,
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
 			})}

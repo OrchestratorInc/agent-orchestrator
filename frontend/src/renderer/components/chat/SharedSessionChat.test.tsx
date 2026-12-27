@@ -240,7 +240,7 @@ describe("shared session chat", () => {
 		expect(lockProps()).toMatchObject({ onDecide: role === "viewer" ? undefined : expect.any(Function), onInterrupt: role === "viewer" ? undefined : expect.any(Function) });
 		mocks.live = undefined;
 		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={shared} /></QueryClientProvider>);
-		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: checking, snapshot: { settings: { model: "opus" } } });
+		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: checking, snapshot: { settings: { model: "opus" } }, onDecide: role === "member" ? expect.any(Function) : undefined });
 	});
 
 	it("shows a locked person the model the agent reports while the owner has chosen none", async () => {
