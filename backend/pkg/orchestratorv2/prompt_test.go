@@ -24,3 +24,26 @@ func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptArchivesFinishedWorkersOnEveryHost(t *testing.T) {
+	in := PromptInput{Name: "Ada", ID: "orch-1", Repo: "github.com/acme/app", Branch: "main", Path: "/workspace"}
+	for _, host := range []Host{Local, Cloud} {
+		in.Host = host
+		prompt := SystemPrompt(in)
+		for _, want := range []string{
+			"Archive each worker you started with `ao session kill <id>` once its work is done: its PRs are merged or closed, or its result",
+			"Never archive a worker whose PR is still open, in review or in CI, one the user is talking to directly, or a task the user started.",
+			"archive a finished one.",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("host %d prompt is missing %q", host, want)
+			}
+		}
+		if strings.Contains(prompt, "not a reason to kill") {
+			t.Errorf("host %d prompt still says being done is not a reason to kill a worker", host)
+		}
+		if words := len(strings.Fields(prompt)); words > 3200 {
+			t.Errorf("host %d prompt has %d words, over the 3200-word cap", host, words)
+		}
+	}
+}
