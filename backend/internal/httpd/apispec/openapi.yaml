@@ -733,6 +733,51 @@ paths:
         to it skips it
       tags:
       - conversations
+  /api/v1/agents/{agent}/connect:
+    post:
+      operationId: connectAgent
+      parameters:
+      - description: Agent adapter identifier.
+        in: path
+        name: agent
+        required: true
+        schema:
+          description: Agent adapter identifier.
+          type: string
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartAgentAuthResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Open the fixed command that connects this computer for one agent
+      tags:
+      - agents
   /api/v1/agents/{agent}/endpoint:
     delete:
       operationId: clearAgentEndpoint
@@ -8435,7 +8480,7 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List a project's open orchestrator follow-ups and those that fired
-        into its chat in the last 30 days (V2)
+        into its chat in the last 30 days, without the orchestrator's own (V2)
       tags:
       - projects
   /api/v1/projects/{id}/follow-ups/{followUpId}/cancel:
@@ -9094,6 +9139,233 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Pause or resume one of a project's orchestrator routines (V2)
+      tags:
+      - projects
+  /api/v1/projects/{id}/session-folders:
+    post:
+      operationId: createSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionFolderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSessionFolderResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Create a session folder, or file sessions in the one that has the name
+      tags:
+      - projects
+  /api/v1/projects/{id}/session-folders/{folderId}:
+    delete:
+      operationId: deleteSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Session folder id (fld_...).
+        in: path
+        name: folderId
+        required: true
+        schema:
+          description: Session folder id (fld_...).
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Delete a session folder; its sessions stay
+      tags:
+      - projects
+    patch:
+      operationId: renameSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      - description: Session folder id (fld_...).
+        in: path
+        name: folderId
+        required: true
+        schema:
+          description: Session folder id (fld_...).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameSessionFolderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionFolderEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Rename a session folder
+      tags:
+      - projects
+  /api/v1/projects/{id}/session-folders/assign:
+    post:
+      operationId: assignSessionFolder
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignSessionFolderRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Move sessions into a folder, or out of any folder
       tags:
       - projects
   /api/v1/projects/{id}/tasks/prepare:
@@ -11207,6 +11479,46 @@ paths:
         file paths
       tags:
       - sessions
+  /api/v1/session-folders:
+    get:
+      operationId: listSessionFolders
+      parameters:
+      - description: Project id, or __standalone__ for standalone sessions. Omit for
+          the folders of every project and of standalone sessions.
+        in: query
+        name: project
+        schema:
+          description: Project id, or __standalone__ for standalone sessions. Omit
+            for the folders of every project and of standalone sessions.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSessionFoldersResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the folders that group sessions in a project's list
+      tags:
+      - projects
   /api/v1/session-import:
     get:
       operationId: scanSessionImport
@@ -17874,6 +18186,12 @@ paths:
         required: true
         schema:
           description: Session identifier, e.g. project-1.
+          type: string
+      - description: Cancel only this move; a later one is left alone.
+        in: query
+        name: transferId
+        schema:
+          description: Cancel only this move; a later one is left alone.
           type: string
       responses:
         "200":
@@ -25406,6 +25724,8 @@ components:
           type: string
         available:
           type: boolean
+        connectCommand:
+          type: string
         customEndpoint:
           $ref: '#/components/schemas/AgentEndpointStatus'
         displayCommand:
@@ -26523,6 +26843,19 @@ components:
           type: string
       required:
       - status
+      type: object
+    AssignSessionFolderRequest:
+      properties:
+        folderId:
+          description: Folder to move them into. Omit to take them out of any folder.
+          type: string
+        sessionIds:
+          description: Worker sessions of the project. All of them move, or none.
+          items:
+            type: string
+          type: array
+      required:
+      - sessionIds
       type: object
     AttachmentInput:
       properties:
@@ -31677,6 +32010,8 @@ components:
           type: string
         senderDisplayName:
           type: string
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderProjectId:
           type: string
         senderSessionId:
@@ -32344,6 +32679,14 @@ components:
             is about.
           maxLength: 200
           type: string
+        requestedBy:
+          description: 'Whose idea it is: user when the user asked for this reminder
+            or watch, orchestrator for the orchestrator''s own check, which the user
+            is not shown. Shown when omitted.'
+          enum:
+          - user
+          - orchestrator
+          type: string
         state:
           description: Report state to watch for (silent fires when the worker stops
             mid-task without reporting); on a timer with workerId, the state that
@@ -32432,6 +32775,30 @@ components:
           type: string
       required:
       - id
+      type: object
+    CreateSessionFolderRequest:
+      properties:
+        name:
+          type: string
+        sessionIds:
+          description: Worker sessions of the project to file in it.
+          items:
+            type: string
+          type: array
+      required:
+      - name
+      type: object
+    CreateSessionFolderResponse:
+      properties:
+        created:
+          description: False when the project already had a folder with this name,
+            which was used.
+          type: boolean
+        folder:
+          $ref: '#/components/schemas/SessionFolderResponse'
+      required:
+      - folder
+      - created
       type: object
     DegradedProject:
       properties:
@@ -33155,6 +33522,21 @@ components:
       - size
       - sha256
       type: object
+    DomainSessionTransferMessage:
+      properties:
+        authoredByUser:
+          type: boolean
+        forAgent:
+          type: string
+        senderName:
+          type: string
+        text:
+          type: string
+        unsure:
+          type: boolean
+      required:
+      - text
+      type: object
     DomainSideReference:
       properties:
         comment:
@@ -33496,6 +33878,12 @@ components:
           type: string
         relatedRef:
           description: What a user follow-up is about, or the watched PR as owner/repo#12.
+          type: string
+        requestedBy:
+          description: Whose idea it was. Empty when it was not recorded.
+          enum:
+          - user
+          - orchestrator
           type: string
         state:
           type: string
@@ -34503,6 +34891,15 @@ components:
       required:
       - connectors
       type: object
+    ListSessionFoldersResponse:
+      properties:
+        folders:
+          items:
+            $ref: '#/components/schemas/SessionFolderResponse'
+          type: array
+      required:
+      - folders
+      type: object
     ListSessionMemoryResponse:
       properties:
         app:
@@ -34871,6 +35268,23 @@ components:
       - method
       - status
       - stateChangedAt
+      type: object
+    MessageSenderHost:
+      properties:
+        hostId:
+          maxLength: 128
+          minLength: 1
+          type: string
+        projectId:
+          maxLength: 128
+          type: string
+        sessionId:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - hostId
+      - sessionId
       type: object
     MobileDeviceResponse:
       properties:
@@ -36155,6 +36569,10 @@ components:
           type: string
         total:
           type: integer
+        warnings:
+          items:
+            type: string
+          type: array
       required:
       - state
       - moved
@@ -36580,6 +36998,10 @@ components:
       type: object
     ReceiveTransferResponse:
       properties:
+        queuedMessages:
+          description: How many of the transfer's queued messages this daemon took
+            on; an older daemon omits it and delivers none.
+          type: integer
         resumed:
           description: True when the agent resumed its moved conversation; false when
             it started from the handoff note.
@@ -36812,6 +37234,13 @@ components:
       required:
       - projectId
       - removedStorageDir
+      type: object
+    RenameSessionFolderRequest:
+      properties:
+        name:
+          type: string
+      required:
+      - name
       type: object
     RenameSessionRequest:
       properties:
@@ -37812,6 +38241,8 @@ components:
           maxLength: 4096
           minLength: 1
           type: string
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderName:
           maxLength: 60
           type: string
@@ -38295,6 +38726,45 @@ components:
           type: array
       required:
       - lease
+      type: object
+    SessionFolderEnvelope:
+      properties:
+        folder:
+          $ref: '#/components/schemas/SessionFolderResponse'
+      required:
+      - folder
+      type: object
+    SessionFolderResponse:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          enum:
+          - user
+          - agent
+          type: string
+        createdBySessionId:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        projectId:
+          description: Project id, or __standalone__ for a folder of standalone sessions.
+          type: string
+        sessionIds:
+          description: Sessions in the folder, archived ones included.
+          items:
+            type: string
+          type: array
+      required:
+      - id
+      - projectId
+      - name
+      - sessionIds
+      - createdBy
+      - createdAt
       type: object
     SessionHistoryResponse:
       properties:
@@ -39256,6 +39726,9 @@ components:
           - command
           - path
           type: string
+        lastUsedAt:
+          format: date-time
+          type: string
         messageId:
           type: string
         namedForQuery:
@@ -39370,6 +39843,10 @@ components:
           type: string
         native:
           $ref: '#/components/schemas/SessionTransferNative'
+        otherAgentMessages:
+          items:
+            $ref: '#/components/schemas/DomainSessionTransferMessage'
+          type: array
         permissions:
           type: string
         preservedRef:
@@ -39377,6 +39854,10 @@ components:
         pullRequests:
           items:
             type: string
+          type: array
+        queuedMessages:
+          items:
+            $ref: '#/components/schemas/DomainSessionTransferMessage'
           type: array
         repoKey:
           type: string
@@ -41108,6 +41589,8 @@ components:
           type: array
         recoverOnly:
           type: boolean
+        senderHost:
+          $ref: '#/components/schemas/MessageSenderHost'
         senderName:
           maxLength: 60
           type: string

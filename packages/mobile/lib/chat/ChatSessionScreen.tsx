@@ -56,7 +56,6 @@ import { composerOpening } from "./composerOpening";
 import { useCardGlide } from "./cardGlide";
 import { useFlag } from "./flag";
 import { useComposerPadding } from "./useComposerPadding";
-import { McpServerNotice } from "./McpServerNotice";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
 import { useChatKeyboard } from "./useChatKeyboard";
 import { ConversationTitle } from "./ConversationTitle";
@@ -64,13 +63,13 @@ import { conversationProjectLabel } from "./conversationHeaderModel";
 import { chatSheetRoute, type ChatSheetEntry } from "./chatSheetRegistry";
 import { conversationMenuGroups, type CloudConversationMenuAction, type ConversationMenuAction, type ConversationMenuGroup } from "./conversationMenuModel";
 import { shouldAutoResume } from "./autoResume";
-import { controllerStoppedBanner, errorBanner, mcpNoticeKey, reauthBanner, rolledBackBanner, threadBanner, type BannerCopy } from "./conversationBanners";
+import { controllerStoppedBanner, errorBanner, reauthBanner, rolledBackBanner, threadBanner, type BannerCopy } from "./conversationBanners";
 import { contextReadout } from "./conversationChrome";
 import { conversationActionError, conversationActionUnsupported } from "./conversationErrors";
 import { providerCatalogLive, turnOptionsLoadFor } from "./turnOptionsCatalog";
 import { TURN_SETTINGS_POLL_MS } from "./conversationPoll";
 import { useForeground } from "../useForeground";
-import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
+import { activeTurn, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
@@ -111,6 +110,7 @@ import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
 import { changedPathCount, fileRoute, filesRoute, FilesNavigationContext, type FilesNavigation } from "../files/navigation";
 import { isAbsoluteFileReference, matchBareFile } from "./fileLinks";
 import { TurnArtifactsContext, useTurnArtifactSourceFor } from "./TurnArtifacts";
+import { useTurnsAgain } from "./turnRetry";
 import { TurnRecoveryContext, type TurnRecovery } from "./UsageLimitNotice";
 import { usageLimitedTurn } from "./usageLimit";
 import { useChangeSummary } from "../files/useChangeSummary";
@@ -126,6 +126,7 @@ import { isCloudHost } from "../cloud/mapping";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
+import { DeliveryNotice } from "./DeliveryNotice";
 import { failedSendBanner } from "./pendingSend";
 import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
 
@@ -1077,7 +1078,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const accountPicker = useMemo(() => ({ options: agentAccountOptions(accountSwitch.accounts, accountSwitch.current), selected: accountSwitch.current ?? "" }), [accountSwitch.accounts, accountSwitch.current]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
 	const limitedTurnId = useMemo(() => conversation.snapshot ? usageLimitedTurn(conversation.snapshot)?.id : undefined, [conversation.snapshot]);
-	const { retryTurn, setTurnAutoResume, acknowledgeSend, retrySend, pendingSends } = conversation;
+	const { retryTurn, continueTurn, setTurnAutoResume, acknowledgeSend, retrySend, pendingSends } = conversation;
 	// With another agent picked, Resume moves the chat to it, as on desktop: a plain message
 	// sent with the switch, which names the limited turn so the daemon hands that request
 	// over in its note. Not a retry, which would replay it on the agent that hit the limit.
@@ -1155,12 +1156,16 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		// message is refused as an unresolved one.
 		await acknowledgeResume(id);
 	}, [acknowledgeResume, pendingSends, pendingSwitch, resumeBranchId, resumeConversationId, retrySend, retryTurn, sendThroughPick]);
+	const turnsAgain = useTurnsAgain(conversation.snapshot, !conversation.saved && !terminated && !interfaceTransitionActive && conversation.snapshot?.controller.state !== "stopped", !conversationActionUnsupported("retry", conversation.actionCodes.retry));
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
+		again: turnsAgain,
+		retry: retryTurn,
+		continueTurn,
 		resume: resumeTurn,
 		setAutoResume: setTurnAutoResume,
 		accountLabel: accountNameOf,
-	}), [accountNameOf, limitedTurnId, resumeTurn, setTurnAutoResume]);
+	}), [accountNameOf, continueTurn, limitedTurnId, resumeTurn, retryTurn, setTurnAutoResume, turnsAgain]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		deviceName: menuDeviceName,
@@ -1377,9 +1382,6 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// A V2 orchestrator's empty chat leads with its objective, and its composer addresses it by name.
 	const emptyHeading = orchestratorFace?.objective ?? orchestratorEmptyHeading(isOrchestrator ? { hasWorkers: hasProjectWorkers } : undefined);
 	const idlePlaceholder = orchestratorFace ? `Message ${orchestratorFace.name}…` : orchestratorIdlePlaceholder(isOrchestrator, !snapshot.items.some((item) => item.kind === "message"));
-	const brokenServers = brokenMcpServers(snapshot);
-	// Once per run of the session, like the desktop: a restart starts its tool servers again.
-	const noticeKey = mcpNoticeKey(currentHostId, session.id, "createdAt" in session ? session.createdAt : undefined);
 	const rolledBack = snapshot.turns.filter((turn) => turn.rolledBack).length;
 	const compactSupported = can(snapshot, "compaction") && !conversationActionUnsupported("compact", conversation.actionCodes.compact);
 	const steerUnsupported = conversationActionUnsupported("steer", conversation.actionCodes.steer);
@@ -1389,7 +1391,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// A browser approval is not: it waits on the user either way, and times
 	// out unseen without a push, so it stays.
 	// A failed send the composer still holds has no banner; its Discard is in the composer.
-	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
+	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && item.id !== conversation.resolvingSendId && !failedSendBanner(item));
 	// The composer names an account move under way; the banner is for one there is something to do about.
 	const transitionBannerShown = !accountMove || interfaceSwitch.fetchFailed || (accountMove.phase === "draining" && turnActive);
 	const statusBanners = switchCardShown ? null : (
@@ -1442,7 +1444,6 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			{conversation.error ? <DismissibleBanner copy={errorBanner("load", conversation.error)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="offline" action="Retry" onPress={() => void conversation.refresh()} /> : null}
 			{conversation.actionError && conversation.actionError !== conversation.error ? <DismissibleBanner copy={errorBanner("action", conversation.actionError)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="danger" icon="error" /> : null}
 			{rolledBack ? <DismissibleBanner copy={rolledBackBanner(rolledBack)} dismissed={dismissedBanners} onDismiss={dismissBanner} tone="muted" icon={{ ios: "arrow.uturn.backward", android: "undo" }} /> : null}
-			{conversation.pendingSends.map((pendingSend) => failedSendBanner(pendingSend) ? <InlineBanner key={pendingSend.id} tone="danger" icon="error" title="Message delivery uncertain" body={pendingSend.error || "Delivery failed"} action="Retry" secondary="Discard" onPress={() => void conversation.retrySend(pendingSend.id).catch(() => {})} onSecondary={() => void conversation.discardSend(pendingSend.id).catch(() => {})} /> : null)}
 		</>
 	);
 	const banners = statusBanners;
@@ -1582,11 +1583,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			{editingMessage ? <View style={{ height: chatKeyboard.restingInset }} /> : null}
 			</>}
 			composer={<>
-			{switchCardShown ? null : <McpServerNotice key={noticeKey} noticeKey={noticeKey} servers={brokenServers} visible={chatFocused} />}
 			{/* While a send carries an agent switch, the line desktop draws in the
 			    transcript; the daemon's own marker replaces it once it lands. */}
 			{agentSwitchSending ? <View style={styles.switchingLine}><ProviderSwitchLine switching /></View> : null}
 			<View style={editingMessage ? styles.composerHidden : undefined}>
+				{!switchCardShown ? <DeliveryNotice conversation={conversation} /> : null}
 				<StableChatComposer
 					key={composerKey}
 					quoteRequest={quoteRequest?.composerKey === composerKey ? quoteRequest : undefined}
@@ -1596,6 +1597,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}
 					pullRequestListRequest={pullRequestListRequest}
 					onExpandedChange={composerOpen.set}
+					reportsDraft={chatViewing && !isCloudHost(currentHostId)}
 					sessionId={session.id}
 					config={config}
 					machine={machine}
@@ -1629,6 +1631,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					accounts={accountSwitch.wheel}
 					switchingAccount={accountSwitch.switching}
 					settingsLocked={accountSwitching}
+					resolvingSend={Boolean(conversation.resolvingSendId)}
 					pending={(!accountMoveQueues && mobileInterfaceTransitionIsBusy(interfaceSwitch.transition)) || conversation.pendingSends.some((item) => item.state === "sending")}
 					interrupting={conversation.pendingActions.includes("interrupt")}
 					onSend={send}

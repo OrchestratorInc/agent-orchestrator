@@ -432,6 +432,9 @@ type ConversationMessage struct {
 	SenderDisplayName   string
 	Continuation        int64
 	AuthoredByUser      int64
+	SenderHostID        string
+	SenderHostSessionID string
+	SenderHostProjectID string
 }
 
 type ConversationMessagesFt struct {
@@ -620,6 +623,7 @@ type OrchestratorFollowUp struct {
 	Outcome            string
 	CreatedTurnID      string
 	FiredTurnID        string
+	RequestedBy        string
 }
 
 type OrchestratorOpenWake struct {
@@ -1033,6 +1037,19 @@ type SessionCommitAttribution struct {
 	PRFooter  sql.NullInt64
 }
 
+type SessionFolder struct {
+	ID        string
+	ProjectID sql.NullString
+	Name      string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+type SessionFolderMember struct {
+	SessionID string
+	FolderID  string
+}
+
 type SessionFork struct {
 	ForkSessionID   string
 	SourceSessionID string
@@ -1080,15 +1097,18 @@ type SessionInterfaceTransition struct {
 }
 
 type SessionInterfaceTransitionMessage struct {
-	ID              int64
-	TransitionID    string
-	Message         string
-	CreatedAt       time.Time
-	DeliveredAt     sql.NullTime
-	ClientMessageID string
-	SenderSessionID string
-	AuthoredByUser  bool
-	SenderName      string
+	ID                  int64
+	TransitionID        string
+	Message             string
+	CreatedAt           time.Time
+	DeliveredAt         sql.NullTime
+	ClientMessageID     string
+	SenderSessionID     string
+	AuthoredByUser      bool
+	SenderName          string
+	SenderHostID        string
+	SenderHostSessionID string
+	SenderHostProjectID string
 }
 
 type SessionNumFloor struct {

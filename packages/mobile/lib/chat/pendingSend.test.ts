@@ -15,6 +15,26 @@ import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBa
 beforeEach(() => saved.clear());
 
 describe("pending Chat send", () => {
+	it("reserves a single message when a reopened chat sends during the first storage read", async () => {
+		const key = pendingSendKey("host", "reopening");
+		const storage = (await import("@react-native-async-storage/async-storage")).default;
+		let start!: () => void;
+		const started = new Promise<void>((resolve) => { start = resolve; });
+		let finish!: () => void;
+		const reading = new Promise<void>((resolve) => { finish = resolve; });
+		vi.mocked(storage.getItem).mockImplementationOnce(async () => { start(); await reading; return null; });
+		const first = { id: "first", draftText: "One", text: "One", hasAttachments: false };
+		const reservation = reservePendingSend(key, first);
+		await started;
+		const ready = Promise.allSettled([
+			reservation,
+			reservePendingSend(key, { id: "second", draftText: "Two", text: "Two", hasAttachments: false }),
+		]);
+		finish();
+		expect(await ready).toMatchObject([{ status: "fulfilled", value: first }, { status: "rejected" }]);
+		expect(await readPendingSend(key)).toEqual(first);
+	});
+
 	it("persists exact excerpt references through relaunch and reuses the original delivery", async () => {
 		const key = pendingSendKey("host", "session");
 		const excerpts = [{ conversationId: "conversation", messageId: "response", revision: 3, text: "Title\n• Bullet" }];
