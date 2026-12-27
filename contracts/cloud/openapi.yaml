@@ -5051,9 +5051,10 @@ paths:
             asked, so nothing stopped, committed or pushed.
             MOVE_MULTI_REPOSITORY: the session has several repositories and
             the request did not say it carries them.
-            MOVE_REPOSITORY_NOT_PUSHABLE: one of several repositories has
-            work that cannot be pushed to its origin; the message names it.
-            Every repository is checked before any is committed or pushed.
+            MOVE_REPOSITORY_NOT_PUSHABLE: a repository has work that cannot be
+            pushed to its origin, such as a branch with commits on GitHub that
+            the session does not have; the message says which and why. Of
+            several, every one is checked before any is committed or pushed.
             MOVE_CANCELLED: the move was cancelled (move/cancel).
             details.branchMayBePushed says whether its branch may already be
             pushed. Other refusals of the move
