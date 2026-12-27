@@ -792,6 +792,8 @@ export interface SystemEventDetail {
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
+	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
+	authorName?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	/** steer: an answer to a question, edited in the queue before it went in. */

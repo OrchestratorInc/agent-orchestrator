@@ -1,0 +1,182 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CloudCpError, type CloudCpClient, type CloudCpSessionDraft } from "../lib/cloud-cp";
+import { splitCloudAttachmentReferences } from "../lib/cloud-attachments";
+import { editSharedDraft, EMPTY_SHARED_DRAFT, readableDraft, rememberPaste, type SharedDraft } from "../lib/shared-draft";
+
+/** At most how often a draft is shared while its writer types. */
+export const DRAFT_PUBLISH_MS = 300;
+/** How long after the last keystroke someone still counts as typing. */
+export const TYPING_IDLE_MS = 5_000;
+/** How often an open draft is shared again; the server drops one after a minute. */
+export const DRAFT_KEEP_MS = 20_000;
+const READ_RETRY_MS = 2_000;
+/** A longer text found in a composer this window has not seen written may hold a paste. */
+const UNSEEN_DRAFT_CHARS = 8;
+const HIDDEN_KEY = "ao.shared-draft.hidden";
+
+type DraftClient = Pick<CloudCpClient, "publishSessionDraft" | "readSessionDraft">;
+
+// A session's draft with its pasted parts, kept while another session is on screen.
+const keptDrafts = new Map<string, SharedDraft>();
+
+function readHidden(): boolean {
+	try {
+		return localStorage.getItem(HIDDEN_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+export interface SharedDraftState {
+	/** The composer holds text of this person's. */
+	writing: boolean;
+	/** They keep it to themselves: others see only that they are typing. */
+	hidden: boolean;
+	setHidden: (hidden: boolean) => void;
+	noteDraft: (text: string, caret?: number) => void;
+	notePaste: (text: string) => void;
+	clear: () => void;
+}
+
+/** Shares what this person writes with everyone else in the session, while someone else is there. */
+export function useSharedDraft({ client, orgId, sessionId, active }: {
+	client: DraftClient;
+	orgId: string | undefined;
+	sessionId: string;
+	/** Someone else is here, and this person can write. */
+	active: boolean;
+}): SharedDraftState {
+	const draft = useRef<SharedDraft>(keptDrafts.get(sessionId) ?? EMPTY_SHARED_DRAFT);
+	const caret = useRef(0);
+	const typedAt = useRef(0);
+	const shared = useRef(false);
+	const busy = useRef(false);
+	const again = useRef(false);
+	const publishTimer = useRef<number | undefined>(undefined);
+	const idleTimer = useRef<number | undefined>(undefined);
+	const [writing, setWriting] = useState(false);
+	const shownSession = useRef(sessionId);
+	if (shownSession.current !== sessionId) {
+		shownSession.current = sessionId;
+		draft.current = keptDrafts.get(sessionId) ?? EMPTY_SHARED_DRAFT;
+		shared.current = false;
+		again.current = false;
+		window.clearTimeout(publishTimer.current);
+		window.clearTimeout(idleTimer.current);
+		publishTimer.current = undefined;
+	}
+	const [hidden, setHiddenState] = useState(readHidden);
+	const now = useRef({ active, hidden });
+	now.current = { active, hidden };
+
+	const publish = useCallback(async () => {
+		window.clearTimeout(publishTimer.current);
+		publishTimer.current = undefined;
+		if (!orgId) return;
+		if (busy.current) {
+			again.current = true;
+			return;
+		}
+		const { text, cursor } = readableDraft(draft.current, caret.current);
+		const has = text.trim() !== "" && now.current.active;
+		if (!has && !shared.current) return;
+		busy.current = true;
+		shared.current = has;
+		try {
+			await client.publishSessionDraft(orgId, sessionId, has
+				? {
+					text: now.current.hidden ? "…" : text, cursor: now.current.hidden ? 0 : cursor,
+					typing: Date.now() - typedAt.current < TYPING_IDLE_MS, ...(now.current.hidden ? { hidden: true } : {}),
+				}
+				: { text: "", cursor: 0, typing: false });
+		} catch {
+			// Shown to nobody until the next share; the draft itself is safe in the composer.
+		} finally {
+			busy.current = false;
+			if (again.current) {
+				again.current = false;
+				void publish();
+			}
+		}
+	}, [client, orgId, sessionId]);
+
+	const noteDraft = useCallback((full: string, position?: number) => {
+		const text = splitCloudAttachmentReferences(full).text;
+		const edited = text !== draft.current.text;
+		const restored = !keptDrafts.has(sessionId) && text.length > UNSEEN_DRAFT_CHARS;
+		draft.current = restored
+			? { ...draft.current, text, pasted: [[0, text.length]] }
+			: editSharedDraft(draft.current, text);
+		keptDrafts.set(sessionId, draft.current);
+		caret.current = Math.min(position ?? text.length, text.length);
+		setWriting(text.trim() !== "");
+		if (text.trim() === "") {
+			window.clearTimeout(idleTimer.current);
+			void publish();
+			return;
+		}
+		if (edited && !restored) {
+			typedAt.current = Date.now();
+			window.clearTimeout(idleTimer.current);
+			idleTimer.current = window.setTimeout(() => void publish(), TYPING_IDLE_MS + 50);
+		}
+		publishTimer.current ??= window.setTimeout(() => void publish(), DRAFT_PUBLISH_MS);
+	}, [publish, sessionId]);
+
+	const notePaste = useCallback((text: string) => {
+		draft.current = rememberPaste(draft.current, text);
+	}, []);
+
+	const clear = useCallback(() => noteDraft(""), [noteDraft]);
+
+	useEffect(() => {
+		void publish();
+		if (!active) return;
+		const keep = window.setInterval(() => void publish(), DRAFT_KEEP_MS);
+		return () => window.clearInterval(keep);
+	}, [active, hidden, publish]);
+	useEffect(() => () => {
+		window.clearTimeout(publishTimer.current);
+		window.clearTimeout(idleTimer.current);
+	}, []);
+
+	const setHidden = useCallback((next: boolean) => {
+		try {
+			localStorage.setItem(HIDDEN_KEY, next ? "1" : "0");
+		} catch { /* This window still keeps the choice. */ }
+		setHiddenState(next);
+	}, []);
+
+	return { writing, hidden, setHidden, noteDraft, notePaste, clear };
+}
+
+/** Someone's draft as they write it, while this person looks at it. */
+export function useReadDraft({ client, orgId, sessionId, userId }: {
+	client: DraftClient;
+	orgId: string | undefined;
+	sessionId: string;
+	userId: string | undefined;
+}): CloudCpSessionDraft | undefined {
+	const [draft, setDraft] = useState<CloudCpSessionDraft>();
+	useEffect(() => {
+		setDraft(undefined);
+		if (!orgId || !userId) return;
+		const stop = new AbortController();
+		void (async () => {
+			let revision: number | undefined;
+			while (!stop.signal.aborted) {
+				try {
+					const answer = await client.readSessionDraft(orgId, sessionId, userId, revision, { signal: stop.signal });
+					if (stop.signal.aborted) return;
+					revision = answer.draft.revision;
+					setDraft(answer.draft);
+				} catch (error) {
+					if (stop.signal.aborted || (error instanceof CloudCpError && (error.status === 403 || error.status === 404))) return;
+					await new Promise((resolve) => setTimeout(resolve, READ_RETRY_MS));
+				}
+			}
+		})();
+		return () => stop.abort();
+	}, [client, orgId, sessionId, userId]);
+	return draft?.userId === userId ? draft : undefined;
+}
