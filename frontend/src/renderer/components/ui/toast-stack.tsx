@@ -1,7 +1,8 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createPortal } from "react-dom";
-import { useSidebarToastTarget } from "../SidebarToastSlot";
+import { type CenterPanelBox, useCenterPanelBox } from "../../hooks/useCenterPanelBox";
+import { useHarnessUpdateNoticeRect } from "../../hooks/useHarnessUpdateNoticeClearance";
+import type { ViewportRect } from "../../hooks/useLiveBrowserViewportRect";
 import { useSwipeToDismiss } from "../../hooks/useSwipeToDismiss";
 import { LoaderCircle } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -41,6 +42,85 @@ const PEEK_SCALE = 0.05;
 const MAX_PEEKING = 2;
 const GAP_PX = 6;
 
+/** --space-3: the deck's distance from the edges it sits against. */
+const EDGE_PX = 12;
+const DECK_WIDTH_PX = 360;
+/** Narrower than this beside the inspector or a notice, the deck goes back to the panel's edge. */
+const MIN_COLUMN_PX = 280;
+const RIGHT_RAIL_SELECTOR = '[data-slot="inspector-container"][data-state="expanded"], [data-slot="quick-details-card"][data-state="expanded"]';
+const RAIL_MOTION_SELECTOR = '[data-slot="inspector-container"], [data-slot="inspector-gap"], [data-slot="quick-details-card"]';
+
+/** Where the toast deck floats: its window top and right offsets, width and the height it may grow to. */
+type ToastAnchor = { top: number; right: number; width: number; maxHeight: number };
+
+/**
+ * The top-right corner of the work area: below the center panel's top bar and
+ * any split pane headers, and left of an open inspector, docked Quick Details
+ * or the harness update notice, or under the notice when there is no room beside it.
+ */
+function measureToastAnchor(panel: CenterPanelBox | null, notice: ViewportRect | null): ToastAnchor {
+	const viewportWidth = document.documentElement.clientWidth;
+	const viewportHeight = document.documentElement.clientHeight;
+	const area = panel ?? { left: 0, top: 0, right: viewportWidth, bottom: viewportHeight, topInset: 0 };
+	let right = area.right;
+	const keepClear = (rect: Pick<ViewportRect, "left">) => {
+		if (rect.left > area.left && rect.left < right && rect.left - area.left - 2 * EDGE_PX >= MIN_COLUMN_PX) right = rect.left;
+	};
+	for (const rail of document.querySelectorAll(RIGHT_RAIL_SELECTOR)) {
+		const rect = rail.getBoundingClientRect();
+		if (rect.width > 0) keepClear(rect);
+	}
+	if (notice) keepClear(notice);
+	const width = Math.max(0, Math.min(DECK_WIDTH_PX, right - area.left - 2 * EDGE_PX));
+	const left = right - EDGE_PX - width;
+	let top = area.top + area.topInset;
+	for (const header of document.querySelectorAll("[data-split-pane-header]")) {
+		const rect = header.getBoundingClientRect();
+		if (rect.height === 0 || rect.right <= left || rect.left >= right || rect.top > top + EDGE_PX) continue;
+		top = Math.max(top, rect.bottom);
+	}
+	if (notice && notice.left < right - EDGE_PX && notice.right > left && notice.top <= top + 2 * EDGE_PX) top = Math.max(top, notice.bottom);
+	top += EDGE_PX;
+	return { top, right: viewportWidth - right + EDGE_PX, width, maxHeight: Math.max(0, area.bottom - top - EDGE_PX) };
+}
+
+function sameAnchor(a: ToastAnchor, b: ToastAnchor): boolean {
+	return a.top === b.top && a.right === b.right && a.width === b.width && a.maxHeight === b.maxHeight;
+}
+
+/** The deck's anchor, measured again as the panel, the inspector, Quick Details or the window change. */
+export function useToastAnchor(): ToastAnchor {
+	const panel = useCenterPanelBox();
+	const notice = useHarnessUpdateNoticeRect();
+	const [anchor, setAnchor] = useState(() => measureToastAnchor(panel, notice));
+	useLayoutEffect(() => {
+		let frame = 0;
+		const measure = () => {
+			frame = 0;
+			const next = measureToastAnchor(panel, notice);
+			setAnchor((current) => (sameAnchor(current, next) ? current : next));
+		};
+		const schedule = () => {
+			if (!frame) frame = requestAnimationFrame(measure);
+		};
+		const onTransitionEnd = (event: TransitionEvent) => {
+			if (event.target instanceof Element && event.target.matches(RAIL_MOTION_SELECTOR)) schedule();
+		};
+		measure();
+		const mutations = new MutationObserver(schedule);
+		mutations.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-state"] });
+		window.addEventListener("resize", schedule);
+		document.addEventListener("transitionend", onTransitionEnd);
+		return () => {
+			if (frame) cancelAnimationFrame(frame);
+			mutations.disconnect();
+			window.removeEventListener("resize", schedule);
+			document.removeEventListener("transitionend", onTransitionEnd);
+		};
+	}, [notice, panel]);
+	return anchor;
+}
+
 type ToastStackProps = {
 	items: ToastItem[];
 	label: string;
@@ -50,14 +130,8 @@ type ToastStackProps = {
 	onDismissAll: () => void;
 };
 
-export function ToastStack(props: ToastStackProps) {
-	const target = useSidebarToastTarget();
-	const sidebar = target === "rail" ? null : target;
-	const stack = <ToastDeck {...props} sidebar={Boolean(sidebar)} rail={target === "rail"} />;
-	return sidebar ? createPortal(stack, sidebar) : stack;
-}
-
-function ToastDeck({ items, label, expandLabel, onPausedChange, onDismissAll, sidebar, rail }: ToastStackProps & { sidebar: boolean; rail: boolean }) {
+export function ToastStack({ items, label, expandLabel, onPausedChange, onDismissAll }: ToastStackProps) {
+	const anchor = useToastAnchor();
 	const [hovered, setHovered] = useState(false);
 	// Keyboard focus inside the deck holds the timers as hover does, so a focused
 	// action never disappears while it is being read.
@@ -73,31 +147,31 @@ function ToastDeck({ items, label, expandLabel, onPausedChange, onDismissAll, si
 	const onPausedChangeRef = useRef(onPausedChange);
 	onPausedChangeRef.current = onPausedChange;
 	useEffect(() => onPausedChangeRef.current?.(paused), [paused]);
-	const peek = hovered && !sidebar ? HOVER_PEEK_PX : PEEK_PX;
+	const peek = hovered ? HOVER_PEEK_PX : PEEK_PX;
 	const peeking = Math.min(ordered.length - 1, MAX_PEEKING);
 	const frontHeight = ordered.length ? (heights[ordered[0].id] ?? 48) : 0;
 	let offset = 0;
-	const ends = ordered.map((item) => {
+	const starts = ordered.map((item) => {
+		const start = offset;
 		offset += (heights[item.id] ?? 48) + GAP_PX;
-		return offset - GAP_PX;
+		return start;
 	});
 	const fullHeight = open ? offset - GAP_PX : frontHeight + peeking * peek;
+	// The newest card is on top; older ones fan out, or peek out, below it.
 	const placed = ordered.map((item, index) => ({
 		item,
 		index,
-		y: open ? fullHeight - ends[index] : (peeking - Math.min(index, MAX_PEEKING)) * peek,
+		y: open ? starts[index] : Math.min(index, MAX_PEEKING) * peek,
 	}));
 	// Closed, the deck swipes away as one; open, each card swipes on its own.
-	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false, direction: "left" });
+	useSwipeToDismiss(deckRef, onDismissAll, !open && ordered.length > 1, { fade: false, direction: "right" });
 	if (ordered.length === 0) return null;
 
 	return (
-		<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-sidebar-rail={rail || undefined} data-global-toast="" data-expanded={open || undefined}
-			data-browser-native-overlay={sidebar ? undefined : "true"}
-			className={cn("toast-stack touch-pan-y select-none", sidebar
-				? "relative w-full"
-				: "fixed bottom-3 left-3 z-[calc(var(--z-overlay)+1)] w-[min(360px,calc(100vw-24px))]")}
-			style={{ WebkitAppRegion: "no-drag", height: fullHeight, maxHeight: sidebar ? "35vh" : "calc(100vh - 24px)" } as CSSProperties}
+		<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
+			data-browser-native-overlay="true"
+			className="toast-stack fixed z-[calc(var(--z-overlay)+1)] touch-pan-y select-none"
+			style={{ WebkitAppRegion: "no-drag", top: anchor.top, right: anchor.right, width: anchor.width, height: fullHeight, maxHeight: anchor.maxHeight } as CSSProperties}
 			onPointerEnter={() => setHovered(true)}
 			onPointerLeave={() => {
 				setHovered(false);
@@ -128,12 +202,12 @@ function ToastDeck({ items, label, expandLabel, onPausedChange, onDismissAll, si
 				// Only the front card can be reached closed, so the keyboard fans the
 				// deck out here; it shows only while focused.
 				<button type="button" aria-expanded={open} data-toast-expand="" onClick={() => setExpanded((value) => !value)}
-					className={cn("sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:right-0 focus-visible:bottom-full focus-visible:mb-1",
+					className={cn("sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:right-0 focus-visible:top-full focus-visible:mt-1",
 						"focus-visible:z-50 focus-visible:rounded-(--radius-control) focus-visible:bg-popover focus-visible:px-2 focus-visible:py-1 focus-visible:text-label focus-visible:text-foreground focus-visible:shadow-(--shadow-popover)")}>
 					{expandLabel}
 				</button>
 			) : null}
-			<div className={cn("absolute inset-0", open && "flex flex-col-reverse overflow-y-auto overscroll-contain")}>
+			<div className={cn("absolute inset-0", open && "overflow-y-auto overscroll-contain")}>
 				<div className="relative w-full shrink-0" style={{ height: fullHeight }}>
 					{placed.map(({ item, index, y }) => {
 						const behind = !open && index > 0;
@@ -186,7 +260,7 @@ function ToastSlot({ item, front, behind, hidden, height, swipe, style, onHeight
 	return (
 		// The slot carries the deck position; the card inside it carries the swipe.
 		<div ref={slotRef} data-behind={behind || undefined} data-hidden={hidden || undefined}
-			className={cn("toast-slot absolute inset-x-0 top-0 origin-top", behind && "pointer-events-none")}
+			className={cn("toast-slot absolute inset-x-0 top-0 origin-bottom", behind && "pointer-events-none")}
 			style={style} aria-hidden={behind || undefined} inert={behind || undefined}>
 			<ToastCard key={item.version ?? item.id} item={item} muted={behind} front={front} height={height} swipe={swipe} />
 		</div>
@@ -204,7 +278,7 @@ function ToastCard({ item, muted, front, height, swipe }: {
 	const ref = useRef<HTMLElement>(null);
 	// Opaque all the way out, like the agent update notice: the card floats over
 	// the chat, and the frame's clip is what hides it.
-	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false, direction: "left" });
+	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false, direction: "right" });
 	const error = item.tone === "error";
 	const action = item.action;
 	// Compact, the action is the × itself: pressing it acknowledges the notice.

@@ -3541,13 +3541,13 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 }
 
 @keyframes toast-enter {
-	from { opacity: 0; transform: translateY(8px) scale(0.98); }
+	from { opacity: 0; transform: translateY(-8px) scale(0.98); }
 	to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes toast-exit {
 	from { opacity: 1; transform: translateY(0) scale(1); }
-	to { opacity: 0; transform: translateY(8px) scale(0.98); }
+	to { opacity: 0; transform: translateY(-8px) scale(0.98); }
 }
 
 @keyframes modal-out {
@@ -10896,11 +10896,6 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 	transition: height var(--duration-slow) var(--ease-out), translate var(--duration-moderate) var(--ease-out);
 }
 
-.toast-stack[data-sidebar-rail] {
-	margin-left: var(--sidebar-width-rail);
-	max-width: calc(100vw - var(--sidebar-width-rail) - 2 * var(--space-3));
-}
-
 .toast-slot {
 	transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
@@ -10937,11 +10932,6 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
 
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) .toast-card {
 	--popover: var(--ao-float-fill);
-}
-
-[data-slot="sidebar-inner"] .toast-card {
-	--toast-radius: var(--radius-lg);
-	box-shadow: none;
 }
 
 /* A card that opens something brightens under the pointer, and shows the

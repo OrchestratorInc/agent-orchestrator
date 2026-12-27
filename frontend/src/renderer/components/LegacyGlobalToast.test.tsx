@@ -51,12 +51,13 @@ describe("LegacyGlobalToast", () => {
 		useUiStore.getState().clearGlobalToast();
 	});
 
-	it("shows compact centered success feedback with a success check for the existing duration", () => {
+	it("shows compact success feedback in the one top-right stack with a success check for the existing duration", () => {
 		vi.useFakeTimers();
 		useUiStore.getState().showGlobalToast("Copied to clipboard", undefined, { tone: "success", placement: "bottom-center" });
 		render(<LegacyGlobalToast />);
 		const toast = screen.getByRole("status");
-		expect(toast.parentElement).toHaveClass("left-1/2", "-translate-x-1/2", "bottom-3", "w-max");
+		expect(toast.parentElement).toHaveClass("fixed", "flex-col");
+		expect(toast.parentElement?.style.top).not.toBe("");
 		expect(toast).toHaveClass("gap-2", "py-2");
 		expect(toast.querySelector("svg")).toHaveClass("icon-check", "text-success");
 		act(() => vi.advanceTimersByTime(3_499));

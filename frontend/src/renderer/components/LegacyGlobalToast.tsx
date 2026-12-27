@@ -8,6 +8,7 @@ import { type GlobalToast as Toast, useUiStore } from "../stores/ui-store";
 import { useMoveStepText } from "./MoveBanner";
 import { CloseButton } from "./ui/close-button";
 import { Button } from "./ui/button";
+import { useToastAnchor } from "./ui/toast-stack";
 
 const TOAST_DISMISS_MS = 3_500;
 const ERROR_TOAST_DISMISS_MS = 8_000;
@@ -21,31 +22,21 @@ export function LegacyGlobalToast() {
 
 	if (toasts.length === 0 && background.length === 0) return null;
 
-	return (
-		<>
-			<GlobalToastStack placement="top-center" toasts={toasts.filter((toast) => toast.placement === "top-center")} />
-			<GlobalToastStack placement="bottom-center" toasts={toasts.filter((toast) => toast.placement === "bottom-center")} />
-			<GlobalToastStack
-				placement="bottom-right"
-				toasts={toasts.filter((toast) => !toast.placement || toast.placement === "bottom-right")}
-				leading={background.map(([key, move]) => <MoveToast key={key} moveKey={key} move={move} />)}
-			/>
-		</>
-	);
+	return <GlobalToastStack toasts={toasts} trailing={background.map(([key, move]) => <MoveToast key={key} moveKey={key} move={move} />)} />;
 }
 
-function GlobalToastStack({ placement, toasts, leading = [] }: { placement: NonNullable<Toast["placement"]>; toasts: Toast[]; leading?: ReactNode[] }) {
-	if (toasts.length === 0 && leading.length === 0) return null;
+/** Every toast in one stack at the deck's top-right anchor, newest on top. */
+function GlobalToastStack({ toasts, trailing }: { toasts: Toast[]; trailing: ReactNode[] }) {
+	const anchor = useToastAnchor();
 	return (
 		<div
-			className={`pointer-events-none fixed z-[calc(var(--z-overlay)+1)] flex max-w-[calc(100vw-24px)] gap-2 ${
-				placement === "top-center" ? "w-[min(360px,calc(100vw-24px))] items-stretch left-1/2 top-12 max-h-[184px] -translate-x-1/2 flex-col overflow-y-auto overscroll-contain" : placement === "bottom-center" ? "left-1/2 bottom-3 -translate-x-1/2 w-max items-center flex-col-reverse" : "w-[min(360px,calc(100vw-24px))] items-stretch right-3 bottom-3 flex-col-reverse"
-			}`}
+			className="pointer-events-none fixed z-[calc(var(--z-overlay)+1)] flex flex-col items-stretch gap-2"
+			style={{ top: anchor.top, right: anchor.right, width: anchor.width }}
 			data-browser-native-overlay="true"
 			data-state="open"
 		>
-			{leading}
 			{toasts.slice().reverse().map((toast) => <GlobalToastItem key={toast.nonce} toast={toast} />)}
+			{trailing}
 		</div>
 	);
 }
@@ -142,7 +133,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 		<section
 			aria-live={isError ? "assertive" : "polite"}
 			className={`${exiting ? "toast-exit" : "toast-enter"} pointer-events-auto flex rounded-welcome-panel ${isSuccess ? "items-center gap-2 px-3 py-2" : "items-start gap-3 px-3.5 py-3"} text-xs shadow-[var(--shadow-import-modal)] ${
-				isError ? "border border-destructive/40 bg-destructive/10" : "border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)]"
+				isError ? "border border-destructive/40 bg-[var(--color-bg-import-modal)]" : "border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)]"
 			}`}
 			role={isError ? "alert" : "status"}
 			data-global-toast=""

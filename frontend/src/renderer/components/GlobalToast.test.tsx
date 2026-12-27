@@ -112,7 +112,7 @@ describe("GlobalToast", () => {
 		expect(deck()).toContainElement(screen.getByText("Copied"));
 	});
 
-	it("leaves bell notifications unread and keeps ordinary toasts in the expanded sidebar", () => {
+	it("leaves bell notifications unread and keeps ordinary toasts while the sidebar is expanded", () => {
 		const read = vi.fn();
 		render(
 			<SidebarToastProvider>
@@ -130,7 +130,7 @@ describe("GlobalToast", () => {
 		expect(read).not.toHaveBeenCalled();
 	});
 
-	it("moves one deck between the sidebar and bottom left without restarting its timer", () => {
+	it("keeps one floating deck outside the sidebar, whatever its state, without restarting its timer", () => {
 		vi.useFakeTimers();
 		const shell = (state: "expanded" | "rail" | "hidden") => (
 			<SidebarToastProvider>
@@ -141,18 +141,18 @@ describe("GlobalToast", () => {
 		const { rerender } = render(shell("expanded"));
 		act(() => useUiStore.getState().showGlobalToast("Copied", undefined, { durationMs: 3000 }));
 		const sidebar = screen.getByRole("complementary");
-		expect(sidebar).toContainElement(deck());
-		expect(deck()).not.toHaveClass("fixed");
+		const floating = deck();
+		expect(sidebar).not.toContainElement(floating);
+		expect(floating).toHaveClass("fixed");
+		expect(floating.style.top).not.toBe("");
+		expect(floating.style.right).not.toBe("");
 		act(() => vi.advanceTimersByTime(1000));
 		rerender(shell("rail"));
-		expect(deck()).toHaveAttribute("data-sidebar-rail", "true");
-		expect(deck()).toHaveClass("fixed");
+		expect(deck()).toBe(floating);
 		rerender(shell("hidden"));
-		expect(deck()).not.toHaveAttribute("data-sidebar-rail");
-		expect(sidebar).not.toContainElement(deck());
-		expect(deck()).toHaveClass("fixed", "left-3", "bottom-3");
+		expect(deck()).toBe(floating);
 		rerender(shell("expanded"));
-		expect(sidebar).toContainElement(deck());
+		expect(deck()).toBe(floating);
 		expect(screen.getAllByText("Copied")).toHaveLength(1);
 		act(() => vi.advanceTimersByTime(2000));
 		expect(deck()).toBeNull();
