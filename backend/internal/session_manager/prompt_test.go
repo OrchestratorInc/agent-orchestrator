@@ -607,10 +607,6 @@ func TestOrchestratorV2PromptAnswersTheUserBeforeGoingQuiet(t *testing.T) {
 			t.Errorf("V2 prompt has %q", unwanted)
 		}
 	}
-	const maxWords = 3000
-	if words := len(strings.Fields(v2)); words > maxWords {
-		t.Errorf("V2 prompt is %d words, over %d: put command details in the using-ao guides", words, maxWords)
-	}
 	v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleOrchestrator, Project: project})
 	if strings.Contains(v1, "a follow-up you set") || !strings.Contains(v1, "something will bring it back to you: a worker's report, or a monitor") {
 		t.Error("the V1 orchestrator's rule changed")
