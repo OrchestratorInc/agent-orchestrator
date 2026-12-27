@@ -408,8 +408,11 @@ func (s *Service) withdrawProviderKey(ctx context.Context, name, value string) (
 }
 
 // RemoveProviderKey deletes name and its companions from AO's store, this
-// daemon's environment, and the OS user environment when AO published it.
-// Copies a harness wrote into its own configuration are left in place.
+// daemon's environment, the OS user environment when AO published it, and the
+// files of Continue and Gemini when their own panel saved the key. If one of
+// those copies cannot be cleared, the key stays saved and removal can be
+// retried. Copies other harnesses keep in their own configuration, and any
+// different value, are left in place.
 func (s *Service) RemoveProviderKey(ctx context.Context, name, expectedRevision string) (ProviderKey, error) {
 	if _, ok := providerKeyCatalog[name]; !ok {
 		return ProviderKey{}, unknownProviderKey(name)
@@ -445,6 +448,9 @@ func (s *Service) removeProviderKey(ctx context.Context, name, expectedRevision 
 	}
 	withdrawFailed := false
 	for _, n := range append([]string{name}, companionVariables[name]...) {
+		if err := s.removeKeyCopies(ctx, n, keys[n]); err != nil {
+			return false, err
+		}
 		failed, err := s.withdrawProviderKey(ctx, n, keys[n])
 		if err != nil {
 			return false, err

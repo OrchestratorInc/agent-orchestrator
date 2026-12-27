@@ -48,6 +48,17 @@ func ClaimForHarness(ctx context.Context, dataDir, name, harness string) error {
 	return writeJSON(ctx, dataDir, harnessFilename, claims)
 }
 
+// ClaimedBy reports whether harness's own panel saved name.
+func ClaimedBy(dataDir, name, harness string) (bool, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	claims, err := loadClaims(dataDir)
+	if err != nil {
+		return false, err
+	}
+	return claimed(claims[name], harness), nil
+}
+
 // ReleaseHarness withdraws harness's claim on the variable that would
 // override its own sign-in, once it signs in another way (a subscription,
 // a setup token, its own credential store). The newest sign-in wins, as in

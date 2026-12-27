@@ -442,7 +442,7 @@ describe("HarnessSettingsSection", () => {
 		await user.click(within(page).getByRole("button", { name: "Remove" }));
 		await user.click(within(page).getByRole("button", { name: "Confirm remove" }));
 		expect(remove).toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", { params: { path: { name: "OPENAI_API_KEY" } } });
-		expect(await within(page).findByText("Removed. Copies an agent saved in its own settings stay there.")).toBeVisible();
+		expect(await within(page).findByText("Removed. Copies an agent saved in its own settings may stay there.")).toBeVisible();
 		await waitFor(() => expect(within(page).queryByRole("button", { name: "Remove" })).toBeNull());
 	});
 
