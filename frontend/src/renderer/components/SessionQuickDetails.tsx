@@ -702,7 +702,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								muted={routine.paused}
 								onClick={() => jumpTo("summary")}
 								testId="quick-details-bot-routine"
-								title={routine.scheduleText}
+								title={`${routine.name} · ${routine.scheduleText}`}
 								truncateMeta
 							/>
 						))}
