@@ -626,6 +626,7 @@ export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput
 export type CloudCpSessionCompute = SessionCompute;
 /** Whose failure a session's startup error was. */
 export type CloudCpSessionFailureOwner = SessionFailureOwner;
+import type { CloudConnector, CloudConnectors, SessionConnectors } from "../../../../../packages/cloud-client/src/types";
 import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList };
 
@@ -640,6 +641,9 @@ export type CloudCpCreateSecretRequest = CreateSecretInput;
 export type CloudCpUpdateSecretRequest = UpdateSecretInput;
 /** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
 export type CloudCpSecretScope = { projectId: string } | "me";
+export type CloudCpConnectors = CloudConnectors;
+export type CloudCpConnector = CloudConnector;
+export type CloudCpSessionConnectors = SessionConnectors;
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
 export type CloudCpBrowserSignins = BrowserSignins;
 /** A project's issue intake rule (config.trackerIntake). */
