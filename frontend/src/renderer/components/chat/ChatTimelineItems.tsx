@@ -3861,6 +3861,7 @@ function CommandOutputView({
 	/** The output as read once by the caller, which may also copy it. */
 	state: CommandOutputState;
 }) {
+	const { t } = useTranslation();
 	const pre = useRef<HTMLPreElement>(null);
 	const detail = activity.detail;
 	// A remote page carries only the head and tail of a long output; outputBytes is its full size.
@@ -3917,8 +3918,8 @@ function CommandOutputView({
 			{detail?.outputTruncated ? (
 				<p className="text-xs leading-relaxed text-warning">
 					{detail.outputSource === "tool"
-						? "This result was larger than Orchestrator stores, so it stops early."
-						: "This command printed more than Orchestrator stores, so the output above stops early. Open a shell in the worktree to see the rest."}
+						? t("chat.toolOutput.truncated")
+						: t("chat.commandOutput.truncated")}
 				</p>
 			) : null}
 		</>
@@ -4521,14 +4522,15 @@ function mcpToolHasBody(activity: ConversationActivity): boolean {
 
 /** A tool result kept as text: a page carries its head and tail, and the whole is read on request. */
 function ToolOutput({ activity }: { activity: ConversationActivity }) {
+	const { t } = useTranslation();
 	const state = useCommandOutput(activity);
 	return (
 		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
 				icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-				label="Result"
+				label={t("chat.toolOutput.result")}
 				copyText={() => state.text}
-				copyLabel="Copy result"
+				copyLabel={t("chat.toolOutput.copy")}
 			/>
 			<CommandOutputView activity={activity} embedded state={state} />
 		</div>
