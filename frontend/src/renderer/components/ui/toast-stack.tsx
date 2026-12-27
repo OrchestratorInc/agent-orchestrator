@@ -47,6 +47,8 @@ const DECK_WIDTH_PX = 360;
 const MIN_COLUMN_PX = 280;
 const RIGHT_RAIL_SELECTOR = '[data-slot="inspector-container"][data-state="expanded"], [data-slot="quick-details-card"][data-state="expanded"]';
 const RAIL_MOTION_SELECTOR = '[data-slot="inspector-container"], [data-slot="inspector-gap"], [data-slot="quick-details-card"]';
+const LAYOUT_SELECTOR = `${RAIL_MOTION_SELECTOR}, [data-split-pane-header]`;
+const EXPAND_CONTROL_PX = 28;
 
 type ToastAnchor = { top: number; right: number; width: number; maxHeight: number };
 
@@ -76,6 +78,13 @@ function measureToastAnchor(panel: CenterPanelBox | null, notice: ViewportRect |
 	return { top, right: viewportWidth - right + EDGE_PX, width, maxHeight: Math.max(0, area.bottom - top - EDGE_PX) };
 }
 
+function touchesLayout(nodes: NodeList): boolean {
+	for (const node of nodes) {
+		if (node instanceof Element && (node.matches(LAYOUT_SELECTOR) || node.querySelector(LAYOUT_SELECTOR))) return true;
+	}
+	return false;
+}
+
 function sameAnchor(a: ToastAnchor, b: ToastAnchor): boolean {
 	return a.top === b.top && a.right === b.right && a.width === b.width && a.maxHeight === b.maxHeight;
 }
@@ -86,25 +95,35 @@ export function useToastAnchor(): ToastAnchor {
 	const [anchor, setAnchor] = useState(() => measureToastAnchor(panel, notice));
 	useLayoutEffect(() => {
 		let frame = 0;
+		const resized = new Set<Element>();
+		const schedule = () => {
+			if (!frame) frame = requestAnimationFrame(measure);
+		};
+		const resizes = new ResizeObserver(schedule);
 		const measure = () => {
 			frame = 0;
 			const next = measureToastAnchor(panel, notice);
 			setAnchor((current) => (sameAnchor(current, next) ? current : next));
-		};
-		const schedule = () => {
-			if (!frame) frame = requestAnimationFrame(measure);
+			for (const rail of document.querySelectorAll(RAIL_MOTION_SELECTOR)) {
+				if (resized.has(rail)) continue;
+				resized.add(rail);
+				resizes.observe(rail);
+			}
 		};
 		const onTransitionEnd = (event: TransitionEvent) => {
 			if (event.target instanceof Element && event.target.matches(RAIL_MOTION_SELECTOR)) schedule();
 		};
 		measure();
-		const mutations = new MutationObserver(schedule);
-		mutations.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-state"] });
+		const mutations = new MutationObserver((records) => {
+			if (records.some((record) => record.type === "attributes" || touchesLayout(record.addedNodes) || touchesLayout(record.removedNodes))) schedule();
+		});
+		mutations.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-state"] });
 		window.addEventListener("resize", schedule);
 		document.addEventListener("transitionend", onTransitionEnd);
 		return () => {
 			if (frame) cancelAnimationFrame(frame);
 			mutations.disconnect();
+			resizes.disconnect();
 			window.removeEventListener("resize", schedule);
 			document.removeEventListener("transitionend", onTransitionEnd);
 		};
@@ -161,7 +180,7 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 		<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
 			data-browser-native-overlay="true"
 			className="toast-stack fixed top-(--toast-top) right-(--toast-right) z-[calc(var(--z-overlay)+1)] w-(--toast-width) touch-pan-y select-none"
-			style={{ WebkitAppRegion: "no-drag", "--toast-top": `${anchor.top}px`, "--toast-right": `${anchor.right}px`, "--toast-width": `${anchor.width}px`, height: fullHeight, maxHeight: anchor.maxHeight } as CSSProperties}
+			style={{ WebkitAppRegion: "no-drag", "--toast-top": `${anchor.top}px`, "--toast-right": `${anchor.right}px`, "--toast-width": `${anchor.width}px`, height: fullHeight, maxHeight: Math.max(0, anchor.maxHeight - (ordered.length > 1 ? EXPAND_CONTROL_PX : 0)) } as CSSProperties}
 			onPointerEnter={() => setHovered(true)}
 			onPointerLeave={() => {
 				setHovered(false);

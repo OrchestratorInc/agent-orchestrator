@@ -12,6 +12,7 @@ import { useToastAnchor } from "./ui/toast-stack";
 
 const TOAST_DISMISS_MS = 3_500;
 const ERROR_TOAST_DISMISS_MS = 8_000;
+const SHADOW_GUTTER_PX = 12;
 
 /** The toasts as they were before the Notifications revamp (lib/notifications-revamp). */
 export function LegacyGlobalToast() {
@@ -29,8 +30,13 @@ function GlobalToastStack({ toasts, trailing }: { toasts: Toast[]; trailing: Rea
 	const anchor = useToastAnchor();
 	return (
 		<div
-			className="pointer-events-none fixed top-(--toast-top) right-(--toast-right) z-[calc(var(--z-overlay)+1)] flex w-(--toast-width) flex-col items-stretch gap-2"
-			style={{ "--toast-top": `${anchor.top}px`, "--toast-right": `${anchor.right}px`, "--toast-width": `${anchor.width}px` } as CSSProperties}
+			className="pointer-events-none fixed top-(--toast-top) right-(--toast-right) z-[calc(var(--z-overlay)+1)] flex max-h-(--toast-max-height) w-(--toast-width) flex-col items-stretch gap-2 overflow-y-auto overscroll-contain p-3 *:shrink-0"
+			style={{
+				"--toast-top": `${anchor.top - SHADOW_GUTTER_PX}px`,
+				"--toast-right": `${anchor.right - SHADOW_GUTTER_PX}px`,
+				"--toast-width": `${anchor.width + 2 * SHADOW_GUTTER_PX}px`,
+				"--toast-max-height": `${anchor.maxHeight + 2 * SHADOW_GUTTER_PX}px`,
+			} as CSSProperties}
 			data-browser-native-overlay="true"
 			data-toast-anchor=""
 			data-state="open"
