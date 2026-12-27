@@ -75,18 +75,17 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	api.access.Check = gate.check
 	api.conversations.Root = r
 	api.conversations.Sessions = api.sessions
+	r.Use(gate.middleware)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if req.Method == http.MethodPost && req.Header.Get(attachmentUploadHeader) == "1" && messagefiles.IsUpload(req) {
+			if isFileCommand(req) {
 				route := chi.NewRouteContext()
 				if r.Match(route, req.Method, routePath(req)) {
 					switch route.RoutePattern() {
 					case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/sessions/{sessionId}/send", "/api/v1/sessions/{sessionId}/conversation/steer-or-send":
-						rc := http.NewResponseController(w)
-						defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
-						decoded, err := controllers.WithMessageFiles(rc, req)
-						if err != nil {
-							envelope.WriteAPIError(w, req, http.StatusBadRequest, "validation", "INVALID_FILE_REQUEST", err.Error(), nil)
+						decoded, finish := openFileCommand(w, req)
+						defer finish()
+						if decoded == nil {
 							return
 						}
 						req = decoded
@@ -96,7 +95,6 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 			next.ServeHTTP(w, req)
 		})
 	})
-	r.Use(gate.middleware)
 	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
 	if deps.Sessions != nil {
 		guard.orchestratedWorker = orchestratedWorkerCheck(deps.Sessions)
@@ -670,4 +668,19 @@ func mountAwake(r chi.Router, c *controllers.AwakeController) {
 	r.Post("/api/v1/awake/sessions", c.Start)
 	r.Post("/api/v1/awake/stop", c.Stop)
 	r.Post("/api/v1/awake/resume", c.Resume)
+}
+
+func isFileCommand(req *http.Request) bool {
+	return req.Method == http.MethodPost && req.Header.Get(attachmentUploadHeader) == "1" && messagefiles.IsUpload(req)
+}
+
+func openFileCommand(w http.ResponseWriter, req *http.Request) (*http.Request, func()) {
+	rc := http.NewResponseController(w)
+	finish := func() { _ = rc.SetReadDeadline(time.Time{}) }
+	decoded, err := controllers.WithMessageFiles(rc, req)
+	if err != nil {
+		envelope.WriteAPIError(w, req, http.StatusBadRequest, "validation", "INVALID_FILE_REQUEST", err.Error(), nil)
+		return nil, finish
+	}
+	return decoded, finish
 }

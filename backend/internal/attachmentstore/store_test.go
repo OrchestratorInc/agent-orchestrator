@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -732,7 +733,32 @@ func TestAgentFileCancelledLockWait(t *testing.T) {
 	if _, err := s.LockDelivery(ctx, "s2", "same"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("already cancelled: %v", err)
 	}
-	if _, err := s.LockDelivery(ctx, "s1", "same"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("waiting for another delivery: %v", err)
-	}
+}
+
+func TestAgentFileCancelWhileWaitingForLock(t *testing.T) {
+	s := New(t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := s.LockDelivery(t.Context(), "s1", "same")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := s.LockDelivery(ctx, "s1", "same")
+			result <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("waiting for another delivery: %v", err)
+			}
+		default:
+			t.Fatal("canceled waiter still blocked")
+		}
+	})
 }

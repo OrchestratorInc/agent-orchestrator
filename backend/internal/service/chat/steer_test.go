@@ -1783,3 +1783,32 @@ func TestSteerOrSendRejectedUploadCanBeReclaimed(t *testing.T) {
 		t.Fatalf("provider calls %d, reclaim %v, err %v", len(provider.steers()), reclaim, err)
 	}
 }
+
+func TestPromoteQueuedTurnFallsBackToStagedFile(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := t.Context()
+	const text = "Read .ao/attachments/attachment-orbit.png"
+	selected, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: text, ClientMessageID: "queued-image", Origin: domain.MessageOriginHuman,
+		Content: []ports.ChatContent{{Type: "image", Data: "aGVsbG8=", MIMEType: "image/png", StagedImage: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
+	if err != nil || before.DeliveryContentJSON == "" {
+		t.Fatalf("queued content: %+v, %v", before, err)
+	}
+	provider.failWith(ports.ErrChatTurnNotSteerable)
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); !errors.Is(err, chatsvc.ErrTurnNotSteerable) {
+		t.Fatalf("promotion: %v", err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 || calls[0].msg.Text != text || len(calls[0].msg.Content) != 0 {
+		t.Fatalf("file-only provider got %+v", calls)
+	}
+	after, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID())
+	if err != nil || after.DeliveryContentJSON != before.DeliveryContentJSON {
+		t.Fatalf("promotion changed queued image: %+v, %v", after, err)
+	}
+}

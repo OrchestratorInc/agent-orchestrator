@@ -25,11 +25,16 @@ type messageFilesKey struct{}
 func WithMessageFiles(rc *http.ResponseController, r *http.Request) (*http.Request, error) {
 	// A slow stream must not reserve disk beyond the lifetime of the
 	// earliest pending upload in this batch.
-	r.Body = io.NopCloser(idleDeadlineReader{rc: rc, body: r.Body, idle: uploadIdleTimeout, until: time.Now().Add(attachmentstore.UploadTTL)})
+	// Bound command metadata separately, before the project check for
+	// scoped spawns. Only an authorized command can start reading files.
+	start := time.Now()
+	stream := &idleDeadlineReader{rc: rc, body: r.Body, idle: uploadIdleTimeout, until: start.Add(time.Minute)}
+	r.Body = io.NopCloser(stream)
 	bundle, err := messagefiles.Open(r)
 	if err != nil {
 		return nil, err
 	}
+	stream.until = start.Add(attachmentstore.UploadTTL)
 	r = r.WithContext(context.WithValue(r.Context(), messageFilesKey{}, bundle))
 	r.Body = io.NopCloser(bytes.NewReader(bundle.Request))
 	r.ContentLength = int64(len(bundle.Request))

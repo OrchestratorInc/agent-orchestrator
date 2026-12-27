@@ -750,3 +750,30 @@ func TestMessageFilesUseTextGrants(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageFilesRejectInvalidCallerBeforeReadingManifest(t *testing.T) {
+	f := newGateFixture(t)
+	read := f.token("scoped", access.LevelRead, "api")
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{Access: f.registry}, ControlDeps{})
+	for _, tc := range []struct {
+		path, token string
+		status      int
+	}{
+		{"/sessions", access.TokenPrefix + "invalid", http.StatusUnauthorized},
+		{"/sessions", read, http.StatusForbidden},
+		{"/sessions/api-1/send", read, http.StatusForbidden},
+		{"/sessions/api-1/conversation/steer-or-send", read, http.StatusForbidden},
+	} {
+		const invalid = "invalid multipart request"
+		body := strings.NewReader(invalid)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1"+tc.path, body)
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=example")
+		req.Header.Set(attachmentUploadHeader, "1")
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.status || body.Len() != len(invalid) {
+			t.Fatalf("%s: %d, unread %d: %s", tc.path, w.Code, body.Len(), w.Body.String())
+		}
+	}
+}
