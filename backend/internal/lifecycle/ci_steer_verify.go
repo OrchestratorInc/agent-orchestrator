@@ -138,6 +138,20 @@ func (m *Manager) forgetPreSteerCISnapshot(clientMessageID string) {
 	delete(m.ciSteer.pending, clientMessageID)
 }
 
+func (m *Manager) rearmUncoveredCISteers(ctx context.Context, id domain.SessionID, candidates []steeredCICandidate) {
+	for _, c := range candidates {
+		if c.clientID == "" {
+			continue
+		}
+		m.ciSteer.mu.Lock()
+		_, covered := m.ciSteer.pending[c.clientID]
+		m.ciSteer.mu.Unlock()
+		if !covered {
+			_ = m.QueuedNudgeDropped(ctx, id, c.clientID)
+		}
+	}
+}
+
 func (m *Manager) takeSteeredCISnapshots(clientMessageIDs []string) []struct {
 	id   string
 	snap steeredCISnapshot
@@ -255,11 +269,19 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		stale, _, err := m.QueuedNudgeStale(ctx, id, item.id)
-		if err != nil || stale {
+		if err != nil {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+			continue
+		}
+		if stale {
 			continue
 		}
 		pr, found, prErr := m.store.GetPR(ctx, snap.prURL)
-		if prErr != nil || !found || !pr.AutoInjectCI {
+		if prErr != nil {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+			continue
+		}
+		if !found || !pr.AutoInjectCI {
 			continue
 		}
 		currentSHA := m.readRemoteSHA(ctx, workspace, snap.sourceBranch)

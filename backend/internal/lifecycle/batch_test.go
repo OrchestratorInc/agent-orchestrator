@@ -640,3 +640,76 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 		}
 	})
 }
+
+func TestChatCIUncertainSteerErrorKeepsSnapshotAndReArmsWithoutSnapshot(t *testing.T) {
+	t.Run("keeps snapshot for post-turn verification when upstream SHA exists", func(t *testing.T) {
+		m, st, msg := newManager()
+		queue := &fakeSteerChatQueue{steered: true, err: context.DeadlineExceeded}
+		m.SetChatQueue(queue)
+		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
+
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
+		rec.Metadata.WorkspacePath = "/tmp/wt"
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", CI: domain.CIFailing, SourceBranch: "feat/x"}}
+
+		o := ports.PRObservation{
+			Fetched: true, URL: "pr1", CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
+		}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		if queue.released() != 0 {
+			t.Fatalf("uncertain steer should not fall back to ReleaseQueued; releases=%d", queue.released())
+		}
+		m.ciSteer.mu.Lock()
+		var clientID string
+		for id := range m.ciSteer.pending {
+			clientID = id
+		}
+		m.ciSteer.mu.Unlock()
+		if clientID == "" {
+			t.Fatal("expected pre-steer snapshot to remain armed after uncertain steer error")
+		}
+
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions["mer-1"] = rec
+		before := len(msg.sent())
+		m.VerifySteeredCI(ctx, "mer-1", []string{clientID})
+		got := msg.sent()[before:]
+		if len(got) != 1 || !strings.Contains(got[0], "Follow-up:") {
+			t.Fatalf("follow-up after uncertain steer = %q, want one follow-up", got)
+		}
+	})
+
+	t.Run("re-arms dedup when no upstream SHA exists to cover uncertain steer", func(t *testing.T) {
+		m, st, _ := newManager()
+		queue := &fakeSteerChatQueue{steered: true, err: context.DeadlineExceeded}
+		m.SetChatQueue(queue)
+		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "" }
+
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", CI: domain.CIFailing, SourceBranch: "feat/x"}}
+
+		o := ports.PRObservation{
+			Fetched: true, URL: "pr1", CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
+		}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		if queue.released() != 0 {
+			t.Fatalf("uncertain steer should not fall back to ReleaseQueued; releases=%d", queue.released())
+		}
+		m.react.mu.Lock()
+		_, stillSeen := m.react.seen["ci:pr1"]
+		m.react.mu.Unlock()
+		if stillSeen {
+			t.Fatal("expected dedup signature to be re-armed when uncertain steer has no pre-steer snapshot")
+		}
+	})
+}

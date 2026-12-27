@@ -400,7 +400,8 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 			steered, steerErr := steerer.SteerQueuedCI(ctx, id)
 			if steered {
 				if steerErr != nil {
-					slog.Default().WarnContext(ctx, "lifecycle: steered CI feedback recording failed", "session", id, "err", steerErr)
+					slog.Default().WarnContext(ctx, "lifecycle: steered CI feedback outcome uncertain; relying on post-turn verification", "session", id, "err", steerErr)
+					m.rearmUncoveredCISteers(ctx, id, ciTracked)
 				}
 				return nil
 			}

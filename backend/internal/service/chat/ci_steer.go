@@ -150,7 +150,9 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 			turnIDs, ErrSteerDeliveryUncertain.Error(), c.now(), false); failErr != nil {
 			c.log.Error("failed to settle uncertain steered CI batch", "error", failErr)
 		}
-		return false, wrapped
+		// Keep post-turn verification armed instead of resending mid-turn or falling back to an empty queue.
+		c.recordSteeredCITurn(target, queuedClientIDs(batch))
+		return true, errors.Errorf("%w: %w", ErrSteerDeliveryUncertain, wrapped)
 	}
 
 	landed := ref.ProviderTurnID

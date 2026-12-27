@@ -1984,3 +1984,76 @@ func TestSteerQueuedCIFallsBackToQueueOnRefusalAgyMixedAndStale(t *testing.T) {
 		}
 	})
 }
+
+func TestSteerQueuedCIUncertainErrorTracksTurnEndWithoutResending(t *testing.T) {
+	t.Run("completed turn fires post-turn verification hook", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		provider.failWith(errors.New("connection reset"))
+
+		doneCh := make(chan []string, 1)
+		h.svc.SetCISteerTurnEndedHook(func(_ context.Context, _ domain.SessionID, clientIDs []string) {
+			doneCh <- append([]string(nil), clientIDs...)
+		})
+
+		ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/7", "sig.uncertain")
+		relayParked(t, h, "CI is failing", ciClientID)
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession)
+		if !steered || !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+			t.Fatalf("SteerQueuedCI = (%v, %v), want (true, ErrSteerDeliveryUncertain)", steered, err)
+		}
+
+		provider.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateCompleted,
+		})
+		select {
+		case got := <-doneCh:
+			if len(got) != 1 || got[0] != ciClientID {
+				t.Fatalf("turn-end hook clientIDs = %v, want [%s]", got, ciClientID)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for post-turn verification hook after uncertain steer error")
+		}
+		settleBriefly()
+		if n := len(provider.sentTexts()); n != 1 {
+			t.Fatalf("uncertain steer should not also drain a duplicate turn; sentTexts=%d", n)
+		}
+	})
+
+	t.Run("failed turn re-arms via dropped hook", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		provider.failWith(errors.New("connection reset"))
+
+		droppedCh := make(chan string, 1)
+		h.svc.SetQueuedDeliveryCheck(nil, func(_ context.Context, _ domain.SessionID, clientID string) error {
+			droppedCh <- clientID
+			return nil
+		})
+
+		ciClientID := domain.PRNudgeClientID("ci:https://github.com/o/r/pull/8", "sig.uncertain2")
+		relayParked(t, h, "CI is failing", ciClientID)
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession)
+		if !steered || !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+			t.Fatalf("SteerQueuedCI = (%v, %v), want (true, ErrSteerDeliveryUncertain)", steered, err)
+		}
+
+		provider.emit(ports.ChatEvent{
+			Kind:           ports.ChatEventTurnCompleted,
+			ProviderTurnID: "provider-turn-1",
+			TurnState:      domain.TurnStateFailed,
+		})
+		select {
+		case got := <-droppedCh:
+			if got != ciClientID {
+				t.Fatalf("dropped hook clientID = %q, want %q", got, ciClientID)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for dropped hook after failed steered turn")
+		}
+	})
+}
