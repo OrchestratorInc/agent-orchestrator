@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -121,6 +122,9 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //
 //	[env GOOSE_MODE=<mode>] goose session [--system <text>] [--model <model>]
 //
+// `goose session` gained --model in 1.46 and --system in 1.49. An older Goose
+// that lacks a needed flag keeps `goose run ... -t "" --interactive`.
+//
 // Prompted tasks are delivered after startup by the session manager rather than
 // via `-t <prompt>`, because that mode exits when the prompt completes. A
 // non-default permission mode is rendered as an `env GOOSE_MODE=<mode>` prefix
@@ -132,18 +136,42 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 
-	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary, "session")
-
 	systemPrompt, err := systemPromptText(cfg)
 	if err != nil {
 		return nil, err
 	}
+	var flags []string
 	if systemPrompt != "" {
-		cmd = append(cmd, "--system", systemPrompt)
+		flags = append(flags, "--system", systemPrompt)
 	}
-	appendModelFlag(&cmd, cfg.Config)
+	appendModelFlag(&flags, cfg.Config)
 
-	return cmd, nil
+	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary)
+	if gooseSessionLacksFlag(ctx, binary, flags) {
+		return append(append(append(cmd, "run"), flags...), "-t", "", "--interactive"), nil
+	}
+	return append(append(cmd, "session"), flags...), nil
+}
+
+// gooseSessionLacksFlag reports whether binary's `session --help` omits one of
+// the options in flags, a list of name and value pairs.
+func gooseSessionLacksFlag(ctx context.Context, binary string, flags []string) bool {
+	if len(flags) == 0 {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	help, err := gooseIdentityCommand(probeCtx, binary, "session", "--help")
+	if err != nil {
+		return false
+	}
+	listed := strings.Fields(string(help))
+	for i := 0; i < len(flags); i += 2 {
+		if !slices.Contains(listed, flags[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // GetPromptDeliveryStrategy reports that AO should inject prompted Goose tasks

@@ -60,6 +60,22 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	}
 }
 
+func TestGetLaunchCommandKeepsRunForOlderGoose(t *testing.T) {
+	previous := gooseIdentityCommand
+	t.Cleanup(func() { gooseIdentityCommand = previous })
+	const model, system = "      --model <MODEL>\n", "      --system <TEXT>\n"
+	for help, want := range map[string][]string{
+		model:          {"goose", "run", "--system", "be terse", "--model", "m", "-t", "", "--interactive"},
+		model + system: {"goose", "session", "--system", "be terse", "--model", "m"},
+	} {
+		gooseIdentityCommand = func(context.Context, string, ...string) ([]byte, error) { return []byte(help), nil }
+		cmd, err := (&Plugin{resolvedBinary: "goose"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{SystemPrompt: "be terse", Config: ports.AgentConfig{Model: "m"}})
+		if err != nil || !reflect.DeepEqual(cmd, want) {
+			t.Fatalf("command = %#v, %v\nwant %#v", cmd, err, want)
+		}
+	}
+}
+
 func TestFirstTaskWaitsForGooseComposer(t *testing.T) {
 	var provider ports.AgentPromptReadinessProvider = &Plugin{}
 	hints, err := provider.PromptReadinessHints(context.Background(), ports.LaunchConfig{})
