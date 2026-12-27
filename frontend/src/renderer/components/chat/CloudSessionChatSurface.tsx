@@ -2639,6 +2639,8 @@ export function CloudSessionChatSurface({
 				const shared = saved
 					? { ...saved, ...(next.approvalMode ? { approvalMode: next.approvalMode } : {}) }
 					: toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined });
+				const { approvalMode: mode, unsavedApproval: marked } = settingsRef.current.settings;
+				if (shown && marked && !marked.sent && mode && mode === shared.approvalMode) keepApproval(mode, { ...marked, sent: true });
 				await client.setSessionChatSettings(cloud.orgId, session.id, shared);
 				if (!saved && !leftOut) setFastLeftOut(undefined);
 				if (!saved && modelUnsavedRef.current.get(settingsKey) === modelUnsaved) modelUnsavedRef.current.delete(settingsKey);
@@ -2658,9 +2660,11 @@ export function CloudSessionChatSurface({
 	// The model last picked by hand here, for a held turn whose own model is not known.
 	const handPickedModel = useRef<{ key: string; model: string }>(undefined);
 	const cloudApproval = cloudSettings?.approvalMode;
-	// The session and agent whose mode was last read from Cloud, and one picked before it ever was.
+	// The session and agent whose mode was last read from Cloud.
 	const approvalReadRef = useRef("");
-	const pickedBlindRef = useRef("");
+	// The one the mode was picked for on this visit: a stored unsaved pick may be older than another device's.
+	const pickedHereRef = useRef("");
+	if (pickedHereRef.current !== settingsKey) pickedHereRef.current = "";
 	const updateSettings = (picks: CloudTurnSettings) => {
 		if (settingsLocked) return;
 		const { approvalMode: mode, unsavedApproval: unsaved, ...before } = settingsRef.current.settings;
@@ -2669,7 +2673,7 @@ export function CloudSessionChatSurface({
 			// With the stream down, the kept mode is the one Cloud held when last read.
 			? pickCloudApproval({ mode, unsaved }, picks.approvalMode!, live?.canConfigure === true || approvalReadRef.current === settingsKey, live?.canConfigure ? cloudApproval : mode)
 			: { unsaved };
-		if (picked && !unsavedApproval?.replaces) pickedBlindRef.current = settingsKey;
+		if (picked) pickedHereRef.current = settingsKey;
 		const next: CloudTurnSettings = { ...picks, unsavedApproval };
 		const approvalOnly = picked && (Object.keys(picks) as (keyof CloudTurnSettings)[]).every((key) =>
 			key === "approvalMode" || key === "unsavedApproval" || picks[key] === before[key]);
@@ -2883,26 +2887,27 @@ export function CloudSessionChatSurface({
 		// A mode only remembered for the project gives way to this chat's own.
 		const pick: CloudApprovalPick = current.unsavedApproval || kept.approvalMode ? { mode: current.approvalMode, unsaved: current.unsavedApproval } : {};
 		const cloudMode = allowed(cloudApproval);
-		if (pick.unsaved && !pick.unsaved.replaces && pickedBlindRef.current === settingsKey) pick.unsaved = { replaces: cloudMode && cloudMode !== pick.mode ? [cloudMode] : [] };
+		if (pick.unsaved && !pick.unsaved.replaces && pickedHereRef.current === settingsKey) pick.unsaved = { replaces: cloudMode && cloudMode !== pick.mode ? [cloudMode] : [] };
 		const { mode, unsaved } = settleCloudApproval(session.provider, pick, cloudMode, allowed(sentApproval));
 		if (!mode || (mode === current.approvalMode && unsaved === current.unsavedApproval && mode === kept.approvalMode)) return;
 		keepApproval(mode, unsaved);
 	}, [cloudApproval, eventsSettled, live, keepApproval, liveCanConfigure, ownApproval, sentApproval, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once. A mode Cloud does not hold (its save
-	// failed, or an older app dropped it) is saved again until it does.
+	// failed, or an older app dropped it) is saved again until it does. The
+	// history comes first, as it may name the chat's own mode.
 	const seededSettingsRef = useRef("");
 	const approvalUnsaved = liveCanConfigure && (Boolean(unsavedApproval) || (!liveSettingsEmpty && !live?.chatSettings?.approvalMode && !cloudApproval && Boolean(ownApproval)));
 	const { isPending: sharing, isError: shareFailed } = shareSettings;
 	useEffect(() => {
-		if (!liveCanConfigure || settingsRef.current.key !== settingsKey) return;
+		if (!liveCanConfigure || !eventsSettled || settingsRef.current.key !== settingsKey) return;
 		const seeds = liveSettingsEmpty && seededSettingsRef.current !== settingsKey && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
 		seededSettingsRef.current = settingsKey;
 		if (seeds) shareSettingsNow(settingsRef.current.settings);
 		if (seeds || !approvalUnsaved || sharing) return;
 		const retry = setTimeout(() => shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: true }), shareFailed ? CLOUD_SETTINGS_SHARE_RETRY_MS : 0);
 		return () => clearTimeout(retry);
-	}, [approvalUnsaved, liveCanConfigure, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
+	}, [approvalUnsaved, eventsSettled, liveCanConfigure, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
 	const awaitingAgyCatalog = allowFallback && session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	// The agent's own model is never "unavailable": it is what the session runs.
@@ -3172,7 +3177,7 @@ export function CloudSessionChatSurface({
 		const agent = agentsRef.current.get(session.id);
 		let sentBefore = sentApprovalRef.current;
 		const shown = () => settingsRef.current.key === settingsKey;
-		const settled = () => approvalReadyRef.current === settingsKey || Boolean(settingsRef.current.settings.unsavedApproval);
+		const settled = () => approvalReadyRef.current === settingsKey || Boolean(settingsRef.current.settings.unsavedApproval && pickedHereRef.current);
 		if (liveMissingRef.current !== settingsKey) await cloudSettingsReady(() => {
 			if (!shown()) return true;
 			before = settingsRef.current.settings;

@@ -316,11 +316,13 @@ export function useCloudConversation(input: {
 	const sentApproval = useMemo(() => lastSentApproval(events, viewerUserId), [events, viewerUserId]);
 	const settingsOwner = `${orgId}/${sessionId}/${harness}`;
 	// The owner's mode follows them between devices: Cloud's, unless this phone's pick is still on its way there.
-	const pickedBlind = useRef<string | undefined>(undefined);
+	// The chat and agent the mode was picked for on this visit: a stored unsaved pick may be older than another device's.
+	const pickedHere = useRef<string | undefined>(undefined);
+	if (pickedHere.current !== settingsOwner) pickedHere.current = undefined;
 	const kept = useMemo(() => {
 		if (!canConfigure || !harness || settingsRead !== settingsOwner) return keptSettings;
 		const pick = approvalPick(keptSettings);
-		if (pick.unsaved && !pick.unsaved.replaces && pickedBlind.current === settingsOwner) pick.unsaved = { replaces: cloudApproval && cloudApproval !== pick.mode ? [cloudApproval] : [] };
+		if (pick.unsaved && !pick.unsaved.replaces && pickedHere.current === settingsOwner) pick.unsaved = { replaces: cloudApproval && cloudApproval !== pick.mode ? [cloudApproval] : [] };
 		return withApproval(keptSettings, settleCloudApproval(harness, pick, cloudApproval, sentApproval));
 	}, [canConfigure, cloudApproval, harness, keptSettings, sentApproval, settingsOwner, settingsRead]);
 	const ownSettings = useMemo((): CloudTurnSettings => {
@@ -786,7 +788,10 @@ export function useCloudConversation(input: {
 	const left = useRef(false);
 	useEffect(() => {
 		left.current = !active || !foreground;
-		return () => { left.current = true; };
+		return () => {
+			left.current = true;
+			pickedHere.current = undefined;
+		};
 	}, [active, foreground]);
 	/**
 	 * The settings a message goes with. Until the live state says which mode
@@ -796,9 +801,10 @@ export function useCloudConversation(input: {
 	 */
 	const settingsToSend = useCallback(async () => {
 		let own = latest.current;
-		if (own.ready || own.kept.unsavedApproval || own.settings.plan || own.session?.isTerminated) return own;
+		const pickedNow = () => Boolean(latest.current.kept.unsavedApproval && pickedHere.current);
+		if (own.ready || pickedNow() || own.settings.plan || own.session?.isTerminated) return own;
 		const shown = () => latest.current.key === own.key;
-		const settled = () => latest.current.ready || Boolean(latest.current.kept.unsavedApproval);
+		const settled = () => latest.current.ready || pickedNow();
 		if (liveMissing.current !== own.key) await cloudSettingsReady(() => {
 			if (!shown()) return true;
 			own = latest.current;
@@ -998,7 +1004,7 @@ export function useCloudConversation(input: {
 			// With the stream down, the kept mode is the one Cloud held when last read.
 			? pickCloudApproval(approvalPick(kept), merged.approvalMode!, canConfigure || seeded.current === settingsOwner, canConfigure ? cloudApproval : kept.approvalMode)
 			: merged.approvalMode ? approvalPick(kept) : {});
-		if (picked && !own.unsavedApproval?.replaces) pickedBlind.current = settingsOwner;
+		if (picked) pickedHere.current = settingsOwner;
 		setSettings(own);
 		const harness = settingsHarness.current ?? harnessNow;
 		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), own).catch(() => {});
@@ -1028,6 +1034,13 @@ export function useCloudConversation(input: {
 			const { approvalMode } = latest.current.settings;
 			const saved = pending.approvalOnly && now.settings && Object.keys(now.settings).length ? now.settings : undefined;
 			const shared = saved ? { ...saved, ...(approvalMode ? { approvalMode } : {}) } : shareableRef.current({ ...pending.settings, approvalMode });
+			const marked = (kept: KeptSettings) => kept.unsavedApproval && kept.approvalMode === shared.approvalMode && !kept.unsavedApproval.sent
+				? { ...kept, unsavedApproval: { ...kept.unsavedApproval, sent: true } } : kept;
+			const { kept } = latest.current;
+			if (marked(kept) !== kept) {
+				setSettings(marked);
+				if (settingsHarness.current) void writeSettings(settingsKey(orgId, sessionId, settingsHarness.current), marked(kept)).catch(() => {});
+			}
 			if (!saved) setFastLeftOut(pending.settings.fastMode && !shared.fastMode ? sessionKey : undefined);
 			return client.setSessionChatSettings(orgId, sessionId, shared).then(() => ({ live: now.live, settings: shared }));
 		};

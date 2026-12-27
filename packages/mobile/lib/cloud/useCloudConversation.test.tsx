@@ -1206,6 +1206,81 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.sentMode()).toBe("accept-edits");
 	});
 
+	it("holds a message for Cloud's settings when the unsaved pick is from an earlier visit", async () => {
+		keep({ approvalMode: "bypass-permissions", unsavedApproval: { replaces: ["default"] } });
+		const client = owner();
+		await start(client);
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await settle();
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		await show(live({ approvalMode: "accept-edits" }));
+		await act(async () => { await sent; });
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it("sends with the stricter of an earlier visit's unsaved pick and the last one sent when the live settings never load", async () => {
+		vi.useFakeTimers();
+		keep({ approvalMode: "bypass-permissions", unsavedApproval: { replaces: ["default"] } });
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" })]));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it("does not count a pick that was never sent to Cloud as one the next pick replaces", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ approvalMode: "default" }));
+		await show(undefined);
+		await act(async () => { await chat.chooseSettings({ approvalMode: "accept-edits" }); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await show(live({ approvalMode: "accept-edits" }));
+		expect(chat.settings.approvalMode).toBe("accept-edits");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("puts a stricter mode sent later before the kept one when Cloud holds none", async () => {
+		keep({ approvalMode: "bypass-permissions" });
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits", authorUserId: "u" })]));
+		await start(client);
+		await show(live({ model: "opus" }));
+		await say();
+		expect(client.sentMode()).toBe("accept-edits");
+		expect(client.setSessionChatSettings.mock.calls.map(([, , settings]) => settings.approvalMode)).toEqual(["accept-edits"]);
+	});
+
+	it("follows the mode another person who may configure the chat saved, as the chat's one setting", async () => {
+		keep({ approvalMode: "accept-edits" });
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([
+			prompt(1, { approvalMode: "accept-edits", authorUserId: "u" }), prompt(2, { approvalMode: "bypass-permissions", authorUserId: "admin" }),
+		]));
+		await start(client);
+		await show(live({ approvalMode: "bypass-permissions" }));
+		expect(chat.snapshot?.settings.approvalMode).toBe("bypass-permissions");
+		await say();
+		expect(client.sentMode()).toBe("bypass-permissions");
+	});
+
+	it("names no mode when the chat is left before Cloud's settings load and this phone knows none", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		act(() => renderer!.unmount());
+		await act(async () => { await sent; });
+		expect(client.sendMessage).toHaveBeenCalledTimes(1);
+		expect(client.sentMode()).toBeUndefined();
+	});
+
 	it("follows a stricter mode sent from another device while the live settings are still missing", async () => {
 		vi.useFakeTimers();
 		keep({ approvalMode: "bypass-permissions" });

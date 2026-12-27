@@ -18,29 +18,31 @@ export function stricterApproval(harness: string, a: CloudApproval | undefined, 
 /**
  * The mode a device keeps for a chat. `unsaved` marks a pick Cloud does not
  * hold yet, with the modes it replaces: the one Cloud held and this device's
- * own unsaved ones. No `replaces`: Cloud's mode was not known at the pick.
+ * own earlier picks whose save went out (`sent`), as those may still land.
+ * No `replaces`: Cloud's mode was not known at the pick.
  */
-export type CloudApprovalPick = { mode?: CloudApproval; unsaved?: { replaces?: CloudApproval[] } };
+export type CloudApprovalPick = { mode?: CloudApproval; unsaved?: { replaces?: CloudApproval[]; sent?: boolean } };
 
 export function pickCloudApproval(previous: CloudApprovalPick, mode: CloudApproval, cloudKnown: boolean, cloud: CloudApproval | undefined): CloudApprovalPick {
 	const base = previous.unsaved ? previous.unsaved.replaces : cloudKnown ? (cloud ? [cloud] : []) : undefined;
-	return { mode, unsaved: base ? { replaces: previous.unsaved && previous.mode ? [...base, previous.mode] : base } : {} };
+	return { mode, unsaved: base ? { replaces: previous.unsaved?.sent && previous.mode ? [...base, previous.mode] : base } : {} };
 }
 
 /**
  * The mode the chat runs with, once Cloud's is known. Cloud's wins over a kept
  * one, which another device may have replaced; an unsaved pick wins over the
  * modes it replaces. When another device saved one meanwhile, nothing says
- * which came last, so the stricter one stays. With neither, the chat goes on
- * with the mode its person's last message named (`sent`).
+ * which came last, so the stricter one stays. With none in Cloud, the mode its
+ * person's last message named (`sent`) goes on, unless the kept one is stricter
+ * or not saved yet.
  */
 export function settleCloudApproval(harness: string, pick: CloudApprovalPick, cloud: CloudApproval | undefined, sent?: CloudApproval): CloudApprovalPick {
-	if (!cloud) return pick.mode || !sent ? pick : { mode: sent, unsaved: { replaces: [] } };
+	if (!cloud) return !sent || (pick.mode && (pick.unsaved || stricterApproval(harness, pick.mode, sent) === pick.mode)) ? pick : { mode: sent, unsaved: { replaces: [] } };
 	if (!pick.unsaved || !pick.mode) return { mode: cloud };
 	// Also a pick back to Cloud's mode: a save of the one between may still land.
 	if (pick.unsaved.replaces?.includes(cloud)) return pick;
 	if (cloud === pick.mode) return { mode: cloud };
-	return stricterApproval(harness, pick.mode, cloud) === pick.mode ? { mode: pick.mode, unsaved: { replaces: [cloud] } } : { mode: cloud };
+	return stricterApproval(harness, pick.mode, cloud) === pick.mode ? { mode: pick.mode, unsaved: { ...pick.unsaved, replaces: [cloud] } } : { mode: cloud };
 }
 
 /** The mode this person's last message to the running agent named; without a viewer id, anyone's. */
