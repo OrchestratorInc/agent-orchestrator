@@ -93,7 +93,7 @@ func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachme
 		if invalid != nil {
 			return errors.New(invalid.message)
 		}
-		digest := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%s:%s", handle, len(files), f.SHA256, f.Name)))
+		digest := sha256.Sum256([]byte(fmt.Sprintf("%q:%q:%d:%s:%s", sessionID(r), handle, len(files), f.SHA256, f.Name)))
 		input.Fingerprint = hex.EncodeToString(digest[:16])
 		if size <= min(maxConversationImageBytes, remaining) {
 			switch f.MIME() {

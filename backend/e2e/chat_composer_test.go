@@ -249,12 +249,13 @@ func TestAgentFileDelivery(t *testing.T) {
 	}
 	snap := d.awaitConversation(receiver, 30*time.Second, "a single relay with both files", func(s snapshot) bool { return len(s.Turns) >= 2 && s.Turns[1].State == "completed" })
 	var paths []string
+	fileRef := regexp.MustCompile(`\.ao/attachments/attachment-[a-zA-Z0-9]+\.[a-z]+`)
 	for _, m := range snap.Messages {
 		if m.Role == "user" && strings.Contains(m.Text, "Check the sample") {
 			if m.Origin != "automation" || !strings.Contains(m.Text, sender) {
 				t.Fatalf("sender missing: %+v", m)
 			}
-			paths = append(paths, regexp.MustCompile(`\.ao/attachments/attachment-[a-zA-Z0-9]+\.[a-z]+`).FindAllString(m.Text, -1)...)
+			paths = append(paths, fileRef.FindAllString(m.Text, -1)...)
 		}
 	}
 	if len(snap.Turns) != 2 || len(paths) != 2 {
@@ -290,6 +291,19 @@ func TestAgentFileDelivery(t *testing.T) {
 	snap = d.awaitConversation(child, 30*time.Second, "a single opening turn with both files", func(s snapshot) bool { return len(s.Turns) >= 1 && s.Turns[0].State == "completed" })
 	if len(snap.Turns) != 1 || strings.Count(snap.Messages[0].Text, ".ao/attachments/") != 2 {
 		t.Fatalf("spawn: %s", describe(snap))
+	}
+	// Reusing the same local handle for another recipient stages a separate pair.
+	args[1] = child
+	d.mustAO(sender, "", args...)
+	snap = d.awaitConversation(child, 30*time.Second, "another recipient's copy", func(s snapshot) bool { return len(s.Turns) >= 2 && s.Turns[1].State == "completed" })
+	var childPaths []string
+	for _, msg := range snap.Messages {
+		if msg.Role == "user" && strings.Contains(msg.Text, "Check the sample") {
+			childPaths = append(childPaths, fileRef.FindAllString(msg.Text, -1)...)
+		}
+	}
+	if len(childPaths) != 2 || childPaths[0] == paths[0] || childPaths[1] == paths[1] {
+		t.Fatalf("recipient paths %v, %v", paths, childPaths)
 	}
 	if uploads, err := os.ReadDir(filepath.Join(d.dataDir, "attachment-uploads")); err != nil || len(uploads) != 0 {
 		t.Fatalf("pending files after send, steer and spawn replays: %v, %v", uploads, err)

@@ -1811,4 +1811,21 @@ func TestPromoteQueuedTurnFallsBackToStagedFile(t *testing.T) {
 	if err != nil || after.DeliveryContentJSON != before.DeliveryContentJSON {
 		t.Fatalf("promotion changed queued image: %+v, %v", after, err)
 	}
+	provider.failWith(nil)
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, selected.ID); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(steerMarkers(s)) == 1 })
+	var detail struct {
+		Content         []ports.ChatContent `json:"content"`
+		Captured        bool                `json:"providerInputCaptured"`
+		ProviderContent []ports.ChatContent `json:"providerInputContent"`
+		ProviderText    string              `json:"providerInputText"`
+	}
+	if err := json.Unmarshal(steerMarkers(snapshot)[0].activity.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Content) != 1 || !detail.Content[0].StagedImage || !detail.Captured || len(detail.ProviderContent) != 0 || detail.ProviderText != text {
+		t.Fatalf("preview and recorded input: %+v", detail)
+	}
 }

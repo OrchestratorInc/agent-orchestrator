@@ -382,8 +382,9 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	providerMessage.Text = reportsvc.AppendNoteToUserMessage(providerMessage.Text, note)
+	providerMessage = c.providerImages(excerptDeliveryMessage(providerMessage))
 	sentAt := c.now()
-	ref, err := steerer.Steer(ctx, target, c.providerImages(excerptDeliveryMessage(providerMessage)))
+	ref, err := steerer.Steer(ctx, target, providerMessage)
 	if err != nil {
 		classified := classify(err)
 		switch {
