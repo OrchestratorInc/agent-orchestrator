@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 
 // Capture buildForge's args without pulling in electron-builder's real machinery.
 const buildForge = vi.fn<(forge: { dir: string }, options: any) => Promise<string[]>>(async () => [
@@ -45,6 +47,24 @@ describe("MakerNSIS", () => {
 		// A real installer: not Squirrel's silent one-click per-user drop.
 		expect(options.config.nsis.oneClick).toBe(false);
 		expect(options.config.nsis.allowToChangeInstallationDirectory).toBe(true);
+		expect(options.config.nsis.include).toBe(path.resolve("makers/nsis-shortcut-recovery.nsh"));
+	});
+
+	it("runs shortcut recovery before the NSIS installer relaunches the app", async () => {
+		const maker = new MakerNSIS({}, ["win32"]);
+		await maker.prepareConfig(makeOptions.targetArch);
+		await maker.make(makeOptions);
+
+		const [, options] = buildForge.mock.calls.at(-1)!;
+		const includePath = options.config.nsis.include as string;
+		const include = readFileSync(includePath, "utf8");
+		const scriptPath = path.join(path.dirname(includePath), "nsis-shortcut-recovery.ps1");
+		const installerTemplate = readFileSync(path.resolve("node_modules/app-builder-lib/templates/nsis/installSection.nsh"), "utf8");
+
+		expect(existsSync(scriptPath)).toBe(true);
+		expect(include).toContain("!macro customInstall");
+		expect(include).toContain("StrCpy $launchLink \"$appExe\"");
+		expect(installerTemplate.indexOf("!insertmacro customInstall")).toBeLessThan(installerTemplate.indexOf("!insertmacro doStartApp"));
 	});
 
 	it("keeps the x64 installer name unchanged", async () => {

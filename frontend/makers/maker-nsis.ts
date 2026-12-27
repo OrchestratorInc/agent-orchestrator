@@ -169,6 +169,7 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 						createStartMenuShortcut: true,
 						artifactName: `Agent Orchestrator Setup \${version}${archSuffix}.\${ext}`,
 						...cfg.nsis,
+						include: path.resolve("makers/nsis-shortcut-recovery.nsh"),
 					},
 				},
 			},
