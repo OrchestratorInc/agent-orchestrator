@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ParseKeys, TFunction } from "i18next";
@@ -133,7 +133,7 @@ export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; s
 					key={open.id}
 					busy={step.isPending}
 					failure={failure}
-					screen={(onPage) => <SignInScreen baseUrl={baseUrl} orgId={orgId} sessionId={sessionId} signInId={open.id} onPage={onPage} />}
+					screen={(props) => <SignInScreen key={view} baseUrl={baseUrl} orgId={orgId} sessionId={sessionId} signInId={open.id} {...props} />}
 					signIn={open}
 					view={view}
 					onAgain={() => start(open.id)}
@@ -206,7 +206,7 @@ const WAITING: Partial<Record<CloudCpSessionSignIn["state"], ParseKeys>> = {
 function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, onStep }: {
 	busy: boolean;
 	failure?: string;
-	screen: (onPage: (address: string) => void) => ReactNode;
+	screen: (props: Pick<ComponentProps<typeof SignInScreen>, "hintId" | "onLeave" | "onPage" | "onShown">) => ReactNode;
 	signIn: CloudCpSessionSignIn;
 	view: Exclude<View, "closed">;
 	onAgain: () => void;
@@ -217,6 +217,10 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 	const saveId = useId();
 	const [save, setSave] = useState(false);
 	const [page, setPage] = useState("");
+	const [shown, setShown] = useState(false);
+	const hintId = useId();
+	const footerRef = useRef<HTMLDivElement>(null);
+	const leaveScreen = () => (document.getElementById(saveId) ?? footerRef.current?.querySelector<HTMLElement>("button:enabled"))?.focus();
 	const live = view === "window" || view === "check";
 	const name = shortName(signIn);
 	const windowId = signIn.windowId ?? "";
@@ -224,8 +228,8 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 		if (view !== "notSaved" && view !== "problem") onStep({ action: "close" });
 		onHide();
 	};
-	const button = (label: string, variant: "accent" | "secondary", onClick: () => void) => (
-		<Button type="button" variant={variant} disabled={busy} onClick={onClick}>{label}</Button>
+	const button = (label: string, variant: "accent" | "secondary", onClick: () => void, enabled = true) => (
+		<Button type="button" variant={variant} disabled={busy || !enabled} onClick={onClick}>{label}</Button>
 	);
 	const words = {
 		waiting: { title: t("signIns.window.title", { name }), about: t(WAITING[signIn.state] ?? "signIns.window.opening") },
@@ -259,13 +263,16 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 				</header>
 				{live ? (
 					<>
-						{page ? (
-							<p className="flex min-w-0 shrink-0 items-baseline gap-2 border-b border-border px-(--size-modal-padding) py-2 text-xs text-muted-foreground">
-								{t("signIns.window.page")}
-								<span className="min-w-0 truncate font-mono text-foreground" data-testid="sign-in-page">{page}</span>
-							</p>
-						) : null}
-						{screen(setPage)}
+						<div className="flex min-w-0 shrink-0 items-baseline gap-2 border-b border-border px-(--size-modal-padding) py-2 text-xs text-muted-foreground">
+							{page ? (
+								<>
+									{t("signIns.window.page")}
+									<span className="min-w-0 truncate font-mono text-foreground" data-testid="sign-in-page">{page}</span>
+								</>
+							) : null}
+							<span id={hintId} className="ml-auto shrink-0">{t("signIns.window.keyboard")}</span>
+						</div>
+						{screen({ hintId, onLeave: leaveScreen, onPage: setPage, onShown: setShown })}
 					</>
 				) : null}
 				{view === "window" ? (
@@ -288,10 +295,10 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 						) : null}
 					</div>
 				) : null}
-				<div className={settingsDialogFooterClass}>
+				<div ref={footerRef} className={settingsDialogFooterClass}>
 					{view === "waiting" ? button(t("confirm.cancel"), "secondary", giveUp) : null}
 					{view === "window" ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", windowId, save }))}</> : null}
-					{view === "check" ? <>{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", windowId, signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", windowId, signedIn: true }))}</> : null}
+					{view === "check" ? <>{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", windowId, signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", windowId, signedIn: true }), shown)}</> : null}
 					{view === "keepsPassword" ? <>{button(t("signIns.keepsPassword.no"), "secondary", giveUp)}{button(t("signIns.keepsPassword.yes"), "accent", () => onStep({ action: "allow", windowId }))}</> : null}
 					{view === "notSaved" ? button(t("signIns.notSaved.ok"), "accent", onHide) : null}
 					{view === "problem" ? <>{button(t("common.close"), "secondary", onHide)}{canSignIn(signIn) ? button(t("signIns.problem.again"), "accent", onAgain) : null}</> : null}

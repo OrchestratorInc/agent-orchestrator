@@ -8189,6 +8189,7 @@
 	"signIns.window.actsAsYou": "Depois disso, o agente pode usar {{name}} em seu nome.",
 	"signIns.window.passwordHint": "Digite uma senha somente aqui, nunca na área de trabalho do agente.",
 	"signIns.window.passkeys": "Chaves de acesso e chaves de segurança não funcionam nesta janela. Escolha outra forma de entrar.",
+	"signIns.window.keyboard": "Pressione F6 para ir desta tela para os botões.",
 	"signIns.window.done": "Concluir",
 	"signIns.check.title": "Você ainda está conectado?",
 	"signIns.check.about": "Esta é a cópia salva de {{name}}, recém-aberta.",

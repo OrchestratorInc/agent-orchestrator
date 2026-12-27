@@ -7890,6 +7890,7 @@
 	"signIns.window.actsAsYou": "After this, the agent can use {{name}} as you.",
 	"signIns.window.passwordHint": "Type a password only here, never on the agent's desktop.",
 	"signIns.window.passkeys": "Passkeys and security keys don't work in this window. Choose another way to sign in.",
+	"signIns.window.keyboard": "Press F6 to move from this screen to the buttons.",
 	"signIns.window.done": "Done",
 	"signIns.check.title": "Are you still signed in?",
 	"signIns.check.about": "This is the saved copy of {{name}}, opened fresh.",

@@ -8189,6 +8189,7 @@
 	"signIns.window.actsAsYou": "Ensuite, l'agent peut utiliser {{name}} en votre nom.",
 	"signIns.window.passwordHint": "Tapez un mot de passe uniquement ici, jamais sur le bureau de l'agent.",
 	"signIns.window.passkeys": "Les clés d'accès et les clés de sécurité ne fonctionnent pas dans cette fenêtre. Choisissez une autre façon de vous connecter.",
+	"signIns.window.keyboard": "Appuyez sur F6 pour passer de cet écran aux boutons.",
 	"signIns.window.done": "Terminé",
 	"signIns.check.title": "Êtes-vous toujours connecté ?",
 	"signIns.check.about": "Voici la copie enregistrée de {{name}}, ouverte à neuf.",

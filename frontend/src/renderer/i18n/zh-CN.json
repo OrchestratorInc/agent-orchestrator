@@ -7892,6 +7892,7 @@
 	"signIns.window.actsAsYou": "之后，智能体可以以你的身份使用 {{name}}。",
 	"signIns.window.passwordHint": "只在这里输入密码，切勿在智能体的桌面上输入。",
 	"signIns.window.passkeys": "通行密钥和安全密钥无法在此窗口中使用。请选择其他登录方式。",
+	"signIns.window.keyboard": "按 F6 可从此屏幕移到按钮。",
 	"signIns.window.done": "完成",
 	"signIns.check.title": "你仍处于登录状态吗？",
 	"signIns.check.about": "这是 {{name}} 的已保存副本，刚刚重新打开。",

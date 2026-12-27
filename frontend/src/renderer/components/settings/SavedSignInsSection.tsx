@@ -21,7 +21,7 @@ const KINDS = {
 /** What the person signed in to on a Cloud Desktop and saved for their own sessions in this project. */
 export function SavedSignInsSection({ orgId, projectId }: { orgId: string; projectId: string }) {
 	const { t, i18n } = useTranslation();
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const queryKey = ["cloud-saved-sign-ins", baseUrl, userId, orgId, projectId];
 	const list = useQuery({
@@ -30,7 +30,9 @@ export function SavedSignInsSection({ orgId, projectId }: { orgId: string; proje
 		retry: false,
 		queryFn: ({ signal }) => client.listSavedSignIns(orgId, projectId, { signal }),
 	});
-	const [removing, setRemoving] = useState<CloudCpSavedSignIn | "all">();
+	const [asked, setAsked] = useState<{ userId: string; what: CloudCpSavedSignIn | "all" }>();
+	const removing = asked?.userId === userId ? asked.what : undefined;
+	const setRemoving = (what?: CloudCpSavedSignIn | "all") => setAsked(what && { userId, what });
 	const remove = useMutation({
 		mutationFn: (what: CloudCpSavedSignIn | "all") => client.deleteSavedSignIns(orgId, projectId, what === "all" ? undefined : what.id),
 		onSuccess: (left) => {

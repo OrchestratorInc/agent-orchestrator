@@ -6,7 +6,7 @@ import type { CloudCpSessionSignIn } from "../lib/cloud-cp/types";
 
 const cloud = vi.hoisted(() => ({ listSessionSignIns: vi.fn(), stepSessionSignIn: vi.fn() }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, baseUrl: "https://cloud.test", ready: true }) }));
-vi.mock("./SignInScreen", () => ({ SignInScreen: () => <div data-testid="sign-in-screen" /> }));
+vi.mock("./SignInScreen", () => ({ SignInScreen: ({ onShown }: { onShown: (shown: boolean) => void }) => <button data-testid="sign-in-screen" onClick={() => onShown(true)} /> }));
 
 import { DesktopKeys } from "../lib/desktop-stream";
 import { SessionSignIns } from "./SessionSignIns";
@@ -71,6 +71,16 @@ describe("SessionSignIns", () => {
 		expect(screen.queryByTestId("sign-in-screen")).toBeNull();
 		await answer();
 		await waitFor(() => expect(steps()).toEqual([expect.objectContaining({ action })]));
+	});
+
+	it("takes no yes to the saved copy while the window shows nothing", async () => {
+		renderSignIns({ state: "checking" }, { check: { state: "loading" } });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		const yes = await screen.findByRole("button", { name: "Yes, save it" });
+		expect(yes).toBeDisabled();
+		await userEvent.click(screen.getByTestId("sign-in-screen"));
+		await userEvent.click(yes);
+		await waitFor(() => expect(steps()).toEqual([{ action: "check", windowId: "window-1", signedIn: true }]));
 	});
 
 	it("says at once that a sign-in can't be saved", async () => {

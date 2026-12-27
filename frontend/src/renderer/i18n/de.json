@@ -7910,6 +7910,7 @@
 	"signIns.window.actsAsYou": "Danach kann der Agent {{name}} in deinem Namen nutzen.",
 	"signIns.window.passwordHint": "Gib ein Passwort nur hier ein, nie auf dem Desktop des Agenten.",
 	"signIns.window.passkeys": "Passkeys und Sicherheitsschlüssel funktionieren in diesem Fenster nicht. Wähle eine andere Anmeldemethode.",
+	"signIns.window.keyboard": "Drücke F6, um von diesem Bildschirm zu den Schaltflächen zu wechseln.",
 	"signIns.window.done": "Fertig",
 	"signIns.check.title": "Bist du noch angemeldet?",
 	"signIns.check.about": "Das ist die gespeicherte Kopie von {{name}}, neu geöffnet.",

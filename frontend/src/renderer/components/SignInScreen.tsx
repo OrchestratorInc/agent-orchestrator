@@ -6,13 +6,16 @@ import { DesktopKeys, desktopPoint, readDesktopFrame } from "../lib/desktop-stre
 const RECONNECT_MS = 1_000;
 
 /** The live screen of a sign-in's private window. Nothing typed here is kept, logged or shown elsewhere in the app. */
-export function SignInScreen({ baseUrl, orgId, sessionId, signInId, onPage }: {
+export function SignInScreen({ baseUrl, orgId, sessionId, signInId, hintId, onLeave, onPage, onShown }: {
 	baseUrl: string;
 	orgId: string;
 	sessionId: string;
 	signInId: string;
+	hintId: string;
+	onLeave: () => void;
 	/** The address of the page open in the window, "" when it shows none. */
 	onPage: (address: string) => void;
+	onShown: (shown: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -22,6 +25,9 @@ export function SignInScreen({ baseUrl, orgId, sessionId, signInId, onPage }: {
 	const [shown, setShown] = useState(false);
 	const onPageRef = useRef(onPage);
 	onPageRef.current = onPage;
+	const onShownRef = useRef(onShown);
+	onShownRef.current = onShown;
+	useEffect(() => onShownRef.current(shown), [shown]);
 
 	const send = useCallback((message: Record<string, unknown>) => {
 		const socket = socketRef.current;
@@ -109,6 +115,7 @@ export function SignInScreen({ baseUrl, orgId, sessionId, signInId, onPage }: {
 		<div className="relative flex min-h-0 flex-1 items-center justify-center bg-muted">
 			<canvas
 				ref={canvasRef}
+				aria-describedby={hintId}
 				aria-label={t("signIns.window.screen")}
 				className="block h-auto max-h-full w-auto max-w-full object-contain outline-none"
 				data-testid="sign-in-screen"
@@ -121,6 +128,11 @@ export function SignInScreen({ baseUrl, orgId, sessionId, signInId, onPage }: {
 					event.stopPropagation();
 					if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return;
 					event.preventDefault();
+					if (event.key === "F6") {
+						release();
+						onLeave();
+						return;
+					}
 					if (!keysRef.current.type(event, send)) keysRef.current.down(event, send);
 				}}
 				onKeyUp={(event) => {
