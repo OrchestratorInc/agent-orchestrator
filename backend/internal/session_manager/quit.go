@@ -11,8 +11,8 @@ import (
 // StopAgentsForQuit releases processes without terminating sessions or removing
 // worktrees. An agent stopped mid-turn is recorded so the next launch resumes
 // it (see ResumeAfterQuit).
-func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
-	return m.stopAgentsForQuit(ctx, nil)
+func (m *Manager) StopAgentsForQuit(ctx context.Context, record func(domain.SessionID)) error {
+	return m.stopAgentsForQuit(ctx, nil, record)
 }
 
 // StopOrchestratorsForQuit is StopAgentsForQuit restricted to orchestrator
@@ -20,10 +20,10 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 func (m *Manager) StopOrchestratorsForQuit(ctx context.Context) error {
 	return m.stopAgentsForQuit(ctx, func(rec domain.SessionRecord) bool {
 		return rec.Kind == domain.KindOrchestrator
-	})
+	}, nil)
 }
 
-func (m *Manager) stopAgentsForQuit(ctx context.Context, keep func(domain.SessionRecord) bool) error {
+func (m *Manager) stopAgentsForQuit(ctx context.Context, keep func(domain.SessionRecord) bool, record func(domain.SessionID)) error {
 	records, err := m.store.ListAllSessions(ctx)
 	if err != nil {
 		return errors.Errorf("stop agents for quit: %w", err)
@@ -38,6 +38,9 @@ func (m *Manager) stopAgentsForQuit(ctx context.Context, keep func(domain.Sessio
 			continue
 		}
 		workers.Go(func() {
+			if record != nil {
+				record(rec.ID)
+			}
 			release, shellErr := m.suspendShellTerminals(ctx, rec.ID)
 			if release != nil {
 				defer release()

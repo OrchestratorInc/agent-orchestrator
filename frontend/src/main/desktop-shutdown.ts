@@ -23,9 +23,18 @@ async function ownedPort(options: DesktopDaemon): Promise<number | null> {
 	return info.port;
 }
 
-export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch): Promise<QuitRisk> {
+export type QuitCheck = QuitRisk & { workIds: Set<string> };
+
+export function needsQuitApproval(current: QuitCheck, approved?: QuitCheck): boolean {
+	if (current.incomplete && !approved?.incomplete) return true;
+	for (const id of current.workIds) if (!approved?.workIds.has(id)) return true;
+	return false;
+}
+
+export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch): Promise<QuitCheck> {
+	const workIds = new Set<string>();
 	const port = await ownedPort(options);
-	if (!port) return { sessions: [], incomplete: false };
+	if (!port) return { sessions: [], incomplete: false, workIds };
 	const signal = AbortSignal.timeout(1500);
 	const read = async <T>(query: string) => {
 		const response = await request(`http://127.0.0.1:${port}/api/v1/sessions${query}`, { signal });
@@ -45,19 +54,27 @@ export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch
 		const reading = readings.get(id);
 		readings.delete(id);
 		if (session?.isTerminated) return;
-		const tasks = (reading?.tasks ?? [])
-			.filter((task) => task.state === "running" || task.state === "paused")
-			.map((task) => task.description || task.id);
+		const tasks: string[] = [];
+		for (const task of reading?.tasks ?? []) {
+			if (task.state !== "running" && task.state !== "paused") continue;
+			workIds.add(JSON.stringify(["task", id, reading?.controllerGeneration, task.id, task.runId, task.startedAt]));
+			tasks.push(task.description || task.id);
+		}
 		const expectsTasks = session?.mode === "chat" && !session.hibernatedAt && !session.needsResume && session.status !== "exited";
 		const uncertain = (session && session.statusReadiness !== "ready") || (reading ? reading.availability !== "ready" : expectsTasks);
-		if (uncertain) incomplete = true;
-		else if (!tasks.length && !(session && TURN_MAY_BE_IN_FLIGHT.has(session.status))) return;
+		if (uncertain) {
+			incomplete = true;
+			workIds.add(JSON.stringify(["unknown", id]));
+		}
+		if (session && TURN_MAY_BE_IN_FLIGHT.has(session.status)) {
+			workIds.add(JSON.stringify(["turn", id, session.terminalGeneration, reading?.controllerGeneration, session.lastUserMessageAt]));
+		} else if (!tasks.length && !uncertain) return;
 		const title = session?.terminalTitle || session?.displayName || session?.issueId || id;
 		sessions.push({ id, title, tasks });
 	}
 	for (const session of [...(active ?? []), ...(subagents ?? [])]) checkSession(session.id, session);
 	for (const id of readings.keys()) checkSession(id);
-	return { sessions, incomplete };
+	return { sessions, incomplete, workIds };
 }
 
 export async function requestDesktopShutdown(options: DesktopDaemon & {

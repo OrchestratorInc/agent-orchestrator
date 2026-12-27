@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -43,7 +44,8 @@ type Supervisor struct {
 	armed        bool        // true once any connection has been accepted
 	pendingTimer *time.Timer // non-nil while grace countdown is running
 
-	fireOnce sync.Once
+	fireOnce       sync.Once
+	systemShutdown atomic.Bool
 }
 
 // New creates a Supervisor. grace is the delay before the callback fires after
@@ -103,6 +105,9 @@ func (s *Supervisor) Serve(ctx context.Context, ln net.Listener) error {
 		}
 
 		s.mu.Lock()
+		if s.liveCount == 0 {
+			s.systemShutdown.Store(false)
+		}
 		s.armed = true
 		s.liveCount++
 		// If a grace timer was pending (reconnect before grace elapsed), cancel it.
@@ -118,13 +123,17 @@ func (s *Supervisor) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// watchConn drains conn (reads into a scratch buffer) purely to detect close.
-// When read returns io.EOF or any error, the connection is gone.
+func (s *Supervisor) SystemShutdown() bool {
+	return s.systemShutdown.Load()
+}
+
 func (s *Supervisor) watchConn(conn net.Conn) {
-	// ponytail: 32-byte scratch buffer; we never process the payload.
-	scratch := make([]byte, 32)
+	var scratch [32]byte
 	for {
-		_, err := conn.Read(scratch)
+		n, err := conn.Read(scratch[:])
+		if n == 1 && scratch[0] == 'S' {
+			s.systemShutdown.Store(true)
+		}
 		if err != nil {
 			break
 		}

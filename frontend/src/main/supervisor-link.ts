@@ -11,6 +11,7 @@ const BACKOFF_MAX_MS = 2_000;
 
 export interface SupervisorLinkHandle {
 	readonly connected: boolean;
+	noteSystemShutdown(): void;
 	dispose(): void;
 }
 
@@ -18,8 +19,7 @@ export interface SupervisorLinkHandle {
  * Hold one client connection to the daemon's supervisor socket for the
  * lifetime of the Electron process. When this process exits for any reason
  * (Cmd+Q, crash, SIGKILL), the OS closes the fd. The daemon detects EOF and
- * self-stops after its ~5s grace period, leaving terminal sessions alive
- * for the next boot to adopt.
+ * self-stops after its ~5s grace period.
  *
  * Retry semantics: if the daemon has not created the socket yet (or restarts),
  * we reconnect with bounded exponential backoff so the link re-establishes
@@ -102,6 +102,9 @@ export function connectSupervisor(addr: string, opts?: { log?: (msg: string) => 
 	return {
 		get connected() {
 			return connected;
+		},
+		noteSystemShutdown() {
+			if (connected && socket?.writable) socket.write("S");
 		},
 		dispose() {
 			disposed = true;
