@@ -475,6 +475,11 @@ func (p *provisionProgress) startFetch(ctx context.Context) {
 	if i >= 0 && p.steps[i].Status == domain.SessionProvisionStepRunning {
 		return
 	}
+	for j := range p.steps {
+		if p.steps[j].Status == domain.SessionProvisionStepRunning {
+			p.steps[j].Status, p.steps[j].StartedAt = domain.SessionProvisionStepPending, nil
+		}
+	}
 	if i < 0 {
 		p.steps = append([]domain.SessionProvisionStep{{ID: domain.SessionProvisionStepFetch, Status: domain.SessionProvisionStepRunning, StartedAt: &now}}, p.steps...)
 	} else {
