@@ -15,6 +15,7 @@ import { replyQuote } from "../../../../../packages/shared/review/review-message
 import { cn } from "../../lib/utils";
 import { useReviewSentKeys, useReviewSentStore } from "../../stores/review-sent-store";
 import { AgentAvatar } from "../AgentAvatar";
+import { RutoIllustration } from "../illustrations/RutoIllustration";
 import { PRAvatar } from "../PRComments";
 import { PRCommentComposer } from "../PRCommentComposer";
 import { PRMarkdown } from "../PRMarkdown";
@@ -101,7 +102,10 @@ export function ReviewCommentsSection({
 	return (
 		<InspectorSection meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
 			{noPR ? (
-				<p className={cn(inspectorEmptyClass, "m-0")}>{t("inspector.review.commentsEmptyNoPR")}</p>
+				<div className="flex flex-col items-center px-5 py-6 text-center">
+					<RutoIllustration className="mb-3" scene="reviewComments" size="panel" />
+					<p className={cn(inspectorEmptyClass, "m-0 max-w-xs text-balance")}>{t("inspector.review.commentsEmptyNoPR")}</p>
+				</div>
 			) : loading && blocks.length === 0 ? (
 				<p className={cn(inspectorEmptyClass, "m-0")}>{t("inspector.loadingReviews")}</p>
 			) : (
