@@ -1,6 +1,7 @@
 package hermes
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,5 +57,51 @@ func TestRestoreDropsCreationOverridesLaunchKeeps(t *testing.T) {
 	}
 	if !slices.Contains(launch, "--model") || !slices.Contains(launch, "--reasoning") {
 		t.Fatalf("launch = %v, want creation overrides kept", launch)
+	}
+}
+
+// Gateway-era Hermes creates a titled session with its default model and then
+// exits with "creation overrides are unsupported on resume", so a launch with a
+// chosen model goes untitled and restore must still find that exact session.
+func TestGatewayHermesLaunchWithModelIsUntitledAndRestorable(t *testing.T) {
+	binary := fakeNativeBinary(t)
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v1.1.1'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, home := t.TempDir(), t.TempDir()
+	cfg := ports.LaunchConfig{DataDir: data, SessionID: "ao-1", WorkspacePath: "/workspace", Config: ports.AgentConfig{Model: "anthropic:claude-haiku-5-5", Effort: "low"}}
+	launch, err := New().GetLaunchCommand(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{binary, "chat", "--cli", "--in", "/workspace", "--model", "anthropic:claude-haiku-5-5", "--reasoning", "low"}; !slices.Equal(launch, want) {
+		t.Fatalf("launch = %v, want %v", launch, want)
+	}
+	env := map[string]string{}
+	New().AugmentRuntimeLaunchEnv(env, data, "ao-1", "launch-1")
+	if err := os.WriteFile(filepath.Join(sessionDir(data, "ao-1"), "native-home"), []byte(home), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := sql.Open("sqlite", filepath.Join(home, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`CREATE TABLE sessions(id TEXT PRIMARY KEY, title TEXT, started_at REAL);
+CREATE TABLE state_meta(key TEXT PRIMARY KEY, value TEXT);
+INSERT INTO sessions VALUES('other', 'Same folder', 32503680000), ('mine', 'Auto title', 32503680001), ('later', NULL, 32503680002);
+INSERT INTO state_meta VALUES
+('gateway.local_policy.v1:other', json_object('policy', json_object('client_env_json', json_object('PATH', '/bin')))),
+('gateway.local_policy.v1:mine', json_object('policy', json_object('client_env_json', json_object('NODE_AO_HERMES_LAUNCH', ?1)))),
+('gateway.local_policy.v1:later', json_object('policy', json_object('client_env_json', json_object('NODE_AO_HERMES_LAUNCH', ?1))))`, env["NODE_AO_HERMES_LAUNCH"]); err != nil {
+		t.Fatal(err)
+	}
+	restore, ok, err := New().GetRestoreCommand(t.Context(), ports.RestoreConfig{Config: cfg.Config, DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"}})
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if want := []string{binary, "chat", "--cli", "--in", "/workspace", "--continue", "mine"}; !slices.Equal(restore, want) {
+		t.Fatalf("restore = %v, want %v", restore, want)
 	}
 }

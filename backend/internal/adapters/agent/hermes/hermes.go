@@ -468,6 +468,22 @@ func rememberIdentity(path string) {
 	}
 }
 
+// launcherBanners holds the last qualified release banner each launcher printed.
+var launcherBanners sync.Map
+
+// titledLaunchTakesOverrides reports a release from before Hermes created sessions in its gateway
+// (0.22.1, reverted in 0.22.2, final from 0.22.3), where a new titled session kept the overrides.
+func titledLaunchTakesOverrides(launcher string) bool {
+	banner, _ := launcherBanners.Load(launcher)
+	line, _ := banner.(string)
+	m := nativeVersionLine.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	version := strings.Join(m[1:4], ".")
+	return strings.HasPrefix(version, "0.21.") || version == "0.22.0" || version == "0.22.2"
+}
+
 func forgetIdentity(path string) { confirmedIdentities.Delete(path) }
 
 // probeNativeVersion runs `hermes --version` and checks its banner. It reports
@@ -493,6 +509,7 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 		if root := launcherSourceRoot(path); root != "" && !sourceUnmodified(ctx, root) {
 			return false, fmt.Sprintf("source checkout %s is modified or its state could not be verified with git; Orchestrator qualifies only unmodified releases", root), false
 		}
+		launcherBanners.Store(path, firstLine)
 		return true, "", false
 	}
 	if err == nil && qualifiedSourceCheckout(ctx, path, firstLine) {
@@ -840,19 +857,35 @@ func (p *Plugin) sessionCommand(ctx context.Context, cfg ports.LaunchConfig, con
 	if err != nil {
 		return nil, err
 	}
-	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath, "--continue", conversation}
+	cmd := []string{binary, "chat", "--cli", "--in", cfg.WorkspacePath}
 	// Creation overrides ride only fresh launches. Hermes rejects them on
 	// resume — "Resume retains gateway session policy; creation overrides are
 	// unsupported on resume. -m/--model, --provider differ from this session's
 	// launch: resume without them and use /model after resuming to switch." —
 	// so a restore that carried a configured --model/--reasoning died at
 	// startup and the switch surfaced a dead terminal.
+	var overrides []string
 	if create {
-		cmd = append(cmd, "--create-if-missing")
-		agentbase.AppendModelFlag(&cmd, cfg.Config, "--model")
-		agentbase.AppendEffortFlag(&cmd, cfg.Config, "--reasoning")
+		agentbase.AppendModelFlag(&overrides, cfg.Config, "--model")
+		agentbase.AppendEffortFlag(&overrides, cfg.Config, "--reasoning")
 	}
+	// Hermes creates a titled session with its default model, then refuses the overrides as a resume change.
+	if len(overrides) == 0 || titledLaunchTakesOverrides(binary) {
+		cmd = append(cmd, "--continue", conversation)
+		if create {
+			cmd = append(cmd, "--create-if-missing")
+		}
+	}
+	cmd = append(cmd, overrides...)
 	return append(cmd, permissionArgs(cfg.Permissions)...), nil
+}
+
+func titlePrefix(id string) string {
+	safeID := titleUnsafe.ReplaceAllString(id, "-")
+	if len(safeID) > 64 {
+		safeID = safeID[:64]
+	}
+	return "ao-" + safeID + "-"
 }
 
 // newSessionTitle records a fresh native title for an AO launch. The random
@@ -863,11 +896,7 @@ func newSessionTitle(data, id string) (string, error) {
 	if _, err := rand.Read(suffix); err != nil {
 		return "", err
 	}
-	safeID := titleUnsafe.ReplaceAllString(id, "-")
-	if len(safeID) > 64 {
-		safeID = safeID[:64]
-	}
-	title := "ao-" + safeID + "-" + hex.EncodeToString(suffix)
+	title := titlePrefix(id) + hex.EncodeToString(suffix)
 	dir := sessionDir(data, id)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -876,6 +905,17 @@ func newSessionTitle(data, id string) (string, error) {
 		return "", err
 	}
 	return title, nil
+}
+
+// launchMarkerEnv travels in the NODE_* client environment Hermes freezes with each session it creates.
+const launchMarkerEnv = "NODE_AO_HERMES_LAUNCH"
+
+// AugmentRuntimeLaunchEnv marks the launch so an untitled conversation can still be found exactly.
+func (*Plugin) AugmentRuntimeLaunchEnv(env map[string]string, dataDir string, sessionID domain.SessionID, _ string) {
+	title, err := sessionTitle(dataDir, string(sessionID))
+	if err == nil && strings.HasPrefix(title, titlePrefix(string(sessionID))) {
+		env[launchMarkerEnv] = title
+	}
 }
 
 func sessionTitle(data, id string) (string, error) {
@@ -1617,6 +1657,11 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	return cmd, true, nil
 }
 
+const markedSessionQuery = `SELECT s.id FROM sessions s
+JOIN state_meta m ON m.key = 'gateway.local_policy.v1:' || s.id
+WHERE s.started_at >= ? AND json_extract(json_extract(m.value, '$.policy.client_env_json'), '$.` + launchMarkerEnv + `') = ?
+ORDER BY s.started_at LIMIT 1`
+
 // titledSessionID reads the native conversation AO titled for a session.
 // Compression continuations keep the root's lineage, which Hermes resolves on
 // resume; the root ID is the stable identity AO reports.
@@ -1633,6 +1678,13 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 	var nativeID string
 	err = db.QueryRowContext(ctx, "SELECT id FROM sessions WHERE title=? ORDER BY started_at LIMIT 1", title).Scan(&nativeID)
 	if errors.Is(err, sql.ErrNoRows) {
+		// The title is written right before launch, which spares reading older sessions' large policies.
+		if st, statErr := os.Stat(filepath.Join(sessionDir(data, id), "native-title")); statErr == nil {
+			launchedAt := float64(st.ModTime().UnixMilli()) / 1000
+			if db.QueryRowContext(ctx, markedSessionQuery, launchedAt, title).Scan(&nativeID) == nil {
+				return nativeID, nil
+			}
+		}
 		return "", errors.Errorf("hermes: native conversation %q not found; it may have been renamed or deleted in Hermes", title)
 	}
 	if err != nil {
