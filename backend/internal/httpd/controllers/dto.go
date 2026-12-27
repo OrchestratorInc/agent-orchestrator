@@ -4264,7 +4264,9 @@ type ProviderSwitchRequest struct {
 	ResumeTurnID string `json:"resumeTurnId,omitempty" maxLength:"200"`
 	// ResumeUsageLimit is ResumeTurnID for a caller that does not read the chat:
 	// it resumes the chat's latest request, or refuses the switch when that one
-	// did not stop at a usage limit. Message may be left out.
+	// did not stop at a usage limit. Message may be left out. For the agent already
+	// running, Model, Effort and PermissionMode change and the request runs again as
+	// one step, or nothing changes.
 	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 	// Message is sent to the new agent as its first turn once the switch
 	// completes, in the same request. Attachments are sent separately.
@@ -4281,7 +4283,9 @@ type ProviderSwitchResponse struct {
 	CancelledQueuedMessages int                              `json:"cancelledQueuedMessages,omitempty"`
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
 	SettingsUpdated         bool                             `json:"settingsUpdated,omitempty"`
-	Warnings                []string                         `json:"warnings,omitempty"`
+	// Resumed says the usage-limited request runs again on the agent already running.
+	Resumed  bool     `json:"resumed,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 	// SwitchPending says Message is queued behind the agent still working and the
 	// switch has not run yet. A retry of that message says so too.
 	SwitchPending bool `json:"switchPending,omitempty"`

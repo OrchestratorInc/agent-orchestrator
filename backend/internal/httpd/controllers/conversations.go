@@ -102,6 +102,7 @@ type turnAutoResumeService interface {
 type usageLimitResumeService interface {
 	UsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
 	ResumeUsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
+	ResumeWithPicks(context.Context, domain.SessionID, domain.ProviderSwitchRequest, []string) (domain.ProviderSwitchResult, bool, error)
 }
 
 type switchAndContinueService interface {
@@ -479,17 +480,25 @@ func (c *ConversationsController) resumeUsageLimit(w http.ResponseWriter, r *htt
 		return
 	}
 	turn, err := svc.ResumeUsageLimitedTurn(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
-	if errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_USAGE_LIMIT_NOT_HELD", err.Error(), nil)
-		return
-	}
 	if err != nil {
-		writeConversationRetryError(w, r, err)
+		writeUsageLimitResumeError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, RetryTurnResponse{
 		TurnID: turn.ID, ProviderTurnID: turn.ProviderTurnID, State: turn.State,
 	})
+}
+
+func writeUsageLimitResumeError(w http.ResponseWriter, r *http.Request, err error) {
+	var refusal *domain.ProviderSwitchError
+	switch {
+	case errors.As(err, &refusal):
+		writeProviderSwitchError(w, r, err)
+	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_USAGE_LIMIT_NOT_HELD", chatsvc.ErrNoUsageLimitedTurn.Error(), nil)
+	default:
+		writeConversationRetryError(w, r, err)
+	}
 }
 
 func (c *ConversationsController) setTurnAutoResume(w http.ResponseWriter, r *http.Request) {

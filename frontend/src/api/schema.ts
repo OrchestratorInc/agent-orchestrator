@@ -12757,6 +12757,7 @@ export interface components {
             cancelledQueuedMessages?: number;
             failedPendingApprovals?: boolean;
             message?: components["schemas"]["SendConversationMessageResponse"];
+            resumed?: boolean;
             settingsUpdated?: boolean;
             state?: components["schemas"]["ProviderSwitchState"];
             status: string;

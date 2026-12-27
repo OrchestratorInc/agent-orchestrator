@@ -51,6 +51,7 @@ type sessionSwitchResponse struct {
 
 type sessionSwitchAnswer struct {
 	sessionSwitchResponse
+	Resumed bool `json:"resumed"`
 	Message *struct {
 		State string `json:"state"`
 	} `json:"message"`
@@ -130,9 +131,12 @@ pending approvals, and switches anyway. On a Chat settings change, --force stops
 the current turn so the next one runs on the new settings.
 
 --resume also picks up the request a usage limit stopped. A new agent gets it in
-full in its handoff note, and the same agent runs it again ahead of the messages
-queued behind it. It works for Chat sessions, keeps every queued message, and
-does not go with --force. With no agent or setting to change, it only resumes. To keep the agent and change its account instead, run
+full in its handoff note. The same agent runs it again on the new --model,
+--effort or --permission, ahead of the messages queued behind it; if it cannot,
+nothing changes. It works for Chat sessions, keeps every queued message, and
+does not go with --force. With no agent or setting to change, it only resumes.
+Without --resume, changing the settings does not run the stopped request. To
+keep the agent and change its account instead, run
 ao account switch <id> <account-id> --resume.
 
 An Orchestrator V2 orchestrator switches only itself and its own workers, and a
@@ -150,6 +154,7 @@ Run ao agent ls for the agents you can switch to.`,
   ao session switch ao-12 --model opus --effort high
   ao session switch ao-12 codex --model gpt-6.1-sol --effort low --permission accept-edits
   ao session switch ao-12 codex --resume
+  ao session switch ao-12 --model sonnet --resume
   ao session switch --from claude codex --force -m "Claude is down. Take over."`,
 		Args: func(_ *cobra.Command, args []string) error {
 			low, high := 1, 2
@@ -204,6 +209,9 @@ Run ao agent ls for the agents you can switch to.`,
 					out = io.Discard
 				}
 				var result sessionSwitchResult
+				if res.Session.IsTerminated && opts.resume {
+					return fmt.Errorf("%s has ended, so nothing changed: restore it with ao session restore %[1]s, then rerun this", id)
+				}
 				if res.Session.IsTerminated && agent == res.Session.Harness && opts.permission == "" && (opts.model != "" || opts.effort != "") {
 					result, err = ctx.restoreOnPicks(cmd.Context(), out, id, agent, opts)
 				} else {
@@ -354,7 +362,7 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 		TargetHarness: agent, IdempotencyKey: uuid.NewString(),
 		Model: opts.model, Effort: opts.effort,
 		PermissionMode: opts.permission, Force: opts.force,
-		ResumeUsageLimit: handOver, Message: message,
+		ResumeUsageLimit: opts.resume, Message: message,
 	}, &answer, nil, 0)
 	result := answer.sessionSwitchResponse
 	var responseErr apiResponseError
@@ -374,7 +382,11 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 		line := fmt.Sprintf("switched %s to %s", id, agent)
 		if result.SettingsUpdated {
 			line = fmt.Sprintf("updated %s on %s: %s", id, agent, picks)
-		} else if picks != "" {
+		} else if answer.Resumed {
+			switched.Outcome = "resumed"
+			line = fmt.Sprintf("%s is already on %s", id, agent)
+		}
+		if picks != "" && !result.SettingsUpdated {
 			line += " with " + picks
 		}
 		if _, err := fmt.Fprintln(out, line+result.stopped()); err != nil {
@@ -402,10 +414,13 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 	default:
 		return switched, err
 	}
-	if handOver {
+	if handOver || answer.Resumed || (opts.resume && answer.Message != nil) {
 		switched.Resumed = true
-		if _, err := fmt.Fprintf(out, "resumed the usage-limited request of %s\n", id); err != nil || message == nil {
+		if _, err := fmt.Fprintf(out, "resumed the usage-limited request of %s\n", id); err != nil {
 			return switched, err
+		}
+		if message == nil || answer.Resumed {
+			return c.messageAfterSwitch(ctx, out, id, opts.message, switched)
 		}
 		if answer.Message == nil {
 			return switched, fmt.Errorf("%w; send it with ao send", errMessageNotSent)
@@ -454,9 +469,6 @@ func (c *commandContext) restoreOnPicks(ctx context.Context, out io.Writer, id, 
 	}
 	if _, err := fmt.Fprintf(out, "restored %s on %s: %s\n", id, agent, opts.picks()); err != nil {
 		return restored, err
-	}
-	if opts.resume {
-		return c.resumeAfterSwitch(ctx, out, id, agent, opts.message, restored)
 	}
 	return c.messageAfterSwitch(ctx, out, id, opts.message, restored)
 }

@@ -448,6 +448,16 @@ func (s usageLimitedChatService) ResumeUsageLimitedTurn(ctx context.Context, id 
 	return s.UsageLimitedTurn(ctx, id)
 }
 
+func (s usageLimitedChatService) ResumeWithPicks(_ context.Context, _ domain.SessionID, request domain.ProviderSwitchRequest, _ []string) (domain.ProviderSwitchResult, bool, error) {
+	if request.TargetHarness != domain.HarnessClaudeCode {
+		return domain.ProviderSwitchResult{}, false, nil
+	}
+	if request.Model == "taken" {
+		return domain.ProviderSwitchResult{}, true, chatsvc.ErrNoUsageLimitedTurn
+	}
+	return domain.ProviderSwitchResult{SettingsUpdated: true}, true, nil
+}
+
 func TestProviderSwitchResumesTheUsageLimitedRequest(t *testing.T) {
 	for _, tc := range []struct {
 		body    string
@@ -470,7 +480,16 @@ func TestProviderSwitchResumesTheUsageLimitedRequest(t *testing.T) {
 			t.Errorf("%s = %d %s, sent %q, request %+v", tc.body, status, body, svc.sent.Text, svc.switchRequest)
 		}
 	}
-	status, body := providerSwitchRouteRequest(t, usageLimitedChatService{&fakeConversationService{}, false}, http.MethodPost, "/sessions/p1-1/conversation/usage-limit/resume", "")
+	same := usageLimitedChatService{&fakeConversationService{}, true}
+	status, body := providerSwitchRouteRequest(t, same, http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"claude-code","idempotencyKey":"k1","model":"opus","resumeUsageLimit":true}`)
+	if status != http.StatusOK || !bytes.Contains(body, []byte(`"settingsUpdated":true,"resumed":true`)) || same.sent.Text != "" {
+		t.Errorf("same agent = %d %s, sent %q", status, body, same.sent.Text)
+	}
+	status, body = providerSwitchRouteRequest(t, same, http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"claude-code","idempotencyKey":"k1","model":"taken","resumeUsageLimit":true}`)
+	if status != http.StatusConflict || !bytes.Contains(body, []byte("CHAT_USAGE_LIMIT_NOT_HELD")) {
+		t.Errorf("same agent, resumed meanwhile = %d %s", status, body)
+	}
+	status, body = providerSwitchRouteRequest(t, usageLimitedChatService{&fakeConversationService{}, false}, http.MethodPost, "/sessions/p1-1/conversation/usage-limit/resume", "")
 	if status != http.StatusConflict || !bytes.Contains(body, []byte("CHAT_USAGE_LIMIT_NOT_HELD")) {
 		t.Errorf("resume with nothing limited = %d %s", status, body)
 	}

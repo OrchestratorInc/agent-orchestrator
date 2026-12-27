@@ -421,9 +421,21 @@ the new settings.
 `--resume` is for a worker stopped at its usage limit. The new agent gets the
 stopped request in its handoff note and carries on with it, and messages queued
 behind it are kept. It does not go with `--force` or `--from`. With no agent or
-setting named, it runs the stopped request again where the session is. To keep
-the agent and change its account, use `ao account switch <id> <account-id>
---resume` ([account.md](account.md)).
+setting named, it runs the stopped request again where the session is.
+
+With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
+the change and runs the stopped request on it once, ahead of the messages queued
+behind it. If either cannot be done, neither is. A model outside the agent's
+list is refused, and so is a session that has ended: restore it first. Running
+the same command again after it worked is refused and changes nothing.
+
+Without `--resume`, changing the settings does not run the stopped request. On
+this machine it keeps waiting for its limit to reset, with the messages behind
+it. A Cloud worker moved to another model loses that scheduled retry, and the
+messages behind it run.
+
+To keep the agent and change its account, use
+`ao account switch <id> <account-id> --resume` ([account.md](account.md)).
 
 If a switch times out or its answer is lost, it may still complete. Check
 `ao session get <id>` before you run it or send its message again.
@@ -474,6 +486,11 @@ ao session switch mer-3 codex --model gpt-6.1-sol --effort low --permission acce
 ```bash
 # mer-3 hit its Claude limit: carry on in Codex
 ao session switch mer-3 codex --resume
+```
+
+```bash
+# mer-3 hit one model's limit: run the stopped request on another model
+ao session switch mer-3 --model sonnet --resume
 ```
 
 ```bash

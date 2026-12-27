@@ -510,9 +510,22 @@ func TestSessionSwitchResume(t *testing.T) {
 		t.Fatalf("timed out: calls = %+v err = %v", calls, err)
 	}
 
-	calls, _, err = run(t, 0, "", none, "--model", "opus", "--resume", "-m", "go on")
-	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != nil || calls.resumes != 1 || len(calls.sends) != 1 {
+	calls, out, err = run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = `{"status":"ok","settingsUpdated":true,"resumed":true}` }, "--model", "opus", "--resume", "-m", "go on")
+	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != true || calls.switches[0]["message"] != nil || calls.resumes != 0 || len(calls.sends) != 1 {
 		t.Fatalf("new model: calls = %+v err = %v", calls, err)
+	}
+	if !strings.Contains(out, "updated demo-1 on claude-code: model opus\nresumed the usage-limited request of demo-1\nsent message to demo-1") {
+		t.Fatalf("new model: out = %q", out)
+	}
+
+	calls, _, err = run(t, http.StatusConflict, "CHAT_USAGE_LIMIT_NOT_HELD", none, "--model", "opus", "--resume", "-m", "go on")
+	if err == nil || calls.resumes != 0 || len(calls.sends) != 0 {
+		t.Fatalf("new model refused: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.terminated = true }, "--model", "opus", "--resume")
+	if err == nil || !strings.Contains(err.Error(), "ao session restore demo-1") || len(calls.switches)+len(calls.restores)+calls.resumes != 0 {
+		t.Fatalf("ended session: calls = %+v err = %v", calls, err)
 	}
 
 	calls, _, err = run(t, 0, "", none, "--resume")

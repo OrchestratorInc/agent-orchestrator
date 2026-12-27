@@ -1034,3 +1034,107 @@ func TestResumeUsageLimitedTurnRunsTheRequestOnceAheadOfTheQueue(t *testing.T) {
 		t.Fatalf("provider received %v, want the queue after the resumed request", got)
 	}
 }
+
+func TestResumeWithPicksRunsTheRequestOnTheNewModelOrChangesNothing(t *testing.T) {
+	ctx := t.Context()
+	pick := func(turn domain.ConversationTurn, model string) domain.ProviderSwitchRequest {
+		return domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, Model: model, Effort: "high", ResumeTurnID: turn.ID}
+	}
+	settings := func(t *testing.T, h *harness) domain.ConversationSettings {
+		t.Helper()
+		controller, err := h.svc.ControllerForOwner(domain.SessionConversationOwner(testSession))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return controller.Settings()
+	}
+
+	t.Run("ahead of the queue, once", func(t *testing.T) {
+		h := newHarnessForHarness(t, domain.HarnessCodex)
+		source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
+		approval := settings(t, h).ApprovalMode
+		var wg sync.WaitGroup
+		var changed atomic.Int32
+		for _, model := range []string{"model-b", "model-c"} {
+			wg.Go(func() {
+				if _, same, err := h.svc.ResumeWithPicks(ctx, testSession, pick(source, model), nil); !same {
+					t.Errorf("%s: treated as another agent", model)
+				} else if err == nil {
+					changed.Add(1)
+				} else if !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+					t.Errorf("%s: %v", model, err)
+				}
+			})
+		}
+		wg.Wait()
+		retry, err := h.st.LatestAutoResumeTurn(ctx, source.ConversationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := settings(t, h); changed.Load() != 1 || retry.RetryOfTurnID != source.ID || retry.Model != got.Model || got.ReasoningEffort != "high" || got.ApprovalMode != approval {
+			t.Fatalf("%d switches went through: retry %+v, settings %+v", changed.Load(), retry, got)
+		}
+		if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "finish this task" {
+			t.Fatalf("provider received %v, want the limited prompt again before the queue", got)
+		}
+		assertTurnStaysQueued(t, h, "queued note")
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: retry.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+		h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 3 })
+		before := settings(t, h)
+		if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, pick(source, "model-d"), nil); !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+			t.Fatalf("a late retry = %v", err)
+		}
+		if got := h.conv.sentTexts(); settings(t, h) != before || len(got) != 3 || !strings.Contains(got[2], "queued note") {
+			t.Fatalf("a late retry changed %+v to %+v, provider received %v", before, settings(t, h), got)
+		}
+	})
+
+	t.Run("a refused resume keeps the settings", func(t *testing.T) {
+		h := newHarnessForHarness(t, domain.HarnessCodex)
+		source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
+		before := settings(t, h)
+		var refusal *domain.ProviderSwitchError
+		if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, pick(source, "model-x"), []string{"model-x is not listed"}); !errors.As(err, &refusal) || settings(t, h) != before || len(h.conv.sentTexts()) != 1 {
+			t.Fatalf("an unlisted model: %v, settings %+v", err, settings(t, h))
+		}
+		if err := h.svc.ArmChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, pick(source, "model-b"), nil); err == nil {
+			t.Fatal("resumed while the chat was being handed over")
+		}
+		if settings(t, h) != before || len(h.conv.sentTexts()) != 1 {
+			t.Fatalf("settings %+v, want %+v; provider received %v", settings(t, h), before, h.conv.sentTexts())
+		}
+		h.svc.AbortChatHandoff(testSession)
+		assertTurnStaysQueued(t, h, "queued note")
+		if _, _, err := h.svc.ResumeWithPicks(ctx, testSession, pick(source, "model-b"), nil); err != nil {
+			t.Fatalf("resume after the refusal: %v", err)
+		}
+	})
+
+	t.Run("the change alone leaves the request waiting for its reset", func(t *testing.T) {
+		h := newHarnessForHarness(t, domain.HarnessCodex)
+		source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
+		request := pick(source, "model-b")
+		request.ResumeTurnID = ""
+		if result, err := h.svc.SwitchProviderReport(ctx, testSession, request); err != nil || !result.SettingsUpdated {
+			t.Fatalf("change = %+v %v", result, err)
+		}
+		after, err := h.st.TurnByID(ctx, source.ID)
+		if err != nil || after.UsageLimit == nil || after.UsageLimit.AutoResume != source.UsageLimit.AutoResume || len(h.conv.sentTexts()) != 1 {
+			t.Fatalf("limited turn = %+v %v, provider received %v", after.UsageLimit, err, h.conv.sentTexts())
+		}
+		assertTurnStaysQueued(t, h, "queued note")
+	})
+
+	t.Run("another agent is left to the switch", func(t *testing.T) {
+		h := newHarnessForHarness(t, domain.HarnessCodex)
+		source := failUsageLimitedTurnBehindQueue(t, h, "queued note")
+		request := pick(source, "model-b")
+		request.TargetHarness = domain.HarnessClaudeCode
+		if _, same, err := h.svc.ResumeWithPicks(ctx, testSession, request, nil); same || err != nil || len(h.conv.sentTexts()) != 1 {
+			t.Fatalf("another agent = %v %v, provider received %v", same, err, h.conv.sentTexts())
+		}
+	})
+}
