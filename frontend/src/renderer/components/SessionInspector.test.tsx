@@ -9619,10 +9619,9 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Juno"]);
     expect(screen.queryByRole("tab", { name: "Summary" })).not.toBeInTheDocument();
     expect(screen.getByTestId("bot-face")).toBeInTheDocument();
-    // Its own sections stay, under the bot's details.
+    // The bot's account is in its Quick Details, not under its details here.
     expect(screen.getByTestId("bot-details")).toBeInTheDocument();
-    expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
-    expect(screen.getByTestId("bot-details").compareDocumentPosition(screen.getByTestId("session-account-summary")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId("session-account-summary")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
     expect(screen.getByTestId("inspector-launcher-item-summary")).toHaveTextContent("Juno");

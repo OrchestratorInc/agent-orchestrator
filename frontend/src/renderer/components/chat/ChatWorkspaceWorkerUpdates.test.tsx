@@ -2232,6 +2232,16 @@ describe("Orchestrator V2 chat", () => {
 				expect(within(turns[1]!).getByRole("button", { name: /undo|roll back/i })).toBeInTheDocument();
 			});
 
+			it("shows the reply to an answer given while the wake that asked still runs", () => {
+				const unanswered = { ...busy, id: "t3-ask", sequence: 41, activityKind: "mcp_tool", status: "completed", summary: "ao: ask_user", detail: { content: [{ type: "content", content: { type: "text", text: "The user has not answered yet." } }] } } as ConversationActivity;
+				const asking = [wake, unanswered, question("t3", 45, "accept")];
+				const view = show(settled([...asking, later(60, reply("t3", 6, "Which one should I use?"))]));
+				expect(screen.queryByText("Which one should I use?")).not.toBeInTheDocument();
+				view.unmount();
+				show(settled([...asking, answered(50), later(60, reply("t3", 6, "Using A from here."))]));
+				expect(screen.getByText("Using A from here.")).toBeInTheDocument();
+			});
+
 			it("goes quiet again once the answer has its reply", () => {
 				show(running("t3", [...chat, answered(50), later(60, reply("t3", 6, "Using A from here.")), later(70, busy)]));
 				expect(screen.getByText("Using A from here.")).toBeInTheDocument();
