@@ -42,6 +42,8 @@ const NOT_SAVED: Record<string, ParseKeys> = {
 };
 
 const canSignIn = (signIn: CloudCpSessionSignIn) => signIn.state === "asked" && signIn.problem !== "not_private";
+/** "npm" for the command "npm login --registry=…", which the card's title and the list show whole. */
+const shortName = ({ kind, name }: CloudCpSessionSignIn) => (kind === "command" ? name.split(" ")[0]! : name);
 const problemText = (problem: string, t: TFunction) => t(PROBLEMS[problem] ?? "signIns.problem.windowFailed");
 
 type View = "waiting" | "window" | "check" | "keepsPassword" | "notSaved" | "problem" | "closed";
@@ -182,7 +184,7 @@ function SignInCard({ signIn, busy, failure, onContinue, onDecline, onOpen }: {
 				{signIn.problem && !started ? <p className="text-pretty text-foreground">{problemText(signIn.problem, t)}</p> : null}
 				{started || canSignIn(signIn) ? (
 					<>
-						<p className="text-pretty text-muted-foreground">{started ? t("signIns.card.started") : t("signIns.card.note", { name: signIn.name })}</p>
+						<p className="text-pretty text-muted-foreground">{started ? t("signIns.card.started") : t("signIns.card.note", { name: shortName(signIn) })}</p>
 						<SignInWarnings signIn={signIn} />
 					</>
 				) : null}
@@ -216,7 +218,7 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 	const [save, setSave] = useState(false);
 	const [page, setPage] = useState("");
 	const live = view === "window" || view === "check";
-	const { name } = signIn;
+	const name = shortName(signIn);
 	const giveUp = () => {
 		if (view !== "notSaved" && view !== "problem") onStep({ action: "close" });
 		onHide();
@@ -276,6 +278,12 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 						</div>
 						<p>{t("signIns.window.actsAsYou", { name })} {t("signIns.window.passwordHint")}</p>
 						<SignInWarnings signIn={signIn} />
+						{signIn.problem && !busy ? (
+							<p role="alert" className="flex min-w-0 items-start gap-1.5 text-foreground">
+								<TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-caution" />
+								<span className="min-w-0 text-pretty">{problemText(signIn.problem, t)}</span>
+							</p>
+						) : null}
 					</div>
 				) : null}
 				<div className={settingsDialogFooterClass}>

@@ -8,6 +8,7 @@ const cloud = vi.hoisted(() => ({ listSessionSignIns: vi.fn(), stepSessionSignIn
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, baseUrl: "https://cloud.test", ready: true }) }));
 vi.mock("./SignInScreen", () => ({ SignInScreen: () => <div data-testid="sign-in-screen" /> }));
 
+import { DesktopKeys } from "../lib/desktop-stream";
 import { SessionSignIns } from "./SessionSignIns";
 
 let server: CloudCpSessionSignIn;
@@ -53,6 +54,13 @@ describe("SessionSignIns", () => {
 		await waitFor(() => expect(steps()).toEqual([{ action: "open" }, { action: "finish", save: false }]));
 	});
 
+	it("says why the window is still open after Done", async () => {
+		renderSignIns({ state: "open" }, { finish: { state: "open", problem: "nothing_found" } });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Done" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was signed in when you pressed Done.");
+	});
+
 	it.each([
 		["Escape", () => userEvent.keyboard("{Escape}"), "close"],
 		["the yes", () => userEvent.click(screen.getByRole("button", { name: "Give it for this session" })), "allow"],
@@ -73,5 +81,27 @@ describe("SessionSignIns", () => {
 		await userEvent.click(screen.getByRole("button", { name: "OK" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(steps()).toEqual([{ action: "check", signedIn: false }]);
+	});
+});
+
+describe("DesktopKeys.type", () => {
+	const press = (key: string, code: string, held: Partial<Record<"ctrlKey" | "altKey" | "metaKey", boolean>> = {}, altGraph = false) =>
+		({ key, code, repeat: false, ctrlKey: false, altKey: false, metaKey: false, ...held, getModifierState: () => altGraph });
+
+	it("types what the person's own keyboard says, whatever is held to get it", () => {
+		const keys = new DesktopKeys();
+		const sent: unknown[] = [];
+		const send = (message: Record<string, unknown>) => void sent.push(message);
+		keys.down(press("Shift", "ShiftLeft"), send);
+		expect(keys.type(press("/", "Digit7"), send)).toBe(true);
+		expect(sent).toEqual([
+			{ type: "key", key: "Shift", down: true },
+			{ type: "key", key: "Shift", down: false },
+			{ type: "paste", text: "/" },
+			{ type: "key", key: "Shift", down: true },
+		]);
+		expect(keys.type(press("@", "KeyQ", { ctrlKey: true, altKey: true }, true), send)).toBe(true);
+		expect(keys.type(press("a", "KeyA", { ctrlKey: true }), send)).toBe(false);
+		expect(keys.type(press("Tab", "Tab"), send)).toBe(false);
 	});
 });

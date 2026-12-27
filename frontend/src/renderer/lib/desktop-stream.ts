@@ -1,3 +1,5 @@
+import { isMacPlatform } from "./platform";
+
 const FRAME_HEADER_BYTES = 20;
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Fn"]);
 
@@ -52,6 +54,21 @@ export class DesktopKeys {
 		if (this.pressed.has(code)) return;
 		this.pressed.set(code, event.key);
 		send({ type: "key", key: event.key, down: true });
+	}
+
+	/**
+	 * Types a character as itself: pressed as a key, it lands where a US keyboard has it, and AltGr+Q arrives as 2.
+	 * False for a key that types nothing and for a shortcut.
+	 */
+	type(event: KeyPress & { altKey: boolean; ctrlKey: boolean; getModifierState: (key: "AltGraph") => boolean }, send: SendInput): boolean {
+		if (event.key === "CapsLock") return true;
+		if ([...event.key].length !== 1 || event.metaKey) return false;
+		if (!event.getModifierState("AltGraph") && (event.ctrlKey || (event.altKey && !isMacPlatform()))) return false;
+		const held = [...this.pressed.values()].filter((key) => MODIFIER_KEYS.has(key));
+		for (const key of held) send({ type: "key", key, down: false });
+		send({ type: "paste", text: event.key });
+		for (const key of held) send({ type: "key", key, down: true });
+		return true;
 	}
 
 	up(event: KeyPress, send: SendInput): void {

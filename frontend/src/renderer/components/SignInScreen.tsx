@@ -121,7 +121,7 @@ export function SignInScreen({ baseUrl, orgId, sessionId, signInId, onPage }: {
 					event.stopPropagation();
 					if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return;
 					event.preventDefault();
-					keysRef.current.down(event, send);
+					if (!keysRef.current.type(event, send)) keysRef.current.down(event, send);
 				}}
 				onKeyUp={(event) => {
 					event.preventDefault();
