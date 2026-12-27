@@ -135,6 +135,7 @@ export function BoardSessionCardAdapter({
 	onOpenArtifacts,
 	onShare,
 	onTerminate,
+	scopeLabel,
 	session,
 }: {
 	backgroundTasks?: ReactNode;
@@ -149,6 +150,7 @@ export function BoardSessionCardAdapter({
 	/** Opens the share dialog for this session; set only where this person can share it. */
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
+	scopeLabel?: string;
 	session: WorkspaceSession;
 	/** The people in this session when it is shared. */
 	participants?: readonly SessionPerson[];
@@ -167,6 +169,7 @@ export function BoardSessionCardAdapter({
 			onOpenArtifacts={onOpenArtifacts}
 			onShare={onShare}
 			onTerminate={onTerminate}
+			scopeLabel={scopeLabel}
 			session={session}
 		/>
 	);
@@ -263,6 +266,7 @@ function DesktopSessionCard({
 	onOpenPR,
 	onShare,
 	onTerminate,
+	scopeLabel,
 	session,
 	still = false,
 }: {
@@ -282,6 +286,7 @@ function DesktopSessionCard({
 	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
+	scopeLabel?: string;
 	session: WorkspaceSession;
 	participants?: readonly SessionPerson[];
 	me?: string;
@@ -438,7 +443,14 @@ function DesktopSessionCard({
 				url: prBrowserUrl(pr),
 			}))}
 			renderAvatar={(provider) => <AgentAvatar provider={provider} />}
-			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
+			tag={
+				scopeLabel || session.cloud?.requestedBy ? (
+					<span className="flex min-w-0 items-center gap-1.5">
+						{scopeLabel ? <span className="truncate font-sans text-caption text-muted-foreground" data-testid="board-card-scope">{scopeLabel}</span> : null}
+						{session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : null}
+					</span>
+				) : undefined
+			}
 			session={
 				hideTerminatedStatus
 					? hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))

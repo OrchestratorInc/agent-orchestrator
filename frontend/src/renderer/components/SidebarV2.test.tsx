@@ -1273,8 +1273,9 @@ describe("Sessions and orchestrators", () => {
 		expect(document.querySelector("[data-sidebar-brand]")).toBeNull();
 		const toolbar = document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
 		const buttons = within(toolbar).getAllByRole("button");
-		expect(buttons[0]).toHaveAccessibleName("Automations");
-		expect(buttons[1]).toHaveAccessibleName("Artifacts");
+		expect(buttons[0]).toHaveAccessibleName("Board");
+		expect(buttons[1]).toHaveAccessibleName("Automations");
+		expect(buttons[2]).toHaveAccessibleName("Artifacts");
 		expect(within(toolbar).queryByRole("button", { name: /^Devices/ })).toBeNull();
 		expect(buttons.at(-2)).toHaveAccessibleName("Usage");
 		expect(buttons.at(-1)).toHaveAccessibleName("Search");
@@ -1286,6 +1287,8 @@ describe("Sessions and orchestrators", () => {
 		expect(footer.querySelector('[data-telemetry-id="sidebar.settings"]')).toHaveAccessibleName("Settings");
 		expect(within(footer).queryByRole("button", { name: "Automations" })).toBeNull();
 
+		await user.click(within(toolbar).getByRole("button", { name: "Board" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/board" });
 		await user.click(within(toolbar).getByRole("button", { name: "Usage" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/usage" });
 		await user.click(within(toolbar).getByRole("button", { name: "Search" }));

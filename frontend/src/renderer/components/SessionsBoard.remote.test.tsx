@@ -45,10 +45,18 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useRemoteHostWorkspacesQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId] ? [mocks.workspaces[hostId]] : undefined, isError: false,
 	}),
+	useRemoteWorkspaces: () => ({
+		data: Object.values(mocks.workspaces),
+		loadedProjectHostIds: [],
+		loadedSessionHostIds: [],
+		failedHostIds: [],
+		pendingHostIds: [],
+		refetch: vi.fn(),
+	}),
 	useCloudProjectsQuery: () => ({ data: undefined }),
 }));
 vi.mock("../hooks/useBoardPresentation", () => ({
-	useBoardPresentation: () => ({ showStartup: true, showWelcome: false, showProjectEmpty: false, workspaceStartupState: "error" }),
+	useBoardPresentation: () => ({ showStartup: false, showWelcome: false, showProjectEmpty: false, workspaceStartupState: "ready" }),
 }));
 vi.mock("../hooks/useProjectOrchestratorAction", () => ({
 	useProjectOrchestratorAction: () => ({
@@ -235,4 +243,27 @@ it("sends a refused device to the host settings instead of retrying", () => {
 	fireEvent.click(screen.getByRole("button", { name: "Edit Azure box" }));
 	expect(openGlobalSettings).toHaveBeenCalledWith("remoteHosts", { preserveProject: true });
 	expect(mocks.retryRemoteHosts).not.toHaveBeenCalled();
+});
+
+it("aggregates local and remote hosts on the global board with distinct keys, scope tags, and host-scoped navigation", () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	clients.push(client);
+	render(
+		<QueryClientProvider client={client}>
+			<TooltipProvider><SessionsBoard includeRemoteHosts /></TooltipProvider>
+		</QueryClientProvider>,
+	);
+	expect(screen.getByText("Local worker")).toBeVisible();
+	expect(screen.getByText("Fix login")).toBeVisible();
+	expect(screen.getByText("Fix billing")).toBeVisible();
+	expect(screen.getAllByTestId("board-card-scope").map((node) => node.textContent)).toEqual([
+		"Todo App",
+		"Todo App · Host box-a",
+		"Todo App · Host box-b",
+	]);
+	fireEvent.click(screen.getByRole("button", { name: "Fix billing" }));
+	expect(mocks.navigate).toHaveBeenCalledWith({
+		to: "/host/$hostId/project/$projectId/session/$sessionId",
+		params: { hostId: "box-b", projectId: "shared", sessionId: "worker-1" },
+	});
 });
