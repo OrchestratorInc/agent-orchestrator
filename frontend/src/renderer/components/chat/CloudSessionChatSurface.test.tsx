@@ -5962,6 +5962,29 @@ AssertionError: expected refusal telemetry to match
 		await waitFor(() => expect(texts()).toEqual(["Latest", "Live"]));
 	});
 
+	it("starts a reopened chat's stream where its cache ended even when the read lands first, so the panels miss nothing", async () => {
+		const event = (sequence: number, type: string): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, payload: { text: `Message ${sequence}`, turnId: `turn-${sequence}` }, createdAt: session.updatedAt });
+		cloudSetup.baseUrl = "https://cloud.test";
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+		cloudMocks.listChatEvents.mockReset().mockImplementation(async (_org: string, _session: string, query: { after?: number }) =>
+			({ events: query.after === 1 ? [event(2, "workspace.changed"), event(3, "chat.user_message")] : [], hasMore: false, nextAfter: 3, hasOlder: false, nextBefore: 1 }));
+		const openStream = vi.spyOn(aoBridge.cloudCp, "openStream").mockResolvedValue({ streamId: "stream-1" });
+		vi.spyOn(aoBridge.cloudCp, "onStreamEvent").mockReturnValue(() => undefined);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const eventsKey = ["cloud-chat-events", "org-1", session.id];
+		queryClient.setQueryData(eventsKey, [event(1, "chat.user_message")]);
+		const heldAtOpen: (number | undefined)[] = [];
+		openStream.mockImplementation(async () => {
+			heldAtOpen.push(queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey)?.at(-1)?.sequence);
+			return { streamId: "stream-1" };
+		});
+		const view = render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+		onTestFinished(() => { view.unmount(); cloudSetup.baseUrl = ""; vi.restoreAllMocks(); });
+		await waitFor(() => expect(openStream).toHaveBeenCalled());
+		expect(heldAtOpen[0]).toBe(3);
+		expect(JSON.stringify(openStream.mock.calls[0])).toContain("after=1&");
+	});
+
 	it("reads a plan refusal only in the shape the control plane reports it", () => {
 		const tool = (activityKind: string, status: string, detail: Record<string, unknown>) =>
 			({ kind: "activity", id: "a", activityKind, status, detail }) as unknown as Parameters<typeof planRefusalCode>[0];

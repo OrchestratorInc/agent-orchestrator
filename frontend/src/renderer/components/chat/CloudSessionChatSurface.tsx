@@ -642,14 +642,17 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	const queryClient = useQueryClient();
 	const batch = useRef<{ key: string; events: CloudCpClientEvent[]; timer?: number }>({ key: "", events: [] });
 	const catchUpUntil = useRef(0);
+	/** The newest event cached as the chat opened, until its stream is up. */
+	const openedAfter = useRef<number>(undefined);
 	const streamKey = `${orgId ?? ""}|${sessionId}`;
 	useEffect(() => {
 		catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
+		openedAfter.current = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId])?.at(-1)?.sequence;
 		return () => {
 			if (batch.current.timer !== undefined) window.clearTimeout(batch.current.timer);
 			batch.current = { key: "", events: [] };
 		};
-	}, [enabled, streamKey]);
+	}, [enabled, orgId, queryClient, sessionId, streamKey]);
 	const onEvent = useCallback((event: CloudCpClientEvent) => {
 		if (!orgId || event.sessionId !== sessionId || typeof event.sequence !== "number") return;
 		if (batch.current.key !== streamKey) batch.current = { key: streamKey, events: [] };
@@ -673,16 +676,18 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		pending.timer ??= window.setTimeout(flush, STREAM_FLUSH_MS);
 	}, [orgId, queryClient, sessionId, streamKey]);
 	// Before the poll's first page there is nothing to resume from, and the
-	// poll loads the history: the stream waits for it.
+	// poll loads the history: the stream waits for it. A reopened chat starts
+	// where its cache ended, so the panels sharing the stream miss nothing.
 	const resumeAfter = useCallback(() => {
 		const loaded = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId]);
-		return loaded ? loaded.at(-1)?.sequence ?? 0 : "loading" as const;
+		return loaded ? openedAfter.current ?? loaded.at(-1)?.sequence ?? 0 : "loading" as const;
 	}, [orgId, queryClient, sessionId]);
 	const open = useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
 	// A reopened stream reads the chat again, so a turn that ended while it was down cannot stay running.
 	const openedFor = useRef<string>(undefined);
 	useEffect(() => {
 		if (!open || !orgId) return;
+		openedAfter.current = undefined;
 		if (openedFor.current === streamKey) {
 			catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
 			void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
