@@ -1,6 +1,7 @@
 // The Projects tab on an Orchestrator V2 machine: its orchestrators as a
 // messaging list (face, name, a one-line preview, time, unread), newest first,
 // and every other project as it was. Pure, so the rules are unit-tested.
+import { withoutWakeTag } from "../../../shared/chat/wake-tags";
 import { hostedRowKey, type HostedProjectRow } from "../hostedRows";
 import type { OrchestratorMode } from "../orchestratorMode";
 import { orchestratorState } from "../orchestratorView";
@@ -26,8 +27,6 @@ export type OrchestratorListRow = {
 
 const PREVIEW_MAX = 140;
 
-/** The daemon's mark on a reply meant for the digest. */
-const DIGEST_MARKER = /^\s*\[digest\]\s*/i;
 const HTML_COMMENT = /<!--[\s\S]*?(?:--!?>|$)/g;
 const URL_PATTERN = /\b[a-z][a-z\d+.-]*:\/\/[^\s<>"'()[\]]*[^\s<>"'()[\].,;:!?]/gi;
 // A sentence ends at . ! ? or … (and any closing quote or bracket) before the next one's capital or digit.
@@ -65,7 +64,7 @@ function tableRowText(line: string): string {
  * shows, in plain words. A lead-in ending in ":" runs on into what follows it.
  */
 export function previewLine(text: string): string {
-	const lines = text.replace(DIGEST_MARKER, "").replace(HTML_COMMENT, " ").split(/\n+/).filter((line) => !/^\s*(?:```|~~~|[-*_|:\s]+$)/.test(line)).map(tableRowText).map(plainLine).filter((line) => /[\p{L}\p{N}]/u.test(line));
+	const lines = withoutWakeTag(text).replace(HTML_COMMENT, " ").split(/\n+/).filter((line) => !/^\s*(?:```|~~~|[-*_|:\s]+$)/.test(line)).map(tableRowText).map(plainLine).filter((line) => /[\p{L}\p{N}]/u.test(line));
 	const start = lines[0] ?? "";
 	const said = start.endsWith(":") && lines[1] ? `${start} ${lines[1]}` : start;
 	const end = SENTENCE_END.exec(said);

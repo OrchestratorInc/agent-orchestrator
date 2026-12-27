@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // A chat row's line is the person's prompt until the agent replies, then the
@@ -147,6 +148,72 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	expect("tell delivered", "Checkout is blocked.")
 	turn("4", domain.MessageOriginHuman, "> **[Digest]** Nothing new since the merge.")
 	expect("digest-marked reply in the user's turn", "Checkout is blocked.")
+	turn("silent", domain.MessageOriginHuman, "[silent] Nothing here needs them.")
+	expect("silent reply", "Checkout is blocked.")
 	turn("5", domain.MessageOriginHuman, "Nothing new since the merge.")
 	expect("plain reply in the user's turn", "Nothing new since the merge.")
+
+	open := func(n string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		prompt := domain.ConversationMessage{ID: "wake-" + n, Text: "Why you woke: a worker reported", Origin: domain.MessageOriginAutomation}
+		if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", prompt, "turn-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.BindTurnToProvider(ctx, "turn-wake-"+n, "provider-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-"+n, domain.ConversationActivity{
+			ID: "card-" + n, Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, Summary: "Merge now?",
+			Detail: json.RawMessage(`{"message":"PR #12 is green.","schema":{"options":[{"const":"Wait"}]}}`), ProviderItemID: "card-" + n,
+		}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say := func(n, text string) {
+		t.Helper()
+		if err := s.AppendAssistantDelta(ctx, conversation.ID, "item-wake-"+n, "provider-wake-"+n, text, "reply-wake-"+n, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open("6")
+	say("6", "Should I merge now?")
+	expect("reply repeating an open question card", "Nothing new since the merge.")
+	if card, err := s.OpenQuestionText(ctx, "turn-wake-6"); err != nil || card != "Merge now?\nPR #12 is green.\nWait" {
+		t.Fatalf("open card = %q, %v; want its question, context and options", card, err)
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-6", domain.ConversationActivity{
+		ID: "steer-6", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "Status?", ProviderItemID: "steer-6",
+		Detail: json.RawMessage(`{"event":"steer","origin":"automation","authoredByUser":true,"senderSessionId":"bot-2"}`),
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("the user's message, sent through a session, joined it", "Should I merge now?")
+	if err := s.SettleTurn(ctx, conversation.ID, "provider-wake-6", domain.TurnStateCompleted, "", at); err != nil {
+		t.Fatal(err)
+	}
+
+	at = at.Add(time.Minute)
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", domain.ConversationMessage{ID: "u7", Text: "Status?", Origin: domain.MessageOriginHuman}, "turn-wake-7", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindTurnToProvider(ctx, "turn-wake-7", "provider-wake-7", at); err != nil {
+		t.Fatal(err)
+	}
+	say("7", "[n")
+	expect("start of a tag", "Should I merge now?")
+	say("7", "ote] All green.")
+	expect("bracketed text that is no tag", "[note] All green.")
+	at = at.Add(time.Minute)
+	results := domain.ConversationMessage{ID: "sub", Text: "Why you woke: Research finished.\n\n" + orchestratorv2.SubagentNote, Origin: domain.MessageOriginAutomation}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", results, "turn-sub", at); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"turn-sub": true, "turn-wake-6": false} {
+		if got, err := s.TurnFromSubagent(ctx, id); err != nil || got != want {
+			t.Fatalf("TurnFromSubagent(%s) = %v, %v; want %v", id, got, err, want)
+		}
+	}
+	turn("8", domain.MessageOriginHuman, "[silent](https://x.dev) is documented.")
+	expect("a link that reads like a tag", "[silent](https://x.dev) is documented.")
 }

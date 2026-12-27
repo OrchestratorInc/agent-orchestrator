@@ -3792,6 +3792,30 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	opacity: 1;
 }
 
+@media (forced-colors: active) {
+	:where([data-testid="settings-page"] [data-keyboard-focus], [data-sidebar-settings-nav] [data-keyboard-focus]):focus-visible {
+		outline-color: Highlight !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) {
+		forced-color-adjust: none;
+		color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"])[data-keyboard-focus]:focus-visible {
+		outline-color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) * {
+		color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) > [data-nav-row-highlight] {
+		forced-color-adjust: none;
+		background-color: Highlight !important;
+	}
+}
+
 /* Project label/icon go foreground whenever the project's pill is lit, including
    when the pointer or keyboard focus is on a trailing action outside the nav button. */
 [data-project-drag-row][data-focus-visible-within] :is([data-project-label], [data-project-folder-visual]) {
@@ -10280,7 +10304,7 @@ html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], .s
 }
 
 /* Heights: 32px fields, 28px compact and search fields. */
-html[data-new-desktop-ui] :is(.settings-field-control:not(textarea), [data-slot="select-trigger"]:not([data-size="auto"], [data-field]), [data-field="field"]) {
+html[data-new-desktop-ui] :is(.settings-field-control:not(textarea), [data-slot="select-trigger"]:not([data-size="auto"], [data-size="wrap"], [data-field]), [data-field="field"]) {
 	height: var(--size-control-form);
 }
 
