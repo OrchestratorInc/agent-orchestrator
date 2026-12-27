@@ -21,6 +21,7 @@ type ServerFrame = {
 	error?: string;
 	replayBoundary?: boolean;
 	attach?: number;
+	inputRefused?: boolean;
 };
 
 // ---- pure framing helpers (unit-tested in terminal-mux.test.ts) ----
@@ -141,6 +142,8 @@ export type TerminalMuxPool = {
 };
 
 const PING_INTERVAL_MS = 20_000;
+// Daemons before inputRefused send only this text for a refused write.
+const LEGACY_INPUT_REFUSED_ERROR = "session input is disabled while an exclusive session operation is in progress";
 const MAX_INPUT_CHUNK_BYTES = 32 * 1024;
 
 function subscribeById<T>(map: Map<string, Set<T>>, id: string, listener: T): () => void {
@@ -224,6 +227,11 @@ export function createTerminalMux(url: string, WebSocketImpl: typeof WebSocket =
 		if (frame.ch !== "terminal") return;
 		if (frame.type === "error") {
 			const message = frame.error ?? "unknown terminal error";
+			// One refused keystroke leaves the pane attached; failing it would leave it ignoring all input.
+			if (frame.inputRefused || message === LEGACY_INPUT_REFUSED_ERROR) {
+				console.warn("[terminal] input refused", message);
+				return;
+			}
 			if (frame.id !== undefined) {
 				errorListeners.get(frame.id)?.forEach((listener) => listener(message));
 			} else {

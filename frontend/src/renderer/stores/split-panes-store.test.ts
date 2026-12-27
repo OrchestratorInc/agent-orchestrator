@@ -31,4 +31,18 @@ describe("split panes store", () => {
 		useSplitPanesStore.getState().removeTab("sess-1", "sh-1");
 		expect(window.localStorage.getItem(SPLIT_GROUPS_STORAGE_KEY)).toBeNull();
 	});
+
+	it("keeps layouts another window saved when this one writes", () => {
+		useSplitPanesStore.getState().splitBeside("sess-1", "session", "sh-1", "right");
+		const other = JSON.parse(window.localStorage.getItem(SPLIT_GROUPS_STORAGE_KEY) ?? "{}");
+		other["sess-2"] = [{ id: "g2", root: { type: "split", dir: "row", ratio: 0.5, a: { type: "leaf", key: "session" }, b: { type: "leaf", key: "sh-9" } } }];
+		window.localStorage.setItem(SPLIT_GROUPS_STORAGE_KEY, JSON.stringify(other));
+		window.dispatchEvent(new StorageEvent("storage", { key: SPLIT_GROUPS_STORAGE_KEY }));
+		expect(useSplitPanesStore.getState().groupsBySession["sess-2"]).toBeDefined();
+
+		useSplitPanesStore.getState().splitBeside("sess-1", "sh-1", "sh-3", "bottom");
+		const saved = JSON.parse(window.localStorage.getItem(SPLIT_GROUPS_STORAGE_KEY) ?? "{}");
+		expect(leafKeys(saved["sess-2"][0].root)).toEqual(["session", "sh-9"]);
+		expect(leafKeys(saved["sess-1"][0].root)).toEqual(["session", "sh-1", "sh-3"]);
+	});
 });

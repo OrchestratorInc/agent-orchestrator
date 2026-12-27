@@ -578,8 +578,8 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 			if !reflect.DeepEqual(opener.input.Argv, want) {
 				t.Fatalf("argv = %v, want %v", opener.input.Argv, want)
 			}
-			if tc.agent == "opencode-v2" && (opener.input.Env["OPENCODE_DB"] != "opencode.db" ||
-				opener.input.Env["XDG_DATA_HOME"] != filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home")) {
+			if _, overridesXDG := opener.input.Env["XDG_DATA_HOME"]; tc.agent == "opencode-v2" && (overridesXDG ||
+				opener.input.Env["OPENCODE_DB"] != filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home", "opencode", "opencode.db")) {
 				t.Fatal("native logout would not affect the isolated accounts")
 			}
 			if result.Action != "logout" || result.Terminal.HandleID != "logout-terminal" || result.TerminalInput != "" || opener.input.InitialInput != "" {

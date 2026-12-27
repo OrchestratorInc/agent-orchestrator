@@ -2,7 +2,8 @@ import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
-import type { CloudCpEnsureChatResult, CloudCpProjectRepository } from "../lib/cloud-cp/types";
+import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
+import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
@@ -11,7 +12,7 @@ import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useSwitchOpenedCloudProjectToV2 } from "./useCloudOrchestratorMode";
-import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { cloudProjectsQueryKey, cloudSessionsQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type OrchestratorIdentityView = components["schemas"]["OrchestratorIdentityView"];
 export type ProjectRepo = components["schemas"]["WorkspaceRepo"];
@@ -127,6 +128,18 @@ export function useRemoveProjectRepo(projectId: string, target: OrchestratorTarg
 }
 
 const ENSURE_CHAT_POLL_MS = 2_000;
+const ENSURE_CHAT_RETRIES = 6;
+const ENSURE_CHAT_RETRY_MAX_MS = 16_000;
+
+function ensureChatFailureIsTransient(error: unknown): boolean {
+	if (!(error instanceof CloudCpError) || error instanceof CloudCpAuthError) return false;
+	return error.status === 0 || error.status === 404 || error.status === 408 || error.status === 409 || error.status === 425 || error.status === 429 || error.status >= 500;
+}
+
+function ensureChatRetryDelay(attempt: number, error: unknown): number {
+	const backoff = Math.min(1_000 * 2 ** attempt, ENSURE_CHAT_RETRY_MAX_MS);
+	return error instanceof CloudCpError && error.retryAfterMs ? Math.max(backoff, error.retryAfterMs) : backoff;
+}
 
 /**
  * Brings the project's orchestrator to Chat and keeps asking while a switch
@@ -157,8 +170,17 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 				// (config.orchestrator) when it names one.
 				const connections = await client.listUserProviderConnections().then((answer) => answer.providerConnections, () => []);
 				const harness = selectCloudOrchestratorHarness(connections);
-				const result = cloudEnsureChatResult(await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}));
-				if (result.state === "ready") void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+				const answer = await client.ensureChatOrchestrator(target.cloudOrgId, projectId, harness ? { harness } : {}).catch((error: unknown) => {
+					throw error instanceof CloudCpError ? error : new CloudCpError(error instanceof Error ? error.message : String(error), { status: 0, cause: error });
+				});
+				const result = cloudEnsureChatResult(answer);
+				if (result.state === "ready") {
+					const sessionId = result.session?.id;
+					const listed = queryClient.getQueriesData<CloudCpSession[]>({ queryKey: cloudSessionsQueryKey })
+						.some(([, sessions]) => sessions?.some((session) => session.id === sessionId));
+					const projects = queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+					if (sessionId && !listed) await Promise.allSettled([projects, queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey })]);
+				}
 				return result;
 			}
 			const { data, error } = await clientForSessionHost(target.hostId).POST("/api/v1/projects/{id}/orchestrator/ensure-chat", { params: { path: { id: projectId } } });
@@ -167,7 +189,8 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 			return data;
 		},
 		enabled: enabled && Boolean(projectId),
-		retry: false,
+		retry: (failures, error) => Boolean(target.cloudOrgId) && failures < ENSURE_CHAT_RETRIES && ensureChatFailureIsTransient(error),
+		retryDelay: ensureChatRetryDelay,
 		refetchOnWindowFocus: false,
 		refetchInterval: (query) => {
 			const state = query.state.data?.state;
@@ -180,7 +203,19 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
  * A new orchestrator's name, look token and, when one was picked or written, its objective. A picked ready objective
  * keeps its setup even when the user adds to its text.
  */
-export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string };
+/** The agent a new orchestrator runs on, with the model (or launch mode) and effort it starts with; empty ones are the agent's own. */
+export type OrchestratorAgentPick = { harness: string; model: string; mode: string; effort: string };
+export type NewOrchestratorInput = { name: string; color: string; objective?: string; objectiveTemplate?: string; agent?: OrchestratorAgentPick };
+
+/** A project config's orchestrator role for the picked agent, sending only what was set. */
+export function orchestratorRoleConfig(agent: OrchestratorAgentPick, cloud = false) {
+	const agentConfig = {
+		...(agent.model ? { model: agent.model } : {}),
+		...(agent.mode && !cloud ? { mode: agent.mode } : {}),
+		...(agent.effort ? { effort: agent.effort } : {}),
+	};
+	return { agent: agent.harness, ...(Object.keys(agentConfig).length ? { agentConfig } : {}) };
+}
 
 /**
  * Creates a project for a new orchestrator: an Orchestrator-owned root with no
@@ -190,10 +225,10 @@ export type NewOrchestratorInput = { name: string; color: string; objective?: st
 export function useCreateOrchestratorProject(hostId?: string) {
 	const queryClient = useQueryClient();
 	return useMutation({
-		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
+		mutationFn: async ({ name, color, objective, objectiveTemplate, agent }: NewOrchestratorInput) => {
 			const template = objectiveTemplate ? { objectiveTemplate } : {};
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects", {
-				body: { path: "", name, repos: [], config: { identity: { color, setUp: true, ...(objective ? { objective, ...template } : {}) } } },
+				body: { path: "", name, repos: [], config: { identity: { name, color, setUp: true, ...(objective ? { objective, ...template } : {}) }, ...(agent ? { orchestrator: orchestratorRoleConfig(agent) } : {}) } },
 			});
 			if (error) throw error;
 			return data.project.id;
@@ -211,7 +246,7 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 	const queryClient = useQueryClient();
 	const { client } = useCloudCp(Boolean(orgId));
 	return useMutation({
-		mutationFn: async ({ name, color, objective, objectiveTemplate }: NewOrchestratorInput) => {
+		mutationFn: async ({ name, color, objective, objectiveTemplate, agent }: NewOrchestratorInput) => {
 			if (!orgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 			let template = {};
 			if (objective && objectiveTemplate) {
@@ -219,7 +254,7 @@ export function useCreateCloudOrchestrator(orgId: string | undefined) {
 				const me = await client.me();
 				if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)) template = { objectiveTemplate };
 			}
-			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}) });
+			const { project } = await client.createOrchestrator(orgId, { name, color, ...(objective ? { objective, ...template } : {}), ...(agent ? { config: { orchestrator: orchestratorRoleConfig(agent, true) } } : {}) });
 			return project.id;
 		},
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),

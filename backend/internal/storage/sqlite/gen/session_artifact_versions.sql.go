@@ -13,8 +13,9 @@ import (
 )
 
 const countSessionArtifactVersionsBySHA = `-- name: CountSessionArtifactVersionsBySHA :one
-SELECT COUNT(*) FROM session_artifact_versions
-WHERE session_id = ?1 AND sha256 = ?2
+SELECT COUNT(*) FROM session_artifact_versions AS v
+JOIN session_artifacts AS a ON a.id = v.artifact_id
+WHERE a.session_id = ?1 AND v.sha256 = ?2
 `
 
 type CountSessionArtifactVersionsBySHAParams struct {
@@ -31,7 +32,10 @@ func (q *Queries) CountSessionArtifactVersionsBySHA(ctx context.Context, arg Cou
 
 const deleteSessionArtifactPathVersions = `-- name: DeleteSessionArtifactPathVersions :many
 DELETE FROM session_artifact_versions
-WHERE session_id = ?1 AND path = ?2
+WHERE artifact_id = (
+    SELECT a.id FROM session_artifacts AS a
+    WHERE a.session_id = ?1 AND a.path = ?2
+)
 RETURNING sha256
 `
 
@@ -63,31 +67,19 @@ func (q *Queries) DeleteSessionArtifactPathVersions(ctx context.Context, arg Del
 	return items, nil
 }
 
-const deleteSessionArtifactVersions = `-- name: DeleteSessionArtifactVersions :exec
-DELETE FROM session_artifact_versions
-WHERE session_id = ?1
-`
-
-func (q *Queries) DeleteSessionArtifactVersions(ctx context.Context, sessionID domain.SessionID) error {
-	_, err := q.db.ExecContext(ctx, deleteSessionArtifactVersions, sessionID)
-	return err
-}
-
 const deleteSessionArtifactVersionsBelow = `-- name: DeleteSessionArtifactVersionsBelow :many
 DELETE FROM session_artifact_versions
-WHERE session_id = ?1 AND path = ?2
-  AND version < ?3
+WHERE artifact_id = ?1 AND version < ?2
 RETURNING sha256
 `
 
 type DeleteSessionArtifactVersionsBelowParams struct {
-	SessionID  domain.SessionID
-	Path       string
+	ArtifactID string
 	MinVersion int64
 }
 
 func (q *Queries) DeleteSessionArtifactVersionsBelow(ctx context.Context, arg DeleteSessionArtifactVersionsBelowParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, deleteSessionArtifactVersionsBelow, arg.SessionID, arg.Path, arg.MinVersion)
+	rows, err := q.db.QueryContext(ctx, deleteSessionArtifactVersionsBelow, arg.ArtifactID, arg.MinVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -111,15 +103,14 @@ func (q *Queries) DeleteSessionArtifactVersionsBelow(ctx context.Context, arg De
 
 const insertSessionArtifactVersion = `-- name: InsertSessionArtifactVersion :one
 INSERT INTO session_artifact_versions (
-    session_id, path, version, sha256, size, content_type, mtime, created_at, source, harness, restored_from
+    artifact_id, version, sha256, size, content_type, mtime, created_at, source, harness, restored_from
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING session_id, path, version, sha256, size, content_type, mtime, created_at, source, harness, restored_from
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING artifact_id, version, sha256, size, content_type, mtime, created_at, source, harness, restored_from
 `
 
 type InsertSessionArtifactVersionParams struct {
-	SessionID    domain.SessionID
-	Path         string
+	ArtifactID   string
 	Version      int64
 	Sha256       string
 	Size         int64
@@ -133,8 +124,7 @@ type InsertSessionArtifactVersionParams struct {
 
 func (q *Queries) InsertSessionArtifactVersion(ctx context.Context, arg InsertSessionArtifactVersionParams) (SessionArtifactVersion, error) {
 	row := q.db.QueryRowContext(ctx, insertSessionArtifactVersion,
-		arg.SessionID,
-		arg.Path,
+		arg.ArtifactID,
 		arg.Version,
 		arg.Sha256,
 		arg.Size,
@@ -147,8 +137,7 @@ func (q *Queries) InsertSessionArtifactVersion(ctx context.Context, arg InsertSe
 	)
 	var i SessionArtifactVersion
 	err := row.Scan(
-		&i.SessionID,
-		&i.Path,
+		&i.ArtifactID,
 		&i.Version,
 		&i.Sha256,
 		&i.Size,
@@ -163,36 +152,42 @@ func (q *Queries) InsertSessionArtifactVersion(ctx context.Context, arg InsertSe
 }
 
 const listLatestSessionArtifactVersions = `-- name: ListLatestSessionArtifactVersions :many
-SELECT v.session_id, v.path, v.version, v.sha256, v.size, v.content_type, v.mtime, v.created_at, v.source, v.harness, v.restored_from FROM session_artifact_versions AS v
-WHERE v.session_id = ?1
+SELECT v.artifact_id, v.version, v.sha256, v.size, v.content_type, v.mtime, v.created_at, v.source, v.harness, v.restored_from, a.path FROM session_artifact_versions AS v
+JOIN session_artifacts AS a ON a.id = v.artifact_id
+WHERE a.session_id = ?1
   AND v.version = (
       SELECT MAX(m.version) FROM session_artifact_versions AS m
-      WHERE m.session_id = v.session_id AND m.path = v.path
+      WHERE m.artifact_id = v.artifact_id
   )
-ORDER BY v.path
+ORDER BY a.path
 `
 
-func (q *Queries) ListLatestSessionArtifactVersions(ctx context.Context, sessionID domain.SessionID) ([]SessionArtifactVersion, error) {
+type ListLatestSessionArtifactVersionsRow struct {
+	SessionArtifactVersion SessionArtifactVersion
+	Path                   string
+}
+
+func (q *Queries) ListLatestSessionArtifactVersions(ctx context.Context, sessionID domain.SessionID) ([]ListLatestSessionArtifactVersionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listLatestSessionArtifactVersions, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SessionArtifactVersion{}
+	items := []ListLatestSessionArtifactVersionsRow{}
 	for rows.Next() {
-		var i SessionArtifactVersion
+		var i ListLatestSessionArtifactVersionsRow
 		if err := rows.Scan(
-			&i.SessionID,
+			&i.SessionArtifactVersion.ArtifactID,
+			&i.SessionArtifactVersion.Version,
+			&i.SessionArtifactVersion.Sha256,
+			&i.SessionArtifactVersion.Size,
+			&i.SessionArtifactVersion.ContentType,
+			&i.SessionArtifactVersion.Mtime,
+			&i.SessionArtifactVersion.CreatedAt,
+			&i.SessionArtifactVersion.Source,
+			&i.SessionArtifactVersion.Harness,
+			&i.SessionArtifactVersion.RestoredFrom,
 			&i.Path,
-			&i.Version,
-			&i.Sha256,
-			&i.Size,
-			&i.ContentType,
-			&i.Mtime,
-			&i.CreatedAt,
-			&i.Source,
-			&i.Harness,
-			&i.RestoredFrom,
 		); err != nil {
 			return nil, err
 		}
@@ -208,9 +203,10 @@ func (q *Queries) ListLatestSessionArtifactVersions(ctx context.Context, session
 }
 
 const listSessionArtifactVersions = `-- name: ListSessionArtifactVersions :many
-SELECT session_id, path, version, sha256, size, content_type, mtime, created_at, source, harness, restored_from FROM session_artifact_versions
-WHERE session_id = ?1 AND path = ?2
-ORDER BY version DESC
+SELECT v.artifact_id, v.version, v.sha256, v.size, v.content_type, v.mtime, v.created_at, v.source, v.harness, v.restored_from FROM session_artifact_versions AS v
+JOIN session_artifacts AS a ON a.id = v.artifact_id
+WHERE a.session_id = ?1 AND a.path = ?2
+ORDER BY v.version DESC
 `
 
 type ListSessionArtifactVersionsParams struct {
@@ -228,8 +224,7 @@ func (q *Queries) ListSessionArtifactVersions(ctx context.Context, arg ListSessi
 	for rows.Next() {
 		var i SessionArtifactVersion
 		if err := rows.Scan(
-			&i.SessionID,
-			&i.Path,
+			&i.ArtifactID,
 			&i.Version,
 			&i.Sha256,
 			&i.Size,
@@ -256,16 +251,11 @@ func (q *Queries) ListSessionArtifactVersions(ctx context.Context, arg ListSessi
 const nextSessionArtifactVersion = `-- name: NextSessionArtifactVersion :one
 SELECT CAST(COALESCE(MAX(version), 0) + 1 AS INTEGER) AS next_version
 FROM session_artifact_versions
-WHERE session_id = ?1 AND path = ?2
+WHERE artifact_id = ?1
 `
 
-type NextSessionArtifactVersionParams struct {
-	SessionID domain.SessionID
-	Path      string
-}
-
-func (q *Queries) NextSessionArtifactVersion(ctx context.Context, arg NextSessionArtifactVersionParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, nextSessionArtifactVersion, arg.SessionID, arg.Path)
+func (q *Queries) NextSessionArtifactVersion(ctx context.Context, artifactID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nextSessionArtifactVersion, artifactID)
 	var next_version int64
 	err := row.Scan(&next_version)
 	return next_version, err

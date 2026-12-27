@@ -133,6 +133,15 @@ function createCommentMode(notify, zoomOf) {
       var found = [].filter.call(alike, function (el) { return signatureOf(el) === signature; });
       return found.length === 1 ? found[0] : null;
     }
+    // An element by its path on a page known to be the one it was picked on, as `where` describes it; null for one with another name.
+    function elementByPath(path, where) {
+      var el = path.split(">").slice(1).reduce(function (box, step) {
+        var at = step.split(":"), position = 0;
+        return box && [].find.call(box.children, function (child) { return child.localName.toLowerCase() === at[0].toLowerCase() && ++position === Number(at[1]); });
+      }, document.body);
+      var name = where.split("\"")[1];
+      return el && (!name || nameOf(el).replace(/"/g, "'").indexOf(name) === 0) ? el : null;
+    }
     function showPickBox(el) {
       hovered = el;
       if (!el) { pickBox.style.display = "none"; return; }
@@ -355,6 +364,13 @@ function createCommentMode(notify, zoomOf) {
       place.matches = starts.length;
       return range;
     }
+    function alikeOf(el) {
+      return Array.from(document.body.getElementsByTagName(el.localName));
+    }
+    // The element now at a mark's path, unless the mark's own was removed: then it was already there beside it, or one fewer of its kind is left.
+    function redrawn(place, el) {
+      return el && place.alike && (place.alike.indexOf(el) >= 0 || alikeOf(el).length !== place.alike.length) ? null : el;
+    }
     // Where a mark is now, or was last while its text or element is gone or not displayed; null until first displayed.
     function placeOf(mark, index) {
       var key = mark.path || mark.quote, place = places.get(mark.id);
@@ -367,10 +383,11 @@ function createCommentMode(notify, zoomOf) {
       }
       var range = mark.path ? null : findPlaced(place, mark.quote, index);
       if (mark.path && !(place.element && place.element.isConnected)) {
-        // By its signature alone: a path may lead to another element now, and a wrong pin is worse than none.
-        place.element = mark.signature ? elementBySignature(mark.path.split(">").pop().split(":")[0], mark.signature) : null;
+        // By its signature alone, unless the host says (with `where`) that the page has not changed: a path may lead to another element now, and a wrong pin is worse than none.
+        place.element = typeof mark.where === "string" ? redrawn(place, elementByPath(mark.path, mark.where)) : mark.signature ? elementBySignature(mark.path.split(">").pop().split(":")[0], mark.signature) : null;
       }
       var live = range || (place.element && place.element.isConnected ? place.element : null);
+      if (mark.path && live) place.alike = alikeOf(live);
       var rect = live && live.getBoundingClientRect();
       if (rect && (rect.width || rect.height)) {
         place.box = inRoot(rect);
@@ -612,6 +629,8 @@ function createCommentMode(notify, zoomOf) {
       var pick = { text: text, name: text ? "" : nameOf(el), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) };
       if (!text) {
         pick.path = pathOf(el);
+        // What a published link's page takes for its text (an SVG's own styles, say), one past the 200 it hashes: a space there is not the end.
+        pick.linkText = Array.from((el.innerText === undefined ? el.textContent : el.innerText).replace(/\s+/g, " ").trim()).slice(0, 201).join("");
         // Told afresh each time: the host gives an open box the new one.
         var signature = signatureOf(el);
         if (elementBySignature(el.localName, signature) === el) pick.signature = signature;

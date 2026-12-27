@@ -27,8 +27,8 @@ export const ATTENTION_TTL_SECONDS = 75;
  */
 export const ATTENTION_REQUEST_TIMEOUT_MS = 10_000;
 
-/** Statuses from a daemon too old to have the attention route. */
-const UNSUPPORTED_STATUSES = new Set([404, 405, 501]);
+/** Statuses from a daemon too old to have the attention route, or one that refuses this connection's credential for it. */
+const UNSUPPORTED_STATUSES = new Set([403, 404, 405, 501]);
 
 /** Which of a daemon's notifications this desktop shows. */
 export type AttentionNotifications = {

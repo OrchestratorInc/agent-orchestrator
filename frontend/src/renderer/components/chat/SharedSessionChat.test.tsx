@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpClientEvent, CloudCpSessionLive, CloudCpSessionViewer } from "../../lib/cloud-cp";
+import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CLOUD_SETTINGS_SHARE_RETRY_MS, CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
@@ -12,6 +13,8 @@ const mocks = vi.hoisted(() => ({
 	listChatEvents: vi.fn(),
 	sendSessionMessage: vi.fn(),
 	steerTurn: vi.fn(),
+	steerQueuedMessage: vi.fn(),
+	features: [] as string[],
 	listChatModels: vi.fn(),
 	listUserAgentModels: vi.fn(),
 	resumeSession: vi.fn(),
@@ -27,6 +30,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, client: mocks, userId: "user-me", baseUrl: "https://cp.test" }),
 }));
+vi.mock("../../hooks/useCloudOffering", async (original) => {
+	const actual = await original<typeof import("../../hooks/useCloudOffering")>();
+	return { ...actual, useCloudOffering: (...args: Parameters<typeof actual.useCloudOffering>) => {
+		const offering = actual.useCloudOffering(...args);
+		return { ...offering, features: [...offering.features, ...mocks.features] };
+	} };
+});
 vi.mock("../../hooks/useCloudSessionLive", () => ({
 	useCloudSessionLive: () => mocks.live,
 }));
@@ -63,15 +73,17 @@ function liveState(
 
 function renderSurface(shown: WorkspaceSession = session) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	return render(
+	return { queryClient, ...render(
 		<QueryClientProvider client={queryClient}>
 			<CloudSessionChatSurface session={shown} />
 		</QueryClientProvider>,
-	);
+	) };
 }
 
 const lastProps = () => mocks.chatProps.mock.lastCall?.[0] as {
 	onSend: (text: string, attachments: unknown[], clientMessageId: string) => Promise<unknown>;
+	onSteer?: (text: string, attachments: undefined, clientMessageId: string) => Promise<{ queuedTurnId?: string }>;
+	onPromoteQueuedTurn?: (turnId: string) => Promise<unknown>;
 	onComposerInput?: (text: string) => void;
 	composerLockedPlaceholder?: string;
 	composerNotice?: unknown;
@@ -81,6 +93,7 @@ describe("shared session chat", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mocks.live = undefined;
+		mocks.features = [];
 		mocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		mocks.listChatModels.mockResolvedValue({ models: [] });
 		mocks.resumeSession.mockResolvedValue(undefined);
@@ -119,6 +132,31 @@ describe("shared session chat", () => {
 		await waitFor(() => expect(lastProps()).toBeDefined());
 		await lastProps().onSend("go", [], "m-2");
 		expect(mocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, expect.objectContaining({ text: "go", composerEpoch: 12 }), { idempotencyKey: "m-2" });
+	});
+
+	it("steers files with the grant that sent them once the send handed it to the next in line", async () => {
+		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type, payload, createdAt: new Date().toISOString(),
+		});
+		mocks.features = ["queued-steer", "queued-steer-attachments"];
+		mocks.live = liveState({ holder: { userId: "user-me", name: "Me" }, epoch: 12, waitlist: [{ userId: "user-alice", name: "Alice" }] });
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			event(1, "chat.user_message", { text: "long job", turnId: "turn-run" }),
+			event(2, "chat.turn_started", { turnId: "turn-run", attempt: 1 }),
+			event(3, "chat.turn_capabilities", { turnId: "turn-run", attempt: 1, steering: true }),
+		], hasMore: false, nextAfter: 3 });
+		mocks.sendSessionMessage.mockResolvedValue({ event: event(9, "chat.user_message", { turnId: "turn-files" }) });
+		mocks.steerQueuedMessage.mockRejectedValue(new Error("stop here"));
+		const view = renderSurface();
+		await waitFor(() => expect(lastProps().onSteer).toBeDefined());
+		const text = `look\n\nAttached files (read these files in the workspace):\n- ${cloudAttachmentReference({ id: "file-1", fileName: "shot.png" })}`;
+		const { queuedTurnId } = await act(() => lastProps().onSteer!(text, undefined, "m-3"));
+		mocks.live = liveState({ holder: { userId: "user-alice", name: "Alice" }, epoch: 13 });
+		view.rerender(<QueryClientProvider client={view.queryClient}><CloudSessionChatSurface session={session} /></QueryClientProvider>);
+		await act(() => lastProps().onPromoteQueuedTurn!(queuedTurnId!).catch(() => undefined));
+		expect(mocks.steerQueuedMessage).toHaveBeenLastCalledWith("org-1", session.id, "turn-files", { composerEpoch: 12 }, { idempotencyKey: expect.any(String) });
+		await act(() => lastProps().onPromoteQueuedTurn!("turn-files").catch(() => undefined));
+		expect(mocks.steerQueuedMessage).toHaveBeenLastCalledWith("org-1", session.id, "turn-files", {}, { idempotencyKey: expect.any(String) });
 	});
 
 	it("locks the chat box while someone else is writing to the agent", async () => {

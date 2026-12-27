@@ -4,7 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { ManualConnectSheet } from "../lib/ManualConnectSheet";
 import { activeHost, findHost, type Host } from "../lib/hosts";
 import { loadAccount } from "../lib/account";
-import { syncAccountHosts, unignoreAccountHost } from "../lib/accountHosts";
+import { shareHostName, unignoreAccountHost } from "../lib/accountHosts";
 import { releaseSheetResult, takeSheetResult } from "../lib/sheetResult";
 import { backOr } from "../lib/backNavigation";
 import { registerForPush } from "../lib/push";
@@ -79,7 +79,7 @@ export default function ConnectRoute() {
 						if (account) {
 							const pairedId = editingHost?.id ?? (await activeHost())?.id;
 							if (pairedId) await unignoreAccountHost(account.id, pairedId);
-							await syncAccountHosts(account);
+							await shareHostName();
 						}
 					}).catch(() => {});
 					const done = takeSheetResult<void>(resultKey);

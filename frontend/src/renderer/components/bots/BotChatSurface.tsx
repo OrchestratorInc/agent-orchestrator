@@ -1,11 +1,12 @@
 import { PanelRight } from "@/components/app-icons";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
 import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { SESSION_HOLD_LIMIT_MS } from "../../hooks/useHeldSession";
 import { readsSessionChatHistory, useHistoryReadHold } from "../../hooks/useSwitchHistoryRead";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
+import { OpenSessionInPanel } from "../../lib/bot-navigation";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { cloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { useBotChatStyle } from "../../stores/ui-store";
@@ -13,9 +14,12 @@ import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { TimelineStartTime } from "../chat/chatTimeStamps";
 import { BotChatReader } from "./BotChatReader";
+import { TurnFollowUpsProvider } from "./OrchestratorFollowUpLine";
+import { MainViewVisibleContext, useMainViewVisible } from "../../lib/main-view-visibility";
 import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
@@ -76,8 +80,17 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	const homeSessionId = bot.homeSessionId ?? "";
 	const homeQuery = useWorkspaceSession(homeSessionId, hostId, Boolean(homeSessionId));
 	const home = homeQuery.data;
+	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
+	const homeUnlisted = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
+	const [homeWaitedOut, setHomeWaitedOut] = useState<string>();
+	const awaitingHomeListing = homeUnlisted && Boolean(setupRecord?.starting) && homeWaitedOut !== homeSessionId;
+	useEffect(() => {
+		if (!awaitingHomeListing) return;
+		const timer = window.setTimeout(() => setHomeWaitedOut(homeSessionId), STALLED_SETUP_MS);
+		return () => window.clearTimeout(timer);
+	}, [awaitingHomeListing, homeSessionId]);
 	// The home session's read is done and found nothing (it failed, or the session is gone).
-	const homeMissing = Boolean(homeSessionId) && !home && !homeQuery.isLoading;
+	const homeMissing = homeUnlisted && !awaitingHomeListing;
 	const lastMessage = useBotLastMessage(homeSessionId || undefined, hostId, home?.cloud?.orgId, home?.cloud?.orchestratorV2);
 	const chatStyle = useBotChatStyle(bot.id);
 	// The chat opens on its whole history: a cached copy that changed while the page
@@ -85,11 +98,19 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// of drawing the old copy and filling in under the reader. A host's or Cloud
 	// bot's chat reads through its own path.
 	const historyHold = useHistoryReadHold(home && !hostId && readsSessionChatHistory(home) ? home.id : undefined, SESSION_HOLD_LIMIT_MS);
-	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot.id);
 	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
 	// Someone else's orchestrator is theirs to set up.
-	const readOnly = useOptionalBotOps()?.readOnly === true;
+	const ops = useOptionalBotOps();
+	const readOnly = ops?.readOnly === true;
+	const followUps = ops?.followUps;
+	const sessions = ops?.prSessions;
+	const workerName = useCallback((id: string) => sessions?.find((session) => session.id === id)?.title, [sessions]);
+	const refetchFollowUps = followUps?.refetch;
+	const homeActivity = home?.activity?.state;
+	useEffect(() => {
+		if (homeActivity !== "active") refetchFollowUps?.();
+	}, [homeActivity, refetchFollowUps]);
 	// A chat someone wrote to is not new, whatever its last-message read finds.
 	const writtenTo = Boolean(home?.lastUserMessageAt);
 	const isNew = !readOnly && !writtenTo && bot.repos.length === 0 && lastMessage.isSuccess && !lastMessage.data;
@@ -107,6 +128,17 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	// in for the row: it shows the start until that hello arrives. In Orchestrator Cloud
 	// only one in Orchestrator V2 does.
 	const greetsItself = Boolean(setupRecord?.done && setupRecord.page && (!home?.cloud || home.cloud.orchestratorV2));
+	const timelineStart = useMemo(() => {
+		if (setupActive && setupRecord) return <BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />;
+		if (greetsItself || !setupRecord?.done) return undefined;
+		return (
+			<BotSetupStack>
+				<BotSetupGreeting bot={bot} plain={Boolean(setupRecord.page)} />
+				{!setupRecord.page && <BotSetupRecords bot={bot} record={setupRecord} />}
+				<BotSetupReady bot={bot} />
+			</BotSetupStack>
+		);
+	}, [bot, greetsItself, setupActive, setupRecord, setSetupRecord]);
 	const hideStartup = setupActive || (!greetsItself && lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const startFailed = noHomeFailed || homeMissing || home?.provisionState === "failed" || home?.isTerminated === true ||
 		Boolean(home?.cloud && ((home.cloud.desiredState ?? "running") !== "running" || ["failed", "unavailable"].includes(cloudStartupProblem(home)?.phase ?? "")));
@@ -130,9 +162,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	useLayoutEffect(() => {
 		if (panelOpen) setSettledClosed(false);
 	}, [panelOpen]);
+	const mainViewVisible = useMainViewVisible();
 	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
 
 	return (
+		<MainViewVisibleContext.Provider value={mainViewVisible && !(inspector.enabled && inspector.fullscreenArtifact)}>
+		<OpenSessionInPanel.Provider value={inspector.enabled ? inspector.openSessionInPanel : undefined}>
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
 			<div
 				ref={splitRef}
@@ -165,6 +200,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 							) : home ? (
 								// Every setup stack opens on the greeting, stamped with when the bot was made.
 								<TimelineStartTime.Provider value={bot.createdAt || undefined}>
+									<TurnFollowUpsProvider ops={followUps} workerName={workerName} onManage={inspector.enabled ? inspector.revealFollowUps : undefined}>
 									<BotChatReader
 										style={chatStyle}
 										bot={bot}
@@ -175,29 +211,9 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 										onSetUp={settingUp ? finishSettingUp : undefined}
 										setupActive={setupActive}
 										{...(inspector.enabled ? inspector.chat : {})}
-										// The setup is asked in the chat itself, at the top of the thread, as soon
-										// as the chat opens; afterwards its answers stay there.
-										timelineStart={setupActive && setupRecord ? (
-											<BotSetup bot={bot} record={setupRecord} onRecord={setSetupRecord} />
-										) : greetsItself ? (
-											// Made in the New orchestrator pop-up: the orchestrator opens its chat itself
-											// (it is asked to as it starts), so nothing is written for it here.
-											undefined
-										) : setupRecord?.done && setupRecord.page ? (
-											// One a control plane without V2 runs opens on a plain hello, no record of the answer.
-											<BotSetupStack>
-												<BotSetupGreeting bot={bot} plain />
-												<BotSetupReady bot={bot} />
-											</BotSetupStack>
-										) : setupRecord?.done ? (
-											<BotSetupStack>
-												<BotSetupGreeting bot={bot} />
-												<BotSetupRecords bot={bot} record={setupRecord} />
-												{/* Ready once setup is done, even with Add later: a bot with no repo still takes work. */}
-												<BotSetupReady bot={bot} />
-											</BotSetupStack>
-										) : undefined}
+										timelineStart={timelineStart}
 									/>
+									</TurnFollowUpsProvider>
 								</TimelineStartTime.Provider>
 							) : homeMissing && setupActive && setupRecord ? (
 								// Without its chat the setup still shows on its own, so a new bot can
@@ -235,23 +251,30 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 						</aside>
 					)}
 				</SessionInspectorRail>
+				{inspector.enabled ? inspector.fullscreenArtifact : null}
 			</div>
 			<PageTopbarTrailingAction>
 				{inspector.enabled ? inspector.trigger : null}
 				{/* Hidden, with the composer, while the setup questions are open. */}
 				{setupActive ? null : (
-					<Button
-						variant="quiet"
-						size="icon-sm"
-						aria-label={t("orchestratorView.details")}
-						title={t("orchestratorView.details")}
-						aria-pressed={panelOpen}
-						onClick={() => onPanelOpenChange(!panelOpen)}
-					>
-						<PanelRight aria-hidden="true" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="quiet"
+								size="icon-sm"
+								aria-label={t("orchestratorView.details")}
+								aria-pressed={panelOpen}
+								onClick={() => onPanelOpenChange(!panelOpen)}
+							>
+								<PanelRight aria-hidden="true" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{t("orchestratorView.details")}</TooltipContent>
+					</Tooltip>
 				)}
 			</PageTopbarTrailingAction>
 		</div>
+		</OpenSessionInPanel.Provider>
+		</MainViewVisibleContext.Provider>
 	);
 }

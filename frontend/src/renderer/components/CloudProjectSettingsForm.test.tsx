@@ -322,8 +322,8 @@ describe("Cloud project settings", () => {
 		project.config.sessionPrefix = "team";
 		const view = mount("general");
 		expect(await screen.findByRole("link", { name: "https://github.com/owner/repo" })).toHaveAttribute("href", project.repositoryUrl);
-		await userEvent.click(screen.getByRole("button", { name: "Edit Session prefix" }));
-		const prefix = screen.getByRole("textbox", { name: "Session prefix" });
+		await userEvent.click(screen.getByRole("button", { name: "Edit Worker prefix" }));
+		const prefix = screen.getByRole("textbox", { name: "Worker prefix" });
 		await userEvent.clear(prefix);
 		await userEvent.type(prefix, "review");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { sessionPrefix: "review" } }));
@@ -355,9 +355,9 @@ describe("Cloud project settings", () => {
 		project.config = { trackerIntake: { enabled: true, assignee: "octo" } };
 		mount("general");
 		expect(await screen.findByText(/opened by the repository's owners, members and collaborators/)).toHaveTextContent(
-			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
+			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These workers don't get the project's environment variables.",
 		);
-		expect(screen.queryByText("Auto-spawn worker sessions from matching tracker issues.")).not.toBeInTheDocument();
+		expect(screen.queryByText("Auto-spawn workers from matching tracker issues.")).not.toBeInTheDocument();
 	});
 
 	it("refreshes the shared project list after a rename so the sidebar and board show the new name", async () => {
@@ -446,6 +446,15 @@ describe("Cloud project settings", () => {
 		expect(mocks.localGet).not.toHaveBeenCalled();
 	});
 
+	it("offers a retry in place of an orchestrator's repositories when the project list lacks it", async () => {
+		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
+		mocks.workspaces = [];
+		mount("general", vi.fn(), true);
+		expect(await screen.findByText("Couldn't load this orchestrator's repositories.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+		expect(screen.queryByTestId("repositories")).not.toBeInTheDocument();
+	});
+
 	it("shows a V2 project as its orchestrator, renamed without renaming the project", async () => {
 		project.identity = { name: "Nova", color: "blue", objective: "" } as CloudCpProject["identity"];
 		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
@@ -481,6 +490,22 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalled());
 		expect(queryClient.getQueriesData<CloudCpProject>({}).some(([, data]) => data?.identity?.name === "Vega")).toBe(true);
 		expect(mocks.identity).toHaveBeenCalledTimes(1);
+	});
+
+	it("edits an orchestrator's objective rules by what its own organization offers, not the active one's", async () => {
+		const offering = (features: string[]) => ({ providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "contract", kind: "b2b", features });
+		mocks.me.mockResolvedValue({
+			activeOrganizationId: "active",
+			organizations: [
+				{ id: "active", name: "Active", role: "owner", offering: offering([]) },
+				{ id: "org", name: "Project's", role: "owner", offering: offering(["orchestrator.objectives"]) },
+			],
+		});
+		project.identity = { name: "Nova", color: "blue", objective: "Keep CI green.", objectiveRules: "- Fix flaky tests" } as CloudCpProject["identity"];
+		mocks.workspaces = [{ id: "project", cloudOrgId: "org" }];
+		mount("general", vi.fn(), true);
+		await userEvent.click(await screen.findByRole("button", { name: "Edit objective" }));
+		expect(await screen.findByRole("textbox", { name: "How it works toward it" })).toHaveValue("- Fix flaky tests");
 	});
 
 	it("gives a V2 orchestrator's pull request settings their own page", async () => {
@@ -608,7 +633,7 @@ describe("Cloud project Coder template", () => {
 	it("flags a template-less project when the org's own Coder has no default template", () => {
 		mocks.orgCoderConfig = { baseUrl: "https://coder.acme.test" };
 		renderCoder();
-		expect(screen.getByRole("alert")).toHaveTextContent("No template. Sessions can't start");
+		expect(screen.getByRole("alert")).toHaveTextContent("No template. Workers can't start");
 	});
 
 	it("shows the inherited default when the org has no bring-your-own Coder", () => {
@@ -868,7 +893,7 @@ describe("Cloud project sandbox settings", () => {
 		expect(screen.getByRole("switch", { name: "Agents can use sudo" })).not.toBeChecked();
 		expect(screen.getByText(/Takes effect for new sandboxes/)).toBeInTheDocument();
 		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
-		expect(screen.getByText(/Applies to sessions started after you change it/)).toBeInTheDocument();
+		expect(screen.getByText(/Applies to workers started after you change it/)).toBeInTheDocument();
 	});
 
 	it("shows Docker off when the project says false", async () => {

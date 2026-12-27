@@ -98,7 +98,7 @@ for (const file of [...files].filter(path => path.endsWith('.md') && !NOT_DOCS.t
     if (!code) for (const [, token] of line.matchAll(/`([^`\s]+)`/g)) report(index, token, pathProblem(file, token));
     for (const [, prefix, name] of line.matchAll(/\bnpm (?:--prefix[ =](\S+) )?run ([a-z][\w:-]*)/g)) {
       const fromRoot = prefix && !prefix.startsWith('.') && !/\bcd\s/.test(line);
-      const scripts = fromRoot && packageScripts.get(prefix.replace(/\/$/, ''));
+      const scripts = fromRoot && packageScripts.get(posix.normalize(prefix).replace(/\/$/, ''));
       if (!(scripts || allScripts).includes(name)) report(index, name, `npm script does not exist: ${name}${scripts ? ` in ${prefix}` : ''}`);
     }
   });

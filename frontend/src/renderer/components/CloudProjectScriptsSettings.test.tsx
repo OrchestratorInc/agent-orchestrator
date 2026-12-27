@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { CloudProjectScriptsSettings } from "./ProjectScriptsSettings";
+import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
@@ -38,7 +39,7 @@ beforeEach(() => {
 
 function renderScripts(onSaveState?: (state: { phase: string; dirty?: boolean }) => void) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-	return render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>);
+	return render(<QueryClientProvider client={client}><CloudProjectScriptsSettings projectId="p" cloudOrgId="org-1" onSaveState={onSaveState} /></QueryClientProvider>, { wrapper: TooltipProvider });
 }
 
 it("edits a Cloud project's Setup and Cleanup and saves only the two lists", async () => {
@@ -106,7 +107,7 @@ it("reports unsaved edits as dirty without the autosave Saving state, and lists 
 	expect(screen.queryByText("Unsaved changes")).toBeNull();
 	await userEvent.click(screen.getByText("Variables you can use"));
 	expect(screen.getByText("$AO_SESSION_ID")).toBeInTheDocument();
-	expect(screen.getByText(/a unique ID for the session/)).toBeInTheDocument();
+	expect(screen.getByText(/a unique ID for the worker/)).toBeInTheDocument();
 	expect(screen.queryByText(/AO_SOURCE_TREE_PATH/)).toBeNull();
 	// The app is unselectable by default; the names are meant to be copied.
 	expect(screen.getByText("$AO_SESSION_ID").closest("dl")).toHaveClass("select-text");

@@ -20,6 +20,7 @@ type cueShellReadiness struct {
 	argv    []string
 	env     map[string]string
 	file    string
+	autorun bool
 	cleanup func()
 }
 
@@ -27,11 +28,19 @@ func shellSingleQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
+var powershellQuoteEscaper = strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’", "‚", "‚‚", "‛", "‛‛")
+
 func powershellSingleQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	return "'" + powershellQuoteEscaper.Replace(value) + "'"
 }
 
 func prepareCueShellReadiness(dataDir string, argv []string, env map[string]string) (cueShellReadiness, error) {
+	return prepareCueShell(dataDir, argv, env, "")
+}
+
+// prepareCueShell also runs commandFile from the first-prompt hook in fish,
+// bash and zsh, so the command starts with nothing typed at the prompt.
+func prepareCueShell(dataDir string, argv []string, env map[string]string, commandFile string) (cueShellReadiness, error) {
 	getenv := func(key string) string {
 		if value, ok := env[key]; ok {
 			return value
@@ -74,11 +83,22 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 		// a one-shot prompt event without replacing their prompt or startup files.
 		script := "function _ao_cue_ready --on-event fish_prompt; " +
 			"printf ready > \"$AO_CUE_READY_FILE\"; functions --erase _ao_cue_ready; end"
+		if commandFile != "" {
+			// A job started from a fish event cannot take the terminal, so run it from the init command itself.
+			script = "set -g fish_greeting; printf ready > \"$AO_CUE_READY_FILE\"; " +
+				"test -f " + fishSingleQuote(commandFile) + "; and source " + fishSingleQuote(commandFile)
+			result.autorun = true
+		}
 		result.argv = append(result.argv, "--init-command", script)
 	case "bash", "bash.exe":
 		// Bash runs PROMPT_COMMAND immediately before rendering the first prompt.
 		// A profile that replaces it will cause a safe timeout.
-		hook := "if [ -z \"$AO_CUE_READY_SENT\" ]; then printf ready > " + shellSingleQuote(result.file) + "; AO_CUE_READY_SENT=1; fi"
+		run := ""
+		if commandFile != "" && runtime.GOOS != "windows" {
+			run = " if [ -f " + shellSingleQuote(commandFile) + " ]; then . " + shellSingleQuote(commandFile) + "; fi;"
+			result.autorun = true
+		}
+		hook := "if [ -z \"$AO_CUE_READY_SENT\" ]; then printf ready > " + shellSingleQuote(result.file) + "; AO_CUE_READY_SENT=1;" + run + " fi"
 		if previous := getenv("PROMPT_COMMAND"); previous != "" {
 			hook = previous + "; " + hook
 		}
@@ -126,7 +146,12 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 				content += "export ZDOTDIR=" + shellSingleQuote(wrapper) + "\n"
 			}
 			if file == ".zshrc" {
-				content += "function _ao_cue_ready { print -rn -- ready > " + shellSingleQuote(result.file) + "; precmd_functions=(${precmd_functions:#_ao_cue_ready}); }\n"
+				run := ""
+				if commandFile != "" {
+					run = " [[ -f " + shellSingleQuote(commandFile) + " ]] && . " + shellSingleQuote(commandFile) + ";"
+					result.autorun = true
+				}
+				content += "function _ao_cue_ready { print -rn -- ready > " + shellSingleQuote(result.file) + "; precmd_functions=(${precmd_functions:#_ao_cue_ready});" + run + " }\n"
 				content += "precmd_functions+=(_ao_cue_ready)\n"
 				content += handBack
 			}
