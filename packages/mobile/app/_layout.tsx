@@ -23,6 +23,7 @@ import { PushManager } from "../lib/PushManager";
 import { UpdatesManager } from "../lib/UpdatesManager";
 import { UpdateScreen } from "../lib/UpdateScreen";
 import { UpdateRouteKeeper } from "../lib/UpdateRouteKeeper";
+import { updateRestart } from "../lib/updateRestartMark";
 import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
 import { pillHeaderOptions } from "../lib/headerPill";
@@ -147,7 +148,11 @@ export default function RootLayout() {
 	useEffect(() => {
 		if (ready) void SplashScreen.hideAsync().catch(() => {});
 	}, [ready]);
-	if (!ready) return null;
+	if (!ready) {
+		// No splash covers a restart into an update: hold the background it left on.
+		const background = updateRestart()?.background;
+		return background ? <View style={{ flex: 1, backgroundColor: background }} /> : null;
+	}
 
 	// ThemeProvider sits outside everything that reads a colour, including the
 	// Stack's own screenOptions below — hence the inner component: a hook cannot
@@ -253,7 +258,7 @@ function Shell() {
 				    opened from them. A machine's edit page holds back while it has
 				    unsaved changes, and a save or forget in flight holds it too. */}
 				<Stack.Screen name="settings" options={{ headerShown: false, title: "Settings", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
-				<Stack.Screen name="session/[id]" options={{ title: "Session" }} />
+				<Stack.Screen name="session/[id]" options={({ route }) => ({ title: "Session", ...((route.params as { made?: string } | undefined)?.made ? { animation: "none" } : {}) })} />
 				{/* The pages pushed over the board lay out under the clear glass bar on
 				    iOS 26 and later, each insetting its own content (see `useGlassBarInset`). */}
 				<Stack.Screen name="review/[sessionId]" options={{ title: "Pull request", ...GLASS_HEADER_OPTIONS }} />

@@ -54,6 +54,7 @@ type LaunchConfig struct {
 	Model          string
 	Permissions    ports.PermissionMode
 	SystemPrompt   string
+	Ephemeral      bool
 	DisableTools   bool
 	ReadOnly       bool // a review-owned session; see Config.ReadOnly
 	// NoFileEdits: see ports.ChatStartConfig.NoFileEdits.
@@ -883,6 +884,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,
+		Ephemeral:         cfg.Ephemeral,
 		DisableTools:      cfg.DisableTools,
 		ReadOnly:          cfg.ReadOnly,
 		NoFileEdits:       cfg.NoFileEdits,
@@ -2224,9 +2226,11 @@ func toleratedStartStageError(stage string, err error) bool {
 }
 
 // recordACPFailure counts an ACP failure for alerting. Signed-out agents,
-// usage limits and cancelled requests are expected and stay out.
+// usage limits, cancelled requests and a reconnect that finds no running host
+// are expected and stay out.
 func recordACPFailure(harness domain.AgentHarness, stage string, err error) {
 	if err == nil || isACPAuthRequired(err) || isACPRequestCancelled(err) ||
+		errors.Is(err, ports.ErrChatHostNotRunning) ||
 		errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, ports.ErrAgentAuthRequired) ||
 		errors.Is(err, ports.ErrChatUsageLimited) || isACPUsageLimit(err) ||
 		domain.ParseConversationUsageLimit(err.Error(), nil) != nil {

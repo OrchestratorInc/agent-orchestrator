@@ -1,7 +1,7 @@
 /**
  * The Usage page's AO Cloud plan usage, above the Cloud token report: the
- * plan, one status banner, the rolling window and the week as rings, session
- * hours per day, how many session slots are taken, and the usage credits.
+ * plan, one status banner, the rolling window and the week as rings, how many
+ * sessions run at once, session hours per day, and the usage credits.
  * Plans are bought in Settings → Upgrade; every Upgrade button here opens it.
  */
 
@@ -36,7 +36,6 @@ import {
 	type PlanUsageBanner,
 } from "../../lib/plan-usage";
 import { cn } from "../../lib/utils";
-import { isUnlimitedSessionTotal } from "../../../../../packages/shared/cloud/plan-limits";
 import { useUiStore } from "../../stores/ui-store";
 import { CreditsSection } from "../settings/CreditsSection";
 import { Button } from "../ui/button";
@@ -108,7 +107,6 @@ function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpe
 	const banner = planUsageBanner(summary);
 	const dismissKey = banner ? bannerDismissKey(orgId, banner, usage) : null;
 	const shownBanner = banner && !(dismissKey && dismissed.includes(dismissKey)) ? banner : null;
-	const weeklyFull = banner?.kind === "weeklyReached";
 	const resetsLeft = usage ? Math.max(0, usage.manualResetsAllowed - usage.manualResetsUsed) : 0;
 	// Admins may spend a manual reset any time there is usage to clear. At the weekly
 	// limit the red banner offers it instead; a failed payment comes first.
@@ -213,7 +211,8 @@ function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpe
 							t={t}
 						/>
 					</div>
-					<div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[1.75fr_1fr]">
+					<SessionsCard usage={usage} limits={limits} t={t} />
+					<div className="mt-3">
 						<DailyChart
 							days={daily.data?.days ?? null}
 							failed={daily.isError}
@@ -223,7 +222,6 @@ function PlanUsage({ summary, orgId, canManage, canChangeOverflow, onCheckoutOpe
 							t={t}
 							locale={locale}
 						/>
-						<CapacityCard usage={usage} limits={limits} paused={weeklyFull} t={t} />
 					</div>
 					<p className="mt-3 text-pretty text-xs text-muted-foreground">{t("settings.billing.usageNote")}</p>
 				</>
@@ -418,53 +416,20 @@ function dayLabel(date: string, dense: boolean, locale: string): string {
 	return dense ? day.toLocaleDateString(locale, { day: "numeric", month: "short" }) : day.toLocaleDateString(locale, { weekday: "short" });
 }
 
-function CapacityCard({ usage, limits, paused, t }: { usage: CloudCpBillingUsage; limits: CloudCpPlanLimits; paused: boolean; t: TFunction }) {
+function SessionsCard({ usage, limits, t }: { usage: CloudCpBillingUsage; limits: CloudCpPlanLimits; t: TFunction }) {
 	const slots = runningSlots(limits);
-	const workerSlots = Math.max(0, slots - limits.orchestratorSlots);
 	const running = usage.runningOrchestrators + usage.runningWorkers;
-	const total = usage.activeOrchestrators + usage.activeWorkers;
-	const totalUnlimited = isUnlimitedSessionTotal(limits.maxActiveSandboxes);
-	const share = (count: number, of: number) => `${of > 0 ? Math.min(100, (count / of) * 100) : 0}%`;
 	return (
-		<div className="flex flex-col gap-5 rounded-lg border border-border bg-card p-4">
-			<div>
-				<div className="mb-2 flex items-baseline justify-between gap-2">
-					<p className="text-control font-medium text-foreground">{t("settings.billing.runningSessions")}</p>
-					<p className="text-control tabular-nums text-foreground">{t("usage.plan.count", { used: running, limit: slots })}</p>
-				</div>
-				<div role="meter" aria-label={t("settings.billing.runningSessions")} aria-valuemin={0} aria-valuemax={slots} aria-valuenow={Math.min(running, slots)}
-					className="flex h-2 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)]">
-					<div className="h-full bg-[var(--chart-1)]" style={{ width: share(usage.runningOrchestrators, slots) }} />
-					<div className="h-full bg-[var(--chart-2)]" style={{ width: share(usage.runningWorkers, slots) }} />
-				</div>
-				<p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-					<span className="size-2 rounded-full bg-[var(--chart-1)]" aria-hidden="true" />
-					<span className="size-2 rounded-full bg-[var(--chart-2)]" aria-hidden="true" />
-					{limits.orchestratorSlots === 0
-						? t("settings.billing.runningDetailShared", { orchestrators: usage.runningOrchestrators, workers: usage.runningWorkers })
-						: t("settings.billing.runningDetail", {
-							orchestrators: usage.runningOrchestrators, orchestratorSlots: limits.orchestratorSlots,
-							workers: usage.runningWorkers, workerSlots,
-						})}
-				</p>
+		<div className="mt-3 rounded-lg border border-border bg-card p-4">
+			<div className="mb-2 flex items-baseline justify-between gap-2">
+				<p className="text-control font-medium text-foreground">{t("settings.billing.runningSessions")}</p>
+				<p className="text-control tabular-nums text-foreground">{t("usage.plan.count", { used: running, limit: slots })}</p>
 			</div>
-			<div>
-				<div className="mb-2 flex items-baseline justify-between gap-2">
-					<p className="text-control font-medium text-foreground">{t("settings.billing.totalSessions")}</p>
-					<p className="text-control tabular-nums text-foreground">{t("usage.plan.count", { used: total, limit: totalUnlimited ? t("usage.plan.unlimited") : limits.maxActiveSandboxes })}</p>
-				</div>
-				{totalUnlimited ? null : (
-					<div role="meter" aria-label={t("settings.billing.totalSessions")} aria-valuemin={0} aria-valuemax={limits.maxActiveSandboxes} aria-valuenow={Math.min(total, limits.maxActiveSandboxes)}
-						className="mb-2 h-2 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)]">
-						<div className={cn("h-full", paused ? "bg-muted-foreground/40" : "bg-[var(--chart-1)]")} style={{ width: share(total, limits.maxActiveSandboxes) }} />
-					</div>
-				)}
-				<p className="text-xs text-muted-foreground">
-					{paused
-						? t("usage.plan.totalPaused", { paused: Math.max(0, total - running) })
-						: totalUnlimited ? t("usage.plan.totalDetailUnlimited") : t("usage.plan.totalDetail", { free: Math.max(0, limits.maxActiveSandboxes - total) })}
-				</p>
+			<div role="meter" aria-label={t("settings.billing.runningSessions")} aria-valuemin={0} aria-valuemax={slots} aria-valuenow={Math.min(running, slots)}
+				className="h-2 overflow-hidden rounded-full bg-[var(--color-bg-tertiary)]">
+				<div className="h-full bg-[var(--chart-1)]" style={{ width: `${slots > 0 ? Math.min(100, (running / slots) * 100) : 0}%` }} />
 			</div>
+			<p className="mt-2 text-xs text-muted-foreground">{t("usage.plan.sessionsFree", { free: Math.max(0, slots - running) })}</p>
 		</div>
 	);
 }

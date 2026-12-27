@@ -15,7 +15,7 @@ import type { WorkspaceSession } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
 import { CloudWorkspaceExplorer } from "./CloudWorkspaceExplorer";
 
-const { getWorkspaceBranches, getWorkspaceCommitSelection, getWorkspaceHistory, getWorkspaceReview, getWorkspaceReviewDiffs, getWorkspaceReviewTree, resumeSession, retrySessionStartup, searchWorkspaceReview } = vi.hoisted(() => ({
+const { getWorkspaceBranches, getWorkspaceCommitSelection, getWorkspaceHistory, getWorkspaceReview, getWorkspaceReviewDiffs, getWorkspaceReviewTree, resumeSession, retrySessionStartup, searchWorkspaceReview, sendSessionMessage } = vi.hoisted(() => ({
 	getWorkspaceBranches: vi.fn(),
 	getWorkspaceCommitSelection: vi.fn(),
 	getWorkspaceHistory: vi.fn(),
@@ -25,10 +25,11 @@ const { getWorkspaceBranches, getWorkspaceCommitSelection, getWorkspaceHistory, 
 	getWorkspaceReviewDiffs: vi.fn(),
 	getWorkspaceReviewTree: vi.fn(),
 	searchWorkspaceReview: vi.fn(),
+	sendSessionMessage: vi.fn(),
 }));
 
 vi.mock("../../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ baseUrl: "https://cloud.test", ready: true, client: { getWorkspaceBranches, getWorkspaceCommitSelection, getWorkspaceHistory, getWorkspaceReview, getWorkspaceReviewDiffs, getWorkspaceReviewTree, resumeSession, retrySessionStartup, searchWorkspaceReview } }),
+	useCloudCp: () => ({ baseUrl: "https://cloud.test", ready: true, client: { getWorkspaceBranches, getWorkspaceCommitSelection, getWorkspaceHistory, getWorkspaceReview, getWorkspaceReviewDiffs, getWorkspaceReviewTree, resumeSession, retrySessionStartup, searchWorkspaceReview, sendSessionMessage } }),
 }));
 vi.mock("../../hooks/useCloudWorkspaceReview", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudWorkspaceReview")>();
@@ -663,6 +664,17 @@ describe("CloudWorkspaceExplorer", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
 		expect(await screen.findByRole("button", { name: /^Unstaged/ })).toHaveAttribute("aria-pressed", "true");
 		expect(useUiStore.getState().inspectorSessions[session.id].cloudReviewSelection?.[""]).toEqual({ scope: "unstaged" });
+	});
+
+	it("sends a comment to the session when the page brings no comments of its own", async () => {
+		getWorkspaceReview.mockResolvedValue(mixedReview());
+		getWorkspaceReviewDiffs.mockResolvedValue({ workspaceVersion: "v1", groups: [] });
+		sendSessionMessage.mockReset().mockResolvedValue({});
+		renderExplorer();
+		await userEvent.click((await screen.findAllByRole("button", { name: "Add feedback" }))[0]);
+		expect(await screen.findByPlaceholderText("Describe what the agent should change")).toHaveFocus();
+		await userEvent.keyboard("Rename this file{Meta>}{Enter}{/Meta}");
+		await waitFor(() => expect(sendSessionMessage).toHaveBeenCalledWith("org-1", "session-1", { text: expect.stringContaining("Rename this file") }));
 	});
 
 	it("reviews one repository at a time in a multi-repository session", async () => {

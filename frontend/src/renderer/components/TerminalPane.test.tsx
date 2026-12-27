@@ -8,6 +8,7 @@ import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import type { AttachableTerminal } from "../hooks/useTerminalSession";
 import type { TerminalMux } from "../lib/terminal-mux";
+import { beginTerminalTypeAhead, bindTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import type { TerminalTarget } from "../types/terminal";
 import type { WorkspaceSession } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
@@ -818,6 +819,48 @@ describe("TerminalPane empty states", () => {
 			view.restore();
 		}
 	});
+
+	it("hands keys typed before a new tab's xterm mounted to that xterm, in order", async () => {
+		const pending = {
+			handleId: "pending-shell:typed",
+			sessionId: worker.id,
+			workingDir: "",
+			title: "Terminal 1",
+			createdAt: "2026-08-31T00:00:00Z",
+			optimistic: true,
+		} satisfies ShellTerminal;
+		captureInputMock.mockClear();
+		beginTerminalTypeAhead();
+		bindTerminalTypeAhead(pending.handleId);
+		const field = document.activeElement as HTMLTextAreaElement;
+		field.value = "ls";
+		field.dispatchEvent(new Event("input", { bubbles: true }));
+		field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }));
+
+		const view = renderCachedPane({
+			session: worker,
+			sessions: [worker],
+			shellTerminals: [pending],
+			terminalTarget: {
+				generation: pending.createdAt,
+				kind: "shell",
+				handleId: pending.handleId,
+				sessionId: worker.id,
+				title: pending.title,
+			},
+		});
+		try {
+			await waitFor(() => expect(sendUserInputMock).toHaveBeenCalledTimes(2));
+			expect(sendUserInputMock.mock.calls).toEqual([
+				["ls", "keyboard"],
+				["\r", "keyboard"],
+			]);
+			expect(captureInputMock.mock.invocationCallOrder[0]).toBeLessThan(sendUserInputMock.mock.invocationCallOrder[0]);
+		} finally {
+			field.blur();
+			view.restore();
+		}
+	});
 });
 
 // Initial-replay cover (issue #3160): xterm stays mounted and ingesting behind
@@ -873,7 +916,7 @@ describe("TerminalPane replay cover", () => {
 			view.rerender(
 				<QueryClientProvider client={view.queryClient}>
 					<TooltipProvider>
-						<TerminalPane daemonReady fontSize={12} onTerminalContentReadyChange={onContentReady} session={session} theme="dark" />
+						<TerminalPane daemonReady fontSize={12} onTerminalContentReadyChange={onContentReady} session={{ ...session }} theme="dark" />
 					</TooltipProvider>
 				</QueryClientProvider>,
 			);

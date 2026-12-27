@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+	attachmentPreviewKind,
 	attachmentTypeLabel,
 	formatAttachmentSize,
 	labelInlineImages,
@@ -27,6 +28,23 @@ describe("file chip details", () => {
 		expect(formatAttachmentSize(300)).toBe("300 B");
 		expect(formatAttachmentSize(2048)).toBe("2.0 KB");
 		expect(formatAttachmentSize(3 * 1024 * 1024)).toBe("3.0 MB");
+	});
+});
+
+describe("which files the app can show", () => {
+	it.each([
+		["text", ["a.txt", "a.md", "a.csv", "a.json", "a.html", "a.scss", "a.c", "a.cpp", "a.h", "A.java", "a.kt", "a.swift", "a.php", ".env", ".env.local", "Dockerfile"]],
+		["pdf", ["a.PDF"]],
+		["audio", ["a.mp3", "a.wav", "a.m4a"]],
+		["docx", ["a.docx"]],
+		["xlsx", ["a.xlsx"]],
+		["pptx", ["a.pptx"]],
+		["odt", ["a.odt"]],
+		["rtf", ["a.rtf"]],
+		["epub", ["a.epub"]],
+		[undefined, ["a.zip", "a.doc", "a.bin", "a.html.zip", "a"]],
+	])("shows as %s", (kind, names) => {
+		expect(names.map(attachmentPreviewKind)).toEqual(names.map(() => kind));
 	});
 });
 

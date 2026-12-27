@@ -109,17 +109,19 @@ type recordingLauncher struct {
 
 	// The asynchronous spawn path records the opening prompt instead of sending
 	// it, then drains once the controller is live.
-	queued   []string
-	queueErr error
-	drainErr error
-	drained  []domain.SessionID
+	queued        []string
+	queuedSenders []ports.PromptSender
+	queueErr      error
+	drainErr      error
+	drained       []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
 	l.queued = append(l.queued, text)
+	l.queuedSenders = append(l.queuedSenders, sender)
 	return "turn-1", nil
 }
 

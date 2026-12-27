@@ -13,6 +13,7 @@ import vivaldiLogo from "../assets/browsers/vivaldi.svg";
 import zenLogo from "../assets/browsers/zen.svg";
 import { aoBridge } from "../lib/bridge";
 import { CloudSigninsDialog, type CloudSigninsSent } from "./CloudSigninsDialog";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { BrowserImportDialog } from "./settings/BrowserImportDialog";
 import { Button } from "./ui/button";
 
@@ -161,7 +162,7 @@ export function BrowserImportStart({
 	fallback: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const [dismissed, setDismissed] = useState(readDismissed);
+	const [dismissed, setDismissed] = useState(() => skipIntroScreens || readDismissed());
 	const [status, setStatus] = useState<Status>(() => initialStatus(profileId, dismissed));
 	const [dialogSourceId, setDialogSourceId] = useState<string | null>(null);
 	const [recheck, setRecheck] = useState(0);
@@ -260,7 +261,7 @@ export function CloudSigninsStart({
 }) {
 	const { t } = useTranslation();
 	const project = `${orgId}/${projectId}`;
-	const [dismissed, setDismissed] = useState(() => readDismissed(CLOUD_SIGNINS_START_DISMISSED_KEY));
+	const [dismissed, setDismissed] = useState(() => skipIntroScreens || readDismissed(CLOUD_SIGNINS_START_DISMISSED_KEY));
 	const [status, setStatus] = useState<CloudStatus>({ project, state: "checking", sources: [] });
 	const [dialogSourceId, setDialogSourceId] = useState<string | null>(null);
 	const [changes, setChanges] = useState(0);

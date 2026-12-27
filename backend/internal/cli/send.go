@@ -53,20 +53,29 @@ type sendAPIResponse struct {
 // POST /api/v1/sessions/{id}/send. The CLI keeps its own copy so it need not
 // import httpd.
 type sendAPIRequest struct {
-	UserAuthored    bool   `json:"userAuthored,omitempty"`
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	SenderName      string `json:"senderName,omitempty"`
-	Message         string `json:"message"`
+	UserAuthored    bool           `json:"userAuthored,omitempty"`
+	SenderSessionID string         `json:"senderSessionId,omitempty"`
+	SenderName      string         `json:"senderName,omitempty"`
+	SenderHost      *senderHostAPI `json:"senderHost,omitempty"`
+	Message         string         `json:"message"`
+}
+
+// senderHostAPI mirrors the daemon's MessageSenderHost: who sent a --host message, on its own machine.
+type senderHostAPI struct {
+	HostID    string `json:"hostId"`
+	SessionID string `json:"sessionId"`
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // The steering DTOs mirror the daemon conversation API without coupling the
 // thin CLI to the HTTP controller package.
 type conversationMessageAPIRequest struct {
-	Text            string `json:"text"`
-	ClientMessageID string `json:"clientMessageId"`
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	SenderName      string `json:"senderName,omitempty"`
-	RecoverOnly     bool   `json:"recoverOnly,omitempty"`
+	Text            string         `json:"text"`
+	ClientMessageID string         `json:"clientMessageId"`
+	SenderSessionID string         `json:"senderSessionId,omitempty"`
+	SenderName      string         `json:"senderName,omitempty"`
+	SenderHost      *senderHostAPI `json:"senderHost,omitempty"`
+	RecoverOnly     bool           `json:"recoverOnly,omitempty"`
 }
 
 type steerOrSendAPIResponse struct {
@@ -141,6 +150,9 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error {
 	if opts.recoverOnly {
 		return usageError{errors.New("usage: --wait cannot be combined with --recover-only")}
+	}
+	if c.host != "" && c.daemonHosted() {
+		return usageError{errors.New("--host doesn't take --wait")}
 	}
 	if err := opts.usage(); err != nil {
 		return err
@@ -292,7 +304,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		opts.result.SessionID = session
 	}
 	message := opts.message
-	name, sender := c.sender(ctx)
+	name, sender, host := c.sender(ctx)
 	prefix := "[from " + sender + "] "
 	if sender == "" {
 		prefix = "[via " + name + "] "
@@ -311,7 +323,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		// Read the receipt leniently: an older daemon or a 204 may carry less.
 		raw := &rawResponse{}
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, raw)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, SenderHost: host, UserAuthored: sender == ""}, raw)
 		})
 		if err != nil && !raw.succeeded {
 			return "", err
@@ -336,13 +348,13 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		}
 		return delivery, nil
 	}
-	return "", c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+	return "", c.steerMessage(ctx, path, message, sender, name, host, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
 }
 
-func (c *commandContext) sender(ctx context.Context) (name, session string) {
+func (c *commandContext) sender(ctx context.Context) (name, session string, host *senderHostAPI) {
 	name = c.fromSession
 	if name != "" && c.host == "" {
-		return "", name
+		return "", name, nil
 	}
 	if name == "" {
 		name = "ao send"
@@ -351,7 +363,11 @@ func (c *commandContext) sender(ctx context.Context) (name, session string) {
 		}
 	}
 	if c.host != "" {
-		name += " on " + c.machineName(ctx)
+		label, hostID := c.localHost(ctx)
+		name += " on " + label
+		if hostID != "" && c.fromSession != "" {
+			host = &senderHostAPI{HostID: hostID, SessionID: c.fromSession, ProjectID: strings.TrimSpace(os.Getenv("AO_PROJECT_ID"))}
+		}
 	}
 	name = strings.Map(func(r rune) rune {
 		if r == ']' || r == '#' || r == '\n' {
@@ -362,26 +378,32 @@ func (c *commandContext) sender(ctx context.Context) (name, session string) {
 	if runes := []rune(name); len(runes) > 60 {
 		name = string(runes[:60])
 	}
-	return name, ""
+	return name, "", host
 }
 
-func (c *commandContext) machineName(ctx context.Context) string {
+// localHost is this machine's name on the account (its host name when the account has none) and its host id.
+func (c *commandContext) localHost(ctx context.Context) (label, hostID string) {
 	var status remoteHostStatus
 	local := &commandContext{deps: c.deps}
-	if login, err := readCLILogin(); err == nil && login != nil && local.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status) == nil {
-		for _, host := range login.Hosts {
-			if host.HostID == status.HostID && host.Label != "" {
-				return host.Label
+	if local.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status) == nil {
+		hostID = status.HostID
+		if login, err := readCLILogin(); err == nil && login != nil {
+			for _, host := range login.Hosts {
+				if host.HostID == hostID && host.Label != "" {
+					return host.Label, hostID
+				}
 			}
 		}
 	}
 	name, _ := os.Hostname()
-	return fitHostLabel(name)
+	return fitHostLabel(name), hostID
 }
 
 func (c *commandContext) steerMessage(
 	ctx context.Context,
-	sessionPath, message, sender, senderName, clientMessageID string,
+	sessionPath, message, sender, senderName string,
+	senderHost *senderHostAPI,
+	clientMessageID string,
 	recoverOnly bool,
 	into *sendResult,
 ) error {
@@ -390,7 +412,7 @@ func (c *commandContext) steerMessage(
 	}
 	var result steerOrSendAPIResponse
 	err := c.postJSON(ctx, sessionPath+"/conversation/steer-or-send", conversationMessageAPIRequest{
-		Text: message, ClientMessageID: clientMessageID, SenderSessionID: sender, SenderName: senderName, RecoverOnly: recoverOnly,
+		Text: message, ClientMessageID: clientMessageID, SenderSessionID: sender, SenderName: senderName, SenderHost: senderHost, RecoverOnly: recoverOnly,
 	}, &result)
 	if err != nil {
 		var responseErr apiResponseError
@@ -430,6 +452,10 @@ func (c *commandContext) steerMessage(
 		_, _ = fmt.Fprintf(c.deps.Out,
 			"Steering accepted by provider for active turn %s with delivery handle %s; agent action is not confirmed.\n",
 			result.ProviderTurnID, clientMessageID)
+		return nil
+	}
+	if result.Outcome == "accepted" {
+		_, _ = fmt.Fprintf(c.deps.Out, "Orchestrator accepted the message for %s; delivery to the agent is not confirmed.\n", strings.TrimPrefix(sessionPath, "sessions/"))
 		return nil
 	}
 	if result.Duplicate {
