@@ -152,9 +152,9 @@ export function noteCloudWorkerAnswered(orgId: string, sessionId: string): void 
 }
 
 /** Whether the session's workspace reads are waiting out a "still starting" answer. */
-export function cloudWorkerStartingWait(orgId: string, sessionId: string): boolean {
+export function cloudWorkerStartingWait(orgId: string, sessionId: string, reader?: "files"): boolean {
 	const entry = entries.get(keyOf(orgId, sessionId));
-	return entry !== undefined && entry.until > Date.now();
+	return entry !== undefined && (reader !== "files" || entry.attempts > 0) && entry.until > Date.now();
 }
 
 /** How long until the session's current backoff window ends (0 when none). */
@@ -172,7 +172,7 @@ export function subscribeCloudWorkerStarting(listener: () => void): () => void {
 export function cloudWorkerStartingEnd(orgId: string, sessionId: string, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const settle = () => {
-			if (!signal.aborted && cloudWorkerStartingWait(orgId, sessionId)) return;
+			if (!signal.aborted && cloudWorkerStartingWait(orgId, sessionId, "files")) return;
 			unsubscribe();
 			signal.removeEventListener("abort", settle);
 			if (signal.aborted) reject(signal.reason);
@@ -241,8 +241,8 @@ const WORKSPACE_READY_EVENTS: ReadonlySet<string> = new Set(["workspace.setup", 
 
 /**
  * Follows a session's startup in its event stream: a worker that has just
- * connected is preparing its workspace, so its reads wait one window before
- * the first is sent; a sign that the workspace is ready ends any wait.
+ * connected may still be preparing its workspace. Files can try immediately.
+ * Background reads wait one window or until the worker answers.
  */
 export function recordCloudWorkspaceStartupEvent(orgId: string, sessionId: string, event: CloudCpClientEvent, now = Date.now()): void {
 	if (event.sessionId !== sessionId) return;

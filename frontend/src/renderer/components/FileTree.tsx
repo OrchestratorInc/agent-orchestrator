@@ -278,9 +278,11 @@ export function FileTree({
 	expandChanged = false,
 	workspaceReady = true,
 	onEmptyChange,
+	onBrowseDirectory,
 }: {
 	/** Told when the empty-folder drawing shows, so the preview beside it can drop its own. */
 	onEmptyChange?: (empty: boolean) => void;
+	onBrowseDirectory?: () => void;
 	/** Start the first row at the top edge (the Files split view's divider). */
 	flushTop?: boolean;
 	/** Changed-only: open every folder, including ones that appear later. */
@@ -318,6 +320,7 @@ export function FileTree({
 			flushTop={flushTop}
 			hostId={hostId}
 			onEmptyChange={onEmptyChange}
+			onBrowseDirectory={onBrowseDirectory}
 			onSelectPath={onSelectPath}
 			onPrefetchPath={onPrefetchPath}
 			selectedPath={selectedPath}
@@ -337,9 +340,11 @@ function WorkspaceFileTree({
 	onPrefetchPath,
 	flushTop,
 	onEmptyChange,
+	onBrowseDirectory,
 	workspaceReady,
 }: {
 	onEmptyChange?: (empty: boolean) => void;
+	onBrowseDirectory?: () => void;
 	workspaceReady: boolean;
  source?: FilesSource;
 	filterText: string;
@@ -371,14 +376,14 @@ function WorkspaceFileTree({
 	const rootQuery = useQuery({ ...sessionWorkspaceTreeQueryOptions(sessionId, "", "Unable to load workspace tree", hostId,source,searchFilter), enabled: workspaceReady && (snapshot || normalizedFilter.length === 0) });
 	const searchQuery = useQuery({
 		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, t("files.error.searchWorkspace"), hostId),
-		enabled: !snapshot && searchFilter.length > 0,
+		enabled: workspaceReady && !snapshot && searchFilter.length > 0,
 	});
 
 	const requested = directories.key === uiKey ? directories.requested : [];
 	const directoryQueries = useQueries({
 		queries: requested.map((dir) => ({
 			...sessionWorkspaceTreeQueryOptions(sessionId, dir, t("files.error.loadWorkspaceTree"), hostId,source),
-			enabled: normalizedFilter.length === 0 && directories.open.has(dir),
+			enabled: workspaceReady && normalizedFilter.length === 0 && directories.open.has(dir),
 		})),
 	});
 	const directoryEntries = new Map<string, WorkspaceTreeEntry[]>();
@@ -389,6 +394,7 @@ function WorkspaceFileTree({
 	const lazyData = treeFromDirectories(rootQuery.data?.entries ?? [], directoryEntries);
 
 	const loadChildren = useCallback((dir: string, open: boolean) => {
+		if (open) onBrowseDirectory?.();
 		setDirectories((previous) => {
 			const current = previous.key === uiKey ? previous : { key: uiKey, requested: [], open: new Set<string>() };
 			if (current.open.has(dir) === open && current.requested.includes(dir)) return previous;
@@ -396,7 +402,7 @@ function WorkspaceFileTree({
 			if (open) nextOpen.add(dir); else nextOpen.delete(dir);
 			return { key: uiKey, open: nextOpen, requested: current.requested.includes(dir) ? current.requested : [...current.requested, dir] };
 		});
-	}, [uiKey]);
+	}, [onBrowseDirectory, uiKey]);
 
 	const searchData = buildWorkspaceFileTree(snapshot ? rootQuery.data?.entries.filter(entry=>entry.type==="file").map(entry=>({...entry,status:entry.status ?? "unmodified",binary:entry.binary ?? false})) ?? [] : searchQuery.data?.results ?? []);
 	const data = normalizedFilter ? searchData : lazyData;

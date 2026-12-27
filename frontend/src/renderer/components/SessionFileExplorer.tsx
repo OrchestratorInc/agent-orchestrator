@@ -178,7 +178,9 @@ function SessionFileExplorerContent({
 		[filesData],
 	);
 	const hasChanges = filesData ? hasReviewableChanges(filesData) : false;
-	const showChanges = changedOnly && (!filesData || hasChanges || onOtherBranch);
+	const loadingReview = changedOnly && filesQuery.isPending && Boolean(cloudHostOrg(hostId)) && workspaceReady && !onOtherBranch && !threadRequest;
+	const showChanges = changedOnly && !loadingReview && (!filesData || hasChanges || onOtherBranch);
+	const keepBrowsing = loadingReview ? () => setFilesChangedOnly(uiKey, false) : undefined;
  const source = review.target.source ?? WORKSPACE_SOURCE;
 	const splitView = !showChanges && isMaximized;
 	const showChangesTrigger = Boolean(filesData) && (hasChanges || onOtherBranch);
@@ -226,6 +228,7 @@ function SessionFileExplorerContent({
 
 	const handleSelectPath = (node: TreeNode) => {
 		if (isMaximized && node.path === selectedPath) return;
+		keepBrowsing?.();
 		setPreviewRequest(null);
 		setSelectedPath(node.path);
 		if (!isMaximized) onOpenFile?.(node.path, { ...(source.kind === "snapshot" ? {source}:{}), mode: isSvgPath(node.path) ? "rendered" : "file" });
@@ -627,7 +630,7 @@ function SessionFileExplorerContent({
 				<ResizablePanelGroup className="min-h-0 flex-1" inert={emptyOverlay}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
-							<FileContentPane onEdit={editsInCenter ? () => openPreviewInCenter("file", true) : undefined} onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
+							{loadingReview ? <PanelMessage>{t("files.loading")}</PanelMessage> : <FileContentPane onEdit={editsInCenter ? () => openPreviewInCenter("file", true) : undefined} onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />}
 						</ContentScrollArea>
 					</ResizablePanel>
 					{treeShown ? (
@@ -641,6 +644,7 @@ function SessionFileExplorerContent({
 									changedOnlyData={changedOnlyData}
 									filterText={filter}
 									onSelectPath={handleSelectPath}
+									onBrowseDirectory={keepBrowsing}
 									onEmptyChange={setTreeEmpty}
 									onPrefetchPath={prefetchPath}
 									selectedPath={treeSelectedPath}
@@ -668,6 +672,7 @@ function SessionFileExplorerContent({
 					changedOnlyData={changedOnlyData}
 					filterText={filter}
 					onSelectPath={handleSelectPath}
+					onBrowseDirectory={keepBrowsing}
 					onPrefetchPath={prefetchPath}
 					selectedPath={treeSelectedPath}
 					sessionId={sessionId}

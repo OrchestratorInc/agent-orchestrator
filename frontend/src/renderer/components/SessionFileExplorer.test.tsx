@@ -134,6 +134,17 @@ describe("SessionFileExplorer", () => {
 		hostBGetMock.mockReset();
 	});
 
+	it("keeps a file opened in the Cloud tree while the review was loading", async () => {
+		const manifest = getMock.getMockImplementation()!;
+		const pending = Promise.withResolvers<unknown>();
+		getMock.mockReturnValueOnce(pending.promise);
+		renderWithQuery(<SessionFileExplorer hostId="cloud:org-1" isMaximized sessionId="sess-1" />);
+		await userEvent.click(screen.getByText("select src/App.tsx"));
+		await act(async () => pending.resolve(await manifest()));
+		await screen.findByRole("tab", { name: "Changes" });
+		expect(screen.getByTestId("content-pane").textContent).toBe("src/App.tsx");
+	});
+
 	it("waits for a starting session's worktree instead of reading it and showing an error", () => {
 		renderWithQuery(<SessionFileExplorer sessionId="starting-session" workspacePending />);
 		expect(screen.getByText("Setting up this session's workspace…")).toBeTruthy();

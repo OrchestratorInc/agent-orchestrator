@@ -9,13 +9,13 @@ import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace
  * not just said it is still preparing the workspace (cloud-worker-starting).
  * Until then the callers show their loading state and send nothing.
  */
-export function useCloudWorkspaceReady(session: WorkspaceSession | undefined): boolean {
+export function useCloudWorkspaceReady(session: WorkspaceSession | undefined, reader?: "files"): boolean {
 	const orgId = session?.cloud?.orgId;
 	const sessionId = session?.id;
 	const answering = cloudWorkerAnswering(session);
 	const waiting = useSyncExternalStore(
 		subscribeCloudWorkerStarting,
-		useCallback(() => Boolean(orgId && sessionId && cloudWorkerStartingWait(orgId, sessionId)), [orgId, sessionId]),
+		useCallback(() => Boolean(orgId && sessionId && cloudWorkerStartingWait(orgId, sessionId, reader)), [orgId, sessionId, reader]),
 	);
 	// A worker that went away takes its backoff with it: the next one starts afresh.
 	useEffect(() => {

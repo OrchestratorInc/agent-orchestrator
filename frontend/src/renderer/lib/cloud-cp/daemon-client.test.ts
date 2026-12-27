@@ -4,7 +4,7 @@ import { settingsQueryKey } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 import { baseUrlForHost, clientForSessionHost } from "../host-clients";
 import { cloudHostId, sessionHostId, sessionUiKey } from "../hosts";
-import { cloudWorkerStartingWait, resetCloudWorkerStartingForTests } from "../cloud-worker-starting";
+import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent, resetCloudWorkerStartingForTests } from "../cloud-worker-starting";
 import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
 import { queryClient } from "../query-client";
 import { appI18n } from "../../i18n";
@@ -82,8 +82,9 @@ describe("a Cloud organization as a session host", () => {
 		expect(request).toHaveBeenCalledTimes(4);
 	});
 
-	it("keeps a read waiting while the worker starts, then asks again", async () => {
+	it("tries Files on connect but waits for Retry-After once the worker says it is starting", async () => {
 		vi.useFakeTimers();
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
 		request.mockResolvedValueOnce(answer(503, { error: "unavailable", code: "WORKER_STARTING", message: "Starting." }, { "retry-after": "5" }));
 		request.mockResolvedValue(answer(200, { sessionId: "ses_1", path: "src", entries: [], truncated: false }));
 		const first = tree();
