@@ -43,7 +43,6 @@ env:
   # variable set to "on" gives it to stable builds too, "off" to none. Any other
   # value stops the build (frontend/src/shared/teams-flag.ts).
   VITE_AO_TEAMS: ${{ vars.VITE_AO_TEAMS }}
-  AO_BROWSER_ENGINE_VERSION: "0.5.13"
 
 jobs:
   # Release candidates must carry a packaging receipt for every updater
@@ -228,7 +227,8 @@ jobs:
             USERCONFIG_PATH="$(cygpath -w "$NPMRC_FILE")"
             PREFIX_PATH="$(cygpath -w "$TMP_ENGINE")"
           fi
-          if NPM_CONFIG_USERCONFIG="$USERCONFIG_PATH" npm install --prefix "$PREFIX_PATH" --no-save --no-package-lock --ignore-scripts "@orchestratorinc/browser-engine@${AO_BROWSER_ENGINE_VERSION}"; then
+          cp browser-engine/package.json browser-engine/package-lock.json "$TMP_ENGINE/"
+          if (cd "$TMP_ENGINE" && NPM_CONFIG_USERCONFIG="$USERCONFIG_PATH" npm ci --ignore-scripts); then
             STAGED_DIR="$PREFIX_PATH" node -e '
               const fs = require("node:fs");
               const path = require("node:path");
@@ -282,10 +282,10 @@ jobs:
             echo "AO_REQUIRE_PRIVATE_BROWSER_ENGINE=1" >> "$GITHUB_ENV"
           else
             if [ "${GITHUB_REPOSITORY:-}" = "OrchestratorInc/agent-orchestrator" ]; then
-              echo "::error::Failed to install @orchestratorinc/browser-engine@${AO_BROWSER_ENGINE_VERSION} for official release build." >&2
+              echo "::error::Failed to install @orchestratorinc/browser-engine for official release build." >&2
               exit 1
             fi
-            echo "::warning::Could not install @orchestratorinc/browser-engine@${AO_BROWSER_ENGINE_VERSION}; continuing with OSS browser fallback." >&2
+            echo "::warning::Could not install @orchestratorinc/browser-engine; continuing with OSS browser fallback." >&2
           fi
       - name: Build (unsigned, no publish)
         if: matrix.platform != 'linux-x64'

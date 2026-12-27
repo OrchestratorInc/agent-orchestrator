@@ -247,16 +247,14 @@ run: |
 
     expect(contents).toMatch(/permissions:\s*\n\s*contents:\s*read\s*\n\s*packages:\s*read/);
     expect(contents).not.toContain("${{ secrets.");
-    expect(contents).toMatch(/AO_BROWSER_ENGINE_VERSION:\s*"0\.5\.13"/);
     expect(contents).toContain("NODE_AUTH_TOKEN: ${{ github.token }}");
     // Stages into an isolated temp prefix with --ignore-scripts so npm never mutates
     // frontend's node_modules tree or trips on electron/node-gyp git deps.
+    expect(contents).toContain('cp browser-engine/package.json browser-engine/package-lock.json "$TMP_ENGINE/"');
     expect(contents).toContain(
-      'npm install --prefix "$PREFIX_PATH" --no-save --no-package-lock --ignore-scripts "@orchestratorinc/browser-engine@${AO_BROWSER_ENGINE_VERSION}"',
+      '(cd "$TMP_ENGINE" && NPM_CONFIG_USERCONFIG="$USERCONFIG_PATH" npm ci --ignore-scripts)',
     );
-    expect(contents).not.toMatch(
-      /npm install\s+(?!--prefix\b)[^\n]*@orchestratorinc\/browser-engine/,
-    );
+    expect(contents).not.toMatch(/npm install[^\n]*browser-engine/);
     // Uses a temporary .npmrc + staging dir with literal token env reference and Windows cygpath support.
     expect(contents).toContain('NPMRC_FILE="$(mktemp "${RUNNER_TEMP}/ao-engine-XXXXXX.npmrc")"');
     expect(contents).toContain('TMP_ENGINE="$(mktemp -d "${RUNNER_TEMP}/ao-engine-stage-XXXXXX")"');
@@ -269,8 +267,8 @@ run: |
     expect(contents).toContain("if [ ! -d node_modules/@orchestratorinc/browser-engine ]; then");
     // Fails closed on official OrchestratorInc releases, falls back with warning on forks.
     expect(contents).toContain('if [ "${GITHUB_REPOSITORY:-}" = "OrchestratorInc/agent-orchestrator" ]; then');
-    expect(contents).toContain("::error::Failed to install @orchestratorinc/browser-engine@");
-    expect(contents).toContain("::warning::Could not install @orchestratorinc/browser-engine@");
+    expect(contents).toContain("::error::Failed to install @orchestratorinc/browser-engine for official release build.");
+    expect(contents).toContain("::warning::Could not install @orchestratorinc/browser-engine;");
     expect(contents).toContain('echo "AO_REQUIRE_PRIVATE_BROWSER_ENGINE=1" >> "$GITHUB_ENV"');
     // Post-make verification step asserts hoisted runtime and non-stub worker.
     expect(contents).toContain("name: Verify private browser engine bundle");
@@ -286,6 +284,22 @@ run: |
     expect(contents).toContain("20000");
     expect(contents).toContain("BROWSER_ENGINE_UNAVAILABLE");
     expect(contents).toContain("sourcesContent");
+  });
+
+  it("locks the private browser engine and every package it pulls in", async () => {
+    const engineDir = path.join(repositoryRoot, "frontend/browser-engine");
+    const manifest = JSON.parse(await readFile(path.join(engineDir, "package.json"), "utf8"));
+    const lock = JSON.parse(await readFile(path.join(engineDir, "package-lock.json"), "utf8"));
+    const pinned = manifest.dependencies["@orchestratorinc/browser-engine"];
+    const { "": root, ...packages } = lock.packages as Record<string, Record<string, unknown>>;
+
+    expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(root!.dependencies).toEqual(manifest.dependencies);
+    expect(packages["node_modules/@orchestratorinc/browser-engine"]?.version).toBe(pinned);
+    for (const [name, entry] of Object.entries(packages)) {
+      expect(entry.integrity, name).toMatch(/^sha512-/);
+      expect(entry.resolved, name).toMatch(/^https:\/\/(registry\.npmjs\.org|npm\.pkg\.github\.com)\//);
+    }
   });
 
   it("only runs maker-zip on macOS in the unsigned artifact builder", async () => {
