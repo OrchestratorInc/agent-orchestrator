@@ -194,6 +194,9 @@ describe("cloud connectors", () => {
 		first.setDaemonReady(false);
 		await expect(first.connectors.stop(scope)).rejects.toThrow();
 		expect(await first.connectors.status(scope)).toMatchObject({ sending: false, removalPending: true });
+		expect((await first.connectors.status(other)).otherWorkspaces).toEqual([{ orgId: ORG, removalPending: true }]);
+		first.signInAs("other");
+		expect((await first.connectors.status({ ...other, userId: "other" })).otherWorkspaces).toEqual([]);
 		const restarted = setup({ stateFile: first.stateFile, server: first.server });
 		await restarted.connectors.resync();
 		expect(restarted.calls.map(call => call.method)).toEqual(["DELETE"]);
@@ -203,6 +206,8 @@ describe("cloud connectors", () => {
 		const { connectors, server } = setup();
 		await Promise.all([connectors.sync(scope), connectors.sync(other)]);
 		expect(server.size).toBe(2);
+		expect((await connectors.status(other)).otherWorkspaces).toEqual([{ orgId: ORG, removalPending: false }]);
+		expect((await connectors.status({ ...other, baseUrl: "https://different.example.test" })).otherWorkspaces).toEqual([]);
 	});
 
 	it("fences a failed takeover at the expired revision before cancelling renewal", async () => {

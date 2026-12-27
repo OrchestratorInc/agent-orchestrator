@@ -19,7 +19,14 @@ export type ConnectorScope = { baseUrl: string; userId: string; orgId: string };
  * Whether this desktop sends its connectors to the signed-in account in an org, and whether a removal from
  * Cloud it asked for is not confirmed yet (retried in the background until it is).
  */
-export type CloudConnectorsSending = { sending: boolean; removalPending: boolean; syncId?: string; initialRevision?: string; failed?: boolean };
+export type CloudConnectorsSending = {
+	sending: boolean;
+	removalPending: boolean;
+	syncId?: string;
+	initialRevision?: string;
+	failed?: boolean;
+	otherWorkspaces?: Array<{ orgId: string; removalPending: boolean; failed?: boolean }>;
+};
 
 export type CloudConnectorsDeps = {
 	daemonUrl: () => string | null;
@@ -82,10 +89,10 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		await writeFile(temp, JSON.stringify(state), { mode: 0o600 });
 		await rename(temp, deps.stateFile);
 	};
-	const scope = (input: unknown): Scope => {
+	const scope = (input: unknown, accountOnly = false): Scope => {
 		const { baseUrl, userId, orgId } = (input ?? {}) as ConnectorScope;
 		const base = checkedBase(baseUrl);
-		if (typeof userId !== "string" || !userId || typeof orgId !== "string" || !ORG_ID.test(orgId)) {
+		if (typeof userId !== "string" || !userId || typeof orgId !== "string" || (!(accountOnly && orgId === "") && !ORG_ID.test(orgId))) {
 			throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account or workspace changed.");
 		}
 		return { base, userId, orgId, id: JSON.stringify([base, userId, orgId]) };
@@ -192,10 +199,16 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	};
 	return {
 		async status(input: unknown): Promise<CloudConnectorsSending> {
-			const target = scope(input);
+			const target = scope(input, true);
 			await checkAccount(target);
-			const consent = (await read())[target.id];
-			return { sending: consent?.removing === false, removalPending: consent?.removing === true,
+			const state = await read();
+			const consent = state[target.id];
+			const otherWorkspaces = Object.entries(state).flatMap(([id, entry]) => {
+				const [server, userId, orgId] = JSON.parse(id) as string[];
+				if (server !== target.base || userId !== target.userId || orgId === target.orgId || !ORG_ID.test(orgId)) return [];
+				return [{ orgId, removalPending: entry.removing, failed: failed.has(id) || undefined }];
+			});
+			return { otherWorkspaces, sending: consent?.removing === false, removalPending: consent?.removing === true,
 				syncId: consent?.syncId, initialRevision: consent?.initial, failed: failed.has(target.id) || undefined };
 		},
 		sync: (input: unknown) => change(input, false),
