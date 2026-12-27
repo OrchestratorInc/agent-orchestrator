@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -204,21 +205,44 @@ func TestMeteredAccountRefusesAnotherLoginOrOrganization(t *testing.T) {
 func TestSetupTokenReplacement(t *testing.T) {
 	ctx := context.Background()
 	claude := &fakeClaude{signedInAs: map[string]string{"": "a@example.com"}}
+	claude.windows = []domain.AgentAccountLimitWindow{{UsedPercent: 91}}
 	svc, store, _ := newUILoginService(t, claude)
 	start, err := svc.StartLogin(ctx, domain.AgentAccountProviderClaude, LoginRequest{Method: "setup_token", Secret: "sk-ant-oat01-good-token-1111"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	account := start.Account.Account
-	replaced, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: "sk-ant-oat01-good-token-3333"})
+	if start.Account.Limits == nil || start.Account.Limits.Windows[0].UsedPercent != 91 {
+		t.Fatalf("initial limits = %+v", start.Account.Limits)
+	}
+	initialFixture, err := claude.SetupTokenOf(account.Home)
 	if err != nil {
 		t.Fatal(err)
+	}
+	replacementFixture := strings.TrimSuffix(initialFixture, "1111") + "3333"
+	var replaced LoginStart
+	claude.onLimits = func() {
+		claude.limitsErr = context.DeadlineExceeded
+		replaced, err = svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: replacementFixture})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claude.limitsErr = nil
+	}
+	if late := svc.read(ctx, account); !late.limitsChanged || late.limits != nil {
+		t.Fatalf("late usage after replacement = %+v", late)
+	}
+	if cached := svc.cachedReading(account.ID); cached == nil || cached.limits != nil {
+		t.Fatalf("cached usage after replacement = %+v", cached)
 	}
 	if replaced.Account == nil || replaced.Account.Account.KeyHint != "3333" || store.accounts[0].KeyHint != "3333" {
 		t.Fatalf("replaced = %+v, stored hint %q", replaced.Account, store.accounts[0].KeyHint)
 	}
-	if token, _ := claude.SetupTokenOf(account.Home); token != "sk-ant-oat01-good-token-3333" {
-		t.Fatalf("token after replace = %q", token)
+	if replaced.Account.Limits != nil || replaced.Account.LimitsErr == "" {
+		t.Fatalf("replacement inherited limits: %+v", replaced.Account)
+	}
+	if token, _ := claude.SetupTokenOf(account.Home); token != replacementFixture {
+		t.Fatal("the replacement was not saved")
 	}
 }
 

@@ -402,16 +402,25 @@ func TestAgyFolderUsageRejectsAnotherLogin(t *testing.T) {
 		{"legacy without log email", "", "a@example.com", false},
 		{"other login reported during round trip", "b@example.com", "a@example.com", true},
 		{"folder changed while reading", "", "b@example.com", true},
+		{"signed out while reading", "", "", true},
+		{"malformed sign-in while reading", "", "invalid", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			path := filepath.Join(home, "antigravity-cli", agyTokenFile)
 			write(t, path, `{"token":{"access_token":"fake"},"id_token_email":"a@example.com"}`)
 			bin := filepath.Join(t.TempDir(), "agy")
+			next := `{"token":{"access_token":"fake-new"},"id_token_email":"` + tc.after + `"}`
+			switch tc.after {
+			case "":
+				next = "{}"
+			case "invalid":
+				next = "{"
+			}
 			write(t, bin, `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "1.5.22"; exit 0; fi
 echo 'applyAuthResult: email=`+tc.reported+`, authMethod=consumer' > "$3"
-echo '{"token":{"access_token":"fake-new"},"id_token_email":"`+tc.after+`"}' > "`+path+`"
+echo '`+next+`' > "`+path+`"
 echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"test","window":"5h","remaining_fraction":0.5}]}]}}}'
 `)
 			if err := os.Chmod(bin, 0o700); err != nil {
@@ -419,7 +428,13 @@ echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G
 			}
 			agy := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
 			got := agy.ReadAccount(t.Context(), home)
-			if got.IdentityErr != nil || !got.Identity.SignedIn || got.Identity.Email != "a@example.com" {
+			if tc.after == "invalid" {
+				if got.IdentityErr == nil || got.Identity.SignedIn || got.Limits != nil {
+					t.Fatalf("malformed identity = %+v", got)
+				}
+				return
+			}
+			if got.IdentityErr != nil || got.Identity.SignedIn != (tc.after != "") || got.Identity.Email != tc.after {
 				t.Fatalf("saved identity = %+v", got)
 			}
 			if tc.reject {

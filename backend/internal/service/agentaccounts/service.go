@@ -106,11 +106,12 @@ type Service struct {
 	log        *slog.Logger
 	now        func() time.Time
 
-	mu        sync.Mutex
-	readings  map[string]*reading
-	refreshes map[string]*accountRefresh
-	readSeq   uint64
-	logins    map[string]*login
+	mu                 sync.Mutex
+	readings           map[string]*reading
+	refreshes          map[string]*accountRefresh
+	readSeq            uint64
+	setupTokenReplaced map[string]uint64
+	logins             map[string]*login
 
 	backgroundWaiters map[string]bool
 	// removing prevents launches and refreshes while removal is in progress.
@@ -153,6 +154,7 @@ type reading struct {
 	mismatch      bool
 	limits        *domain.AgentAccountLimits
 	limitsErr     string
+	limitsChanged bool
 	limitsProblem domain.AgentAccountProblemKind
 	// failures counts checks in a row that failed on their own.
 	failures     int
@@ -781,6 +783,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 			limits, limitsErr = provider.Limits(ctx, account.Home)
 		}
 		if limitsErr != nil {
+			r.limitsChanged = errors.Is(limitsErr, ports.ErrAgentAccountChanged)
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
 		} else {
@@ -801,6 +804,10 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	if caller.Err() != nil || s.removing[account.ID] || s.removed[account.ID] {
 		s.mu.Unlock()
 		return r
+	}
+	if account.SetupToken() && r.seq <= s.setupTokenReplaced[account.ID] {
+		s.mu.Unlock()
+		return &reading{limitsChanged: true, limitsErr: ports.ErrAgentAccountChanged.Error()}
 	}
 	if err == nil && r.limits != nil && r.limitsErr == "" {
 		email, plan := identity.Email, identity.Plan
@@ -830,7 +837,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		case r.renewalPending:
 			r.identity.SignedIn, r.identity.LoggedIn = true, true
 		}
-	} else if r.limitsProblem != "" && prev != nil && prev.identity.OrgID == identity.OrgID &&
+	} else if !r.limitsChanged && r.limitsProblem != "" && prev != nil && prev.identity.OrgID == identity.OrgID &&
 		(identity.Email != "" || !account.Device()) && strings.EqualFold(prev.identity.Email, identity.Email) {
 		r.limits = prev.limits
 	}
@@ -1630,6 +1637,7 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	s.removed[accountID] = true
 	s.cancelRefreshLocked(accountID)
 	delete(s.readings, accountID)
+	delete(s.setupTokenReplaced, accountID)
 	delete(s.lastOrg, accountID)
 	s.mu.Unlock()
 	s.historyMu.Unlock()
@@ -1821,7 +1829,7 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	if current.ID != account.ID || current.Home != account.Home {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
-	if r != nil && r.mismatch {
+	if r != nil && (r.mismatch || r.limitsChanged) {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
 	if r == nil {

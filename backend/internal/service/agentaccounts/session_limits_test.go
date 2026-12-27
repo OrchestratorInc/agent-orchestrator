@@ -191,10 +191,15 @@ func TestAgySessionLimitsKeepTheOriginDuringSwitches(t *testing.T) {
 			svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
 			log := &fakeLimitLog{}
 			svc.SetLimitLog(log)
-			done := make(chan error, 1)
+			type answer struct {
+				id     string
+				limits domain.AgentAccountLimits
+				err    error
+			}
+			done := make(chan answer, 1)
 			go func() {
-				_, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
-				done <- err
+				id, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
+				done <- answer{id, limits, err}
 			}()
 			waitRefreshSignal(t, started)
 			store.bindings["session"] = "b"
@@ -208,12 +213,36 @@ func TestAgySessionLimitsKeepTheOriginDuringSwitches(t *testing.T) {
 				store.bindings["session"] = next
 			}
 			close(release)
-			if err := <-done; (next == "a" && err != nil) || (next != "a" && !errors.Is(err, ports.ErrAgentAccountChanged)) {
-				t.Fatalf("late A: %v", err)
+			got := <-done
+			if next == "a" {
+				if got.err != nil || got.id != "a" || len(got.limits.Windows) != 1 || got.limits.Windows[0].UsedPercent != 80 {
+					t.Fatalf("late A: %+v", got)
+				}
+			} else if !errors.Is(got.err, ports.ErrAgentAccountChanged) || len(got.limits.Windows) != 0 {
+				t.Fatalf("superseded A: %+v", got)
 			}
 			if rows := log.all(); len(rows) != 2 || rows[0].AccountID != "b" || rows[0].UsedPercent != 20 || rows[1].AccountID != "a" || rows[1].UsedPercent != 80 {
 				t.Fatalf("usage history: %+v", rows)
 			}
 		})
+	}
+}
+
+func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
+	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+	provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+		result := refreshProbe(0)
+		result.Identity.Email = "a@example.com"
+		result.Limits, result.LimitsErr = nil, ports.ErrAgentAccountChanged
+		return result
+	}
+	store := &memStore{
+		accounts: []domain.AgentAccount{{ID: "a", Provider: domain.AgentAccountProviderAgy, Home: "a", Email: "a@example.com"}},
+		bindings: map[domain.SessionID]string{"session": "a"},
+	}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
+	if !errors.Is(err, ports.ErrAgentAccountChanged) || len(limits.Windows) != 0 {
+		t.Fatalf("login conflict: %+v, %v", limits, err)
 	}
 }

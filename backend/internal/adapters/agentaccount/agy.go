@@ -93,18 +93,21 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 		return ports.AgentAccountProbe{Identity: identity, IdentityErr: err}
 	}
 	usage := a.readUsage(ctx, home)
-	probe := ports.AgentAccountProbe{Identity: identity, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
+	current, found, err := readAgySignIn(home)
+	if err != nil {
+		return ports.AgentAccountProbe{IdentityErr: err}
+	}
+	if !found || !current.SignedIn || !strings.EqualFold(current.Email, identity.Email) ||
+		(identity.Email != "" && usage.Identity.Email != "" && !strings.EqualFold(usage.Identity.Email, identity.Email)) {
+		return ports.AgentAccountProbe{Identity: current, LimitsErr: ports.ErrAgentAccountChanged}
+	}
+	probe := ports.AgentAccountProbe{Identity: current, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
 	switch {
 	case usage.IdentityErr != nil:
 		probe.LimitsErr = usage.IdentityErr
 	case !usage.Identity.SignedIn:
 		probe.LimitsErr = ports.ErrAgentAccountSignedOut
 	default:
-		current, found, err := readAgySignIn(home)
-		if err != nil || !found || !current.SignedIn || !strings.EqualFold(current.Email, identity.Email) ||
-			(identity.Email != "" && usage.Identity.Email != "" && !strings.EqualFold(usage.Identity.Email, identity.Email)) {
-			return ports.AgentAccountProbe{Identity: identity, LimitsErr: ports.ErrAgentAccountChanged}
-		}
 		if probe.Identity.Email == "" {
 			probe.Identity.Email = usage.Identity.Email
 		}

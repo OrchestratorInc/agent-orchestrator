@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import { useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
+import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import type { AgentReadinessSnapshot } from "./useAgentReadinessQuery";
 import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
 
@@ -196,16 +196,20 @@ export function useAgentAccountActions(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const key = agentAccountsQueryKeyFor(hostId);
 	const setAccounts = (accounts: AgentAccount[]) => queryClient.setQueryData(key, accounts);
+	const afterLogin = (login: AgentAccountLogin) => {
+		if (login.account) cancelAccountLimitsRefresh(queryClient, key);
+		return login;
+	};
 	const refresh = useAccountLimitsRefresh(key, (signal) => fetchAgentAccounts(true, hostId, false, signal));
 	return {
 		refresh,
 		/** Adds an account. With a method the CLI signs in in the background and
 		 * the app follows its authOperationId; without one it runs in a terminal. */
 		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) =>
-			unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } })),
+			afterLogin(unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } }))),
 		/** Signs a saved account in again in its own folder; verify and cancel are the same as a new sign-in. */
 		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) =>
-			unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request })),
+			afterLogin(unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request }))),
 		verifyLogin: async (operationId: string) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login/{operationId}/verify", { params: { path: { operationId } } }));
 			if (result.status === "complete") await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });

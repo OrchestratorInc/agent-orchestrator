@@ -6,9 +6,9 @@ import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from 
 import { CloudCpError } from "../lib/cloud-cp";
 import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits } from "./useCloudAgentAccounts";
 
-const mocks = vi.hoisted(() => ({ listAgentAccountLimits: vi.fn(), local: vi.fn(), userId: "user", baseUrl: "https://cloud.test", ready: true }));
+const mocks = vi.hoisted(() => ({ listAgentAccountLimits: vi.fn(), local: vi.fn(), login: vi.fn(), userId: "user", baseUrl: "https://cloud.test", ready: true }));
 
-vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.local }) }));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.local, POST: mocks.login }) }));
 
 vi.mock("./useCloudCp", () => ({
 	useCloudCp: () => ({ client: { listAgentAccountLimits: mocks.listAgentAccountLimits }, ready: mocks.ready, baseUrl: mocks.baseUrl, userId: mocks.userId }),
@@ -29,6 +29,7 @@ const reading = {
 beforeEach(() => {
 	mocks.listAgentAccountLimits.mockReset();
 	mocks.local.mockReset();
+	mocks.login.mockReset();
 	mocks.userId = "user";
 	mocks.baseUrl = "https://cloud.test";
 	mocks.ready = true;
@@ -157,6 +158,24 @@ describe("usage refresh scope", () => {
 		}, { initialProps: cloud, wrapper: wrapper(client) });
 		return { ...hook, client };
 	}
+
+	it.each(["add", "replace"])(`does not join a refresh started before an immediate setup token %s`, async (operation) => {
+		const client = new QueryClient();
+		const { result } = renderHook(() => useAgentAccountActions(), { wrapper: wrapper(client) });
+		const old = Promise.withResolvers<unknown>();
+		const saved = { id: "saved", provider: "claude", keyHint: "1234" };
+		mocks.local.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ data: { accounts: [saved] } });
+		mocks.login.mockResolvedValueOnce({ data: { account: saved } });
+		const first = result.current.refresh();
+		const request = { method: "setup_token" } as const;
+		if (operation === "replace") await result.current.signInAgain(saved.id, request);
+		else await result.current.startLogin("claude", request);
+		const latest = result.current.refresh();
+		old.resolve({ data: { accounts: [] } });
+		await Promise.all([first, latest]);
+		expect(client.getQueryData(agentAccountsQueryKey)).toEqual([saved]);
+		expect(mocks.local).toHaveBeenCalledTimes(2);
+	});
 
 	for (const cloud of [false, true]) {
 		const name = cloud ? "Cloud" : "Local";

@@ -5,6 +5,10 @@ type Caller = { scope: string };
 type PendingRefresh = { controller: AbortController; callers: Set<Caller>; promise: Promise<void> };
 const refreshes = new WeakMap<QueryClient, Map<string, PendingRefresh>>();
 
+export function cancelAccountLimitsRefresh(client: QueryClient, key: QueryKey) {
+	refreshes.get(client)?.get(hashKey(key))?.controller.abort();
+}
+
 function startRefresh<T>(
 	client: QueryClient,
 	key: QueryKey,
