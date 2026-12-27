@@ -101,6 +101,8 @@ export function cloudTurnDiff(patch: string): FileChange[] {
 }
 
 const ACTIVITY_KINDS = new Set<ActivityKind>(["command", "file_change", "reasoning", "plan", "mcp_tool"]);
+/** Another conversation branch is shown: an answered message was edited, or the person switched version. */
+export const CHAT_BRANCH_ACTIVATED_EVENT = "chat.branch_activated";
 const ENDED = new Set(["chat.turn_completed", "chat.turn_interrupted", "chat.turn_aborted"]);
 // Provider payloads are not renderer types: drop display fields that are not strings.
 const STRING_FIELDS = ["text", "command", "rawCommand", "cwd", "reason", "providerToolName", "providerTitle", "server", "toolName", "namespace", "error", "progress", "explanation", "message", "url"];
@@ -228,6 +230,8 @@ export type CloudSnapshotOptions = {
 	partial?: boolean;
 	/** The reader's control-plane user id: a prompt someone else sent in a shared session names them. */
 	viewerUserId?: string;
+	/** Turns on conversation branches not shown (getChatBranches): an edit made on the desktop left them. */
+	hiddenTurnIds?: ReadonlySet<string>;
 	/** When the snapshot is read, for steers of queued messages left unanswered too long. */
 	now?: number;
 };
@@ -313,6 +317,11 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const withdrawn = new Set<string>();
 	const runs = new Map<string, { run: ScriptRun; activity: ConversationActivity }>();
 	const items: ConversationItem[] = [];
+	/** Each turn's outcome, or its first event before it has one: which turn is the latest. */
+	const turnEnds = new Map<string, number>();
+	const hiddenRetrySources = new Set<string>();
+	const prompts = new Map<string, ConversationMessage>();
+	let compactedAt: string | undefined;
 	let usage: ConversationUsage | undefined;
 	const partial = options.partial === true;
 	// A turn whose prompt is above the loaded events began before every prompt
@@ -323,6 +332,36 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 
 	for (const event of events) {
 		const payload = payloadOf(event);
+		if (options.hiddenTurnIds?.has(turnIdOf(event) ?? "")) {
+			// A retry on a hidden branch still used up its failed turn's one retry.
+			const retryOf = event.type === "chat.user_message" ? str(payload.retryOfTurnId) : undefined;
+			if (retryOf) hiddenRetrySources.add(retryOf);
+			continue;
+		}
+		if (event.type === CHAT_BRANCH_ACTIVATED_EVENT) continue;
+		if (event.type === "chat.compacted") {
+			compactedAt = event.createdAt;
+			items.push({
+				kind: "activity", id: `cloud-compaction-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed", summary: "Compacted: the agent restarts from a summary",
+				detail: { event: "compaction", restartsFromSummary: true }, createdAt: event.createdAt,
+			});
+			continue;
+		}
+		if (event.type === "chat.user_message_edited") {
+			// A message still queued, rewritten in place. One not loaded yet comes already rewritten.
+			const edited = prompts.get(turnIdOf(event) ?? "");
+			if (edited && typeof payload.text === "string") {
+				const files = messageFiles(payload.attachments);
+				edited.text = payload.text;
+				delete edited.content;
+				delete edited.continuation;
+				if (files.length) edited.files = files;
+				else delete edited.files;
+				edited.revision += 1;
+			}
+			continue;
+		}
 		if (event.type === "session.model_unavailable") {
 			const model = str(payload.model)?.trim();
 			if (!model) continue;
@@ -355,6 +394,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			continue;
 		}
 		const turnId = turnIdOf(event);
+		if (turnId && (ENDED.has(event.type) || !turnEnds.has(turnId))) turnEnds.set(turnId, event.sequence);
 		if (turnId && !turns.has(turnId)) {
 			// A turn starts with its prompt. One whose first event here is any other
 			// began before the loaded events (a page starts inside the turn a later
@@ -377,10 +417,13 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		if (turn && event.type === "chat.user_message") {
 			if (payload.origin !== "automation") turn.hasHumanPrompt = true;
 			else if (!payload.agentWake) turn.hasEventPrompt = true;
+			turn.retryOfTurnId = str(payload.retryOfTurnId);
 		}
 		if (turn && event.type === "chat.turn_started") {
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
+			// The agent was given the message, so a failure is one that can be sent again.
+			turn.providerTurnId = turn.id;
 			turn.completedAt = undefined;
 			turn.errorMessage = undefined;
 			turn.usageLimit = undefined;
@@ -629,7 +672,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			// it; the agent got them inlined in `text`.
 			const quotes = automation ? undefined : messageQuotes(payload.content);
 			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
-			items.push({
+			const message: ConversationMessage = {
 				kind: "message", id: `cloud-event-${event.sequence}`, sequence: event.sequence, revision: 1, turnId,
 				role: "user", origin: automation ? "automation" : "human",
 				text: automation ? str(payload.displayText) ?? text ?? "" : quotes ? str(payload.displayText) ?? "" : text ?? "",
@@ -646,7 +689,9 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				// A pull request event (failing CI, a review, merge conflicts) draws as that event.
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
-			});
+			};
+			items.push(message);
+			if (!automation && turnId) prompts.set(turnId, message);
 			continue;
 		}
 		const steeredFiles = event.type === "chat.turn_steered" ? messageFiles(payload.attachments) : [];
@@ -721,7 +766,14 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			request.revision++;
 		}
 	}
+	for (const source of hiddenRetrySources) {
+		const turn = turns.get(source);
+		if (turn) turn.hasRetryAttempt = true;
+	}
 	const active = ordered.find((turn) => turn.state === "running");
+	const latest = ordered.some((turn) => turn.state === "queued" || turn.state === "running") ? undefined : ordered
+		.filter((turn) => turn.state !== "cancelled" && (turn.state !== "interrupted" || turn.startedAt))
+		.reduce<ConversationTurn | undefined>((last, turn) => !last || turnEnds.get(turn.id)! >= turnEnds.get(last.id)! ? turn : last, undefined);
 	heldUsageLimit(session, turns, items);
 	// A cloud Claude worker also sends its quota refusal as the turn's reply. A
 	// local turn has no reply there, only the usage-limit notice carrying the
@@ -750,6 +802,8 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		hasMoreBefore: partial,
 		settings: options.settings ?? {},
 		...(usage ? { usage } : {}),
+		...(compactedAt ? { compactedAt } : {}),
+		continueTurnId: latest?.state === "interrupted" ? latest.id : "",
 		capabilities: active && steerable.has(active.id) ? ["steer"] : [],
 	};
 }
