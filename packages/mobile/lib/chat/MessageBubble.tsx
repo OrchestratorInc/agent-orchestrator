@@ -128,7 +128,7 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 				<Animated.View style={[moved, lifted && styles.lifted]}>
 					<View ref={box} collapsable={false} style={bubble} testID={testID}>
 						<BubbleTextContext.Provider value={text}>{children}</BubbleTextContext.Provider>
-						{target && flashes ? <Highlight key={flashes} style={[bubble, styles.glow, own && styles.glowOwn]} /> : null}
+						{target && flashes ? <Highlight flashes={flashes} style={[bubble, styles.glow, own && styles.glowOwn]} /> : null}
 					</View>
 					<LayoutAnimationConfig skipEntering>
 						{reaction ? (
@@ -155,10 +155,10 @@ function ReplyArrow({ x }: { x: SharedValue<number> }) {
 	return <Animated.View pointerEvents="none" style={[styles.arrow, arrow]}><AppSymbol name="reply" size={iconSize.sm} color={t.textPrimary} /></Animated.View>;
 }
 
-/** Lights up once, as it is shown. */
-function Highlight({ style }: { style: StyleProp<ViewStyle> }) {
+/** Lights up on each flash, from however lit it still is. */
+function Highlight({ flashes, style }: { flashes: number; style: StyleProp<ViewStyle> }) {
 	const lit = useSharedValue(0);
-	useEffect(() => { lit.value = withSequence(withTiming(1, { duration: duration.base }), withDelay(LIT_MS, withTiming(0, { duration: duration.slower }))); }, [lit]);
+	useEffect(() => { lit.value = withSequence(withTiming(1, { duration: duration.base }), withDelay(LIT_MS, withTiming(0, { duration: duration.slower }))); }, [flashes, lit]);
 	const glow = useAnimatedStyle(() => ({ opacity: lit.value }));
 	return <Animated.View pointerEvents="none" style={[style, glow]} />;
 }
