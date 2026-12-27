@@ -117,7 +117,7 @@ it("withholds the previous list when resolving the new default fails and retries
 	client.clear();
 });
 
-it("refreshes the active account when main completed a save after a renderer account switch", async () => {
+it("keeps the active account intact when a bound save completes after a renderer account switch", async () => {
 	const list = cp.client.listUserProviderConnections.mockResolvedValueOnce(connections("before")).mockResolvedValueOnce(connections("after"));
 	const client = new QueryClient();
 	const captured = providerConnectionsKey(cp.baseUrl, "a");
@@ -128,8 +128,8 @@ it("refreshes the active account when main completed a save after a renderer acc
 	const page = render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
 	await waitFor(() => expect(page.container.textContent).toBe("before"));
 	await act(() => invalidateProviderConnections(client, cp.baseUrl, "a"));
-	await waitFor(() => expect(page.container.textContent).toBe("after"));
-	expect(list).toHaveBeenCalledTimes(2);
+	expect(page.container.textContent).toBe("before");
+	expect(list).toHaveBeenCalledTimes(1);
 	expect(client.getQueryData(captured)).toBeUndefined();
 	expect(client.getQueryData(elsewhere)).toEqual(connections("other"));
 	page.unmount();
