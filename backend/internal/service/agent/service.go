@@ -1015,15 +1015,6 @@ func (s *Service) InvalidateModelCatalogs(agentID string) {
 	}()
 }
 
-// Both a normal read and a timed-out refresh can beat the durable queue write.
-func (cached decodedCatalog) forRead(policy ports.AgentModelCatalog, invalidatedAt int64) (ports.AgentModelCatalog, bool) {
-	catalog := applyCustomModelEntryPolicy(cached.Catalog, policy)
-	if cached.Generation < invalidatedAt {
-		return queuedCatalog(catalog), true
-	}
-	return catalog, false
-}
-
 func queuedCatalog(catalog ports.AgentModelCatalog) ports.AgentModelCatalog {
 	catalog.RefreshRecommended = true
 	catalog.RefreshState = "queued"
@@ -1545,6 +1536,15 @@ type decodedCatalog struct {
 	RetryCount    int64
 	RetryAt       time.Time
 	Generation    int64
+}
+
+// Both a normal read and a timed-out refresh can beat the durable queue write.
+func (cached decodedCatalog) forRead(policy ports.AgentModelCatalog, invalidatedAt int64) (ports.AgentModelCatalog, bool) {
+	catalog := applyCustomModelEntryPolicy(cached.Catalog, policy)
+	if cached.Generation < invalidatedAt {
+		return queuedCatalog(catalog), true
+	}
+	return catalog, false
 }
 
 func (s *Service) cachedCatalog(ctx context.Context, agentID, projectID string) (decodedCatalog, bool, error) {
