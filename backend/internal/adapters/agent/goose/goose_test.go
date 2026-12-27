@@ -36,6 +36,7 @@ func TestManifestIDIsGoose(t *testing.T) {
 }
 
 func TestGetLaunchCommandBuildsArgv(t *testing.T) {
+	stubGooseSessionHelp(t, gooseSessionHelp, nil)
 	plugin := &Plugin{resolvedBinary: "goose"}
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
@@ -60,18 +61,30 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	}
 }
 
-func TestGetLaunchCommandKeepsRunForOlderGoose(t *testing.T) {
+func stubGooseSessionHelp(t *testing.T, help string, err error) {
+	t.Helper()
 	previous := gooseIdentityCommand
 	t.Cleanup(func() { gooseIdentityCommand = previous })
-	const model, system = "      --model <MODEL>\n", "      --system <TEXT>\n"
-	for help, want := range map[string][]string{
-		model:          {"goose", "run", "--system", "be terse", "--model", "m", "-t", "", "--interactive"},
-		model + system: {"goose", "session", "--system", "be terse", "--model", "m"},
+	gooseIdentityCommand = func(context.Context, string, ...string) ([]byte, error) { return []byte(help), err }
+}
+
+const gooseSessionHelp = "      --model <MODEL>\n      --system <TEXT>\n"
+
+func TestGetLaunchCommandKeepsRunForOlderGoose(t *testing.T) {
+	run := []string{"goose", "run", "--system", "be terse", "--model", "m", "-t", "", "--interactive"}
+	for _, tt := range []struct {
+		help string
+		err  error
+		want []string
+	}{
+		{"      --model <MODEL>\n", nil, run},
+		{"", context.DeadlineExceeded, run},
+		{gooseSessionHelp, nil, []string{"goose", "session", "--system", "be terse", "--model", "m"}},
 	} {
-		gooseIdentityCommand = func(context.Context, string, ...string) ([]byte, error) { return []byte(help), nil }
+		stubGooseSessionHelp(t, tt.help, tt.err)
 		cmd, err := (&Plugin{resolvedBinary: "goose"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{SystemPrompt: "be terse", Config: ports.AgentConfig{Model: "m"}})
-		if err != nil || !reflect.DeepEqual(cmd, want) {
-			t.Fatalf("command = %#v, %v\nwant %#v", cmd, err, want)
+		if err != nil || !reflect.DeepEqual(cmd, tt.want) {
+			t.Fatalf("command = %#v, %v\nwant %#v", cmd, err, tt.want)
 		}
 	}
 }
@@ -86,9 +99,13 @@ func TestFirstTaskWaitsForGooseComposer(t *testing.T) {
 	if hints.Timeout <= 0 || len(hints.Patterns) != 1 || !strings.Contains(composer, hints.Patterns[0]) {
 		t.Fatalf("hints = %+v do not wait for %q", hints, composer)
 	}
+	if !hints.RenderedScreen || !reflect.DeepEqual(hints.BlockingPatterns, []string{"◆ Share anonymous usage data"}) {
+		t.Fatalf("hints = %+v would type the task into Goose's open usage-data question", hints)
+	}
 }
 
 func TestGetLaunchCommandPrefersInlineSystemPrompt(t *testing.T) {
+	stubGooseSessionHelp(t, gooseSessionHelp, nil)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "prompt.md")
 	if err := os.WriteFile(file, []byte("  from file  \n"), 0o600); err != nil {
@@ -112,6 +129,7 @@ func TestGetLaunchCommandPrefersInlineSystemPrompt(t *testing.T) {
 }
 
 func TestGetLaunchCommandAlwaysLaunchesInteractive(t *testing.T) {
+	stubGooseSessionHelp(t, gooseSessionHelp, nil)
 	plugin := &Plugin{resolvedBinary: "goose"}
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{

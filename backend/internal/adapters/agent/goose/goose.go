@@ -122,8 +122,8 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //
 //	[env GOOSE_MODE=<mode>] goose session [--system <text>] [--model <model>]
 //
-// `goose session` gained --model in 1.46 and --system in 1.49. An older Goose
-// that lacks a needed flag keeps `goose run ... -t "" --interactive`.
+// `goose session` gained --model in 1.46 and --system in 1.49. A Goose not
+// known to have a needed flag keeps `goose run ... -t "" --interactive`.
 //
 // Prompted tasks are delivered after startup by the session manager rather than
 // via `-t <prompt>`, because that mode exits when the prompt completes. A
@@ -153,8 +153,8 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	return append(append(cmd, "session"), flags...), nil
 }
 
-// gooseSessionLacksFlag reports whether binary's `session --help` omits one of
-// the options in flags, a list of name and value pairs.
+// gooseSessionLacksFlag reports whether binary's `session --help` fails to
+// confirm the options in flags, a list of name and value pairs.
 func gooseSessionLacksFlag(ctx context.Context, binary string, flags []string) bool {
 	if len(flags) == 0 {
 		return false
@@ -163,7 +163,7 @@ func gooseSessionLacksFlag(ctx context.Context, binary string, flags []string) b
 	defer cancel()
 	help, err := gooseIdentityCommand(probeCtx, binary, "session", "--help")
 	if err != nil {
-		return false
+		return true
 	}
 	listed := strings.Fields(string(help))
 	for i := 0; i < len(flags); i += 2 {
@@ -185,16 +185,20 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchCo
 }
 
 // PromptReadinessHints waits for Goose's composer: until it opens, the Enter
-// after a typed task becomes a new line and the task is never sent.
+// after a typed task becomes a new line and the task is never sent. A first run
+// asks about usage data before that, and a typed task would answer the question;
+// Goose draws it with ◆ only until it is answered.
 func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (ports.PromptReadinessHints, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.PromptReadinessHints{}, err
 	}
 	return ports.PromptReadinessHints{
-		Patterns:     []string{"Enter to send"},
-		PollInterval: 200 * time.Millisecond,
-		Timeout:      20 * time.Second,
-		Lines:        80,
+		Patterns:         []string{"Enter to send"},
+		PollInterval:     200 * time.Millisecond,
+		Timeout:          20 * time.Second,
+		Lines:            80,
+		RenderedScreen:   true,
+		BlockingPatterns: []string{"◆ Share anonymous usage data"},
 	}, nil
 }
 
