@@ -16,6 +16,9 @@
  * fading at whichever edge has more to show. Once every step is done the list folds
  * to its header — the count already says how it went — and opens again if the agent
  * re-plans, unless the reader folded or opened it themselves: their choice sticks.
+ * It folds the same way when the turn stops short of the plan (a failure, a stop, a
+ * usage limit): the row that says why is then the end of the turn, and the header
+ * keeps the count and the step it stopped on.
  *
  * A plan an attempt of the turn left behind when it ended is not the running
  * attempt's plan. It is named as earlier and starts folded, in a row where that
@@ -61,6 +64,7 @@ export const TurnPlan = memo(function TurnPlan({
 	plan,
 	live,
 	earlier,
+	stopped,
 	stateKey,
 }: {
 	plan: ConversationPlan;
@@ -68,6 +72,8 @@ export const TurnPlan = memo(function TurnPlan({
 	earlier?: boolean;
 	/** The turn is still running, so the plan can still change. */
 	live?: boolean;
+	/** The turn ended before its plan did (it failed, was stopped or hit a limit), and its last row says so. */
+	stopped?: boolean;
 	/** Keeps the reader's open or folded choice across remounts, such as the turn's id. */
 	stateKey?: string;
 }) {
@@ -75,21 +81,23 @@ export const TurnPlan = memo(function TurnPlan({
 	const reducedMotion = useReducedMotion();
 	const done = plan.steps.filter((step) => step.status === "completed").length;
 	const allDone = plan.steps.length > 0 && done === plan.steps.length;
-	const [expanded, setExpanded] = useState(() => (stateKey ? chosenOpen.get(stateKey) : undefined) ?? (!allDone && !earlier));
-	const wasAllDone = useRef(allDone);
+	const settled = allDone || Boolean(stopped);
+	const [expanded, setExpanded] = useState(() => (stateKey ? chosenOpen.get(stateKey) : undefined) ?? (!settled && !earlier));
+	const wasSettled = useRef(settled);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const followed = useRef(false);
 	const activeStep = activeStepIndex(plan);
 
-	// Fold when the last step is ticked, open again if the agent re-plans. Only on
-	// the change, and never over the reader's own choice: a plan they folded stays
-	// folded however the agent revises it, and one they opened stays open.
+	// Fold when the last step is ticked or the turn stops short of it, open again if
+	// the agent re-plans or the turn runs again. Only on the change, and never over
+	// the reader's own choice: a plan they folded stays folded however the agent
+	// revises it, and one they opened stays open.
 	useEffect(() => {
-		if (wasAllDone.current === allDone) return;
-		wasAllDone.current = allDone;
+		if (wasSettled.current === settled) return;
+		wasSettled.current = settled;
 		if (stateKey && chosenOpen.has(stateKey)) return;
-		setExpanded(!allDone);
-	}, [allDone, stateKey]);
+		setExpanded(!settled);
+	}, [settled, stateKey]);
 
 	const toggle = useCallback(() => {
 		rememberChoice(stateKey, !expanded);

@@ -16,6 +16,7 @@ import { clearChatFlash, flashChatMessage } from "../../lib/chat-flash";
 import "./chat-find.css";
 import { ForkableTurnContext, ForkTextCopyNotice, LatestForkTurnContext } from "../SessionForkControls";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
+import { TurnEndAnnouncement } from "./TurnEndAnnouncement";
 import { TurnWorkSummary } from "./TurnWorkSummary";
 import { HistoryAnchorSnapshot } from "./HistoryAnchorSnapshot";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
@@ -166,6 +167,7 @@ import { TerminalPane } from "../TerminalPane";
 import {
 	ActivityRow,
 	ApprovalCard,
+	approvalAnnouncement,
 	AssistantMessage,
 	CompactionMarker,
 	LiveWorkingMarkOverride,
@@ -260,6 +262,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
+import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { accountFailure, daemonTurnIds, isHumanSteer, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
@@ -288,7 +291,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory, QueuedAnswers } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
@@ -1579,11 +1582,7 @@ function ChatWorkspaceContent({
 	// A steer refused because the turn had just ended goes out as a message instead
 	// (steer below), so its "send it as a message" notice no longer applies.
 	const [steerRefusalSent, setSteerRefusalSent] = useState(false);
-	// Counts the reader's sends from this chat's composer that the main
-	// transcript took (a message, one that queues, a steer), so the transcript
-	// brings them to it wherever they had scrolled. A Cloud chat tells its sends
-	// itself, from the keypress (sentMessageIds). A send that was refused, or that went to a
-	// side chat (SENT_OUTSIDE_TRANSCRIPT), leaves the reader where they were.
+	// An acknowledgement must not pull the reader back after an echo already did.
 	const [composerSends, setComposerSends] = useState(0);
 	const backgroundWakeQueuedTurnIds = useMemo(
 		() => new Set(
@@ -1966,10 +1965,6 @@ function ChatWorkspaceContent({
 				}
 				return;
 			}
-			// Where the composer stands now is where the docking slide starts from.
-			if (wasConversationEmpty.current && composerBoxRef.current) {
-				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
-			}
 			// Unsent comments go ahead of the text so the agent reads them and the typed text in one turn.
 			// A plain send is exactly what was typed (a steer's fallback): no comments added since.
 			const retry = Boolean(clientMessageId && readCarriedByMessage()[clientMessageId]);
@@ -1994,7 +1989,7 @@ function ChatWorkspaceContent({
 			if (carried) settleCarried(clientMessageId, carried, "accepted");
 			// A /btw question goes to a side chat; the bot's question stays open for it.
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) {
-				if (!sentMessageIds) setComposerSends((count) => count + 1);
+				if (!sentMessageIds && !sourceEchos) setComposerSends((count) => count + 1);
 				await cancelOpenQuestion(openQuestion);
 			}
 			return sent;
@@ -2659,6 +2654,17 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
+	const workingPastQuestion =
+		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
+	const requestAnnouncement = useMemo(
+		() =>
+			stablePendingApproval
+				? approvalAnnouncement(stablePendingApproval)
+				: stablePendingUserInput && !workingPastQuestion
+					? questionAnnouncement(stablePendingUserInput, snapshot.harness)
+					: undefined,
+		[snapshot.harness, stablePendingApproval, stablePendingUserInput, workingPastQuestion],
+	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
 	// Starting the queue sends its earliest turn, which may be one the dock does not
@@ -2839,16 +2845,7 @@ function ChatWorkspaceContent({
 		: welcomeKind === "orchestrator" ? pickWelcomeHeading(ORCHESTRATOR_WELCOME_HEADINGS, welcomeHeadingSeed)
 		: pickWelcomeHeading(CHAT_WELCOME_HEADINGS, welcomeHeadingSeed),
 	);
-	const composerDockRef = useRef<HTMLDivElement>(null);
-	// The composer itself, not the dock: the dock also holds the welcome heading, which
-	// disappears on the first send, and sliding from the dock's top would make the
-	// composer jump up by the heading's height before it moved.
 	const composerBoxRef = useRef<HTMLDivElement>(null);
-	const wasConversationEmpty = useRef(conversationEmpty);
-	const [welcomeLeaving, setWelcomeLeaving] = useState(false);
-	const composerCenteredTopRef = useRef<number | null>(null);
-	const composerFlipDyRef = useRef<number | null>(null);
-	const composerSessionRef = useRef(uiSessionId);
 
 	// Mirror whether an in-flow notice sits above the composer stack onto the
 	// placement ancestor so CSS avoids `[data-composer-placement="dock"]:has(...)`
@@ -2870,7 +2867,7 @@ function ChatWorkspaceContent({
 				const stack = box.querySelector<HTMLElement>(":scope > [data-chat-composer-stack]");
 				if (stack) {
 					for (let node = stack.previousElementSibling; node; node = node.previousElementSibling) {
-						if (!node.hasAttribute("data-chat-composer-stack") && !node.classList.contains("chat-welcome-leaving")) {
+						if (!node.hasAttribute("data-chat-composer-stack")) {
 							inFlow = true;
 							break;
 						}
@@ -2889,75 +2886,6 @@ function ChatWorkspaceContent({
 			placement.removeAttribute("data-composer-in-flow-notice");
 		};
 	}, [conversationEmpty, uiSessionId]);
-
-	useLayoutEffect(() => {
-		const dock = composerDockRef.current;
-		if (!dock) return;
-
-		const sessionChanged = composerSessionRef.current !== uiSessionId;
-		if (sessionChanged) {
-			composerSessionRef.current = uiSessionId;
-			composerCenteredTopRef.current = null;
-			composerFlipDyRef.current = null;
-			dock.style.transition = "";
-			dock.style.transform = "";
-			dock.removeAttribute("data-composer-motion");
-		}
-
-		const composerTop = () => (composerBoxRef.current ?? dock).getBoundingClientRect().top;
-		if (conversationEmpty) {
-			composerCenteredTopRef.current ??= composerTop();
-			composerFlipDyRef.current = null;
-			return;
-		}
-
-		// Capture the centered→docked delta once. Keep it across Strict Mode's
-		// setup→cleanup→setup so the docking motion still plays.
-		if (composerFlipDyRef.current == null && composerCenteredTopRef.current != null) {
-			composerFlipDyRef.current = composerCenteredTopRef.current - composerTop();
-			composerCenteredTopRef.current = null;
-		}
-
-		const dy = composerFlipDyRef.current;
-		const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-		if (dy == null || reduceMotion || Math.abs(dy) < 1) {
-			composerFlipDyRef.current = null;
-			return;
-		}
-
-		dock.dataset.composerMotion = "animating";
-		dock.style.transition = "none";
-		dock.style.transform = `translateY(${dy}px)`;
-		void dock.offsetHeight;
-		dock.style.transition = "transform var(--duration-slow) var(--ease-out)";
-		dock.style.transform = "translateY(0)";
-
-		const onEnd = (event: TransitionEvent) => {
-			if (event.target !== dock || event.propertyName !== "transform") return;
-			composerFlipDyRef.current = null;
-			dock.style.transition = "";
-			dock.style.transform = "";
-			dock.removeAttribute("data-composer-motion");
-		};
-		dock.addEventListener("transitionend", onEnd);
-		return () => {
-			dock.removeEventListener("transitionend", onEnd);
-		};
-	}, [conversationEmpty, uiSessionId]);
-
-	// The welcome heading fades out where it stood instead of vanishing, so the first
-	// send does not pop it off the screen.
-	useLayoutEffect(() => {
-		const leaving = wasConversationEmpty.current && !conversationEmpty;
-		wasConversationEmpty.current = conversationEmpty;
-		if (!leaving) {
-			if (conversationEmpty) setWelcomeLeaving(false);
-			return;
-		}
-		setWelcomeLeaving(true);
-		const timer = window.setTimeout(() => setWelcomeLeaving(false), WELCOME_FADE_MS);
-		return () => window.clearTimeout(timer);
-	}, [conversationEmpty]);
 
 	const markdownFileSource = useMemo(
 		() => markdownFilePreviewSource(snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId),
@@ -3372,7 +3300,6 @@ function ChatWorkspaceContent({
 						    room, measured with the prompts shown so it holds while they come and
 						    go, and so the composer sits where the centered group used to put it. */}
 						<div
-							ref={composerDockRef}
 							hidden={hideComposer}
 							className="cursor-chat-composer-dock shrink-0 px-4 pb-3"
 							style={conversationEmpty ? { paddingTop: "max(6.5rem, var(--welcome-room, 0px))" } : undefined}
@@ -3380,7 +3307,7 @@ function ChatWorkspaceContent({
 							<div
 								data-empty={conversationEmpty || undefined}
 								data-chat-column="composer"
-								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-slow ease-out data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
+								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
 							>
 								{botActionError ? <p role="alert" className="text-xs text-destructive">{translateBotError(botActionError)}</p> : null}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
@@ -3427,14 +3354,6 @@ function ChatWorkspaceContent({
 											onPick={(text) => { if (!newWorkDisabled && !pendingInPlaceStart) composerFocusRef.current?.setDraft(text); }}
 										/>
 									) : null}
-									{welcomeLeaving ? (
-										<h1
-											aria-hidden="true"
-											className="chat-welcome-leaving pointer-events-none absolute inset-x-0 bottom-full mb-5 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl"
-										>
-											{emptyChatHeading}
-										</h1>
-									) : null}
 									{connectorDock}
 									{goalDock}
 									{importBlock && session ? (
@@ -3459,6 +3378,8 @@ function ChatWorkspaceContent({
 										onFloatingStackResize={followComposerReserve}
 										approval={composerApproval}
 										elicitation={composerElicitation}
+										requestAnnouncement={requestAnnouncement}
+										requestAnnouncementId={(stablePendingApproval ?? stablePendingUserInput)?.id}
 										onSend={handleComposerSend}
 										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
@@ -4485,8 +4406,6 @@ function ControllerBand({ notice }: { notice: ControllerNotice }) {
 const CHAT_VIRTUALIZE_THRESHOLD = 10;
 /** Resizes closer together than this are one run (a panel animating), sharing one anchor. */
 const RESIZE_RUN_MS = 250;
-/** How long the welcome heading takes to fade out on the first send. */
-const WELCOME_FADE_MS = 150;
 /** Opening a chat snaps to the end for this long while rows measure and history arrives. */
 const INITIAL_SNAP_MS = 1000;
 /** Where a reader left a chat they scrolled away from the end of, by session; absent while following the end. */
@@ -4742,7 +4661,7 @@ export function Timeline({
 	const snapshot = find.snapshot;
 	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const arrivedEmpty = useRef(false);
-	if (arriving && !hasTranscript) arrivedEmpty.current = true;
+	if (!hasTranscript) arrivedEmpty.current = Boolean(arriving && !localEchos.length);
 	const revealTranscript = arrivedEmpty.current && hasTranscript;
 	// Rows above the newest sequence this chat opened with arrived while it was on
 	// screen; only they play an entrance (chat-entrance.ts). Taken from the first
@@ -4821,7 +4740,7 @@ export function Timeline({
 	// A bubbles chat keeps its newest bubble still while a reply streams above it (useScrollFollow).
 	const followsBubbles = Boolean(useContext(BubbleReplies));
 	const {
-		glideToEnd,
+		scrollToEnd,
 		followEnd,
 		cancel: cancelScrollFollow,
 		hold: holdScrollFollow,
@@ -4833,9 +4752,7 @@ export function Timeline({
 		shift: shiftScroll,
 		endFlight,
 	} = useScrollFollow(getScroller, followsBubbles);
-	// Set when the reader sends or jumps to the latest: the next layout glides there
-	// instead of snapping. Opening a chat never animates, so the first layout snaps.
-	const glideRequested = useRef(false);
+	const endRequest = useRef<"instant" | "smooth" | null>(null);
 	const initialLayoutDone = useRef(false);
 	// Set while the scroller is not rendered (Settings hides the page with display:
 	// none and leaves it mounted). Nothing is laid out or measured meanwhile; the
@@ -4881,10 +4798,10 @@ export function Timeline({
 	};
 	const dropFindWindow = find.dropWindow;
 	const showFindWindowAt = find.showWindowAt;
-	const requestGlideToEnd = useCallback(() => {
+	const requestEnd = useCallback((behavior: "instant" | "smooth") => {
 		findPausedFollow.current = false;
 		dropFindWindow();
-		glideRequested.current = true;
+		endRequest.current = behavior;
 		setPinnedNow(true);
 	}, [setPinnedNow, dropFindWindow]);
 	// Find pauses following while it steers the view; closing hands it back and
@@ -5308,6 +5225,7 @@ export function Timeline({
 	const turn = activeTurn(snapshot, { controllerStopped });
 	// The daemon refuses a retry while any turn is open, settled on screen or not.
 	const durableTurn = activeTurn(snapshot);
+	const restingAtEnd = useRef(true);
 	const [scrollbar, setScrollbar] = useState({
 		percent: 0,
 		/** Nothing below the viewport: there is no "latest" left to jump to. */
@@ -5757,6 +5675,7 @@ export function Timeline({
 	const stableStartMessageEdit = useLatestCallback(startMessageEdit);
 	const stableSubmitMessageEdit = useLatestCallback(submitMessageEdit);
 
+	const replyStartFor = useMemo(() => indexSplitReplies(snapshot.items), [snapshot.items]);
 	const readable = useMemo(() => readableItems(snapshot), [snapshot]);
 	const items = useStableList(readable, itemKey, sameContent);
 	const editedMessageVisible = Boolean(
@@ -5829,8 +5748,8 @@ export function Timeline({
 		const earlier = previousSends.current;
 		previousSends.current = { sessionId: snapshot.sessionId, ids: sentMessageIds };
 		if (earlier.sessionId !== snapshot.sessionId || !sentMessageIds) return;
-		if ([...sentMessageIds].some((id) => !earlier.ids?.has(id))) requestGlideToEnd();
-	}, [requestGlideToEnd, sentMessageIds, snapshot.sessionId]);
+		if ([...sentMessageIds].some((id) => !earlier.ids?.has(id))) requestEnd("instant");
+	}, [requestEnd, sentMessageIds, snapshot.sessionId]);
 	useLayoutEffect(() => {
 		const ids = new Set(localEchos.map((echo) => echo.clientMessageId));
 		// A send shows as a new local echo or as a send the main transcript took.
@@ -5839,8 +5758,8 @@ export function Timeline({
 		previousComposerSends.current = composerSends;
 		if (!sent) return;
 		// The reader just sent: bring them to their prompt even if they had scrolled away.
-		requestGlideToEnd();
-	}, [composerSends, localEchos, requestGlideToEnd]);
+		requestEnd("instant");
+	}, [composerSends, localEchos, requestEnd]);
 	// The brief that started this chat reads as working from the moment it was
 	// sent, through the agent connecting, until its turn settles.
 	const openingPending = Boolean(openingStartedAt) && !openingTurnSettled(snapshot, controllerStopped);
@@ -6130,7 +6049,7 @@ export function Timeline({
 		// Disable end anchoring while unpinned so streamed output cannot mistake the
 		// reader's position for the physical end of the scroll container.
 		scrollEndThreshold: pinned ? 1 : -1,
-		// Appends are followed by syncScrollLayout, which glides and accounts for the
+		// Appends are followed by syncScrollLayout, which accounts for the
 		// prompt spacer; the virtualizer's own follow would snap past both.
 		followOnAppend: false,
 		// Bootstrap unmeasurable panels until their real geometry is available.
@@ -6598,6 +6517,7 @@ export function Timeline({
 			scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
 		}));
 		const atEnd = maxScroll - node.scrollTop <= 2;
+		restingAtEnd.current = atEnd;
 		const next = {
 			percent: Math.round(fraction * 100),
 			atEnd,
@@ -6677,21 +6597,19 @@ export function Timeline({
 	// over the first frames (and may arrive in more than one snapshot), so keep
 	// snapping briefly after the first real layout instead of animating across them.
 	const followOrSnapToEnd = useCallback((node: HTMLElement, fromLayout = false) => {
-		// A bubbles chat's new row stands at the 200px estimate until it is measured,
-		// later in the same frame. Following that end would scroll past the real one,
-		// and the view would drop back once the row is measured; the measure follows.
-		if (followsBubbles && virtualized && (
+		// While reading back, even a fully measured window can still exclude the new row.
+		const instant = followsBubbles || endRequest.current === "instant";
+		if (instant && virtualized && (
+			virtualizer.getVirtualItems().at(-1)?.index !== groupCountRef.current - 1 ||
 			renderedVirtualHeight.current !== virtualizer.getTotalSize() ||
 			virtualizer.getVirtualItems().some((row) => !virtualizer.itemSizeCache.has(row.key))
 		)) return;
-		if (glideRequested.current && (fromLayout || followsBubbles)) {
-			glideRequested.current = false;
-			glideToEnd();
+		if (endRequest.current && (fromLayout || instant)) {
+			scrollToEnd(endRequest.current);
+			endRequest.current = null;
 			return;
 		}
-		// Sending shrinks the composer, which resizes the viewport. That must not turn
-		// the send's glide into a jump: keep it on course to the new end.
-		if (viewportResize.current && (glideRequested.current || isFlying())) {
+		if (viewportResize.current && (endRequest.current || isFlying())) {
 			reaim();
 			return;
 		}
@@ -6704,8 +6622,7 @@ export function Timeline({
 		const opening = !initialLayoutDone.current || now - initialLayoutAt.current < INITIAL_SNAP_MS;
 		if (viewportResize.current || opening || now - entranceGate.catchUpAt < INITIAL_SNAP_MS || hidden) {
 			if (!viewportResize.current && !opening && isFlying()) {
-				// The reader's own send or Jump to latest keeps on course to the new end;
-				// an automatic follow glide stops and lands. Hidden, neither could play.
+				// Only Jump to latest stays in flight when the window is visible.
 				if (!hidden && isGliding()) {
 					reaim();
 					return;
@@ -6718,7 +6635,7 @@ export function Timeline({
 			return;
 		}
 		followEnd();
-	}, [followEnd, glideToEnd, markWritten, cancelScrollFollow, isFlying, isGliding, reaim, followsBubbles, virtualized, virtualizer]);
+	}, [followEnd, scrollToEnd, markWritten, cancelScrollFollow, isFlying, isGliding, reaim, followsBubbles, virtualized, virtualizer]);
 
 	const syncScrollLayout = useCallback(() => {
 		if (scroller.current && notRendered(scroller.current)) {
@@ -6745,7 +6662,7 @@ export function Timeline({
 				setPinnedNow(true);
 			}
 		}
-		if (node && pinnedRef.current && !(relatched && !glideRequested.current)) {
+		if (node && pinnedRef.current && !(relatched && !endRequest.current)) {
 			followOrSnapToEnd(node, true);
 		}
 		if (groupCountRef.current > 0 && !initialLayoutDone.current) {
@@ -6773,16 +6690,25 @@ export function Timeline({
 	}, [virtualized, virtualizer, syncPromptSpacer, followOrSnapToEnd, markWritten, updateScrollbar]);
 
 	// The composer's floating boxes resized: a reader at the end snaps now, unless new rows in this commit bring their own follow.
+	// So does one at the end without the follow (a fold there released it), or the boxes grow over the last rows.
 	useLayoutEffect(() => {
 		if (!composerReserveRef) return;
 		composerReserveRef.current = () => {
 			const node = scroller.current;
-			if (!node || !pinnedRef.current || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!node || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!pinnedRef.current) {
+				if (!restingAtEnd.current) return;
+				node.scrollTop = node.scrollHeight;
+				markWritten(node.scrollTop);
+				lastScrollTop.current = node.scrollTop;
+				updateScrollbar();
+				return;
+			}
 			viewportResize.current = {};
 			restoreViewportResize();
 		};
 		return () => { composerReserveRef.current = null; };
-	}, [composerReserveRef, restoreViewportResize]);
+	}, [composerReserveRef, restoreViewportResize, markWritten, updateScrollbar]);
 
 	// Streamed text grows the content without a new sequence. While following, let
 	// the reply fill the prompt spacer first (the view holds still), then follow the
@@ -6827,7 +6753,8 @@ export function Timeline({
 		content.style.height = `${total}px`;
 		renderedVirtualHeight.current = total;
 		if (following) {
-			syncStreamedGrowth();
+			// A new turn measures before its send layout effect can snap to it.
+			if (laidOutKey.current === layoutKey.current) syncStreamedGrowth();
 			return;
 		}
 		syncPromptSpacer();
@@ -7034,7 +6961,7 @@ export function Timeline({
 		if (!row) return;
 		// Reading layout clamps scrollTop first when rows dropped above shrank the log.
 		const delta = elements.get(row.key)!.getBoundingClientRect().top - node.getBoundingClientRect().top - row.offset;
-		// Moves a glide in flight (a send) along with the view, so it carries on from here.
+		// Moves a glide in flight along with the view, so it carries on from here.
 		if (Math.abs(delta) >= 0.5) shiftScroll(delta);
 		// The whole move since before the commit, clamp included: the settle restore
 		// adds it to the position it noted then.
@@ -7057,6 +6984,9 @@ export function Timeline({
 		updateScrollbar();
 	}, [updateScrollbar]);
 
+	useLayoutEffect(() => {
+		if (endRequest.current === "instant") syncScrollLayout();
+	}, [composerSends, localEchos, sentMessageIds, syncScrollLayout]);
 	useEffect(() => {
 		syncScrollLayout();
 	}, [pinned, snapshot.latestSequence, groups.length, messageEdit?.turnId, syncScrollLayout]);
@@ -7307,9 +7237,9 @@ export function Timeline({
 			if (!node || pinnedRef.current || !liveTurnRef.current) return;
 			const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
 			if (distance > relatchBand(node)) return;
-			requestGlideToEnd();
+			requestEnd("smooth");
 		}, RELATCH_AFTER_MS);
-	}, [clearRelatch, requestGlideToEnd]);
+	}, [clearRelatch, requestEnd]);
 	useEffect(() => clearRelatch, [clearRelatch]);
 
 	function onScroll() {
@@ -7682,6 +7612,7 @@ export function Timeline({
 				<DraftAnnotationMarkers draftScope={draftScope} conversationId={snapshot.conversationId}
 					contentRef={scrollContent} viewportRef={scroller} activeId={editingAnnotation?.excerpt.id} onOpen={openAnnotation} onActiveRemoved={closeEditingAnnotation} />
 			)}
+			<TurnEndAnnouncement quiet={hideWakeTurns} turns={groups} viewportRef={scroller} />
 			<div
 				ref={scrollerRef}
 				tabIndex={-1}
@@ -7696,7 +7627,7 @@ export function Timeline({
 				onPointerDown={onViewportPointerDown}
 				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
-				aria-live="polite"
+				aria-live="off"
 				aria-label="Conversation"
 				data-telemetry-surface="chat"
 				style={virtualized ? { overflowAnchor: "none" } : undefined}
@@ -7750,6 +7681,7 @@ export function Timeline({
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
 									group={turn}
+									replyStart={replyStartFor(turn.items)}
 									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"
@@ -7985,7 +7917,7 @@ export function Timeline({
 					variant="secondary"
 					aria-label="Jump to latest"
 					title="Jump to latest"
-					onClick={requestGlideToEnd}
+					onClick={() => requestEnd("smooth")}
 					className="chat-jump-to-latest absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
 				>
 					<ArrowDown aria-hidden="true" className="size-icon-lg" />
@@ -8161,6 +8093,7 @@ const LIVE_ROW_EXIT_MS = MOTION_MS.fast;
  */
 const TurnGroup = memo(function TurnGroup({
 	group,
+	replyStart,
 	reserveWorkingRow,
 	harness,
 	activityDisclosureOverrides,
@@ -8204,6 +8137,7 @@ const TurnGroup = memo(function TurnGroup({
 	hideWakeTurns = false,
 }: {
 	group: TimelineGroup;
+	replyStart?: number;
 	reserveWorkingRow: boolean;
 	harness: string;
 	activityDisclosureOverrides: Readonly<Record<string, boolean>>;
@@ -8335,6 +8269,7 @@ const TurnGroup = memo(function TurnGroup({
 	if (group.outcome) {
 		for (let index = runs.length - 1; index >= 0; index -= 1) {
 			const item = runs[index]?.items[0];
+			if (bubbleReplies && item?.kind === "activity" && item.activityKind === "user_input") break;
 			if (item?.kind === "message" && item.role === "assistant" && item.text.trim() !== "") {
 				finalAssistantRunIndex = index;
 				break;
@@ -8357,10 +8292,11 @@ const TurnGroup = memo(function TurnGroup({
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
 	// So does a subagent team, which says who did the work and opens each of them.
-	const keepMidTurnReplies = bubbleReplies || Boolean(group.splitBySteer);
+	const keepReply = (run: TimelineRun) => isReplyRun(run) && !rendersNothing(run) &&
+		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (keepMidTurnReplies && isReplyRun(run) && !rendersNothing(run)) || (bubbleReplies && isPendingQuestionRun(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || keepReply(run) || (bubbleReplies && isPendingQuestionRun(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -8764,9 +8700,15 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live && !quiet} stateKey={group.turnId} /> : null}
+			{group.plan && !bubbleReplies ? (
+				<TurnPlan
+					plan={group.plan}
+					live={group.live && !quiet}
+					stopped={Boolean(group.outcome && group.outcome.state !== "completed" && group.outcome.state !== "recovered")}
+					stateKey={group.turnId}
+				/>
+			) : null}
 			</TurnResults>
-			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
 			    turn is not stuck without a way back. A stopped or failed turn carries
 			    it on its outcome's row instead. One whose compaction row already said
@@ -8803,16 +8745,6 @@ const TurnGroup = memo(function TurnGroup({
 		</TurnCommandRuns.Provider>
 	);
 });
-
-/** The one live state that has no row of its own: a decision the reader has to make. */
-function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
-	if (!blocked) return null;
-	return (
-		<span role="alert" className="sr-only">
-			The agent is waiting for your decision.
-		</span>
-	);
-}
 
 const TimelineItem = memo(function TimelineItem({
 	item,
@@ -10371,7 +10303,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.blocked = group.items.some(
 			(item) =>
 				item.kind === "activity" &&
-				(item.activityKind === "approval" || item.activityKind === "user_input") &&
+				(item.activityKind === "approval" || (item.activityKind === "user_input" && !outlivesTurn(item))) &&
 				item.status === "pending",
 		);
 		group.liveProviderFailure = [...group.items]

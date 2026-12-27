@@ -12,6 +12,7 @@ import type {
 import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
 import { pullRequestFeedbackOf } from "./automationMessages";
 import { isOrchestratorPlumbing } from "../../../shared/chat/activity-step";
+import { indexSplitReplies } from "../../../shared/chat/split-replies";
 import { summarizeRun } from "../../../shared/chat/activity-summary";
 import { summarizeAOActions } from "./aoActions";
 
@@ -19,6 +20,7 @@ export type ConversationGroup = {
 	key: string;
 	turnId?: string;
 	anchor: number;
+	replyStart?: number;
 	items: ConversationItem[];
 	turn?: ConversationTurn;
 	/** The turn's plan when this turn should show it; see attachCurrentPlans. */
@@ -102,6 +104,7 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
+	const askingTurns = new Set(snapshot.items.flatMap((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" ? [item.turnId ?? ""] : []));
 	// A delivered answer reads under its question, once; one that failed, was cancelled or was edited in the queue keeps its own row.
 	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));
 	const undelivered = new Set(snapshot.turns.filter((turn) => turn.state === "failed" || turn.state === "cancelled").map((turn) => turn.id));
@@ -113,6 +116,8 @@ export function readableConversationItems(snapshot: ConversationSnapshot, openin
 	const readable = snapshot.items.filter((item) => !item.turnId || !queued.has(item.turnId) || pullRequestFeedbackOf(item) !== undefined || (botReplies && botReplyOf(item) !== undefined)).filter((item) => !shownUnderQuestion(item)).filter((item) => item.kind === "message" || (
 		item.activityKind !== "usage" &&
 		item.activityKind !== "reasoning" &&
+		// Claude reports the same question as a tool call too; the pending question is it.
+		!(item.activityKind === "mcp_tool" && item.detail?.providerToolName === "AskUserQuestion" && (item.status === "pending" || item.status === "running") && askingTurns.has(item.turnId ?? "")) &&
 		// The model picker already names the model that answered.
 		item.detail?.event !== "model.rerouted" &&
 		// Without its bubble, a mentioned bot's progress would read as stuck.
@@ -238,7 +243,10 @@ export function groupConversationByTurn(
 	groups.sort((left, right) => left.anchor - right.anchor);
 	// The plan draws under the turn's last rows, below any seam.
 	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
-	return mergeQueuedPullRequestFeedback(groups.flatMap((group) => splitAtSteers(group, cutAt.get(group))));
+	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group)));
+	const replyStartFor = indexSplitReplies(snapshot.items);
+	for (const part of parts) part.replyStart = replyStartFor(part.items);
+	return mergeQueuedPullRequestFeedback(parts);
 }
 
 const NO_SEAMS: ReadonlySet<string> = new Set();
@@ -415,7 +423,7 @@ function steerKey(item: ConversationItem): string {
 }
 
 /** A steer the person typed: not one another session or a labelled automation sent. */
-function isHumanSteer(item: ConversationItem): boolean {
+export function isHumanSteer(item: ConversationItem): boolean {
 	return item.kind === "activity" && isSteerItem(item) && !isAutomationSteer(item.detail);
 }
 
@@ -519,20 +527,21 @@ function settledActivityStatus(state: ConversationTurn["state"]): ConversationAc
  * settles the work folds behind "Worked for", leaving the final reply and any
  * notices visible. Queued turns (and turns with no daemon record) stay flat.
  */
-export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined): TurnItemPartition | undefined {
+export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined, replyStart?: number): TurnItemPartition | undefined {
 	if (!turn || turn.state === "queued") return undefined;
 	const settled = turn.state !== "running";
 	const firstWork = items.findIndex((item) => !isHumanItem(item));
 	const leading = firstWork < 0 ? items.length : firstWork;
 	const prompt = items.slice(0, leading);
-	let rest = items.slice(leading);
+	const rest = items.slice(leading);
 	if (!settled) return { settled, prompt, work: rest, notices: [], final: [] };
 	let final: ConversationItem[] = [];
 	for (let index = rest.length - 1; index >= 0; index -= 1) {
 		const item = rest[index];
 		if (item.kind === "message" && item.role === "assistant" && item.text.trim() !== "") {
-			final = [item];
-			rest = rest.filter((_, i) => i !== index);
+			let start = index;
+			while (replyStart !== undefined && start > 0 && rest[start - 1].sequence >= replyStart) start--;
+			final = rest.splice(start, index - start + 1);
 			break;
 		}
 	}
@@ -674,6 +683,7 @@ export function compactionLine(activity: ConversationActivity): string {
 		const reason = activity.detail?.error || (activity.status === "cancelled" ? "Stopped" : "");
 		return reason ? `Couldn't compact conversation · ${reason}` : "Couldn't compact conversation";
 	}
+	if (activity.detail?.restartsFromSummary) return activity.summary;
 	const reclaimed = activity.detail?.tokensReclaimed;
 	const after = activity.detail?.tokensAfter;
 	const window = activity.detail?.contextWindow;

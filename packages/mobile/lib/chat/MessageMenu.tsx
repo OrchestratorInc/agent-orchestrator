@@ -36,13 +36,15 @@ export const OpenMessageMenu = createContext<((menu: OpenMenu) => void) | undefi
 export function MessageMenuProvider({ on, hold, children }: { on: boolean; hold(up: boolean): void; children: ReactNode }) {
 	const [menu, setMenu] = useState<OpenMenu>();
 	const [selecting, setSelecting] = useState<OpenMenu>();
-	const open = useCallback((next: OpenMenu) => { hold(true); setMenu(next); }, [hold]);
-	const select = useCallback((next: OpenMenu) => { hold(true); setSelecting(next); }, [hold]);
+	const release = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const open = useCallback((next: OpenMenu) => { clearTimeout(release.current); hold(true); setMenu(next); }, [hold]);
+	const select = useCallback((next: OpenMenu) => { clearTimeout(release.current); hold(true); setSelecting(next); }, [hold]);
 	const closed = useCallback((then?: () => void) => {
 		setMenu(undefined);
 		setSelecting(undefined);
 		// The keyboard can't open under a page still on its way out.
-		setTimeout(() => { hold(false); then?.(); }, LEAVE_MS);
+		clearTimeout(release.current);
+		release.current = setTimeout(() => { hold(false); then?.(); }, LEAVE_MS);
 	}, [hold]);
 	return (
 		<OpenMessageMenu.Provider value={on ? open : undefined}>
