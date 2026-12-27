@@ -61,6 +61,7 @@ var CallerMarkers = []string{
 	"CURSOR_AGENT",
 	"OPENCODE",
 	"OPENCODE_CLIENT",
+	"PERPLEXITY_TASK_ID",
 	"AI_AGENT",
 }
 

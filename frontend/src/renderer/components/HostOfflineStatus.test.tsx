@@ -1,7 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import "../i18n";
-import { HostOfflineStatus } from "./HostOfflineStatus";
+import { HostAwayBanner, HostOfflineStatus } from "./HostOfflineStatus";
+import { noteRemoteHostAnswered } from "../lib/remote-chat-cache";
 import { RETRY_FEEDBACK_MS } from "../lib/remote-host-offline";
 import { ShellProvider, type ShellContextValue } from "../lib/shell-context";
 import { TooltipProvider } from "./ui/tooltip";
@@ -50,4 +52,19 @@ it("gives the same reason the sidebar does, for every failure", async () => {
 	expect(offlineReason(dead, t)).toBe("remote.notAnswering");
 	expect(offlineReason({ ...dead, unreachable: undefined, error: "disk full" }, t)).toBe("disk full");
 	expect(offlineReason(undefined, t)).toBe("remote.hostOffline");
+});
+
+it("reads as reconnecting, not offline, while a connected host misses its checks", () => {
+	renderStatus({ ...dead, status: "connected", unreachable: undefined, missedCheck: true }, vi.fn());
+	expect(screen.getByTestId("host-offline")).toHaveTextContent("Reconnecting to Old Mac…");
+	expect(screen.getByTestId("host-offline")).not.toHaveTextContent("Offline");
+});
+
+it("dates the away banner by the host's last answer, not by a later local write to its lists", () => {
+	noteRemoteHostAnswered("h_dead", Date.now() - 12 * 60_000);
+	const client = new QueryClient();
+	client.setQueryData(["remote-workspaces", "h_dead", "sessions"], []);
+	const shell = { remoteHosts: [dead], remoteHostsSettled: true } as unknown as ShellContextValue;
+	render(<QueryClientProvider client={client}><ShellProvider value={shell}><TooltipProvider><HostAwayBanner hostId="h_dead" /></TooltipProvider></ShellProvider></QueryClientProvider>);
+	expect(screen.getByTestId("host-offline")).toHaveTextContent("Updated 12m ago");
 });

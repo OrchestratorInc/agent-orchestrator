@@ -5,7 +5,7 @@ vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, addProjectRepo, apiRequest, createOrchestratorProject, delegateTask, setOrchestratorAgent, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setOrchestratorNotifications, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
+import { ApiError, addProjectRepo, setOrchestratorIdentity, apiRequest, createOrchestratorProject, delegateTask, setOrchestratorAgent, getAgentModels, getArchivedPRSessions, getArchivedSessions, getPreview, getSessions, getSettings, launchOrchestrator, mobileReachablePreviewURL, pinSession, renameSession, restoreSession, resumeSessionAgent, setOrchestratorNotifications, setSessionAutoInjectCI, setSessionAutoInjectReview, setSessionAutoReview, spawnSession, unpinSession, resetArchivePagingProbes } from "./api";
 import * as chatApi from "./chat/api";
 import { UNREACHABLE_ACTION_COPY, UnreachableError, userFacingError } from "./connectionError";
 import type { ServerConfig } from "./config";
@@ -162,6 +162,16 @@ describe("mobile Chat API boundaries", () => {
 		const [url, init] = vi.mocked(fetch).mock.calls[0];
 		expect(String(url)).toMatch(/\/api\/v1\/projects$/);
 		expect(JSON.parse(String(init?.body))).toEqual({ path: "", name: "PR Reviewer", repos: [], config: { identity: { name: "PR Reviewer", color: "violet.listener", setUp: true, objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" } } });
+	});
+
+	it("saves a template's objective on a daemon that predates templates, and says it took no template", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "bad_request", code: "INVALID_JSON", message: "unknown field objectiveTemplate" }, 400))
+			.mockResolvedValueOnce(response({ project: { id: "p-9", identity: { name: "Ops", color: "blue", objective: "Keep reviews moving.", setUp: true } } }));
+		const stored = await setOrchestratorIdentity(cfg, "p-9", { objective: "Keep reviews moving.", objectiveTemplate: "pr-reviewer" });
+		expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1]?.[1]?.body))).toEqual({ objective: "Keep reviews moving." });
+		expect(stored).toMatchObject({ objective: "Keep reviews moving." });
+		expect(stored?.objectiveTemplate).toBeUndefined();
 	});
 
 	it("creates an orchestrator that runs the chosen agent, sending only the settings it names", async () => {
@@ -742,8 +752,12 @@ describe("mobile Chat API boundaries", () => {
 	it("uses daemon-advertised Chat harnesses and preserves workspace truncation", async () => {
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(response({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code", 42], standaloneDefault: { agent: "codex", model: "gpt-5.5", effort: "" } }))
+			.mockResolvedValueOnce(response({ paths: ["README.md"], truncated: false }))
+			.mockResolvedValueOnce(response({ error: "not_found" }, 404))
 			.mockResolvedValueOnce(response({ files: [{ path: "src/app.ts", status: "modified" }, { path: "old.ts", status: "deleted" }], truncated: true }));
 		expect(await getSettings(cfg)).toEqual({ defaultSessionMode: "tui", chatHarnesses: ["codex", "claude-code"], standaloneDefault: { agent: "codex", model: "gpt-5.5" } });
+		expect(await getWorkspacePaths(cfg, "w-1")).toEqual({ paths: ["README.md"], truncated: false });
+		// A daemon from before that route lists the files with their details.
 		expect(await getWorkspacePaths(cfg, "w-1")).toEqual({ paths: ["src/app.ts"], truncated: true });
 	});
 

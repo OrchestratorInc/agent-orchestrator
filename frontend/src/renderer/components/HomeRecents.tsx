@@ -3,15 +3,18 @@ import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "reac
 import { useTranslation } from "react-i18next";
 import { useOrchestratorMode, type OrchestratorMode } from "../hooks/useOrchestratorMode";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useSessionShortcut } from "../hooks/useAppShortcut";
+import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
+import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
+import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { getProjectLastOpenedAt, recordProjectOpened } from "../lib/project-history";
 import { cn } from "../lib/utils";
-import { isOrchestratorSession, isScratchpadWorkspace, type WorkspaceSummary } from "../types/workspace";
+import { isOrchestratorSession, isScratchpadWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../types/workspace";
 import { BotMascot } from "./bots/BotMascot";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { ProjectIcon } from "./ProjectIcon";
-import { isProjectBotWorkspace } from "./projectbots/ProjectBotsSidebar";
+import { isProjectBotWorkspace, projectBotTarget } from "./projectbots/ProjectBotsSidebar";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 
@@ -42,6 +45,36 @@ function hasOrchestrator(project: WorkspaceSummary, mode: OrchestratorMode): boo
 	return !isScratchpadWorkspace(project) && (isBot(project, mode) || project.sessions.some(isOrchestratorSession));
 }
 
+function orchestratorRecents(projects: readonly WorkspaceSummary[] | undefined, mode: OrchestratorMode) {
+	return (projects ?? [])
+		.filter((project) => hasOrchestrator(project, mode))
+		.map((project) => ({ project, at: latestActivity(project) }))
+		.sort((left, right) => right.at.localeCompare(left.at));
+}
+
+/** ⌘⇧O on the new session page: the picked project's orchestrator, else the most recent one, as Home lists them. */
+export function useOpenOrchestratorShortcut(projectId: string, hostId?: string) {
+	const navigate = useNavigate();
+	const mode = useOrchestratorMode();
+	const local = useWorkspaceQuery().data;
+	const remote = useRemoteWorkspaces({ enabled: Boolean(hostId) }).data;
+	const picked = (hostId ? remote?.filter((project) => project.hostId === hostId) : local)?.find((project) => project.id === projectId);
+	const mostRecent = useMemo(() => orchestratorRecents(local, mode)[0]?.project, [local, mode]);
+	const target = picked && hasOrchestrator(picked, mode) ? picked : mostRecent;
+	useSessionShortcut("open-orchestrator", () => {
+		if (!target) return;
+		if (isBot(target, mode)) {
+			void navigate(projectBotTarget(target));
+			return;
+		}
+		const orchestrator = newestActiveOrchestrator(target.sessions);
+		void navigate(orchestrator
+			? sessionNavigateTarget(target.id, orchestrator.id, target.hostId)
+			: projectNavigateTarget(target.id, target.hostId));
+	}, Boolean(target));
+	useSessionMenuAvailable("open-orchestrator", Boolean(target));
+}
+
 /**
  * Home's recents under the New session composer: each project's orchestrator,
  * most recent first, with its coloured mascot in V2 (the project's avatar in V1). Three show; Show more opens the
@@ -54,14 +87,7 @@ export function HomeRecents() {
 	const projects = useWorkspaceQuery().data;
 	const [expanded, setExpanded] = useState(false);
 	const listRef = useRef<HTMLDivElement>(null);
-	const recents = useMemo(
-		() => (projects ?? [])
-			.filter((project) => hasOrchestrator(project, mode))
-			.map((project) => ({ project, at: latestActivity(project) }))
-			.sort((left, right) => right.at.localeCompare(left.at))
-			.slice(0, HOME_RECENTS_MAX),
-		[mode, projects],
-	);
+	const recents = useMemo(() => orchestratorRecents(projects, mode).slice(0, HOME_RECENTS_MAX), [mode, projects]);
 	const avatars = useProjectAvatars(useMemo(() => recents.map(({ project }) => project), [recents]));
 	useFitColumn(listRef, recents.length > 0);
 	if (recents.length === 0) return null;

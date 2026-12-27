@@ -34,6 +34,7 @@ const { FakeTray, trayInstances } = vi.hoisted(() => {
 		setContextMenu(menu: { template: MenuItem[] }) {
 			this.template = menu.template;
 		}
+		on() {}
 		destroy() {
 			this.destroyed = true;
 		}
@@ -55,6 +56,9 @@ vi.mock("electron", () => ({
 	nativeImage: {
 		createFromPath: (path: string) => ({
 			path,
+			resize() {
+				return this;
+			},
 			isEmpty: () => false,
 			setTemplateImage,
 			getSize: () => ({ width: 20, height: 20 }),

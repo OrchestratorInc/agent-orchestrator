@@ -9,6 +9,7 @@ import type {
 	ConversationTurn,
 	ConversationUsage,
 	DecisionOption,
+	ExcerptSnapshot,
 	FileChange,
 	MessageFile,
 	PlanStep,
@@ -18,6 +19,8 @@ import { effortLabel } from "../modelEffort";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { readInputResponse } from "../chat/inputResponse";
+import { ORCHESTRATOR_MESSAGE_EVENT } from "../chat/orchestratorChat";
 import { readCloudRenderRef } from "../chat/renderFrameModel";
 import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
 import { cloudDelivery } from "./turnLifecycle";
@@ -174,6 +177,12 @@ function messageFiles(listed: unknown): MessageFile[] {
 	});
 }
 
+/** Where in its message a quoted text sits, when the event says so. */
+function excerptSnapshot(value: unknown): ExcerptSnapshot | undefined {
+	const snapshot = value as Partial<ExcerptSnapshot> | null | undefined;
+	return snapshot && typeof snapshot === "object" && snapshot.version === 1 && typeof snapshot.rawText === "string" ? snapshot as ExcerptSnapshot : undefined;
+}
+
 /** The quotes a person's message recorded (from the desktop): its transcript shows them beside what was typed. */
 function messageQuotes(listed: unknown): ConversationMessage["content"] {
 	if (!Array.isArray(listed)) return undefined;
@@ -181,7 +190,11 @@ function messageQuotes(listed: unknown): ConversationMessage["content"] {
 		if (!value || typeof value !== "object") return [];
 		const block = value as Payload;
 		return block.type === "excerpt" && typeof block.text === "string"
-			? [{ type: "excerpt", text: block.text, sourceMessageId: str(block.sourceMessageId), sourceRevision: typeof block.sourceRevision === "number" ? block.sourceRevision : undefined }]
+			? [{
+				type: "excerpt", text: block.text, comment: str(block.comment), annotationId: str(block.annotationId),
+				sourceMessageId: str(block.sourceMessageId), sourceRevision: typeof block.sourceRevision === "number" ? block.sourceRevision : undefined,
+				snapshot: excerptSnapshot(block.snapshot),
+			}]
 			: [];
 	});
 	return quotes.length ? quotes : undefined;
@@ -224,6 +237,25 @@ function authorOf(payload: Payload, viewerUserId: string | undefined): { authorN
 	return name ? { authorName: name } : {};
 }
 
+function orchestratorActivity(raw: unknown): Pick<ConversationActivity, "id" | "activityKind" | "summary" | "detail"> | undefined {
+	const value = (raw && typeof raw === "object" ? raw : {}) as Payload;
+	const id = str(value.id);
+	const detail = (value.detail && typeof value.detail === "object" ? value.detail : {}) as Payload;
+	const summary = str(value.summary) ?? "";
+	if (id && value.kind === "ao_action" && detail.action === "session.spawned" && detail.subagent === true) return { id, activityKind: "ao_action", summary, detail: safeDetail(detail) };
+	if (!id || value.kind !== "system") return undefined;
+	if (detail.event === "orchestrator.v1" || detail.event === "orchestrator.v2") return { id, activityKind: "system", summary, detail: { event: detail.event } };
+	if (detail.event !== ORCHESTRATOR_MESSAGE_EVENT || !detail.orchestratorMessage || typeof detail.orchestratorMessage !== "object") return undefined;
+	const told = detail.orchestratorMessage as Payload;
+	return { id, activityKind: "system", summary: str(told.text) ?? summary, detail: { event: ORCHESTRATOR_MESSAGE_EVENT, orchestratorMessage: told } };
+}
+
+function isFormSchema(raw: unknown): raw is NonNullable<ActivityDetail["schema"]> {
+	if (!raw || typeof raw !== "object") return false;
+	const { properties } = raw as Payload;
+	return properties === undefined || (properties !== null && typeof properties === "object" && Object.values(properties).every((property) => property !== null && typeof property === "object"));
+}
+
 /** The name to show on a prompt in a shared session: another participant's, never the reader's own. */
 export function promptAuthorName(payload: Record<string, unknown>, viewerUserId: string | undefined): string | undefined {
 	if (!viewerUserId || typeof payload.authorUserId !== "string" || payload.authorUserId === viewerUserId) return undefined;
@@ -258,7 +290,7 @@ export function showsConversation(items: readonly ConversationItem[]): boolean {
  * The conversation a cloud session's events describe.
  *
  * Turns come from the turn events; assistant text is concatenated per
- * turn and item; activities are merged by id; approvals settle on their
+ * turn and item; activities are merged by id; requests settle on their
  * decision or when their turn ends. The first queued turn is shown as running
  * when nothing else is, because the worker may take a moment to claim it.
  */
@@ -273,7 +305,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const assistant = new Map<string, ConversationMessage>();
 	/** Steers each turn has taken so far, in event order; see the assistant reply key. */
 	const steers = new Map<string, number>();
-	const approvals = new Map<string, ConversationActivity>();
+	const requests = new Map<string, ConversationActivity>();
 	const activities = new Map<string, ConversationActivity>();
 	const patches = new Map<string, FileChange[]>();
 	const steerable = new Set<string>();
@@ -341,6 +373,11 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		if (queuedTurnId && event.type === "chat.turn_steer_requested") steerRequests.set(queuedTurnId, event.createdAt);
 		else if (queuedTurnId && (event.type === "chat.turn_steered" || event.type === "chat.turn_steer_failed")) steerRequests.delete(queuedTurnId);
 
+		// Who opened a turn, for an orchestrator's chat, whose own wakes are hidden.
+		if (turn && event.type === "chat.user_message") {
+			if (payload.origin !== "automation") turn.hasHumanPrompt = true;
+			else if (!payload.agentWake) turn.hasEventPrompt = true;
+		}
 		if (turn && event.type === "chat.turn_started") {
 			turn.state = "running";
 			turn.startedAt = event.createdAt;
@@ -396,18 +433,60 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				},
 				createdAt: event.createdAt,
 			};
-			approvals.set(requestId, activity);
+			requests.set(requestId, activity);
 			items.push(activity);
 			continue;
 		}
 		if (event.type === "chat.approval_decided") {
-			const activity = approvals.get(str(payload.requestId) ?? "");
+			const activity = requests.get(str(payload.requestId) ?? "");
 			if (activity) {
 				activity.status = "resolved";
 				activity.revision++;
 				activity.detail = { ...activity.detail, decision: str(payload.decision) };
 			}
 			continue;
+		}
+		if (event.type === "chat.input_requested") {
+			const requestId = str(payload.requestId);
+			const inputMode = payload.mode === "form" || payload.mode === "url" ? payload.mode : undefined;
+			const schema = inputMode === "form" && isFormSchema(payload.schema) ? payload.schema : undefined;
+			if (!requestId || !inputMode || requests.has(requestId) || (inputMode === "form" && !schema)) continue;
+			const message = str(payload.message);
+			// Codex can ask without waiting: its turn ends and the question stays open, so it belongs to no turn.
+			const activity: ConversationActivity = {
+				kind: "activity", id: `cloud-input-${requestId}`, ...(payload.async === true ? {} : { turnId }), sequence: event.sequence, revision: 1,
+				activityKind: "user_input", status: "pending", summary: message || "Agent question",
+				requestId, detail: { inputMode, message, schema, url: inputMode === "url" ? str(payload.url) : undefined },
+				createdAt: event.createdAt,
+			};
+			requests.set(requestId, activity);
+			items.push(activity);
+			continue;
+		}
+		if (event.type === "chat.input_resolved") {
+			const activity = requests.get(str(payload.requestId) ?? "");
+			const inputResponse = readInputResponse(payload);
+			if (activity && inputResponse) {
+				activity.status = "resolved";
+				activity.revision++;
+				activity.inputResponse = inputResponse;
+			}
+			continue;
+		}
+		if (event.type === "chat.activity") {
+			// What a V2 orchestrator told the user, where the chat changed between V1 and V2, and a subagent's start: none needs a turn.
+			const shown = orchestratorActivity(payload.activity);
+			if (shown) {
+				const key = `${turnId ?? "session"}:${shown.id}`;
+				if (activities.has(key)) continue;
+				const activity: ConversationActivity = {
+					kind: "activity", id: `cloud-activity-${key}`, ...(turnId ? { turnId } : {}), sequence: event.sequence, revision: 1,
+					activityKind: shown.activityKind, status: "completed", summary: shown.summary, detail: shown.detail, createdAt: event.createdAt,
+				};
+				activities.set(key, activity);
+				items.push(activity);
+				continue;
+			}
 		}
 		if (turn && event.type === "chat.activity") {
 			const raw = payload.activity;
@@ -561,6 +640,9 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				senderSessionId: automation ? str(payload.senderSessionId) : undefined,
 				senderProjectId: automation ? str(payload.senderProjectId) : undefined,
 				senderDisplayName: automation ? str(payload.senderDisplayName) : undefined,
+				// The note that asks a new orchestrator to say hello is known by this.
+				...(automation && str(payload.clientMessageId) ? { clientMessageId: str(payload.clientMessageId) } : {}),
+				...(payload.continuation === true ? { continuation: true } : {}),
 				// A pull request event (failing CI, a review, merge conflicts) draws as that event.
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				streaming: false, delivery: "accepted", createdAt: event.createdAt,
@@ -633,10 +715,10 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		if (activity.status === "running" && activity.turnId && !running.has(activity.turnId)) { activity.status = "cancelled"; activity.revision++; }
 	}
 	for (const message of assistant.values()) if (!message.turnId || !running.has(message.turnId)) message.streaming = false;
-	for (const approval of approvals.values()) {
-		if (approval.status === "pending" && approval.turnId && !running.has(approval.turnId) && turns.get(approval.turnId)?.state !== "queued") {
-			approval.status = "cancelled";
-			approval.revision++;
+	for (const request of requests.values()) {
+		if (request.status === "pending" && request.turnId && !running.has(request.turnId) && turns.get(request.turnId)?.state !== "queued") {
+			request.status = "cancelled";
+			request.revision++;
 		}
 	}
 	const active = ordered.find((turn) => turn.state === "running");

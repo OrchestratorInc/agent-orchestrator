@@ -126,8 +126,10 @@ func (c CronSchedule) Next(after time.Time) time.Time {
 		case !c.dayMatches(t):
 			t = forward(t, time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc))
 		case c.hour&(1<<uint(t.Hour())) == 0:
-			t = forward(t, time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, loc))
+			t = t.Add(time.Duration(60-t.Minute()) * time.Minute)
 		case c.minute&(1<<uint(t.Minute())) == 0:
+			t = t.Add(time.Minute)
+		case c.hour != 1<<24-1 && sameClock(t.Add(-time.Hour), t):
 			t = t.Add(time.Minute)
 		default:
 			return t
@@ -136,12 +138,17 @@ func (c CronSchedule) Next(after time.Time) time.Time {
 	return time.Time{}
 }
 
-// forward moves t on to next, or an hour of real time when next is a skipped local time that normalized back to t.
+func sameClock(a, b time.Time) bool {
+	return a.Hour() == b.Hour() && a.Minute() == b.Minute()
+}
+
+// forward moves t on to next, or a minute of real time when next is a skipped local time that normalized back to t,
+// so no minute after the gap is passed over.
 func forward(t, next time.Time) time.Time {
 	if next.After(t) {
 		return next
 	}
-	return t.Add(time.Hour)
+	return t.Add(time.Minute)
 }
 
 // Latest returns the newest time after since and at or before now that the schedule names.

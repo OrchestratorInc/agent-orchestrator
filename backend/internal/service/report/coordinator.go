@@ -109,8 +109,9 @@ type DueEvent struct {
 	Key  string
 	Text string
 	// Why says in one line why this event woke the orchestrator.
-	Why    string
-	Commit func(context.Context) error
+	Why string
+	// Commit runs once the event's message is accepted into turnID.
+	Commit func(ctx context.Context, turnID string) error
 }
 
 // WakeTrigger is what opened a wake that is not a report batch.
@@ -133,6 +134,8 @@ type WakeInput struct {
 	Batch     PreparedBatch
 	Events    []DueEvent
 	UserTurn  bool
+	// DeliveryID is the delivery's idempotency key; a retry of the same delivery keeps its wake key.
+	DeliveryID string
 }
 
 // Wake is a rendered V2 wake.
@@ -238,10 +241,10 @@ func validDeliveryKey(key string) bool {
 	return true
 }
 
-func commitDueEvents(ctx context.Context, events []DueEvent) {
+func commitDueEvents(ctx context.Context, events []DueEvent, turnID string) {
 	for _, e := range events {
 		if e.Commit != nil {
-			_ = e.Commit(ctx)
+			_ = e.Commit(ctx, turnID)
 		}
 	}
 }
@@ -659,8 +662,10 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 	message, keys := withDueEvents(events, batch.Render())
 	var wake Wake
 	composed := false
-	if lane.Target == "" {
-		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events}); composed {
+	delivery := deliveryKey(append(keys, batch.IdempotencyKey())...)
+	rerouted := lane.Target != "" && target.ID != lane.Target && target.Kind == domain.KindOrchestrator && !batch.fromSubagent()
+	if lane.Target == "" || rerouted {
+		if wake, composed = c.composeWake(ctx, WakeInput{ProjectID: lane.ProjectID, Trigger: WakeTrigger{Kind: domain.WakeTriggerWorkerReport}, Batch: batch, Events: events, DeliveryID: delivery}); composed {
 			message = wake.Text
 		}
 	} else if target.Kind == domain.KindOrchestrator && batch.fromSubagent() && c.composer != nil {
@@ -668,7 +673,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 			message += "\n\n" + note
 		}
 	}
-	turnID, err := c.delivery.Submit(ctx, target.ID, message, deliveryKey(append(keys, batch.IdempotencyKey())...))
+	turnID, err := c.delivery.Submit(ctx, target.ID, message, delivery)
 	if errors.Is(err, ErrReportDeliveryModeUnsupported) && target.ID == lane.Target {
 		if batch.fromSubagent() {
 			return c.awaitRecipient(ctx, lane, batch)
@@ -695,7 +700,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		}
 		return c.retryLater(ctx, batch, err)
 	}
-	commitDueEvents(ctx, events)
+	commitDueEvents(ctx, events, turnID)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err != nil {
 		return err
@@ -864,11 +869,12 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 	if text == "" {
 		return nil
 	}
-	wake, composed := c.composeWake(ctx, WakeInput{ProjectID: projectID, Trigger: trigger, Batch: batch, Events: events})
+	delivery := deliveryKey(keys...)
+	wake, composed := c.composeWake(ctx, WakeInput{ProjectID: projectID, Trigger: trigger, Batch: batch, Events: events, DeliveryID: delivery})
 	if composed {
 		text = wake.Text
 	}
-	turnID, err := c.delivery.Submit(ctx, target.ID, text, deliveryKey(keys...))
+	turnID, err := c.delivery.Submit(ctx, target.ID, text, delivery)
 	if err != nil {
 		if len(batch.Reports) == 0 {
 			return err
@@ -876,7 +882,7 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 		_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), err.Error())
 		return errors.Join(err, deferErr)
 	}
-	commitDueEvents(ctx, events)
+	commitDueEvents(ctx, events, turnID)
 	if len(batch.Reports) > 0 {
 		if _, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID); err != nil {
 			return err
@@ -935,6 +941,7 @@ func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, 
 	if len(batch.Reports) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err == nil {
 		c.mu.Lock()
@@ -949,14 +956,20 @@ func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch, 
 	return err
 }
 
-// ReleasePiggyback makes a batch retryable when the combined turn was refused.
+// ReleasePiggyback makes a batch retryable when the combined turn was refused,
+// also when the refusal was the caller's cancelled request. It returns an
+// error only when the batch could not be released.
 func (c *Coordinator) ReleasePiggyback(ctx context.Context, batch PreparedBatch, cause error) error {
 	if len(batch.Reports) == 0 {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.release(ctx, batch, cause)
+	if err := c.release(ctx, batch, cause); err != nil && !errors.Is(cause, err) {
+		return err
+	}
+	return nil
 }
 
 func (c *Coordinator) release(ctx context.Context, batch PreparedBatch, cause error) error {

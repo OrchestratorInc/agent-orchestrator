@@ -399,6 +399,18 @@ type AgentReadinessProvider interface {
 	RecheckAgent(agentID string)
 }
 
+// SavedOpenCode is the agent a saved choice starts: OpenCode 2 for a saved OpenCode 1 once OpenCode 2 is known to be installed.
+func SavedOpenCode(ctx context.Context, readiness AgentReadinessProvider, saved domain.AgentHarness) domain.AgentHarness {
+	if readiness == nil || saved != domain.HarnessOpenCode {
+		return saved
+	}
+	v2, err := readiness.EnsureAgentReadiness(ctx, string(domain.HarnessOpenCodeV2), domain.AgentReadinessPurposeLaunch)
+	if err != nil || v2.Installation.State != domain.AgentInstallationInstalled {
+		return saved
+	}
+	return domain.AgentHarness(v2.ID)
+}
+
 // AgentNativeSessionTerminator is an optional adapter capability used before
 // AO destroys a terminal runtime or worktree whose agent may keep running in a
 // detached native process. Implementations must affect only the supplied

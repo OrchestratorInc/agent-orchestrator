@@ -241,7 +241,8 @@ ao session answer <id> --decline [--request <request-id>]
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
 order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3.
+inside a session it is refused with exit 3. In a Cloud session, Orchestrator
+Cloud decides which approvals an agent may give.
 
 ```bash
 ao session answer mer-3
@@ -469,11 +470,19 @@ Move a session to another machine on your Orchestrator account, with its
 branch, uncommitted work and conversation. `--to` takes a name or ID from
 `ao hosts` (needs `ao login`). The destination's project with the same
 repository is used; `-p` picks one when there are several. This machine runs
-the move, so it finishes even if the command stops.
+the move, so it finishes even if the command stops. It is not available in a
+Cloud session.
 
 Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine
 as a new session, and this one stops.
+
+In Chat, an open question or approval counts as part of the turn, and so do
+queued messages. A waiting move lets them finish. `--stop-turn` does not wait:
+the queued messages go along, and the agent is told which question was left
+unanswered. A message queued for another agent is not sent: the move names it in
+a `warning:` line and in the chat, to send again. While a move waits or runs, asking for the same machine joins it
+(`--stop-turn` ends its wait); another machine is refused until `--cancel`.
 
 A move whose last step got no answer stays unfinished: run the same command
 again to finish it, or `--cancel` to keep the session here.
