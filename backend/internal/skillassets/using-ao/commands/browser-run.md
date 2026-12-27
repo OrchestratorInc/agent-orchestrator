@@ -42,7 +42,7 @@ console.log(lines(await snapshot(page, { viewport: false }), /₹|total|\bkg\b/i
 
 ## Acting
 
-- Act on refs. A ref works only in the tab that printed it.
+- Act on refs. A ref works only in the tab that printed it, and old ones fail.
 - After an action, take a snapshot before you use refs again. The action worked only if the snapshot shows it.
 - If the next step depends on the new page, end the call with a snapshot and act in the next call.
 - If you already know the next steps, do them in one call with names that stay the same, such as `page.getByRole('menuitem', { name: 'Archive' })`, and snapshot once at the end.

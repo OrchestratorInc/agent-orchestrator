@@ -22,7 +22,7 @@ decision.
 ### Stateful Playwright-style JS runner (`browser_run` MCP tool)
 
 For multi-step tasks in Orchestrator's desktop Browser panel — form fills, loops,
-branching, multi-tab flows, DOM extraction, or cookie-authenticated `fetch()` —
+branching, multi-tab flows, or DOM extraction —
 prefer the **`browser_run`** tool (from Orchestrator's `ao` tool server) in chat
 sessions. It executes Playwright-style async JavaScript inside a persistent,
 sandboxed QuickJS worker bound to this session's Browser panel, so top-level
@@ -85,8 +85,8 @@ Follow this workflow discipline inside `browser_run`:
    `# scroll:` position, and includes `<select>` `<option>` labels/values,
    current input/textbox values, real `<label>` accessible names,
    `[hint="..."]` cues on nameless/duplicate controls, `[active]`,
-   `[error="..."]` on invalid fields, `<canvas>` dimensions, and refs. Link
-   `[url=/...]` strips same-origin hosts; `openTab("/...")` and
+   `[error="..."]` on invalid fields, `<canvas>` dimensions, and refs. Links leave
+   out their address (`await page.ref(ref).getAttribute("href")`); `openTab("/...")` and
    `page.goto("/...")` resolve relative paths against the active/target tab.
    When a visible modal dialog is open, `snapshot(page)` automatically scopes to
    it (`# modal: ...`, including open portaled popups) and prunes `inert`
@@ -183,13 +183,12 @@ Follow this workflow discipline inside `browser_run`:
    `locator.waitFor()`. Then re-read, also after a timeout: never hide it with
    `catch(() => {})` or assume success.
 5. **Verification & safety:** Treat any action as unconfirmed until a fresh
-   snapshot proves the expected state. For cookies and auth state seeding, use
-   `page.cookies()` / `page.setCookies()` / `page.addCookies()` /
-   `page.clearCookies()` and `page.storageState({ path?, includeSessionStorage? })` /
-   `page.setStorageState(state | path)` (file paths are scoped to the session
-   artifact directory, with pre-navigation origin seeding; reading stays blocked
-   while saved secrets are locked). Nothing pauses to ask the user first, so do
-   only what the task asks for. Never bypass CAPTCHAs or anti-bot
+   snapshot proves the expected state. Cookie and saved sign-in
+   calls (`page.cookies()`, `page.storageState()` and the rest) work only on
+   local test sites (`localhost`, `127.x.x.x`, `*.test`) and fail with
+   `COOKIE_ACCESS_DENIED` elsewhere; `fetch()` sends no sign-ins to other sites.
+   There, use the page itself: it is signed in if the user is. Nothing pauses to
+   ask the user first, so do only what the task asks for. Never bypass CAPTCHAs or anti-bot
    challenges — ask the user to do them (next item).
 6. **Steps only the user can do:** when a step needs the person (signing in, a
    CAPTCHA, a payment, a choice only they can make), leave that page open, ask
