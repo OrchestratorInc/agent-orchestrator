@@ -859,7 +859,7 @@ describe("FileContentPane", () => {
 		expect(new Set(editorTexts.filter((text) => text.startsWith("b.ts")))).toEqual(new Set(["b.ts: text of b.ts"]));
 	});
 
-	it("keeps an open Cloud file and its edit when the session is paused", async () => {
+	it.each(["SESSION_PAUSED", "SESSION_TERMINATED"])("keeps an open Cloud file and its edit when reads and saves answer %s", async (code) => {
 		const detail = {
 			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
 			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
@@ -869,7 +869,13 @@ describe("FileContentPane", () => {
 		render(<QueryClientProvider client={client}><TooltipProvider><FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>);
 		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
 		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
-		getMock.mockResolvedValue({ error: { code: "SESSION_PAUSED", message: "paused" } });
+		const refused = { error: { code, message: "refused" }, response: { status: 409 } };
+		getMock.mockResolvedValue(refused);
+		putMock.mockResolvedValue(refused);
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(putMock).toHaveBeenCalledOnce();
+		expect(screen.getByRole("textbox", { name: "Edit a.ts" })).toHaveValue("mine");
 		await act(async () => {
 			await client.invalidateQueries();
 			await new Promise((resolve) => setTimeout(resolve, 0));

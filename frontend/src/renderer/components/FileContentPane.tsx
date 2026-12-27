@@ -507,8 +507,8 @@ export function FileContentPane({
 	if (query.isPending) {
 		return <PanelMessage>{t("files.loadingDiff")}</PanelMessage>;
 	}
-	const cloudSessionAsleep = ["SESSION_PAUSED", "WORKER_UNAVAILABLE"].includes(apiErrorCode(query.error?.cause) ?? "");
-	if (query.error && !(cloudSessionAsleep && query.data)) {
+	const cloudSessionUnavailable = ["SESSION_PAUSED", "SESSION_TERMINATED", "WORKER_UNAVAILABLE"].includes(apiErrorCode(query.error?.cause) ?? "");
+	if (query.error && !(cloudSessionUnavailable && query.data)) {
 		return (
 			<PanelMessage action={retryAction}>
 				{query.error.message || t("files.error.loadFile")}
