@@ -155,7 +155,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	) : cloudAccounts.data ? (
 		<>
 			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
-			<CloudUsageLimits accounts={cloudAccounts.data} limits={cloudLimits.data ?? []} now={now} />
+			<CloudUsageLimits accounts={cloudAccounts.data} illustration={!cloudLimitsError} limits={cloudLimits.data ?? []} now={now} />
 		</>
 	) : cloudAccounts.error ? (
 		failed(cloudAccounts.error)
@@ -268,7 +268,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 										<>
 											{staleError(cloudUsage.error)}
 											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
-												<CloudTokenUsage illustration={!periodChosen} usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
+												<CloudTokenUsage illustration={!periodChosen && !cloudUsage.error} usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
 											</div>
 										</>
 									) : cloudUsage.error ? (
@@ -281,7 +281,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} now={now} />
+										<UsageLimits accounts={accounts.data} illustration={!accounts.error} now={now} />
 									</>
 								) : accounts.isLoading ? (
 									loading

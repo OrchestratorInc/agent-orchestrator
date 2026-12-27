@@ -18,7 +18,7 @@ export function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
 }
 
-export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount[]; now: Date }) {
+export function UsageLimits({ accounts, now, illustration = true }: { accounts: readonly AgentAccount[]; now: Date; illustration?: boolean }) {
 	const { t, i18n } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
@@ -27,7 +27,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 		return (
 			<EmptyState
 				className="py-16"
-				scene="usage"
+				scene={illustration ? "usage" : undefined}
 				title={t("usage.limits.empty")}
 				description={t("usage.limits.emptyBody")}
 				actions={<Button variant="primary" size="sm" onClick={() => openGlobalSettings("harness")}>{t("usage.limits.openSettings")}</Button>}
