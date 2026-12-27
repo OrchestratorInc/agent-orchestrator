@@ -6185,7 +6185,7 @@ describe("what this device sends, from the keypress", () => {
 	});
 
 	it("steers a reply with its quote as a message steered in from the queue, as a local chat steers it", async () => {
-		await mount(busy);
+		const { deliver } = await mount(busy);
 		expect(props().snapshot.supportsSteerExcerpts).toBe(true);
 		const sent = answers<unknown>(cloudMocks.sendSessionMessage);
 		const excerpt = { id: "ex-1", order: 0, conversationId: `cloud:${session.id}`, messageId: "m-1", revision: 1, text: "the cache", role: "assistant" as const };
@@ -6198,6 +6198,12 @@ describe("what this device sends, from the keypress", () => {
 		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
 		await act(async () => { sent[0].resolve({ event: message(4, "turn-2", "Explain this") }); });
 		expect(await outcome).toEqual({ status: "accepted", queuedTurnId: "turn-2" });
+		const quote = [{ type: "excerpt", text: "the cache" }];
+		const steered = { turnId: "turn-1", queuedTurnId: "turn-2", text: body.text, clientMessageId: "key-2" };
+		await deliver(message(4, "turn-2", body.text, { displayText: "Explain this", content: quote }),
+			at(5, "chat.turn_steer_requested", steered), at(6, "chat.turn_steered", steered), at(7, "chat.turn_interrupted", { turnId: "turn-2", reason: "steered" }));
+		expect(steers()).toEqual([{ id: "cloud-steer-client-1", turnId: "turn-1", text: "Explain this", pending: false }]);
+		expect(items().find((item) => item.id === "cloud-steer-client-1")).toMatchObject({ detail: { content: [expect.objectContaining({ type: "excerpt", text: "the cache" })] } });
 	});
 
 	it("shows a message whose files are still uploading, and takes it back if they fail", async () => {

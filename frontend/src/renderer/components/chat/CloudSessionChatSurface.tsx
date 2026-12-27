@@ -2105,8 +2105,11 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			const clientMessageID = payload.clientMessageId;
 			const steerMentions = mentionsOf(payload);
 			// A steer of only files names them in its text, for a client that shows text alone.
-			const steerText = attachments.length > 0 && payload.displayText === "" ? "" : text ?? "";
 			const queuedTurnID = queuedSteerTurnID(event);
+			// A queued message with quotes or captures reads as it did in the queue, not as the agent's text.
+			const quoted = queuedTurnID ? humanMessages.get(queuedTurnID) : undefined;
+			const quotedContent = quoted?.content?.length ? quoted.content : undefined;
+			const steerText = quotedContent ? quoted!.text : attachments.length > 0 && payload.displayText === "" ? "" : text ?? "";
 			const sentId = queuedTurnID ? sentIds?.get(queuedTurnID) : undefined;
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
@@ -2117,6 +2120,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 					...steerMentions, ...(steerAside ? { asideId: steerAside } : {}),
+					...(quotedContent ? { content: quotedContent } : {}),
 				},
 				createdAt: event.createdAt,
 			});
