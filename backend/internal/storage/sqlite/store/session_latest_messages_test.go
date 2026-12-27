@@ -147,6 +147,8 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	expect("tell delivered", "Checkout is blocked.")
 	turn("4", domain.MessageOriginHuman, "> **[Digest]** Nothing new since the merge.")
 	expect("digest-marked reply in the user's turn", "Checkout is blocked.")
+	turn("silent", domain.MessageOriginHuman, "[silent] Nothing here needs them.")
+	expect("silent reply", "Checkout is blocked.")
 	turn("5", domain.MessageOriginHuman, "Nothing new since the merge.")
 	expect("plain reply in the user's turn", "Nothing new since the merge.")
 }

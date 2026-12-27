@@ -53,6 +53,7 @@ type OutcomeStore interface {
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error)
 	WakeTurnUser(ctx context.Context, turnID string) (endedIn string, joined bool, said []string, err error)
+	TurnLeftQuestionOpen(ctx context.Context, turnID string) (bool, error)
 	PutOrchestratorOpenWake(ctx context.Context, key string, session domain.SessionID, data string, openedAt time.Time) error
 	DeleteOrchestratorOpenWake(ctx context.Context, key string) error
 	ListOrchestratorOpenWakes(ctx context.Context) ([]string, error)
@@ -134,6 +135,8 @@ type openWake struct {
 	userJoined bool
 	// answeredUser marks one that then wrote the user a reply.
 	answeredUser bool
+	// questionOpen marks one that ended with its question card still unanswered.
+	questionOpen bool
 }
 
 type heldTell struct {
@@ -209,16 +212,11 @@ func (o *Outcomes) ComposeWake(ctx context.Context, in reportsvc.WakeInput) (rep
 		return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 	}
 	b.WriteString("\n\nStatus:\n" + o.status(ctx, in.ProjectID))
-	b.WriteString("\n\n" + orchestratorv2.WakeEnding)
-	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
-}
-
-// SubagentNote keeps the orchestrator quiet about partial results and has it give finished ones as answers.
-func (o *Outcomes) SubagentNote(ctx context.Context) string {
-	if !o.v2(ctx) {
-		return ""
+	if in.Trigger.Kind == domain.WakeTriggerSubagent {
+		b.WriteString("\n\n" + orchestratorv2.SubagentNote)
 	}
-	return orchestratorv2.SubagentNote
+	b.WriteString("\n\n" + orchestratorv2.TaggedWakeEnding)
+	return reportsvc.Wake{Key: key, Text: b.String(), Input: in}, true
 }
 
 func (o *Outcomes) why(in reportsvc.WakeInput) string {
@@ -394,7 +392,7 @@ func (o *Outcomes) WakeDelivered(ctx context.Context, w reportsvc.Wake, target d
 		if r.FilterReason != "" && !slices.Contains(wake.Reasons, r.FilterReason) {
 			wake.Reasons = append(wake.Reasons, r.FilterReason)
 		}
-		if r.FilterDecision == domain.ReportFilterRideAlong {
+		if r.FilterDecision == domain.ReportFilterRideAlong || r.FromSubagent {
 			continue
 		}
 		note := cmp.Or(strings.TrimSpace(r.Note), strings.TrimSpace(r.Message))
@@ -1285,10 +1283,11 @@ func (o *Outcomes) readUser(ctx context.Context, w *openWake) error {
 	o.mu.Unlock()
 	w.userJoined = joined
 	w.answeredUser = slices.ContainsFunc(said, func(text string) bool {
-		_, digest := digestLine(text)
-		return !digest
+		tag, _ := splitTag(text)
+		return tag != DigestMarker && tag != orchestratorv2.SilentTag
 	})
-	return nil
+	w.questionOpen, err = o.d.Store.TurnLeftQuestionOpen(ctx, endedIn)
+	return err
 }
 
 // wakeEnded reports whether a wake's turn is over, whether the orchestrator answered it, and what it ended the
@@ -1311,12 +1310,40 @@ func (o *Outcomes) wakeEnded(ctx context.Context, w openWake, sessions map[domai
 const DigestMarker = orchestratorv2.DigestMarker
 
 // endWake applies how a wake ended: the orchestrator's final reply is told to the user, a reply starting with
-// DigestMarker becomes a digest line (dropped while the user's digest is off), and no reply keeps the wake silent.
-// A tell's guardrails still apply: it is held while the user is writing, and digested, or held with the digest
+// DigestMarker becomes a digest line (told now while the user's digest is off), and no reply keeps the wake silent.
+// Another tag that opens it is applied and removed; text that follows a question card left unanswered repeats it, so
+// it is told only when tagged NowTag. A tell's guardrails still apply: it is held while the user is writing, and digested, or held with the digest
 // off, while paused. reason is logged with a tell.
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
+	tag, text := splitTag(reply)
+	switch {
+	case tag == orchestratorv2.SilentTag:
+		res.Reason = strings.TrimSpace(tag + " " + text)
+		o.log(w, res)
+		return res, nil
+	case w.questionOpen && !w.userJoined && (tag == "" || tag == orchestratorv2.AskTag) && text != "":
+		res.Reason = "its question card is still open"
+		o.log(w, res)
+		return res, nil
+	case tag == orchestratorv2.NowTag, tag == orchestratorv2.AskTag:
+		reply, reason = text, tag
+		w.NeedsUser = tag == orchestratorv2.AskTag
+	}
 	line, digest := digestLine(reply)
+	if digest && line != "" && !domain.MentionsQuestion(line) {
+		on, err := o.digestOn(ctx, w.ProjectID)
+		if err != nil {
+			return res, err
+		}
+		if !on {
+			// With no digest to keep it for later, the text would be lost.
+			if w.userJoined {
+				return o.endUserWake(ctx, w, line, true)
+			}
+			reply, reason, digest = line, "digest is off", false
+		}
+	}
 	if digest && o.leaveToTurnReplied(w.TurnID) {
 		res.Reason = "digest reply already ended with its turn"
 		o.log(w, res)
@@ -1361,16 +1388,25 @@ func (o *Outcomes) endUserWake(ctx context.Context, w openWake, reply string, hi
 	return res, nil
 }
 
-// digestLead is DigestMarker opening a reply, in any case, with any Markdown marks around it.
-var digestLead = regexp.MustCompile("(?i)^[\\s\\v\\x{FEFF}\\p{Z}*_>#~`-]*" + regexp.QuoteMeta(DigestMarker) + "[*_~`]*")
+// replyTag is a tag opening a reply, in any case, with any Markdown marks around it.
+var replyTag = regexp.MustCompile("(?i)^[\\s\\v\\x{FEFF}\\p{Z}*_>#~`-]*(\\[(?:now|ask|digest|silent)\\])[*_~`]*")
+
+// splitTag separates the tag a reply opens with, or "", from its text.
+func splitTag(reply string) (tag, text string) {
+	at := replyTag.FindStringSubmatchIndex(reply)
+	if at == nil {
+		return "", strings.TrimSpace(reply)
+	}
+	return strings.ToLower(reply[at[2]:at[3]]), strings.TrimSpace(reply[at[1]:])
+}
 
 // digestLine reports a reply that starts with DigestMarker and the text after it.
 func digestLine(reply string) (string, bool) {
-	at := digestLead.FindStringIndex(reply)
-	if at == nil {
+	tag, text := splitTag(reply)
+	if tag != DigestMarker {
 		return "", false
 	}
-	return strings.TrimSpace(reply[at[1]:]), true
+	return text, true
 }
 
 func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {

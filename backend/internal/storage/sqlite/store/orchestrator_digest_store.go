@@ -197,6 +197,16 @@ func (s *Store) WakeTurnUser(ctx context.Context, turnID string) (endedIn string
 	return endedIn, joined, said, nil
 }
 
+// TurnLeftQuestionOpen reports whether a turn has a question card the user has not answered.
+func (s *Store) TurnLeftQuestionOpen(ctx context.Context, turnID string) (bool, error) {
+	var open bool
+	err := s.readDB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM conversation_activities WHERE turn_id = ? AND kind = 'user_input' AND status = 'pending')`, turnID).Scan(&open)
+	if err != nil {
+		return false, errors.Errorf("read open question of turn %s: %w", turnID, err)
+	}
+	return open, nil
+}
+
 func (s *Store) redeliveredTurn(ctx context.Context, turnID string) (gen.ConversationTurn, error) {
 	turns, err := s.redeliveredTurns(ctx, turnID)
 	if err != nil {
