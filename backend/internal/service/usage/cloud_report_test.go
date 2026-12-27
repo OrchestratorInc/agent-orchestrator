@@ -33,7 +33,7 @@ func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Resolution != "hour" || len(report.Periods) != 24 || report.Periods[23] != "2026-12-03T15:00" {
+	if report.Resolution != "hour" || len(report.Periods) != 24 || report.Periods[23] != "2026-12-03T15:00Z" {
 		t.Fatalf("periods = %v (%s)", report.Periods, report.Resolution)
 	}
 	rows := map[string]domain.UsageReportRow{}
@@ -44,7 +44,7 @@ func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
 		t.Fatalf("rows = %+v", report.Rows)
 	}
 	claude := rows["claude-opus-5-5"]
-	if claude.Period != "2026-12-03T14:00" || claude.Harness != domain.HarnessClaudeCode || claude.Speed != "standard" ||
+	if claude.Period != "2026-12-03T14:00Z" || claude.Harness != domain.HarnessClaudeCode || claude.Speed != "standard" ||
 		claude.Events != 3 || claude.PricedEvents != 3 || claude.InputTokens != 10 || claude.CacheWriteTokens != 1000 ||
 		claude.CacheReadTokens != 2000 || claude.OutputTokens != 100 {
 		t.Fatalf("claude row = %+v", claude)

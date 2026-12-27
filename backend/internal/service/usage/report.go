@@ -37,7 +37,7 @@ func NewReportReader(store usageReportStore, prices pricingSnapshots) *ReportRea
 
 const (
 	reportDayLayout  = "2006-01-02"
-	reportHourLayout = "2006-01-02T15:00"
+	reportHourLayout = "2006-01-02T15:04Z07:00"
 )
 
 // Report reads the last days of usage.
@@ -92,9 +92,13 @@ func (r *ReportReader) window(days, offset int, timeZone string) (domain.UsageRe
 	var periodOf func(time.Time) string
 	if days == 1 {
 		report.Resolution = "hour"
-		report.Until = time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, loc).Add(time.Hour)
-		report.Since = report.Until.Add(-24 * time.Hour)
-		periodOf = func(t time.Time) string { return t.In(loc).Format(reportHourLayout) }
+		hourStart := now.Add(-time.Duration(now.Minute())*time.Minute - time.Duration(now.Second())*time.Second - time.Duration(now.Nanosecond()))
+		report.Until = hourStart.Add(time.Hour)
+		since := report.Until.Add(-24 * time.Hour)
+		report.Since = since
+		periodOf = func(t time.Time) string {
+			return since.Add(t.Sub(since).Truncate(time.Hour)).Format(reportHourLayout)
+		}
 		for t := report.Since; t.Before(report.Until); t = t.Add(time.Hour) {
 			report.Periods = append(report.Periods, periodOf(t))
 		}
@@ -182,9 +186,16 @@ func (r *ReportReader) build(report domain.UsageReport, periodOf func(time.Time)
 	for _, row := range rows {
 		report.Rows = append(report.Rows, *row)
 	}
+	periodOrder := make(map[string]int, len(report.Periods))
+	for i, period := range report.Periods {
+		periodOrder[period] = i + 1
+	}
 	sort.Slice(report.Rows, func(i, j int) bool {
 		a, b := report.Rows[i], report.Rows[j]
 		if a.Period != b.Period {
+			if periodOrder[a.Period] != periodOrder[b.Period] {
+				return periodOrder[a.Period] < periodOrder[b.Period]
+			}
 			return a.Period < b.Period
 		}
 		if a.Harness != b.Harness {

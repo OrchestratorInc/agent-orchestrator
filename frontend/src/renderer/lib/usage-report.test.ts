@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { formatPeriod } from "./usage-format";
 import { niceScale, totalsOf, usageByHarness, usageByModel, usageByPeriod, usageByProject, usageSeries, type UsageReportRow, type UsageReportSession } from "./usage-report";
 
 function row(overrides: Partial<UsageReportRow>): UsageReportRow {
@@ -52,6 +53,30 @@ describe("usage report aggregation", () => {
 		const series = usageSeries(report, "cost");
 		expect(series.harnesses).toEqual(["claude-code", "codex"]);
 		expect(series.values).toEqual([[0, 0], [0, 780], [1600, 0]]);
+	});
+
+	it("keeps repeated local hours in distinct slots and distinguishes their labels", () => {
+		const first = "2026-11-01T01:00-04:00";
+		const second = "2026-11-01T01:00-05:00";
+		const hourly = {
+			periods: [first, second],
+			rows: [row({ period: first, outputTokens: 7 }), row({ period: second, outputTokens: 11 })],
+			sessions: [],
+		};
+		expect(usageSeries(hourly, "tokens").values).toEqual([[7], [11]]);
+		expect(usageByPeriod(hourly).map((entry) => entry.period)).toEqual([second, first]);
+		expect(formatPeriod(first, "en-GB", "short")).toBe("01:00");
+		expect(formatPeriod(second, "en-GB", "short")).toBe("01:00");
+		expect(formatPeriod(first, "en-GB", "long")).toMatch(/01:00 GMT-4$/);
+		expect(formatPeriod(second, "en-GB", "long")).toMatch(/01:00 GMT-5$/);
+	});
+
+	it("formats UTC, fractional offsets, and legacy periods, and keeps invalid labels visible", () => {
+		expect(formatPeriod("2026-11-01T14:00Z", "en-GB", "short")).toBe("14:00");
+		expect(formatPeriod("2026-11-01T14:30+05:30", "en-GB", "short")).toBe("14:30");
+		expect(formatPeriod("2026-11-01T14:00", "en-GB", "short")).toBe("14:00");
+		expect(formatPeriod("2026-11-01", "en-GB", "short")).toBe("1 Nov");
+		expect(formatPeriod("unknown", "en-GB", "short")).toBe("unknown");
 	});
 
 	it("reports cache hit rate and leaves an unpriced model's rate empty", () => {
