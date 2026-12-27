@@ -2,13 +2,13 @@
 INSERT INTO orchestrator_follow_ups (
     id, project_id, kind, target_session_id, due_at, match_state, instruction,
     created_by_session_id, created_at, target_kind, match_event, fire_mode, related_ref, max_attempts, pr_seen,
-    created_turn_id
+    requested_by, created_turn_id
 )
 VALUES (
     sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(kind), sqlc.arg(target_session_id), sqlc.arg(due_at),
     sqlc.arg(match_state), sqlc.arg(instruction), sqlc.arg(created_by_session_id), sqlc.arg(created_at),
     sqlc.arg(target_kind), sqlc.arg(match_event), sqlc.arg(fire_mode), sqlc.arg(related_ref), sqlc.arg(max_attempts),
-    sqlc.arg(pr_seen),
+    sqlc.arg(pr_seen), sqlc.arg(requested_by),
     COALESCE((
         SELECT t.id FROM conversation_turns AS t
         WHERE t.handled_by_session_id = sqlc.arg(created_by_session_id) AND t.state = 'running'

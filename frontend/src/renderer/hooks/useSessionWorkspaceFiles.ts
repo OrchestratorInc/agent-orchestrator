@@ -1098,7 +1098,7 @@ function removeInvalidatedReviewQueries(queryClient: QueryClient, sessionId: str
 	}
 }
 
-export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string): number | undefined {
+export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string, prefetchReview = true): number | undefined {
 	const queryClient = useQueryClient();
 	const cleanupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const query = useQuery({
@@ -1119,7 +1119,7 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 		};
 	}, [queryClient, sessionId, hostId]);
 	useEffect(() => {
-		if (!sessionId || query.data === undefined) return;
+		if (!sessionId || !prefetchReview || query.data === undefined) return;
 		const key = sessionUiKey(sessionId, hostId);
 		const currentWorkspace = () => {
 			if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[key]?.filesSelection)) return;
@@ -1139,7 +1139,7 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 		}, REVIEW_CLEANUP_INTERVAL_MS);
 		const timer = setTimeout(warm, REVIEW_PREFETCH_QUIET_MS);
 		return () => clearTimeout(timer);
-	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId]);
+	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId, prefetchReview]);
 	return sessionId ? query.data : undefined;
 }
 

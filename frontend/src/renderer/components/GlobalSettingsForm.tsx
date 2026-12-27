@@ -25,7 +25,7 @@ export function GlobalSettingsForm({
 	section = "all",
 }: {
 	cloudEnabled?: boolean;
-	/** The org's offering includes coder (SettingsDialog reads useCloudOffering). */
+	/** The org may connect its own Coder, or could on a paid plan (SettingsDialog reads useCloudOffering). */
 	customCoder?: boolean;
 	byoCompute?: boolean;
 	/** The org is on self-serve billing. */

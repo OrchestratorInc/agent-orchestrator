@@ -9,6 +9,7 @@ import { useShellMaybe } from "../lib/shell-context";
 import { useResolvedTheme, useUiStore } from "../stores/ui-store";
 import { TerminalPane } from "./TerminalPane";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /**
  * Signing the GitHub CLI in from onboarding: an embedded `gh auth login`
@@ -159,17 +160,21 @@ export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 	return (
 		<span className="flex items-center gap-2">
 			{login.loginRunning ? null : (
-				<Button
-					type="button"
-					size="icon-sm"
-					variant="quiet"
-					aria-label={login.checkPending ? t("startup.checkingAgain") : t("startup.checkAgain")}
-					title={t("startup.checkAgain")}
-					loading={login.checkPending}
-					onClick={() => void login.checkAgain()}
-				>
-					<RefreshCw className="size-icon-sm" aria-hidden="true" />
-				</Button>
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							type="button"
+							size="icon-sm"
+							variant="quiet"
+							aria-label={login.checkPending ? t("startup.checkingAgain") : t("startup.checkAgain")}
+							loading={login.checkPending}
+							onClick={() => void login.checkAgain()}
+						>
+							<RefreshCw className="size-icon-sm" aria-hidden="true" />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent>{t("startup.checkAgain")}</TooltipContent>
+				</Tooltip>
 			)}
 			<Button
 				loading={login.starting} loadingLabel={t("startup.githubLoginStarting")}

@@ -508,8 +508,13 @@ func markSameLogin(views []AccountView) {
 		}
 		for _, saved := range views {
 			if !saved.Account.Device() && saved.Account.Provider == device.Account.Provider && saved.SignedIn && sameAccountLogin(device.Account.Email, device.OrgID, saved.Account.Email, saved.OrgID) {
-				device.SameLoginAs = saved.Account.ID
-				break
+				if saved.OrgID == device.OrgID {
+					device.SameLoginAs = saved.Account.ID
+					break
+				}
+				if device.SameLoginAs == "" {
+					device.SameLoginAs = saved.Account.ID
+				}
 			}
 		}
 	}

@@ -13,7 +13,8 @@ import { parseUnifiedDiff } from "../../lib/diff-parser";
 import { fileReferenceSource } from "../../lib/file-reference-source";
 import { workspaceSelectionKey } from "../../lib/files-review-selection";
 import { useUiStore } from "../../stores/ui-store";
-import { FileAnnotationComposer, LineFeedbackButtonControl, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
+import { prepareFoldedLineButtons } from "../diffs/foldedLineButtons";
+import { FileAnnotationComposer, focusReviewFile, LineFeedbackButtonControl, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "../diffs/pierreTheme";
 import { SelectionAskButton } from "../diffs/SelectionAskButton";
 import { hydratedCopy, patchIdentity } from "../diffs/trailingContext";
@@ -119,7 +120,8 @@ export function CloudDiffFile({
 		row.scrollIntoView({ block: "center" });
 	});
 	useEffect(() => revealRequestedLine(), [revealLine?.line, revealLine?.requestKey, revealRequestedLine]);
-	const onPostRender = useLatestCallback(() => {
+	const onPostRender = useLatestCallback((host: HTMLElement) => {
+		prepareFoldedLineButtons(host, t("files.showFoldedLines"));
 		annotationReveal.reveal();
 		revealRequestedLine();
 	});
@@ -162,7 +164,7 @@ export function CloudDiffFile({
 			}}
 			renderAnnotation={(line) => {
 				const target = activeTargets.find((open) => open.line === line.lineNumber && (open.side === "old" ? "deletions" : "additions") === line.side);
-				return target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null;
+				return target ? <FileAnnotationComposer annotation={annotation} returnFocus={surface === "review" ? () => focusReviewFile(file.path) : undefined} target={target} /> : null;
 			}}
 			renderGutterUtility={(getHoveredLine) => <LineFeedbackButtonControl gutter label={t("files.addFeedback")} onClick={() => {
 				const line = getHoveredLine();

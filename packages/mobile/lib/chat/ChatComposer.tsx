@@ -57,6 +57,7 @@ import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
+import type { WheelAccounts } from "../model-wheel-accounts";
 import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
@@ -79,10 +80,15 @@ import { queuedConversationMessages } from "./timelineModel";
 import { userFacingError } from "../connectionError";
 import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
+import { isReplyId } from "./messageReactions";
+import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
+import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
+import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { useImagePaste } from "./useImagePaste";
 import { isAbortError } from "../request";
 
@@ -151,13 +157,18 @@ export function ChatComposer(props: ComponentProps<typeof Composer>) {
 	return <KeyboardMotionScope><Composer {...props} /></KeyboardMotionScope>;
 }
 
+// What fits one line of the closed pill after "Switching to": a second line would make the pill jump.
+const SWITCHING_NAME_MAX = 21;
+
 function Composer({
 	quoteRequest,
 	onQuoteHandled,
+	onShowMessage,
 	pullRequests,
 	onOpenPullRequest,
 	pullRequestListRequest,
 	onExpandedChange,
+	reportsDraft = false,
 	sessionId,
 	config,
 	machine,
@@ -177,6 +188,8 @@ function Composer({
 	disabled: disabledProp,
 	lockedPlaceholder,
 	settingsLocked,
+	accounts,
+	switchingAccount,
 	notice,
 	presence,
 	onDraftChange,
@@ -228,6 +241,8 @@ function Composer({
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
+	/** Brings the message a reply answers into view. */
+	onShowMessage?(source: MessageSource): void;
 	/** Every PR the session raised, for its chip and the list the chip opens. */
 	pullRequests?: SessionPullRequests;
 	/** Opens one PR's review: the chip's with one PR, a picked row's with several. */
@@ -236,6 +251,8 @@ function Composer({
 	pullRequestListRequest?: number;
 	/** Told as the pill opens and closes, so the screen can clear what floats over it. */
 	onExpandedChange?(expanded: boolean): void;
+	/** The person has this computer's chat open: the daemon hears while a draft waits. */
+	reportsDraft?: boolean;
 	sessionId: string;
 	config: ServerConfig | null;
 	/** The store's `machine`: keys the draft and attachments, which must survive the connection dropping. */
@@ -267,6 +284,10 @@ function Composer({
 	 * session): they show, read-only, as the desktop's settingsLocked does.
 	 */
 	settingsLocked?: boolean;
+	/** The running agent's accounts, for the model picker. */
+	accounts?: WheelAccounts;
+	/** The account the chat is switching to, by name: the field says so, and the pill shimmers, until it is done. */
+	switchingAccount?: string;
 	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
 	notice?: ReactNode;
 	/**
@@ -422,6 +443,7 @@ function Composer({
 	// restored draft, a transcript) leaves the native caret at its end without
 	// a selection event, so an unknown caret reads as the end of the text.
 	const [cursor, setCursor] = useState<number>();
+	const fieldSelection = useRef<{ start: number; end: number }>(undefined);
 	// Every change to the draft or its caret (typing, dictation, a mention, the
 	// clear after a send) reaches a shared session's composer lease.
 	const draftChange = useRef(onDraftChange);
@@ -482,6 +504,8 @@ function Composer({
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
 	const hasDraft = Boolean(text.trim() || quotes.length);
+	/** A reply says something of its own; quotes alone can go as context. */
+	const onlyReplies = !text.trim() && quotes.length > 0 && quotes.every((quote) => isReplyId(quote.source?.id));
 	const listening = voice.state === "starting" || voice.state === "recording";
 	const transcribing = voice.state === "transcribing";
 	const dictating = listening || transcribing;
@@ -523,6 +547,7 @@ function Composer({
 	const { closedByBlur } = useKeyboardMotion();
 	const { input: focusedInput } = useReanimatedFocusedInput();
 	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
+	useComposerDraftSignal(reportsDraft ? config : null, sessionId, hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
 	// An orchestrator has no Stop, as on the desktop: a message reaches it while it works.
@@ -549,7 +574,9 @@ function Composer({
 	useEffect(() => {
 		if (!quoteRequest || consumedQuote.current === quoteRequest.id) return;
 		consumedQuote.current = quoteRequest.id;
-		const next = [...latestQuotes.current, { id: quoteRequest.id, text: quoteRequest.text, source: quoteRequest.source }];
+		// A message answers one other, so a new reply takes the last one's place.
+		const kept = isReplyId(quoteRequest.source?.id) ? latestQuotes.current.filter((quote) => !isReplyId(quote.source?.id)) : latestQuotes.current;
+		const next = [...kept, { id: quoteRequest.id, text: quoteRequest.text, source: quoteRequest.source }];
 		latestQuotes.current = next;
 		setQuotes(next);
 		onQuoteHandled?.(quoteRequest.id);
@@ -582,12 +609,17 @@ function Composer({
 					if (!sending) pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
 				}
 				setText((current) => current || text);
-				setQuotes((current) => [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id)), ...current]);
+				setQuotes((current) => {
+					const answers = current.some((quote) => isReplyId(quote.source?.id));
+					return [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id) && !(answers && isReplyId(quote.source?.id))), ...current];
+				});
 			})
+			.catch(() => {})
+			.then(() => restorePastedText(attachmentKey))
 			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
-	}, [draftKey]);
+	}, [attachmentKey, draftKey]);
 	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
 		if (!draftKey) return;
@@ -811,10 +843,25 @@ function Composer({
 	latestSubmit.current = submit;
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
-	const pasteLayout = useImagePaste(stopped || machineDown || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
+	const attachOff = stopped || machineDown || submitting || Boolean(attachmentsUnavailable);
+	const pasteLayout = useImagePaste(attachOff ? null : (assets, overflow) => {
 		setLocalError(undefined);
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
+	// The full-screen editor is where long text is worked on, so there it stays text.
+	const takeTyped = (value: string) => {
+		watchFieldBriefly();
+		// Before the draft is read back its files are not counted, so a long paste stays text.
+		const paste = attachOff || (draftKey && !draftLoaded) || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
+		const file = paste && pastedTextAttachment(paste.pasted, readComposerAttachments(attachmentKey).items, fileUploads?.maxBytes ?? MAX_EMBEDDED_FILE_BYTES);
+		const next = paste && file ? paste.rest : value;
+		if (file) {
+			updateComposerAttachments(attachmentKey, (current) => ({ items: [...current.items, file], notice: current.notice }));
+			haptics.tap();
+		}
+		latestText.current = next;
+		setText(next);
+	};
 	const addImage = async () => {
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
@@ -1121,10 +1168,10 @@ function Composer({
 			) : null}
 		</View>
 	) : null;
-	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
+	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : switchingAccount ? `Switching to ${switchingAccount.slice(0, SWITCHING_NAME_MAX)}…` : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
-	const nothingToSend = !hasDraft && attachments.length === 0;
+	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
 		if (!canSubmit || nothingToSend || machineDown) return;
 		settle(() => { void latestSubmit.current(intent, from); });
@@ -1160,7 +1207,7 @@ function Composer({
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || machineDown || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -1450,17 +1497,19 @@ function Composer({
 				if (prList.open) setPillHeight(latestPillHeight.current);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
-				{(starting || machineReconnecting) && !stopped ? <ComposerStartingShimmer /> : null}
+				{(starting || machineReconnecting || switchingAccount) && !stopped ? <ComposerStartingShimmer /> : null}
 				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
-					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
-						<Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>
+					{quotes.map((quote) => { const reply = isReplyId(quote.source?.id); const source = sourceOfExcerpt(quote.source); return <View key={quote.id} style={[styles.quote, reply && styles.replyRow]}>
+						{reply
+							? <View style={styles.replyQuote}><ReplyPreview id={quote.source?.id} text={quote.text} onPress={onShowMessage && source ? () => onShowMessage(source) : undefined} /></View>
+							: <Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>}
 						<Pressable accessibilityRole="button" accessibilityLabel={`Remove quote: ${quote.text}`} android_ripple={iconFeedback.android_ripple} onPress={() => {
 							const next = latestQuotes.current.filter((item) => item.id !== quote.id);
 							latestQuotes.current = next;
 							setQuotes(next);
-						}} style={({ pressed }) => [styles.removeQuote, pressed && iconFeedback.pressed]}><AppSymbol name="close" size={iconSize.md} color={t.textSecondary} /></Pressable>
-					</View>)}
+						}} style={({ pressed }) => [styles.removeQuote, pressed && iconFeedback.pressed]}>{reply ? <View style={styles.removeReply}><AppSymbol name="close" size={iconSize.xs} weight="bold" color={t.textSecondary} /></View> : <AppSymbol name="close" size={iconSize.md} color={t.textSecondary} />}</Pressable>
+					</View>; })}
 				</ScrollView> : null}
 				{/* What goes with the message, inside the pill over the field. */}
 				<ComposerReferenceChips references={references} onRemove={removeReference} />
@@ -1498,8 +1547,12 @@ function Composer({
 							accessibilityLabel="Message the agent"
 							editable={fieldEditable}
 							value={text}
-							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
-							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
+							onChangeText={takeTyped}
+							onSelectionChange={(event) => {
+								if (editor.editorOpen.current) return;
+								fieldSelection.current = event.nativeEvent.selection;
+								setCursor(event.nativeEvent.selection.start);
+							}}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => { setFocused(false); blurred(); }}
 							placeholder={placeholder}
@@ -1511,7 +1564,7 @@ function Composer({
 							// each new line first scrolled the field and cut off its top line.
 							style={[styles.input, styles.framedInput, fieldSize.input, dictating && styles.hiddenField]}
 							multiline
-							maxLength={40_000}
+							maxLength={COMPOSER_MAX_CHARS}
 						/>
 						</Pressable>
 					</HardwareReturn>
@@ -1538,7 +1591,7 @@ function Composer({
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
 			</View>}
-			{editor.overlay({ text, sendBlocked, canSendEmpty: quotes.length > 0 || attachments.length > 0 })}
+			{editor.overlay({ text, sendBlocked, canSendEmpty: (quotes.length > 0 && !onlyReplies) || attachments.length > 0 })}
 			{/* The effort slider and the permission picker open over the
 			    keyboard, in a window of their own, as ChatGPT's do (see
 			    ComposerOverlay's overKeyboard). */}
@@ -1559,6 +1612,7 @@ function Composer({
 					agentsLocked={modelWheel.agentsLocked}
 					choose={modelWheel.choose}
 					toggleSetting={modelWheel.toggleSetting}
+					accounts={accounts}
 				/>
 			</>}
 		</Animated.View>
@@ -1663,9 +1717,13 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
 	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
-	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs, marginHorizontal: space.sm },
-	quote: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
+	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs },
+	quote: { minHeight: touchTarget, marginHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
+	// Its bar on the field's text edge, its remove button over the send button.
+	replyRow: { marginLeft: OPEN_FIELD_INSET, marginRight: 0, paddingLeft: 0 },
+	replyQuote: { flex: 1, minWidth: 0 },
 	quoteText: { ...type.subheadline, flex: 1, minWidth: 0, paddingVertical: space.xs, color: t.textSecondary },
+	removeReply: { width: 24, height: 24, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.textPrimary + "1A" },
 	removeQuote: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	// The composer, or a control in it, that cannot act right now.
 	inactive: { opacity: stateOpacity.disabled },
