@@ -67,6 +67,9 @@ func TestLaunchPreservesDomainInstructionsAndDefaults(t *testing.T) {
 	if !strings.Contains(strings.Join(cmd, " "), "agentConfig.backgroundTasks=false") {
 		t.Fatal("foreground dispatch is not enforced")
 	}
+	if argValue(cmd, "--memory") != "off" {
+		t.Fatal("native memory would write files into the user's worktree")
+	}
 	if strings.Contains(strings.Join(cmd, " "), "--print") {
 		t.Fatal("must remain interactive")
 	}
@@ -161,7 +164,7 @@ func TestRestoreRequiresExactNativeCheckpointAndReappliesInstructions(t *testing
 	if err != nil || !ok {
 		t.Fatalf("restore=%v %v", ok, err)
 	}
-	if argValue(cmd, "--session-id") != "native-1" || argValue(cmd, "--instructions") != "DOMAIN\n\nFRESH_AFTER_KILL" {
+	if argValue(cmd, "--session-id") != "native-1" || argValue(cmd, "--instructions") != "DOMAIN\n\nFRESH_AFTER_KILL" || argValue(cmd, "--memory") != "off" {
 		t.Fatal(cmd)
 	}
 	info, ok, err := p.SessionInfo(context.Background(), ref)

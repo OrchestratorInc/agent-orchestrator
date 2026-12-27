@@ -182,7 +182,7 @@ func (p *Plugin) command(ctx context.Context, dataDir, id string, mode ports.Per
 	if err != nil {
 		return nil, err
 	}
-	cmd := []string{binary, "--session", "on", "--session-id", id, "--set", "session.dir=" + sessionDir(dataDir)}
+	cmd := []string{binary, "--session", "on", "--session-id", id, "--set", "session.dir=" + sessionDir(dataDir), "--memory", "off"}
 	if err := p.GetAgentHooks(ctx, ports.WorkspaceHookConfig{DataDir: dataDir}); err != nil {
 		return nil, err
 	}
