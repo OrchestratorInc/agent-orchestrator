@@ -197,7 +197,7 @@ ao setup --json
 ao task start "Fix the flaky login test" --wait
 ```
 
-The installer puts the CLI under `~/.ao/host` and writes `~/.local/bin/ao`. If `~/.local/bin` isn't on your `PATH`, it prints the line to add; add it, or run the full path it prints (`~/.local/bin/ao setup --json`), before the next two commands. `ao setup` starts the daemon, picks your agent and registers the repository; `ao task start --wait` hands over the work and confirms it started.
+The installer puts the CLI under `~/.ao/host` and writes `~/.local/bin/ao`, unless another program's `ao` is already there. It ends by printing the `ao` command to use. If that is a full path, because `~/.local/bin` isn't on your `PATH` or a different `ao` is in the way, use that path in place of `ao` in the next two commands. `ao setup` starts the daemon, picks your agent and registers the repository; `ao task start --wait` hands over the work and confirms it started.
 
 Install from a terminal:
 
