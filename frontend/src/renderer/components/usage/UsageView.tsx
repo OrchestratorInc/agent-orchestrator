@@ -3,7 +3,7 @@ import { ScrollArea } from "radix-ui";
 import { isCancelledError, useIsFetching, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
+import { type AgentAccount, useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { useNow } from "../../hooks/useNow";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
@@ -11,6 +11,7 @@ import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
 import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import type { CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
 import { formatRange } from "../../lib/usage-format";
 import type { UsageUnit } from "../../lib/usage-report";
 import { cn } from "../../lib/utils";
@@ -51,6 +52,26 @@ const PERIODS = [
 	{ days: 30, label: "usage.period.month" },
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
+
+type LimitReadings = readonly (AgentAccount | CloudCpAgentAccountLimits)[] | null | undefined;
+
+// A cache poll advances dataUpdatedAt even when it returns identical readings.
+// Compare each account with its own observation at the start of the refresh.
+function readingTimes(readings: LimitReadings) {
+	const times = new Map<string, number>();
+	for (const reading of readings ?? []) {
+		const cloud = "accountId" in reading;
+		const time = Date.parse(cloud ? reading.observedAt : reading.limits?.fetchedAt ?? "");
+		if (Number.isFinite(time)) times.set(cloud ? reading.accountId : reading.id, time);
+	}
+	return times;
+}
+
+function readingsSuperseded(before: Map<string, number> | undefined, readings: LimitReadings) {
+	if (!before) return false;
+	const current = readingTimes(readings);
+	return current.size > 0 && [...before].every(([id, time]) => (current.get(id) ?? -Infinity) > time);
+}
 
 export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
@@ -102,8 +123,14 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudLimits = useCloudAgentAccountLimits(cloudLimitsView);
 	const cloudActions = useCloudAgentAccountActions();
 
-	const localRefresh = useMutation({ mutationFn: async () => { await accountActions.refresh(); } });
-	const cloudRefresh = useMutation({ mutationFn: cloudActions.refreshLimits });
+	const localRefresh = useMutation({
+		onMutate: () => readingTimes(accounts.data),
+		mutationFn: async () => { await accountActions.refresh(); },
+	});
+	const cloudRefresh = useMutation({
+		onMutate: () => readingTimes(cloudLimits.data),
+		mutationFn: cloudActions.refreshLimits,
+	});
 	const billingFetching = useIsFetching({ queryKey: cloudBillingQueryKey });
 	const dailyFetching = useIsFetching({ queryKey: cloudDailyUsageQueryKey });
 	const limitRefresh = isCloud ? cloudRefresh : localRefresh;
@@ -126,7 +153,8 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
 	const readings = isCloud ? cloudLimits : accounts;
-	const refreshError = readings.dataUpdatedAt > limitRefresh.submittedAt || isCancelledError(limitRefresh.error) ? null : limitRefresh.error;
+	const refreshError = limitRefresh.error && !isCancelledError(limitRefresh.error) && !readingsSuperseded(limitRefresh.context, readings.data)
+		? limitRefresh.error : null;
 	const limitsError = (isCloud ? cloudAccounts.error : null) ?? readings.error ?? refreshError;
 	const limitsBody = () => {
 		if (isCloud && cloudLimits.data === null) {

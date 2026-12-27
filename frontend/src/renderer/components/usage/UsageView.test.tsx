@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 	cloudRefreshLimits: vi.fn(),
 	cloudLimits: [] as unknown[] | null | undefined,
 	cloudError: null as Error | null,
+	dataUpdatedAt: 0,
 	localAccounts: [] as unknown[] | undefined,
 	localError: null as Error | null,
 	planAvailable: false,
@@ -34,7 +35,7 @@ vi.mock("../../hooks/useUsageReport", () => ({
 	},
 }));
 vi.mock("../../hooks/useAgentAccounts", () => ({
-	useAgentAccounts: () => ({ data: mocks.localAccounts, isFetching: !mocks.localAccounts && !mocks.localError, error: mocks.localError }),
+	useAgentAccounts: () => ({ data: mocks.localAccounts, dataUpdatedAt: mocks.dataUpdatedAt, isFetching: !mocks.localAccounts && !mocks.localError, error: mocks.localError }),
 	useAgentAccountActions: () => ({ refresh: mocks.localRefresh }),
 }));
 vi.mock("../../hooks/useCloudAgentAccounts", () => ({
@@ -42,7 +43,7 @@ vi.mock("../../hooks/useCloudAgentAccounts", () => ({
 		mocks.cloudEnabled.push(enabled);
 		return { data: enabled ? [] : undefined, isFetching: false, error: null };
 	},
-	useCloudAgentAccountLimits: () => ({ data: mocks.cloudLimits, isFetching: mocks.cloudLimits === undefined && !mocks.cloudError, error: mocks.cloudError }),
+	useCloudAgentAccountLimits: () => ({ data: mocks.cloudLimits, dataUpdatedAt: mocks.dataUpdatedAt, isFetching: mocks.cloudLimits === undefined && !mocks.cloudError, error: mocks.cloudError }),
 	useCloudAgentAccountActions: () => ({ refreshLimits: mocks.cloudRefreshLimits }),
 }));
 vi.mock("./UsageLimits", () => ({ UsageLimits: () => <p>Limits content</p> }));
@@ -84,6 +85,7 @@ describe("UsageView", () => {
 		mocks.cloudEnabled = [];
 		mocks.cloudLimits = [];
 		mocks.cloudError = null;
+		mocks.dataUpdatedAt = 0;
 		mocks.localAccounts = [];
 		mocks.localError = null;
 		mocks.planAvailable = false;
@@ -379,6 +381,40 @@ describe("UsageView", () => {
 		await user.click(refresh);
 		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
 		expect(actions[failed]).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["local", "cloud"] as const)("keeps a failed %s refresh visible across unchanged and partial polls", async (initialScope) => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		const delayed = Promise.withResolvers<void>();
+		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
+		action.mockReturnValueOnce(delayed.promise);
+		const poll = (first: string, second: string) => {
+			mocks.localAccounts = [first, second].map((fetchedAt, id) => ({ id: String(id), limits: { fetchedAt } }));
+			mocks.cloudLimits = [first, second].map((observedAt, id) => ({ accountId: String(id), observedAt }));
+		};
+		const old = "2026-12-01T10:00:00Z";
+		const fresh = "2026-12-01T10:01:00Z";
+		poll(old, old);
+		renderView({ initialScope });
+		const refresh = screen.getByRole("button", { name: "Refresh" });
+		const switchTo = (name: string) => user.click(screen.getByRole("button", { name }));
+		await user.click(refresh);
+		await switchTo("Spend");
+		// A successful poll updates the query timestamp even for identical readings.
+		mocks.dataUpdatedAt = Date.now() + 1;
+		await switchTo("Limits");
+		delayed.reject(new Error("Refresh timed out"));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Refresh timed out");
+		await switchTo("Spend");
+		poll(fresh, old);
+		await switchTo("Limits");
+		expect(screen.getByRole("alert")).toHaveTextContent("Refresh timed out");
+		await switchTo("Spend");
+		poll(fresh, fresh);
+		await switchTo("Limits");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(refresh).toBeEnabled();
 	});
 
 	it.each(["local", "cloud"] as const)("releases a cancelled %s refresh without reporting an error", async (initialScope) => {
