@@ -162,6 +162,38 @@ func TestGetLaunchCommandRejectsAPromptlessTask(t *testing.T) {
 	}
 }
 
+// TestTerminalCommandsReadTheSavedKey: the headless profile ignores the key
+// saved in Orchestrator unless this overlay turns the credential store on.
+func TestTerminalCommandsReadTheSavedKey(t *testing.T) {
+	p := &Plugin{resolvedBinary: "dsh"}
+	dataDir := t.TempDir()
+	patch := filepath.Join(dataDir, "deepseek-harness", "headless-credentials.patch.yml")
+
+	launch, err := p.GetLaunchCommand(context.Background(), ports.LaunchConfig{DataDir: dataDir, Prompt: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"dsh", "--profile", "headless", "--patch", patch, "task"}; !reflect.DeepEqual(launch, want) {
+		t.Fatalf("launch = %#v, want %#v", launch, want)
+	}
+	if err := os.Remove(patch); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := ports.RestoreConfig{DataDir: dataDir, Prompt: "task"}
+	cfg.Session.Metadata = map[string]string{ports.MetadataKeyAgentSessionID: "session-1"}
+	restore, ok, err := p.GetRestoreCommand(context.Background(), cfg)
+	if err != nil || !ok {
+		t.Fatalf("restore = (ok %v, err %v)", ok, err)
+	}
+	if want := []string{"dsh", "--profile", "headless", "--patch", patch, "--session-id", "session-1", "task"}; !reflect.DeepEqual(restore, want) {
+		t.Fatalf("restore = %#v, want %#v", restore, want)
+	}
+	if data, err := os.ReadFile(patch); err != nil || string(data) != "- id: credentials\n  disabled: false\n" {
+		t.Fatalf("overlay = %q, err %v", data, err)
+	}
+}
+
 func TestGetRestoreCommandRequiresNativeSessionID(t *testing.T) {
 	p := &Plugin{resolvedBinary: "dsh"}
 	cfg := ports.RestoreConfig{Prompt: "keep going"}
