@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	listChatModels: vi.fn(),
 	listUserAgentModels: vi.fn(),
 	me: vi.fn(),
+	decideChatApproval: vi.fn(),
 	listUserProviderConnections: async () => ({ providerConnections: [{
 		id: "login", provider: "claude-code", label: "default", validationState: "valid", updatedAt: session.updatedAt,
 	}] }),
@@ -96,6 +97,7 @@ const lastProps = () => mocks.chatProps.mock.lastCall?.[0] as {
 describe("shared session chat", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		localStorage.clear();
 		mocks.live = undefined;
 		mocks.features = [];
 		mocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
@@ -228,7 +230,8 @@ describe("shared session chat", () => {
 		act(() => lockProps().onChooseSettings({ model: "haiku" }, "model"));
 		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ model: locked ? "own-pick" : "haiku" });
 		await act(async () => { await lockProps().onSend("go", [], "m-lock"); });
-		expect((mocks.sendSessionMessage.mock.lastCall?.[2] as { model?: string }).model).toBe(locked ? undefined : "haiku");
+		const sent = mocks.sendSessionMessage.mock.lastCall?.[2] as { model?: string; mode?: string };
+		expect([sent.model, sent.mode]).toEqual(locked ? [undefined, undefined] : ["haiku", "standard"]);
 	});
 
 	it.each([
@@ -247,9 +250,10 @@ describe("shared session chat", () => {
 		expect(lockProps()).toMatchObject({ onDecide: role === "viewer" ? undefined : expect.any(Function), onInterrupt: role === "viewer" ? undefined : expect.any(Function) });
 		mocks.live = undefined;
 		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={shared} /></QueryClientProvider>);
-		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: checking, snapshot: { settings: { model: "opus" } }, onDecide: role === "member" ? expect.any(Function) : undefined });
+		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: checking, snapshot: { settings: { model: "opus" } }, onDecide: role === "viewer" ? undefined : expect.any(Function), onInterrupt: role === "viewer" ? undefined : expect.any(Function) });
 		await act(async () => { await lockProps().onSend("go", [], "m-drop"); });
 		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("mode");
 	});
 
 	it("keeps a creator's settings open when the stream drops, by the identity it gave, until the server says viewer", async () => {
@@ -266,6 +270,25 @@ describe("shared session chat", () => {
 		mocks.live = mine("viewer", false);
 		show();
 		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: viewOnly });
+	});
+
+	it("ends a creator's saved Plan mode when they approve the plan before the session knows them", async () => {
+		mocks.me.mockRejectedValue(new Error("offline"));
+		mocks.decideChatApproval.mockResolvedValue({ ok: true });
+		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
+		mocks.listChatModels.mockResolvedValue({ models: [{ id: "opus", displayName: "Opus", default: true }], modes: ["default", "plan"] });
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "outline", turnId: "turn-1", mode: "read-only" }, createdAt: "2026-10-22T00:00:00Z" },
+			{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: "2026-10-22T00:00:01Z" },
+			{ sessionId: session.id, sequence: 3, type: "chat.approval_requested", payload: { turnId: "turn-1", requestId: "plan", summary: "Ready to code?", toolKind: "switch_mode", decisions: [{ id: "default", label: "Yes", kind: "allow_once" }] }, createdAt: "2026-10-22T00:00:02Z" },
+		], hasMore: false, nextAfter: 3 });
+		const key = `cloud-chat-settings:org-1:${session.id}:claude-code`;
+		localStorage.setItem(key, JSON.stringify({ model: "opus", executionMode: "plan" }));
+		renderSurface({ ...session, provider: "claude-code", runtimeConnected: true, cloud: { ...session.cloud, createdByUserId: "server-me" } });
+		await waitFor(() => expect(lockProps()).toMatchObject({ settingsLocked: true, snapshot: { items: expect.arrayContaining([expect.objectContaining({ requestId: "plan" })]) } }));
+		act(() => (lockProps() as unknown as { onDecide: (requestId: string, decisionId: string) => void }).onDecide("plan", "default"));
+		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ model: "opus", executionMode: "agent" }));
+		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
 	it("shows a locked person the model the agent reports while the owner has chosen none", async () => {

@@ -2553,9 +2553,10 @@ export function CloudSessionChatSurface({
 	));
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them.
-	const seenMe = useRef<{ key: string; id?: string }>({ key: "" });
+	const seenMe = useRef<{ key: string; id?: string; role?: string }>({ key: "" });
 	const seenMeKey = `${userId ?? ""}:${session.id}`;
-	if (live?.you || seenMe.current.key !== seenMeKey) seenMe.current = { key: seenMeKey, id: live?.you };
+	if (live?.you || seenMe.current.key !== seenMeKey) seenMe.current = { key: seenMeKey, id: live?.you, role: myRole };
+	const lastRole = myRole ?? seenMe.current.role;
 	const createdSession = Boolean(seenMe.current.id && cloud?.createdByUserId === seenMe.current.id);
 	const settingsLocked = live ? readOnly || !live.canConfigure : !managesSession && !createdSession && Boolean(cloud?.shared || cloud?.createdByUserId);
 	const settingsLockedReason = settingsLocked
@@ -2642,10 +2643,10 @@ export function CloudSessionChatSurface({
 	});
 	// The model last picked by hand here, for a held turn whose own model is not known.
 	const handPickedModel = useRef<{ key: string; model: string }>(undefined);
-	const updateSettings = (next: CloudTurnSettings) => {
-		if (settingsLocked) return;
+	const updateSettings = (next: CloudTurnSettings, evenLocked = false) => {
+		if (settingsLocked && !evenLocked) return;
 		manualSelectionRef.current.version++;
-		if (next.model && next.model !== settings.model) handPickedModel.current = { key: settingsKey, model: next.model };
+		if (next.model && next.model !== ownSettings.model) handPickedModel.current = { key: settingsKey, model: next.model };
 		settingsRef.current = { key: settingsKey, settings: next };
 		setSelected({ key: settingsKey, settings: next });
 		try {
@@ -3099,7 +3100,7 @@ export function CloudSessionChatSurface({
 				? selectedSettings.approvalMode : undefined;
 			const turnModel = cloudCatalogModel(listedModels, selectedSettings.model ?? pendingModel) ?? listedModels.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
+			const mode = !shown || settingsLocked ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
 				? "read-only" : cloud.permissionMode;
 			const composerEpoch = shown ? leaseRef.current.epoch : undefined;
 			const request = {
@@ -3591,12 +3592,12 @@ export function CloudSessionChatSurface({
 		// carries on in the mode it was approved with, and so do later turns.
 		onSuccess: (_, { key, leavesPlanFor }) => {
 			if (!leavesPlanFor || settingsRef.current.key !== key) return;
-			const current = settingsRef.current.settings;
+			const current = settingsLocked ? ownSettings : settingsRef.current.settings;
 			updateSettings({
 				...current,
 				executionMode: "agent",
 				approvalMode: sessionApprovalModes.includes(leavesPlanFor) ? leavesPlanFor : current.approvalMode,
-			});
+			}, !live);
 		},
 		onSettled: () => void invalidate(),
 	});
@@ -4326,7 +4327,7 @@ export function CloudSessionChatSurface({
 					void invalidate();
 				}
 			}}
-			onDecide={readOnly ? undefined : (requestId, decisionId) => decide.mutate({
+			onDecide={lastRole === "viewer" || (!lastRole && cloud?.shared) ? undefined : (requestId, decisionId) => decide.mutate({
 				requestId, decisionId, key: settingsKey,
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
 			})}
@@ -4407,7 +4408,7 @@ export function CloudSessionChatSurface({
 			onOpenArtifact={onOpenArtifact}
 			onOpenFileAnnotation={onOpenFileAnnotation}
 			fileAnnotationResolver={fileAnnotationResolver}
-			onInterrupt={workerTurn && myRole !== "viewer" ? () => {
+			onInterrupt={workerTurn && lastRole !== "viewer" ? () => {
 				setStoppedTurnId(workerTurn.id);
 				interrupt.mutate(undefined, { onError: () => setStoppedTurnId(undefined) });
 			} : undefined}
