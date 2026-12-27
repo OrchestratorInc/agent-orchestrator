@@ -7889,6 +7889,7 @@
 	"signIns.window.saveHint": "Bu projedeki sonraki oturumlarınız 30 gün boyunca oturum açık başlar.",
 	"signIns.window.actsAsYou": "Bundan sonra aracı {{name}} hizmetini sizin adınıza kullanabilir.",
 	"signIns.window.passwordHint": "Parolayı yalnızca buraya yazın, asla aracının masaüstüne yazmayın.",
+	"signIns.window.passkeys": "Geçiş anahtarları ve güvenlik anahtarları bu pencerede çalışmaz. Oturum açmak için başka bir yol seç.",
 	"signIns.window.done": "Bitti",
 	"signIns.check.title": "Oturumunuz hâlâ açık mı?",
 	"signIns.check.about": "Bu, {{name}} için kaydedilen kopyanın yeniden açılmış hâli.",

@@ -7909,6 +7909,7 @@
 	"signIns.window.saveHint": "이 프로젝트의 다음 세션은 30일 동안 로그인된 상태로 시작합니다.",
 	"signIns.window.actsAsYou": "이후 에이전트가 회원님으로 {{name}}을(를) 사용할 수 있습니다.",
 	"signIns.window.passwordHint": "비밀번호는 여기에서만 입력하고, 에이전트의 데스크톱에서는 절대 입력하지 마세요.",
+	"signIns.window.passkeys": "이 창에서는 패스키와 보안 키를 사용할 수 없습니다. 다른 방법으로 로그인하세요.",
 	"signIns.window.done": "완료",
 	"signIns.check.title": "아직 로그인되어 있나요?",
 	"signIns.check.about": "{{name}}의 저장된 사본을 새로 연 것입니다.",

@@ -7909,6 +7909,7 @@
 	"signIns.window.saveHint": "このプロジェクトでの次のセッションは、30日間サインイン済みで始まります。",
 	"signIns.window.actsAsYou": "この後、エージェントはあなたとして {{name}} を使えます。",
 	"signIns.window.passwordHint": "パスワードはここでのみ入力し、エージェントのデスクトップでは入力しないでください。",
+	"signIns.window.passkeys": "このウィンドウではパスキーとセキュリティキーを使えません。別の方法でサインインしてください。",
 	"signIns.window.done": "完了",
 	"signIns.check.title": "まだサインインしていますか？",
 	"signIns.check.about": "これは {{name}} の保存済みコピーを新しく開いたものです。",

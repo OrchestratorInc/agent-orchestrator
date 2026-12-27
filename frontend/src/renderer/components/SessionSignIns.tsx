@@ -278,6 +278,7 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 							</div>
 						</div>
 						<p>{t("signIns.window.actsAsYou", { name })} {t("signIns.window.passwordHint")}</p>
+						{signIn.kind === "website" ? <p>{t("signIns.window.passkeys")}</p> : null}
 						<SignInWarnings signIn={signIn} />
 						{signIn.problem && !busy ? (
 							<p role="alert" className="flex min-w-0 items-start gap-1.5 text-foreground">

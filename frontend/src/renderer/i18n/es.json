@@ -8188,6 +8188,7 @@
 	"signIns.window.saveHint": "Tus próximas sesiones en este proyecto empiezan con la sesión iniciada, durante 30 días.",
 	"signIns.window.actsAsYou": "Después, el agente puede usar {{name}} en tu nombre.",
 	"signIns.window.passwordHint": "Escribe una contraseña solo aquí, nunca en el escritorio del agente.",
+	"signIns.window.passkeys": "Las llaves de acceso y las llaves de seguridad no funcionan en esta ventana. Elige otra forma de iniciar sesión.",
 	"signIns.window.done": "Listo",
 	"signIns.check.title": "¿Sigues con la sesión iniciada?",
 	"signIns.check.about": "Esta es la copia guardada de {{name}}, recién abierta.",
