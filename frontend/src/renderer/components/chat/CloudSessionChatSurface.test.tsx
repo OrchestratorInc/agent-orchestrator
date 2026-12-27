@@ -4597,13 +4597,24 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "sonnet", approvalMode: "auto" }));
 		});
 
+		it("sends a waiting message at once, with the stricter mode, when the chat is closed", async () => {
+			keep({ approvalMode: "bypass-permissions" });
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [prompt(1, { approvalMode: "accept-edits", authorUserId: "user-1" })], hasMore: false, nextAfter: 1 });
+			const view = await open();
+			void chat().onSend("go", [], "closed");
+			view.unmount();
+			await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1), { timeout: 1_000 });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("accept-edits");
+		});
+
 		it("sends a waiting message with the stricter mode and its own chat's lease when another chat is opened", async () => {
 			keep({ approvalMode: "bypass-permissions" });
 			const view = await open();
 			const sent = chat().onSend("go", [], "left");
 			// Sent from another device during the wait.
 			cloudMocks.listChatEvents.mockResolvedValue({ events: [prompt(1, { approvalMode: "accept-edits", authorUserId: "user-1" })], hasMore: false, nextAfter: 1 });
-			await act(async () => { await view.queryClient.invalidateQueries({ queryKey: ["cloud-chat-events"] }); await new Promise((resolve) => setTimeout(resolve, 150)); });
+			await act(async () => { await view.queryClient.invalidateQueries({ queryKey: ["cloud-chat-events"] }); });
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 150)); });
 			const other = { ...live({}), viewers: [{ userId: "someone", name: "Someone" }], composer: { holder: { userId: "user-1", name: "Me" }, epoch: 9, waitlist: [] } } as unknown as CloudCpSessionLive;
 			await view.show(other, "claude-code", "session-2");
 			await act(async () => { await sent; });

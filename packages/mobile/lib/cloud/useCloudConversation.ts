@@ -782,6 +782,12 @@ export function useCloudConversation(input: {
 	// The live state never came: messages go without waiting until it does.
 	const liveMissing = useRef<string | undefined>(undefined);
 	if (live) liveMissing.current = undefined;
+	// Covered, in the background or closed: no live state comes, and the system may stop the wait's timer.
+	const left = useRef(false);
+	useEffect(() => {
+		left.current = !active || !foreground;
+		return () => { left.current = true; };
+	}, [active, foreground]);
 	/**
 	 * The settings a message goes with. Until the live state says which mode
 	 * Cloud holds, one picked on another device would be missed and the turn
@@ -792,16 +798,17 @@ export function useCloudConversation(input: {
 		let own = latest.current;
 		if (own.ready || own.kept.unsavedApproval || own.settings.plan || own.session?.isTerminated) return own;
 		const shown = () => latest.current.key === own.key;
-		const ready = liveMissing.current !== own.key && await cloudSettingsReady(() => {
+		const settled = () => latest.current.ready || Boolean(latest.current.kept.unsavedApproval);
+		if (liveMissing.current !== own.key) await cloudSettingsReady(() => {
 			if (!shown()) return true;
 			own = latest.current;
-			return own.ready || Boolean(own.kept.unsavedApproval);
+			return left.current || settled();
 		});
 		// Another chat was opened meanwhile: Cloud's mode never came for this one.
 		if (!shown()) return own.session ? { ...own, settings: { ...own.settings, approvalMode: stricterApproval(own.session.harness, own.settings.approvalMode, own.sentApproval) } } : own;
 		const now = latest.current;
-		if (ready || !now.session) return now;
-		liveMissing.current = own.key;
+		if (settled() || !now.session) return now;
+		if (!left.current) liveMissing.current = own.key;
 		const approvalMode = stricterApproval(now.session.harness, now.settings.approvalMode, now.sentApproval);
 		if (approvalMode === now.settings.approvalMode) return now;
 		setSettings((current) => withApproval(current, { mode: approvalMode }));

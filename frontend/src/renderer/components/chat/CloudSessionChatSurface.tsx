@@ -3152,6 +3152,11 @@ export function CloudSessionChatSurface({
 	// The live state never came: messages go without waiting until it does.
 	const liveMissingRef = useRef("");
 	if (live) liveMissingRef.current = "";
+	const closedRef = useRef(false);
+	useEffect(() => {
+		closedRef.current = false;
+		return () => { closedRef.current = true; };
+	}, []);
 	const sentApprovalRef = useRef(sentApproval);
 	sentApprovalRef.current = sentApproval;
 	/**
@@ -3167,16 +3172,16 @@ export function CloudSessionChatSurface({
 		const agent = agentsRef.current.get(session.id);
 		let sentBefore = sentApprovalRef.current;
 		const shown = () => settingsRef.current.key === settingsKey;
-		const settled = () => {
+		const settled = () => approvalReadyRef.current === settingsKey || Boolean(settingsRef.current.settings.unsavedApproval);
+		if (liveMissingRef.current !== settingsKey) await cloudSettingsReady(() => {
 			if (!shown()) return true;
 			before = settingsRef.current.settings;
 			sentBefore = sentApprovalRef.current;
-			return approvalReadyRef.current === settingsKey || Boolean(before.unsavedApproval);
-		};
-		const ready = liveMissingRef.current === settingsKey ? settled() : await cloudSettingsReady(settled);
+			return closedRef.current || settled();
+		});
 		// Another chat was opened meanwhile: Cloud's mode never came for this one. A switched agent takes none of the old one's picks.
 		if (!shown()) return agentsRef.current.get(session.id) === agent ? { ...before, approvalMode: stricterApproval(session.provider, before.approvalMode, sentBefore) } : {};
-		if (!ready) {
+		if (!settled()) {
 			liveMissingRef.current = settingsKey;
 			const { approvalMode } = settingsRef.current.settings;
 			const stricter = stricterApproval(session.provider, approvalMode, sentApprovalRef.current);

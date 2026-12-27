@@ -1181,10 +1181,28 @@ describe("the owner's permission mode across devices", () => {
 		act(() => { sent = chat.send("hi"); });
 		// Sent from another device during the wait.
 		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" })]));
-		await act(async () => { await chat.refresh(); await new Promise((resolve) => setTimeout(resolve, 150)); });
+		await act(async () => { await chat.refresh(); });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 150)); });
 		act(() => { renderer!.update(<Switching sessionId="s2" />); });
 		await act(async () => { await sent; });
 		expect(client.sendMessage.mock.lastCall?.[1]).toBe("s1");
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it.each(["covered", "closed"])("sends a waiting message at once, with the stricter mode, when the chat is %s", async (how) => {
+		keep({ approvalMode: "bypass-permissions" });
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" })]));
+		function Covered({ active }: { active: boolean }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", active });
+			return null;
+		}
+		act(() => { renderer = create(<Covered active />); });
+		await settle();
+		act(() => { void chat.send("hi"); });
+		act(() => { if (how === "closed") renderer!.unmount(); else renderer!.update(<Covered active={false} />); });
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+		expect(client.sendMessage).toHaveBeenCalledTimes(1);
 		expect(client.sentMode()).toBe("accept-edits");
 	});
 
