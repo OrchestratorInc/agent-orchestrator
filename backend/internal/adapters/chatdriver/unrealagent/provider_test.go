@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -195,10 +197,16 @@ func requestContainsUserText(request llm.Request, text string) bool {
 
 type failOnceClient struct {
 	fakeProviderClient
+	tools  []llm.Item
 	failed bool
 }
 
 func (client *failOnceClient) Respond(ctx context.Context, request llm.Request, options llm.RequestOptions) (llm.Response, error) {
+	if client.tools != nil {
+		tools := client.tools
+		client.tools = nil
+		return llm.Response{ID: "tools-response", Output: tools}, nil
+	}
 	if !client.failed {
 		client.failed = true
 		return llm.Response{}, errors.New("invalid_api_key: Incorrect API key provided")
@@ -207,13 +215,23 @@ func (client *failOnceClient) Respond(ctx context.Context, request llm.Request, 
 }
 
 func TestProviderSettlesFailedModelRequestAndKeepsServing(t *testing.T) {
+	t.Run("no tools", func(t *testing.T) { testProviderSettlesFailedModelRequest(t, nil) })
+	t.Run("command still running", func(t *testing.T) {
+		testProviderSettlesFailedModelRequest(t, []llm.Item{
+			{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "slow", Name: tool.BashName, Arguments: `{"command":"echo $$ > slow.pid; sleep 60"}`}},
+			{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "quick", Name: tool.BashName, Arguments: `{"command":"true"}`}},
+		})
+	})
+}
+
+func testProviderSettlesFailedModelRequest(t *testing.T, tools []llm.Item) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	stop := context.AfterFunc(ctx, func() { _ = outputReader.Close(); _ = inputWriter.Close() })
 	defer stop()
-	client := &failOnceClient{fakeProviderClient: fakeProviderClient{request: make(chan llm.Request, 2)}}
+	client := &failOnceClient{fakeProviderClient: fakeProviderClient{request: make(chan llm.Request, 2)}, tools: tools}
 	cfg := providerConfig{
 		AOSessionID: "ao-session", ProviderConversationID: "provider-session",
 		DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
@@ -242,6 +260,7 @@ func TestProviderSettlesFailedModelRequestAndKeepsServing(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		var state domain.TurnState
 		failure := ""
 		for incoming := range frames {
 			if incoming.Event == nil || incoming.Event.ProviderTurnID != turnID {
@@ -251,7 +270,11 @@ func TestProviderSettlesFailedModelRequestAndKeepsServing(t *testing.T) {
 			case ports.ChatEventError:
 				failure = incoming.Event.Error
 			case ports.ChatEventTurnCompleted:
-				return incoming.Event.TurnState, failure
+				state = incoming.Event.TurnState
+			case ports.ChatEventControllerState:
+				if incoming.Event.ControllerState == ports.ChatControllerReady {
+					return state, failure
+				}
 			}
 		}
 		t.Fatalf("provider stopped before %s settled", turnID)
@@ -261,6 +284,15 @@ func TestProviderSettlesFailedModelRequestAndKeepsServing(t *testing.T) {
 	state, failure := runTurn("turn-1")
 	if state != domain.TurnStateFailed || !strings.Contains(failure, "invalid_api_key") {
 		t.Fatalf("first turn = (%q, %q), want a failed turn with the provider error", state, failure)
+	}
+	if tools != nil {
+		pid, err := os.ReadFile(filepath.Join(cfg.WorkspacePath, "slow.pid"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := exec.Command("kill", "-0", strings.TrimSpace(string(pid))).Run(); err == nil {
+			t.Fatal("the command still runs after its turn failed")
+		}
 	}
 	if state, failure = runTurn("turn-2"); state != domain.TurnStateCompleted || failure != "" {
 		t.Fatalf("second turn = (%q, %q), want a completed turn", state, failure)
