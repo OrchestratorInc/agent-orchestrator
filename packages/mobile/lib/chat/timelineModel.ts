@@ -470,7 +470,7 @@ export type TurnItemPartition = {
 	prompt: ConversationItem[];
 	/** The work between prompt and answer: tool calls, interim prose, later steers. */
 	work: ConversationItem[];
-	/** Errors and system warnings, which stay readable after the work folds away. */
+	/** Errors, system warnings and kept replies, which stay readable after the work folds away. */
 	notices: ConversationItem[];
 	/** The agent's last non-empty reply, shown below the folded work. */
 	final: ConversationItem[];
@@ -564,10 +564,9 @@ export function partitionTurnItems(items: ConversationItem[], turn: Conversation
 			break;
 		}
 	}
-	const answers = rest.filter(keepsReply);
-	const notices = rest.filter(isNoticeItem);
-	const work = rest.filter((item) => !isNoticeItem(item) && !rendersNothing(item) && !answers.includes(item));
-	return { settled, prompt, work, notices, final: [...answers, ...final] };
+	const notices = rest.filter((item) => isNoticeItem(item) || keepsReply(item));
+	const work = rest.filter((item) => !notices.includes(item) && !rendersNothing(item));
+	return { settled, prompt, work, notices, final };
 }
 
 /**

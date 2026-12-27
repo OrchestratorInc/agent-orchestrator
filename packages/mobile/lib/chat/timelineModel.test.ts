@@ -353,10 +353,10 @@ describe("partitionTurnItems", () => {
 
 	it("keeps an orchestrator's long answer beside the short line that closes the turn", () => {
 		const answer = "Two of the nine exports stopped after the schema change, because the mapping still named the old column. ".repeat(3);
-		const items = [message("u", 1, "user", "go"), message("note", 2, "assistant", "Looking"), message("answer", 3, "assistant", answer), activity("post", 4), message("done", 5, "assistant", "Posted.")];
+		const items = [message("u", 1, "user", "go"), message("note", 2, "assistant", "Looking"), message("answer", 3, "assistant", answer), activity("post", 4), activity("err", 5, { activityKind: "error" }), message("done", 6, "assistant", "Posted.")];
 		const part = partitionTurnItems(items, turn("completed"), undefined, isLongAnswer)!;
 		expect(ids(part.work)).toEqual(["note", "post"]);
-		expect(ids(part.final)).toEqual(["answer", "done"]);
+		expect(ids([...part.notices, ...part.final])).toEqual(["answer", "err", "done"]);
 		expect(ids(partitionTurnItems(items, turn("completed"))!.final)).toEqual(["done"]);
 	});
 
