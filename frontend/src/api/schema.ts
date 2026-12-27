@@ -11469,6 +11469,13 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        DomainSessionTransferMessage: {
+            authoredByUser?: boolean;
+            forAgent?: string;
+            senderName?: string;
+            text: string;
+            unsure?: boolean;
+        };
         DomainSideReference: {
             comment?: string;
             conversationId: string;
@@ -12645,6 +12652,7 @@ export interface components {
             /** @enum {string} */
             state: "moving" | "done" | "failed";
             total: number;
+            warnings?: string[];
         };
         ProjectOrDegraded: components["schemas"]["Project"] | components["schemas"]["DegradedProject"];
         ProjectReposResponse: {
@@ -12818,6 +12826,8 @@ export interface components {
             transfer: components["schemas"]["SessionTransfer"];
         };
         ReceiveTransferResponse: {
+            /** @description How many of the transfer's queued messages this daemon took on; an older daemon omits it and delivers none. */
+            queuedMessages?: number;
             /** @description True when the agent resumed its moved conversation; false when it started from the handoff note. */
             resumed: boolean;
             session: components["schemas"]["ControllersSessionView"];
@@ -13907,9 +13917,11 @@ export interface components {
             mode?: string;
             model?: string;
             native?: components["schemas"]["SessionTransferNative"];
+            otherAgentMessages?: components["schemas"]["DomainSessionTransferMessage"][];
             permissions?: string;
             preservedRef?: string;
             pullRequests?: string[];
+            queuedMessages?: components["schemas"]["DomainSessionTransferMessage"][];
             repoKey: string;
             requestedOutput?: string;
             source: components["schemas"]["SessionTransferSource"];
@@ -38244,7 +38256,10 @@ export interface operations {
     };
     cancelHostMove: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cancel only this move; a later one is left alone. */
+                transferId?: string;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */

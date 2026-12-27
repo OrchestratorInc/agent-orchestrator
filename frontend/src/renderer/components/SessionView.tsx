@@ -135,7 +135,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useLatestCallback } from "../hooks/useStable";
 import { useNavigate } from "@tanstack/react-router";
-import { projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
+import { consumeInputReveal, projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
 import { getSessionRowIndicator } from "../lib/session-presentation";
 import { SessionStatusDot } from "./Sidebar";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
@@ -2109,6 +2109,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			selectShellTerminal(adoptedTarget);
 		}
 	}, [activeShellTerminalHandleId, selectShellTerminal, setActiveShellTerminal, shellTerminals, terminalTarget]);
+
+	const inputNotification = useRouterState({
+		select: (state) => state.location?.state.inputNotification,
+	});
+	useEffect(() => {
+		if (inputNotification?.sessionId !== uiSessionId || !consumeInputReveal(inputNotification.nonce)) return;
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		selectSessionTerminal();
+	}, [inputNotification, selectSessionTerminal, sessionId, uiSessionId]);
 
 	// If the pane is pointed at a shell that is not in THIS session's strip — e.g.
 	// after navigating to a different session whose globally-active shell belongs
@@ -4346,7 +4356,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
-						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
+						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body" style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}>
 						{session ? <MoveBanner session={session} /> : null}
 						{session?.cloudOrigin && sessionIsActive(session) ? (
 							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "remote.cloudAgents.full")} detail={t("session.cloudOrigin.startedBy", { name: session.cloudOrigin.name, project: session.cloudOrigin.projectName })}>
@@ -4368,7 +4378,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							// Shown with the inspector closed, in the same commit as the rail, so a
 							// session switch never paints the room beside an open sidebar.
 							data-quick-details-shown={isQuickDetailsVisible ? "" : undefined}
-							style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}
 						>
 							<div
 								className="relative min-h-0 min-w-0 flex-1"

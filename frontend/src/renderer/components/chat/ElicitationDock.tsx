@@ -1,10 +1,10 @@
-import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
+import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { AnsweredQuestions, cardQuestions } from "./BotQuestionCard";
+import { AnsweredQuestions, cardQuestions, PickBox } from "./BotQuestionCard";
 import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
@@ -12,7 +12,10 @@ import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
+import { Input } from "../ui/input";
+import { ShortcutCaps } from "../ui/kbd";
 import { Pressable } from "../ui/pressable";
+import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 export type InputAction = "accept" | "decline" | "cancel";
@@ -20,7 +23,7 @@ type InputValue = string | number | boolean | string[];
 export type PropertyEntry = [string, Record<string, unknown>];
 
 /** The form's own answer inputs; a task-list checkbox in the question's markdown is not one. */
-const ANSWER = "input[data-elicitation-answer]";
+const ANSWER = "[data-elicitation-answer]";
 
 /**
  * Pending questions dock above the composer. After resolution, their prompt and
@@ -450,6 +453,12 @@ function FormRequest({
 		(form.querySelector<HTMLInputElement>(`${ANSWER}:checked`) ?? form.querySelector<HTMLInputElement>(ANSWER))?.focus();
 	}, [activeQuestion]);
 
+	useEffect(() => {
+		const form = formRef.current;
+		const field = form?.querySelector<HTMLElement>("[data-elicitation-text]");
+		if (form && field && focusIsFree(form)) field.focus();
+	}, [activeQuestion]);
+
 	// Claude puts a single prompt in message and each prompt of a multi-question
 	// form in its field description; its field title is only a short topic label.
 	// Antigravity puts every prompt in the field title.
@@ -468,7 +477,7 @@ function FormRequest({
 		if (!questionGroups || disabled || event.metaKey || event.ctrlKey || event.altKey) return;
 		const onChoice = event.target instanceof HTMLInputElement
 			&& (event.target.type === "radio" || event.target.type === "checkbox");
-		if (event.target instanceof HTMLInputElement && !onChoice) return;
+		if ((event.target instanceof HTMLInputElement && !onChoice) || event.target instanceof HTMLTextAreaElement) return;
 		const form = event.currentTarget;
 		// Browsers don't submit a form when Enter is pressed on a radio.
 		if (event.key === "Enter" && onChoice) {
@@ -575,6 +584,7 @@ function FormRequest({
 								// field borrows it as its accessible name instead of printing it.
 								labelledBy={questionGroups && index === 0 ? headerId : undefined}
 								rows={Boolean(questionGroups)}
+								otherOf={questionGroups && index > 0 ? otherKind(visibleProperties[0], name, otherAnswers) : undefined}
 								onChange={(value) => {
 									// A choice and its marked "Other" answer are alternatives: picking
 									// one clears the other so it is always clear which one is sent.
@@ -668,14 +678,10 @@ function FormRequest({
 						loading={submitting} loadingLabel="Sending"
 						aria-label={submitting ? "Sending answer" : undefined}
 					>
-						{hasNextQuestion ? (
-							"Next"
-						) : (
-							<>
-								Continue
-								<ArrowUp aria-hidden="true" className="size-icon-sm" />
-							</>
-						)}
+						{hasNextQuestion ? "Next" : "Continue"}
+						<kbd aria-hidden="true" className="rounded-full bg-primary-foreground/15 p-0.5">
+							<CornerDownLeft className="size-icon-xs" />
+						</kbd>
 					</Button>
 				</DockFooter>
 				</>
@@ -693,6 +699,7 @@ function FormField({
 	disabled,
 	labelledBy,
 	rows,
+	otherOf,
 	onChange,
 }: {
 	name: string;
@@ -705,8 +712,11 @@ function FormField({
 	labelledBy?: string;
 	/** Draw choices and free text as dock rows rather than a labelled form field. */
 	rows?: boolean;
+	/** A question's "Other" answer: marked like its choices when it replaces them, unmarked when it is kept beside them. */
+	otherOf?: OtherKind;
 	onChange: (value: InputValue) => void;
 }) {
+	const { t } = useTranslation();
 	const label = propertyLabel([name, property]);
 	const description = typeof property.description === "string" ? property.description : undefined;
 	const id = `elicitation-${name}`;
@@ -742,7 +752,7 @@ function FormField({
 							<label
 								key={option.value}
 								className={cn(
-									"group relative flex min-w-0 items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+									"relative flex min-w-0 items-start gap-3 rounded-lg px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
 									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
 								)}
 							>
@@ -759,26 +769,18 @@ function FormField({
 									// lands on the real radio rather than on its label.
 									className="absolute inset-0 m-0 size-full opacity-0"
 								/>
-								{/* The number doubles as the keyboard shortcut and the selection mark. */}
-								<span
-									aria-hidden="true"
-									className={cn(
-										"mt-px grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors",
-										checked
-											? "border-logo-accent bg-logo-accent text-logo-accent-foreground"
-											: "border-border-strong text-muted-foreground group-hover:text-foreground",
-									)}
-								>
-									{index < 9 ? index + 1 : ""}
+								<span className="mt-0.5">
+									<ChoiceMark kind={multi ? "checkbox" : "radio"} checked={checked} />
 								</span>
 								<span className="min-w-0 flex-1">
-									<span className="block text-xs font-medium leading-5 text-foreground">{option.label}</span>
+									<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
 									{option.description ? (
-										<span className="block text-caption leading-relaxed text-muted-foreground">
+										<span className="block text-xs leading-relaxed text-muted-foreground">
 											{option.description}
 										</span>
 									) : null}
 								</span>
+								{index < 9 ? <ShortcutCaps keys={[String(index + 1)]} /> : null}
 							</label>
 						);
 					})}
@@ -831,12 +833,96 @@ function FormField({
 	}
 
 	const numeric = property.type === "number" || property.type === "integer";
+	if (rows) {
+		const text = typeof value === "string" || typeof value === "number" ? value : "";
+		const answer = {
+			"data-elicitation-answer": "",
+			id,
+			placeholder: `${label}…`,
+			"aria-required": required || undefined,
+			minLength: typeof property.minLength === "number" ? property.minLength : undefined,
+			maxLength: typeof property.maxLength === "number" ? property.maxLength : undefined,
+			value: text,
+			disabled,
+			"aria-invalid": invalid || undefined,
+			"aria-describedby": invalid ? errorId : undefined,
+		};
+		const bounds = {
+			type: numeric ? "number" : "text",
+			min: typeof property.minimum === "number" ? property.minimum : undefined,
+			max: typeof property.maximum === "number" ? property.maximum : undefined,
+			step: property.type === "integer" ? 1 : undefined,
+			onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(numeric && event.target.value !== "" ? Number(event.target.value) : event.target.value),
+		};
+		const error = invalid ? (
+			<p id={errorId} className="px-4 pb-1 pt-1 text-xs text-destructive">
+				This field is required.
+			</p>
+		) : null;
+
+		if (!otherOf) {
+			const naming = labelledBy ? { "aria-labelledby": labelledBy } : { "aria-label": label };
+			return (
+				<>
+					<div className="px-4 pb-1 pt-0.5">
+						{numeric ? (
+							<Input {...answer} {...bounds} {...naming} data-elicitation-text="" />
+						) : (
+							<Textarea
+								{...answer}
+								{...naming}
+								data-elicitation-text=""
+								rows={2}
+								onChange={(event) => onChange(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+									event.preventDefault();
+									event.currentTarget.form?.requestSubmit();
+								}}
+								className="field-sizing-content max-h-40 min-h-16 resize-none"
+							/>
+						)}
+					</div>
+					{error}
+				</>
+			);
+		}
+
+		const picked = otherOf !== "independent" && String(text).trim() !== "";
+		return (
+			<>
+				<div
+					className={cn(
+						"mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
+						picked && "bg-logo-accent/[0.1]",
+					)}
+				>
+					{otherOf === "independent" ? <span aria-hidden="true" className="size-4 shrink-0" /> : <ChoiceMark kind={otherOf} checked={picked} />}
+					<label htmlFor={id} className="sr-only">
+						{label}
+						{required ? " *" : ""}
+					</label>
+					<span className="min-w-0 flex-1">
+						<input
+							{...answer}
+							{...bounds}
+							placeholder={t("bots.question.ownAnswer")}
+							className="h-7 w-full min-w-0 bg-transparent text-sm text-foreground outline-none placeholder:text-passive"
+						/>
+					</span>
+					<ShortcutCaps keys={["0"]} />
+				</div>
+				{error}
+			</>
+		);
+	}
+
 	const control = (
 		<input
 			data-elicitation-answer=""
 			id={id}
 			type={numeric ? "number" : "text"}
-			placeholder={rows ? `${label}…` : undefined}			aria-required={required || undefined}
+			aria-required={required || undefined}
 			min={typeof property.minimum === "number" ? property.minimum : undefined}
 			max={typeof property.maximum === "number" ? property.maximum : undefined}
 			step={property.type === "integer" ? 1 : undefined}
@@ -847,43 +933,13 @@ function FormField({
 			aria-invalid={invalid || undefined}
 			aria-describedby={invalid ? errorId : undefined}
 			onChange={(event) => onChange(numeric && event.target.value !== "" ? Number(event.target.value) : event.target.value)}
-			data-field={rows ? undefined : "field"}
+			data-field="field"
 			className={cn(
-				"w-full min-w-0 rounded-lg border bg-background/40 px-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors focus-visible:border-border-strong",
-				rows ? "h-7 border-0 bg-transparent px-0 focus-visible:border-transparent" : "mt-1.5 h-8",
-				invalid ? "border-destructive" : rows ? "border-transparent" : "border-border",
+				"mt-1.5 h-8 w-full min-w-0 rounded-lg border bg-background/40 px-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors focus-visible:border-border-strong",
+				invalid ? "border-destructive" : "border-border",
 			)}
 		/>
 	);
-
-	// A Claude "Other" answer is one more way to answer the question above it, so
-	// it is one more row, indented into the column the choices keep for their
-	// radio. Its title is a quiet visible label above the field rather than a
-	// placeholder: DESIGN.md §9 allows a placeholder as an example, never as the
-	// only name a field has.
-	if (rows) {
-		return (
-			<>
-				{/* The field itself is borderless here and global CSS strips rings from
-				    the focused element, so the row carries focus like a choice row does. */}
-				<div className="mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
-					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-sm border text-caption font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
-						0
-					</span>
-					<label htmlFor={id} className="sr-only">
-						{label}
-						{required ? " *" : ""}
-					</label>
-					<span className="min-w-0 flex-1">{control}</span>
-				</div>
-				{invalid ? (
-					<p id={errorId} className="px-3 pb-1 text-xs text-destructive">
-						This field is required.
-					</p>
-				) : null}
-			</>
-		);
-	}
 
 	return (
 		<label htmlFor={id} className="block">
@@ -902,6 +958,30 @@ function FormField({
 			) : null}
 		</label>
 	);
+}
+
+function ChoiceMark({ kind, checked }: { kind: "radio" | "checkbox"; checked: boolean }) {
+	if (kind === "checkbox") return <PickBox checked={checked} />;
+	return (
+		<span
+			aria-hidden="true"
+			className={cn("grid size-4 shrink-0 place-items-center rounded-full border bg-input/90 transition-colors", checked ? "border-primary" : "border-border-strong")}
+		>
+			{checked ? <span className="size-2 rounded-full bg-primary" /> : null}
+		</span>
+	);
+}
+
+type OtherKind = "radio" | "checkbox" | "independent";
+
+function otherKind(question: PropertyEntry | undefined, field: string, otherAnswers: Map<string, string>): OtherKind {
+	if (!question || otherAnswers.get(question[0]) !== field) return "independent";
+	return question[1].type === "array" ? "checkbox" : "radio";
+}
+
+function focusIsFree(form: HTMLElement): boolean {
+	const active = document.activeElement;
+	return !active || active === document.body || form.contains(active);
 }
 
 function questionPrompt(question: PropertyEntry, message?: string): string {

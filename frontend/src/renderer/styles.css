@@ -3644,6 +3644,10 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
+[data-slot="session-panel-body"]:has(> [data-quick-details-docked][data-quick-details-shown]) > [data-session-banner] {
+	padding-right: calc(var(--quick-details-reserve) + var(--space-4));
+}
+
 .session-split > [data-panel]:has(~ [data-quick-details-slide])[data-session-content],
 .session-split > [data-panel]:has(~ [data-quick-details-slide]) [data-session-content] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
@@ -4451,19 +4455,6 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	font-size: var(--font-size-composer-input) !important;
 }
 
-/* FLIP docking uses transform only so the move stays on the compositor. */
-.cursor-chat-composer-dock[data-composer-motion="animating"] {
-	will-change: transform;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.cursor-chat-composer-dock[data-composer-motion="animating"] {
-		will-change: auto;
-		transition: none !important;
-		transform: none !important;
-	}
-}
-
 /* A composer attachment's corner remove button: a solid disc with the tile's
    own hairline border. Solid copies
    because a translucent window clears the composer and button fills, which let
@@ -4653,7 +4644,7 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
    floating controls never cover its actions, and skip the transcript padding and
    jump-to-latest lift since the stack no longer overlaps the transcript. */
 [data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
-[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
+[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack]) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
 	position: static;
 	pointer-events: auto;
 }
@@ -5459,20 +5450,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	grid-area: 1 / 1;
 }
 
-/* Opacity only, so the fade stays on the compositor. */
-.chat-welcome-leaving {
-	animation: chat-welcome-out var(--duration-normal) var(--ease-out) both;
-}
-
-@keyframes chat-welcome-out {
-	from {
-		opacity: 1;
-	}
-	to {
-		opacity: 0;
-	}
-}
-
 /* A long user message folded to about ten lines (CollapsibleHumanBody). The text
    fades out at the fold so it reads as continuing; the fade length is registered
    so it eases with the height instead of snapping. A mask, not an overlay, so the
@@ -5746,10 +5723,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 @media (prefers-reduced-motion: reduce) {
 	.chat-human-fold[data-animating] {
 		transition: none;
-	}
-
-	.chat-welcome-leaving {
-		animation: none;
 	}
 }
 
