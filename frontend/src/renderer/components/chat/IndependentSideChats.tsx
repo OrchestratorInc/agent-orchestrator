@@ -794,7 +794,7 @@ export function useIndependentSideChats(
 	const [attachmentRevision, setAttachmentRevision] = useState(0);
 	const sessionRef = useRef(sessionId);
 	sessionRef.current = enabled ? sessionId : "";
-	const creationScope = useMemo(() => ({ active: true, pending: new Set<symbol>() }), [sessionId, enabled, baseUrl, attachmentRevision]);
+	const creationScope = useMemo(() => ({ active: true, pending: new Set<symbol>(), answers: new Map<string, Promise<unknown>>() }), [sessionId, enabled, baseUrl, attachmentRevision]);
 	const creationScopeRef = useRef(creationScope);
 	creationScopeRef.current = creationScope;
 	// Keep acknowledgements across receipt copies, within this controller generation.
@@ -1953,15 +1953,19 @@ export function useIndependentSideChats(
 	}, [sessionId, operationCurrent, clearSideError, setSideError]);
 	const interrupt = useCallback((sideId: string) => runSideMutation(sideId, "interrupt", () => backend.interrupt(sessionId, sideId)), [sessionId, runSideMutation, backend]);
 	const compact = useCallback((sideId: string) => runSideMutation(sideId, "compact", () => backend.compact(sessionId, sideId), () => updateDraft(sideId, "")), [sessionId, runSideMutation, updateDraft, backend]);
-	const answersInFlight = useRef(new Map<string, Promise<unknown>>());
+	const [, setAnswersRevision] = useState(0);
 	const answerRequest = useCallback((sideId: string, kind: string, send: () => Promise<SideChatResult<unknown>>) => {
-		const key = JSON.stringify([sessionId, sideId, kind]);
-		const inFlight = answersInFlight.current.get(key);
+		const key = JSON.stringify([sideId, kind]);
+		const inFlight = creationScope.answers.get(key);
 		if (inFlight) return inFlight;
-		const answer = runSideMutation(sideId, kind, () => settleRequest(send())).finally(() => answersInFlight.current.delete(key));
-		answersInFlight.current.set(key, answer);
+		const answer = runSideMutation(sideId, kind, () => settleRequest(send())).finally(() => {
+			creationScope.answers.delete(key);
+			setAnswersRevision(value => value + 1);
+		});
+		creationScope.answers.set(key, answer);
+		setAnswersRevision(value => value + 1);
 		return answer;
-	}, [sessionId, runSideMutation]);
+	}, [creationScope, runSideMutation]);
 	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => answerRequest(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, answerRequest, backend]);
 	const resolveInput = useCallback(async (sideId: string, requestId: string, action: "accept" | "decline" | "cancel") => {
 		const failure = await answerRequest(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {}));
@@ -2375,11 +2379,13 @@ export function useIndependentSideChats(
 	const renderPendingInteraction = (activity: (typeof pendingInteractions)[number]) => {
 		if (!activeId) return null;
 		const requestId = activity.requestId!;
+		const answering = creationScope.answers.has(JSON.stringify([activeId, `${activity.kind === "approval" ? "approval" : "input"}:${requestId}`]));
 		if (activity.kind === "approval")
 			return (
 				<ApprovalCard
 					key={activity.id}
 					activity={sideConversationActivity(activity)}
+					busy={answering}
 					onDecide={(id, decisionId) => void resolveApproval(activeId, id, decisionId)}
 				/>
 			);
@@ -2411,10 +2417,10 @@ export function useIndependentSideChats(
 					</label>
 				))}
 				<div className="flex gap-2">
-					<Button type="button" size="sm" onClick={() => void resolveInput(activeId, requestId, "accept").catch(() => undefined)}>
+					<Button type="button" size="sm" disabled={answering} onClick={() => void resolveInput(activeId, requestId, "accept").catch(() => undefined)}>
 						{t("sideChat.submit")}
 					</Button>
-					<Button type="button" size="sm" variant="secondary" onClick={() => void resolveInput(activeId, requestId, "decline").catch(() => undefined)}>
+					<Button type="button" size="sm" variant="secondary" disabled={answering} onClick={() => void resolveInput(activeId, requestId, "decline").catch(() => undefined)}>
 						{t("sideChat.decline")}
 					</Button>
 				</div>
