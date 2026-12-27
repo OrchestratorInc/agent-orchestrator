@@ -113,7 +113,7 @@ type conversation struct {
 	// probe; guarded by mu. See probe_settle.go.
 	probeConfig        *probeConfigRecorder
 	backgroundObserved backgroundtasks.Tracker
-	// Async tasks first seen in replayed history, not while they ran.
+	// Async tasks first seen in the current history replay, not while they ran.
 	replayedAsyncTasks   map[string]bool
 	conn                 *acpsdk.ClientSideConnection
 	legacyWire           *legacyACPTransport
