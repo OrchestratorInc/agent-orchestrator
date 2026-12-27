@@ -27,7 +27,7 @@ Supervise AI coding agents from one desktop app. Every worker gets an isolated w
 ```bash title="Terminal"
 # In your repository, check setup without starting anything
 ao version
-ao setup --check --json
+ao setup --path . --check --json
 
 # Exit 10 can mean setup is incomplete. See the agent guide below.
 ```
@@ -102,7 +102,7 @@ Cloud sessions are a separate service with account access requirements. See the 
 <FeatureGrid>
 	<FeatureCard title="Connect Mobile" description="Check workers and answer them from the companion mobile app." href="/configuration/remote-access" image="/docs/images/feat-mobile.jpg" alt="The Workers screen of the mobile app, with Needs you and Recent sections" align="center" />
 	<FeatureCard title="Command line" description="Drive the same daemon from a terminal or from another coding agent." href="/agent-setup">
-		<TerminalArt title="Terminal" lines={["$ ao version", "$ ao status --json", "$ ao setup --check --json", "$ ao task start --help"]} />
+		<TerminalArt title="Terminal" lines={["$ ao version", "$ ao status --json", "$ ao setup --path . --check --json", "$ ao task start --help"]} />
 	</FeatureCard>
 	<FeatureCard title="Built-in capabilities" description="Agents, source control, runtimes, workspaces, and notifications." href="/plugins">
 		<LogoArt title="Agents" logos={[{ name: "Claude Code", src: "/docs/logos/claude-code.svg" }, { name: "Codex", src: "/docs/logos/codex.svg" }, { name: "Cursor", src: "/docs/logos/cursor.svg" }, { name: "OpenCode", src: "/docs/logos/opencode.svg" }]} />

@@ -19,9 +19,9 @@ export const COMMANDS_SLUGS = ["cli", "commands"];
 
 /** The commands an agent needs before it reads anything else. */
 const AGENT_QUICKSTART = [
-  `Use the desktop app’s bundled CLI or follow [Installation](${COMPANY.DOCS_URL}/installation.md) for a CLI-only machine. Run each step separately from the intended Git repository.`,
+  `Use the desktop app’s bundled CLI or follow [Installation](${COMPANY.DOCS_URL}/installation.md) for a CLI-only machine. Confirm the working directory is the intended Git repository. Run each step separately.`,
   "",
-  "1. Run `ao version`, then `ao setup --json`. On exit 10, inspect `steps` and `next_actions` and have the person complete any login before retrying setup. Continue only when `ready` is true and `project.path` matches.",
+  "1. Run `ao version`, then `ao setup --path . --json`. Keep `--path` even with `--start`, since `AO_PROJECT_ID` otherwise takes precedence over the current directory. On exit 10, inspect `steps` and `next_actions` and have the person complete any login before retrying setup. Continue only when `ready` is true and `project.path` matches.",
   '2. Replace PROJECT_ID with `project.id`. For a repository with a committed README, try `ao task start "Quote the first heading in README.md. Do not edit files, commit, push or open a PR." --worker --project PROJECT_ID --wait --json`. Omit `--worker` to delegate through the orchestrator. This confirms startup. Save the full `taskId`.',
   "3. Replace TASK_ID with `taskId`. For Chat, run `ao task wait TASK_ID --until done --json` and check `status` and `reply` against the file. For Terminal UI, check `ao task status TASK_ID --json` and the session terminal.",
   "",

@@ -34,7 +34,9 @@ Open **Orchestrator**. It starts the local daemon. If you see the account screen
 
 ### Authenticate GitHub
 
-For a local-only project, skip to [agent setup](#install-and-sign-in-to-an-external-agent). For GitHub, find **GitHub CLI** under **Tools** and choose **Install** or **Sign in** as needed. To use a terminal instead, [install GitHub CLI](https://cli.github.com/) and run the following commands.
+For a repository with no remote, skip GitHub sign-in and [set up your agent](#install-and-sign-in-to-an-external-agent). **New orchestrator** requires an `origin` remote. To keep the repository local, [register it with the bundled CLI](/quickstart#add-the-repository) instead. You can decline the offer to create and push a GitHub repository.
+
+For GitHub, find **GitHub CLI** under **Tools** and choose **Install** or **Sign in** as needed. To use a terminal instead, [install GitHub CLI](https://cli.github.com/) and run the following commands.
 
 ```bash
 gh auth login
@@ -109,7 +111,7 @@ Pass options after `sh -s --`, for example `curl -fsSL https://orchestrator.inc/
 
 To install without network access, download the installer and the package first, then run `sh install.sh --bundle ao-host-linux-x64.tar.gz --sha256 <hex>`, or on Windows `.\install.ps1 -Bundle .\ao-host-windows-x64.zip -Sha256 <hex>`.
 
-Then run `ao setup` in your repository. Without the desktop app, `ao serve` runs the daemon in the background (`ao setup` starts it when needed), `ao stop` stops it, and `ao service install` keeps it running across logins and reboots on macOS and Linux, and on Windows as a Task Scheduler task that starts at logon. On Linux a user service stops when you log out unless lingering is on: on a headless server, run `loginctl enable-linger $USER` once (`ao service install` and `ao service status` print this command when it is needed). To update later, run `ao update` or the installer again. See [Run the CLI](/cli#run-the-cli) and the [command reference](/cli/commands).
+Then run `ao setup --path .` in your repository. Without the desktop app, `ao serve` runs the daemon in the background (`ao setup` starts it when needed), `ao stop` stops it, and `ao service install` keeps it running across logins and reboots on macOS and Linux, and on Windows as a Task Scheduler task that starts at logon. On Linux a user service stops when you log out unless lingering is on: on a headless server, run `loginctl enable-linger $USER` once (`ao service install` and `ao service status` print this command when it is needed). To update later, run `ao update` or the installer again. See [Run the CLI](/cli#run-the-cli) and the [command reference](/cli/commands).
 
 <span id="optional-macos-install-with-homebrew" />
 ## Install with a package manager
@@ -171,7 +173,7 @@ Run `ao version` to check which CLI your shell finds. Read `state` in `ao status
 
 ## Set up from a terminal or a coding agent
 
-From inside the repository, run `ao setup --json`. It starts or reuses the daemon, checks the coding agent and GitHub access, and registers the project. It never installs an agent or signs you in. On exit `10`, review `steps` and `next_actions` and complete the requested steps before retrying.
+From inside the repository, run `ao setup --path . --json`. It starts or reuses the daemon, checks the coding agent and GitHub access, and registers the project. It never installs an agent or signs you in. On exit `10`, review `steps` and `next_actions` and complete the requested steps before retrying.
 
 Once `ready` is true, use `project.id` in the [first CLI task](/agent-setup#start-here). `ao task start --wait` confirms startup. For Chat, use `ao task wait TASK_ID --until done --json` to read the reply. For Terminal UI, inspect `ao task status TASK_ID --json` and the terminal. Replace `TASK_ID` with the returned `taskId`.
 

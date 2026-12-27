@@ -1,10 +1,10 @@
 ---
 title: クイックスタート
 description: デスクトップアプリでローカルリポジトリについてエージェントに質問し、回答を確認します。
-translatedFrom: c3932bc48627
+translatedFrom: b95153bd0cbd
 ---
 
-まず[デスクトップアプリをインストール](/installation)し、[コーディングエージェントにサインイン](/installation#install-and-sign-in-to-an-external-agent)します。この練習に `ao` コマンドやプルリクエストは不要です。
+まず[デスクトップアプリをインストール](/installation)し、[コーディングエージェントにサインイン](/installation#install-and-sign-in-to-an-external-agent)します。プルリクエストを作成せずに完了できます。
 
 ターミナルから操作する場合は [CLI の手順](/agent-setup#start-here)を、普段のエージェントに準備を任せる場合は[依頼例](/guides/agent-setup)を参照してください。
 
@@ -24,10 +24,12 @@ translatedFrom: c3932bc48627
 
 すでにプロジェクトを開いている場合は、[プロンプトの送信](#send-the-first-prompt)に進みます。ダイアログが開いていない場合はサイドバーの `+` を押し、表示された項目に従います。
 
-- **New project** の場合は、場所を聞かれたら **On this computer** を選び、**Open a local folder** でリポジトリのルートを選択します。**Import a repo** ではリモートリポジトリを先にクローンします。
-- **New orchestrator** の場合は **Start from scratch** を選び、名前と目標の画面を進め、**On this computer** → **Add a local folder** を選びます。リポジトリと準備済みのエージェントを選び、**Continue** を押します。
+**リモートがない場合** — **New orchestrator** には `origin` という名前のリモートが必要です。GitHub リポジトリの作成とプッシュを提案されたら、**Pick another repo** で断れます。コミット済みのリポジトリをローカルだけで使うには、リポジトリのルートでターミナルを開き、[同梱の CLI](/installation#where-the-ao-command-is) で `ao setup --path . --json` を実行します。`project.path` が目的のパスと一致し、`ready` が `true` なら、アプリでそのプロジェクトを開き、[プロンプトを送信](#send-the-first-prompt)します。問題があれば[設定結果の読み方](/agent-setup#start-here)を確認してください。
 
-ローカルプロジェクトで既定のブランチを特定できない場合は、**Project settings** の **Default branch** に、コミットが 1 つ以上ある既存のブランチを指定します。
+- **New project** の場合は、場所を聞かれたら **On this computer** を選び、**Open a local folder** でリポジトリのルートを選択します。**Import a repo** ではリモートリポジトリを先にクローンします。
+- **New orchestrator** の場合は、`origin` のあるリポジトリを使います。**Start from scratch** を選び、名前と目標の画面を進め、**On this computer** → **Add a local folder** を選びます。最初の候補がすでに選択されている場合があります。目的のリポジトリ以外のチェックをすべて外し、準備済みのエージェントを選んで **Continue** を押します。
+
+登録済みのプロジェクトで既定のブランチを特定できない場合は、**Project settings** の **Default branch** に、コミットが 1 つ以上ある既存のブランチを指定します。
 
 <Annotated src="/docs/images/desktop/new-project.jpg" alt="New project ダイアログ：Import a repo、Open a local folder、Open a workspace、Start a standalone agent" width={1280} height={800} />
 
@@ -42,8 +44,10 @@ translatedFrom: c3932bc48627
 
 プロジェクトのオーケストレーターのチャットが開いていれば、そこで依頼することもできます。ワーカーに任せるかどうかはオーケストレーターが判断します。選んだチャットで次の依頼を 1 回だけ送ります。
 
+**New orchestrator** では、セッションはリポジトリの 1 つ上の階層から始まります。見出しの確認と編集の両方で、`my-repo` をセッションの `REPOS.md` に記載された対象のフォルダー名に置き換えてください。リポジトリ内で始まるセッションでは `README.md` のみを指定します。
+
 ```text title="Prompt"
-README.md の最初の見出しをそのまま引用してください。ファイルの編集、コミット、プッシュ、PR の作成はしないでください。
+my-repo/README.md の最初の見出しをそのまま引用してください。ファイルの編集、コミット、プッシュ、PR の作成はしないでください。
 ```
 
 <Annotated src="/docs/images/desktop/new-task.jpg" alt="新しいタスク：入力欄にプロンプトを入力し、その下でプロジェクトを選んだ状態" width={1900} height={600} />
@@ -81,7 +85,7 @@ README.md の最初の見出しをそのまま引用してください。ファ�
 見出しが一致したら、読み取りだけのタスクは完了です。小さな編集も試すには、ワーカーのセッションで続けます。オーケストレーターが直接回答した場合は、**New task** で編集用のワーカーを起動します。
 
 ```text title="Prompt"
-README.md の最初の見出しの下に、プロジェクトの用途を説明する文を 1 文追加してください。
+my-repo/README.md の最初の見出しの下に、プロジェクトの用途を説明する文を 1 文追加してください。
 リポジトリで確認できる事実だけを使い、他のファイルは変更しないでください。
 差分を見せたらそこで止めてください。コミット、プッシュ、PR の作成はしないでください。
 ```

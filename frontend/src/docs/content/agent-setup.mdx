@@ -15,10 +15,10 @@ Use a local Git repository with a committed `README.md` on its default branch. T
 
 1. **Find the CLI.** Run `ao version`. The [desktop app bundles it](/installation#where-the-ao-command-is). If the shell cannot find it, [locate the bundled command](#find-ao) before installing another copy. For a machine without the app, follow [CLI-only installation](/installation#install-the-cli-only) for macOS, Linux or Windows. Open a new terminal on Windows. On macOS and Linux, add the installer’s bin directory to `PATH` if needed.
 
-2. **Register the repository.** Run this from inside the intended repository, or add `--path` with its absolute path.
+2. **Register the repository.** Confirm you are in the intended Git repository before using `--path .`, or replace `.` with its quoted absolute path. Inside an Orchestrator session, omitting `--path` selects the project in `AO_PROJECT_ID` even after you change directories. Setup can update that project’s configuration before it returns.
 
    ```bash
-   ao setup --json
+   ao setup --path . --json
    ```
 
    Setup starts or reuses the daemon, checks the agent and GitHub access, and registers or reuses the project. It prefers saved project agents, then the calling agent when detected, then a ready agent. Missing GitHub sign-in blocks setup for a GitHub remote. Setup can register the project even if you still need to sign in.
@@ -30,7 +30,7 @@ Use a local Git repository with a committed `README.md` on its default branch. T
    | `1` | Look for a failed step and read its `detail` and `fix`. |
    | `2` | Check the arguments with `ao setup --help`. |
 
-   To inspect without starting the daemon or registering anything, run `ao setup --check --json`. Exit `10` here can simply mean setup has work to do. For example, with the daemon stopped, the remaining checks are skipped. Run normal setup when ready to proceed.
+   To inspect without starting the daemon or registering anything, run `ao setup --path . --check --json`. Exit `10` here can simply mean setup has work to do. For example, with the daemon stopped, the remaining checks are skipped. Run normal setup when ready to proceed.
 
 3. **Start one worker.** Replace `PROJECT_ID` with the returned `project.id`. This avoids guessing the project from `AO_PROJECT_ID` or the current directory.
 
@@ -56,7 +56,7 @@ A status read can return `starting`, `queued`, `running`, `done`, `failed` or `n
 
 For a task that includes a pull request, run `ao session get SESSION_ID --json` for each ID in `sessionIds` and read `session.prs[].url`. To list workers that may have ended, use `ao session ls --include-terminated --json`.
 
-As an alternative to steps 2 and 3, `ao setup --start "your brief" --json` submits to the orchestrator once setup is ready. If a task was submitted, read `task.taskId` from the setup result and go to step 4.
+To combine steps 2 and 3, confirm the repository first and keep the explicit path. `ao setup --path . --start "your brief" --json` sends the brief to that project’s orchestrator as soon as setup is ready. If a task was submitted, read `task.taskId` from the setup result and go to step 4.
 
 ## Exit codes and errors
 

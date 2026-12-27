@@ -1,7 +1,7 @@
 ---
 title: 安装
 description: 安装 Orchestrator 桌面应用或单独安装 CLI，并连接编程工具。
-translatedFrom: 88e35b0ebe77
+translatedFrom: 169f8225834f
 ---
 
 如需最新的稳定版桌面构建，请从 [Orchestrator 官方下载页面](https://orchestrator.inc/download/)开始。该页面还列出了每夜构建和移动应用。如果你想直接获取桌面安装包，请从下面选择：
@@ -39,7 +39,9 @@ translatedFrom: 88e35b0ebe77
 <span id="authenticate-github" />
 ### 进行 GitHub 认证
 
-仅在本地工作时，可直接[设置代理](#install-and-sign-in-to-an-external-agent)。使用 GitHub 时，在 **Tools** 下找到 **GitHub CLI**，按需选择 **Install** 或 **Sign in**。如果使用终端，请[安装 GitHub CLI](https://cli.github.com/) 并运行以下命令。
+如果仓库没有远程仓库，可以跳过 GitHub 登录，直接[设置代理](#install-and-sign-in-to-an-external-agent)。**New orchestrator** 要求配置名为 `origin` 的远程仓库。要让仓库只保留在本地，可以拒绝创建 GitHub 仓库并推送的提议，改用[应用自带的 CLI 注册](/quickstart#add-the-repository)。
+
+使用 GitHub 时，在 **Tools** 下找到 **GitHub CLI**，按需选择 **Install** 或 **Sign in**。如果使用终端，请[安装 GitHub CLI](https://cli.github.com/) 并运行以下命令。
 
 ```bash
 gh auth login
@@ -104,7 +106,7 @@ irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/sc
 
 Windows 安装脚本会把它放置 `ao.cmd` 的文件夹加入你的用户 `PATH`，并提示你打开新的终端；加 `-NoPath` 则不修改 `PATH`。
 
-请另行安装 Git。在 macOS 和 Linux 上，按需将 `~/.local/bin` 添加到 `PATH`。Linux arm64 仅支持 CLI，需要 glibc。在仓库中运行 `ao setup` 也会启动守护进程。用 `ao stop` 停止，用 `ao update` 更新。离线安装和注册服务等选项请参阅[英文版](https://docs.orchestrator.inc/installation/#install-the-cli-only)。
+请另行安装 Git。在 macOS 和 Linux 上，按需将 `~/.local/bin` 添加到 `PATH`。Linux arm64 仅支持 CLI，需要 glibc。在仓库中运行 `ao setup --path .` 也会启动守护进程。用 `ao stop` 停止，用 `ao update` 更新。离线安装和注册服务等选项请参阅[英文版](https://docs.orchestrator.inc/installation/#install-the-cli-only)。
 
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />
@@ -169,7 +171,7 @@ alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 <span id="set-up-from-a-terminal-or-a-coding-agent" />
 ## 从终端或编程代理设置
 
-在仓库中运行 `ao setup --json`。它会启动或复用守护进程，检查编程代理和 GitHub 访问权限，并注册项目。它不会安装代理或替你登录。如果退出码为 `10`，请查看 `steps` 和 `next_actions`，完成要求的步骤再重试。
+在仓库中运行 `ao setup --path . --json`。它会启动或复用守护进程，检查编程代理和 GitHub 访问权限，并注册项目。它不会安装代理或替你登录。如果退出码为 `10`，请查看 `steps` 和 `next_actions`，完成要求的步骤再重试。
 
 当 `ready` 为 true 时，用 `project.id` [启动第一个 CLI 任务](/agent-setup#start-here)。`ao task start --wait` 确认启动。对于 Chat，用 `ao task wait TASK_ID --until done --json` 读取回答。对于 Terminal UI，请查看 `ao task status TASK_ID --json` 和终端。将 `TASK_ID` 替换为返回的 `taskId`。
 

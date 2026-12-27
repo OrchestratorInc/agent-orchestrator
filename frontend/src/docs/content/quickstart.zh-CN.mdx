@@ -1,10 +1,10 @@
 ---
 title: 快速开始
 description: 在桌面应用中向编程代理询问本地仓库的内容，并核对回答。
-translatedFrom: c3932bc48627
+translatedFrom: b95153bd0cbd
 ---
 
-先[安装桌面应用](/installation)并[登录编程代理](/installation#install-and-sign-in-to-an-external-agent)。本练习无需使用 `ao` 命令或创建拉取请求。
+先[安装桌面应用](/installation)并[登录编程代理](/installation#install-and-sign-in-to-an-external-agent)。完成本练习无需创建拉取请求。
 
 如果使用终端，请按 [CLI 操作步骤](/agent-setup#start-here)进行。也可以[将这些说明交给现有代理](/guides/agent-setup)，让它完成设置。
 
@@ -24,10 +24,12 @@ translatedFrom: c3932bc48627
 
 如果项目已打开，请直接[发送提示词](#send-the-first-prompt)。如果没有弹出对话框，请点击侧边栏的 `+`，按看到的选项操作。
 
-- **New project** — 如果询问运行位置，选择 **On this computer**。点击 **Open a local folder**，选择仓库根目录。要先克隆远程仓库，可选 **Import a repo**。
-- **New orchestrator** — 选择 **Start from scratch**，完成名称和目标设置，再选择 **On this computer** → **Add a local folder**。选好仓库和就绪的代理后，点击 **Continue**。
+**没有远程仓库？** **New orchestrator** 要求配置名为 `origin` 的远程仓库。如果系统建议创建 GitHub 仓库并推送代码，可选择 **Pick another repo** 拒绝。要让已有提交的仓库只保留在本地，请在仓库根目录打开终端，使用[应用自带的 CLI](/installation#where-the-ao-command-is) 运行 `ao setup --path . --json`。确认 `project.path` 与目标路径一致且 `ready` 为 `true` 后，在应用中打开该项目并[发送提示词](#send-the-first-prompt)。遇到问题时，请参阅[设置结果说明](/agent-setup#start-here)。
 
-如果本地项目无法确定默认分支，请打开 **Project settings**，将 **Default branch** 设为至少有一次提交的现有分支。
+- **New project** — 如果询问运行位置，选择 **On this computer**。点击 **Open a local folder**，选择仓库根目录。要先克隆远程仓库，可选 **Import a repo**。
+- **New orchestrator** — 对于已配置 `origin` 的仓库，选择 **Start from scratch**，完成名称和目标设置，再选择 **On this computer** → **Add a local folder**。第一个推荐的仓库可能已被勾选。请取消勾选其他所有仓库，只保留目标仓库，选择就绪的代理后点击 **Continue**。
+
+如果已注册的项目无法确定默认分支，请打开 **Project settings**，将 **Default branch** 设为至少有一次提交的现有分支。
 
 <Annotated src="/docs/images/desktop/new-project.jpg" alt="New project 对话框：Import a repo、Open a local folder、Open a workspace 或 Start a standalone agent" width={1280} height={800} />
 
@@ -42,8 +44,10 @@ translatedFrom: c3932bc48627
 
 如果项目编排器的对话已经打开，也可以直接在那里提问。编排器会决定是否委派给 worker。在选定的对话中只发送一次提示词。
 
+通过 **New orchestrator** 创建的项目会在仓库的上一级目录启动会话。在读取标题和修改文件的两条提示词中，请将 `my-repo` 替换为会话的 `REPOS.md` 中列出的目标文件夹名称。如果会话从仓库内部启动，只需写 `README.md`。
+
 ```text title="Prompt"
-请原样引用 README.md 中的第一个标题。不要编辑文件、提交、推送或创建 PR。
+请原样引用 my-repo/README.md 中的第一个标题。不要编辑文件、提交、推送或创建 PR。
 ```
 
 <Annotated src="/docs/images/desktop/new-task.jpg" alt="新任务：在输入框中输入提示词，并在下方选择项目" width={1900} height={600} />
@@ -81,7 +85,7 @@ translatedFrom: c3932bc48627
 标题一致就表示只读任务已完成。要试着做一次小修改，请在该 worker 的会话中继续。如果是编排器直接回答的，请用 **New task** 启动一个 worker 来修改文件。
 
 ```text title="Prompt"
-在 README.md 的第一个标题下添加一句话，说明项目的用途。
+在 my-repo/README.md 的第一个标题下添加一句话，说明项目的用途。
 只使用能在仓库中核实的事实。不要修改其他文件。
 显示差异后就停下。不要提交、推送或创建 PR。
 ```

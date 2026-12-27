@@ -11,7 +11,8 @@ To set up the app yourself, follow the [desktop quickstart](/quickstart). To del
 2. Replace `/path/to/repo` with the repositoryâ€™s absolute path and send this request.
 
 ```text title="Prompt"
-Register /path/to/repo as a local project, reusing it if already registered.
+Run ao setup --path "/path/to/repo" --json to register or reuse that local project.
+Check that project.path matches and ready is true before continuing.
 Start its orchestrator if needed. Tell me the project name and where to send my first task.
 Do not change repository files or publish anything.
 ```
@@ -26,7 +27,8 @@ If it says **No agent is ready**, install and sign in to one under **Settings â†
 
 ```text title="Prompt"
 Follow https://docs.orchestrator.inc/agent-setup.md for this repository.
-Run ao setup --json and stop if I need to sign in.
+Confirm the working directory is the intended repository. Run ao setup --path . --json.
+Stop if project.path differs or I need to sign in.
 Once ready, run the README heading example with one worker and report the answer.
 Do not edit files, commit, push or open a pull request.
 ```

@@ -1,7 +1,7 @@
 ---
 title: インストール
 description: Orchestrator のデスクトップアプリまたは CLI だけをインストールし、コーディングツールを接続します。
-translatedFrom: 88e35b0ebe77
+translatedFrom: 169f8225834f
 ---
 
 最新の安定版デスクトップビルドは、[Orchestrator の公式ダウンロードページ](https://orchestrator.inc/download/)から入手してください。ナイトリービルドとモバイルアプリもこのページにあります。デスクトップのパッケージを直接入手したい場合は、以下から選んでください。
@@ -39,7 +39,9 @@ macOS ではチップに合うディスクイメージを開き、アプリを�
 <span id="authenticate-github" />
 ### GitHub で認証する
 
-ローカルだけで作業する場合は[エージェントの設定](#install-and-sign-in-to-an-external-agent)に進みます。GitHub を使う場合は **Tools** の **GitHub CLI** で必要に応じて **Install** または **Sign in** を選びます。ターミナルを使う場合は [GitHub CLI をインストール](https://cli.github.com/)し、次のコマンドを実行します。
+リモートがない場合は GitHub へのサインインを省略し、[エージェントの設定](#install-and-sign-in-to-an-external-agent)に進みます。**New orchestrator** には `origin` リモートが必要です。ローカルだけで使うには、GitHub リポジトリの作成とプッシュを断り、[同梱の CLI で登録](/quickstart#add-the-repository)できます。
+
+GitHub を使う場合は **Tools** の **GitHub CLI** で必要に応じて **Install** または **Sign in** を選びます。ターミナルを使う場合は [GitHub CLI をインストール](https://cli.github.com/)し、次のコマンドを実行します。
 
 ```bash
 gh auth login
@@ -104,7 +106,7 @@ irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/sc
 
 Windows のインストーラーは `ao.cmd` を置いたフォルダーをユーザーの `PATH` に追加し、新しいターミナルを開くよう案内します。追加しない場合は `-NoPath` を指定します。
 
-Git は別途必要です。macOS と Linux では必要に応じて `~/.local/bin` を `PATH` に追加します。Linux arm64 は CLI のみで、glibc が必要です。リポジトリで `ao setup` を実行するとデーモンも起動します。`ao stop` で停止し、`ao update` で更新できます。オフラインインストールやサービスの登録などの詳細は[英語版](https://docs.orchestrator.inc/installation/#install-the-cli-only)を参照してください。
+Git は別途必要です。macOS と Linux では必要に応じて `~/.local/bin` を `PATH` に追加します。Linux arm64 は CLI のみで、glibc が必要です。リポジトリで `ao setup --path .` を実行するとデーモンも起動します。`ao stop` で停止し、`ao update` で更新できます。オフラインインストールやサービスの登録などの詳細は[英語版](https://docs.orchestrator.inc/installation/#install-the-cli-only)を参照してください。
 
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />
@@ -169,7 +171,7 @@ cask を使わずに、macOS または `.deb`・`.rpm` でインストールし�
 <span id="set-up-from-a-terminal-or-a-coding-agent" />
 ## ターミナルやコーディングエージェントからセットアップする
 
-リポジトリ内で `ao setup --json` を実行します。デーモンを起動または再利用し、エージェントと GitHub へのアクセスを確認してプロジェクトを登録します。エージェントのインストールやサインインは行いません。終了コードが `10` なら、`steps` と `next_actions` を確認し、必要な操作を済ませて再実行します。
+リポジトリ内で `ao setup --path . --json` を実行します。デーモンを起動または再利用し、エージェントと GitHub へのアクセスを確認してプロジェクトを登録します。エージェントのインストールやサインインは行いません。終了コードが `10` なら、`steps` と `next_actions` を確認し、必要な操作を済ませて再実行します。
 
 `ready` が true になったら、[最初の CLI タスク](/agent-setup#start-here)で `project.id` を使います。`ao task start --wait` は開始を確認します。Chat では `ao task wait TASK_ID --until done --json` で回答を取得します。Terminal UI では `ao task status TASK_ID --json` とターミナルを確認します。`TASK_ID` は返された `taskId` に置き換えます。
 

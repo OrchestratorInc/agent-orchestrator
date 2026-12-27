@@ -3,7 +3,7 @@ title: Quickstart
 description: Ask a coding agent a question about a local repository and verify the answer in the desktop app.
 ---
 
-[Install the desktop app](/installation) and [sign in to a coding agent](/installation#install-and-sign-in-to-an-external-agent) first. You can do this exercise without the `ao` command or a pull request.
+[Install the desktop app](/installation) and [sign in to a coding agent](/installation#install-and-sign-in-to-an-external-agent) first. You can finish without opening a pull request.
 
 Working from a terminal? Follow the [CLI walkthrough](/agent-setup#start-here). To have an existing agent handle setup, [give it these instructions](/guides/agent-setup).
 
@@ -22,10 +22,12 @@ If your project is already open, [send the prompt](#send-the-first-prompt).
 
 Otherwise, use the dialog that opens after setup or click `+` in the sidebar. Follow the option you see.
 
-- **New project** — Choose **On this computer** if asked, then **Open a local folder** and select the repository root. **Import a repo** clones a remote repository first.
-- **New orchestrator** — Choose **Start from scratch**, continue through the name and objective screen, then choose **On this computer** and **Add a local folder**. Select the repository and a ready agent, then **Continue**.
+**No remote?** The **New orchestrator** dialog requires a remote named `origin`. If it offers to create a GitHub repository and push your code, choose **Pick another repo** to decline. To keep a committed repository local, open a terminal in its root and run `ao setup --path . --json` with the [bundled CLI](/installation#where-the-ao-command-is). Check that `project.path` matches and `ready` is true, then open that project in the app and [send the prompt](#send-the-first-prompt). See [setup results](/agent-setup#start-here) if you get stuck.
 
-If a local project can’t resolve its default branch, open **Project settings** and set **Default branch** to an existing branch with at least one commit.
+- **New project** — Choose **On this computer** if asked, then **Open a local folder** and select the repository root. **Import a repo** clones a remote repository first.
+- **New orchestrator** — For a repository with `origin`, choose **Start from scratch**, continue through the name and objective screen, then choose **On this computer** and **Add a local folder**. The first suggestion may already be checked. Deselect every repository except the one you want, choose a ready agent and click **Continue**.
+
+If a registered project can’t resolve its default branch, set **Project settings → Default branch** to an existing branch with at least one commit.
 
 <Annotated src="/docs/images/desktop/new-project.jpg" alt="The New project dialog: Import a repo, Open a local folder, Open a workspace, or Start a standalone agent" width={1280} height={800} />
 
@@ -39,8 +41,10 @@ For one worker, choose **New task** from the project menu. Check the project and
 
 If you’re already in the project’s orchestrator chat, you can send the prompt there instead. The orchestrator decides whether to delegate. Send the prompt once, in the chat you chose.
 
+With **New orchestrator**, sessions start one level above the repositories. In both prompts, replace `my-repo` with the intended folder listed in the session’s `REPOS.md`. If the session starts inside the repository itself, use just `README.md`.
+
 ```text title="Prompt"
-Quote the first heading in README.md. Do not edit files, commit, push or open a PR.
+Quote the first heading in my-repo/README.md. Do not edit files, commit, push or open a PR.
 ```
 
 <Annotated src="/docs/images/desktop/new-task.jpg" alt="A new task: a prompt typed into the composer, with the project chosen below it" width={1900} height={600} />
@@ -75,7 +79,7 @@ Which file path and branch did you read? Please include the line number.
 The matching heading completes the read-only task. To try a small edit, continue in the worker’s session. If the orchestrator answered directly, use **New task** to start a worker for the edit.
 
 ```text title="Prompt"
-Add one sentence below the first heading in README.md explaining what the project does.
+Add one sentence below the first heading in my-repo/README.md explaining what the project does.
 Use only facts you can verify in the repository. Change no other files.
 Show me the diff and stop. Do not commit, push or open a PR.
 ```
