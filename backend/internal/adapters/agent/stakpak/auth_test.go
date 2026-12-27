@@ -2,11 +2,13 @@ package stakpak
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -268,24 +270,38 @@ func TestEnvironmentKeysAreNotSignedOut(t *testing.T) {
 	t.Setenv("USERPROFILE", empty)
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("GEMINI_API_KEY", "")
-	anthropic := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		status := http.StatusUnauthorized
-		if r.URL.Host == "api.anthropic.com" && r.Header.Get("x-api-key") == "env-key" {
+	geminiError := `{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}`
+	builtin := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status, body := http.StatusUnauthorized, ""
+		switch {
+		case r.URL.Host == "generativelanguage.googleapis.com":
+			status, body = http.StatusBadRequest, geminiError
+		case r.URL.Host == "api.openai.com" && r.Header.Get("Authorization") == "Bearer env-key":
+			status = http.StatusOK
+		case r.URL.Host == "api.anthropic.com" && r.Header.Get("x-api-key") == "env-key":
 			status = http.StatusBadRequest
 		}
-		return &http.Response{StatusCode: status, Body: http.NoBody, Request: r}, nil
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})}
+	t.Setenv("OPENAI_API_KEY", "env-key")
 	keyCtx, keyEvidence := ports.WithAuthEvidence(context.Background())
-	if got, err := authCheck(keyCtx, anthropic); err != nil || got != ports.AgentAuthStatusAuthorized {
+	if got, err := authCheck(keyCtx, builtin); err != nil || got != ports.AgentAuthStatusAuthorized {
 		t.Fatalf("ANTHROPIC_API_KEY with no provider configured = %q, %v; want authorized", got, err)
 	}
 	if got := keyEvidence.Identity(); got.Source != "ANTHROPIC_API_KEY" || got.Provider != "anthropic" {
 		t.Fatalf("ANTHROPIC_API_KEY evidence = %+v", got)
 	}
+	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("ANTHROPIC_API_KEY", "wrong")
-	if got, err := authCheck(context.Background(), anthropic); err != nil || got != ports.AgentAuthStatusUnauthorized {
-		t.Fatalf("rejected ANTHROPIC_API_KEY = %q, %v; want unauthorized", got, err)
+	t.Setenv("GEMINI_API_KEY", "wrong")
+	if got, err := authCheck(context.Background(), builtin); err != nil || got != ports.AgentAuthStatusUnauthorized {
+		t.Fatalf("rejected provider keys = %q, %v; want unauthorized", got, err)
 	}
+	geminiError = `{"error":{"status":"FAILED_PRECONDITION"}}`
+	if got, err := authCheck(context.Background(), builtin); err != nil || got != ports.AgentAuthStatusConfigured {
+		t.Fatalf("GEMINI_API_KEY with an unrelated 400 = %q, %v; want configured", got, err)
+	}
+	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	if got, err := authCheck(context.Background(), server.Client()); err != nil || got != ports.AgentAuthStatusUnauthorized {
 		t.Fatalf("no credentials = %q, %v; want unauthorized", got, err)

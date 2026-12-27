@@ -245,6 +245,7 @@ func probeProviders(ctx context.Context, client *http.Client) (ports.AgentAuthSt
 	if len(accepted) > 0 {
 		source := authprobe.FileSource(path)
 		if fromEnvironment {
+			accepted = accepted[:1]
 			source = domain.EnvironmentSource(providerKeyEnv[accepted[0]])
 		}
 		evidence := source.WithMethod(domain.AgentAccountMethodAPIKey)
@@ -323,11 +324,14 @@ func probeProvider(ctx context.Context, client *http.Client, p provider) probeVe
 		return probeInconclusive
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	switch resp.StatusCode {
-	case accept:
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	switch {
+	case resp.StatusCode == accept:
 		return probeAccepted
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
+		return probeRejected
+	// Google answers an invalid API key with 400, not 401.
+	case p.Type == "gemini" && resp.StatusCode == http.StatusBadRequest && bytes.Contains(body, []byte("API_KEY_INVALID")):
 		return probeRejected
 	}
 	return probeInconclusive
