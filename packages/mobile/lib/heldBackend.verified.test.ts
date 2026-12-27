@@ -182,6 +182,56 @@ describe("useVerifiedFor", () => {
 		expect(images(renderer!)).toHaveLength(1);
 	});
 
+	it("rechecks a native poster retry while its painted LAN image is still mounted", async () => {
+		vi.useFakeTimers();
+		vi.resetModules();
+		vi.doMock("expo", () => ({ requireOptionalNativeModule: () => ({}), requireNativeView: () => "Frame" }));
+		vi.doMock("react-native", async () => ({
+			Text: "Text", View: "View", Platform: { OS: "ios" }, AppState: { addEventListener: vi.fn() },
+			StyleSheet: { flatten: (value: unknown) => value, create: (value: unknown) => value },
+			useWindowDimensions: () => ({ width: 390, height: 844 }),
+		}));
+		try {
+			const { ArtifactPoster: NativePoster } = await import("./ArtifactPoster");
+			const slot = createLiveSlot<ArtifactsBackend>();
+			slot.set(daemon("lan"));
+			const backend = holdArtifactsBackend(slot, slot.get()!, "machine-a");
+			const card = (retries: number) => createElement(NativePoster, {
+				backend, sessionId: "s", visible: true, versionOf: () => undefined, retries,
+				artifact: { path: "shot.png", name: "shot.png", updatedAt: "1", kind: "file", size: 800 },
+			});
+			const capture = vi.fn().mockResolvedValue(null);
+			await act(async () => {
+				renderer = create(card(0), { createNodeMock: () => ({ capture }) });
+			});
+			const original = images(renderer!)[0];
+			expect(original.props.cachePolicy).toBe("none");
+			await act(async () => {
+				void original.props.onDisplay();
+				await vi.advanceTimersByTimeAsync(1300);
+			});
+			expect(capture).toHaveBeenCalledTimes(3);
+			slot.set(null);
+			await act(async () => { renderer!.update(card(1)); });
+			expect(images(renderer!)).toEqual([original]);
+			await act(async () => { slot.set(daemon("tunnel")); });
+			const replacement = images(renderer!).filter((image) => image !== original);
+			expect(replacement).toHaveLength(1);
+			expect(replacement[0].props.source.uri).toBe("http://tunnel/s/shot.png");
+			capture.mockResolvedValue({ __expo_shared_object_id__: 7, bytes: 42 });
+			await act(async () => {
+				void replacement[0].props.onDisplay();
+				await vi.advanceTimersByTimeAsync(110);
+			});
+			expect(images(renderer!)).toHaveLength(0);
+			expect(renderer!.root.findByProps({ poster: 7 })).toBeDefined();
+		} finally {
+			vi.doUnmock("expo");
+			vi.doUnmock("react-native");
+			vi.resetModules();
+		}
+	});
+
 	it("checks when the picture first loads, not when the card mounted", async () => {
 		const slot = createLiveSlot<ArtifactsBackend>();
 		slot.set(daemon("lan"));

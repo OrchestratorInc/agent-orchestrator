@@ -4,20 +4,23 @@ import { forgetOnCloudAccountChange } from "./cloud/accountCaches";
 
 export type PosterFrame = { readonly __expo_shared_object_id__: number; readonly bytes: number; readonly uniform?: boolean };
 type File = { backend: ArtifactsBackend; sessionId: string; path: string };
-type Cached = File & { image: PosterFrame };
-type Start = (attempt: Attempt | undefined) => void;
+type Dependencies = Set<string>;
+type Cached = File & { image: PosterFrame; dependencies: Dependencies };
+type Start = (attempt: Attempt | undefined, previous?: Attempt) => void;
 export type Attempt = {
 	id: number;
 	signal: AbortSignal;
+	dependOn(path: string, listed?: boolean): boolean;
 	painted(): void;
 	keepLive(): void;
 	finish(image?: PosterFrame, error?: unknown): void;
 };
 type Display = File & {
 	image?: PosterFrame;
-	mounted: Set<Start>;
-	waiting: Set<Start>;
-	live: Map<Start, AbortController>;
+	dependencies: Dependencies;
+	excluded?: Dependencies;
+	mounted: Map<Start, boolean>;
+	live: Map<Start, { controller: AbortController; attempt: Attempt }>;
 	owner?: Start;
 	cancel?(): void;
 };
@@ -31,6 +34,10 @@ const listeners = new Set<() => void>();
 const scopes = new WeakMap<ArtifactsBackend, number>();
 let nextScope = 0;
 let bytes = 0;
+const MAX_WORK = 48;
+const MAX_LINKS = 128;
+const MAX_PATH_LENGTH = 4096;
+let retained = 0;
 let running = 0;
 let nextAttempt = 0;
 
@@ -70,9 +77,9 @@ function remove(key: string) {
 	frames.delete(key);
 }
 
-function publish(key: string, file: File, image: PosterFrame) {
+function publish(key: string, file: Display, image: PosterFrame) {
 	remove(key);
-	frames.set(key, { backend: file.backend, sessionId: file.sessionId, path: file.path, image });
+	frames.set(key, { backend: file.backend, sessionId: file.sessionId, path: file.path, image, dependencies: new Set(file.dependencies) });
 	bytes += image.bytes;
 	while (frames.size > 24 || bytes > 12 << 20) remove(frames.keys().next().value!);
 }
@@ -86,33 +93,89 @@ export function accessLost(error: unknown): "file" | "session" | undefined {
 	}
 }
 
-export function forgetFrames(matches: (file: File) => boolean = () => true) {
+function dropLive(display: Display, start: Start) {
+	const live = display.live.get(start);
+	if (!live) return;
+	live.controller.abort();
+	display.live.delete(start);
+	retained--;
+}
+
+function invalidate(matches: (file: File, dependencies?: Dependencies) => boolean, mode: "remove" | "clear" | ((path: string) => boolean)) {
 	let changed = false;
 	for (const [key, file] of fallbackImages) if (matches(file)) fallbackImages.delete(key);
 	for (const [key, file] of frames) {
-		if (!matches(file)) continue;
+		if (!matches(file, file.dependencies)) continue;
 		remove(key);
 		changed = true;
 	}
 	for (const [key, display] of displays) {
-		if (!matches(display)) continue;
-		displays.delete(key);
+		if (!matches(display, display.dependencies)) continue;
+		if (mode === "remove") displays.delete(key);
 		display.cancel?.();
-		display.live.forEach((controller) => controller.abort());
-		display.mounted.forEach((start) => start(undefined));
+		display.image = undefined;
+		display.excluded = typeof mode === "function" ? new Set([...display.dependencies].filter(mode)) : undefined;
+		display.dependencies = new Set();
+		display.mounted.forEach((_, start) => {
+			dropLive(display, start);
+			display.mounted.set(start, typeof mode === "function");
+			start(undefined);
+		});
 		changed = true;
 	}
 	if (changed) listeners.forEach((notify) => notify());
 	pump();
 }
+
+export function forgetFrames(matches: (file: File) => boolean = () => true) {
+	invalidate(matches, "remove");
+}
 forgetOnCloudAccountChange(() => forgetFrames());
+
+export function clearAccess(backend: ArtifactsBackend, sessionId: string, path?: string) {
+	const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
+	invalidate((file) => scoped(file) && (!path || file.path === path), "clear");
+	if (path) invalidate((file, dependencies) => scoped(file) && !!dependencies?.has(path), (dependency) => dependency === path);
+}
+
+const pendingLists = new Map<string, Set<symbol>>();
+
+export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
+	const key = JSON.stringify([backend.key, sessionId]);
+	const requests = pendingLists.get(key) ?? new Set<symbol>();
+	const token = Symbol();
+	requests.add(token);
+	pendingLists.set(key, requests);
+	function cancel() {
+		requests.delete(token);
+		if (!requests.size && pendingLists.get(key) === requests) pendingLists.delete(key);
+	}
+	return {
+		cancel,
+		accept(files: SessionArtifact[]) {
+			if (!requests.has(token)) return;
+			for (const older of requests) {
+				if (older === token) break;
+				requests.delete(older);
+			}
+			cancel();
+			const paths = new Set(files.map((file) => file.path));
+			const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
+			invalidate((file) => scoped(file) && !paths.has(file.path), "clear");
+			invalidate((file, dependencies) => scoped(file) && !!dependencies && [...dependencies].some((path) => !paths.has(path)), (path) => !paths.has(path));
+		},
+	};
+}
 
 function pump() {
 	for (const [key, display] of displays) {
 		if (running >= 3) break;
 		if (display.owner) continue;
-		const owner = display.waiting.values().next().value;
+		const owner = [...display.mounted].find(([, requested]) => requested)?.[0];
 		if (!owner) continue;
+		const retryReserve = display.live.has(owner) ? 0 : 1;
+		if (retained + running >= MAX_WORK - retryReserve) continue;
+		const dependencies = new Set<string>();
 		const controller = new AbortController();
 		const generation = pressure;
 		let painted = false;
@@ -129,53 +192,71 @@ function pump() {
 		const attempt: Attempt = {
 			id: ++nextAttempt,
 			signal: controller.signal,
+			dependOn(path, listed = true) {
+				if (controller.signal.aborted || display.excluded?.has(path)) return false;
+				if (!listed) return true;
+				if (path.length > MAX_PATH_LENGTH || (display.dependencies.size >= MAX_LINKS && !display.dependencies.has(path))) return false;
+				dependencies.add(path);
+				display.dependencies.add(path);
+				return true;
+			},
 			painted() { painted = true; },
 			keepLive() {
-				if (controller.signal.aborted || display.owner !== owner) return;
+				if (controller.signal.aborted || display.owner !== owner || display.live.get(owner)?.attempt === attempt) return;
 				if (display.image) return attempt.finish();
 				release();
-				display.waiting.delete(owner);
-				display.live.set(owner, controller);
+				display.mounted.set(owner, false);
+				dropLive(display, owner);
+				display.live.set(owner, { controller, attempt });
+				retained++;
+				owner(attempt);
 				pump();
 			},
 			finish(image, error) {
 				if (controller.signal.aborted) return;
 				const lost = accessLost(error);
 				if (lost) {
-					forgetFrames((file) => file.backend.key === display.backend.key && file.sessionId === display.sessionId && (lost === "session" || file.path === display.path));
+					clearAccess(display.backend, display.sessionId, lost === "file" ? display.path : undefined);
 					return;
 				}
-				if (display.owner !== owner) {
-					if (!image && display.live.delete(owner)) {
-						controller.abort();
+				if (display.live.get(owner)?.attempt === attempt) {
+					if (!image && !display.owner) {
+						dropLive(display, owner);
 						owner(undefined);
+						pump();
 					}
 					return;
 				}
 				if (image && !(image.bytes > 0 && image.bytes <= 2 << 20)) return attempt.keepLive();
 				display.cancel?.();
-				if (image && (!image.uniform || !display.image)) {
+				if (image && (!image.uniform || (!display.image && !display.live.size))) {
 					display.image = image;
+					display.dependencies = dependencies;
 					if (!image.uniform && generation === pressure) publish(key, display, image);
-					display.live.forEach((live, start) => { live.abort(); start(undefined); });
-					display.live.clear();
+					display.live.forEach((_, start) => { dropLive(display, start); start(undefined); });
 					listeners.forEach((notify) => notify());
 				}
-				display.waiting.forEach((start) => start(undefined));
-				display.waiting.clear();
+				display.mounted.forEach((requested, start) => {
+					if (!requested) return;
+					display.mounted.set(start, false);
+					start(display.live.get(start)?.attempt);
+				});
 				pump();
 			},
 		};
 		const timer = setTimeout(() => painted ? attempt.keepLive() : attempt.finish(), 30000);
 		display.cancel = () => { controller.abort(); release(); };
-		owner(attempt);
+		owner(attempt, display.live.get(owner)?.attempt);
 	}
 }
 
 export function retryFrame(key: string, start: Start) {
 	const display = displays.get(key);
-	if (!display?.mounted.has(start) || display.owner || display.live.size) return;
-	display.waiting.add(start);
+	if (!display?.mounted.has(start) || display.owner || display.mounted.get(start)) return;
+	display.excluded = undefined;
+	display.mounted.set(start, true);
+	displays.delete(key);
+	displays.set(key, display);
 	pump();
 }
 
@@ -187,18 +268,15 @@ export function refreshFrame(key: string, file: File, start: Start) {
 	}
 	let display = displays.get(key);
 	if (!display) {
-		display = { ...file, image: cached?.image, mounted: new Set(), waiting: new Set(), live: new Map() };
+		display = { ...file, image: cached?.image, dependencies: new Set(cached?.dependencies), mounted: new Map(), live: new Map() };
 		displays.set(key, display);
 	}
-	display.mounted.add(start);
-	display.waiting.add(start);
+	display.mounted.set(start, true);
 	pump();
 	return () => {
 		if (displays.get(key) !== display) return;
 		display.mounted.delete(start);
-		display.waiting.delete(start);
-		display.live.get(start)?.abort();
-		display.live.delete(start);
+		dropLive(display, start);
 		if (!display.mounted.size) displays.delete(key);
 		if (display.owner === start) display.cancel?.();
 		pump();

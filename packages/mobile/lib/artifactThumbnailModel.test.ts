@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fallbackImageKey, forgetFrames, frameKey, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
+import { beginFrameList, retryFrame, fallbackImageKey, forgetFrames, frameKey, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { forgetCloudAccountCaches } from "./cloud/accountCaches";
 import { cachedThumbnailText, THUMBNAIL_PAGE_WIDTH, thumbnailPageHtml, thumbnailScale } from "./artifactThumbnailModel";
@@ -52,8 +52,9 @@ describe("painted posters", () => {
 
 	function start(id = key) {
 		let attempt: Attempt | undefined;
-		const leave = refreshFrame(id, file, (next) => { attempt = next; });
-		return { leave, get current() { return attempt; } };
+		const receive = (next?: Attempt) => { attempt = next; };
+		const leave = refreshFrame(id, file, receive);
+		return { leave, retry: () => retryFrame(id, receive), get current() { return attempt; } };
 	}
 
 	afterEach(() => forgetFrames());
@@ -136,22 +137,85 @@ describe("painted posters", () => {
 		expect(readFrame(key, true)).toBeUndefined();
 	});
 
-	it("releases capture slots while keeping live fallback children revocable", () => {
+	it("bounds active and retained work, admitting waiting mounts in order and reserving room for retry", () => {
 		const tiles = Array.from({ length: 60 }, (_, i) => start(String(i)));
 		expect(tiles.filter((tile) => tile.current)).toHaveLength(3);
-		for (const tile of tiles) {
+		for (const tile of tiles.slice(0, 47)) {
 			const attempt = tile.current!;
 			attempt.painted();
 			attempt.finish({ ...image, bytes: 3 << 20 });
 			expect(tile.current).toBe(attempt);
 		}
+		expect(tiles.filter((tile) => tile.current)).toHaveLength(47);
 		const first = tiles[0].current!;
-		tiles[0].leave();
+		tiles[0].retry();
+		expect(tiles[0].current).not.toBe(first);
+		expect(first.signal.aborted).toBe(false);
+		tiles[0].current!.finish(image);
 		expect(first.signal.aborted).toBe(true);
-		const last = tiles[59].current!;
+		expect(tiles[47].current).toBeDefined();
+		expect(tiles[48].current).toBeUndefined();
+		tiles[48].leave();
+		for (const tile of tiles.slice(47)) tile.current?.finish(image);
+		expect(readFrame("59")).toBe(image);
+		const live = tiles[1].current!;
 		forgetCloudAccountCaches();
-		expect(last.signal.aborted).toBe(true);
-		expect(tiles[59].current).toBeUndefined();
+		expect(live.signal.aborted).toBe(true);
+		expect(tiles[1].current).toBeUndefined();
+		tiles[1].retry();
+		expect(tiles[1].current).toBeUndefined();
+	});
+
+	it("keeps live pixels on a transient retry, clears on refusal and retries only on demand", () => {
+		const tile = start();
+		const live = tile.current!;
+		live.keepLive();
+		tile.retry();
+		tile.current!.finish(undefined, { status: 503 });
+		expect(tile.current).toBe(live);
+		tile.retry();
+		const denied = tile.current!;
+		denied.finish(undefined, { status: 403 });
+		expect(live.signal.aborted).toBe(true);
+		expect(tile.current).toBeUndefined();
+		denied.finish(image);
+		expect(readFrame(key, true)).toBeUndefined();
+		tile.retry();
+		expect(tile.current!.id).toBeGreaterThan(denied.id);
+		expect(readFrame(key, true)).toBeUndefined();
+		tile.current!.finish(image);
+		expect(readFrame(key)).toBe(image);
+	});
+
+	it("ignores a stale absence from another screen but honors a later deletion", () => {
+		const older = beginFrameList({ ...backend }, file.sessionId);
+		beginFrameList(backend, file.sessionId).accept([artifact]);
+		const tile = start();
+		tile.current!.finish(image);
+		older.accept([]);
+		expect(readFrame(key)).toBe(image);
+		beginFrameList(backend, file.sessionId).accept([]);
+		expect(readFrame(key, true)).toBeUndefined();
+		expect(tile.current).toBeUndefined();
+	});
+
+	it("evicts flattened dependencies from reuse and visible rows and cancels stale captures", () => {
+		const tile = start();
+		tile.current!.dependOn("chart.png");
+		tile.current!.finish(image);
+		tile.leave();
+		const visible = start();
+		const pending = visible.current!;
+		beginFrameList(backend, file.sessionId).accept([artifact]);
+		expect(pending.signal.aborted).toBe(true);
+		pending.finish(image);
+		expect(readFrame(key, true)).toBeUndefined();
+		expect(visible.current).toBeDefined();
+		expect(visible.current!.dependOn("chart.png", false)).toBe(false);
+		visible.current!.finish(image);
+		beginFrameList(backend, file.sessionId).accept([artifact]);
+		expect(readFrame(key)).toBe(image);
+		expect(visible.current).toBeUndefined();
 	});
 
 	it("rotates the fallback native image key on deletion and logout", () => {

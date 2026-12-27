@@ -54,7 +54,8 @@ export function artifactAssetLoader(config: ServerConfig, sessionId: string, sig
  * a rewritten page; without one the page is read afresh on each mount.
  * `failed` asks the caller to fall back to the page's URL.
  */
-export function useInlinedArtifactPage({ enabled, backend, sessionId, path, version, signal, limits = CARD_PAGE_LIMITS }: {
+export function useInlinedArtifactPage({ linked, enabled, backend, sessionId, path, version, signal, limits = CARD_PAGE_LIMITS }: {
+	linked?(path: string): boolean;
 	enabled: boolean;
 	/** The machine's daemon or Orchestrator Cloud (artifactsBackend.ts). */
 	backend: ArtifactsBackend | null | undefined;
@@ -77,17 +78,25 @@ export function useInlinedArtifactPage({ enabled, backend, sessionId, path, vers
 			// The page as the desktop frames it (a daemon writes AO's theme in).
 			const html = await backend.page(sessionId, path, signal);
 			if (signal?.aborted) throw new Error("Cancelled");
-			try {
-				return (await inlineArtifactPage(html, path, backend.assetLoader(sessionId, signal), sessionId, limits)).html;
-			} catch (error) {
-				if (accessLost(error) === "file") throw new Error("Linked file unavailable");
-				throw error;
+			const loader = backend.assetLoader(sessionId, signal);
+			async function read<T>(dependency: string, load: () => Promise<T>) {
+				if (linked && !linked(dependency)) return undefined;
+				try {
+					return await load();
+				} catch (error) {
+					if (accessLost(error) === "file") return undefined;
+					throw error;
+				}
 			}
+			return (await inlineArtifactPage(html, path, {
+				text: (file) => read(file, () => loader.text(file)),
+				asset: (file, max) => read(file, () => loader.asset(file, max)),
+			}, sessionId, limits)).html;
 		})
 			.then((html) => { if (live) setState({ key, html, failed: false }); })
 			.catch((error) => { if (live) setState({ key, failed: true, error }); });
 		return () => { live = false; };
-	}, [active, backend, key, limits, page, path, sessionId, signal, version]);
+	}, [active, backend, key, limits, linked, page, path, sessionId, signal, version]);
 	if (!active || state.key !== key) return { failed: false };
 	return { html: state.html, failed: state.failed, error: state.error };
 }

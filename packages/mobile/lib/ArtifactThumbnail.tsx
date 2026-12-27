@@ -53,20 +53,25 @@ export function ArtifactThumbnail({ backend, sessionId, artifact, visible, versi
 	const kind = artifactViewKind(artifact);
 	return (
 		<View pointerEvents="none" style={styles.fill} onLayout={onLayout} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-			{width > 0 && kind === "html" ? <PageThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} width={width} height={height} onFailed={onFailed} attempt={attempt} onPaint={onPaint} />
+			{width > 0 && kind === "html" ? <PageThumbnail versionOf={versionOf} backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} width={width} height={height} onFailed={onFailed} attempt={attempt} onPaint={onPaint} />
 				: width > 0 && (kind === "markdown" || kind === "text" || kind === "table" || kind === "diagram") ? <TextThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} width={width} markdown={kind === "markdown"} styles={styles} versionOf={versionOf} onFailed={onFailed} attempt={attempt} onPaint={onPaint} />
 				: null}
 		</View>
 	);
 }
 
-function PageThumbnail({ backend, sessionId, artifact, visible, width, height, onFailed, attempt, onPaint }: Paint & { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; visible: boolean; width: number; height: number; }) {
+function PageThumbnail({ versionOf, backend, sessionId, artifact, visible, width, height, onFailed, attempt, onPaint }: Paint & { versionOf(path: string): string | undefined; backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; visible: boolean; width: number; height: number; }) {
 	const styles = useThemedStyles(makeStyles);
 	const web = useRef<WebView>(null);
 	const theme = useRenderTheme();
 	const [loaded, setLoaded] = useState(false);
 	// Small images only: a dozen cards may load at once, and each is drawn small.
-	const inlined = useInlinedArtifactPage({ enabled: visible, backend, sessionId, path: artifact.path, version: attempt ? undefined : artifact.updatedAt, signal: attempt?.signal, limits: CARD_PAGE_LIMITS });
+	const versions = useRef(versionOf);
+	versions.current = versionOf;
+	const linked = useCallback((path: string) => {
+		return !attempt || attempt.dependOn(path, versions.current(path) !== undefined);
+	}, [attempt]);
+	const inlined = useInlinedArtifactPage({ linked, enabled: visible, backend, sessionId, path: artifact.path, version: attempt ? undefined : artifact.updatedAt, signal: attempt?.signal, limits: CARD_PAGE_LIMITS });
 	// The app's theme is written in, so the card paints in it rather than the
 	// system's. Cloud's page has none to take: it is drawn on white, as the
 	// desktop draws it.
@@ -127,7 +132,15 @@ function TextThumbnail({ backend, sessionId, artifact, visible, width, markdown,
 	const empty = text?.key === key && !value;
 	useEffect(() => { if (empty) onFailed(); }, [empty, onFailed]);
 	// The document's own images, as the viewer shows them.
-	const resolveImage = useCallback((url: string) => backend.markdownImageSource(sessionId, artifact.path, url, versionOf), [artifact.path, backend, sessionId, versionOf]);
+	const resolveImage = useCallback((url: string) => {
+		let allowed = true;
+		const source = backend.markdownImageSource(sessionId, artifact.path, url, (path) => {
+			const version = versionOf(path);
+			if (attempt) allowed = attempt.dependOn(path, version !== undefined);
+			return version;
+		});
+		return allowed ? source : undefined;
+	}, [artifact.path, attempt, backend, sessionId, versionOf]);
 	// Those images load with the credential, and the text may come from memory
 	// while the app reconnects: a document first drawn then waits for the machine
 	// to answer as itself (see heldBackend). One already drawn stays.
@@ -135,8 +148,7 @@ function TextThumbnail({ backend, sessionId, artifact, visible, width, markdown,
 	const images = useMemo(() => attempt ? {
 		pending: 0,
 		ready() { if (this.pending === 0) onPaint?.(); },
-		failed() { onFailed(); },
-	} : null, [attempt, onFailed, onPaint]);
+	} : null, [attempt, onPaint]);
 	useEffect(() => { if (value && (!markdown || drawable)) images?.ready(); }, [value, markdown, drawable, images]);
 	if (!value) return null;
 	if (markdown) {

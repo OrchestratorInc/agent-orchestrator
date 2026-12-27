@@ -63,24 +63,44 @@ export function ArtifactPoster(props: Props) {
 	);
 }
 
-function Preview({ backend, sessionId, artifact, visible, versionOf, retries, cacheKey }: Props & { backend: ArtifactsBackend; cacheKey: string }) {
-	const ref = useRef<Capture>(null);
-	const { theme } = useThemeState();
+type PreviewProps = Props & { backend: ArtifactsBackend; cacheKey: string };
+
+function Preview(props: PreviewProps) {
+	const { backend, sessionId, artifact, visible, retries, cacheKey } = props;
 	const allowed = useVerifiedOnMount(backend);
-	const capturing = useRef(0);
-	const [attempt, setAttempt] = useState<Attempt>();
+	const [layers, setLayers] = useState<{ attempt?: Attempt; previous?: Attempt; front: number }>({ front: 0 });
+	const setAttempt = useCallback((attempt?: Attempt, previous?: Attempt) => {
+		setLayers((current) => ({
+			attempt,
+			previous,
+			front: previous || (attempt && attempt === current.previous) ? 1 - current.front : current.front,
+		}));
+	}, []);
 	const image = useSyncExternalStore(subscribeFrames, () => readFrame(cacheKey, visible));
 	const verified = useVerifiedFor(backend, visible ? cacheKey : null);
 	const path = artifact.path;
 	useLayoutEffect(() => {
 		if (!verified) return;
 		return refreshFrame(cacheKey, { backend, sessionId, path }, setAttempt);
-	}, [verified, backend, sessionId, path, cacheKey]);
+	}, [verified, backend, sessionId, path, cacheKey, setAttempt]);
 
 	useLayoutEffect(() => {
 		if (retries) retryFrame(cacheKey, setAttempt);
-	}, [retries, cacheKey]);
+	}, [retries, cacheKey, setAttempt]);
 
+	if (!allowed) return null;
+	const { attempt, previous } = layers;
+	return <>
+		<Layer key={layers.front} {...props} attempt={verified ? attempt : undefined} image={image} />
+		{verified && previous ? <Layer key={1 - layers.front} {...props} attempt={previous} /> : null}
+	</>;
+}
+
+function Layer({ backend, sessionId, artifact, versionOf, cacheKey, attempt, image }: PreviewProps & { attempt?: Attempt; image?: PosterFrame }) {
+	const ref = useRef<Capture>(null);
+	const { theme } = useThemeState();
+	const capturing = useRef(0);
+	const path = artifact.path;
 	const page = artifactViewKind(artifact) === "html";
 	const capture = useCallback(async () => {
 		if (!attempt || attempt.signal.aborted || capturing.current === attempt.id) return;
@@ -97,7 +117,7 @@ function Preview({ backend, sessionId, artifact, visible, versionOf, retries, ca
 	}, [attempt, page]);
 
 	const failed = useCallback((error?: unknown) => attempt?.finish(undefined, error), [attempt]);
-	const active = verified && attempt && !attempt.signal.aborted;
+	const active = attempt && !attempt.signal.aborted;
 	const thumbnail = active && artifactViewKind(artifact) === "image" ? backend.imageSource(sessionId, path, artifact.updatedAt) : undefined;
 	const request = thumbnail ? JSON.stringify([attempt?.id, sourceKey(thumbnail)]) : null;
 	const picture = useVerifiedFor(backend, request) ? thumbnail : undefined;
@@ -134,7 +154,6 @@ function Preview({ backend, sessionId, artifact, visible, versionOf, retries, ca
 			) : <ArtifactThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible versionOf={versionOf} onFailed={failed} attempt={attempt} onPaint={capture} />}
 		</View>
 	) : null;
-	if (!allowed) return null;
 	if (!Frame) return child;
 	return <Frame ref={ref} style={StyleSheet.absoluteFill} poster={image?.__expo_shared_object_id__ ?? null}>{child}</Frame>;
 }

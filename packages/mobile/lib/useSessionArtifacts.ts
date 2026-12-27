@@ -1,7 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isAppActive } from "./appStatePoll";
-import { accessLost, forgetFrames } from "./artifactFrames";
+import { accessLost, beginFrameList, clearAccess, forgetFrames } from "./artifactFrames";
 import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { userFacingError } from "./connectionError";
@@ -45,18 +45,24 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		pending.current?.abort();
 		const request = new AbortController();
 		pending.current = request;
+		const list = beginFrameList(backend, sessionId);
+		request.signal.addEventListener("abort", list.cancel);
 		const same = () => pending.current === request && current.current.sessionId === sessionId && current.current.backend === backend;
 		try {
 			const artifacts = await backend.list(sessionId, request.signal);
-			if (same()) setFetched({ backend, sessionId, artifacts });
+			if (same()) {
+				if (!isListed.current) list.accept(artifacts);
+				setFetched({ backend, sessionId, artifacts });
+			}
 		} catch (cause) {
 			if (!same()) return;
 			if (accessLost(cause)) {
 				setFetched(null);
-				forgetFrames((file) => file.backend.key === backend.key && file.sessionId === sessionId);
+				clearAccess(backend, sessionId);
 			}
 			setError(userFacingError(cause));
 		} finally {
+			list.cancel();
 			if (same()) { pending.current = null; setLoading(false); }
 		}
 	}, [backend, sessionId]);
@@ -112,14 +118,13 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	}, [backend, sessionId]);
 
 	useLayoutEffect(() => {
-		if (!artifacts || !backend) return;
-		const paths = new Set(artifacts.map((file) => file.path));
-		forgetFrames((file) => file.backend.key === backend.key && file.sessionId === sessionId && !paths.has(file.path));
-	}, [artifacts, backend, sessionId]);
+		if (listed && backend) beginFrameList(backend, sessionId).accept(listed);
+	}, [listed, backend, sessionId]);
 
 	const markDeleted = useCallback((path: string) => {
+		if (backend) clearAccess(backend, sessionId, path);
 		setRemoved((previous) => ({ base, paths: [...(previous && previous.base === base ? previous.paths : []), path] }));
-	}, [base]);
+	}, [backend, base, sessionId]);
 
 	return {
 		/** Undefined until the first answer. */
