@@ -1078,7 +1078,7 @@ describe("moveSessionHere", () => {
 		const onImportUnsettled = vi.fn();
 		for (const importUnsettled of [false, true]) {
 			await expect(moveSessionHere({ ...input, importUnsettled }, { daemon: local, cloud: cp, onImportUnsettled }))
-				.rejects.toMatchObject({ step: "import", rolledBack: false, followUp: "settle" });
+				.rejects.toMatchObject({ step: "import", code: "MOVE_EFFORT_RESET_REQUIRED", rolledBack: false, followUp: "settle" });
 		}
 		expect(onImportUnsettled).toHaveBeenCalledTimes(2);
 		expect(cp.deleteSession).not.toHaveBeenCalled();

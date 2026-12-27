@@ -1004,9 +1004,9 @@ export async function moveSessionHere(
 	if (m.effort === "" && imported.data.session.effort) {
 		deps.onImportUnsettled?.();
 		throw new MoveError(
-			"The session started here with a reasoning effort set. The Cloud copy stays stopped. Reset the local session to the provider default before trying again.",
+			"The local session started with a reasoning effort set. The Cloud copy stays stopped. Reset reasoning effort to the provider default here, then try again.",
 			"import",
-			undefined,
+			"MOVE_EFFORT_RESET_REQUIRED",
 			false,
 			pushed,
 			"settle",
