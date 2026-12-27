@@ -162,16 +162,6 @@ function findSubmenuOwner(entries: readonly MenuEntry[], entryId: string): Extra
 	return undefined;
 }
 
-/**
- * Whether two search keys differ only in their query text, so an answer for
- * the previous key belongs to the same host, org and session.
- */
-function sameSearchTarget(previous: readonly unknown[] | undefined, current: readonly unknown[], query: string): boolean {
-	if (!previous || previous.length !== current.length) return false;
-	const queryAt = current.lastIndexOf(query);
-	return queryAt >= 0 && previous.every((part, index) => index === queryAt || part === current[index]);
-}
-
 /** Rows a daemon or Cloud search fills, which land after the rest of the list. */
 function isTextMatch(item: CommandItemModel): boolean {
 	return item.group === "search" || isSearchGroup(item.group);
@@ -181,6 +171,16 @@ function isTextMatch(item: CommandItemModel): boolean {
 function textMatchSession({ action }: CommandItemModel): string | undefined {
 	if (action?.kind === "open-search-result") return `${action.hostId ?? ""}:${action.sessionId}`;
 	return action?.kind === "open-chat-message" && action.sessionId ? `:${action.sessionId}` : undefined;
+}
+
+/**
+ * Whether two search keys differ only in their query text, so an answer for
+ * the previous key belongs to the same host, org and session.
+ */
+function sameSearchTarget(previous: readonly unknown[] | undefined, current: readonly unknown[], query: string): boolean {
+	if (!previous || previous.length !== current.length) return false;
+	const queryAt = current.lastIndexOf(query);
+	return queryAt >= 0 && previous.every((part, index) => index === queryAt || part === current[index]);
 }
 
 /** Keys cmdk moves the selection with: arrows, Home/End and its Ctrl+N/J/P/K. */
@@ -1593,12 +1593,16 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						else if (next !== value) setValueResync((on) => !on);
 					},
 					onKeyDownCapture: (event) => {
-						if (isRowNavigationKey(event)) noteUserMove();
+						if (isRowNavigationKey(event)) userPickRef.current = true;
 					},
 						onPointerMoveCapture: (event) => {
 							if (event.target instanceof Element && event.target.closest("[cmdk-item]:not([aria-disabled='true'])")) {
 								noteUserMove();
 							}
+					},
+					// cmdk calls this just before it moves the selection itself.
+					onKeyDown: (event) => {
+						if (isRowNavigationKey(event)) noteUserMove();
 					},
 					loop: true,
 					label: contextLabel || t("command.palette"),
