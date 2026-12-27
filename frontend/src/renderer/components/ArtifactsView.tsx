@@ -1219,7 +1219,7 @@ function CreateArtifactMenu({
 		return (
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<span data-artifacts-fallback="" ref={triggerRef} tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
+					<span ref={triggerRef} tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60">
 						{trigger}
 					</span>
 				</TooltipTrigger>
