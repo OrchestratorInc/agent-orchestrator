@@ -418,6 +418,46 @@ describe("buildCommands pull requests", () => {
 	});
 });
 
+describe("finding a session or project however it is typed", () => {
+	const list: WorkspaceSummary[] = [{
+		id: "web", name: "web-app", path: "/repos/checkout", type: "main", repo: "https://github.com/acme/web-app.git",
+		sessions: [
+			session({ id: "0b6cfe18-7f6e-4d3b", title: "Cloud build", branch: "feature/login_page" }),
+			session({ id: "web-17", title: "Fix login redirect", issueId: "github:acme/web-app#512" }),
+			session({ id: "web-18", title: "Cafe\u0301 menu" }),
+			session({ id: "web-19", title: "Straße worker's cache" }),
+		],
+	}];
+	const first = (query: string) => displayGroups(buildCommands({ workspaces: list }), query)[0]?.items[0]?.title;
+
+	it.each([
+		["a full session id", "0B6CFE18-7f6e-4d3b", "Cloud build"],
+		["the start of a session id", "0b6cfe18", "Cloud build"],
+		["a session link", "ao://sessions/web/web-17", "Fix login redirect"],
+		["a session's web link", "https://orchestrator.inc/open/session/web/web-17?host=cloud&org=o", "Fix login redirect"],
+		["an issue number", "#512", "Fix login redirect"],
+		["an issue link", "https://github.com/acme/web-app/issues/512#issuecomment-1", "Fix login redirect"],
+		["a branch", "feature/login_page", "Cloud build"],
+		["a repository link", "https://github.com/acme/web-app", "web-app"],
+		["an SSH remote", "git@github.com:acme/web-app.git", "web-app"],
+		["words joined by hyphens", "fix-login-redirect", "Fix login redirect"],
+		["words in quotes", "\"login redirect\"", "Fix login redirect"],
+		["words out of order with commas", "redirect, fix", "Fix login redirect"],
+		["extra and unusual spaces", "\u00a0fix  login ", "Fix login redirect"],
+		["a composed accent", "caf\u00e9", "Cafe\u0301 menu"],
+		["no accent", "CAFE", "Cafe\u0301 menu"],
+		["full-width letters", "ｃａｆｅ", "Cafe\u0301 menu"],
+		["a curly apostrophe", "worker’s", "Straße worker's cache"],
+		["a folded letter", "strasse", "Straße worker's cache"],
+	])("%s", (_name, query, title) => {
+		expect(first(query)).toBe(title);
+	});
+
+	it.each(["...", "#", "[", "ao://", "#9999", "https://github.com/acme/other"])("finds nothing for %s", (query) => {
+		expect(displayGroups(buildCommands({ workspaces: list }), query).filter((group) => group.id === "sessions" || group.id === "projects")).toEqual([]);
+	});
+});
+
 describe("buildCommands across machines", () => {
 	it("keeps a local session listed while another machine's session with its id is open", () => {
 		const items = byId(buildCommands({ workspaces: workspaces(), currentSessionId: "w-working", currentHostId: "host-b" }));
@@ -1039,13 +1079,16 @@ describe("titleHighlights", () => {
 		expect(titleHighlights("toggle bar", "Toggle sidebar")).toEqual([{ start: 0, end: 6 }, { start: 11, end: 14 }]);
 		expect(titleHighlights("tgl", "Toggle")).toEqual([{ start: 0, end: 1 }, { start: 2, end: 3 }, { start: 4, end: 5 }]);
 		expect(titleHighlights("zz", "Toggle")).toEqual([]);
+		expect(titleHighlights("toggle-sidebar", "Toggle sidebar")).toEqual([{ start: 0, end: 6 }, { start: 7, end: 14 }]);
+		expect(titleHighlights("https://github.com/acme/web/pull/7", "Link pull requests")).toEqual([]);
 	});
 
 	it("maps lowercase matches to the original title offsets", () => {
 		expect(titleHighlights("logo", "İ-logo.svg")).toEqual([{ start: 2, end: 6 }]);
 		expect(titleHighlights("logo svg", "İ-logo.svg")).toEqual([{ start: 2, end: 6 }, { start: 7, end: 10 }]);
 		expect(titleHighlights("lg", "İ-logo.svg")).toEqual([{ start: 2, end: 3 }, { start: 4, end: 5 }]);
-		expect(titleHighlights("\u0307-logo", "İ-logo.svg")).toEqual([{ start: 0, end: 6 }]);
+		expect(titleHighlights("cafe\u0301", "Café menu")).toEqual([{ start: 0, end: 4 }]);
+		expect(titleHighlights("cafe menu", "Cafe\u0301 menu")).toEqual([{ start: 0, end: 10 }]);
 		expect(titleHighlights("logo", "😀İ-logo.svg")).toEqual([{ start: 4, end: 8 }]);
 	});
 });

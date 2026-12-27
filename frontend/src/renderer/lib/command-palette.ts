@@ -4,6 +4,7 @@ import {
 	attentionZone,
 	attentionZoneOrder,
 	isOrchestratorSession,
+	repositoryPath,
 	sessionIsActive,
 	workerSessions,
 	type AgentProvider,
@@ -23,6 +24,8 @@ import {
 } from "./session-reviews";
 import { canonicalPRUrl, newerPRState, prRepositoryFromUrl, prRepositoryLabels } from "./pr-display";
 import { matchPullRequest, parsePullRequestQuery, pullRequestMentionRank, type PullRequestIdentity } from "./pull-request-query";
+import { foldSearchText, foldWithOffsets } from "./search-text";
+import { parseArtifactLink, parseSessionLink } from "./session-links";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
 import type { components } from "../../api/schema";
@@ -172,6 +175,8 @@ export type CommandItem = {
 	status?: { className: string; breathe: boolean };
 	/** The pull request a row is about; `state` is absent when it is not known to be current. */
 	pullRequest?: PullRequestIdentity & { state?: PRState };
+	/** What a search can name this row by exactly: a session id, an issue, a repository. Lowercase. */
+	names?: readonly string[];
 	/** A session row's agent, drawn as its logo. */
 	agent?: AgentProvider;
 	/** The app shortcut this row runs, shown as its keys. */
@@ -430,6 +435,12 @@ function lastInteraction(session: WorkspaceSession): number {
 	return Date.parse(sessionTimestampFields(session).lastInteractionAt ?? "") || 0;
 }
 
+/** "#12" and "owner/repo#12" from any form a session's issue is recorded in. */
+function issueNames(issueId: string | undefined): string[] {
+	const issue = /^(?:\w+:)?(?:\/\/[^/]+\/)?(?:([\w.-]+(?:\/[\w.-]+)+?)(?:\/-)?(?:#|\/issues\/))?#?([1-9]\d*)\/?(?:@.+)?$/.exec(issueId?.trim() ?? "");
+	return issue ? [`#${issue[2]}`, ...(issue[1] ? [`${issue[1].toLowerCase()}#${issue[2]}`] : [])] : [];
+}
+
 function sessionCommand(
 	workspace: WorkspaceSummary,
 	session: WorkspaceSession,
@@ -447,6 +458,7 @@ function sessionCommand(
 		agent: session.provider,
 		...(isArchivedSession(session) ? { state: t("artifacts.archivedSession") } : {}),
 		keywords: [workspace.name, sessionBranchPresentation(session).branch ?? "", session.issueId ?? ""],
+		names: [session.id.toLowerCase(), ...issueNames(session.issueId)],
 		action: { kind: "navigate", target: jumpTarget(workspace, session) },
 		secondaryAction: { kind: "open-session-actions", sessionId: session.id },
 	};
@@ -730,6 +742,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 			title: workspace.name,
 			...(workspace.kind === CLOUD_PROJECT_KIND ? { subtitle: t("shell.cloudProjectBadge") } : {}),
 			keywords: [workspace.path],
+			names: [workspace.repo && repositoryPath(workspace.repo)?.toLowerCase()].filter((name): name is string => Boolean(name)),
 			action: { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } },
 			secondaryAction: { kind: "open-view", view: { mode: "project-actions", projectId: workspace.id } },
 		});
@@ -1066,7 +1079,7 @@ function contentMatchScore(q: string, item: CommandItem): number {
 	const named = parsePullRequestQuery(q);
 	if (named && snippet) return 200 + 30 * pullRequestMentionRank(named, snippet.text);
 	if (!snippet || words.length === 0) return 200;
-	const marked = snippet.highlights.map(({ start, end }) => snippet.text.slice(start, end).toLowerCase());
+	const marked = snippet.highlights.map(({ start, end }) => foldSearchText(snippet.text.slice(start, end)));
 	const covered = words.filter((word) => marked.some((span) => span.includes(word) || word.startsWith(span))).length;
 	return 200 + Math.round((60 * covered) / words.length);
 }
@@ -1074,20 +1087,20 @@ function contentMatchScore(q: string, item: CommandItem): number {
 const HAS_LETTER = /\p{L}/u;
 
 /** A typed word of 4+ letters missing at most two letters of a word in text: "sidbar" for "sidebar". */
-function nearMissIn(word: string, text: string): boolean {
+function nearMissIn(word: string, words: readonly string[]): boolean {
 	if (word.length < 4 || !HAS_LETTER.test(word)) return false;
-	return wordsOf(text).some((candidate) =>
+	return words.some((candidate) =>
 		candidate[0] === word[0] && candidate.length >= word.length && candidate.length - word.length <= 2 && isSubsequence(word, candidate));
 }
 
 function wordsOf(text: string): string[] {
-	return text.split(/[^\p{L}\p{N}]+/u);
+	return text.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
 }
 
 /** Where `q` starts a word of `text` (at its start or after a non-letter), or -1. */
 function wordStartIndex(text: string, q: string): number {
 	let at = text.indexOf(q);
-	while (at > 0 && /[\p{L}\p{N}]/u.test(text[at - 1] ?? "")) at = text.indexOf(q, at + 1);
+	while (at > 0 && /[\p{L}\p{N}\p{M}]/u.test(text[at - 1] ?? "")) at = text.indexOf(q, at + 1);
 	return at;
 }
 
@@ -1116,6 +1129,38 @@ export function matchScore(query: string, item: CommandItem): number {
 	return item.group === "artifacts" && score <= 0 && query.trim() ? 1 : score;
 }
 
+/** A row the search names by id, link, issue or repository. */
+const NAMED_SCORE = 1090;
+const MIN_ID_PREFIX = 8;
+const WEB_SESSION_LINK = /^https:\/\/orchestrator\.inc\/open\/session\/([^?#]+)/;
+const FORGE_ISSUE_LINK = /^(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+\/(.+?)(?:\/-)?\/issues\/(\d+)(?:[/?#].*)?$/i;
+const REPOSITORY_LINK = /^(?:(?:https?:\/\/|ssh:\/\/git@)?[\w-]+(?:\.[\w-]+)+\/|git@[^/:]+:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i;
+
+let lastReference: { query: string; reference: string } | undefined;
+
+/** The one thing a search names: the session of a link, "owner/repo#12", "owner/repo", or the text itself. */
+function referenceIn(query: string): string {
+	// Every row of a list is scored against the same search.
+	if (lastReference?.query !== query) lastReference = { query, reference: readReference(query.trim()) };
+	return lastReference.reference;
+}
+
+function readReference(text: string): string {
+	const link = text.replace(WEB_SESSION_LINK, "ao://sessions/$1").replace(/^(ao:[^?#]+)[?#].*$/, "$1");
+	const session = parseSessionLink(link) ?? parseArtifactLink(link);
+	if (session) return session.sessionId.toLowerCase();
+	const issue = FORGE_ISSUE_LINK.exec(text);
+	if (issue) return `${issue[1]}#${issue[2]}`.toLowerCase();
+	const named = parsePullRequestQuery(text);
+	if (named && !named.url && named.words.length === 0) return `${named.repository ?? ""}#${named.number}`;
+	return (REPOSITORY_LINK.exec(text)?.[1] ?? text).toLowerCase();
+}
+
+function isNamedBy(query: string, names: readonly string[]): boolean {
+	const reference = referenceIn(query);
+	return names.some((name) => name === reference || (reference.includes("#") && name.endsWith(`/${reference}`)));
+}
+
 /** Above every name and keyword match: the search names this pull request. */
 const NAMED_PULL_REQUEST_SCORE = 1300;
 const PARTIAL_PULL_REQUEST_SCORE = 950;
@@ -1134,21 +1179,49 @@ function pullRequestScore(query: string, item: CommandItem, pr: NonNullable<Comm
 	if (!named) return finished && !opensWorker ? 0 : undefined;
 	const match = matchPullRequest(named, pr);
 	if (!match || (match === "partial" && finished && !opensWorker)) return 0;
-	const text = [item.title, item.subtitle ?? "", ...(item.keywords ?? [])].join(" ").toLowerCase();
-	if (!named.words.every((word) => wordStartIndex(text, word) >= 0)) return 0;
+	const { title, extras } = rowText(item);
+	if (!named.words.every((word) => wordStartIndex(title, word) >= 0 || wordStartIndex(extras, word) >= 0)) return 0;
 	return match === "named" ? NAMED_PULL_REQUEST_SCORE : PARTIAL_PULL_REQUEST_SCORE;
 }
 
+type RowText = { title: string; extras: string; keywords: string[]; titleWords: string[]; extraWords: string[] };
+const rowTexts = new WeakMap<CommandItem, RowText>();
+
+/** A row's folded text, kept while the row lives: every keystroke scores every row. */
+function rowText(item: CommandItem): RowText {
+	const known = rowTexts.get(item);
+	if (known) return known;
+	const title = foldSearchText(item.title);
+	const keywords = (item.keywords ?? []).map(foldSearchText);
+	const extras = [foldSearchText(item.subtitle ?? ""), ...keywords].join(" ");
+	const text = { title, extras, keywords, titleWords: wordsOf(title), extraWords: wordsOf(extras) };
+	rowTexts.set(item, text);
+	return text;
+}
+
+let scored: { query: string; scores: WeakMap<CommandItem, number>; tiers: WeakMap<CommandItem, number> } | undefined;
+
+/** A row's score, worked out once per search: filtering and sorting ask for it many times. */
 function commandMatchScore(query: string, item: CommandItem, ignorePosition = false): number {
-	const q = query.trim().toLowerCase();
+	if (scored?.query !== query) scored = { query, scores: new WeakMap(), tiers: new WeakMap() };
+	const known = ignorePosition ? scored.tiers : scored.scores;
+	let score = known.get(item);
+	if (score === undefined) {
+		score = scoreCommandMatch(query, item, ignorePosition);
+		known.set(item, score);
+	}
+	return score;
+}
+
+function scoreCommandMatch(query: string, item: CommandItem, ignorePosition: boolean): number {
+	const q = foldSearchText(query).trim().replace(/\s+/g, " ");
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
 	if (item.pullRequest) {
 		const score = pullRequestScore(query, item, item.pullRequest);
 		if (score !== undefined) return score;
 	}
-	const title = item.title.toLowerCase();
-	const extras = [item.subtitle ?? "", ...(item.keywords ?? [])].join(" ").toLowerCase();
+	const { title, extras, keywords, titleWords, extraWords } = rowText(item);
 
 	if (item.group === "files") {
 		const titleIdx = title.indexOf(q);
@@ -1158,21 +1231,28 @@ function commandMatchScore(query: string, item: CommandItem, ignorePosition = fa
 	}
 	// A session, project or command named exactly what was typed comes first.
 	if (title === q) return 1100;
+	if (item.names && isNamedBy(query, item.names)) return NAMED_SCORE;
 	if (title.startsWith(q)) return 1000;
 	const wordAt = wordStartIndex(title, q);
 	if (wordAt > 0) return ignorePosition ? 900 : 900 - wordAt;
-	if (item.keywords?.some((keyword) => keyword.toLowerCase() === q)) return 650;
-	const extraWords = wordsOf(extras);
+	if (keywords.includes(q)) return 650;
 	if (extraWords.includes(q)) return 600;
+	if (q.length >= MIN_ID_PREFIX && item.names?.some((name) => name.startsWith(q))) return 550;
 	if (wordStartIndex(extras, q) >= 0) return 500;
 	const titleIdx = title.indexOf(q);
 	if (titleIdx > 0) return ignorePosition ? 450 : 400 - Math.min(titleIdx, 50);
 	// Every word somewhere, in any order: "add codex account", "hide sidebar",
 	// "toggle sidbar".
-	const words = q.split(/\s+/);
-	const inTitle = (word: string) => title.includes(word) || nearMissIn(word, title);
-	if (words.length > 1 && words.every((word) => inTitle(word) || wordStartIndex(extras, word) >= 0 || nearMissIn(word, extras))) {
+	const words = q.split(" ");
+	const inTitle = (word: string) => title.includes(word) || nearMissIn(word, titleWords);
+	if (words.length > 1 && words.every((word) => inTitle(word) || wordStartIndex(extras, word) >= 0 || nearMissIn(word, extraWords))) {
 		return 300 + Math.round((100 * words.filter(inTitle).length) / words.length);
+	}
+	// The same words joined or wrapped otherwise: "fix-login", "(login)", "login, fix".
+	const plainWords = wordsOf(q);
+	if (plainWords.length > 0 && plainWords.join(" ") !== q && plainWords.some((word) => word.length > 1)) {
+		const listed = [...titleWords, ...extraWords];
+		if (plainWords.every((word) => listed.some((other) => (HAS_LETTER.test(word) && word.length > 1 ? other.startsWith(word) : other === word)))) return 290;
 	}
 	// Digits in order are not a likeness: "133" is not a loose "13231".
 	if (!HAS_LETTER.test(q)) return 0;
@@ -1341,24 +1421,13 @@ export function bestMatch(items: readonly CommandItem[], query: string): Command
  * loose match picked in order.
  */
 export function titleHighlights(query: string, title: string): { start: number; end: number }[] {
-	const q = query.trim().toLowerCase();
+	const q = foldSearchText(query).trim().replace(/\s+/g, " ");
 	if (!q) return [];
-	const lower = title.toLowerCase();
-	const spans = lowercaseTitleHighlights(q, lower);
-	if (lower.length === title.length || spans.length === 0) return spans;
-
-	const offsets: { start: number; end: number }[] = [];
-	let start = 0;
-	for (const char of title) {
-		const span = { start, end: start + char.length };
-		const length = char.toLowerCase().length;
-		for (let i = 0; i < length; i++) offsets.push(span);
-		start = span.end;
-	}
-	return mergeSpans(spans.map(({ start, end }) => ({ start: offsets[start]!.start, end: offsets[end - 1]!.end })));
+	const { folded, starts, ends } = foldWithOffsets(title);
+	return mergeSpans(foldedTitleHighlights(q, folded).map(({ start, end }) => ({ start: starts[start]!, end: ends[end - 1]! })));
 }
 
-function lowercaseTitleHighlights(q: string, lower: string): { start: number; end: number }[] {
+function foldedTitleHighlights(q: string, lower: string): { start: number; end: number }[] {
 	const whole = lower.indexOf(q);
 	if (whole >= 0) return [{ start: whole, end: whole + q.length }];
 	const spans: { start: number; end: number }[] = [];
@@ -1367,6 +1436,8 @@ function lowercaseTitleHighlights(q: string, lower: string): { start: number; en
 		if (at >= 0) spans.push({ start: at, end: at + word.length });
 	}
 	if (spans.length > 0) return mergeSpans(spans);
+	const wordSpans = wordsOf(q).map((word) => ({ start: wordStartIndex(lower, word), end: wordStartIndex(lower, word) + word.length }));
+	if (wordSpans.length > 0 && wordSpans.every(({ start }) => start >= 0)) return mergeSpans(wordSpans);
 	let at = 0;
 	for (const char of q) {
 		if (char === " ") continue;

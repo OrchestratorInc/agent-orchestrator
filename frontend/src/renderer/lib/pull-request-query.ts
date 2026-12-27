@@ -1,4 +1,5 @@
 import { canonicalPRUrl } from "./pr-display";
+import { foldSearchText } from "./search-text";
 
 /** The pull request a search names, with the other words typed beside it. */
 export type PullRequestQuery = {
@@ -42,13 +43,14 @@ export function parsePullRequestQuery(query: string): PullRequestQuery | undefin
 
 function parse(query: string): PullRequestQuery | undefined {
 	const tokens = query
+		.normalize("NFKC")
 		.trim()
 		.replace(/^\d+$/, "#$&")
 		.replace(/(?<!\S)(?:prs?|mrs?|pull requests?|merge requests?)\s*[#!]?(\d+)(?!\S)/gi, "#$1")
 		.split(/\s+/);
 	for (const [index, token] of tokens.entries()) {
 		const named = parseToken(token);
-		if (named) return { ...named, words: tokens.filter((_, at) => at !== index).map((word) => word.toLowerCase()) };
+		if (named) return { ...named, words: tokens.filter((_, at) => at !== index).map(foldSearchText) };
 	}
 	return undefined;
 }

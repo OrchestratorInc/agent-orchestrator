@@ -120,6 +120,7 @@ describe("command palette Cloud content and chat search", () => {
 			.mockRejectedValueOnce(new Error("offline"));
 		const options = commandPaletteCloudChatSearchQueryOptions({ client: { searchChats } as unknown as CloudCpClient, baseUrl: "https://cp" }, ["org-a", "org-b"], "login");
 		expect(await options.queryFn()).toEqual({
+			failed: true,
 			results: [{ messageId: "cloud-event-7", projectId: "p1", sessionId: "s1", text: "the \u0002login\u0003 bug", title: "Fix login" }],
 		});
 	});

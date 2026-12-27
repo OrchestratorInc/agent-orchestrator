@@ -1409,6 +1409,46 @@ describe("CommandPalette PR and review actions", () => {
 		}
 	});
 
+	const chatHit = (sessionId: string, title: string) => ({ messageId: `chat-${sessionId}`, sessionId, projectId: "proj-1", title, text: "the \x02needle\x03 here" });
+	const pastHit = (sessionId: string, sessionName: string) => ({ sessionId, projectId: "proj-1", harness: "codex", kind: "tool", messageId: `m-${sessionId}`, seq: 1, snippet: "a needle", highlights: [{ start: 2, end: 8 }], sessionName, rank: 1, createdAt: "2026-06-10T00:00:00Z" });
+	const selectedTitle = () => document.querySelector("[cmdk-item][aria-selected='true'] [data-slot='command-item-title']")?.textContent;
+
+	it.each([
+		["the row chosen with the arrow keys", true, "Second chat", "past fix"],
+		["the row highlighted on its own", false, "First chat", "First chat"],
+	])("keeps %s when past sessions arrive after chats", async (_name, arrow, before, after) => {
+		let answerPast = () => {};
+		const past = new Promise<void>((resolve) => { answerPast = resolve; });
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/conversations/search") return { data: { results: [chatHit("w-merge", "First chat"), chatHit("w-fix", "Second chat")] } };
+			if (path === "/api/v1/search/sessions") {
+				await past;
+				return { data: { results: [pastHit("w-archived", "unrelated run"), pastHit("w-fix", "past fix")], total: 2, sort: "relevance", coverage: { state: "ready" } } };
+			}
+			return { data: undefined };
+		});
+		const input = await openPaletteWithQuery("needle");
+		await screen.findByText(rowTitle("Second chat"), {}, { timeout: 2_000 });
+		if (arrow) fireEvent.keyDown(input, { key: "ArrowDown" });
+		await waitFor(() => expect(selectedTitle()).toBe(before));
+		expect(input).toHaveAttribute("aria-activedescendant", document.querySelector("[cmdk-item][aria-selected='true']")?.id);
+		await act(async () => answerPast());
+		await screen.findByText(rowTitle("unrelated run"), {}, { timeout: 2_000 });
+		expect(selectedTitle()).toBe(after);
+	});
+
+	it("says so when Cloud chats could not be searched", async () => {
+		ctx.workspaces[1].kind = "cloud";
+		ctx.workspaces[1].cloudOrgId = "org-a";
+		cloudChatSearchMock.mockRejectedValue(new Error("offline"));
+		try {
+			await openPaletteWithQuery("needle");
+			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Unable to search chats."), { timeout: 3_000 });
+		} finally {
+			delete ctx.workspaces[1].cloudOrgId;
+		}
+	});
+
 	it("shows an open session's PR commands once", async () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-merge" };
 		await openPaletteWithQuery("#7");

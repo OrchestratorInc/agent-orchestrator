@@ -162,7 +162,10 @@ export function commandPaletteCloudChatSearchQueryOptions(
 				if (answer.status !== "rejected" || !(answer.reason instanceof CloudCpError) || answer.reason.status !== 429) return;
 				cloudChatSearchRestsUntil.set(restKey(cloud.baseUrl, searched[index]), Date.now() + (answer.reason.retryAfterMs ?? CLOUD_CHAT_SEARCH_BACKOFF_MS));
 			});
+			// Any other failure is told, so chats that were not searched never read as none found.
+			const failed = answers.some((answer) => answer.status === "rejected" && !(answer.reason instanceof CloudCpError && answer.reason.status === 429));
 			return {
+				...(failed ? { failed } : {}),
 				results: answers.flatMap((answer) => answer.status === "fulfilled" ? answer.value.results : []).map((hit) => ({
 					messageId: hit.role === "user" ? `cloud-event-${hit.sequence}` : `cloud-search-${hit.sessionId}-${hit.sequence}`,
 					projectId: hit.projectId,

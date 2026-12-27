@@ -172,6 +172,17 @@ function sameSearchTarget(previous: readonly unknown[] | undefined, current: rea
 	return queryAt >= 0 && previous.every((part, index) => index === queryAt || part === current[index]);
 }
 
+/** Rows a daemon or Cloud search fills, which land after the rest of the list. */
+function isTextMatch(item: CommandItemModel): boolean {
+	return item.group === "search" || isSearchGroup(item.group);
+}
+
+/** The session a text match opens: its chat row and its past-session row share it. */
+function textMatchSession({ action }: CommandItemModel): string | undefined {
+	if (action?.kind === "open-search-result") return `${action.hostId ?? ""}:${action.sessionId}`;
+	return action?.kind === "open-chat-message" && action.sessionId ? `:${action.sessionId}` : undefined;
+}
+
 /** Keys cmdk moves the selection with: arrows, Home/End and its Ctrl+N/J/P/K. */
 function isRowNavigationKey(event: { key: string; ctrlKey: boolean }): boolean {
 	return ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)
@@ -313,6 +324,15 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// cmdk selects the first row by itself whenever the query changes; only a
 	// navigation key or pointer move counts as the user choosing one.
 	const userPickRef = useRef(false);
+	// True only while such a key or move is handled: cmdk also selects a row by
+	// itself when the chosen one leaves the list.
+	const movingRef = useRef(false);
+	const noteUserMove = () => {
+		userPickRef.current = true;
+		movingRef.current = true;
+		// Not a microtask: one runs before cmdk's own handler of the same event.
+		window.setTimeout(() => { movingRef.current = false; });
+	};
 	// cmdk only re-applies a controlled value when the string changes.
 	// Flipping a trailing space (cmdk trims it) puts the best match back
 	// after cmdk selects its own first row.
@@ -910,11 +930,22 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		|| contentSearchQuery.isPlaceholderData
 		|| chatSearchQuery.isPlaceholderData
 		|| cloudChatSearchQuery.isPlaceholderData;
+	// What was highlighted at the last commit, and for which search.
+	const highlightedRef = useRef<{ search: string; item: CommandItemModel } | null>(null);
 	const autoSelectable = (item: CommandItemModel) => !item.disabled && !(searchStale && isSearchGroup(item.group));
+	const searchKey = `${view.mode}:${query.trim()}`;
+	const heldItem = (() => {
+		const held = highlightedRef.current;
+		if (held?.search !== searchKey || (!selectedValue && !isTextMatch(held.item))) return undefined;
+		const session = textMatchSession(held.item);
+		const enabled = visibleItems.filter((item) => !item.disabled);
+		return enabled.find((item) => item.id === held.item.id)
+			?? (session ? enabled.find((item) => textMatchSession(item) === session) : undefined);
+	})();
 	const value =
 		(visibleItems.some((item) => item.id === selectedValue && !item.disabled)
 			? selectedValue
-			: (visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
+			: (heldItem ?? visibleItems.find(autoSelectable) ?? (searchStale ? undefined : visibleItems[0]))?.id) ?? "";
 
 	// Arrowing through Color theme previews each theme; leaving the list without
 	// picking one puts the saved theme back.
@@ -1484,13 +1515,30 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const chatSearchError = chatSearchEnabled && !searchCatchingUp && chatSearchQuery.error
 		? (chatSearchQuery.error instanceof Error ? chatSearchQuery.error.message : t("command.searchChatsError"))
 		: null;
+	const cloudChatSearchError = chatSearchEnabled && !searchCatchingUp && cloudReady && cloudChatSearchQuery.data?.failed
+		? t("command.searchChatsError")
+		: null;
 	// One notice for everything that went wrong, so a daemon that is down reads
 	// as one problem rather than three red boxes.
 	const sessionSearchError = sessionSearchEnabled && sessionSearchSettled && sessionSearchQuery.error
 		? (sessionSearchQuery.error instanceof Error ? sessionSearchQuery.error.message : t("command.searchSessionsError"))
 		: null;
-	const notices = [...new Set([error, fileSearchError, contentSearchError, chatSearchError, sessionSearchError].filter((message): message is string => Boolean(message)))];
+	const notices = [...new Set([error, fileSearchError, contentSearchError, chatSearchError, cloudChatSearchError, sessionSearchError].filter((message): message is string => Boolean(message)))];
 	const selectedItem = visibleItems.find((item) => item.id === value);
+	useEffect(() => {
+		highlightedRef.current = selectedItem ? { search: searchKey, item: selectedItem } : null;
+	}, [searchKey, selectedItem]);
+	// cmdk names the highlighted row to screen readers only after an arrow key or pointer move.
+	useEffect(() => {
+		const rows = inputRef.current?.closest("[cmdk-root]")?.querySelectorAll("[cmdk-item]") ?? [];
+		const row = value ? Array.from(rows).find((element) => element.getAttribute("data-value") === value) : undefined;
+		if (row) inputRef.current?.setAttribute("aria-activedescendant", row.id);
+		else inputRef.current?.removeAttribute("aria-activedescendant");
+	});
+	// Rows that land above the highlighted one must not push it out of view.
+	useEffect(() => {
+		if (heldItem) document.querySelector("[cmdk-item][aria-selected='true']")?.scrollIntoView?.({ block: "nearest" });
+	}, [heldItem, groups]);
 	const scopeSessionTitle = view.mode === "file-search"
 		? (fileSearchSession?.title ?? t("command.sessionFallback"))
 		: undefined;
@@ -1541,15 +1589,15 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					// picks the best match instead, so only a row the person moved to
 					// (arrow keys, pointer) replaces it.
 					onValueChange: (next: string) => {
-						if (userPickRef.current) setSelectedValue(next);
+						if (movingRef.current) setSelectedValue(next);
 						else if (next !== value) setValueResync((on) => !on);
 					},
 					onKeyDownCapture: (event) => {
-						if (isRowNavigationKey(event)) userPickRef.current = true;
+						if (isRowNavigationKey(event)) noteUserMove();
 					},
 						onPointerMoveCapture: (event) => {
 							if (event.target instanceof Element && event.target.closest("[cmdk-item]:not([aria-disabled='true'])")) {
-								userPickRef.current = true;
+								noteUserMove();
 							}
 					},
 					loop: true,
