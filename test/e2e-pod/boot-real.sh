@@ -13,7 +13,7 @@
 #   {"passed":false,"infra":true} -> setup/toolchain problem   (neutral, NOT red)
 #
 # The infra/app split is by CAUSE, not by which step ran:
-#   - Toolchain/registry setup (apt update/install of xvfb/tmux, npm install of
+#   - Toolchain/registry setup (apt update/install of xvfb, npm install of
 #     @playwright/test) failing = infra (neutral): a Daytona/registry outage, not
 #     the release build's fault.
 #   - The RELEASE PACKAGE itself failing (a .deb that cannot install or does not
@@ -21,12 +21,12 @@
 #     package is the product result covered by INS-001, not infra.
 #   - The Playwright app-test run's pass/fail = app result.
 #
-# Toolchain (xvfb, tmux, @playwright/test) is installed only if ABSENT, so a
+# Toolchain (xvfb, @playwright/test) is installed only if ABSENT, so a
 # prebuilt sandbox image with these baked in runs fully egress-free. On a stock
 # image they are fetched from the OS/npm registries at boot — the one remaining
 # egress. Acceptable for the STABLE gate (trusted signed build); the per-PR /
 # untrusted gate MUST run on a prebuilt image so no install-time egress happens.
-# TODO: bake xvfb/tmux/@playwright/test into the Daytona snapshot.
+# TODO: bake xvfb/@playwright/test into the Daytona snapshot.
 set -o pipefail
 cd /home/daytona
 DEB="${AO_DEB_PATH:-/home/daytona/app.deb}"
@@ -49,11 +49,11 @@ fail_app() {
 	exit 0
 }
 
-echo "== deps: xvfb, tmux (install only if absent) =="
-if ! command -v xvfb-run >/dev/null 2>&1 || ! command -v tmux >/dev/null 2>&1; then
+echo "== deps: xvfb (install only if absent) =="
+if ! command -v xvfb-run >/dev/null 2>&1; then
 	sudo apt-get update -qq >/dev/null 2>&1 || fail_infra "apt-update" "apt-get update failed (registry/network)"
-	sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb tmux >/dev/null 2>&1 ||
-		fail_infra "apt-install" "installing xvfb/tmux failed (registry/network)"
+	sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb >/dev/null 2>&1 ||
+		fail_infra "apt-install" "installing xvfb failed (registry/network)"
 fi
 command -v xvfb-run >/dev/null 2>&1 || fail_infra "xvfb-missing" "xvfb-run unavailable after install"
 

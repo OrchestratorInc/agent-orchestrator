@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lend"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
@@ -101,8 +102,8 @@ func (m *chromeMode) serve(ctx context.Context, runFilePath string) error {
 }
 
 // lifecycle tears down sessions in both runtimes.
-func (m *chromeMode) lifecycle(panel *browserruntime.Broker) browsersvc.Lifecycle {
-	return browsersvc.Lifecycle{Panel: panel, Chrome: m.broker, Targets: m.targets}
+func (m *chromeMode) lifecycle(panel *browserruntime.Broker, lender *lend.Lender) browsersvc.Lifecycle {
+	return browsersvc.Lifecycle{Panel: panel, Chrome: m.broker, Lender: lender, Targets: m.targets}
 }
 
 // ChromeStatus implements controllers.BrowserChromeService.

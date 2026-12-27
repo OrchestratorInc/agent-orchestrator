@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	base64ToBytes,
 	bytesToBase64,
@@ -142,7 +142,7 @@ describe("createTerminalMux client", () => {
 			mux.resize("s", 120, 40);
 			expect(socket.sent).toEqual([]);
 			socket.emitOpen();
-			expect(JSON.parse(socket.sent[0])).toEqual({ ch: "terminal", type: "open", id: "s", cols: 80, rows: 24 });
+			expect(JSON.parse(socket.sent[0])).toEqual({ ch: "terminal", type: "open", id: "s", cols: 80, rows: 24, attach: 1 });
 			expect(decodeInputMessages(socket.sent.slice(1, -1))).toEqual(
 				Uint8Array.from(new TextEncoder().encode(`${paste}\r`)),
 			);
@@ -225,6 +225,46 @@ describe("createTerminalMux client", () => {
 		expect(opened).toBe(true);
 	});
 
+	it("passes the replay-boundary promise with the open ack and delivers replay-end in order", () => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		socket.emitOpen();
+		const events: string[] = [];
+		mux.onOpened("s", (info) => events.push(`opened:${info?.replayBoundary}`));
+		mux.onData("s", (bytes) => events.push(new TextDecoder().decode(bytes)));
+		mux.onReplayEnd?.("s", () => events.push("replay-end"));
+		mux.open("s", 80, 24);
+		expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({ type: "open", id: "s", attach: 1 });
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened", replayBoundary: true, attach: 1 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "data", data: bytesToBase64(new TextEncoder().encode("history")) }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end", attach: 1 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "data", data: bytesToBase64(new TextEncoder().encode("live")) }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened" }));
+		expect(events).toEqual(["opened:true", "history", "replay-end", "live", "opened:false"]);
+	});
+
+	it("ignores the boundary of an attach that was closed before the pane reopened", () => {
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		socket.emitOpen();
+		const events: string[] = [];
+		mux.onOpened("s", (info) => events.push(`opened:${info?.replayBoundary}`));
+		mux.onReplayEnd?.("s", () => events.push("replay-end"));
+		mux.open("s", 80, 24);
+		// The daemon ignores a second open of an open id, so it keeps its number.
+		mux.open("s", 80, 24);
+		mux.close("s");
+		mux.open("s", 80, 24);
+		expect(socket.sent.map((frame) => JSON.parse(frame).attach)).toEqual([1, 1, undefined, 2]);
+		// Frames the first attach sent before the daemon saw the close.
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened", replayBoundary: true, attach: 1 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end", attach: 1 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end" }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "opened", replayBoundary: true, attach: 2 }));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "replay-end", attach: 2 }));
+		expect(events).toEqual(["opened:true", "replay-end"]);
+	});
+
 	it("routes a pane error frame to that pane's error listener only", () => {
 		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
 		const socket = FakeSocket.instances.at(-1)!;
@@ -236,6 +276,27 @@ describe("createTerminalMux client", () => {
 		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "error", error: "no such pane" }));
 		expect(errors).toEqual(["no such pane"]);
 		expect(otherErrors).toEqual([]);
+	});
+
+	it("keeps a pane attached when the daemon refuses one write", () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
+		const socket = FakeSocket.instances.at(-1)!;
+		socket.emitOpen();
+		const errors: string[] = [];
+		mux.onError("s", (message) => errors.push(message));
+		socket.emitMessage(JSON.stringify({ ch: "terminal", id: "s", type: "error", error: "input refused", inputRefused: true }));
+		socket.emitMessage(
+			JSON.stringify({
+				ch: "terminal",
+				id: "s",
+				type: "error",
+				error: "session input is disabled while an exclusive session operation is in progress",
+			}),
+		);
+		expect(errors).toEqual([]);
+		expect(warn).toHaveBeenCalledTimes(2);
+		warn.mockRestore();
 	});
 
 	it("broadcasts an id-less error frame to every error listener", () => {

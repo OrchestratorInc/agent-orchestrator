@@ -16,16 +16,16 @@ type Props<T> = {
  * React changes the DOM, so this is a class for getSnapshotBeforeUpdate.
  */
 export class HistoryAnchorSnapshot<T> extends Component<Props<T>> {
-	getSnapshotBeforeUpdate(previous: Readonly<Props<T>>): T | null {
+	override getSnapshotBeforeUpdate(previous: Readonly<Props<T>>): T | null {
 		if (previous.historyKey === this.props.historyKey) return null;
 		return this.props.capture() ?? null;
 	}
 
-	componentDidUpdate(_previous: Readonly<Props<T>>, _state: unknown, snapshot: T | null) {
+	override componentDidUpdate(_previous: Readonly<Props<T>>, _state: unknown, snapshot: T | null) {
 		if (snapshot) this.props.restore(snapshot);
 	}
 
-	render() {
+	override render() {
 		return null;
 	}
 }

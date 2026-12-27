@@ -1,6 +1,15 @@
 package mcpserver
 
-import "testing"
+import (
+	"context"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
 
 func TestDaemonErrorsSayWhatToCallNext(t *testing.T) {
 	for _, tc := range []struct{ message, code, want string }{
@@ -22,5 +31,57 @@ func TestDaemonErrorsSayWhatToCallNext(t *testing.T) {
 		if got := agentMessage(tc.message, tc.code); got != tc.want {
 			t.Errorf("agentMessage(%q, %q) = %q, want %q", tc.message, tc.code, got, tc.want)
 		}
+	}
+}
+
+func TestSessionConfigPreservesPathWhitespace(t *testing.T) {
+	rawDataDir := " /tmp/ao-state "
+	rawRunFile := " /tmp/running.json "
+	t.Setenv("AO_DATA_DIR", rawDataDir)
+	t.Setenv("AO_RUN_FILE", rawRunFile)
+	t.Setenv("AO_SESSION_ID", "  ao-1  ")
+
+	cfg := SessionConfigFromEnv()
+	if cfg.DataDir != rawDataDir {
+		t.Fatalf("DataDir = %q, want %q", cfg.DataDir, rawDataDir)
+	}
+	if cfg.RunFile != rawRunFile {
+		t.Fatalf("RunFile = %q, want %q", cfg.RunFile, rawRunFile)
+	}
+	if cfg.SessionID != "ao-1" {
+		t.Fatalf("SessionID = %q, want %q", cfg.SessionID, "ao-1")
+	}
+
+	env := (&server{cfg: cfg}).browserEnv()
+	if !slices.Contains(env, "AO_DATA_DIR="+rawDataDir) {
+		t.Fatalf("browserEnv missing raw AO_DATA_DIR: %v", env)
+	}
+	if !slices.Contains(env, "AO_RUN_FILE="+rawRunFile) {
+		t.Fatalf("browserEnv missing raw AO_RUN_FILE: %v", env)
+	}
+	if !slices.Contains(env, "AO_SESSION_ID=ao-1") {
+		t.Fatalf("browserEnv missing trimmed AO_SESSION_ID: %v", env)
+	}
+
+	emptyEnv := (&server{cfg: SessionConfig{}}).browserEnv()
+	for _, pair := range emptyEnv {
+		if strings.HasPrefix(pair, "AO_DATA_DIR=") || strings.HasPrefix(pair, "AO_RUN_FILE=") {
+			t.Fatalf("empty SessionConfig leaked path env %q", pair)
+		}
+	}
+
+	t.Chdir(t.TempDir())
+	rawDir := " ao-state "
+	if runtime.GOOS == "windows" {
+		rawDir = " ao-state"
+	}
+	if err := os.Mkdir(rawDir, 0o700); err != nil {
+		t.Fatalf("mkdir %q: %v", rawDir, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err := (&server{cfg: SessionConfig{DataDir: rawDir}}).callBrowser(ctx, nil, browserInput{Action: "screenshot"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("callBrowser screenshot err = %v, want context.Canceled after scratch dir creation in %q", err, rawDir)
 	}
 }

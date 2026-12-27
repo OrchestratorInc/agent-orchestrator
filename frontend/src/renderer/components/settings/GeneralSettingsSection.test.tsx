@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError } = vi.hoisted(() => ({
+const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError, updateArchiveOnMergeMock } = vi.hoisted(() => ({
 	updateSkillSharingMock: vi.fn(),
+	updateArchiveOnMergeMock: vi.fn(),
 	skillSharingError: { current: undefined as string | undefined },
 	settingsMock: vi.fn(),
 	updateRetentionMock: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
+	useUpdateArchiveOnMerge: () => ({ update: updateArchiveOnMergeMock, saving: false, error: undefined }),
 }));
 
 vi.mock("../../hooks/useEditorHandoff", () => ({
@@ -31,7 +33,7 @@ vi.mock("../../hooks/useEditorHandoff", () => ({
 
 // The real rows read the cloud gate and the CLI link; this file covers retention.
 vi.mock("./DefaultCloudSandboxRow", () => ({ DefaultCloudSandboxSection: () => null }));
-vi.mock("./DataRetentionSection", () => ({ DataRetentionSection: () => null }));
+vi.mock("./ProfileSettingsSection", () => ({ ProfileSettingsSection: () => null }));
 vi.mock("./CliLinkSettingsRow", () => ({ CliLinkSettings: () => null }));
 
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
@@ -84,6 +86,13 @@ describe("archived session retention", () => {
 		renderSection();
 
 		expect(screen.getByRole("button", { name: "Delete archived sessions" })).toHaveTextContent("After 14 days");
+	});
+
+	it("says kept artifacts stay on the Artifacts page, not editable, their comments not sent", () => {
+		settingsMock.mockReturnValue(settings({ sessionRetentionDays: 14 }));
+		renderSection();
+
+		expect(screen.getByText(/Their artifacts stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent\./)).toBeInTheDocument();
 	});
 
 	it("hides the control on a daemon that cannot apply it", () => {
@@ -161,5 +170,25 @@ describe("Share skills between agents switch", () => {
 		expect(screen.getByRole("switch", { name })).toBeChecked();
 		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save. Try again.");
 		skillSharingError.current = undefined;
+	});
+});
+
+describe("Archive on merge switch", () => {
+	const name = "Archive on merge";
+
+	it("is hidden on a daemon that predates the setting", () => {
+		settingsMock.mockReturnValue(settings({}));
+		renderSection();
+		expect(screen.queryByRole("switch", { name })).not.toBeInTheDocument();
+	});
+
+	it("reflects the daemon setting and saves a change to it", async () => {
+		updateArchiveOnMergeMock.mockReset();
+		settingsMock.mockReturnValue(settings({ archiveOnMerge: true }));
+		renderSection();
+		const toggle = screen.getByRole("switch", { name });
+		expect(toggle).toBeChecked();
+		await userEvent.click(toggle);
+		expect(updateArchiveOnMergeMock).toHaveBeenCalledWith(false);
 	});
 });

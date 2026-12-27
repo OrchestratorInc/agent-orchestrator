@@ -53,7 +53,14 @@ var toolOutputs = map[string]map[string]any{
 	}),
 	"session_wait": object(map[string]any{
 		"timedOut": boolOut,
-		"sessions": listOf(object(withField(sessionFields, "error", textOut))),
+		"sessions": listOf(object(func() map[string]any {
+			fields := withField(sessionFields, "error", textOut)
+			for _, name := range []string{"taskStatus", "taskId", "reason", "fix", "reply"} {
+				fields[name] = textOut
+			}
+			fields["sessionIds"] = listOf(textOut)
+			return fields
+		}())),
 	}),
 	"pending_list": object(map[string]any{
 		"pending": listOf(object(map[string]any{"requestId": textOut, "activityKind": textOut, "summary": textOut, "detail": anyOut, "createdAt": textOut})),
@@ -68,6 +75,7 @@ var toolOutputs = map[string]map[string]any{
 	"automation_list":   object(map[string]any{"automations": anyOut, "nextCursor": textOut}),
 	"automation_runs":   object(map[string]any{"runs": anyOut, "nextCursor": textOut}),
 	"session_spawn":     sessionOut,
+	"subagent_start":    object(map[string]any{"id": textOut, "title": textOut, "harness": textOut, "model": textOut, "status": textOut, "next": textOut}),
 	"session_send":      object(map[string]any{"ok": boolOut, "sessionId": textOut, "message": textOut}),
 	"session_interrupt": object(map[string]any{"ok": boolOut}),
 	"session_stop": object(map[string]any{
@@ -79,6 +87,7 @@ var toolOutputs = map[string]map[string]any{
 	"session_switch":    object(map[string]any{"status": textOut, "warnings": listOut, "settingsUpdated": boolOut, "stoppedTurn": boolOut}),
 	"pending_respond":   object(map[string]any{"ok": boolOut}),
 	"pr_claim":          object(map[string]any{"ok": boolOut, "sessionId": textOut, "branchChanged": boolOut, "takenOverFrom": listOut}),
+	"session_move":      object(map[string]any{"state": textOut}),
 	"review_trigger":    object(map[string]any{"created": boolOut, "reviews": listOut, "runs": listOut}),
 	"review_cancel":     object(map[string]any{"reviews": listOut}),
 	"automation_create": object(map[string]any{"automation": anyOut}),

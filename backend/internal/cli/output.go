@@ -31,11 +31,13 @@ var jsonRefused = map[string]string{
 	"ao update":                  "it runs the installer, which prints its own progress",
 	"ao triage":                  "it is interactive",
 	"ao artifact":                jsonRefusedGroup,
+	"ao worker":                  jsonRefusedGroup,
 	"ao service":                 jsonRefusedGroup,
 	"ao task":                    jsonRefusedGroup,
 	"ao daemon":                  jsonRefusedInternal,
 	"ao pty-host":                jsonRefusedInternal,
 	"ao chat-host":               jsonRefusedInternal,
+	"ao chat-bridge":             jsonRefusedInternal,
 	"ao browser-host":            jsonRefusedInternal,
 	"ao unreal-provider":         jsonRefusedInternal,
 	"ao agent-process supervise": jsonRefusedInternal,
@@ -43,6 +45,7 @@ var jsonRefused = map[string]string{
 	"ao hooks":                   jsonRefusedInternal,
 	"ao claude-login":            jsonRefusedInternal,
 	"ao codex-login":             jsonRefusedInternal,
+	"ao opencode-v2-auth":        jsonRefusedInternal,
 	"ao review post-github":      jsonRefusedInternal,
 }
 

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -395,6 +396,10 @@ func TestChildSessionAdoptedAgainNamesItsMessagesApart(t *testing.T) {
 }
 
 func TestChildSessionNotLoadedForALaunchThatFailed(t *testing.T) {
+	synctest.Test(t, testChildSessionNotLoadedForALaunchThatFailed)
+}
+
+func testChildSessionNotLoadedForALaunchThatFailed(t *testing.T) {
 	records := newChildSessionRecords()
 	records.record(childTestParent, "call-launch", "child-1")
 	agent, conv, _ := startWithChildSessions(t, records.sessions())
@@ -454,6 +459,10 @@ func TestChildSessionToolCallsKeepApartAcrossSessions(t *testing.T) {
 // started it is looked up. Its history was shown then, and a replay now would
 // run into what it says live, so it is not loaded again.
 func TestChildSessionFoundStreamingWhileItsLaunchIsLookedUpIsNotLoaded(t *testing.T) {
+	synctest.Test(t, testChildSessionFoundStreamingWhileItsLaunchIsLookedUpIsNotLoaded)
+}
+
+func testChildSessionFoundStreamingWhileItsLaunchIsLookedUpIsNotLoaded(t *testing.T) {
 	records := newChildSessionRecords()
 	records.record(childTestParent, "call-launch", "child-1")
 	sessions := records.sessions()
@@ -600,6 +609,10 @@ func TestChildSessionAdoptionThatFailsLeavesTheChildToTheFinder(t *testing.T) {
 // A load that fails is tried again, and the replay names the child's messages
 // as a first load does.
 func TestChildSessionLoadThatFailsIsTriedAgain(t *testing.T) {
+	synctest.Test(t, testChildSessionLoadThatFailsIsTriedAgain)
+}
+
+func testChildSessionLoadThatFailsIsTriedAgain(t *testing.T) {
 	records := newChildSessionRecords()
 	records.record(childTestParent, "call-launch", "child-1")
 	agent, conv, _ := startWithChildSessions(t, records.sessions())

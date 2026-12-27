@@ -63,7 +63,7 @@ class File {
 	get exists() {
 		return disk.has(this.uri);
 	}
-	write(content: string | Uint8Array) {
+	writeSync(content: string | Uint8Array) {
 		// Distinct, increasing times even within one millisecond, so the newest is known.
 		lastModified = Math.max(Date.now(), lastModified + 1);
 		const bytes = typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);

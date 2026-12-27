@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -18,10 +19,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
-// commandTimeout bounds a mutating daemon call. Calls do real work (tmux
+// commandTimeout bounds a mutating daemon call. Calls do real work (terminal
 // launch, hook install), so it is generous compared to the status probe
 // timeout. A spawn or a restore runs the project's Setup and has no client
 // timeout (postSetupJSON).
@@ -33,7 +35,11 @@ const maxDrainedBodyBytes = 4 << 10
 
 const agentTokenEnv = "AO_TOKEN"
 
-type rawResponse struct{ body []byte }
+type rawResponse struct {
+	body []byte
+	// succeeded is set once the daemon answered 2xx, even if reading body failed.
+	succeeded bool
+}
 
 const maxRawResponseBytes = 64 << 20
 
@@ -349,7 +355,9 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		}
 	}
 	send := c.sendToDaemon
-	if c.onCloud() {
+	if c.local != nil {
+		send = c.local.send
+	} else if c.onCloud() && !c.daemonHosted() {
 		send = c.sendToCloud
 	} else if c.host != "" {
 		send = c.sendToHost
@@ -367,6 +375,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
 	}
 	if raw, ok := out.(*rawResponse); ok {
+		raw.succeeded = true
 		raw.body, err = io.ReadAll(io.LimitReader(resp.Body, maxRawResponseBytes+1))
 		if err == nil && len(raw.body) > maxRawResponseBytes {
 			return fmt.Errorf("the response is over %d MiB; narrow the request", maxRawResponseBytes>>20)
@@ -462,10 +471,27 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 
 var errNotDelivered = errors.New("nothing was sent")
 
+func (c *commandContext) daemonHosted() bool {
+	cfg, err := config.Load()
+	if err != nil {
+		return false
+	}
+	info, err := runfile.Read(cfg.RunFilePath)
+	return err == nil && info != nil && info.Hosted
+}
+
 // sendToHost calls --host's daemon at the address and token the account lists
 // for it. A refused token, another machine at the address, or an address that
 // stopped answering is retried once if the account now lists it differently.
 func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	if c.daemonHosted() {
+		headers = maps.Clone(headers)
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers[caller.HostHeader] = c.host
+		return c.sendToDaemon(ctx, method, path, payload, headers, timeout)
+	}
 	host, err := c.pinHost(ctx, false)
 	if err != nil {
 		return nil, err
@@ -512,30 +538,20 @@ func (c *commandContext) callHost(ctx context.Context, host accountHost, method,
 	return resp, nil
 }
 
-func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, base string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/identity", http.NoBody)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req) // #nosec G704 -- the address is one the signed-in account lists for this machine.
-	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: errors.Join(errNotDelivered, err)}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == 530 {
+func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, _ string) error {
+	err := hostcall.CheckIdentity(ctx, client, hostcall.Host(host))
+	var unreachable *hostcall.UnreachableError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &unreachable) && unreachable.Offline:
 		return daemonUnavailableError{message: host.Label + " is offline", cause: errNotDelivered}
-	}
-	var identity struct {
-		HostID     string `json:"hostId"`
-		APIVersion int    `json:"apiVersion"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxDrainedBodyBytes)).Decode(&identity) != nil || identity.HostID != host.HostID {
-		return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
-	}
-	if identity.APIVersion != 1 {
+	case unreachable != nil:
+		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, unreachable.Err), cause: errors.Join(errNotDelivered, unreachable.Err)}
+	case errors.Is(err, hostcall.ErrIncompatible):
 		return fmt.Errorf("%s runs an Orchestrator version this ao cannot talk to; update both to the same release", host.Label)
 	}
-	return nil
+	return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
 }
 
 var aoCommandHint = regexp.MustCompile("`ao [^`]+`")

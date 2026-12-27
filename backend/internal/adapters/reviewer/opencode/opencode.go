@@ -9,6 +9,7 @@ import (
 	"time"
 
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	workeragentv2 "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/agentrestore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -41,6 +42,7 @@ func (r *Reviewer) InvalidateBinaryResolution() {
 var _ ports.Reviewer = (*Reviewer)(nil)
 var _ ports.ReviewerCanceller = (*Reviewer)(nil)
 var _ ports.ReviewerRestorer = (*Reviewer)(nil)
+var _ ports.ReviewerPromptReadinessProvider = (*Reviewer)(nil)
 
 // ReviewCommand launches the reviewer with an inline permission policy that
 // permits inspection and the two reporting commands while denying edits and
@@ -112,8 +114,12 @@ func (r *Reviewer) ReviewMessage(_ context.Context, inv ports.ReviewInvocation) 
 
 // ReviewRestoreCommand resumes the reviewer OpenCode conversation captured
 // from hooks, reapplying the same read-only reviewer config as a fresh launch.
+// OpenCode ignores --prompt when it resumes a session, so a pending run's task
+// is typed after the TUI is ready instead.
 func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, bool, error) {
-	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{Permissions: ports.PermissionModeAuto})
+	restoreInv := inv
+	restoreInv.Prompt = ""
+	cmd, ok, err := agentrestore.Command(ctx, r.agent, restoreInv, agentrestore.Options{Permissions: ports.PermissionModeAuto})
 	if err != nil || !ok {
 		return cmd, ok, err
 	}
@@ -122,7 +128,48 @@ func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInv
 		return ports.ReviewCommandSpec{}, false, err
 	}
 	cmd.Env = map[string]string{"OPENCODE_CONFIG_CONTENT": config}
+	if strings.TrimSpace(inv.RunID) != "" {
+		cmd.InitialMessage = inv.Prompt
+	}
 	return cmd, true, nil
+}
+
+// ReviewPromptReadinessHints holds a restored reviewer's task until its prompt
+// box names AO's reviewer agent. Delivery stays best-effort: when the marker
+// never shows, the task is typed once the wait ends.
+func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.PromptReadinessHints, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.PromptReadinessHints{}, err
+	}
+	return ports.PromptReadinessHints{
+		InitialDelay:        500 * time.Millisecond,
+		MatchRenderedScreen: matchReviewerFooter,
+		PollInterval:        250 * time.Millisecond,
+		Timeout:             45 * time.Second,
+		Lines:               200,
+		RenderedScreen:      true,
+	}, nil
+}
+
+// matchReviewerFooter recognizes the prompt box's metadata row, which sits
+// directly above its bottom edge and reads "Agent · model" ("Agent auto ·
+// model" in auto mode). A previous turn's label elsewhere on the screen is not
+// proof that the prompt box is up.
+func matchReviewerFooter(reviewerID, screen string) bool {
+	agent := workeragentv2.SessionAgentLabel(reviewerID)
+	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
+	for i := len(lines) - 1; i > 0; i-- {
+		if !strings.HasPrefix(strings.TrimLeft(lines[i], " \t"), "╹▀") {
+			continue
+		}
+		body, ok := strings.CutPrefix(strings.TrimLeft(lines[i-1], " \t"), "┃")
+		if !ok {
+			return false
+		}
+		name, model, ok := strings.Cut(strings.TrimSpace(body), "·")
+		return ok && strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(name), " auto")) == agent && strings.TrimSpace(model) != ""
+	}
+	return false
 }
 
 // ReviewCancel stops the active OpenCode reviewer turn while preserving the

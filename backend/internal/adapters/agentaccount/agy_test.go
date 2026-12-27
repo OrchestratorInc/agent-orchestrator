@@ -105,6 +105,9 @@ func TestAgyLimitsParsing(t *testing.T) {
 		w.UsedPercent != 0 || w.ResetsAt != nil {
 		t.Fatalf("window[3] = %+v, want nil ResetsAt for epoch zero", w)
 	}
+	if limits.AutoResumeResetsAt == nil || limits.AutoResumeResetsAt.Format(time.RFC3339) != "2026-11-30T17:00:00Z" {
+		t.Fatalf("AutoResumeResetsAt = %v, want 2026-11-30T17:00:00Z", limits.AutoResumeResetsAt)
+	}
 }
 
 func TestAgyLimitsIncompleteAndSingleGroup(t *testing.T) {
@@ -128,11 +131,24 @@ func TestAgyLimitsIncompleteAndSingleGroup(t *testing.T) {
 	if len(limits.Windows) != 2 {
 		t.Fatalf("len(Windows) = %d, want 2: %+v", len(limits.Windows), limits.Windows)
 	}
-	if limits.Windows[0].Label != "2h" || limits.Windows[0].DurationMinutes != 120 || limits.Windows[0].UsedPercent != 50 {
-		t.Fatalf("window[0] = %+v, want 2h at 50%% without single-group prefix", limits.Windows[0])
+	if limits.Windows[0].Label != "2h" || limits.Windows[0].DurationMinutes != 120 || limits.Windows[0].UsedPercent != 50 || limits.Windows[0].Scope != "Gemini" {
+		t.Fatalf("window[0] = %+v, want 2h at 50%% without single-group prefix and Gemini scope", limits.Windows[0])
 	}
-	if limits.Windows[1].Label != "Weekly" || limits.Windows[1].UsedPercent != 0 {
-		t.Fatalf("window[1] = %+v, want clamped Weekly at 0%%", limits.Windows[1])
+	if limits.Windows[1].Label != "Weekly" || limits.Windows[1].UsedPercent != 0 || limits.Windows[1].Scope != "Gemini" {
+		t.Fatalf("window[1] = %+v, want clamped Weekly at 0%% with Gemini scope", limits.Windows[1])
+	}
+	zero := 0.0
+	singleFull := agyUsageData{
+		Groups: []agyUsageGroup{{
+			Name:    "Gemini Models",
+			Buckets: []agyUsageBucket{{ID: "gemini-weekly", Window: "weekly", RemainingFraction: &zero, ResetTime: "2026-12-02T00:00:00Z"}},
+		}},
+	}.limits(now)
+	if singleFull.AutoResumeResetFor(domain.AgentAccountProviderAgy, "claude-opus-5-5-high", now) != nil {
+		t.Fatalf("single Gemini group leaked reset to Claude model: %+v", singleFull.Windows)
+	}
+	if got := singleFull.AutoResumeResetFor(domain.AgentAccountProviderAgy, "gemini-4-neon-xhigh", now); got == nil || got.Format(time.RFC3339) != "2026-12-02T00:00:00Z" {
+		t.Fatalf("single Gemini group reset = %v, want 2026-12-02T00:00:00Z", got)
 	}
 }
 

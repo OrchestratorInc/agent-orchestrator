@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { backOr } from "../lib/backNavigation";
 import { RenderViewer } from "../lib/chat/RenderViewer";
-import { isRenderPath } from "../lib/chat/renderFrameModel";
+import { isLoadableRenderPath } from "../lib/chat/renderFrameModel";
 import { HostScope } from "../lib/store";
 import type { Theme } from "../lib/theme";
 import { useThemedStyles } from "../lib/ThemeProvider";
@@ -36,8 +36,9 @@ function RenderViewerPage() {
 		<>
 			<Stack.Screen options={{ title: pageTitle }} />
 			{headerItems}
-			{/* A link can name any path; only a session's rendered page loads here. */}
-			{path && isRenderPath(path) ? (
+			{/* A link can name any path; only a machine session's rendered page, or a
+			    cloud page its own conversation named, loads here. */}
+			{path && isLoadableRenderPath(path) ? (
 				<View style={[styles.page, { paddingTop: glassInset }]}><RenderViewer path={path} title={pageTitle} /></View>
 			) : (
 				<View style={styles.center}>

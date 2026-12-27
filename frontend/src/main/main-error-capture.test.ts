@@ -128,7 +128,7 @@ describe("daemon failure reporting", () => {
 		reportDaemonFailure({ state: "ready" }, { state: "error", code: "exited", exitCode: 7 });
 		reportDaemonFailure({ state: "ready" }, { state: "stopped", code: "exited", exitCode: 1, exitReason: "store_open_failed" });
 		reportDaemonFailure({ state: "ready" }, { state: "stopped", code: "exited", exitCode: 3221225477, exitReason: "crashed" });
-		expect(sink.mock.calls.map(([event]) => event)).toEqual([
+		expect(sink.mock.calls.map(([{ callSite: _callSite, ...event }]) => event)).toEqual([
 			{ category: "daemon", reason: "exited", detail: "signal:SIGKILL" },
 			{ category: "daemon", reason: "exited", detail: "code:7" },
 			{ category: "daemon", reason: "exited", detail: "code:1:store_open_failed" },

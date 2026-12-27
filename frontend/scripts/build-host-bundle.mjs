@@ -13,8 +13,7 @@ export function buildHostBundle({ source = frontendRoot, output = join(source, "
 	const acpRuntime = join(source, "resources", "acp-runtime");
 	const node = join(acpRuntime, "node", "bin/node");
 	const adapter = join(acpRuntime, "node_modules", "@agentclientprotocol", "claude-agent-acp", "dist", "index.js");
-	const tmux = join(source, "tmux");
-	for (const file of [daemon, chatHost, mcp, node, adapter, join(tmux, "bin", "tmux")]) {
+	for (const file of [daemon, chatHost, mcp, node, adapter]) {
 		if (!existsSync(file) || !statSync(file).isFile()) throw new Error(`Headless bundle requires ${file}`);
 	}
 
@@ -28,8 +27,7 @@ export function buildHostBundle({ source = frontendRoot, output = join(source, "
 		cpSync(chatHost, join(resources, "daemon", "ao-chat-host"));
 		cpSync(mcp, join(resources, "daemon", "ao-mcp"));
 		cpSync(acpRuntime, join(resources, "acp-runtime"), { recursive: true, verbatimSymlinks: true });
-		cpSync(tmux, join(resources, "tmux"), { recursive: true });
-		for (const file of ["daemon/ao", "daemon/ao-chat-host", "daemon/ao-mcp", "acp-runtime/node/bin/node", "tmux/bin/tmux"]) chmodSync(join(resources, file), 0o755);
+		for (const file of ["daemon/ao", "daemon/ao-chat-host", "daemon/ao-mcp", "acp-runtime/node/bin/node"]) chmodSync(join(resources, file), 0o755);
 		const temporary = join(staging, "host.tar.gz");
 		execFileSync("tar", ["-czf", temporary, "-C", staging, "resources"], { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } });
 		renameSync(temporary, archive);

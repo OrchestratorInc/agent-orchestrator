@@ -59,6 +59,7 @@ export function CliLinkSettings() {
 	return (
 		<div className="flex w-full flex-col">
 			<SettingsRow
+				activatesControl={false}
 				label={t("settings.cliLink.label")}
 				description={
 					<>

@@ -14,10 +14,7 @@ import {
 	skipOnboardingStep,
 	useOnboardingActivation,
 } from "../../lib/onboarding-telemetry";
-import { closeIntroChat, introChatMounted, introChatOpen, openIntroChat } from "../../lib/intro-chat";
-import { CHAT_FIRST_EXPERIMENT, assignOnboardingVariant, recordOnboardingExposure } from "../../lib/onboarding-experiment";
 import type { OnboardingProjectEntry } from "../../lib/onboarding-telemetry-schema";
-import { captureRendererEvent, experimentCohort, onboardingChatKillSwitchOff } from "../../lib/telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 
@@ -60,8 +57,8 @@ const CHAT_ROUTE = /(^|\/)sessions?\/[^/]+|^\/new(\/|$)/;
 // `startedAt`: when setup finished, for the activation window. `replay`:
 // started by a Developer Mode replay, which lasts one launch. `addProjectOpen`:
 // Add Project was opened for the person and they haven't closed it yet.
-// `entry`: where a first project is expected from (the chat's buttons, the
-// Add Project dialog), for tour_project's `entry`.
+// `entry`: where a first project is expected from (the Add Project dialog),
+// for tour_project's `entry`.
 // A per-viewer convenience, so localStorage (the key predates the rename).
 type FunnelState = {
 	step: FunnelStep;
@@ -98,7 +95,7 @@ function readState(): FunnelState | null {
 			// A run stored before the window was tracked starts it now.
 			startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : Date.now(),
 			projectId: typeof parsed.projectId === "string" ? parsed.projectId : undefined,
-			entry: parsed.entry === "chat" || parsed.entry === "chat_agent" || parsed.entry === "dialog" ? parsed.entry : undefined,
+			entry: parsed.entry === "dialog" ? parsed.entry : undefined,
 		};
 	} catch {
 		return null;
@@ -136,22 +133,13 @@ function moveOn(from: FunnelStep, patch: Partial<FunnelState> = {}) {
 	// The project step records where its project came from (a clone, a local
 	// folder, one that was already there).
 	const projectId = patch.projectId;
-	// and how the person got there: the chat's buttons, the chat's agent (a
-	// project added while the chat was open, not through Add Project), the Add
-	// Project dialog, or anything else.
-	const fromFlow = useUiStore.getState().projectCreationPending;
+	// and how the person got there: the Add Project dialog, or anything else.
 	const extra = from === "project"
 		? {
 			project_source: onboardingProjectSource(projectId, !projectId || !(state.known ?? []).includes(projectId)),
-			entry: state.entry ?? (introChatOpen() && !fromFlow ? "chat_agent" : "other"),
+			entry: state.entry ?? "other",
 		}
 		: {};
-	// A project ends the chat. The chat closes itself for a project its agent
-	// added (it opens the new orchestrator); anything else closes it here.
-	if (from === "project" && introChatOpen() && (fromFlow || !introChatMounted())) {
-		reportOnboardingStep("intro_chat", "completed");
-		closeIntroChat();
-	}
 	// A step can end before its view effect runs (restored on a page already
 	// past it), so its view is reported first.
 	ensureOnboardingStepViewed(FUNNEL_STEP[from], VARIANT);
@@ -187,47 +175,22 @@ export function startFirstTaskFunnel({ replay = false, addProjectOpen = false }:
 	});
 }
 
-/** Where the first project is now expected from, while the funnel waits for one. */
-export function setFunnelEntry(entry: "chat" | "chat_agent" | "dialog") {
-	if (state?.step !== "project") return;
-	setState({ ...state, entry });
-}
-
-/** Today's landing: Add Project open over Home, the funnel measuring the dialog. */
-export function openAddProjectForFunnel() {
-	if (state?.step === "project") setState({ ...state, addProjectOpen: true, entry: "dialog" });
-	else startFirstTaskFunnel({ addProjectOpen: true });
-	useUiStore.getState().requestCreateProject();
-}
-
 /**
- * Where onboarding lands once its pages are done: Home, with the funnel
- * started and either Add Project open (control) or the chat-first test's chat
- * (docs/onboarding.md). A skipped setup has no harness to run a project's
- * agents with, so it lands on Home without either. Replays and installs that
- * already have a project are not in the test and get Add Project, unless
- * the person imported projects during setup: then Home alone, the funnel
- * waiting for one of them (or a new one) to be opened.
+ * Where onboarding lands once its pages are done. A new install (no project,
+ * no import, not a replay) gets the New session page; replays and installs
+ * that already have a project get Home with Add Project open, unless the
+ * person imported projects during setup: then Home alone, the funnel waiting
+ * for one of them (or a new one) to be opened. A skipped setup has no harness
+ * to run agents with, so it lands on Home with no funnel.
  */
 export async function landAfterSetup(
-	navigateHome: () => Promise<unknown>,
+	navigate: (to: "/" | "/new") => Promise<unknown>,
 	{ skipped, replay, hasProject = false, imported = false }: { skipped: boolean; replay: boolean; hasProject?: boolean; imported?: boolean },
 ) {
-	await navigateHome();
+	const fresh = !skipped && !replay && !hasProject && !imported;
+	await navigate(fresh ? "/new" : "/");
 	if (skipped) return;
-	if (!replay && !hasProject && !imported) {
-		const { assignment, first } = recordOnboardingExposure(assignOnboardingVariant(experimentCohort(), onboardingChatKillSwitchOff()));
-		// Once per install: a second landing (there should be none) is not re-exposed.
-		if (first) {
-			void captureRendererEvent("ao.onboarding.experiment_exposed", { experiment: CHAT_FIRST_EXPERIMENT, ...assignment });
-			if (assignment.variant === "chat") {
-				startFirstTaskFunnel();
-				openIntroChat();
-				return;
-			}
-		}
-	}
-	if (imported) {
+	if (fresh || imported) {
 		startFirstTaskFunnel({ replay });
 		return;
 	}
