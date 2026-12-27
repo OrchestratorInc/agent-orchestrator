@@ -420,10 +420,12 @@ func (s *Service) RemoveProviderKey(ctx context.Context, name, expectedRevision 
 	if _, ok := providerKeyCatalog[name]; !ok {
 		return ProviderKey{}, unknownProviderKey(name)
 	}
+	before, _ := providerkeys.Load(s.dataDir)
 	withdrawFailed, err := s.removeProviderKey(ctx, name, expectedRevision)
+	after, loadErr := providerkeys.Load(s.dataDir)
 	// A failure after the key itself was deleted still changes sign-ins.
-	keys, _ := providerkeys.Load(s.dataDir)
-	if observer, ok := s.agents.(providerKeyRemovalObserver); ok && (err == nil || keys[name] == "") {
+	deleted := loadErr == nil && before[name] != "" && after[name] == ""
+	if observer, ok := s.agents.(providerKeyRemovalObserver); ok && (err == nil || deleted) {
 		observer.ProviderKeyRemoved()
 	}
 	if err != nil {

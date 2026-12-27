@@ -499,6 +499,42 @@ type keyRemovalResolver struct {
 
 func (r *keyRemovalResolver) ProviderKeyRemoved() { r.removals++ }
 
+func TestFailedRemovalResetsReadinessOnlyWhenTheKeyIsGone(t *testing.T) {
+	stubDeviceEnvironment(t)
+	t.Setenv("LLM_API_KEY", "")
+	t.Setenv("LLM_MODEL", "")
+	dir := t.TempDir()
+	login := NewWithAgentResolver(foundExecutable("openhands"), nil, nil, dir)
+	if _, err := login.StartLoginWithOptions(t.Context(), "openhands", "env_LLM_API_KEY", "test-secret", LoginOptions{Model: "openai/gpt-5", Device: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &keyRemovalResolver{}
+	svc := NewWithAgentResolver(nil, resolver, nil, dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	unpublishProviderKey = func(_ context.Context, name, _ string) error {
+		if name == "LLM_MODEL" {
+			cancel()
+		}
+		return nil
+	}
+	remove := func(ctx context.Context, revision string) {
+		t.Helper()
+		if _, err := svc.RemoveProviderKey(ctx, "LLM_API_KEY", revision); err == nil {
+			t.Fatal("removal succeeded, want an error")
+		}
+		if resolver.removals != 1 {
+			t.Fatalf("readiness resets = %d, want only the one for the deleted key", resolver.removals)
+		}
+	}
+	remove(ctx, "")
+	remove(t.Context(), "stale-revision")
+	if err := os.WriteFile(filepath.Join(dir, "provider-api-keys.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remove(t.Context(), "")
+}
+
 func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
 	stubDeviceEnvironment(t)
 	var unpublished []string
