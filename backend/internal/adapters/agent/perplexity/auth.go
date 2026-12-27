@@ -50,13 +50,19 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	case "connected":
 		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_connected"))
 	}
-	identity.Usage = <-usage
+	select {
+	case identity.Usage = <-usage:
+	case <-usageCtx.Done():
+	}
 	return status, identity, steps, nil
 }
 
 // accountUsage reads the text output because only it covers every kind of plan.
 func accountUsage(ctx context.Context, binary string) string {
-	output, err := process.CommandContext(ctx, binary, "computer", "usage", "--non-interactive").Output()
+	cmd := process.CommandContext(ctx, binary, "computer", "usage", "--non-interactive")
+	process.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = 100 * time.Millisecond
+	output, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

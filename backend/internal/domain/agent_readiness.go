@@ -226,6 +226,8 @@ func (a AgentAccountIdentity) Merge(other AgentAccountIdentity) AgentAccountIden
 // deliverable email address.
 const maxAccountIdentityRunes = 254
 
+const maxAccountUsageRunes = 1000
+
 // Sanitized trims each field, drops values with control characters or past
 // the length bound, and returns nil when nothing displayable remains.
 func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
@@ -234,7 +236,7 @@ func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
 		Name:         displayAccountField(a.Name),
 		Organization: displayAccountField(a.Organization),
 		Plan:         displayAccountField(a.Plan),
-		Usage:        displayAccountField(a.Usage),
+		Usage:        displayAccountText(a.Usage, maxAccountUsageRunes),
 		Provider:     displayAccountField(a.Provider),
 	}
 	switch a.Method {
@@ -259,8 +261,12 @@ func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
 }
 
 func displayAccountField(value string) string {
+	return displayAccountText(value, maxAccountIdentityRunes)
+}
+
+func displayAccountText(value string, maxRunes int) string {
 	value = strings.TrimSpace(value)
-	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > maxAccountIdentityRunes {
+	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > maxRunes {
 		return ""
 	}
 	for _, r := range value {
