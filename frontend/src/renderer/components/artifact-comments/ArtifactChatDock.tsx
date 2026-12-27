@@ -85,13 +85,24 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 	const currentDraft = () => useDockDrafts.getState()[draftKey] ?? emptyDraft;
 	const [accepted, setAccepted] = useState<DockDraft>();
 	const { text, status } = draft;
-	const failed = draft.status === "error" ? draft.failed : undefined;
+	const failure = draft.status === "error" ? draft : undefined;
 	const sending = status === "sending";
 	const notes = useSessionArtifactNotes(sessionId, hostId);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
 	// Read from storage when the notes change (a message carrying some marks them), not per keystroke.
 	const held = useMemo(() => heldArtifactNoteIds(sessionId, hostId), [hostId, notes, sessionId]);
 	const sendable = notes.some((entry) => entry.notes.some((note) => !held.has(note.id)));
+	const retryIds = failure?.failed?.ids;
+	const hasFailedNotes = retryIds && notes.some((entry) => entry.notes.some((note) => retryIds.has(note.id)));
+	const alert = failure?.failed && !failure.failed.text && !hasFailedNotes ? undefined : failure;
+	const failed = alert?.failed;
+	const discard = () => {
+		if (alert?.uncertain && failed && hasFailedNotes) {
+			saveDraft({ ...alert, failed: { ...failed, text: "" } });
+		} else {
+			saveDraft({ status: "idle", text });
+		}
+	};
 	const canSend = !sending && !failed && (sendable || Boolean(text.trim()));
 	const submit = async (retry?: FailedMessage) => {
 		if (currentDraft() !== draft || (!retry && !canSend)) return;
@@ -125,9 +136,10 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 			const current = currentDraft().text;
 			const error = carried || !typed ? sendErrorMessage(sendError, t) : apiErrorMessage(sendError, t("remote.sendFailed"));
 			const ids = carried ? new Set(carried.ids) : typed ? new Set<string>() : available;
-			const failed = current ? { text: submitted, ids } : undefined;
+			const failed = retry ?? (current ? { text: submitted, ids } : undefined);
 			const uncertain = sendError instanceof MaybeSentError || cloudMaybeSent(sendError);
-			saveDraft({ status: "error", text: current || submitted, error, failed, uncertain });
+			const priorWarning = retry && alert?.uncertain ? alert : undefined;
+			saveDraft({ status: "error", text: failed ? current : submitted, error: priorWarning?.error ?? error, failed, uncertain: uncertain || Boolean(priorWarning) });
 		}
 	};
 	return (
@@ -149,7 +161,7 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 					aria-label={t("sideChat.messageTheAgent")}
 					className="board-scrollbar max-h-32 min-h-8 min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 font-sans text-control leading-5 text-foreground outline-none field-sizing-content placeholder:text-muted-foreground"
 					onChange={(event) => {
-						const keep = sending || (draft.status === "error" && (draft.failed || draft.uncertain));
+						const keep = sending || failed || alert?.uncertain;
 						saveDraft({ ...(keep ? draft : emptyDraft), text: event.target.value });
 					}}
 					onKeyDown={(event) => {
@@ -168,15 +180,15 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 					<ArrowUp aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</div>
-			{draft.status === "error" ? (
+			{alert ? (
 				<div className="px-1 text-xs" role="alert">
-					<p className="text-error">{draft.error}</p>
+					<p className="text-error">{alert.error}</p>
 					{failed ? (
 						<>
 							<p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-foreground">{failed.text}</p>
 							<div className="flex gap-2">
 								<Button onClick={() => void submit(failed)} size="xs" type="button" variant="secondary">{t("artifactComments.retry")}</Button>
-								<Button onClick={() => saveDraft({ status: "idle", text })} size="xs" type="button" variant="ghost">{t("files.discardChanges")}</Button>
+								{failed.text || !alert.uncertain ? <Button onClick={discard} size="xs" type="button" variant="ghost">{t("files.discardChanges")}</Button> : null}
 							</div>
 						</>
 					) : null}

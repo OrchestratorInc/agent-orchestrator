@@ -115,6 +115,50 @@ describe("ArtifactChatDock", () => {
 		await userEvent.clear(input);
 	});
 
+	it("keeps a separate retry scoped after the newer draft is cleared and retry fails", async () => {
+		const first = Promise.withResolvers<void>();
+		const retry = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise).mockResolvedValue(undefined);
+		render(<Dock send={send} />);
+		const input = screen.getByRole("textbox");
+		await userEvent.type(input, "Review this{Enter}Next draft");
+		await act(async () => first.reject(new Error("Stopped")));
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await userEvent.clear(input);
+		act(() => {
+			useArtifactCommentsStore.getState().add(KEY, { sessionId: "sess-dock", name: "plan.md", path: "plan.md" }, { place: { kind: "file" }, feedback: "Keep the title" });
+		});
+		await act(async () => retry.reject(new Error("Stopped")));
+		expect(input).toHaveValue("");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(send.mock.calls[2]![0]).toBe(send.mock.calls[0]![0]);
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.comments.map((note) => note.feedback)).toEqual(["Keep the title"]);
+	});
+
+	it("keeps uncertain notes separate in both docks after discarding failed text", async () => {
+		const first = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+		const one = within(render(<Dock send={send} />).container);
+		const two = within(render(<Dock send={send} />).container);
+		await userEvent.type(one.getByRole("textbox"), "Review this{Enter}");
+		await userEvent.type(two.getByRole("textbox"), "Next draft");
+		await act(async () => first.reject(new CloudCpError("No answer", { status: 0 })));
+		await userEvent.click(one.getByRole("button", { name: "Discard" }));
+		await userEvent.type(two.getByRole("textbox"), "!{Enter}");
+		for (const dock of [one, two]) {
+			expect(dock.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+			expect(dock.getByRole("alert")).not.toHaveTextContent("Review this");
+			expect(dock.getByRole("button", { name: "Send message" })).toBeDisabled();
+		}
+		expect(send).toHaveBeenCalledOnce();
+		await userEvent.click(two.getByRole("button", { name: "Retry" }));
+		const parsed = parseArtifactCommentMessage(send.mock.calls[1]![0])!;
+		expect(parsed.message).toBe("");
+		expect(parsed.batch.comments.map((comment) => comment.feedback)).toEqual(["Say which Friday"]);
+		expect(one.getByRole("textbox")).toHaveValue("Next draft!");
+		await userEvent.clear(one.getByRole("textbox"));
+	});
+
 	it("sends notes alone, and typed text alone", async () => {
 		const send = vi.fn(async (_message: string) => {});
 		render(<Dock send={send} />);
