@@ -71,12 +71,12 @@ export function createDesktopVoiceProvider(
 		return microphoneGranted;
 	}
 
-	async function startPhone(started: number, cb: VoiceCallbacks, opts?: { mode?: VoiceMode }, failed?: { cfg: ServerConfig; reason?: string }) {
+	async function startPhone(started: number, cb: VoiceCallbacks, opts?: { mode?: VoiceMode }, failed?: { cfg: ServerConfig; reason?: string; loading: boolean }) {
 		if (!device.available()) return cb.onError(failed?.reason ?? "Speech recognition is unavailable on this phone.");
 		const granted = await device.requestPermission();
 		if (started !== generation) return;
 		if (!granted) {
-			if (failed?.reason) unreachable = { cfg: failed.cfg, until: Date.now() + UNREACHABLE_RETRY_MS };
+			if (failed && !failed.loading) unreachable = { cfg: failed.cfg, until: Date.now() + UNREACHABLE_RETRY_MS };
 			return cb.onDenied();
 		}
 		return device.start(cb, opts);
@@ -271,7 +271,7 @@ export function createDesktopVoiceProvider(
 				if (started !== generation) return;
 				if (!run.opened) unreachable = { cfg, until: Date.now() + UNREACHABLE_RETRY_MS };
 				release(run);
-				return startPhone(started, cb, opts, { cfg, reason: run.lost });
+				return startPhone(started, cb, opts, { cfg, reason: run.lost, loading: warming === cfg });
 			}
 			if (active !== run) return;
 			run.ready = true;

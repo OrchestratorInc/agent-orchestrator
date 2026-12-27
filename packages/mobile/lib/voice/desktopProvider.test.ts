@@ -199,7 +199,11 @@ it("reports a denied microphone, and a denied phone recognizer on fallback", asy
 	expect(test.device.start).not.toHaveBeenCalled();
 });
 
-it("asks for phone permission after a busy desktop, then tries the desktop again", async () => {
+it.each([
+	["is busy", 16_000, { type: "error", message: "dictation is busy" }],
+	["cannot use this microphone", 48_000, { type: "listening" }],
+])("asks for phone permission after the desktop %s, then tries the desktop again", async (_name, rate, answer) => {
+	microphone.rate = rate;
 	const test = setup();
 	expect(await test.provider.requestPermission()).toBe(true);
 	vi.mocked(test.device.requestPermission).mockResolvedValue(false);
@@ -207,7 +211,7 @@ it("asks for phone permission after a busy desktop, then tries the desktop again
 	void test.provider.start(test.cb);
 	await settle();
 	Socket.all[0].onopen?.();
-	Socket.all[0].event({ type: "error", message: "dictation is busy" });
+	Socket.all[0].event(answer);
 	await settle();
 	expect(test.cb.onDenied).toHaveBeenCalledOnce();
 	expect(await test.provider.checkPermission()).toBe(false);

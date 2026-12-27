@@ -294,6 +294,20 @@ describe("when microphone access is off", () => {
 		expect(voice.current.error).toBe(DENIED_MESSAGE);
 	});
 
+	it("does not start recording when access is confirmed after the app went to the background", async () => {
+		const { provider, started } = deniedProvider();
+		const voice = mount(provider);
+		await act(async () => voice.current.toggleLatched());
+		let confirm = (_granted: boolean) => {};
+		vi.mocked(provider.checkPermission).mockReturnValueOnce(new Promise((resolve) => { confirm = resolve; }));
+		act(() => voice.current.toggleLatched());
+		act(() => { for (const listener of [...fixtures.appState]) listener("background"); });
+		await act(async () => confirm(true));
+		expect(started).toHaveLength(0);
+		expect(provider.requestPermission).toHaveBeenCalledOnce();
+		expect(voice.current.state).toBe("denied");
+	});
+
 	it("leaves a granted mic alone when the app comes back", async () => {
 		const { provider } = fakeProvider();
 		const voice = mount(provider);

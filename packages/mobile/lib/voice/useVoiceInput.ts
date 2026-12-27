@@ -76,6 +76,7 @@ export function useVoiceInput({
 	const modeRef = useRef<VoiceMode>("push");
 	const pressStartRef = useRef(0);
 	const pressedRef = useRef(false);
+	const deniedRetryRef = useRef(0);
 	// Non-null while a tap is waiting to see if it becomes a double-tap.
 	const tapWindowRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const restartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -183,6 +184,7 @@ export function useVoiceInput({
 				});
 				return;
 			}
+			deniedRetryRef.current++;
 			if (stateRef.current !== "recording" && stateRef.current !== "starting") return;
 			device.abort();
 			modeRef.current = "push";
@@ -209,8 +211,9 @@ export function useVoiceInput({
 	}, [micOpen]);
 
 	const retryDenied = useCallback((start: () => void) => {
+		const retry = ++deniedRetryRef.current;
 		void device.checkPermission().then((granted) => {
-			if (!mountedRef.current || stateRef.current !== "denied") return;
+			if (retry !== deniedRetryRef.current || !mountedRef.current || stateRef.current !== "denied") return;
 			if (!granted) {
 				openSettings();
 				return;
