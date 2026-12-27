@@ -6,9 +6,12 @@ import { CloudCpError } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 
-const { restartSessionAgent, localPost } = vi.hoisted(() => ({ restartSessionAgent: vi.fn(), localPost: vi.fn() }));
+const { restartSessionAgent, localPost, clientForSessionHost } = vi.hoisted(() => {
+	const localPost = vi.fn();
+	return { restartSessionAgent: vi.fn(), localPost, clientForSessionHost: vi.fn(() => ({ POST: localPost })) };
+});
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, baseUrl: "", client: { restartSessionAgent } }) }));
-vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ POST: localPost }) }));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost }));
 vi.mock("../hooks/useCanResumeAgent", () => ({ useCanResumeAgent: (session: WorkspaceSession) => !session.cloud }));
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
 
@@ -26,7 +29,7 @@ function renderControl(initial = cloudSession) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const control = (session: WorkspaceSession) => (
 		<QueryClientProvider client={client}>
-			<ResumeAgentControl session={session} />
+			<ResumeAgentControl session={session} hostId={session.hostId} />
 		</QueryClientProvider>
 	);
 	const { rerender } = render(control(initial));
@@ -36,6 +39,7 @@ function renderControl(initial = cloudSession) {
 beforeEach(() => {
 	restartSessionAgent.mockReset();
 	localPost.mockReset();
+	clientForSessionHost.mockClear();
 });
 
 it.each([
@@ -43,6 +47,7 @@ it.each([
 	["local to Cloud", "fails", localSession, cloudSession],
 	["Cloud to local", "succeeds", cloudSession, localSession],
 	["Cloud to local", "fails", cloudSession, localSession],
+	["between daemon hosts", "succeeds", { ...localSession, hostId: "host-a" }, { ...localSession, hostId: "host-b" }],
 	["between Cloud organizations", "succeeds", cloudSession, { ...cloudSession, cloud: { orgId: "org-2" } }],
 ] as const)("keeps same-ID resumes independent switching %s when the first request %s", async (_direction, result, first, second) => {
 	const user = userEvent.setup();
@@ -56,6 +61,7 @@ it.each([
 		if (session.cloud) {
 			expect(restartSessionAgent).toHaveBeenLastCalledWith(session.cloud.orgId, session.id);
 		} else {
+			expect(clientForSessionHost).toHaveBeenLastCalledWith(session.hostId);
 			expect(localPost).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/resume-agent", {
 				params: { path: { sessionId: session.id } },
 			});
