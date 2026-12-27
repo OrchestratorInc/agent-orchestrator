@@ -734,6 +734,12 @@ func TestARelayedMessageWaitsForTheRunningTurn(t *testing.T) {
 			}, false)
 			return err
 		}},
+		"direct steer": {joins: true, send: func(svc *chatsvc.Service) error {
+			_, err := svc.Steer(ctx, testSession, ports.ChatUserMessage{
+				Text: relayed, ClientMessageID: "steer-1", Origin: domain.MessageOriginHuman, SenderDisplayName: "claude-code on laptop",
+			})
+			return err
+		}},
 	} {
 		for agent, refusal := range map[string]error{"steers": nil, "refuses the steer": ports.ErrChatTurnNotSteerable, "cannot steer": chatsvc.ErrSteerUnsupported} {
 			steers := refusal == nil
@@ -790,5 +796,27 @@ func TestAMentionFromAnotherChatStillGoesFirst(t *testing.T) {
 	}
 	if calls := r.provider.steers(); len(calls) != 1 {
 		t.Fatalf("steers = %+v, want the user's mention to join the running turn", calls)
+	}
+}
+
+func TestARelayedSteerStaysBehindTheUsersWaitingMessage(t *testing.T) {
+	r := newUserFirstRig(t, true)
+	r.provider.onInterrupt = nil
+	r.provider.failWith(ports.ErrChatTurnNotSteerable)
+	r.send(t, questionText, domain.MessageOriginHuman)
+	r.provider.failWith(nil)
+	before := len(r.provider.steers())
+
+	if _, err := r.svc.Steer(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "from a bot", ClientMessageID: "steer-1", Origin: domain.MessageOriginHuman, SenderDisplayName: "bot",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := r.provider.steers(); len(calls) != before {
+		t.Fatalf("steers = %+v, want the relayed one to wait behind the user's message", calls[before:])
+	}
+	r.end(t, 1, domain.TurnStateCompleted)
+	if sent := r.awaitSent(t, 2); sent[1] != questionText {
+		t.Fatalf("provider got %q, want only the user's message next", sent)
 	}
 }
