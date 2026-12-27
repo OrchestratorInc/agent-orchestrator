@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -43,6 +44,12 @@ type spawnedChild struct {
 	// launch is the launch in RecordedUpdate.Launch form: the parent's tool
 	// call id, or a child's tool item for a child a child started.
 	launch string
+	// parent is the session of the child that started this one, empty for a
+	// child of the conversation's own session.
+	parent string
+	// finished is set once the agent says how the child ended; a finished
+	// child may be dropped to make room for a new one.
+	finished bool
 	// message names the child's current message for an agent that sends none,
 	// and messages counts them; said is the current message's text so far,
 	// the report if the child stops there.
@@ -93,21 +100,32 @@ func (c *conversation) spawnedSubagentNotification(raw json.RawMessage) bool {
 		if toolCallID == "" {
 			toolCallID = metaToolCallID(update.Meta)
 		}
-		if toolCallID == "" || len(c.spawned) >= maxSpawnedChildren {
+		if toolCallID == "" {
 			c.mu.Unlock()
 			return true
 		}
-		launch := toolCallID
+		if existing := c.spawned[update.Child]; existing != nil {
+			existing.finished = false
+			c.mu.Unlock()
+			return true
+		}
+		if len(c.spawned) >= maxSpawnedChildren {
+			c.reclaimFinishedSpawnedLocked(notification.SessionID)
+			if len(c.spawned) >= maxSpawnedChildren {
+				c.mu.Unlock()
+				return true
+			}
+		}
+		child := &spawnedChild{launch: toolCallID}
 		if parentChild != nil {
 			// A child's launch is the child's own tool call, filed under it.
-			launch = "subagent-tool:" + lengthPrefixedTuple(notification.SessionID, toolCallID)
+			child.launch = "subagent-tool:" + lengthPrefixedTuple(notification.SessionID, toolCallID)
+			child.parent = notification.SessionID
 		}
 		if c.spawned == nil {
 			c.spawned = map[string]*spawnedChild{}
 		}
-		if c.spawned[update.Child] == nil {
-			c.spawned[update.Child] = &spawnedChild{launch: launch}
-		}
+		c.spawned[update.Child] = child
 		c.mu.Unlock()
 		return true
 	}
@@ -121,6 +139,7 @@ func (c *conversation) spawnedSubagentNotification(raw json.RawMessage) bool {
 		c.mu.Unlock()
 		return true
 	}
+	child.finished = true
 	end := RecordedUpdate{Launch: child.launch, Child: update.Child, Run: update.Child, End: &RecordedEnd{
 		ID: update.Child, Status: status, Report: strings.TrimSpace(child.said),
 	}}
@@ -132,8 +151,23 @@ func (c *conversation) spawnedSubagentNotification(raw json.RawMessage) bool {
 	return true
 }
 
-// maxSpawnedChildren caps the children one conversation follows.
+// maxSpawnedChildren caps the children one conversation follows at once.
 const maxSpawnedChildren = 256
+
+// reclaimFinishedSpawnedLocked drops the children that have ended, except one
+// that started a child still running, or the one announcing a child now, whose
+// announcements arrive on its session. The caller holds mu.
+func (c *conversation) reclaimFinishedSpawnedLocked(announcing string) {
+	parents := map[string]bool{announcing: true}
+	for _, child := range c.spawned {
+		if !child.finished && child.parent != "" {
+			parents[child.parent] = true
+		}
+	}
+	maps.DeleteFunc(c.spawned, func(session string, child *spawnedChild) bool {
+		return child.finished && !parents[session]
+	})
+}
 
 // metaToolCallID finds the launching tool call in an agent's namespaced
 // metadata, such as _meta.cursor.toolCallId.

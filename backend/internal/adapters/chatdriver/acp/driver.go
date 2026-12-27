@@ -1491,6 +1491,7 @@ func (d *Driver) initialize(
 	}
 	if d.cfg.ChildSessions != nil && cfg.WorkspacePath != "" {
 		conv.childSessions, conv.childEnv, conv.childCwd = d.cfg.ChildSessions, cfg.Env, cfg.WorkspacePath
+		conv.childFindTimeout = childSessionFindTimeout
 	}
 	conv.stopBackgroundTask = d.cfg.StopBackgroundTask
 	conv.backgroundTaskOutput = d.cfg.BackgroundTaskOutput
