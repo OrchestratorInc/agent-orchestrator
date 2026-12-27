@@ -41,12 +41,13 @@ func (s *Store) RestoreFile(ctx context.Context, id domain.SessionID, workspace,
 	return writeReaderAtomicUnder(ctx, workspace, filepath.FromSlash(WorkspaceDir), name, file, true)
 }
 
-// TerminalReceipt is session-scoped, outside the agent-visible files. A
-// pending receipt prevents a second paste even if the daemon stops between
-// the terminal write and recording its outcome.
-type TerminalReceipt struct {
+// FileReceipt binds a handle to one session, payload and interface. A
+// pending Chat send may retry through Chat's own transactional deduplication.
+// A pending terminal write must never paste again without proof of refusal.
+type FileReceipt struct {
 	Digest            string
 	DeliveryID        string
+	Chat              bool
 	InteractionAt     time.Time
 	LaunchID          string
 	Written           bool
@@ -58,8 +59,8 @@ type TerminalReceipt struct {
 	name  string
 }
 
-// TerminalReceipt loads a matching delivery or prepares a new, unsaved reservation.
-func (s *Store) TerminalReceipt(ctx context.Context, id domain.SessionID, handle, identity string) (*TerminalReceipt, error) {
+// FileReceipt loads a matching delivery or prepares a new, unsaved reservation.
+func (s *Store) FileReceipt(ctx context.Context, id domain.SessionID, handle, identity string) (*FileReceipt, error) {
 	if err := validateSessionID(id); err != nil {
 		return nil, err
 	}
@@ -69,7 +70,7 @@ func (s *Store) TerminalReceipt(ctx context.Context, id domain.SessionID, handle
 	}
 	defer func() { _ = root.Close() }()
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
-	rec := &TerminalReceipt{store: s, id: id, name: fmt.Sprintf(".delivery-%x", sha256.Sum256([]byte(handle))), Digest: digest}
+	rec := &FileReceipt{store: s, id: id, name: fmt.Sprintf(".delivery-%x", sha256.Sum256([]byte(handle))), Digest: digest}
 	file, _, err := openRegularFile(ctx, root, rec.name, 4096)
 	if errors.Is(err, fs.ErrNotExist) {
 		return rec, nil
@@ -79,17 +80,17 @@ func (s *Store) TerminalReceipt(ctx context.Context, id domain.SessionID, handle
 	}
 	defer func() { _ = file.Close() }()
 	if err := json.NewDecoder(file).Decode(rec); err != nil || rec.InteractionAt.IsZero() || rec.DeliveryID == "" {
-		return nil, errors.New("invalid terminal delivery receipt")
+		return nil, errors.New("invalid file delivery receipt")
 	}
 	if rec.Digest != digest {
-		return nil, errors.New("delivery handle already used for a different file message")
+		return nil, domain.ErrClientMessageConflict
 	}
 	return rec, nil
 }
 
 // Save writes the initial reservation exclusively. Later transitions replace
 // it atomically, retaining the previous phase if a write fails.
-func (rec *TerminalReceipt) Save(ctx context.Context, initial bool) error {
+func (rec *FileReceipt) Save(ctx context.Context, initial bool) error {
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return err
@@ -103,7 +104,7 @@ func (rec *TerminalReceipt) Save(ctx context.Context, initial bool) error {
 }
 
 // Cancel releases a reservation only when the guard refused the paste.
-func (rec *TerminalReceipt) Cancel(ctx context.Context) error {
+func (rec *FileReceipt) Cancel(ctx context.Context) error {
 	root, err := rec.store.openCanonicalSession(ctx, rec.id, false)
 	if err != nil {
 		return err
@@ -160,9 +161,13 @@ func (s *Store) DiscardUpload(ctx context.Context, upload string) {
 
 // LockDelivery serializes staging through lease settlement for retries of the
 // same request. The separate projection lock is held only during a file write.
-func (s *Store) LockDelivery(id domain.SessionID, handle string) func() {
+func (s *Store) LockDelivery(ctx context.Context, id domain.SessionID, handle string) (func(), error) {
 	key := sha256.Sum256([]byte(string(id) + "\x00" + handle))
-	lock := &s.deliveryLocks[int(key[0])%len(s.deliveryLocks)]
-	lock.Lock()
-	return lock.Unlock
+	lock := s.deliveryLocks[int(key[0])%len(s.deliveryLocks)]
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }

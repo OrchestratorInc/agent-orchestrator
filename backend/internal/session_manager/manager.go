@@ -512,7 +512,7 @@ type Manager struct {
 	accountOverrideMu           sync.Mutex
 	accountOverrides            map[domain.SessionID]string
 	attachments                 *attachmentstore.Store
-	terminalFileSends           sync.Map // [session, client message ID] currently being written
+	activeFileSends             sync.Map // [session, client message ID] currently being written
 	attachmentReclaimMu         sync.Mutex
 	attachmentSuffix            func() (string, error)
 	dataDir                     string
@@ -7513,30 +7513,41 @@ func (m *Manager) sendWithConfirmationStop(
 	} else if queued {
 		return ports.MessageDeliveryQueued, nil
 	}
-	// Chat mode has no pane to type into, so it does not go through the messenger
-	// at all. Without this branch the send reached the runtime guard and was
-	// refused as "missing runtime handles" — true of the handles, wrong about the
-	// session, and it left `ao send` and orchestrator-to-worker relay unable to
-	// reach a chat worker.
-	if _, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled {
-		return state, err
-	}
-
-	var receipt *attachmentstore.TerminalReceipt
+	var receipt *attachmentstore.FileReceipt
 	if options.ClientMessageID != "" {
 		key := [2]string{string(id), options.ClientMessageID}
-		if _, active := m.terminalFileSends.LoadOrStore(key, struct{}{}); active {
+		if _, active := m.activeFileSends.LoadOrStore(key, struct{}{}); active {
 			return "", ErrDeliveryUnconfirmed
 		}
-		defer m.terminalFileSends.Delete(key)
+		defer m.activeFileSends.Delete(key)
 		var accepted bool
 		var err error
-		receipt, accepted, err = m.terminalFileDelivery(ctx, id, message, options)
+		receipt, accepted, err = m.fileDelivery(ctx, id, message, options)
 		if err != nil {
 			return "", err
 		}
 		if accepted {
 			return ports.MessageDeliveryAccepted, nil
+		}
+	}
+
+	if receipt == nil || receipt.Chat {
+		_, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options)
+		if receipt != nil {
+			if !handled {
+				// The interface changed after we reserved this Chat delivery.
+				// Never fall through to a pane with a pending Chat handle.
+				return "", ErrDeliveryUnconfirmed
+			}
+			if err == nil {
+				receipt.Done = true
+				if saveErr := receipt.Save(context.WithoutCancel(ctx), false); saveErr != nil {
+					return "", errors.Errorf("record accepted Chat file delivery: %w", saveErr)
+				}
+			}
+		}
+		if handled || err != nil {
+			return state, err
 		}
 	}
 

@@ -250,15 +250,6 @@ func (s *Service) SteerOrSend(
 		return SteerOrSendResult{}, err
 	}
 	defer release()
-	// A steer can reach the provider before its receipt is saved. Keep the
-	// workspace files on an uncertain outcome as well as a recorded acceptance.
-	if !recoverOnly && strings.Contains(msg.Text, ".ao/attachments/") {
-		settle, holdErr := s.holdSideAttachments(ctx, id, []string{msg.Text})
-		if holdErr != nil {
-			return SteerOrSendResult{}, holdErr
-		}
-		defer func() { settle(err == nil || errors.Is(err, ErrSteerDeliveryUncertain)) }()
-	}
 	result, err := controller.SteerOrSend(ctx, msg, recoverOnly)
 	if err == nil {
 		heard(false)
@@ -647,6 +638,16 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 				persistContext: "persist no-active-turn refusal",
 			})
 	}
+	// Only provider dispatch can give an unrecorded steer ownership of
+	// staged files. A failed look-up or reservation must leave them releasable.
+	keepFiles := false
+	if strings.Contains(msg.Text, ".ao/attachments/") {
+		settle, holdErr := holdMessageAttachments(ctx, c.store, c.log, c.sessionID, []string{msg.Text})
+		if holdErr != nil {
+			return SteerResult{}, holdErr
+		}
+		defer func() { settle(keepFiles) }()
+	}
 	if msg.ClientMessageID != "" {
 		delivery, created, reserveErr := c.store.ReserveSteerDelivery(
 			ctx, c.conversation.ID, msg.ClientMessageID, requestJSON, c.now())
@@ -695,9 +696,11 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 
 	ref, err := steerer.Steer(ctx, turn, providerMessage)
+	keepFiles = true
 	if err != nil {
 		kind, definitive, refused := classifySteerRejection(err)
 		if definitive {
+			keepFiles = false
 			if len(batch) > 0 {
 				if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
 					return SteerResult{}, errors.Errorf("%w: release refused batch: %w", ErrSteerDeliveryUncertain, releaseErr)

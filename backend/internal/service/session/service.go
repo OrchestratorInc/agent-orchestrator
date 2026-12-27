@@ -1852,9 +1852,12 @@ type deliveryStateSender interface {
 func (s *Service) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
 	if sender, ok := s.manager.(deliveryStateSender); ok {
 		state, err := sender.SendWithDeliveryState(ctx, id, message, attachment, options)
+		if errors.Is(err, domain.ErrClientMessageConflict) {
+			return "", apierr.Conflict("CHAT_MESSAGE_IDEMPOTENCY_CONFLICT", domain.ErrClientMessageConflict.Error(), nil)
+		}
 		if options.ClientMessageID != "" && errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed) {
 			return "", apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED",
-				fmt.Sprintf("Terminal delivery is uncertain. Check the receiving session before sending again. Retry only with the same files, message and --client-message-id %q.", options.ClientMessageID), nil)
+				fmt.Sprintf("File delivery is uncertain. Check the receiving session before sending again. Retry only with the same files, message and --client-message-id %q.", options.ClientMessageID), nil)
 		}
 		return state, toAPIError(err)
 	}

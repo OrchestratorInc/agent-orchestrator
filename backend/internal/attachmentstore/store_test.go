@@ -714,3 +714,17 @@ func TestReserveUploadSweepsBeforeRefusing(t *testing.T) {
 		t.Fatalf("expired upload remained: %v", err)
 	}
 }
+
+func TestAgentFileCancelledLockWait(t *testing.T) {
+	s := New(t.TempDir())
+	unlock, err := s.LockDelivery(t.Context(), "s1", "same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.LockDelivery(ctx, "s1", "same"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiting for another delivery: %v", err)
+	}
+}

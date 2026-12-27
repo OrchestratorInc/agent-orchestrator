@@ -297,3 +297,58 @@ func TestFileSendReceiptUsesAdmittedLaunch(t *testing.T) {
 		}
 	}
 }
+
+func TestFileSendRetryAcrossInterfaceSwitch(t *testing.T) {
+	for _, first := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		st := newFakeStore()
+		rec := pastStartupGate(domain.SessionRecord{ID: "s1", Harness: domain.HarnessClaudeCode, Mode: first})
+		st.sessions[rec.ID] = rec
+		msg := &fakeMessenger{}
+		chat := &recordingLauncher{}
+		deps := Deps{Store: st, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{fakeAgent{}}, Chat: chat}
+		send := func(text string) error {
+			m := New(deps)
+			_, err := m.SendWithDeliveryState(t.Context(), rec.ID, text, nil, ports.MessageDeliveryOptions{ClientMessageID: "switch", SenderSessionID: "parent"})
+			return err
+		}
+		const text = "Read .ao/attachments/attachment-orbit.txt"
+		if err := send(text); err != nil {
+			t.Fatal(err)
+		}
+		rec.Mode = domain.SessionModeChat
+		if first == domain.SessionModeChat {
+			rec.Mode = domain.SessionModeTUI
+		}
+		st.sessions[rec.ID] = rec
+		if err := send(text); err != nil {
+			t.Fatalf("after %s: %v", first, err)
+		}
+		if err := send(text + " changed"); !errors.Is(err, domain.ErrClientMessageConflict) {
+			t.Fatalf("changed payload after %s: %v", first, err)
+		}
+		if len(msg.msgs)+len(chat.relayed) != 1 || (len(chat.relayed) == 1) != (first == domain.SessionModeChat) {
+			t.Fatalf("first %s: terminal %q, chat %q", first, msg.msgs, chat.relayed)
+		}
+	}
+}
+
+func TestFileSendInterruptedChatNeverFallsThroughToTerminal(t *testing.T) {
+	st := newFakeStore()
+	rec := pastStartupGate(domain.SessionRecord{ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat})
+	st.sessions[rec.ID] = rec
+	msg := &fakeMessenger{}
+	chat := &recordingLauncher{turnErr: errors.New("reply lost")}
+	deps := Deps{Store: st, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{fakeAgent{}}, Chat: chat}
+	send := func() error {
+		_, err := New(deps).SendWithDeliveryState(t.Context(), rec.ID, "file", nil, ports.MessageDeliveryOptions{ClientMessageID: "pending"})
+		return err
+	}
+	if err := send(); !errors.Is(err, chat.turnErr) {
+		t.Fatalf("Chat: %v", err)
+	}
+	rec.Mode = domain.SessionModeTUI
+	st.sessions[rec.ID] = rec
+	if err := send(); !errors.Is(err, ErrDeliveryUnconfirmed) || len(msg.msgs) != 0 {
+		t.Fatalf("terminal retry: %v, writes: %q", err, msg.msgs)
+	}
+}

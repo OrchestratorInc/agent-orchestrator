@@ -130,11 +130,17 @@ func (c *SessionsController) stageMessageFiles(w http.ResponseWriter, r *http.Re
 		return nil, nil, ok
 	}
 	defer space.done()
-	unlock := c.Attachments.LockDelivery(sessionID(r), handle)
-	refs, err := c.Svc.StageAttachments(r.Context(), sessionID(r), files)
-	for _, file := range files {
-		c.Attachments.DiscardUpload(context.WithoutCancel(r.Context()), file.Upload)
+	defer func() {
+		for _, file := range files {
+			c.Attachments.DiscardUpload(context.WithoutCancel(r.Context()), file.Upload)
+		}
+	}()
+	unlock, err := c.Attachments.LockDelivery(r.Context(), sessionID(r), handle)
+	if err != nil {
+		writeAttachmentWriteError(w, r, err)
+		return nil, nil, false
 	}
+	refs, err := c.Svc.StageAttachments(r.Context(), sessionID(r), files)
 	if err != nil {
 		unlock()
 		writeAttachmentWriteError(w, r, err)

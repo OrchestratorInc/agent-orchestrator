@@ -1711,3 +1711,45 @@ func TestAnAnswerToAQuestionAskedMidTurnSteersThatTurn(t *testing.T) {
 		}
 	}
 }
+
+type fileSteerFailureStore struct {
+	*store.Store
+	failRead bool
+}
+
+func (s *fileSteerFailureStore) SteerDelivery(ctx context.Context, id, key string) (domain.ConversationSteerDelivery, bool, error) {
+	if s.failRead {
+		return domain.ConversationSteerDelivery{}, false, errors.New("injected receipt read failure")
+	}
+	return s.Store.SteerDelivery(ctx, id, key)
+}
+
+func (*fileSteerFailureStore) CompleteSteerDelivery(context.Context, string, string, string, domain.ConversationActivity, time.Time) error {
+	return errors.New("injected receipt write failure")
+}
+
+func TestSteerOrSendRetainsFilesOnlyAfterDispatch(t *testing.T) {
+	for _, failRead := range []bool{true, false} {
+		h, provider := steerHarnessWithStore(t, func(st *store.Store) chatsvc.Store {
+			return &fileSteerFailureStore{Store: st, failRead: failRead}
+		})
+		ctx := t.Context()
+		const name = "attachment-orbit.txt"
+		if err := h.st.LeaseChatAttachment(ctx, testSession, name, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		_, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
+			Text: "Read .ao/attachments/" + name, ClientMessageID: "file-steer", Origin: domain.MessageOriginHuman,
+		}, false)
+		if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
+			t.Fatalf("steer: %v", err)
+		}
+		if err := h.st.ReleaseChatAttachmentLeases(ctx, testSession, []string{name}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		reclaim, err := h.st.ClaimChatAttachmentLease(ctx, testSession, name, time.Now())
+		if err != nil || reclaim != failRead || (len(provider.steers()) == 0) != failRead {
+			t.Fatalf("read failed %v, provider calls %d, reclaim %v, err %v", failRead, len(provider.steers()), reclaim, err)
+		}
+	}
+}

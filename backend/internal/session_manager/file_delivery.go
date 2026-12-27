@@ -10,10 +10,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// terminalFileDelivery checks the original terminal write before attempting
-// a new paste. Only a receipt or a matching submission checkpoint can confirm
-// a replay. The current composer might already contain someone else's input.
-func (m *Manager) terminalFileDelivery(ctx context.Context, id domain.SessionID, message string, options ports.MessageDeliveryOptions) (*attachmentstore.TerminalReceipt, bool, error) {
+// fileDelivery checks the original writer before choosing the current
+// interface. A completed send stays completed across Chat/terminal switches.
+// An unresolved attempt may only recover through its original writer.
+func (m *Manager) fileDelivery(ctx context.Context, id domain.SessionID, message string, options ports.MessageDeliveryOptions) (*attachmentstore.FileReceipt, bool, error) {
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return nil, false, err
@@ -22,15 +22,30 @@ func (m *Manager) terminalFileDelivery(ctx context.Context, id domain.SessionID,
 		return nil, false, ErrNotFound
 	}
 	key := options.ClientMessageID
-	identity := fmt.Sprintf("%t:%q:%s", options.AuthoredByUser, options.SenderSessionID, message)
-	receipt, err := m.attachments.TerminalReceipt(ctx, id, key, identity)
+	identity := fmt.Sprintf("%t:%q:%q:%q:%s", options.AuthoredByUser, options.SenderSessionID, options.SenderHost.HostID, options.SenderHost.SessionID, message)
+	receipt, err := m.attachments.FileReceipt(ctx, id, key, identity)
 	if err != nil {
 		return nil, false, err
 	}
 	if receipt.Done {
 		return nil, true, nil
 	}
+	if receipt.Chat {
+		if rec.Mode != domain.SessionModeChat {
+			return nil, false, ErrDeliveryUnconfirmed
+		}
+		return receipt, false, nil
+	}
 	if receipt.InteractionAt.IsZero() {
+		if rec.Mode == domain.SessionModeChat {
+			receipt.Chat = true
+			receipt.InteractionAt = options.InteractionAt
+			receipt.DeliveryID = key
+			if err := receipt.Save(ctx, true); err != nil {
+				return nil, false, errors.Errorf("reserve Chat file delivery: %w", err)
+			}
+			return receipt, false, nil
+		}
 		// The caller can reuse a handle from a different kind of delivery.
 		// Only the submission ID stored with this payload can prove uptake.
 		receipt.DeliveryID = "session-send:" + m.newLaunchID()
