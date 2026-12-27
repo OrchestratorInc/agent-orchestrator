@@ -41,6 +41,7 @@ type ciSteerState struct {
 	mu        sync.Mutex
 	pending   map[string]steeredCISnapshot
 	retried   map[string]time.Time
+	inFlight  map[string]bool
 	remoteSHA func(ctx context.Context, workspacePath, sourceBranch string) string
 }
 
@@ -165,17 +166,35 @@ func ciSteerRetryKey(key, sigTag string) string {
 	return key + "\x00" + sigTag
 }
 
-func (m *Manager) isCISteerFallbackClaimed(key, sigTag string) bool {
+func (m *Manager) reserveCISteerFallback(key, sigTag string) bool {
+	retryKey := ciSteerRetryKey(key, sigTag)
 	m.ciSteer.mu.Lock()
 	defer m.ciSteer.mu.Unlock()
-	_, ok := m.ciSteer.retried[ciSteerRetryKey(key, sigTag)]
-	return ok
+	if _, done := m.ciSteer.retried[retryKey]; done {
+		return false
+	}
+	if m.ciSteer.inFlight[retryKey] {
+		return false
+	}
+	if m.ciSteer.inFlight == nil {
+		m.ciSteer.inFlight = map[string]bool{}
+	}
+	m.ciSteer.inFlight[retryKey] = true
+	return true
 }
 
-func (m *Manager) markCISteerFallbackClaimed(key, sigTag string) {
-	now := m.clock()
+func (m *Manager) releaseCISteerFallback(key, sigTag string) {
 	m.ciSteer.mu.Lock()
 	defer m.ciSteer.mu.Unlock()
+	delete(m.ciSteer.inFlight, ciSteerRetryKey(key, sigTag))
+}
+
+func (m *Manager) commitCISteerFallback(key, sigTag string) {
+	now := m.clock()
+	retryKey := ciSteerRetryKey(key, sigTag)
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	delete(m.ciSteer.inFlight, retryKey)
 	if m.ciSteer.retried == nil {
 		m.ciSteer.retried = map[string]time.Time{}
 	}
@@ -198,7 +217,7 @@ func (m *Manager) markCISteerFallbackClaimed(key, sigTag string) {
 			delete(m.ciSteer.retried, oldestKey)
 		}
 	}
-	m.ciSteer.retried[ciSteerRetryKey(key, sigTag)] = now
+	m.ciSteer.retried[retryKey] = now
 }
 
 // VerifySteeredCI checks after a steered turn finishes whether a push landed; if CI is still failing and nothing was pushed, it sends one follow-up turn.
@@ -212,7 +231,19 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 	}
 
 	rec, ok, err := m.store.GetSession(ctx, id)
-	if err != nil || !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited || rec.Activity.State.NeedsInput() {
+	if err != nil {
+		for _, item := range snaps {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+		}
+		return
+	}
+	if !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
+		return
+	}
+	if rec.Activity.State.NeedsInput() {
+		for _, item := range snaps {
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
+		}
 		return
 	}
 	workspace := rec.Metadata.WorkspacePath
@@ -236,7 +267,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		sigTag := nudgeSigTag(snap.sig)
-		if m.isCISteerFallbackClaimed(snap.key, sigTag) {
+		if !m.reserveCISteerFallback(snap.key, sigTag) {
 			continue
 		}
 
@@ -249,6 +280,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 		}
 		outcome, sendErr := m.guard.Nudge(sendCtx, id, followUp)
 		if sendErr != nil || outcome != sessionguard.Sent {
+			m.releaseCISteerFallback(snap.key, sigTag)
 			if sendErr != nil {
 				slog.Default().WarnContext(ctx, "lifecycle: send post-steer CI follow-up", "session", id, "pr", snap.prURL, "err", sendErr)
 			}
@@ -256,7 +288,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			_ = m.QueuedNudgeDropped(ctx, id, item.id)
 			continue
 		}
-		m.markCISteerFallbackClaimed(snap.key, sigTag)
+		m.commitCISteerFallback(snap.key, sigTag)
 		if parked {
 			m.forget(id, nil, nil, true, false)
 		}
@@ -279,17 +311,35 @@ func gitRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) strin
 	if strings.TrimSpace(workspacePath) == "" {
 		return ""
 	}
-	refs := make([]string, 0, 2)
-	if branch := strings.TrimSpace(sourceBranch); validGitBranchName(branch) {
-		refs = append(refs, "refs/remotes/origin/"+branch)
-	}
-	refs = append(refs, "@{u}")
-
 	gitCtx, cancel := context.WithTimeout(ctx, ciSteerGitReadTimeout)
 	defer cancel()
-	for _, ref := range refs {
-		out, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", ref).Output()
-		if err == nil {
+
+	branch := strings.TrimSpace(sourceBranch)
+	// Prefer the checked-out branch's configured upstream (works for forks and non-origin remotes).
+	if headOut, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--abbrev-ref", "HEAD").Output(); err == nil {
+		headBranch := strings.TrimSpace(string(headOut))
+		if branch == "" || headBranch == branch {
+			if out, upErr := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "@{u}").Output(); upErr == nil {
+				if sha := strings.TrimSpace(string(out)); sha != "" {
+					return sha
+				}
+			}
+		}
+	}
+	if validGitBranchName(branch) {
+		// Fall back to origin/<branch> only when no separate push remote is configured for the branch.
+		if remoteOut, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "config", "--get", "branch."+branch+".remote").Output(); err == nil {
+			remote := strings.TrimSpace(string(remoteOut))
+			if remote != "" && remote != "origin" {
+				if out, refErr := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "refs/remotes/"+remote+"/"+branch).Output(); refErr == nil {
+					if sha := strings.TrimSpace(string(out)); sha != "" {
+						return sha
+					}
+				}
+				return ""
+			}
+		}
+		if out, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", "refs/remotes/origin/"+branch).Output(); err == nil {
 			if sha := strings.TrimSpace(string(out)); sha != "" {
 				return sha
 			}

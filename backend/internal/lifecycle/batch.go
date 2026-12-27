@@ -106,7 +106,7 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 	m.batch.mu.Unlock()
 
 	activeChat := false
-	if window > 0 && ciWindow > window && len(nudges) > 0 {
+	if window > 0 && ciWindow > window {
 		if rec, ok, err := m.store.GetSession(ctx, id); err == nil && ok &&
 			rec.Activity.State == domain.ActivityActive &&
 			domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {

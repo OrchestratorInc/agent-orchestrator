@@ -235,6 +235,7 @@ func (c *Controller) releaseQueuedBatchWithRetry(turnIDs []string) error {
 					return
 				case <-ticker.C:
 					if err := c.store.ReleaseQueuedBatch(context.WithoutCancel(c.bgCtx), c.conversation.ID, ids); err == nil {
+						c.triggerDrain()
 						return
 					}
 				}
