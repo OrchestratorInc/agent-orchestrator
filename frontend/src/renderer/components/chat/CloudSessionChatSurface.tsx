@@ -48,6 +48,7 @@ import { openCloudUpgrade } from "../../lib/cloud-upgrade";
 import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
+import { reconnectCloudSessionEvents } from "../../lib/cloud-cp/session-events-hub";
 import { narrowComposerFiles, searchComposerFiles, type ComposerFileList } from "../../lib/cloud-composer-files";
 import { describeCloudError } from "../../lib/cloud-error-copy";
 import { withMoveStateText } from "../../lib/cloud-move-state";
@@ -93,7 +94,7 @@ import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { LOCAL_TURN_PREFIX, recordCloudSend, rememberCloudUpload, sentCloudAttachments, settleCloudSend, useCloudSends, withCloudSends, type CloudSentMessage, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
-import { approvalStepDown, cloudSettingsReady, lastSentApproval, pickCloudApproval, settleCloudApproval, stricterApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
+import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, stricterApproval, type CloudApprovalPick } from "../../../../../packages/shared/chat/cloud-approval";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
 import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
@@ -287,6 +288,8 @@ function savedApprovalMode(value: unknown): ApprovalMode | undefined {
 // also saved the shown default this way, and sending it as the user's pick
 // overrode the session's mode (a trusted Chat asked before every command).
 export const CLOUD_SETTINGS_SHARE_RETRY_MS = 5_000;
+/** Cloud never answered, so the request may or may not have gone through. */
+const unanswered = (error: unknown) => error instanceof CloudCpError && error.status === 0;
 
 export function readCloudTurnSettings(key: string): CloudTurnSettings {
 	try {
@@ -2616,6 +2619,13 @@ export function CloudSessionChatSurface({
 	const sharingRef = useRef<Promise<unknown>>(Promise.resolve());
 	const liveStateRef = useRef({ live, settings: cloudSettings });
 	liveStateRef.current = { live, settings: cloudSettings };
+	// The mode being saved from here now.
+	const [saving, setSaving] = useState<{ key: string; mode?: ApprovalMode }>();
+	const closedRef = useRef(false);
+	useEffect(() => {
+		closedRef.current = false;
+		return () => { closedRef.current = true; };
+	}, []);
 	const shareSettings = useMutation({
 		// `approvalOnly` leaves the model and effort another device saved as they are.
 		mutationFn: ({ approvalOnly, ...picked }: CloudTurnSettings & { approvalOnly?: boolean }) => {
@@ -2623,7 +2633,7 @@ export function CloudSessionChatSurface({
 			const modelUnsaved = modelUnsavedRef.current.get(settingsKey);
 			const agent = agentsRef.current.get(session.id);
 			const listedAtPick = listedModelsRef.current;
-			const share = async () => {
+			const share = async (failed?: unknown) => {
 				if (!cloud) return;
 				// A pick for the agent before a switch is not the new one's.
 				if (agentsRef.current.get(session.id) !== agent) return;
@@ -2631,6 +2641,8 @@ export function CloudSessionChatSurface({
 				const shown = settingsRef.current.key === settingsKey;
 				const next = shown ? { ...picked, approvalMode: settingsRef.current.settings.approvalMode } : picked;
 				const held = shown ? liveStateRef.current : undefined;
+				// The save before it got no answer: what Cloud holds is read again first.
+				if (!held?.live && unanswered(failed)) throw failed;
 				const saved = approvalOnly && !modelUnsavedRef.current.has(settingsKey) && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
 				const { models: listed, pendingModel: pending } = shown ? listedModelsRef.current : listedAtPick;
 				const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
@@ -2639,20 +2651,31 @@ export function CloudSessionChatSurface({
 				const shared = saved
 					? { ...saved, ...(next.approvalMode ? { approvalMode: next.approvalMode } : {}) }
 					: toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined });
-				const { approvalMode: mode, unsavedApproval: marked } = settingsRef.current.settings;
-				if (shown && marked && !marked.sent && mode && mode === shared.approvalMode) keepApproval(mode, { ...marked, sent: true });
-				await client.setSessionChatSettings(cloud.orgId, session.id, shared);
+				setSaving({ key: settingsKey, mode: shared.approvalMode });
+				try {
+					await client.setSessionChatSettings(cloud.orgId, session.id, shared);
+				} catch (error) {
+					if (unanswered(error)) {
+						if (settingsRef.current.key === settingsKey) liveStateRef.current = { live: undefined, settings: undefined };
+						reconnectCloudSessionEvents({ baseUrl, orgId: cloud.orgId, sessionId: session.id });
+					}
+					throw error;
+				} finally {
+					setSaving(undefined);
+				}
 				if (!saved && !leftOut) setFastLeftOut(undefined);
 				if (!saved && modelUnsavedRef.current.get(settingsKey) === modelUnsaved) modelUnsavedRef.current.delete(settingsKey);
-				if (!held?.live || settingsRef.current.key !== settingsKey) return;
+				if (!held?.live || settingsRef.current.key !== settingsKey || closedRef.current) return;
 				setTaken({ live: held.live, settings: shared });
 				liveStateRef.current = liveStateRef.current.live === held.live ? { live: held.live, settings: shared } : liveStateRef.current;
 				const { approvalMode, unsavedApproval: unsaved } = settingsRef.current.settings;
 				// A newer live state may hold another mode, so then the pick stays marked.
-				if (unsaved && approvalMode && approvalMode === shared.approvalMode && liveStateRef.current.live === held.live) keepApproval(approvalMode);
+				if (!unsaved || !approvalMode) return;
+				if (approvalMode === shared.approvalMode && liveStateRef.current.live === held.live) keepApproval(approvalMode);
+				else keepApproval(approvalMode, savedCloudApproval({ mode: approvalMode, unsaved }, shared.approvalMode).unsaved);
 			};
 			// One save at a time, so an older one never lands last.
-			const saving = sharingRef.current.then(share, share);
+			const saving = sharingRef.current.then(() => share(), share);
 			sharingRef.current = saving;
 			return saving;
 		},
@@ -2663,8 +2686,9 @@ export function CloudSessionChatSurface({
 	// The session and agent whose mode was last read from Cloud.
 	const approvalReadRef = useRef("");
 	// The one the mode was picked for on this visit: a stored unsaved pick may be older than another device's.
-	const pickedHereRef = useRef("");
-	if (pickedHereRef.current !== settingsKey) pickedHereRef.current = "";
+	const pickedHereRef = useRef<{ key: string; at: number; sent?: ApprovalMode }>(undefined);
+	if (pickedHereRef.current?.key !== settingsKey) pickedHereRef.current = undefined;
+	const pickedJustNow = useCallback(() => pickedHereRef.current !== undefined && Date.now() - pickedHereRef.current.at < CLOUD_SETTINGS_WAIT_MS, []);
 	const updateSettings = (picks: CloudTurnSettings) => {
 		if (settingsLocked) return;
 		const { approvalMode: mode, unsavedApproval: unsaved, ...before } = settingsRef.current.settings;
@@ -2673,7 +2697,7 @@ export function CloudSessionChatSurface({
 			// With the stream down, the kept mode is the one Cloud held when last read.
 			? pickCloudApproval({ mode, unsaved }, picks.approvalMode!, live?.canConfigure === true || approvalReadRef.current === settingsKey, live?.canConfigure ? cloudApproval : mode)
 			: { unsaved };
-		if (picked) pickedHereRef.current = settingsKey;
+		if (picked) pickedHereRef.current = { key: settingsKey, at: Date.now(), sent: sentApproval };
 		const next: CloudTurnSettings = { ...picks, unsavedApproval };
 		const approvalOnly = picked && (Object.keys(picks) as (keyof CloudTurnSettings)[]).every((key) =>
 			key === "approvalMode" || key === "unsavedApproval" || picks[key] === before[key]);
@@ -2875,6 +2899,7 @@ export function CloudSessionChatSurface({
 	const sentApproval = useMemo(() => lastSentApproval(eventsQuery.data, me), [eventsQuery.data, me]);
 	const approvalReadyRef = useRef<string>(undefined);
 	const { approvalMode: ownApproval, unsavedApproval } = ownSettings;
+	const savingMode = saving?.key === settingsKey ? saving.mode : undefined;
 	// The owner's mode follows them between devices: Cloud's, unless this
 	// window's pick is still on its way there.
 	useLayoutEffect(() => {
@@ -2887,11 +2912,11 @@ export function CloudSessionChatSurface({
 		// A mode only remembered for the project gives way to this chat's own.
 		const pick: CloudApprovalPick = current.unsavedApproval || kept.approvalMode ? { mode: current.approvalMode, unsaved: current.unsavedApproval } : {};
 		const cloudMode = allowed(cloudApproval);
-		if (pick.unsaved && !pick.unsaved.replaces && pickedHereRef.current === settingsKey) pick.unsaved = { replaces: cloudMode && cloudMode !== pick.mode ? [cloudMode] : [] };
-		const { mode, unsaved } = settleCloudApproval(session.provider, pick, cloudMode, allowed(sentApproval));
+		if (pick.unsaved && !pick.unsaved.replaces && pickedJustNow()) pick.unsaved = { replaces: cloudMode && cloudMode !== pick.mode ? [cloudMode] : [] };
+		const { mode, unsaved } = settleCloudApproval(session.provider, pick, cloudMode, allowed(sentApproval), savingMode);
 		if (!mode || (mode === current.approvalMode && unsaved === current.unsavedApproval && mode === kept.approvalMode)) return;
 		keepApproval(mode, unsaved);
-	}, [cloudApproval, eventsSettled, live, keepApproval, liveCanConfigure, ownApproval, sentApproval, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
+	}, [cloudApproval, eventsSettled, live, keepApproval, liveCanConfigure, ownApproval, pickedJustNow, savingMode, sentApproval, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once. A mode Cloud does not hold (its save
 	// failed, or an older app dropped it) is saved again until it does. The
@@ -3157,18 +3182,14 @@ export function CloudSessionChatSurface({
 	// The live state never came: messages go without waiting until it does.
 	const liveMissingRef = useRef("");
 	if (live) liveMissingRef.current = "";
-	const closedRef = useRef(false);
-	useEffect(() => {
-		closedRef.current = false;
-		return () => { closedRef.current = true; };
-	}, []);
 	const sentApprovalRef = useRef(sentApproval);
 	sentApprovalRef.current = sentApproval;
 	/**
 	 * The settings a message goes with. Until the live state says which mode
 	 * Cloud holds, one picked on another device would be missed and the turn
 	 * would run with full permissions, so the message waits for it. If it never
-	 * comes, the stricter of the kept mode and the last one sent goes.
+	 * comes, a pick made here since the last message goes, else the stricter of
+	 * the kept mode and the last one sent.
 	 */
 	const settingsToSend = async (): Promise<CloudTurnSettings> => {
 		if (settingsRef.current.key !== settingsKey) return {};
@@ -3177,7 +3198,7 @@ export function CloudSessionChatSurface({
 		const agent = agentsRef.current.get(session.id);
 		let sentBefore = sentApprovalRef.current;
 		const shown = () => settingsRef.current.key === settingsKey;
-		const settled = () => approvalReadyRef.current === settingsKey || Boolean(settingsRef.current.settings.unsavedApproval && pickedHereRef.current);
+		const settled = () => approvalReadyRef.current === settingsKey || Boolean(settingsRef.current.settings.unsavedApproval && pickedJustNow());
 		if (liveMissingRef.current !== settingsKey) await cloudSettingsReady(() => {
 			if (!shown()) return true;
 			before = settingsRef.current.settings;
@@ -3188,7 +3209,8 @@ export function CloudSessionChatSurface({
 		if (!shown()) return agentsRef.current.get(session.id) === agent ? { ...before, approvalMode: stricterApproval(session.provider, before.approvalMode, sentBefore) } : {};
 		if (!settled()) {
 			liveMissingRef.current = settingsKey;
-			const { approvalMode } = settingsRef.current.settings;
+			const { approvalMode, unsavedApproval: unsaved } = settingsRef.current.settings;
+			if (unsaved && pickedHereRef.current && pickedHereRef.current.sent === sentApprovalRef.current) return settingsRef.current.settings;
 			const stricter = stricterApproval(session.provider, approvalMode, sentApprovalRef.current);
 			if (stricter && stricter !== approvalMode && sessionApprovalModes.includes(stricter)) keepApproval(stricter);
 		}

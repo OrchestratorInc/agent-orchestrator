@@ -1043,7 +1043,103 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
 		await act(async () => { answers[0]?.(); });
 		await settle();
+		await show(live({ approvalMode: "accept-edits" }));
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { approvalMode: "bypass-permissions" });
+		await act(async () => { answers[1]?.(); });
+		await show(live({ approvalMode: "accept-edits" }));
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+		await show(live({ approvalMode: "bypass-permissions" }));
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+		await show(live({ approvalMode: "accept-edits" }));
+		expect(chat.settings.approvalMode).toBe("accept-edits");
+	});
+
+	// Seen on two phones: the other phone's newer pick was taken for this one's own late save.
+	it.each([["while the chat stays open", false], ["after the app was closed", true]])("gives way to a mode another device saved when this phone's own saves of it and of a wider one failed, %s", async (_when, reopened) => {
+		keep();
+		const first = owner();
+		first.setSessionChatSettings.mockRejectedValue(new CloudError("Bad gateway", { status: 502 }));
+		await start(first);
+		await show(live({ approvalMode: "default" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "accept-edits" }); });
+		await settle();
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await settle();
+		expect(first.setSessionChatSettings.mock.calls.map(([, , settings]) => settings.approvalMode)).toEqual(["accept-edits", "bypass-permissions"]);
+		let client = first;
+		if (reopened) {
+			close();
+			client = owner();
+			await start(client);
+		} else first.setSessionChatSettings.mockReset().mockImplementation(async (_org, _session, chatSettings) => ({ chatSettings }));
+		await show(live({ approvalMode: "accept-edits" }));
+		expect(chat.settings.approvalMode).toBe("accept-edits");
+		await say();
+		expect(client.sentMode()).toBe("accept-edits");
+		await show(live({ approvalMode: "default" }));
+		expect(chat.settings.approvalMode).toBe("default");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("saves nothing after a save that never reached Cloud until Cloud's settings are read again", async () => {
+		vi.useFakeTimers();
+		keep();
+		const client = owner();
+		client.setSessionChatSettings.mockRejectedValueOnce(new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0 }));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		await act(async () => { streams.onLive?.(live({ approvalMode: "default" })); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "accept-edits" }); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS * 3); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+		expect(chat.settingsShareError).toContain("Couldn't reach Orchestrator Cloud.");
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		await act(async () => { streams.onLive?.(live({ approvalMode: "accept-edits" })); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS * 2); await sent; });
+		expect(client.sentMode()).toBe("accept-edits");
+		expect(chat.settings.approvalMode).toBe("accept-edits");
+		expect(chat.settingsShareError).toBeUndefined();
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+	});
+
+	it("saves a pick that never reached Cloud once Cloud's settings are read again unchanged", async () => {
+		keep();
+		const client = owner();
+		client.setSessionChatSettings.mockRejectedValueOnce(new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0 }));
+		await start(client);
+		await show(live({ approvalMode: "default" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await settle();
+		await show(live({ approvalMode: "default" }));
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { approvalMode: "bypass-permissions" });
+	});
+
+	it("does not let a wider mode picked long before Cloud's settings loaded replace a stricter one", async () => {
+		vi.useFakeTimers();
+		keep();
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" })]));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); });
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		// Cloud's settings never came, and nothing newer than the pick is known.
+		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
+		expect(client.sentMode()).toBe("bypass-permissions");
+		await act(async () => { streams.onLive?.(live({ approvalMode: "accept-edits" })); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		expect(chat.settings.approvalMode).toBe("accept-edits");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
 	it("saves a pick whose save failed when the chat is opened again", async () => {
@@ -1328,10 +1424,11 @@ describe("the owner's permission mode across devices", () => {
 		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
 		await act(async () => { await chat.chooseSettings({ approvalMode: "default" }); });
 		await settle();
-		// Closed now, the first save still lands: the next open must know the pick replaces it.
-		expect(stored()).toEqual({ approvalMode: "default", unsavedApproval: { replaces: ["default", "bypass-permissions"] } });
+		// Closed now, the first save still lands: the next open must still save the pick.
+		expect(stored()).toEqual({ approvalMode: "default", unsavedApproval: { replaces: ["default"] } });
 		await act(async () => { answers[0]?.(); });
 		await settle();
+		expect(stored()).toEqual({ approvalMode: "default", unsavedApproval: { replaces: ["default", "bypass-permissions"] } });
 		await act(async () => { answers[1]?.(); });
 		await settle();
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);

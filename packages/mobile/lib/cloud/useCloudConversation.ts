@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { cloudSettingsReady, lastSentApproval, pickCloudApproval, settleCloudApproval, stricterApproval, type CloudApprovalPick } from "../../../shared/chat/cloud-approval";
+import { CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentApproval, pickCloudApproval, savedCloudApproval, settleCloudApproval, stricterApproval, type CloudApprovalPick } from "../../../shared/chat/cloud-approval";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
 import { CONTINUE_STOPPED_TURN_PROMPT } from "../chat/turnRetry";
@@ -304,6 +304,8 @@ export function useCloudConversation(input: {
 	const [unshared, setUnshared] = useState<{ key: string; settings: CloudTurnSettings; approvalOnly?: boolean }>();
 	const [settingsShareError, setSettingsShareError] = useState<string>();
 	const [live, setLive] = useState<CloudSessionLive | undefined>();
+	// Counts the saves that got no answer: what the stream last said may be old by then, so it is read again.
+	const [liveReads, setLiveReads] = useState(0);
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them, as on the desktop.
 	const lockedSettings = useMemo(() => live && !live.canConfigure ? fromSessionChatSettings(live.chatSettings) : undefined, [live]);
@@ -315,16 +317,22 @@ export function useCloudConversation(input: {
 	const cloudApproval = cloudSettings?.approvalMode;
 	const sentApproval = useMemo(() => lastSentApproval(events, viewerUserId), [events, viewerUserId]);
 	const settingsOwner = `${orgId}/${sessionId}/${harness}`;
+	const ownerRef = useRef(settingsOwner);
+	ownerRef.current = settingsOwner;
 	// The owner's mode follows them between devices: Cloud's, unless this phone's pick is still on its way there.
 	// The chat and agent the mode was picked for on this visit: a stored unsaved pick may be older than another device's.
-	const pickedHere = useRef<string | undefined>(undefined);
-	if (pickedHere.current !== settingsOwner) pickedHere.current = undefined;
+	const pickedHere = useRef<{ owner: string; at: number; sent: CloudApprovalPick["mode"] } | undefined>(undefined);
+	if (pickedHere.current?.owner !== settingsOwner) pickedHere.current = undefined;
+	const pickedJustNow = useCallback(() => pickedHere.current !== undefined && Date.now() - pickedHere.current.at < CLOUD_SETTINGS_WAIT_MS, []);
+	// The mode being saved from here now.
+	const [saving, setSaving] = useState<{ owner: string; mode: CloudApprovalPick["mode"] }>();
+	const savingMode = saving?.owner === settingsOwner ? saving.mode : undefined;
 	const kept = useMemo(() => {
 		if (!canConfigure || !harness || settingsRead !== settingsOwner) return keptSettings;
 		const pick = approvalPick(keptSettings);
-		if (pick.unsaved && !pick.unsaved.replaces && pickedHere.current === settingsOwner) pick.unsaved = { replaces: cloudApproval && cloudApproval !== pick.mode ? [cloudApproval] : [] };
-		return withApproval(keptSettings, settleCloudApproval(harness, pick, cloudApproval, sentApproval));
-	}, [canConfigure, cloudApproval, harness, keptSettings, sentApproval, settingsOwner, settingsRead]);
+		if (pick.unsaved && !pick.unsaved.replaces && pickedJustNow()) pick.unsaved = { replaces: cloudApproval && cloudApproval !== pick.mode ? [cloudApproval] : [] };
+		return withApproval(keptSettings, settleCloudApproval(harness, pick, cloudApproval, sentApproval, savingMode));
+	}, [canConfigure, cloudApproval, harness, keptSettings, pickedJustNow, savingMode, sentApproval, settingsOwner, settingsRead]);
 	const ownSettings = useMemo((): CloudTurnSettings => {
 		const { unsavedApproval: _unsaved, ...own } = kept;
 		return own;
@@ -567,7 +575,7 @@ export function useCloudConversation(input: {
 			setStreaming(false);
 			setLive(undefined);
 		};
-	}, [active, chatKey, client, eventsLoaded, foreground, hold, orgId, sessionId, terminated]);
+	}, [active, chatKey, client, eventsLoaded, foreground, hold, liveReads, orgId, sessionId, terminated]);
 
 	// Opening a session asks its worker, once per visit, to prepare the
 	// workspace (which retries a recorded checkout failure), as the desktop does
@@ -797,11 +805,12 @@ export function useCloudConversation(input: {
 	 * The settings a message goes with. Until the live state says which mode
 	 * Cloud holds, one picked on another device would be missed and the turn
 	 * would run with full permissions, so the message waits for it. If it never
-	 * comes, the stricter of the kept mode and the last one sent goes.
+	 * comes, a pick made here since the last message goes, else the stricter of
+	 * the kept mode and the last one sent.
 	 */
 	const settingsToSend = useCallback(async () => {
 		let own = latest.current;
-		const pickedNow = () => Boolean(latest.current.kept.unsavedApproval && pickedHere.current);
+		const pickedNow = () => Boolean(latest.current.kept.unsavedApproval && pickedJustNow());
 		if (own.ready || pickedNow() || own.settings.plan || own.session?.isTerminated) return own;
 		const shown = () => latest.current.key === own.key;
 		const settled = () => latest.current.ready || pickedNow();
@@ -815,11 +824,12 @@ export function useCloudConversation(input: {
 		const now = latest.current;
 		if (settled() || !now.session) return now;
 		if (!left.current) liveMissing.current = own.key;
+		if (now.kept.unsavedApproval && pickedHere.current && pickedHere.current.sent === now.sentApproval) return now;
 		const approvalMode = stricterApproval(now.session.harness, now.settings.approvalMode, now.sentApproval);
 		if (approvalMode === now.settings.approvalMode) return now;
 		setSettings((current) => withApproval(current, { mode: approvalMode }));
 		return { ...now, settings: { ...now.settings, approvalMode } };
-	}, []);
+	}, [pickedJustNow]);
 
 	const send = useCallback(async (text: string, attachmentIds: readonly string[] = [], sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
@@ -1004,8 +1014,9 @@ export function useCloudConversation(input: {
 			// With the stream down, the kept mode is the one Cloud held when last read.
 			? pickCloudApproval(approvalPick(kept), merged.approvalMode!, canConfigure || seeded.current === settingsOwner, canConfigure ? cloudApproval : kept.approvalMode)
 			: merged.approvalMode ? approvalPick(kept) : {});
-		if (picked) pickedHere.current = settingsOwner;
+		if (picked) pickedHere.current = { owner: settingsOwner, at: Date.now(), sent: sentApproval };
 		setSettings(own);
+		latest.current.kept = own;
 		const harness = settingsHarness.current ?? harnessNow;
 		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), own).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it;
@@ -1014,10 +1025,20 @@ export function useCloudConversation(input: {
 			key: `${orgId}/${sessionId}`, settings: merged,
 			approvalOnly: approvalOnly && (current?.key !== `${orgId}/${sessionId}` || current.approvalOnly),
 		}));
-	}, [canConfigure, cloudApproval, harnessNow, kept, lockedSettings, models, orgId, ownSettings, session, sessionId, settingsOwner]);
+	}, [canConfigure, cloudApproval, harnessNow, kept, lockedSettings, models, orgId, ownSettings, sentApproval, session, sessionId, settingsOwner]);
 
 	const liveRef = useRef({ live, settings: cloudSettings });
 	liveRef.current = { live, settings: cloudSettings };
+	const keepNow = useCallback((next: KeptSettings) => {
+		setSettings(next);
+		latest.current.kept = next;
+		if (orgId && settingsHarness.current) void writeSettings(settingsKey(orgId, sessionId, settingsHarness.current), next).catch(() => {});
+	}, [orgId, sessionId]);
+	const closed = useRef(false);
+	useEffect(() => {
+		closed.current = false;
+		return () => { closed.current = true; };
+	}, []);
 	const sharing = useRef<Promise<unknown>>(Promise.resolve());
 	// Shares the owner's choice until the server takes it: a refused write
 	// leaves everyone else on the old settings, so it is offered again, and the
@@ -1025,38 +1046,49 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		if (!orgId || !unshared || unshared.key !== sessionKey || !canConfigure) return;
 		const pending = unshared;
+		const owner = settingsOwner;
+		// Still the chat and agent the save is for; a newer pick may have replaced it (`cancelled`).
+		const here = () => !closed.current && ownerRef.current === owner;
 		let cancelled = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		// The mode as it stands at each try: another device may have changed it since the last.
-		const share = () => {
-			if (cancelled) return undefined;
+		const share = async () => {
 			const now = liveRef.current;
-			const { approvalMode } = latest.current.settings;
+			if (cancelled || !now.live) return undefined;
+			const { kept, settings: { approvalMode } } = latest.current;
 			const saved = pending.approvalOnly && now.settings && Object.keys(now.settings).length ? now.settings : undefined;
+			// Cloud's mode won over the pick, so nothing is left to save.
+			if (saved && !kept.unsavedApproval && saved.approvalMode === approvalMode) return { live: now.live, settings: saved };
 			const shared = saved ? { ...saved, ...(approvalMode ? { approvalMode } : {}) } : shareableRef.current({ ...pending.settings, approvalMode });
-			const marked = (kept: KeptSettings) => kept.unsavedApproval && kept.approvalMode === shared.approvalMode && !kept.unsavedApproval.sent
-				? { ...kept, unsavedApproval: { ...kept.unsavedApproval, sent: true } } : kept;
-			const { kept } = latest.current;
-			if (marked(kept) !== kept) {
-				setSettings(marked);
-				if (settingsHarness.current) void writeSettings(settingsKey(orgId, sessionId, settingsHarness.current), marked(kept)).catch(() => {});
-			}
 			if (!saved) setFastLeftOut(pending.settings.fastMode && !shared.fastMode ? sessionKey : undefined);
-			return client.setSessionChatSettings(orgId, sessionId, shared).then(() => ({ live: now.live, settings: shared }));
+			setSaving({ owner, mode: shared.approvalMode });
+			try {
+				await client.setSessionChatSettings(orgId, sessionId, shared);
+			} catch (cause) {
+				if (here() && cause instanceof CloudError && cause.status === 0) {
+					liveRef.current = { live: undefined, settings: undefined };
+					setLive(undefined);
+					setLiveReads((reads) => reads + 1);
+				}
+				throw cause;
+			} finally {
+				setSaving(undefined);
+			}
+			if (here()) {
+				const { kept } = latest.current;
+				// A newer live state may hold another mode, so then the pick stays marked.
+				const settled = kept.unsavedApproval && kept.approvalMode === shared.approvalMode && now.live === liveRef.current.live
+					? { mode: kept.approvalMode } : savedCloudApproval(approvalPick(kept), shared.approvalMode);
+				if (withApproval(kept, settled) !== kept) keepNow(withApproval(kept, settled));
+			}
+			return { live: now.live, settings: shared };
 		};
 		// One save at a time, so an older one never lands last.
 		const saving = sharing.current.then(share, share);
 		sharing.current = saving;
 		void saving.then((saved) => {
 			if (cancelled || !saved) return;
-			if (saved.live) setTaken({ live: saved.live, settings: saved.settings });
-			const { kept } = latest.current;
-			// A newer live state may hold another mode, so then the pick stays marked.
-			if (kept.unsavedApproval && kept.approvalMode === saved.settings.approvalMode && saved.live === liveRef.current.live) {
-				const settled = withApproval(kept, { mode: kept.approvalMode });
-				setSettings(settled);
-				if (settingsHarness.current) void writeSettings(settingsKey(orgId, sessionId, settingsHarness.current), settled).catch(() => {});
-			}
+			setTaken(saved);
 			setSettingsShareError(undefined);
 			setUnshared((current) => (current === pending ? undefined : current));
 		}, (cause: unknown) => {
@@ -1068,7 +1100,7 @@ export function useCloudConversation(input: {
 			cancelled = true;
 			if (retry) clearTimeout(retry);
 		};
-	}, [canConfigure, client, orgId, sessionId, sessionKey, unshared]);
+	}, [canConfigure, client, keepNow, orgId, sessionId, sessionKey, settingsOwner, unshared]);
 
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once, as the desktop does: once the phone
@@ -1121,7 +1153,7 @@ export function useCloudConversation(input: {
 		modelsLoading,
 		settings,
 		settingsLocked: Boolean(lockedSettings),
-		...(canConfigure && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
+		...(!lockedSettings && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
 		live,
 		planAvailable: harness === "claude-code" && modes.includes("plan"),
 		sending,
