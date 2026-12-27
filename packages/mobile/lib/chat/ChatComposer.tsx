@@ -191,6 +191,8 @@ function Composer({
 	accounts,
 	switchingAccount,
 	notice,
+	reader,
+	queuedInChat = false,
 	presence,
 	onDraftChange,
 	onSend,
@@ -290,6 +292,10 @@ function Composer({
 	switchingAccount?: string;
 	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
 	notice?: ReactNode;
+	/** Shown in the field's place while this person reads someone else's draft; their own stays. */
+	reader?: ReactNode;
+	/** Queued messages show in the chat, so none are listed here. */
+	queuedInChat?: boolean;
 	/**
 	 * Who else has the session open, as a chip of their circles in the row over
 	 * the composer (a shared Cloud session's); a tap lists them.
@@ -472,7 +478,7 @@ function Composer({
 	// A send now would wait in the queue: nothing shows it until the daemon has it.
 	const sendWaits = sendWaitsInQueue(snapshot);
 	const queuedMessages = useMemo(() => queuedConversationMessages(snapshot, openingTurnId), [openingTurnId, snapshot]);
-	const visibleQueuedMessages = useMemo(() => queuedMessages.filter((entry) => !hiddenQueuedTurnIds.has(entry.turnId)), [hiddenQueuedTurnIds, queuedMessages]);
+	const visibleQueuedMessages = useMemo(() => queuedInChat ? [] : queuedMessages.filter((entry) => !hiddenQueuedTurnIds.has(entry.turnId)), [hiddenQueuedTurnIds, queuedInChat, queuedMessages]);
 	// Absent below 70%: a permanent token gauge is chrome nobody reads.
 	const contextMeter = contextMeterModel(snapshot.usage);
 	// Absent below 75% of the account's usage limit, for the same reason.
@@ -499,7 +505,7 @@ function Composer({
 			glide={cardGlide}
 			onDismiss={connector.onDismiss}
 		/>
-	) : null);
+	) : null) ?? reader;
 	const canSteer = snapshot.capabilities?.includes("steer") && !steerUnavailable && active;
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });

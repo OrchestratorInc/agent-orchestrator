@@ -98,12 +98,14 @@ export function queuedAnswerRequestIds(snapshot: ConversationSnapshot, openingTu
 /**
  * Keep conversation signal while removing provider telemetry/noise. A queued
  * turn's PR review comments and failing CI stay: they draw as the PR's line
- * that says it goes "after this turn", as on the desktop.
+ * that says it goes "after this turn", as on the desktop. So do the messages
+ * of `waitingTurns`, which wait in the chat rather than beside the composer.
  */
-export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string, botReplies = false): ConversationItem[] {
+export function readableConversationItems(snapshot: ConversationSnapshot, openingTurnId?: string, botReplies = false, waitingTurns?: ReadonlyMap<string, unknown>): ConversationItem[] {
 	const replaced = botReplies ? replacedBotNotices(snapshot.items) : undefined;
 	const plannedTurns = new Set(snapshot.turns.filter((turn) => turn.plan?.steps.length).map((turn) => turn.id));
 	const queued = queuedTurnIds(snapshot, openingTurnId);
+	for (const turnId of waitingTurns?.keys() ?? []) queued.delete(turnId);
 	const askingTurns = new Set(snapshot.items.flatMap((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending" ? [item.turnId ?? ""] : []));
 	// A delivered answer reads under its question, once; one that failed, was cancelled or was edited in the queue keeps its own row.
 	const questions = new Set(snapshot.items.flatMap((item) => (item.kind === "activity" && item.activityKind === "user_input" && item.requestId ? [item.requestId] : [])));

@@ -706,7 +706,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				detail: {
 					event: "steer", text: shown, ...(steeredFiles.length ? { attachedFiles: steeredFiles } : {}), clientMessageId: str(payload.clientMessageId),
 					// An orchestrator's message steered into a busy worker names only its label.
-					...(payload.origin === "automation" ? { origin: "automation", senderDisplayName: str(payload.senderLabel), ...steeredPullRequestEvent(payload) } : { origin: "human" }),
+					...(payload.origin === "automation" ? { origin: "automation", senderDisplayName: str(payload.senderLabel), ...steeredPullRequestEvent(payload) } : { origin: "human", ...authorOf(payload, options.viewerUserId) }),
 					// Deleted while the agent was taking it: it got the message anyway.
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 				},

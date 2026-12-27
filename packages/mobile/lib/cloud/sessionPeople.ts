@@ -56,12 +56,13 @@ export function listedWriterPlaceholder(people: readonly SessionPerson[], me: st
 /** Everyone with the session open, from its live state, with what they are doing. */
 export function sessionPeopleFromLive(live: CloudSessionLive): SessionPerson[] {
 	const waiting = new Set(live.composer.waitlist.map((waiter) => waiter.userId));
+	const typing = new Set(live.collaboration?.people.flatMap((person) => person.typing ? [person.userId] : []));
 	return live.viewers.map((viewer) => ({
 		userId: viewer.userId,
 		name: viewer.name,
 		...(viewer.avatarUrl ? { avatarUrl: viewer.avatarUrl } : {}),
 		present: true,
-		state: live.composer.holder?.userId === viewer.userId ? "working" : waiting.has(viewer.userId) ? "waiting" : "idle",
+		state: live.composer.holder?.userId === viewer.userId || typing.has(viewer.userId) ? "working" : waiting.has(viewer.userId) ? "waiting" : "idle",
 	}));
 }
 

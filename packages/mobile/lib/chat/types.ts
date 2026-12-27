@@ -251,6 +251,8 @@ export type ActivityDetail = {
 	/** steer: the AO session that sent it, when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
+	/** On a steer someone else in a shared Cloud session sent: their name. */
+	authorName?: string;
 	senderDisplayName?: string;
 	senderHost?: SenderHost;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */

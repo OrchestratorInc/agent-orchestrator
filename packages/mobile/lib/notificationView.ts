@@ -102,6 +102,12 @@ export function notificationVisual(t: Theme, type: string): NotificationVisual {
 			return { icon: "git-merge", color: t.purple, label: "Merged" };
 		case "merge_request_rejected":
 			return { icon: "git-pull-request-closed", color: t.red, label: "Merge rejected" };
+		case "write_access_requested":
+			return { icon: "message-square-dot", color: t.amber, label: "Write access" };
+		case "write_access_approved":
+			return { icon: "bell", color: t.green, label: "Can write" };
+		case "write_access_declined":
+			return { icon: "bell", color: t.textTertiary, label: "Write access" };
 		default:
 			return { icon: "bell", color: t.textTertiary, label: type || "Notification" };
 	}

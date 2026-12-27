@@ -189,6 +189,8 @@ import {
 	type ConversationGroup,
 	type PageSeams,
 } from "./timelineModel";
+import { isAbortError } from "../request";
+import { WaitingMessagesContext, type WaitingMessages } from "./waitingMessages";
 import { stepOutcome } from "./stepOutcome";
 import { duration, fontScaleCap, iconSize, radius, type, space, touchTarget } from "../tokens";
 import { useFilesNavigation } from "../files/navigation";
@@ -661,15 +663,16 @@ function Timeline({
 	// A message just sent shows at once, drawn from the send until the conversation has it.
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
 	const orchestrator = useOrchestratorChat();
+	const waitingTurns = useContext(WaitingMessagesContext)?.turns;
 	const items = useMemo(() => {
-		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on);
+		const all = readableConversationItems(snapshot, sentTurnId, orchestrator.on, waitingTurns);
 		const said = orchestrator.v2 ? orchestratorV2Items(all, snapshot.turns, true, snapshot.items) : orchestrator.hadOrchestrator ? orchestratorV2Items(all, snapshot.turns, false, snapshot.items) : all;
 		// A reaction shows on its message's bubble; one that brought worker reports stays for those.
 		const readable = orchestrator.v2 || orchestrator.hadOrchestrator ? said.filter((item) => !reactionOf(item) || (item.kind === "message" && piggybackedUpdates(item).length > 0)) : said;
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, orchestrator.on, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot]);
+	}, [anchor, orchestrator.on, orchestrator.v2, orchestrator.hadOrchestrator, sentTurnId, snapshot, waitingTurns]);
 	// What its chat held before it became an orchestrator keeps the look it had.
 	const eras = useMemo(() => orchestrator.face || orchestrator.hadOrchestrator ? orchestratorEras(items, Boolean(orchestrator.face)) : undefined, [items, orchestrator.face, orchestrator.hadOrchestrator]);
 	const beforeOrchestrator = useMemo(() => eras && new Set(items.filter((_, index) => !eras[index]).map((item) => item.id)), [eras, items]);
@@ -1805,6 +1808,7 @@ const TimelineItem = memo(function TimelineItem({
 	answeredBelow?: number;
 } & Joins) {
 	const styles = useThemedStyles(makeStyles);
+	const waiting = useContext(WaitingMessagesContext);
 	// A cloud session's chat frames its control plane's pages; no other chat does.
 	const cloudChat = useCloudChat();
 	// The long-press menu hosts the bubble in a SwiftUI view sized to its
@@ -1833,7 +1837,8 @@ const TimelineItem = memo(function TimelineItem({
 			const reports = piggybackedUpdates(item);
 			if (item.continuation) return reports.length > 0 ? <><WorkerUpdateRows updates={reports} /><ContinuedMarker /></> : <ContinuedMarker />;
 			if (editor) return <View style={styles.userRow}>{editor}</View>;
-			const delivery = deliveryCopy(item.delivery);
+			const waits = item.turnId ? waiting?.turns.get(item.turnId) : undefined;
+			const delivery = waits ? undefined : deliveryCopy(item.delivery);
 			const embedded = item.content?.filter((content) => content.type === "resource" && content.name) ?? [];
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
 			if (reports.length > 0 && reactionOf(item)) return <WorkerUpdateRows updates={reports} />;
@@ -1855,7 +1860,7 @@ const TimelineItem = memo(function TimelineItem({
 				{reports.length > 0 ? <WorkerUpdateRows updates={reports} /> : null}
 				<View ref={userRow.ref} style={[styles.userRow, joined]} onLayout={userRow.onLayout}>
 					{/* Someone else's prompt in a shared Cloud session names them, as the desktop's does. */}
-					{item.authorName ? <Text numberOfLines={1} style={styles.author} testID="chat-message-author">{item.authorName}</Text> : null}
+					{item.authorName || waits ? <Text numberOfLines={1} style={styles.author} testID="chat-message-author">{[item.authorName, waits ? waits.steering ? "steering…" : "after this turn" : undefined].filter(Boolean).join(" · ")}</Text> : null}
 					{inOrchestratorTurn ? <MessageBubble
 						own
 						target={body.trim() && !delivery ? { conversationId, messageId: item.id, revision: item.revision, role: "user", turnId: item.turnId, text: body, start: item.text.indexOf(body) } : undefined}
@@ -1866,8 +1871,9 @@ const TimelineItem = memo(function TimelineItem({
 						if (action === "edit") onEdit?.(item);
 						else { void Clipboard.setStringAsync(editableMessageText(humanVisibleText(item.text)).body.trim()); haptics.success(); }
 					}}>
-						<View style={[styles.userBubble, tintedBubble, { maxWidth: bubbleWidth }, quotes && { width: bubbleWidth }]}>{content}</View>
+						<View style={[styles.userBubble, tintedBubble, { maxWidth: bubbleWidth }, quotes && { width: bubbleWidth }, waits && styles.waitingBubble]}>{content}</View>
 					</MessageContextMenu>}
+					{waits && !waits.steering && waiting ? <WaitingMessageActions turnId={item.turnId!} text={body} waiting={waiting} /> : null}
 				</View>
 				</>
 			);
@@ -1938,6 +1944,7 @@ const TimelineItem = memo(function TimelineItem({
 		const steerWidth = { maxWidth: Math.floor(rowEstimate * 0.88) };
 		const steered = <>{body ? <SentText selectable={!inOrchestratorTurn} style={[styles.userText, tintedText]} text={body} /> : null}{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}{files(Boolean(body) || attachments.length > 0)}</>;
 		return <View style={[styles.userRow, joined]}>
+			{detail.authorName ? <Text numberOfLines={1} style={styles.author} testID="chat-message-author">{detail.authorName}</Text> : null}
 			{inOrchestratorTurn
 				? <MessageBubble own target={body.trim() ? { conversationId, messageId: item.id, revision: item.revision, role: "user", turnId: item.turnId, text: body, start: text.indexOf(body) } : undefined} copyText={body} size={steerWidth} bubble={[styles.userBubble, styles.wholeBubble, tintedBubble, joinedOwn]}><SentResponseQuotes content={steeredReferences(detail)} onTint={Boolean(tint)} />{steered}</MessageBubble>
 				: <View style={[styles.userBubble, tintedBubble, steerWidth]}>{steered}</View>}
@@ -2141,6 +2148,24 @@ function StagedAttachment({ name, source, tileSize }: { name: string; source?: A
 		<Text numberOfLines={1} style={styles.attachmentName}>{name}</Text>
 		<Text style={styles.attachmentRetry}>Tap to retry</Text>
 	</Pressable>;
+}
+
+/** What this person may do with a message that waits in the chat. */
+function WaitingMessageActions({ turnId, text, waiting }: { turnId: string; text: string; waiting: WaitingMessages }) {
+	const styles = useThemedStyles(makeStyles);
+	const feedback = usePressFeedback("icon");
+	const [busy, setBusy] = useState(false);
+	const act = (call: (turnId: string) => Promise<unknown>) => {
+		setBusy(true);
+		void call(turnId).then(() => haptics.success(), (error: unknown) => { if (!isAbortError(error)) haptics.error(); }).finally(() => setBusy(false));
+	};
+	const action = (title: string, call: (turnId: string) => Promise<unknown>) => (
+		<Pressable accessibilityRole="button" accessibilityLabel={`${title} waiting message: ${text}`} accessibilityState={{ busy, disabled: busy }} disabled={busy} android_ripple={feedback.android_ripple} onPress={() => act(call)} style={({ pressed }) => [styles.waitingAction, pressed && feedback.pressed]}>
+			<Text style={styles.waitingActionText}>{title}</Text>
+		</Pressable>
+	);
+	const allowed = waiting.turns.get(turnId);
+	return allowed?.steer || allowed?.delete ? <View style={styles.waitingActions}>{allowed.steer ? action("Steer", waiting.steer) : null}{allowed.delete ? action("Delete", waiting.delete) : null}</View> : null;
 }
 
 function deliveryCopy(state?: string): string | undefined {
@@ -3149,6 +3174,10 @@ const makeStyles = (t: Theme) => {
 		author: { maxWidth: "88%", paddingHorizontal: space.xxs, paddingBottom: space.xxs, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.textTertiary },
 		userBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
 		wholeBubble: { maxWidth: "100%" },
+		waitingBubble: { backgroundColor: "transparent", borderWidth: rowDividerWidth, borderStyle: "dashed", borderColor: t.borderDefault },
+		waitingActions: { flexDirection: "row" },
+		waitingAction: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.sm },
+		waitingActionText: { fontFamily: "DMSans_500Medium", fontWeight: "500", fontSize: type.footnote.fontSize, color: t.textSecondary },
 		userText: { fontFamily: "DMSans_400Regular", color: userMessageSurfaceStyle(t).foregroundColor, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		delivery: { fontFamily: "DMSans_400Regular", marginTop: space.xxs, color: t.amber, fontSize: type.footnote.fontSize },
 		attachments: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },

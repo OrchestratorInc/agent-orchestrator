@@ -1,0 +1,216 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { editSharedDraft, EMPTY_SHARED_DRAFT, readableDraft, type SharedDraft } from "../../../shared/chat/shared-draft";
+import type { CloudClient } from "./client";
+import { CloudError, cloudErrorMessage } from "./errors";
+import { sharedPeople, type SharedPerson } from "./sharedPeople";
+import type { CloudCollaboration, CloudSessionDraft, CloudSessionLive, CloudWriteRequest } from "./types";
+
+// This person's part in a session everyone writes in together, as the
+// desktop's useSharedComposer and useSharedDraft drive it.
+
+/** At most how often a draft is shared while its writer types. */
+export const DRAFT_PUBLISH_MS = 300;
+/** How long after the last keystroke someone still counts as typing. */
+export const TYPING_IDLE_MS = 5_000;
+/** How often an open draft is shared again; the server drops one after a minute. */
+export const DRAFT_KEEP_MS = 20_000;
+const READ_RETRY_MS = 2_000;
+/** A phone's field never says that a paste happened, so a longer insert counts as one. */
+const PASTE_CHARS = 12;
+const HIDDEN_KEY = "cloud.sharedDraft.hidden";
+
+// A session's draft with its pasted parts, kept while another session is on screen.
+const keptDrafts = new Map<string, SharedDraft>();
+
+type SharedClient = Pick<CloudClient, "publishSessionDraft" | "readSessionDraft" | "askToWrite" | "decideWriteRequest">;
+type Where = { client: SharedClient; orgId: string | undefined; sessionId: string };
+
+export type SharedDraftState = {
+	writing: boolean;
+	/** They keep it to themselves: others see only that they are typing. */
+	hidden: boolean;
+	setHidden(hidden: boolean): void;
+	noteDraft(text: string, caret?: number): void;
+};
+
+export function useSharedDraft({ client, orgId, sessionId, active }: Where & { active: boolean }): SharedDraftState {
+	const draft = useRef<SharedDraft>(keptDrafts.get(sessionId) ?? EMPTY_SHARED_DRAFT);
+	const caret = useRef(0);
+	const typedAt = useRef(0);
+	const shared = useRef(false);
+	const busy = useRef(false);
+	const again = useRef(false);
+	const publishTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const [writing, setWriting] = useState(false);
+	// Hidden until the stored choice is read, so nothing shows that shouldn't.
+	const [choice, setChoice] = useState<boolean>();
+	const hidden = choice ?? true;
+	const now = useRef({ active, hidden });
+	now.current = { active, hidden };
+	useEffect(() => {
+		let gone = false;
+		void AsyncStorage.getItem(HIDDEN_KEY).catch(() => null).then((stored) => { if (!gone) setChoice((current) => current ?? stored === "1"); });
+		return () => { gone = true; };
+	}, []);
+
+	const publish = useCallback(async () => {
+		clearTimeout(publishTimer.current);
+		publishTimer.current = undefined;
+		if (!orgId) return;
+		if (busy.current) {
+			again.current = true;
+			return;
+		}
+		const { text, cursor } = readableDraft(draft.current, caret.current);
+		const has = text.trim() !== "" && now.current.active;
+		if (!has && !shared.current) return;
+		busy.current = true;
+		shared.current = has;
+		try {
+			await client.publishSessionDraft(orgId, sessionId, has
+				? {
+					text: now.current.hidden ? "…" : text, cursor: now.current.hidden ? 0 : cursor,
+					typing: Date.now() - typedAt.current < TYPING_IDLE_MS, ...(now.current.hidden ? { hidden: true } : {}),
+				}
+				: { text: "", cursor: 0, typing: false });
+		} catch {
+			// Shown to nobody until the next share; the draft itself is safe in the field.
+		} finally {
+			busy.current = false;
+			if (again.current) {
+				again.current = false;
+				void publish();
+			}
+		}
+	}, [client, orgId, sessionId]);
+
+	const noteDraft = useCallback((text: string, position?: number) => {
+		const edited = text !== draft.current.text;
+		// Text this visit has not seen written may hold a paste.
+		const restored = !keptDrafts.has(sessionId) && text.length >= PASTE_CHARS;
+		draft.current = restored
+			? { ...draft.current, text, pasted: [[0, text.length]] }
+			: editSharedDraft(draft.current, text, PASTE_CHARS);
+		if (text !== "" || keptDrafts.has(sessionId)) keptDrafts.set(sessionId, draft.current);
+		caret.current = Math.min(position ?? text.length, text.length);
+		setWriting(text.trim() !== "");
+		if (text.trim() === "") {
+			clearTimeout(idleTimer.current);
+			void publish();
+			return;
+		}
+		if (edited && !restored) {
+			typedAt.current = Date.now();
+			clearTimeout(idleTimer.current);
+			idleTimer.current = setTimeout(() => void publish(), TYPING_IDLE_MS + 50);
+		}
+		publishTimer.current ??= setTimeout(() => void publish(), DRAFT_PUBLISH_MS);
+	}, [publish, sessionId]);
+
+	useEffect(() => {
+		void publish();
+		if (!active) return;
+		const keep = setInterval(() => void publish(), DRAFT_KEEP_MS);
+		return () => clearInterval(keep);
+	}, [active, hidden, publish]);
+	useEffect(() => () => {
+		clearTimeout(publishTimer.current);
+		clearTimeout(idleTimer.current);
+	}, []);
+
+	const setHidden = useCallback((next: boolean) => {
+		setChoice(next);
+		void AsyncStorage.setItem(HIDDEN_KEY, next ? "1" : "0").catch(() => undefined);
+	}, []);
+	return { writing, hidden, setHidden, noteDraft };
+}
+
+/** Someone's draft as they write it, while this person looks at it. */
+function useReadDraft({ client, orgId, sessionId, userId }: Where & { userId: string | undefined }): CloudSessionDraft | undefined {
+	const [draft, setDraft] = useState<CloudSessionDraft>();
+	useEffect(() => {
+		setDraft(undefined);
+		if (!orgId || !userId) return;
+		const stop = new AbortController();
+		void (async () => {
+			let revision: number | undefined;
+			while (!stop.signal.aborted) {
+				try {
+					const answer = await client.readSessionDraft(orgId, sessionId, userId, revision, stop.signal);
+					if (stop.signal.aborted) return;
+					revision = answer.draft.revision;
+					setDraft(answer.draft);
+				} catch (error) {
+					if (stop.signal.aborted || (error instanceof CloudError && (error.status === 403 || error.status === 404))) return;
+					await new Promise((resolve) => setTimeout(resolve, READ_RETRY_MS));
+				}
+			}
+		})();
+		return () => stop.abort();
+	}, [client, orgId, sessionId, userId]);
+	return draft?.userId === userId ? draft : undefined;
+}
+
+export type SharedComposer = {
+	/** Set in a session people write in together; the last one known while its live stream reconnects. */
+	collaboration?: CloudCollaboration;
+	people: SharedPerson[];
+	draft: SharedDraftState;
+	lookingAt?: SharedPerson;
+	lookAt(userId: string | undefined): void;
+	readDraft?: CloudSessionDraft;
+	asking: boolean;
+	askToWrite(): void;
+	decidingId?: string;
+	decide(request: CloudWriteRequest, decision: "approve" | "decline"): void;
+	error?: string;
+};
+
+export function useSharedComposer({ client, orgId, sessionId, me, live, canWrite, active, scheme }: Where & {
+	me: string;
+	live: CloudSessionLive | undefined;
+	canWrite: boolean;
+	/** The session is on screen. */
+	active: boolean;
+	scheme: "light" | "dark";
+}): SharedComposer {
+	const [known, setKnown] = useState<{ sessionId: string; collaboration?: CloudCollaboration }>({ sessionId });
+	const people = useMemo(() => sharedPeople(live, me, scheme), [live, me, scheme]);
+	const collaboration = live ? live.collaboration : known.sessionId === sessionId ? known.collaboration : undefined;
+	useEffect(() => setKnown({ sessionId, collaboration }), [collaboration, sessionId]);
+
+	const draft = useSharedDraft({ client, orgId, sessionId, active: active && Boolean(collaboration) && canWrite && people.length > 0 });
+	const [looking, setLooking] = useState<{ sessionId: string; userId: string }>();
+	const lookingAt = active && canWrite && collaboration && looking?.sessionId === sessionId ? people.find((person) => person.userId === looking.userId) : undefined;
+	const readDraft = useReadDraft({ client, orgId, sessionId, userId: lookingAt?.userId });
+	const lookAt = useCallback((userId: string | undefined) => setLooking(userId ? { sessionId, userId } : undefined), [sessionId]);
+
+	const [asking, setAsking] = useState(false);
+	const [decidingId, setDecidingId] = useState<string>();
+	const [failure, setFailure] = useState<{ sessionId: string; message: string }>();
+	const attempt = async (call: () => Promise<unknown>) => {
+		setFailure(undefined);
+		try {
+			await call();
+		} catch (error) {
+			setFailure({ sessionId, message: cloudErrorMessage(error) });
+		}
+	};
+	return {
+		...(collaboration ? { collaboration } : {}), people, draft, ...(lookingAt ? { lookingAt } : {}), lookAt, ...(readDraft ? { readDraft } : {}),
+		asking, ...(decidingId ? { decidingId } : {}),
+		askToWrite: () => {
+			if (!orgId || asking) return;
+			setAsking(true);
+			void attempt(() => client.askToWrite(orgId, sessionId)).finally(() => setAsking(false));
+		},
+		decide: (request, decision) => {
+			if (!orgId || decidingId) return;
+			setDecidingId(request.id);
+			void attempt(() => client.decideWriteRequest(orgId, request.id, decision)).finally(() => setDecidingId(undefined));
+		},
+		...(failure?.sessionId === sessionId ? { error: failure.message } : {}),
+	};
+}

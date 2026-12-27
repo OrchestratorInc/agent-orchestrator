@@ -1,0 +1,52 @@
+import { act, createElement } from "react";
+import { create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PASTED_MARK } from "../../../shared/chat/shared-draft";
+
+const store = vi.hoisted(() => ({ hidden: null as string | null }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => store.hidden, setItem: async (_: string, value: string) => { store.hidden = value; } } }));
+const { DRAFT_PUBLISH_MS, useSharedDraft } = await import("./useSharedComposer");
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let draft: ReturnType<typeof useSharedDraft>;
+let renderer: ReactTestRenderer;
+const publishSessionDraft = vi.fn(async (_org: string, _session: string, _draft: { text: string; hidden?: boolean }) => undefined);
+const client = { publishSessionDraft } as unknown as Parameters<typeof useSharedDraft>[0]["client"];
+function Probe({ sessionId }: { sessionId: string }) {
+	draft = useSharedDraft({ client, orgId: "o", sessionId, active: true });
+	return null;
+}
+async function open(sessionId: string) {
+	await act(async () => { renderer = create(createElement(Probe, { sessionId })); });
+}
+async function type(...texts: string[]) {
+	await act(async () => {
+		for (const text of texts) draft.noteDraft(text, text.length);
+		await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS);
+	});
+}
+const shared = () => publishSessionDraft.mock.calls.map(([, , sent]) => sent.text);
+
+beforeEach(() => { vi.useFakeTimers(); store.hidden = null; publishSessionDraft.mockClear(); });
+afterEach(() => { act(() => renderer.unmount()); vi.useRealTimers(); });
+
+it("shares what is typed but never what was pasted, which a phone's field does not announce", async () => {
+	await open("pastes");
+	await type("K", "Ke", "Key ", "Key sk-live-4f9a71");
+	expect(shared()).toEqual([`Key ${PASTED_MARK}`]);
+	await type("Key sk-live-4f9");
+	expect(shared().at(-1)).toBe(`Key ${PASTED_MARK}`);
+});
+
+it("keeps a draft restored from an earlier visit to its writer", async () => {
+	await open("restored");
+	await type("sk-live-4f9a71");
+	expect(shared()).toEqual([PASTED_MARK]);
+});
+
+it("shares no text once the writer keeps the draft to themselves", async () => {
+	store.hidden = "1";
+	await open("hidden");
+	await type("s", "se");
+	expect(publishSessionDraft.mock.calls.map(([, , sent]) => [sent.text, sent.hidden])).toEqual([["…", true]]);
+});
