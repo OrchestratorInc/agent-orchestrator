@@ -1516,9 +1516,26 @@ describe("CommandPalette PR and review actions", () => {
 		ctx.workspaces[1].kind = "cloud";
 		ctx.workspaces[1].cloudOrgId = "org-a";
 		cloudChatSearchMock.mockRejectedValue(new Error("offline"));
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/conversations/search" ? { data: { results: [] } } : { data: { results: [], total: 0, coverage: { state: "ready" } } });
 		try {
 			await openPaletteWithQuery("needle");
 			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Unable to search chats."), { timeout: 3_000 });
+		} finally {
+			delete ctx.workspaces[1].cloudOrgId;
+		}
+	});
+
+	it("stays quiet about an organization that only shared a project, whose chats this person may not search", async () => {
+		const { CloudCpError } = await import("../lib/cloud-cp/errors");
+		ctx.workspaces[1].kind = "cloud";
+		ctx.workspaces[1].cloudOrgId = "org-shared";
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/conversations/search" ? { data: { results: [] } } : { data: { results: [], total: 0, coverage: { state: "ready" } } });
+		cloudChatSearchMock.mockRejectedValue(new CloudCpError("You do not have access to this organization.", { status: 403, code: "forbidden" }));
+		try {
+			await openPaletteWithQuery("needle");
+			await waitFor(() => expect(cloudChatSearchMock).toHaveBeenCalled(), { timeout: 2_000 });
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+			expect(screen.queryByRole("alert")).toBeNull();
 		} finally {
 			delete ctx.workspaces[1].cloudOrgId;
 		}

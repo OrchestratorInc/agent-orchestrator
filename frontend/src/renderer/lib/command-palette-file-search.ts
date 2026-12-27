@@ -163,7 +163,8 @@ export function commandPaletteCloudChatSearchQueryOptions(
 				cloudChatSearchRestsUntil.set(restKey(cloud.baseUrl, searched[index]), Date.now() + (answer.reason.retryAfterMs ?? CLOUD_CHAT_SEARCH_BACKOFF_MS));
 			});
 			// Any other failure is told, so chats that were not searched never read as none found.
-			const failed = answers.some((answer) => answer.status === "rejected" && !(answer.reason instanceof CloudCpError && answer.reason.status === 429));
+			// 403 and 404 are an organization that only shared a project, or a control plane without chat search.
+			const failed = answers.some((answer) => answer.status === "rejected" && !(answer.reason instanceof CloudCpError && [403, 404, 429].includes(answer.reason.status)));
 			return {
 				...(failed ? { failed } : {}),
 				results: answers.flatMap((answer) => answer.status === "fulfilled" ? answer.value.results : []).map((hit) => ({
