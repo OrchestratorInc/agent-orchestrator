@@ -626,16 +626,19 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 				if needed&readinessInvalidateAuthentication != 0 {
 					auth, authFailed = c.checkAuthentication(item, purpose)
 					if auth.ReasonCode == domain.AgentReadinessReasonAuthCheckFailed && installAssumed {
-						if verified, rejected, failed := c.checkInstallation(item, false); !failed {
-							install, versionRejected, installAssumed = verified, rejected, false
-							needed |= readinessInvalidateInstallation
-							if verified.State == domain.AgentInstallationNotInstalled {
-								auth, authFailed = skippedAuthentication(c.now()), false
-							}
+						install, versionRejected, installFailed = c.checkInstallation(item, false)
+						installAssumed = installFailed
+						needed |= readinessInvalidateInstallation
+						if install.State == domain.AgentInstallationNotInstalled {
+							auth, authFailed = skippedAuthentication(c.now()), false
 						}
 					}
 					if c.ctx.Err() == nil {
-						reportAuthenticationFailure(item.Harness, auth, authFailed)
+						if installFailed {
+							failuretelemetry.Check(item.Harness, "install", install.ReasonCode)
+						} else {
+							reportAuthenticationFailure(item.Harness, auth, authFailed)
+						}
 					}
 				}
 			case domain.AgentInstallationNotInstalled:
@@ -652,6 +655,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	if needed&readinessInvalidateInstallation != 0 {
 		if installFailed {
 			preserveInstallationFailure(&entry.snapshot.Installation, install)
+			if installAssumed {
+				entry.invalidated |= readinessInvalidateInstallation
+			}
 		} else if entry.versionRejected && installAssumed && install.State == domain.AgentInstallationInstalled {
 			entry.invalidated |= readinessInvalidateInstallation
 		} else {

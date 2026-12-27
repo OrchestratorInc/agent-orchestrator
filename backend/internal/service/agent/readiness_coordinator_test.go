@@ -691,6 +691,45 @@ func TestReadinessCoordinatorVerifiesAnAssumedInstallOnce(t *testing.T) {
 	}
 }
 
+func TestReadinessCoordinatorReportsAFailedCheckOfAnAssumedInstall(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	var repaired atomic.Bool
+	testAgent := &unsupportedVersionAgent{readinessTestAgent{
+		resolve: func(context.Context) (string, error) {
+			if repaired.Load() {
+				return "/usr/local/bin/gemini", nil
+			}
+			return "", errors.New("launcher crashed")
+		},
+		auth: func(context.Context) (ports.AgentAuthStatus, error) {
+			if repaired.Load() {
+				return ports.AgentAuthStatusAuthorized, nil
+			}
+			return ports.AgentAuthStatusUnknown, errors.New("launcher crashed")
+		},
+	}}
+	coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+		Agents: []agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini CLI", testAgent)},
+		Now:    func() time.Time { return now },
+	})
+	<-coordinator.Warm()
+	install := coordinator.Snapshot()[0].Installation
+	if install.ReasonCode != domain.AgentReadinessReasonInstallCheckFailed || install.Freshness != domain.AgentReadinessStale {
+		t.Fatalf("installation = %#v, want a stale failed check", install)
+	}
+
+	repaired.Store(true)
+	now = now.Add(16 * time.Second)
+	items, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := items[0].Installation; got.ReasonCode != domain.AgentReadinessReasonInstalled || got.Freshness != domain.AgentReadinessFresh {
+		t.Fatalf("installation after a repair = %#v, want a fresh installed result", got)
+	}
+}
+
 func TestReadinessCoordinatorPresencePassKeepsAnUnsupportedVersion(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
