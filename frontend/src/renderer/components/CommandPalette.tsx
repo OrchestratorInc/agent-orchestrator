@@ -470,8 +470,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const cloudChatSearchQuery = useQuery({
 		...cloudChatSearch,
 		enabled: chatSearchEnabled && cloudReady && cloudChatOrgIds.length > 0,
-		// Kept while typing, never across accounts or once an organization is gone.
-		placeholderData: (previous, previousQuery) => ([2, 3].every((part) => previousQuery?.queryKey[part] === cloudChatSearch.queryKey[part]) ? previous : undefined),
+		// Kept while typing, never across control planes, accounts or once an organization is gone.
+		placeholderData: (previous, previousQuery) => ([1, 2, 3].every((part) => previousQuery?.queryKey[part] === cloudChatSearch.queryKey[part]) ? previous : undefined),
 	});
 
 	// Session-text search shares the debounced query with file search: one timer

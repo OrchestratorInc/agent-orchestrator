@@ -23,7 +23,7 @@ const workspaceSubscriptionMock = vi.hoisted(() => vi.fn());
 const sessionHostMock = vi.hoisted(() => vi.fn());
 const cloudChatSearchMock = vi.hoisted(() => vi.fn());
 const cloudMeMock = vi.hoisted(() => vi.fn());
-const cloudUser = vi.hoisted(() => ({ id: "user-1" }));
+const cloudUser = vi.hoisted(() => ({ id: "user-1", baseUrl: "https://cloud.example.test" }));
 const createProjectFlowMock = vi.hoisted(() => ({
 	props: null as null | {
 		existingProjectPaths?: readonly string[];
@@ -139,7 +139,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
 		client: { searchChats: cloudChatSearchMock, me: cloudMeMock },
 		ready: true,
-		baseUrl: "https://cloud.example.test",
+		baseUrl: cloudUser.baseUrl,
 		userId: cloudUser.id,
 	}),
 }));
@@ -336,6 +336,7 @@ beforeEach(() => {
 	cloudChatSearchMock.mockReset().mockResolvedValue({ results: [] });
 	cloudMeMock.mockReset().mockResolvedValue({ user: { id: "cp-user" }, organizations: [{ id: "org-member" }] });
 	cloudUser.id = "user-1";
+	cloudUser.baseUrl = "https://cloud.example.test";
 	createProjectFlowMock.props = null;
 	createProjectFlowMock.lastOpenSignal = 0;
 	restoreMock.mockResolvedValue({ status: "success" });
@@ -1599,6 +1600,20 @@ describe("CommandPalette PR and review actions", () => {
 			await screen.findByText(rowTitle("joined chat"), {}, { timeout: 2_000 });
 			act(() => queryClient.setQueryData([...cloudMeQueryKey, "https://cloud.example.test", "user-1"], { user: { id: "cp-user" }, organizations: [] }));
 			await waitFor(() => expect(screen.queryByText(rowTitle("joined chat"))).toBeNull());
+			expect(screen.getByText(rowTitle("Local chat"))).toBeInTheDocument();
+		});
+
+		it("drops one control plane's matches when the app moves to another", async () => {
+			ctx.workspaces = [...kept, cloudWorkspace("own", "org-own", false)];
+			cloudChatSearchMock.mockResolvedValue({ results: [cloudHit("own")] });
+			const { rerenderPalette } = renderPalette();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "needle" } });
+			await screen.findByText(rowTitle("own chat"), {}, { timeout: 2_000 });
+			cloudChatSearchMock.mockReturnValue(new Promise(() => {}));
+			cloudUser.baseUrl = "https://other.example.test";
+			rerenderPalette();
+			await waitFor(() => expect(screen.queryByText(rowTitle("own chat"))).toBeNull());
 			expect(screen.getByText(rowTitle("Local chat"))).toBeInTheDocument();
 		});
 
