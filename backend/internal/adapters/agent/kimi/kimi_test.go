@@ -3,6 +3,7 @@ package kimi
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1335,35 +1336,61 @@ func TestGetAgentHooksMergesIntoProfileWithEmptyHooksList(t *testing.T) {
 }
 
 func TestAugmentRuntimeEnvUsesSavedAPIKey(t *testing.T) {
-	const configured = "[providers.own]\ntype = \"kimi\"\napi_key = \"own-key\"\n"
-	for name, tc := range map[string]struct {
-		env                  map[string]string
-		userConfig, aoConfig string
-		wantKey, wantModel   string
+	const (
+		apiKey  = "[providers.own]\ntype = \"kimi\"\napi_key = \"own-key\"\n"
+		keyEnv  = "default_model = \"own/m\"\n[providers.own]\ntype = \"kimi\"\napi_key_env = \"KIMI_API_KEY\"\nbase_url = \"https://own.invalid/v1\"\n"
+		envKey  = "[providers.own]\ntype = \"kimi\"\n[providers.own.env]\nKIMI_API_KEY = \"own-key\"\n"
+		account = "[providers.account]\ntype = \"kimi\"\napi_key = \"\"\n[providers.account.oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n"
+		token   = "{\"refresh_token\":\"token\"}"
+	)
+	kimiKey := map[string]string{"KIMI_API_KEY": "saved"}
+	for _, tc := range []struct {
+		name               string
+		env                map[string]string
+		legacy, user, ao   string
+		token              string
+		wantKey, wantModel string
 	}{
-		"Kimi key":             {env: map[string]string{"KIMI_API_KEY": "saved"}, wantKey: "saved", wantModel: "kimi-k3"},
-		"Moonshot key":         {env: map[string]string{"MOONSHOT_API_KEY": "saved"}, wantKey: "saved", wantModel: "kimi-k3"},
-		"no key":               {env: map[string]string{}},
-		"user's own provider":  {env: map[string]string{"KIMI_API_KEY": "saved"}, userConfig: configured},
-		"provider in AO home":  {env: map[string]string{"KIMI_API_KEY": "saved"}, aoConfig: configured},
-		"project's own values": {env: map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_NAME": "mine", "KIMI_MODEL_API_KEY": "own"}, wantKey: "own", wantModel: "mine"},
+		{name: "Kimi key", env: kimiKey, wantKey: "saved", wantModel: "kimi-k3"},
+		{name: "Moonshot key", env: map[string]string{"MOONSHOT_API_KEY": "saved"}, wantKey: "saved", wantModel: "kimi-k3"},
+		{name: "no key"},
+		{name: "legacy home is not used by the launch", env: kimiKey, legacy: apiKey, wantKey: "saved", wantModel: "kimi-k3"},
+		{name: "provider env key is not copied for the launch", env: kimiKey, user: envKey, wantKey: "saved", wantModel: "kimi-k3"},
+		{name: "signed-out account", env: kimiKey, ao: account, wantKey: "saved", wantModel: "kimi-k3"},
+		{name: "signed-in account", env: kimiKey, user: account, token: token},
+		{name: "signed-in account already copied", env: kimiKey, ao: account, token: token},
+		{name: "user's own provider", env: kimiKey, user: apiKey},
+		{name: "provider in AO home", env: kimiKey, ao: apiKey},
+		{name: "provider reading a key variable", env: kimiKey, ao: keyEnv},
+		{name: "unreadable config", env: kimiKey, ao: "[providers"},
+		{name: "project's own values", env: map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_NAME": "mine", "KIMI_MODEL_API_KEY": "own"}, wantKey: "own", wantModel: "mine"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			userHome, dataDir := t.TempDir(), t.TempDir()
-			t.Setenv("KIMI_SHARE_DIR", filepath.Join(userHome, "share"))
+		t.Run(tc.name, func(t *testing.T) {
+			legacyHome, userHome, dataDir := t.TempDir(), t.TempDir(), t.TempDir()
+			t.Setenv("KIMI_SHARE_DIR", legacyHome)
 			t.Setenv(kimiCodeHomeEnv, userHome)
 			t.Setenv("KIMI_MODEL_NAME", "")
 			t.Setenv("KIMI_MODEL_API_KEY", "")
-			for home, config := range map[string]string{userHome: tc.userConfig, kimiCodeHomeDir(dataDir): tc.aoConfig} {
-				if err := os.MkdirAll(home, 0o700); err != nil {
+			for path, data := range map[string]string{
+				filepath.Join(legacyHome, "config.toml"):                 tc.legacy,
+				filepath.Join(userHome, "config.toml"):                   tc.user,
+				filepath.Join(userHome, "credentials", "kimi-code.json"): tc.token,
+				filepath.Join(kimiCodeHomeDir(dataDir), "config.toml"):   tc.ao,
+			} {
+				if data == "" {
+					continue
+				}
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
+				if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			(&Plugin{}).AugmentRuntimeEnv(tc.env, dataDir)
-			if key, model := tc.env["KIMI_MODEL_API_KEY"], tc.env["KIMI_MODEL_NAME"]; key != tc.wantKey || model != tc.wantModel {
+			env := map[string]string{}
+			maps.Copy(env, tc.env)
+			(&Plugin{}).AugmentRuntimeEnv(env, dataDir)
+			if key, model := env["KIMI_MODEL_API_KEY"], env["KIMI_MODEL_NAME"]; key != tc.wantKey || model != tc.wantModel {
 				t.Fatalf("model env = %q, %q, want %q, %q", key, model, tc.wantKey, tc.wantModel)
 			}
 		})

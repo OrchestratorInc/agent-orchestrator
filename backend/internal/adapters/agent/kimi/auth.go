@@ -74,16 +74,45 @@ func useSavedKimiAPIKey(env map[string]string) {
 	if key == "" {
 		return
 	}
-	status, _, err := kimiStoredAuthStatus(context.Background())
-	if err != nil || status.HasCredential() {
-		return
-	}
-	status, _, _, err = kimiConfigAuth(filepath.Join(env[kimiCodeHomeEnv], "config.toml"))
-	if err != nil || status.HasCredential() {
+	if kimiLaunchHasProvider(env[kimiCodeHomeEnv]) {
 		return
 	}
 	env["KIMI_MODEL_API_KEY"] = key
 	env["KIMI_MODEL_NAME"] = kimiSavedKeyModel
+}
+
+// kimiLaunchHasProvider reports whether a launch from AO's Kimi home has a
+// provider of the user's: one already configured there, or the config the launch
+// hooks are about to copy in. A signed-out OAuth provider does not count. A
+// config that cannot be read does, so a saved key never overrides it.
+func kimiLaunchHasProvider(home string) bool {
+	path := filepath.Join(home, "config.toml")
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return true
+	}
+	if _, seeds, err := kimiSeedConfig(path, data); err != nil || seeds {
+		return true
+	}
+	var config kimiAuthConfig
+	if toml.Unmarshal(data, &config) != nil {
+		return true
+	}
+	homes := []string{home}
+	if source, ok := kimiCodeHome(); ok {
+		homes = append(homes, source)
+	}
+	for _, provider := range config.Providers {
+		if provider.OAuth == nil {
+			return true
+		}
+		for _, dir := range homes {
+			if _, found, err := kimiCredentialsAuthStatus(kimiOAuthCredentialPath(dir, provider.OAuth.Key)); err != nil || found {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func kimiStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, error) {
