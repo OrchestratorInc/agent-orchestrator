@@ -206,14 +206,14 @@ func TestOfficialGitHubVersionReadsReleaseRedirect(t *testing.T) {
 	client := &http.Client{Transport: managerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		requests = append(requests, request.Method+" "+request.URL.String())
 		response := managerHTTPResponse(http.StatusFound, "")
-		response.Header.Set("Location", "https://github.com/memcode-ai/memcode/releases/tag/v0.47.4")
+		response.Header.Set("Location", "https://github.com/getkimchi/kimchi/releases/tag/v0.47.4")
 		return response, nil
 	})}
-	got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetMemcode)
+	got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetKimchi)
 	if err != nil || got != "0.47.4" {
 		t.Fatalf("version=%q err=%v", got, err)
 	}
-	if want := []string{"HEAD https://github.com/memcode-ai/memcode/releases/latest"}; !slices.Equal(requests, want) {
+	if want := []string{"HEAD https://github.com/getkimchi/kimchi/releases/latest"}; !slices.Equal(requests, want) {
 		t.Fatalf("requests = %v, want %v", requests, want)
 	}
 }
