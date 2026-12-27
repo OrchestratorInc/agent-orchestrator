@@ -118,7 +118,7 @@
 	"session.namingBranch": "Nomeando a branch",
 	"settings.harness.health.detectedCredential": "Credencial detectada",
 	"settings.connectors": "Conectores",
-	"settings.connectors.note": "Um conector é um servidor MCP que cada nova sessão recebe. As sessões abertas mantêm os conectores com que começaram.",
+	"settings.connectors.note": "Conectores são servidores MCP. Novas sessões locais recebem os conectores ativados para o projeto. As sessões locais abertas mantêm a lista original.",
 	"settings.connectors.add": "Adicionar conector",
 	"settings.connectors.loading": "Carregando conectores…",
 	"settings.connectors.empty": "Ainda não há conectores",

@@ -111,7 +111,7 @@
 	"session.namingBranch": "Присвоение имени ветке",
 	"settings.harness.health.detectedCredential": "Обнаруженные учётные данные",
 	"settings.connectors": "Коннекторы",
-	"settings.connectors.note": "Коннектор — это MCP-сервер, который получает каждая новая сессия. Открытые сессии сохраняют коннекторы, с которыми были запущены.",
+	"settings.connectors.note": "Коннекторы — это MCP-серверы. Новые локальные сессии получают коннекторы, включённые для их проекта. Открытые локальные сессии сохраняют исходный список.",
 	"settings.connectors.add": "Добавить коннектор",
 	"settings.connectors.loading": "Загрузка коннекторов…",
 	"settings.connectors.empty": "Коннекторов пока нет",
