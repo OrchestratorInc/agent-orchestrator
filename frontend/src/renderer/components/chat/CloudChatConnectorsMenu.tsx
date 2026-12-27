@@ -38,7 +38,7 @@ export function CloudChatConnectorsMenu({ orgId, sessionId, owned, fullscreenSur
 							<span className="min-w-0">
 								<span className="block truncate text-foreground">{connector.name}</span>
 								{connector.available ? null : (
-									<span className="block text-muted-foreground">{t(`settings.connectors.cloud.unavailable.${connector.unavailableReason ?? "local_command"}`)}</span>
+									<span className="block text-muted-foreground">{t([`settings.connectors.cloud.unavailable.${connector.unavailableReason ?? "local_command"}`, "chat.connectors.cloudUnavailable"])}</span>
 								)}
 							</span>
 							<span className={cn("shrink-0", connector.available ? "text-muted-foreground" : "text-warning")}>

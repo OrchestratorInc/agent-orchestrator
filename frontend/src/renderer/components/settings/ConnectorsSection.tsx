@@ -86,7 +86,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 		if (!cloud.ready || !connector.enabled) return null;
 		const reason = cloudUnavailableReason(connector, cloud.sending ? cloud.connectors : undefined);
 		if (!reason) return null;
-		return <span className="block text-warning" data-cloud-unavailable={reason}>{t(`settings.connectors.cloud.unavailable.${reason}`)}</span>;
+		return <span className="block text-warning" data-cloud-unavailable={reason}>{t([`settings.connectors.cloud.unavailable.${reason}`, "chat.connectors.cloudUnavailable"])}</span>;
 	};
 
 	return (
