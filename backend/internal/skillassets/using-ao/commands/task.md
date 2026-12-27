@@ -47,8 +47,9 @@ With `--host cloud`, a new worker uses `--agent` first, then the project's
 worker agent. A new orchestrator uses the project's orchestrator agent.
 If neither the command nor the project names an agent, the CLI checks
 valid default connections in order of preference, starting with `codex`,
-then `claude-code`, `cursor`, `opencode`, and `agy`. A refusal for a named
-agent ends the request. Reconnecting that agent may be necessary.
+then `claude-code`, `cursor`, and `opencode`. To use `agy`, select it in the
+project settings or pass `--worker --agent agy`. A refusal for a named agent
+ends the request. Reconnecting that agent may be necessary.
 
 ## Exit codes
 

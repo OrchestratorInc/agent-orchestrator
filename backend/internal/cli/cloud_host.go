@@ -40,7 +40,7 @@ var (
 		"repository_checkout_failed": true, "working_directory_unusable": true, "working_directory_occupied": true,
 		"project_setup_failed": true, "agent_start_failed": true, "conversation_restore_failed": true,
 	}
-	cloudHarnessPriority = []string{"codex", "claude-code", "cursor", "opencode", "agy"}
+	cloudHarnessPriority = []string{"codex", "claude-code", "cursor", "opencode"}
 	cloudActivityKinds   = map[string]bool{"command": true, "file_change": true, "reasoning": true, "plan": true, "mcp_tool": true, "ao_action": true}
 )
 
@@ -912,7 +912,7 @@ func (c *commandContext) cloudHarness(ctx context.Context, preferred string) (st
 			return harness, nil
 		}
 	}
-	return "", cloudRefusal("connect a coding agent in Orchestrator Cloud first")
+	return "", cloudRefusal("choose an agent in the project settings or connect a coding agent in Orchestrator Cloud with a valid default connection (" + strings.Join(cloudHarnessPriority, ", ") + ")")
 }
 
 func (c *commandContext) cloudCreateSession(ctx context.Context, body map[string]string, key string) (string, error) {

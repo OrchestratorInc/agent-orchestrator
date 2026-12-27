@@ -1147,18 +1147,27 @@ func TestCloudSubagents(t *testing.T) {
 	}
 }
 
-func TestCloudWorkerRequiresAValidDefaultWhenUnspecified(t *testing.T) {
-	f := newCloudFake(t)
-	f.projects[0]["config"] = map[string]any{}
-	f.providers = `{"providerConnections":[{"provider":"codex","label":"other","validationState":"valid"},{"provider":"agy","label":"default","validationState":"valid"}]}`
-	if out, err := f.run(t, "task", "start", "test", "--worker", "-p", "p1", "--json"); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
-	f.providers = `{"providerConnections":[]}`
-	out, err := f.run(t, "task", "start", "again", "--worker", "-p", "p1", "--json")
-	sent := f.find(http.MethodPost, "/orgs/org_team/sessions")
-	if ExitCode(err) != 1 || !strings.Contains(out, "connect a coding agent") || len(sent) != 1 || sent[0].body["harness"] != "agy" {
-		t.Fatalf("sent=%v out=%s err=%v", sent, out, err)
+func TestCloudTaskRequiresAnEligibleDefaultWhenUnspecified(t *testing.T) {
+	for _, role := range []string{"worker", "orchestrator"} {
+		t.Run(role, func(t *testing.T) {
+			f := newCloudFake(t)
+			f.projects[0]["config"] = map[string]any{}
+			f.providers = `{"providerConnections":[{"provider":"codex","label":"other","validationState":"valid"},{"provider":"agy","label":"default","validationState":"valid"}]}`
+			args := []string{"task", "start", "test", "-p", "p1", "--json"}
+			if role == "worker" {
+				args = append(args, "--worker")
+			}
+			out, err := f.run(t, args...)
+			if ExitCode(err) != 1 || !strings.Contains(out, "connect a coding agent") || len(f.find(http.MethodPost, "/orgs/org_team/sessions")) != 0 {
+				t.Fatalf("implicit selection: out=%s err=%v requests=%v", out, err, f.requests)
+			}
+			f.projects[0]["config"] = map[string]any{role: map[string]any{"agent": "agy"}}
+			out, err = f.run(t, args...)
+			sent := f.find(http.MethodPost, "/orgs/org_team/sessions")
+			if err != nil || len(sent) != 1 || sent[0].body["harness"] != "agy" {
+				t.Fatalf("explicit selection: sent=%v out=%s err=%v", sent, out, err)
+			}
+		})
 	}
 }
 
