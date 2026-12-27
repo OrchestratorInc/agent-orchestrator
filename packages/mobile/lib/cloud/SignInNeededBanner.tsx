@@ -16,8 +16,8 @@ export function SignInNeededBanner({ client, orgId, sessionId, version }: { clie
 				(error: unknown) => {
 					if (abort.signal.aborted) return;
 					const refused = error instanceof CloudError && error.status >= 400 && error.status < 500;
-					if (refused || failures >= MAX_RETRIES) setName(undefined);
-					else retry = setTimeout(() => load(failures + 1), 1_000 * 2 ** failures);
+					setName(undefined);
+					if (!refused && failures < MAX_RETRIES) retry = setTimeout(() => load(failures + 1), 1_000 * 2 ** failures);
 				},
 			);
 		};

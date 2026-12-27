@@ -35,10 +35,12 @@ export function SavedSignInsSection({ orgId, projectId }: { orgId: string; proje
 	const setRemoving = (what?: CloudCpSavedSignIn | "all") => setAsked(what && { userId, what });
 	const remove = useMutation({
 		mutationFn: (what: CloudCpSavedSignIn | "all") => client.deleteSavedSignIns(orgId, projectId, what === "all" ? undefined : what.id),
-		onSuccess: (left) => {
+		onSuccess: async (left) => {
+			await queryClient.cancelQueries({ queryKey });
 			queryClient.setQueryData(queryKey, left);
 			setRemoving(undefined);
 		},
+		onError: () => void queryClient.invalidateQueries({ queryKey }),
 	});
 	const signIns = list.data?.signIns ?? [];
 	const now = new Date();
