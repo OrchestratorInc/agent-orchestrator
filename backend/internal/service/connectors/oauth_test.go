@@ -726,11 +726,35 @@ func TestCallsAtTheSameTimeRenewAnExpiredTokenOnce(t *testing.T) {
 }
 
 func TestARenewedTokenSurvivesAFailedSaveOfTheFile(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testRenewalSaveRetry(t, false) })
+	t.Run("cloud only", func(t *testing.T) { testRenewalSaveRetry(t, true) })
+}
+
+func testRenewalSaveRetry(t *testing.T, cloud bool) {
+	dir := t.TempDir()
 	fake := newFakeServer(t, true)
-	svc := New(t.TempDir(), testBaseURL)
+	svc := New(dir, testBaseURL)
 	created := signInFake(t, svc, fake, Input{Name: "fake"})
 	if !svc.renew(created.ID, "Bearer access-1") {
 		t.Fatal("no renewal was started")
+	}
+	if cloud {
+		// Only the synthetic connector is public. The token provider stays on loopback.
+		svc.lookupIP = syntheticLookup
+		svc.records[0].URL = "https://docs.example.test/mcp"
+	}
+	checkToken := func() {
+		t.Helper()
+		if cloud {
+			export, err := svc.CloudExport(t.Context(), true)
+			if err != nil || len(export) != 1 || export[0].Headers["Authorization"] != "Bearer access-2" {
+				t.Fatalf("cloud renewal failed: %v", err)
+			}
+			return
+		}
+		if token, err := svc.tokenSource(created.ID).Token(); err != nil || token.AccessToken != "access-2" {
+			t.Fatalf("local renewal failed: %v", err)
+		}
 	}
 	blocked := filepath.Join(t.TempDir(), "a-file")
 	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
@@ -740,20 +764,17 @@ func TestARenewedTokenSurvivesAFailedSaveOfTheFile(t *testing.T) {
 	good := svc.path
 	svc.path = filepath.Join(blocked, "connectors.json")
 	svc.mu.Unlock()
-	if token, err := svc.tokenSource(created.ID).Token(); err != nil || token.AccessToken != "access-2" {
-		t.Fatalf("token while the file cannot be written = %+v, %v", token, err)
-	}
+	checkToken()
 	if got := svc.records[0].OAuth; got.RefreshToken != "refresh-1" {
 		t.Fatalf("the file state changed while it could not be written: %+v", got)
 	}
 	svc.mu.Lock()
 	svc.path = good
 	svc.mu.Unlock()
-	if token, err := svc.tokenSource(created.ID).Token(); err != nil || token.AccessToken != "access-2" {
-		t.Fatalf("token after the file can be written again = %+v, %v", token, err)
-	}
-	if got := svc.records[0].OAuth; fake.tokenCalls.Load() != 2 || got.AccessToken != "access-2" || got.RefreshToken != "refresh-2" {
-		t.Fatalf("token calls %d, saved %+v: the next call must save the renewed token and renew nothing", fake.tokenCalls.Load(), got)
+	checkToken()
+	saved, err := New(dir, testBaseURL).snapshot(created.ID)
+	if err != nil || saved.OAuth == nil || saved.OAuth.AccessToken != "access-2" || saved.OAuth.RefreshToken != "refresh-2" || fake.tokenCalls.Load() != 2 {
+		t.Fatalf("the next call must persist the rotation without renewing again, token calls %d, reload error %v", fake.tokenCalls.Load(), err)
 	}
 }
 
@@ -806,5 +827,60 @@ func TestASignOutEndsASignInThatIsStillOpen(t *testing.T) {
 	}
 	if got, _ := svc.Get(ctx, created.ID); got.SignedIn {
 		t.Fatalf("connector = %+v", got)
+	}
+}
+
+func TestCloudRenewalPreservesRotationAcrossEditsOnlyForSameSignIn(t *testing.T) {
+	for _, change := range []string{"rename", "disable", "scope", "replace"} {
+		t.Run(change, func(t *testing.T) {
+			dir := t.TempDir()
+			svc := New(dir, testBaseURL)
+			svc.lookupIP = syntheticLookup
+			created, err := svc.Create(t.Context(), httpInput("docs"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Hold the provider response until the edit commits.
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				edit := httpInput("renamed")
+				var err error
+				switch change {
+				case "disable":
+					_, err = svc.SetEnabled(t.Context(), created.ID, false)
+				case "replace":
+					rec, _ := svc.snapshot(created.ID)
+					err = svc.saveToken(&rec, &oauth2.Config{}, &oauth2.Token{AccessToken: "replacement", RefreshToken: "new-grant"})
+				default:
+					if change == "scope" {
+						edit.ProjectIDs = []string{"one"}
+					}
+					_, err = svc.Update(t.Context(), created.ID, edit)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"access_token":"renewed","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`))
+			}))
+			defer provider.Close()
+			svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: provider.URL, AccessToken: "old", RefreshToken: "r", Expiry: time.Now().Add(5 * time.Minute)}
+			got, err := svc.CloudExport(t.Context(), true)
+			if err != nil || len(got) != 1 || got[0].URL != "" || got[0].Headers != nil {
+				t.Fatalf("stale export after edit: %v", err)
+			}
+			want := "rotated"
+			if change == "replace" {
+				want = "new-grant"
+			}
+			for _, service := range []*Service{svc, New(dir, testBaseURL)} {
+				rec, err := service.snapshot(created.ID)
+				if err != nil || rec.OAuth == nil || rec.OAuth.RefreshToken != want || service.tokenSource(created.ID).token.RefreshToken != want {
+					t.Fatalf("lost current grant after %s: %v", change, err)
+				}
+				if (change == "rename" && rec.Name != "renamed") || (change == "disable" && rec.Enabled) || (change == "scope" && rec.ProjectID != "one") {
+					t.Fatalf("renewal undid %s", change)
+				}
+			}
+		})
 	}
 }
