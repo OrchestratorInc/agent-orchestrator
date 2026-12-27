@@ -142,7 +142,7 @@ func (c *conversation) sessionSubagentUpdate(raw json.RawMessage) {
 	case "running", "requires_action":
 		switch {
 		case child == nil && update.Description != nil:
-			events = c.registerAnnouncedChildLocked(update.Child, notification.SessionID, parentChild, "", *update.Description, "")
+			events = c.registerAnnouncedChildLocked(update.Child, notification.SessionID, parentChild, "", "", *update.Description, "")
 		case child != nil && child.finished && child.turn != "":
 			// Run again, as a resumed or prompted child is: its next run files
 			// under the same launch. The agent names no run, so this one gets
