@@ -1732,6 +1732,7 @@ async function createWindowInternal(): Promise<void> {
 			createWindow: (options) => new BrowserWindow(options),
 			session: () => session.fromPartition("ao-agent-devtools"),
 			isCloudAgentViewer: (url) => cloudAgentProxy.isAgentBrowserUrl(url),
+			onLoadFailed: () => dialog.showErrorBox("DevTools did not open", "This Cloud browser did not serve its DevTools. It may be offline or not support them yet."),
 		}),
 		mainWindow,
 		shellWebContents,
@@ -5465,7 +5466,7 @@ ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unkn
 	cloudDesktopProxy.desktopEndpoint(baseUrl, orgId, sessionId));
 
 function focusCloudWindow(): void {
-	const window = BaseWindow.getAllWindows()[0];
+	const window = mainWindow;
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
 	showWindow(window);
@@ -5676,7 +5677,7 @@ app.on("second-instance", (_event, argv) => {
 			if (windowRequestedAt > 0) focusMainWindow();
 			return;
 		}
-		const window = BaseWindow.getAllWindows()[0];
+		const window = mainWindow;
 		if (window) {
 			if (window.isMinimized()) window.restore();
 			showWindow(window);
@@ -5695,7 +5696,7 @@ app.on("second-instance", (_event, argv) => {
 		if (windowRequestedAt > 0) focusMainWindow();
 		return;
 	}
-	const window = BaseWindow.getAllWindows()[0];
+	const window = mainWindow;
 	if (!window) return;
 	if (window.isMinimized()) window.restore();
 	showWindow(window);

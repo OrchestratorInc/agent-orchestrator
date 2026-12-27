@@ -503,11 +503,8 @@ export function createBrowserViewHost(
     const opened = entry && agentDevToolsOpened.get(entry);
     return Boolean(opened && options.agentDevTools?.isOpen(opened.viewerUrl, opened.page));
   };
-  const agentDevToolsHandles = (entry: BrowserEntry): boolean => {
-    const contents = entry.view.webContents;
-    return entry.agentTab !== undefined && Boolean(contents) && !contents.isDestroyed?.() &&
-      Boolean(options.agentDevTools?.handles(contents.getURL()));
-  };
+  const isCloudAgentTab = (session: BrowserSessionEntry, entry: BrowserEntry): boolean =>
+    entry.agentTab !== undefined && session.cloudAgentViewer === true;
   const closeAgentDevTools = (entry: BrowserEntry): void => {
     const opened = agentDevToolsOpened.get(entry);
     if (opened) options.agentDevTools?.close(opened.viewerUrl, opened.page);
@@ -2068,7 +2065,7 @@ export function createBrowserViewHost(
     }
     next.driver().show(true);
     if (session.devtools && (
-      isBlankBrowserEntry(next) || agentDevToolsOpenFor(next) || agentDevToolsHandles(next)
+      isBlankBrowserEntry(next) || agentDevToolsOpenFor(next) || isCloudAgentTab(session, next)
     )) destroyDevTools(session);
     applySessionBounds(session, next);
     pushNavState(options, next);
@@ -2636,8 +2633,8 @@ export function createBrowserViewHost(
     if ((operation === "open" || operation === "toggle") && options.agentDevTools && session.tabs.size) {
       const entry = activeEntry(session);
       // A cloud agent tab never gets the viewer's own DevTools, even while
-      // its page is not known yet or has no DevTools window to open.
-      if (agentDevToolsOpenFor(entry) || agentDevToolsHandles(entry)) {
+      // its page is not known yet, its viewer is stale, or no window can open.
+      if (agentDevToolsOpenFor(entry) || isCloudAgentTab(session, entry)) {
         if (session.devtools) destroyDevTools(session);
         const opened = agentDevToolsOpenFor(entry) ? agentDevToolsOpened.get(entry) : undefined;
         if (opened && operation === "toggle") {

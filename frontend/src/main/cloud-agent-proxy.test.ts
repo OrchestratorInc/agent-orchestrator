@@ -304,6 +304,35 @@ describe("cloud agent proxy", () => {
 		wss.close();
 	});
 
+	it.each(["to the viewer", "to the control plane"])("holds back a sender %s while the reader is stalled, then delivers everything", async (direction) => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true });
+		const connected = new Promise<WebSocket>((resolve) => {
+			cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, resolve));
+		});
+		proxy = createCloudAgentProxy(() => dataDir);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+		await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
+		const upstream = await connected;
+		const [sender, reader] = direction === "to the viewer" ? [upstream, viewer] : [viewer, upstream];
+		let received = 0;
+		reader.on("message", (data: Buffer) => (received += data.length));
+		reader.pause();
+		const chunk = Buffer.alloc(1024 * 1024);
+		const total = 64;
+		for (let sent = 0; sent < total; sent++) sender.send(chunk);
+		for (let last = -1; last !== sender.bufferedAmount; ) {
+			last = sender.bufferedAmount;
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		}
+		expect(sender.bufferedAmount).toBeGreaterThan(total * chunk.length / 2);
+		reader.resume();
+		await vi.waitFor(() => expect(received).toBe(total * chunk.length), { timeout: 10_000 });
+		viewer.terminate();
+		wss.close();
+	}, 15_000);
+
 	it("refuses a socket from another origin or for an unknown host", async () => {
 		const { baseUrl } = await startCp();
 		let upgrades = 0;

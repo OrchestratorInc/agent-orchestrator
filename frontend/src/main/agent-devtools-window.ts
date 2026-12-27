@@ -18,8 +18,11 @@ type WindowLike = {
 	focus(): void;
 	on(event: "closed", listener: () => void): unknown;
 	webContents: {
+		id: number;
 		loadURL(url: string): Promise<void>;
 		setWindowOpenHandler(handler: (details: { url: string }) => { action: "deny" }): void;
+		on(event: "did-navigate", listener: (event: unknown, url: string, httpResponseCode: number) => void): unknown;
+		on(event: "will-prevent-unload", listener: (event: { preventDefault(): void }) => void): unknown;
 		on(event: "will-frame-navigate" | "will-redirect", listener: (event: DevToolsNavigation) => void): unknown;
 	};
 };
@@ -30,6 +33,8 @@ export type AgentDevToolsDeps = {
 	session: () => Session | undefined;
 	/** Whether a tab URL is a cloud agent viewer this desktop proxies now. */
 	isCloudAgentViewer: (url: string) => boolean;
+	/** Called when a window closes because its front end could not load. */
+	onLoadFailed: () => void;
 };
 
 export type AgentDevTools = {
@@ -65,6 +70,32 @@ export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): 
 	};
 }
 
+type WindowPolicy = { host: string; socket: string };
+
+const policies = new Map<number, WindowPolicy>();
+const guarded = new WeakSet<Session>();
+
+function allows({ host, socket }: WindowPolicy, method: string, url: URL): boolean {
+	if (url.protocol === "wss:") return url.href === `wss://${socket}`;
+	return url.protocol === "https:" && url.host === host && method === "GET" &&
+		url.pathname.startsWith("/devtools/") && !url.pathname.startsWith("/devtools/page/");
+}
+
+function guardSession(session: Session): void {
+	if (guarded.has(session)) return;
+	guarded.add(session);
+	session.webRequest.onBeforeRequest(({ url: href, method, webContentsId }, callback) => {
+		const url = URL.canParse(href) ? new URL(href) : undefined;
+		const inline = url?.protocol === "data:" || url?.protocol === "blob:";
+		// Chromium names no window for some worker requests: any open window's front end may be theirs.
+		const candidates = webContentsId === undefined ? [...policies.values()] : [policies.get(webContentsId)];
+		callback({ cancel: !url || !(inline || candidates.some((policy) => policy && allows(policy, method, url))) });
+	});
+	// Copying from DevTools is the one permission it needs.
+	session.setPermissionRequestHandler((_contents, permission, decide) => decide(permission === "clipboard-sanitized-write"));
+	session.setPermissionCheckHandler((_contents, permission) => permission === "clipboard-sanitized-write");
+}
+
 export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 	const windows = new Map<string, WindowLike>();
 	const closedListeners = new Set<() => void>();
@@ -91,7 +122,10 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		const urls = urlsFor(viewerUrl, page);
 		if (!urls) return false;
 		const session = deps.session();
-		if (session) trustPreviewCertificate(session);
+		if (session) {
+			trustPreviewCertificate(session);
+			guardSession(session);
+		}
 		const window = deps.createWindow({
 			width: 1100,
 			height: 760,
@@ -100,7 +134,10 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			webPreferences: { ...(session ? { session } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false },
 		});
 		windows.set(urls.key, window);
+		const contentsId = window.webContents.id;
+		policies.set(contentsId, { host: new URL(urls.frontEnd).host, socket: urls.key });
 		window.on("closed", () => {
+			policies.delete(contentsId);
 			if (windows.get(urls.key) === window) windows.delete(urls.key);
 			for (const listener of closedListeners) listener();
 		});
@@ -112,7 +149,18 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		};
 		window.webContents.on("will-frame-navigate", stay);
 		window.webContents.on("will-redirect", stay);
-		void window.webContents.loadURL(urls.frontEnd).catch(() => undefined);
+		// The remote front end cannot keep its window open.
+		window.webContents.on("will-prevent-unload", (event) => event.preventDefault());
+		const loadFailed = () => {
+			if (windows.get(urls.key) !== window || window.isDestroyed()) return;
+			windows.delete(urls.key);
+			window.close();
+			deps.onLoadFailed();
+		};
+		window.webContents.on("did-navigate", (_event, _url, status) => {
+			if (status >= 400) loadFailed();
+		});
+		void window.webContents.loadURL(urls.frontEnd).catch(loadFailed);
 		return true;
 	};
 

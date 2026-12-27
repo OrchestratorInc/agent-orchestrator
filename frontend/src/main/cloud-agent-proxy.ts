@@ -50,6 +50,8 @@ const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?:\w[\w.-]*\/)*\
 // takes up to 64 MiB from the window; past 512 MiB no JavaScript string holds one.
 const DEVTOOLS_MAX_CLIENT_MESSAGE = 64 * 1024 * 1024;
 const DEVTOOLS_MAX_PAGE_MESSAGE = 512 * 1024 * 1024;
+// Past this much waiting for a slow reader, a socket's other side is paused.
+const MAX_SOCKET_BACKLOG = 1024 * 1024;
 const STRIP_REQUEST_HEADERS = new Set(["host", "origin", "cookie", "authorization", "proxy-authorization", ...HOP_BY_HOP_HEADERS]);
 // The CP's cookies are not the viewer's.
 const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie"]);
@@ -68,6 +70,18 @@ async function loadSecret(dataDir: string): Promise<Buffer> {
 	await writeFile(file, secret, { mode: 0o600 });
 	await chmod(file, 0o600);
 	return secret;
+}
+
+function relay(from: WebSocket, to: WebSocket): void {
+	from.on("message", (data, isBinary) => {
+		if (to.readyState !== WebSocket.OPEN) return;
+		to.send(data, { binary: isBinary }, () => {
+			if (from.isPaused && to.bufferedAmount <= MAX_SOCKET_BACKLOG) from.resume();
+		});
+		if (to.bufferedAmount > MAX_SOCKET_BACKLOG) from.pause();
+	});
+	// A paused socket would not finish its own close.
+	to.once("close", () => from.resume());
 }
 
 function cpUrl({ base, orgId, sessionId }: Target, tail: string, search = ""): URL {
@@ -206,8 +220,8 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				(devtools ? devtoolsWss : wss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
 					accepted.on("error", () => undefined);
-					accepted.on("message", (data, isBinary) => upstream.send(data, { binary: isBinary }));
-					upstream.on("message", (data, isBinary) => accepted.send(data, { binary: isBinary }));
+					relay(accepted, upstream);
+					relay(upstream, accepted);
 					accepted.once("close", () => upstream.close());
 				});
 			});

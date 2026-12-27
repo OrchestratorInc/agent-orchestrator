@@ -344,7 +344,7 @@ export type BrowserViewHostOptions = {
   isAgentBrowserUrl?: (url: string) => boolean;
   // DevTools for an agent tab's remote page, in a window of its own (the
   // tab's own DevTools would inspect the viewer). open/toggle answer false
-  // for a tab that has none, which then gets the panel's DevTools.
+  // for a tab that has none.
   agentDevTools?: {
     open: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
     toggle: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
@@ -644,6 +644,8 @@ export type BrowserSessionEntry = {
   // Agent tabs are numbered apart (a1, a2, ...) and kept from agent-browser:
   // it numbers the tabs it knows t1, t2, ... and AO relies on those matching.
   agentTabNumber?: number;
+  // Whether its agent tabs show a cloud viewer; kept when that viewer goes stale.
+  cloudAgentViewer?: boolean;
   // A Cloud session: the person's new tabs open in the sandbox's browser.
   newTabsInCloud?: boolean;
   // New sandbox pages the person asked for that no viewer has listed yet.

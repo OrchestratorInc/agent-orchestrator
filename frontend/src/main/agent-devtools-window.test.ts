@@ -1,3 +1,4 @@
+import type { Session } from "electron";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ ipcMain: {} }));
@@ -10,11 +11,14 @@ const VIEWER = "https://ao-preview-abc.localhost:4567/v/cdp?embed=1";
 
 type Navigate = (event: { url: string; isMainFrame: boolean; preventDefault(): void }) => void;
 
+let contentsId = 0;
+
 function fakeWindow() {
 	let closed: (() => void) | undefined;
 	const window = {
 		destroyed: false,
 		navigate: (() => undefined) as Navigate,
+		listeners: new Map<string, (...args: never[]) => void>(),
 		loaded: [] as string[],
 		isDestroyed: () => window.destroyed,
 		close: vi.fn(() => {
@@ -24,26 +28,33 @@ function fakeWindow() {
 		focus: vi.fn(),
 		on: (_event: "closed", listener: () => void) => void (closed = listener),
 		webContents: {
+			id: ++contentsId,
 			loadURL: vi.fn(async (url: string) => void window.loaded.push(url)),
 			setWindowOpenHandler: vi.fn(),
-			on: (_event: string, listener: Navigate) => void (window.navigate = listener),
+			on: (event: string, listener: (...args: never[]) => void) => {
+				window.listeners.set(event, listener);
+				if (event === "will-redirect") window.navigate = listener as Navigate;
+			},
 		},
 	};
 	return window;
 }
 
-function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-preview-")) {
+function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-preview-"), session?: Session, failLoads = 0) {
 	const windows: ReturnType<typeof fakeWindow>[] = [];
+	const onLoadFailed = vi.fn();
 	const devtools = createAgentDevTools({
+		onLoadFailed,
 		createWindow: () => {
 			const window = fakeWindow();
+			if (failLoads-- > 0) window.webContents.loadURL.mockRejectedValueOnce(new Error("ERR_CONNECTION_REFUSED"));
 			windows.push(window);
 			return window;
 		},
-		session: () => undefined,
+		session: () => session,
 		isCloudAgentViewer,
 	});
-	return { devtools, windows };
+	return { devtools, windows, onLoadFailed };
 }
 
 describe("agent DevTools window", () => {
@@ -93,6 +104,72 @@ describe("agent DevTools window", () => {
 		expect(refused("https://evil.example/", true)).toBe(true);
 		expect(refused("https://ao-preview-abc.localhost:4567/devtools/frame.html", false)).toBe(false);
 		expect(refused("https://evil.example/", false)).toBe(true);
+	});
+
+	it("lets each window reach only its own front end and page socket", () => {
+		const onBeforeRequest = vi.fn();
+		const setPermissionRequestHandler = vi.fn();
+		const setPermissionCheckHandler = vi.fn();
+		const session = { webRequest: { onBeforeRequest }, setPermissionRequestHandler, setPermissionCheckHandler } as unknown as Session;
+		const { devtools, windows } = setup(undefined, session);
+		const other = "https://ao-preview-def.localhost:4567/v/cdp";
+		devtools.open(VIEWER, PAGE);
+		devtools.open(other, PAGE);
+		expect(onBeforeRequest).toHaveBeenCalledTimes(1);
+		const id = windows[0]!.webContents.id;
+		const allowed = (url: string, webContentsId: number | undefined = id, method = "GET") => {
+			const callback = vi.fn();
+			onBeforeRequest.mock.calls[0]![0]({ url, method, webContentsId }, callback);
+			return !callback.mock.calls[0]![0].cancel;
+		};
+		const host = "ao-preview-abc.localhost:4567";
+		expect(allowed(windows[0]!.loaded[0]!)).toBe(true);
+		expect(allowed(`https://${host}/devtools/core/i18n/locales/en-US.json`)).toBe(true);
+		expect(allowed(`wss://${host}/devtools/page/${PAGE}`)).toBe(true);
+		expect(allowed("data:image/png;base64,AAAA")).toBe(true);
+		for (const url of [
+			"https://evil.example/devtools/a.js",
+			"wss://evil.example/",
+			`wss://${host}/ws/cdp`,
+			`wss://${host}/devtools/page/FEDCBA9876543210FEDCBA9876543210`,
+			`https://${host}/v/cdp`,
+			`https://${host}/devtools/../stats`,
+			`http://${host}/devtools/a.js`,
+			"https://ao-preview-def.localhost:4567/devtools/a.js",
+			"not a url",
+		]) expect(allowed(url), url).toBe(false);
+		expect(allowed(`https://${host}/devtools/a.js`, id, "POST")).toBe(false);
+		const fromWorker = (url: string) => {
+			const callback = vi.fn();
+			onBeforeRequest.mock.calls[0]![0]({ url, method: "GET" }, callback);
+			return !callback.mock.calls[0]![0].cancel;
+		};
+		expect(fromWorker(`https://${host}/devtools/worker.js`)).toBe(true);
+		expect(fromWorker("https://evil.example/")).toBe(false);
+		devtools.closeAll();
+		expect(allowed(`https://${host}/devtools/a.js`)).toBe(false);
+		const decide = vi.fn();
+		setPermissionRequestHandler.mock.calls[0]![0](null, "media", decide);
+		expect(decide).toHaveBeenCalledWith(false);
+		expect(setPermissionCheckHandler.mock.calls[0]![0](null, "media")).toBe(false);
+	});
+
+	it.each(["connection refused", "HTTP 502"])("drops a window whose front end failed to load (%s), so the next open starts fresh", async (failure) => {
+		const { devtools, windows, onLoadFailed } = setup(undefined, undefined, failure === "HTTP 502" ? 0 : 1);
+		const closed = vi.fn();
+		devtools.onClosed(closed);
+		devtools.open(VIEWER, PAGE);
+		const navigated = windows[0]!.listeners.get("did-navigate") as unknown as (event: unknown, url: string, status: number) => void;
+		navigated({}, windows[0]!.loaded[0] ?? "", failure === "HTTP 502" ? 502 : 200);
+		await vi.waitFor(() => expect(windows[0]?.close).toHaveBeenCalled());
+		expect(onLoadFailed).toHaveBeenCalledTimes(1);
+		expect(closed).toHaveBeenCalledTimes(1);
+		expect(devtools.isOpen(VIEWER, PAGE)).toBe(false);
+		const moved = VIEWER.replace("4567", "9999");
+		expect(devtools.open(moved, PAGE)).toBe(true);
+		expect(windows).toHaveLength(2);
+		expect(windows[1]?.loaded[0]).toContain("ao-preview-abc.localhost:9999");
+		expect(devtools.isOpen(moved, PAGE)).toBe(true);
 	});
 
 	it("tells its listeners when a window closes, however it closed", () => {

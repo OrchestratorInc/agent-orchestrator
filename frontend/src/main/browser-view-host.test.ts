@@ -5834,12 +5834,33 @@ describe("agent browser runtime", () => {
 			if (operation === "toggle") {
 				await expect(host.toggleDevToolsForLastFocused()).resolves.toMatchObject({ open: false });
 				expect(agentDevTools.close).toHaveBeenCalledWith(viewer, "R1");
+				// The stale viewer opens no new inspector, and never its own DevTools.
+				agentDevTools.open.mockReturnValue(false);
+				await expect(host.toggleDevToolsForLastFocused()).resolves.toMatchObject({ open: false });
+				await invoke("browser:selectTab", { viewId, tabId: "t1" });
+				await invoke("browser:navigate", { viewId, url: "https://example.test/" });
+				await invoke("browser:devtools", { viewId, operation: "open" });
+				expect(views[0].webContents.openDevTools).toHaveBeenCalled();
+				await invoke("browser:selectTab", { viewId, tabId: "a1" });
+				expect(views[0].webContents.closeDevTools).toHaveBeenCalled();
 			} else {
 				await expect(invoke("browser:devtools", { viewId, operation })).resolves.toMatchObject({ open: true });
 				expect(agentDevTools.open).toHaveBeenCalledWith(viewer, "R1", expect.any(String));
 			}
-			expect(sent.filter(({ channel, payload }) => channel === "browser:usage" && payload === "devtools_open")).toHaveLength(1);
+			expect(sent.filter(({ channel, payload }) => channel === "browser:usage" && payload === "devtools_open")).toHaveLength(operation === "toggle" ? 2 : 1);
 			expect(views[1].webContents.openDevTools).not.toHaveBeenCalled();
+			host.destroy(viewId);
+		});
+
+		it("keeps the panel's DevTools for a self-hosted agent tab", async () => {
+			const { host, invoke, views, viewId, agentDevTools } = await setupInspector();
+			agentDevTools.handles.mockReturnValue(false);
+			await invoke("browser:openTab", { viewId, url: viewer });
+			views[1].webContents.emitConsoleMessage(0, report());
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await invoke("browser:devtools", { viewId, operation: "open" });
+			expect(views[1].webContents.openDevTools).toHaveBeenCalled();
+			expect(agentDevTools.open).not.toHaveBeenCalled();
 			host.destroy(viewId);
 		});
 
