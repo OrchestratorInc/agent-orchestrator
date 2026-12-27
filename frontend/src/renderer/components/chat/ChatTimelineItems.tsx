@@ -687,6 +687,7 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 		<div
 			data-chat-activity-id={activity.id}
 			data-testid="compaction-row"
+			data-compaction-failed={failed || undefined}
 			className="-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"
 		>
 			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
@@ -941,6 +942,21 @@ export function sessionEndedLabel(endedBy: SessionEndedBy): string {
 		default:
 			return TURN_OUTCOME_COPY.session_ended.label;
 	}
+}
+
+export type TurnEnding = {
+	state: "completed" | keyof typeof TURN_OUTCOME_COPY;
+	sentAgain?: boolean;
+	sessionEnded?: SessionEndedBy;
+	stoppedBy?: TurnStoppedBy;
+};
+
+/** How a turn stopped, for when its row is scrolled out of the page. */
+export function turnOutcomeLabel({ state, sentAgain, sessionEnded, stoppedBy }: TurnEnding): string | undefined {
+	if (state === "completed" || sentAgain) return undefined;
+	if (state === "interrupted" && sessionEnded) return sessionEndedLabel(sessionEnded);
+	if (state === "interrupted" && stoppedBy) return turnStoppedLabel(stoppedBy);
+	return TURN_OUTCOME_COPY[state].label;
 }
 
 const ACP_ERROR_PREFIX = /^ACP(?:\s+[^:\n]+)?:\s*/;
@@ -2838,7 +2854,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 								·
 							</span>
 						) : null}
-						<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
+						<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} aria-live="off" data-testid="live-working-timer">
 							{elapsed(Number.isFinite(labelStarted) ? labelStarted : started)}
 						</span>
 					</>
@@ -4998,7 +5014,7 @@ export function isModelReroute(item: ConversationItem): boolean {
  * five walls of red JSON. This row unwraps the human parts and always wraps inside
  * the column.
  *
- * Not a live region: the enclosing timeline is already a `role="log"`, and the
+ * Not a live region: the turn's end is announced on its own (TurnEndAnnouncement), and the
  * controller banner announces a terminal failure. Marking every historical
  * reconnect row as `role="alert"` would interrupt a screen reader once per attempt.
  */

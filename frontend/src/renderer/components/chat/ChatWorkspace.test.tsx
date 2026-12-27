@@ -5346,7 +5346,7 @@ describe("ChatWorkspace timeline", () => {
 					return slides || (element as Element).hasAttribute("data-turn-live-row");
 				});
 				expect(settleMotion).toHaveLength(0);
-				expect(screen.getByText("The report script is ready.")).toBeInTheDocument();
+				expect(within(screen.getByRole("log")).getByText("The report script is ready.")).toBeInTheDocument();
 			} finally {
 				Element.prototype.animate = original;
 			}
