@@ -63,7 +63,9 @@ export function agentSwitchTargetOf(transition: Pick<SessionInterfaceTransition,
 export function agentSwitchSettled(awaiting: string, harness: string | undefined, transition: SessionInterfaceTransition | undefined, readAfterDisappearance = false): boolean {
 	if (awaiting === harness) return true;
 	if (!transition) return readAfterDisappearance && Boolean(harness);
-	return agentSwitchTargetOf(transition) === awaiting && !mobileInterfaceTransitionIsActive(transition) && transition.phase !== "completed";
+	const target = agentSwitchTargetOf(transition);
+	if (transition.phase === "completed") return Boolean(target && target === harness);
+	return target === awaiting && !mobileInterfaceTransitionIsActive(transition);
 }
 
 /** The agent switch running now, for the transcript's "Switching" line. */

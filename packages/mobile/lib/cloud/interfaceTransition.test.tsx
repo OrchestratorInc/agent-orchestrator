@@ -414,9 +414,9 @@ describe("resuming the held Cloud turn", () => {
 	const shareModel = vi.fn(async () => {});
 	let renderer: ReactTestRenderer;
 	let recovery: ReturnType<typeof useCloudTurnRecovery>;
-	function Held({ chosen = false, harness = "cursor", switching = false, failed = false, id = "turn" }: { chosen?: boolean; switching?: boolean; failed?: boolean; harness?: string; id?: string }) {
+	function Held({ chosen = false, restored = false, harness = "cursor", switching = false, failed = false, id = "turn" }: { chosen?: boolean; restored?: boolean; switching?: boolean; failed?: boolean; harness?: string; id?: string }) {
 		recovery = useCloudTurnRecovery({ client, orgId: "org", sessionId: "s1", limitedTurnId: id, harness,
-			pick: chosen ? pick : undefined, switching, switchFailed: failed, start, shareModel, refresh });
+			pick: chosen ? pick : undefined, useSessionSettings: restored, switching, switchFailed: failed, start, shareModel, refresh });
 		return null;
 	}
 	beforeEach(() => {
@@ -424,6 +424,14 @@ describe("resuming the held Cloud turn", () => {
 		vi.clearAllMocks();
 	});
 	afterEach(() => { act(() => renderer.unmount()); vi.unstubAllGlobals(); });
+
+	it("resumes on the session without publishing a restored phone preference", async () => {
+		act(() => { renderer = create(<Held restored />); });
+		expect(recovery?.useSessionSettings).toBe(true);
+		await recovery!.resume("turn");
+		expect(shareModel).not.toHaveBeenCalled();
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org", "s1", "turn");
+	});
 
 	it("waits for the picked harness to take over and resumes the same turn once", async () => {
 		act(() => { renderer = create(<Held chosen />); });

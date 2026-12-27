@@ -15,6 +15,7 @@ export type TurnRecovery = {
 	/** The one turn whose notice offers Resume and auto-resume (see usageLimitedTurn). */
 	limitedTurnId?: string;
 	resumeOn?: string;
+	useSessionSettings?: boolean;
 	resume(turnId: string): Promise<void>;
 	setAutoResume(turnId: string, enabled: boolean): Promise<void>;
 	/** The failed turns Retry sends again, and the stopped one Continue picks up. */
@@ -83,7 +84,7 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 					<View style={styles.actions}>
 						{view.showResume ? (
 							<Button
-								title={recovery.resumeOn ? `Resume on ${recovery.resumeOn}` : "Resume"}
+								title={recovery.resumeOn ? `Resume on ${recovery.resumeOn}` : recovery.useSessionSettings ? "Resume with session settings" : "Resume"}
 								icon="play"
 								loading={pending === "resume"}
 								disabled={Boolean(pending)}

@@ -223,6 +223,7 @@ export type CloudConversation = {
 	/** The session's owner set its model and settings, and the reader isn't its owner: they show read-only. */
 	settingsLocked: boolean;
 	resumeModel?: string;
+	useSessionSettings?: boolean;
 	/** Why the owner's choice didn't reach the session yet; it is offered again until it does. */
 	settingsShareError?: string;
 	/**
@@ -762,6 +763,7 @@ export function useCloudConversation(input: {
 	const selectedModel = settings.model ?? (session ? cloudSessionModel(session) : undefined);
 	const unavailableModel = useMemo(() => models.find((item) => item.id === selectedModel && item.unavailableReason)?.id, [models, selectedModel]);
 	const showAccountDefault = session?.harness === "agy" && Boolean(unavailableModel);
+	const useSessionSettings = Boolean(choice?.restored && ownSettings.model && session?.agentUsageLimit);
 	const conflictingModel = Boolean(choice?.restored && ownSettings.model && live?.canConfigure && live.chatSettings?.model && live.chatSettings.model !== ownSettings.model);
 	const project = useMemo(() => {
 		if (!session || !eventsLoaded || !hiddenTurnIds) return null;
@@ -774,7 +776,7 @@ export function useCloudConversation(input: {
 		});
 	}, [eventsLoaded, hiddenTurnIds, history?.hasOlder, selectedModel, session, settings, steerClock, showAccountDefault, viewerUserId]);
 	const projected = useMemo(() => project && shown ? project(shown.events) : null, [project, shown]);
-	const needsConfirmation = conflictingModel || Boolean(showAccountDefault && settings.model);
+	const needsConfirmation = useSessionSettings || conflictingModel || Boolean(showAccountDefault && settings.model);
 	const conversation = useMemo(() => projected && needsConfirmation ? { ...projected, modelNeedsConfirmation: true } : projected, [needsConfirmation, projected]);
 
 	// Newest events that show none of the conversation (a paused session's pull
@@ -1256,6 +1258,7 @@ export function useCloudConversation(input: {
 		modelsLoading,
 		settings,
 		settingsLocked,
+		useSessionSettings,
 		resumeModel: canConfigure && !unavailableModel && choice?.pickedFor && choice.pickedFor === session?.agentUsageLimit?.turnId && ownSettings.model
 			? models.find((item) => item.id === ownSettings.model)?.displayName ?? ownSettings.model : undefined,
 		...(!settingsLocked && unshared?.key === settingsScope && settingsShareError ? { settingsShareError } : {}),

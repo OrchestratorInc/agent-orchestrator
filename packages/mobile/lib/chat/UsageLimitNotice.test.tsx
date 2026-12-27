@@ -99,6 +99,16 @@ describe("UsageLimitNotice", () => {
 		expect(value.setAutoResume).not.toHaveBeenCalled();
 	});
 
+	it("keeps the existing schedule cancellable after picking another agent", async () => {
+		const value = recovery({ resumeOn: "Codex" });
+		const root = render(<UsageLimitNotice turn={turn({ autoResume: true, resetsAt: RESET })} />, value);
+		expect(buttons(root)).toEqual(["Resume on Codex", "Cancel auto-resume"]);
+		expect(texts(root).some((text) => text.startsWith("Resumes automatically"))).toBe(true);
+		await act(async () => root.findByProps({ title: "Cancel auto-resume" }).props.onPress());
+		expect(value.setAutoResume).toHaveBeenCalledExactlyOnceWith("t1", false);
+		expect(value.resume).not.toHaveBeenCalled();
+	});
+
 	it("offers cancelling while armed", async () => {
 		const value = recovery();
 		const root = render(<UsageLimitNotice turn={turn({ autoResume: true, resetsAt: RESET })} />, value);

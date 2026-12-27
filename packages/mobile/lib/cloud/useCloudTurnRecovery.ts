@@ -14,6 +14,7 @@ type Recovery = {
 	harness: string;
 	pick?: PendingAgentSwitch;
 	resumeModel?: string;
+	useSessionSettings?: boolean;
 	start: (pick: PendingAgentSwitch) => Promise<void>;
 	switching: boolean;
 	switchFailed?: boolean;
@@ -23,7 +24,7 @@ type Recovery = {
 
 type Attempt = { scope: string; result?: Promise<void>; finish?: (harness?: string) => void };
 
-export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, harness, pick, resumeModel, start, switching, switchFailed, shareModel, refresh }: Recovery) {
+export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, harness, pick, resumeModel, useSessionSettings, start, switching, switchFailed, shareModel, refresh }: Recovery) {
 	const account = catalogAccount();
 	const scope = JSON.stringify([account, orgId, sessionId, limitedTurnId]);
 	const active = useRef<Attempt | undefined>(undefined);
@@ -42,9 +43,10 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 		setWaiting(false);
 	}, [harness, switchFailed, switching, waiting]);
 
-	return useMemo<Pick<TurnRecovery, "limitedTurnId" | "resumeOn" | "resume" | "setAutoResume" | "accountLabel"> | null>(() => orgId ? {
+	return useMemo<Pick<TurnRecovery, "limitedTurnId" | "resumeOn" | "useSessionSettings" | "resume" | "setAutoResume" | "accountLabel"> | null>(() => orgId ? {
 		limitedTurnId,
 		resumeOn: pick ? cloudAgentLabel(pick.harness) : resumeModel,
+		useSessionSettings: !pick && useSessionSettings,
 		resume: (turnId) => {
 			const attempt = active.current;
 			if (attempt?.scope !== scope || account !== catalogAccount() || turnId !== limitedTurnId) return Promise.resolve();
@@ -61,7 +63,7 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 					});
 					if (!current()) return;
 					if (target !== pick.harness) throw new AoError("CLOUD_AGENT_SWITCH_FAILED", "Couldn’t confirm the new agent. The turn is still paused.");
-				} else {
+				} else if (!useSessionSettings) {
 					await shareModel();
 				}
 				if (!current()) return;
@@ -77,5 +79,5 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 			await refresh();
 		},
 		accountLabel: () => undefined,
-	} : null, [account, client, limitedTurnId, orgId, pick, refresh, resumeModel, scope, sessionId, shareModel, start, switching]);
+	} : null, [account, client, limitedTurnId, orgId, pick, refresh, resumeModel, scope, sessionId, shareModel, start, switching, useSessionSettings]);
 }

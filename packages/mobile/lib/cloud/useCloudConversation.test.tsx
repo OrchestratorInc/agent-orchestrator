@@ -713,6 +713,7 @@ describe("a shared session's owner-set settings", () => {
 		await settle();
 		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: models[0].id } })));
 		expect(chat.settings.model).toBe(model);
+		expect(chat.useSessionSettings).toBe(true);
 		const rows = () => turnSettingsRows(chat.snapshot!, chat.models, []);
 		for (const stage of ["waking", "ready"]) {
 			if (stage === "ready") {
@@ -749,6 +750,7 @@ describe("a shared session's owner-set settings", () => {
 			await act(async () => wheel.choose("agy", models[0].id));
 			expect(chat.settings.model).toBe(models[0].id);
 			expect(chat.resumeModel).toBe(models[0].displayName);
+			expect(chat.useSessionSettings).toBe(false);
 			await act(async () => chat.shareModelForResume());
 			expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", expect.objectContaining({ model: models[0].id }));
 		} finally {

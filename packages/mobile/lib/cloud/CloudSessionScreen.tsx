@@ -561,7 +561,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [accountGeneration, client, interfaceSwitch, orgId]);
 	const heldTurnId = !readOnly && !terminated && snapshot && session?.agentUsageLimit ? usageLimitedTurn(snapshot)?.id : undefined;
 	const limitRecovery = useCloudTurnRecovery({
-		client, orgId, sessionId, limitedTurnId: heldTurnId, harness, pick: pendingSwitch, resumeModel: conversation.resumeModel,
+		client, orgId, sessionId, limitedTurnId: heldTurnId, harness, pick: pendingSwitch,
+		resumeModel: conversation.resumeModel, useSessionSettings: conversation.useSessionSettings,
 		start: startAgentSwitch, switching: switching || Boolean(switchedTo),
 		switchFailed: Boolean(mobileInterfaceTransitionRecoveryMessage(agentSwitchRunning) || interfaceSwitch.fetchFailed || (switchedTo && conversation.error)),
 		shareModel: conversation.shareModelForResume, refresh: readSwitchedSession,

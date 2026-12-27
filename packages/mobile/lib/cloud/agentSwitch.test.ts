@@ -91,6 +91,8 @@ describe("a running cloud agent switch", () => {
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "cancelled" }))).toBe(true);
 		expect(agentSwitchSettled("codex", "claude-code", transition())).toBe(false);
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "completed" }))).toBe(false);
+		expect(agentSwitchSettled("codex", "opencode", transition({ phase: "completed", targetHarness: "opencode" }))).toBe(true);
+		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "completed", targetHarness: "opencode" }))).toBe(false);
 		expect(agentSwitchSettled("codex", "codex", undefined)).toBe(true);
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed" }))).toBe(true);
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed", targetHarness: "opencode" }))).toBe(false);
