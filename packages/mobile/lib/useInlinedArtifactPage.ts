@@ -10,14 +10,15 @@ import { request } from "./request";
 const ASSET_TIMEOUT_MS = 30_000;
 
 /** Reads the files a session's artifact pages link, with the Bearer header. */
-export function artifactAssetLoader(config: ServerConfig, sessionId: string): ArtifactAssetLoader {
+export function artifactAssetLoader(config: ServerConfig, sessionId: string, signal?: AbortSignal): ArtifactAssetLoader {
 	return {
-		text: (path) => getArtifactText(config, sessionId, path).catch(() => undefined),
+		text: (path) => getArtifactText(config, sessionId, path, { signal }).catch((error) => { if (signal) throw error; return undefined; }),
 		asset: async (path, maxBytes) => {
 			const url = artifactBytesUrl(config, sessionId, path);
 			if (!url) return undefined;
 			try {
-				const read = await request(url, { headers: authHeaders(config), timeoutMs: ASSET_TIMEOUT_MS }, async (res) => {
+				const read = await request(url, { signal, headers: authHeaders(config), timeoutMs: ASSET_TIMEOUT_MS }, async (res) => {
+					if (!res.ok && signal) throw Object.assign(new Error("Card asset unavailable"), { status: res.status });
 					if (!res.ok) return undefined;
 					const declared = Number(res.headers.get("content-length"));
 					// Too large to inline: say so without reading it into memory.
@@ -38,7 +39,8 @@ export function artifactAssetLoader(config: ServerConfig, sessionId: string): Ar
 					reader.readAsDataURL(blob);
 				});
 				return { uri, bytes: blob.size };
-			} catch {
+			} catch (error) {
+				if (signal) throw error;
 				return undefined;
 			}
 		},
@@ -51,19 +53,20 @@ export function artifactAssetLoader(config: ServerConfig, sessionId: string): Ar
  * a rewritten page; without one the page is read afresh on each mount.
  * `failed` asks the caller to fall back to the page's URL.
  */
-export function useInlinedArtifactPage({ enabled, backend, sessionId, path, version, limits = CARD_PAGE_LIMITS }: {
+export function useInlinedArtifactPage({ enabled, backend, sessionId, path, version, signal, limits = CARD_PAGE_LIMITS }: {
 	enabled: boolean;
 	/** The machine's daemon or Orchestrator Cloud (artifactsBackend.ts). */
 	backend: ArtifactsBackend | null | undefined;
 	sessionId: string;
 	path: string;
 	version?: string;
+	signal?: AbortSignal;
 	/** How much of the files it links the page takes in: a card's is small. */
 	limits?: InlineLimits;
-}): { html?: string; failed: boolean } {
+}): { html?: string; failed: boolean; error?: unknown } {
 	const page = `${backend?.key ?? ""}|${sessionId}|${path}|${limits.name}`;
 	const key = `${page}|${version ?? ""}`;
-	const [state, setState] = useState<{ key: string; html?: string; failed: boolean }>({ key: "", failed: false });
+	const [state, setState] = useState<{ key: string; html?: string; failed: boolean; error?: unknown }>({ key: "", failed: false });
 	const active = enabled && Boolean(backend);
 	useEffect(() => {
 		if (!active || !backend) return;
@@ -71,13 +74,14 @@ export function useInlinedArtifactPage({ enabled, backend, sessionId, path, vers
 		// A page with no known version is read on every mount (see cachedArtifactPage).
 		cachedArtifactPage(page, version, async () => {
 			// The page as the desktop frames it (a daemon writes AO's theme in).
-			const html = await backend.page(sessionId, path);
-			return (await inlineArtifactPage(html, path, backend.assetLoader(sessionId), sessionId, limits)).html;
+			const html = await backend.page(sessionId, path, signal);
+			if (signal?.aborted) throw new Error("Cancelled");
+			return (await inlineArtifactPage(html, path, backend.assetLoader(sessionId, signal), sessionId, limits)).html;
 		})
 			.then((html) => { if (live) setState({ key, html, failed: false }); })
-			.catch(() => { if (live) setState({ key, failed: true }); });
+			.catch((error) => { if (live) setState({ key, failed: true, error }); });
 		return () => { live = false; };
-	}, [active, backend, key, limits, page, path, sessionId, version]);
+	}, [active, backend, key, limits, page, path, sessionId, signal, version]);
 	if (!active || state.key !== key) return { failed: false };
-	return { html: state.html, failed: state.failed };
+	return { html: state.html, failed: state.failed, error: state.error };
 }

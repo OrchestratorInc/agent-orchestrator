@@ -1,12 +1,13 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isAppActive } from "./appStatePoll";
+import { accessLost, forgetFrames } from "./artifactFrames";
 import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { userFacingError } from "./connectionError";
 import { useApp } from "./store";
 
-type Fetched = { sessionId: string; artifacts: SessionArtifact[] };
+type Fetched = { backend: ArtifactsBackend; sessionId: string; artifacts: SessionArtifact[] };
 
 /** How often a session the board does not poll is read again while its screen is up. */
 const UNLISTED_POLL_MS = 10_000;
@@ -37,16 +38,22 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	const current = useRef({ backend, sessionId });
 	current.current = { backend, sessionId };
 
+	const latest = useRef(0);
 	const load = useCallback(async () => {
 		if (!backend || !sessionId) return;
 		setError(undefined);
-		// Still the same machine; for Cloud, a renewed signed prefix reads the same list.
-		const same = () => current.current.sessionId === sessionId && (current.current.backend === backend || Boolean(backend.cloud && current.current.backend?.cloud));
+		const request = ++latest.current;
+		const same = () => latest.current === request && current.current.sessionId === sessionId && current.current.backend === backend;
 		try {
 			const artifacts = await backend.list(sessionId);
-			if (same()) setFetched({ sessionId, artifacts });
+			if (same()) setFetched({ backend, sessionId, artifacts });
 		} catch (cause) {
-			if (same()) setError(userFacingError(cause));
+			if (!same()) return;
+			if (accessLost(cause)) {
+				setFetched(null);
+				forgetFrames((file) => file.backend.key === backend.key && file.sessionId === sessionId);
+			}
+			setError(userFacingError(cause));
 		} finally {
 			if (same()) setLoading(false);
 		}
@@ -54,8 +61,9 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 
 	useEffect(() => {
 		setLoading(true);
+		setFetched((prior) => prior?.backend === backend && prior.sessionId === sessionId ? prior : null);
 		void load();
-	}, [load]);
+	}, [backend, load, sessionId]);
 
 	const isListed = useRef(false);
 	isListed.current = listed !== undefined;
@@ -76,7 +84,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		await Promise.all([load(), refresh().catch(() => {})]);
 	}, [load, refresh]);
 
-	const base = listed ?? (fetched?.sessionId === sessionId ? fetched.artifacts : undefined);
+	const base = listed ?? (fetched?.sessionId === sessionId && fetched.backend === backend ? fetched.artifacts : undefined);
 
 	useEffect(() => {
 		const verify = backend?.verifyLinks;
@@ -93,6 +101,17 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		const hidden = removed && removed.base === base ? removed.paths : [];
 		return hidden.length > 0 ? shown?.filter((artifact) => !hidden.includes(artifact.path)) : shown;
 	}, [backend, base, removed, verified]);
+
+	useLayoutEffect(() => () => {
+		if (!backend) return;
+		forgetFrames((file) => file.backend === backend && file.sessionId === sessionId);
+	}, [backend, sessionId]);
+
+	useLayoutEffect(() => {
+		if (!artifacts || !backend) return;
+		const paths = new Set(artifacts.map((file) => file.path));
+		forgetFrames((file) => file.backend.key === backend.key && file.sessionId === sessionId && !paths.has(file.path));
+	}, [artifacts, backend, sessionId]);
 
 	const markDeleted = useCallback((path: string) => {
 		setRemoved((previous) => ({ base, paths: [...(previous && previous.base === base ? previous.paths : []), path] }));
