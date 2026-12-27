@@ -512,13 +512,15 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 		launcherReleases.Store(path, firstLine)
 		return true, "", false
 	}
-	if err == nil && qualifiedSourceCheckout(ctx, path, firstLine) {
-		launcherReleases.Store(path, "Hermes Agent "+SourceReleaseTag(ctx, path, firstLine))
-		return true, "", false
-	}
-	if err == nil && qualifiedHomebrewKeg(path, firstLine) {
-		launcherReleases.Store(path, "Hermes Agent v"+homebrewKegVersion(path))
-		return true, "", false
+	if err == nil {
+		release := qualifiedSourceCheckout(ctx, path, firstLine)
+		if release == "" {
+			release = qualifiedHomebrewKeg(path, firstLine)
+		}
+		if release != "" {
+			launcherReleases.Store(path, release)
+			return true, "", false
+		}
 	}
 	if len(firstLine) > 120 {
 		firstLine = firstLine[:120]
@@ -544,9 +546,15 @@ var qualifiedReleaseLines = [][2]int{{0, 21}, {0, 22}, {0, 23}, {1, 0}, {1, 1}}
 // qualifiedSourceCheckout accepts the banner Hermes prints when its own git
 // lookup finds no release tag (`vgit.<sha>`, e.g. after a shallow or cold
 // checkout) if the launcher's source checkout is exactly a qualified release.
-func qualifiedSourceCheckout(ctx context.Context, launcher, line string) bool {
-	tag := SourceReleaseTag(ctx, launcher, line)
-	return tag != "" && supportedNativeVersion("Hermes Agent "+tag)
+func qualifiedSourceCheckout(ctx context.Context, launcher, line string) string {
+	return qualifiedRelease(SourceReleaseTag(ctx, launcher, line))
+}
+
+func qualifiedRelease(tag string) string {
+	if release := "Hermes Agent " + tag; supportedNativeVersion(release) {
+		return release
+	}
+	return ""
 }
 
 // qualifiedHomebrewKeg accepts the `vunknown` banner a Homebrew bottle prints
@@ -554,12 +562,11 @@ func qualifiedSourceCheckout(ctx context.Context, launcher, line string) bool {
 // banner names no release, so Homebrew's own record must: the keg directory
 // and its INSTALL_RECEIPT.json have to agree on it. installedVersionText in
 // systeminstall already takes a Homebrew install's version from the same keg.
-func qualifiedHomebrewKeg(launcher, banner string) bool {
+func qualifiedHomebrewKeg(launcher, banner string) string {
 	if !nativeUnknownVersionLine.MatchString(banner) {
-		return false
+		return ""
 	}
-	version := homebrewKegVersion(launcher)
-	return version != "" && supportedNativeVersion("Hermes Agent v"+version)
+	return qualifiedRelease("v" + homebrewKegVersion(launcher))
 }
 
 // homebrewKegVersion returns the release of the hermes-agent keg a launcher

@@ -323,7 +323,7 @@ func TestHomebrewUnknownBannerQualifiesFromKeg(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			launcher := writeHomebrewKeg(t, tc.formula, tc.kegDir, tc.receipt, tc.banner)
-			if got := qualifiedHomebrewKeg(launcher, tc.banner); got != tc.want {
+			if got := qualifiedHomebrewKeg(launcher, tc.banner) != ""; got != tc.want {
 				t.Fatalf("qualifiedHomebrewKeg = %v, want %v", got, tc.want)
 			}
 		})
@@ -334,7 +334,7 @@ func TestHomebrewUnknownBannerQualifiesFromKeg(t *testing.T) {
 	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if qualifiedHomebrewKeg(plain, unknown) {
+	if qualifiedHomebrewKeg(plain, unknown) != "" {
 		t.Fatal("vunknown banner accepted outside a Homebrew keg")
 	}
 }
@@ -1381,23 +1381,23 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	}
 	head := git("rev-parse", "HEAD")
 	banner := "Hermes Agent vgit." + head[:7] + " (2026.9.24) · stable · local " + head[:12]
-	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) != "" {
 		t.Fatal("untagged checkout accepted")
 	}
 	// An annotated tag is a loose ref and object, then packed with a peel line.
 	git("tag", "-a", "v0.22.2", "-m", "v0.22.2")
-	if !qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) == "" {
 		t.Fatal("loose annotated qualified tag at HEAD rejected")
 	}
 	git("pack-refs", "--all")
-	if !qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) == "" {
 		t.Fatal("packed annotated qualified tag at HEAD rejected")
 	}
 	for _, line := range []string{
 		"Hermes Agent vgit." + head[:7] + ".dirty (2026.9.24)",
 		"Hermes Agent vgit.0000000 (2026.9.24)",
 	} {
-		if qualifiedSourceCheckout(t.Context(), launcher, line) {
+		if qualifiedSourceCheckout(t.Context(), launcher, line) != "" {
 			t.Fatalf("%q accepted", line)
 		}
 	}
@@ -1411,13 +1411,13 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	git("tag", "-a", "v0.22.2", "-m", "v0.22.2")
 	head = git("rev-parse", "HEAD")
 	banner = "Hermes Agent vgit." + head[:7] + " (2026.9.24) · stable · local " + head[:12]
-	if !qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) == "" {
 		t.Fatal("clean tagged checkout rejected")
 	}
 	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("REVIEW LOCAL BUSY\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) != "" {
 		t.Fatal("tracked modification accepted")
 	}
 	git("checkout", "-q", "--", "tracked.txt")
@@ -1426,7 +1426,7 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	git("repack", "-q", "-a", "-d")
 	git("update-ref", "-d", "refs/tags/v0.22.2")
 	git("update-ref", "refs/tags/v0.22.2", tagObject)
-	if !qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) == "" {
 		t.Fatal("loose ref to a packed annotated tag rejected")
 	}
 	// A loose ref shadows a stale packed entry of the same name.
@@ -1435,7 +1435,7 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	git("commit", "-q", "--allow-empty", "-m", "retag")
 	git("tag", "-f", "v0.22.2", "HEAD")
 	git("checkout", "-q", "--detach", release)
-	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) != "" {
 		t.Fatal("stale packed tag shadowed by a loose ref accepted")
 	}
 	git("checkout", "-q", "main")
@@ -1444,13 +1444,13 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	// A commit past the tag, or an unqualified line, is not that release.
 	git("tag", "v0.24.0")
 	git("tag", "-d", "v0.22.2")
-	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) != "" {
 		t.Fatal("unqualified release tag accepted")
 	}
 	git("tag", "v0.22.2")
 	git("commit", "-q", "--allow-empty", "-m", "after")
 	head = git("rev-parse", "HEAD")
-	if qualifiedSourceCheckout(t.Context(), launcher, "Hermes Agent vgit."+head[:7]+" (2026.9.24)") {
+	if qualifiedSourceCheckout(t.Context(), launcher, "Hermes Agent vgit."+head[:7]+" (2026.9.24)") != "" {
 		t.Fatal("commit past the release tag accepted")
 	}
 }
