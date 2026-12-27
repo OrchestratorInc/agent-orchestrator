@@ -829,12 +829,25 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		r.limitsSeq = r.seq
 	}
 	prev := s.readings[account.ID]
+	sameLogin := prev != nil && err == nil && prev.identity.SignedIn && r.identity.SignedIn &&
+		prev.identity.OrgID == identity.OrgID && (identity.Email != "" || !account.Device()) &&
+		strings.EqualFold(prev.identity.Email, identity.Email)
 	if prev != nil && (prev.confirmedSeq > r.seq || (err != nil && prev.seq > r.seq)) {
+		if !sameLogin {
+			r.limitsSeq = max(r.limitsSeq, r.confirmedSeq)
+		}
 		if r.limitsSeq > prev.limitsSeq {
 			updated := *prev
-			updated.limitsSeq, updated.limitsChanged = r.limitsSeq, r.limitsChanged
-			if updated.limitsChanged {
+			updated.limitsSeq = r.limitsSeq
+			if r.limitsChanged || !sameLogin {
+				updated.limitsChanged = r.limitsChanged || prev.limitsChanged
 				updated.limits = nil
+			} else if prev.identityErr == "" && prev.limitsProblem != "" {
+				updated.limitsChanged = false
+				updated.limits = r.limits
+				if s.loginConfirmed != nil {
+					defer s.loginConfirmed(account, r.at)
+				}
 			}
 			prev = &updated
 			s.readings[account.ID] = prev
@@ -859,8 +872,9 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		case r.renewalPending:
 			r.identity.SignedIn, r.identity.LoggedIn = true, true
 		}
-	} else if !r.limitsChanged && r.limitsProblem != "" && prev != nil && prev.identity.OrgID == identity.OrgID &&
-		(identity.Email != "" || !account.Device()) && strings.EqualFold(prev.identity.Email, identity.Email) {
+	} else if prev != nil && !sameLogin {
+		r.limitsSeq = max(r.limitsSeq, prev.confirmedSeq)
+	} else if sameLogin && !r.limitsChanged && r.limitsProblem != "" {
 		r.limits = prev.limits
 	}
 	if r.failedOnItsOwn() {

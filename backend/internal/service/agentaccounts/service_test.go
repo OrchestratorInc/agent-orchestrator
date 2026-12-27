@@ -2061,6 +2061,13 @@ func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
 	id := domain.DeviceAgentAccountID(provider.Provider())
 	store := &memStore{bindings: map[domain.SessionID]string{"first": id, "second": id}}
 	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	startedAt := time.Unix(100, 0)
+	now := startedAt
+	svc.now = func() time.Time { return now }
+	var confirmations []time.Time
+	svc.SetLoginConfirmed(func(_ domain.AgentAccount, at time.Time) {
+		confirmations = append(confirmations, at)
+	})
 	log := &fakeLimitLog{}
 	svc.SetLimitLog(log)
 	first := make(chan struct{})
@@ -2069,17 +2076,75 @@ func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
 		close(first)
 	}()
 	waitRefreshSignal(t, started)
+	now = startedAt.Add(time.Second)
 	if _, _, err := svc.SessionLimits(context.Background(), "second", domain.HarnessAgy, true); err == nil {
 		t.Fatal("later limits failure was lost")
 	}
 	latest := svc.cachedReading(id)
 	unblock()
 	waitRefreshSignal(t, first)
-	if got := svc.cachedReading(id); got.seq != latest.seq || got.limits != nil || got.limitsErr != latest.limitsErr || got.limitsErr == "" {
+	got := svc.cachedReading(id)
+	if got.seq != latest.seq || got.limitsErr != latest.limitsErr || got.limitsProblem != domain.AgentAccountProblemSlow {
 		t.Fatal("older successful limits replaced the newer cache entry")
+	}
+	if got.limits == nil || len(got.limits.Windows) != 1 || got.limits.Windows[0].UsedPercent != 42 {
+		t.Errorf("missing last good reading after timeout: %v", got.limits)
+	}
+	if len(confirmations) != 1 || !confirmations[0].Equal(startedAt) {
+		t.Errorf("login confirmations = %v, want only %v", confirmations, startedAt)
 	}
 	if rows := log.all(); len(rows) != 1 || rows[0].UsedPercent != 42 || rows[0].AccountID != id {
 		t.Fatalf("history = %+v, want the successful sample", rows)
+	}
+}
+
+func TestLateLimitsDoNotConfirmAnUnverifiedDeviceLogin(t *testing.T) {
+	for _, change := range []string{"account", "organization", "unknown", "signed out", "conflict", "round trip", "reversed round trip"} {
+		t.Run(change, func(t *testing.T) {
+			provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+			id := domain.DeviceAgentAccountID(provider.Provider())
+			account := domain.AgentAccount{ID: id, Provider: provider.Provider()}
+			svc := New(&memStore{}, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+			svc.SetLoginConfirmed(func(domain.AgentAccount, time.Time) { t.Error("confirmed superseded login") })
+			first := refreshProbe(42)
+			next := refreshProbe(0)
+			next.Limits, next.LimitsErr = nil, context.DeadlineExceeded
+			switch change {
+			case "account":
+				next.Identity.Email = "other@example.com"
+			case "organization":
+				next.Identity.OrgID = "other"
+			case "unknown":
+				first.Identity.Email, next.Identity.Email = "", ""
+			case "signed out":
+				next.Identity = domain.AgentAccountIdentityCheck{}
+			case "conflict":
+				next.LimitsErr = ports.ErrAgentAccountChanged
+			}
+			provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+				final := func(context.Context, string) ports.AgentAccountProbe { return next }
+				provider.probe = final
+				if change == "round trip" || change == "reversed round trip" {
+					provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+						provider.probe = final
+						if change == "reversed round trip" {
+							svc.read(ctx, account)
+						}
+						other := next
+						other.Identity.Email = "other@example.com"
+						return other
+					}
+				}
+				svc.read(ctx, account)
+				if change == "round trip" {
+					svc.read(ctx, account)
+				}
+				return first
+			}
+			if got := svc.read(t.Context(), account); got.limits != nil || got.limitsChanged != (change == "conflict") {
+				t.Fatalf("late usage crossed a login change: %+v", got)
+			}
+		})
 	}
 }
 
