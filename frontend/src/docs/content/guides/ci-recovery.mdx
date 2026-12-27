@@ -32,8 +32,9 @@ git rev-parse HEAD
 ```
 
 1. Compare the branch and `HEAD` with the PR's source branch and latest commit on GitHub. Even the right branch can be out of date.
-2. If they differ, preserve local edits and fetch the PR. Switch in the same worktree using the PR's verified full commit SHA. Avoid `FETCH_HEAD` as a checkout target because a local branch can have that name.
-3. Repeat both checks even if the switch fails. Stop if the branch, commit or local changes are unexpected.
+2. If they differ, preserve local edits and fetch the PR's source branch from its source repository. In this worktree, switch to the local branch that tracks it. If that branch doesn't exist, use `git switch --track <remote>/<branch>`.
+3. Confirm you're on the PR's source branch. If it's behind, fast-forward with `git merge --ff-only <full-sha>` using the latest PR commit SHA verified on GitHub. Checking out the SHA directly detaches `HEAD`. Avoid checking out `FETCH_HEAD` because a local branch can have that name.
+4. Repeat both checks even if a command fails. Stop if the branch, commit or local changes are unexpected.
 
 ## Follow progress
 
