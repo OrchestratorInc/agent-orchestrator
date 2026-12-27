@@ -416,11 +416,12 @@ func (w *Watcher) earlierThreads(ctx context.Context, ref domain.PRWatchRef, t p
 		}
 		w.count(cost, now)
 		page := pages[ref.Key()]
+		// An open comment holds readiness back even when its page does not fit the others.
+		t.Actionable += page.Actionable
 		if page.Read == 0 || page.Total != t.Total || page.Before == t.Before {
 			break
 		}
 		t.Mine += page.Mine
-		t.Actionable += page.Actionable
 		t.Resolved += page.Resolved
 		t.Replied += page.Replied
 		t.Outdated += page.Outdated

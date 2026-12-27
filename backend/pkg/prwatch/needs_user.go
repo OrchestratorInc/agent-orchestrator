@@ -135,11 +135,11 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 	case after.Worked && after.Left.IsZero():
 		after.Left = now
 	}
-	if kind, text := problem(pr); kind != "" {
-		return attendProblem(after, pr, kind, text, now)
-	}
 	if f.Draft && !strings.HasPrefix(after.Told, toldStuck) {
 		after.Told = ""
+	}
+	if kind, text := problem(pr); kind != "" {
+		return attendProblem(after, pr, kind, text, now)
 	}
 	if f.CommentsUnread {
 		return "", after

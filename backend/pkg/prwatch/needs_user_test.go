@@ -36,6 +36,8 @@ func TestAttend(t *testing.T) {
 		"a report on an older commit":                   {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.BlockedAt = long.Add(-time.Minute) }), want: "looks stuck", told: toldStuck + "ci:one"},
 		"unread comments wait":                          {pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Merge: MergeMergeable, CommentsUnread: true}}},
 		"a draft is ready anew, comments unread or not": {before: Attention{Told: toldMerge}, pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Draft: true, CommentsUnread: true}}},
+		"a red draft is told anew":                      {before: Attention{Told: toldReview}, pr: with(red, func(pr *WatchedPR) { pr.Needs.Draft = true })},
+		"a stuck draft is not":                          {before: Attention{Worked: true, Told: toldStuck + "ci:one"}, pr: with(red, func(pr *WatchedPR) { pr.Needs.Draft = true }), told: toldStuck + "ci:one"},
 		"partly read comments are said":                 {pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Merge: MergeMergeable, CommentsPartial: true}}, want: "check for open ones first", told: toldMerge},
 		"a new head starts the clock again":             {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.HeadSHA = "two" })},
 		"a problem no worker ever had":                  {pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker = Worker{} })},

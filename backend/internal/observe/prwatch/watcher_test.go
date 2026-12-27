@@ -76,6 +76,8 @@ type fakeProvider struct {
 	// reread, when set, answers every first-page thread read after the first, as if threads changed in between.
 	reread     ports.WatchedPRThreads
 	firstReads int
+	// rereadEarlier, when set, answers the earlier pages of those later reads.
+	rereadEarlier ports.WatchedPRThreads
 }
 
 func (p *fakeProvider) FetchWatchedPRs(_ context.Context, refs []domain.PRWatchRef, spend func(ports.WatchAllowance) bool) (ports.WatchedPRs, error) {
@@ -91,6 +93,9 @@ func (p *fakeProvider) FetchWatchedThreads(_ context.Context, _ []domain.PRWatch
 	p.threadReads++
 	// Like GitHub, every read answers with a new map.
 	if before != "" {
+		if p.rereadEarlier != nil && p.firstReads > 1 {
+			return maps.Clone(p.rereadEarlier), p.allowance, nil
+		}
 		return maps.Clone(p.earlier), p.allowance, nil
 	}
 	p.firstReads++
@@ -482,9 +487,12 @@ func TestACommentFoundOnlyByTheConfirmingReadHoldsBackReadiness(t *testing.T) {
 	ref := domain.PRWatchRef{Owner: "acme", Name: "app", Number: 1}
 	for name, tc := range map[string]struct {
 		reopened int
+		// rejected is a page of the confirming read that no longer fits, with an open comment on it.
+		rejected bool
 		want     string
 	}{
 		"reopened in between": {reopened: 1},
+		"on a rejected page":  {rejected: true},
 		"both reads agree":    {want: "It is ready to merge: its checks passed and nothing blocks it."},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -497,6 +505,9 @@ func TestACommentFoundOnlyByTheConfirmingReadHoldsBackReadiness(t *testing.T) {
 			f.provider.earlier = ports.WatchedPRThreads{ref.Key(): {Total: 101, Read: 1}}
 			first.Actionable = tc.reopened
 			f.provider.reread = ports.WatchedPRThreads{ref.Key(): first}
+			if tc.rejected {
+				f.provider.rereadEarlier = ports.WatchedPRThreads{ref.Key(): {Total: 102, Read: 2, Actionable: 1}}
+			}
 			f.pass(0)
 			if got := f.store.find("w").Outcome; got != tc.want || f.provider.firstReads != 2 {
 				t.Fatalf("outcome = %q after %d full reads, want %q after 2", got, f.provider.firstReads, tc.want)
