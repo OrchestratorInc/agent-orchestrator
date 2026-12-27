@@ -110,4 +110,4 @@ If the user has the desktop app, end by telling them what to do in the app, not 
 - Installing or signing in to a coding agent.
 - `gh auth login` for GitHub pull requests and CI. `ao doctor` reports whether a GitHub token is available.
 - Choosing the repository when more than one is plausible.
-- Signing in to Orchestrator. A local session can use the signed-in desktop for Cloud. For another machine, or without a signed-in desktop, run `ao login` and give the user the link and code it prints. It waits up to 5 minutes. See [hosts.md](hosts.md).
+- Signing in to Orchestrator. A local session can use the signed-in desktop for Cloud. Run `ao login` for another machine or when the desktop sign-in is unavailable. Give the user the link and code it prints. It waits up to 5 minutes. See [hosts.md](hosts.md).
