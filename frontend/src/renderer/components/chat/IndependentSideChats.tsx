@@ -56,7 +56,7 @@ type Snapshot = SideChatSnapshot;
 
 async function settleRequest(answer: Promise<SideChatResult<unknown>>): Promise<SideChatResult<unknown>> {
 	const result = await answer;
-	return apiErrorCode(result.error) === "CHAT_REQUEST_NOT_PENDING" ? {} : result;
+	return result.error && apiErrorCode(result.error) === "CHAT_REQUEST_NOT_PENDING" ? {} : result;
 }
 
 export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptReference): { draft: SideChatDraft; error?: string } {
@@ -1953,11 +1953,20 @@ export function useIndependentSideChats(
 	}, [sessionId, operationCurrent, clearSideError, setSideError]);
 	const interrupt = useCallback((sideId: string) => runSideMutation(sideId, "interrupt", () => backend.interrupt(sessionId, sideId)), [sessionId, runSideMutation, backend]);
 	const compact = useCallback((sideId: string) => runSideMutation(sideId, "compact", () => backend.compact(sessionId, sideId), () => updateDraft(sideId, "")), [sessionId, runSideMutation, updateDraft, backend]);
-	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => runSideMutation(sideId, "approval:" + requestId, () => settleRequest(backend.resolveApproval(sessionId, sideId, requestId, decisionId))), [sessionId, runSideMutation, backend]);
+	const answersInFlight = useRef(new Map<string, Promise<unknown>>());
+	const answerRequest = useCallback((sideId: string, kind: string, send: () => Promise<SideChatResult<unknown>>) => {
+		const key = JSON.stringify([sessionId, sideId, kind]);
+		const inFlight = answersInFlight.current.get(key);
+		if (inFlight) return inFlight;
+		const answer = runSideMutation(sideId, kind, () => settleRequest(send())).finally(() => answersInFlight.current.delete(key));
+		answersInFlight.current.set(key, answer);
+		return answer;
+	}, [sessionId, runSideMutation]);
+	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => answerRequest(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, answerRequest, backend]);
 	const resolveInput = useCallback(async (sideId: string, requestId: string, action: "accept" | "decline" | "cancel") => {
-		const failure = await runSideMutation(sideId, "input:" + requestId, () => settleRequest(backend.resolveInput(sessionId, sideId, requestId, action, action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {})));
+		const failure = await answerRequest(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {}));
 		if (failure) throw apiErrorException(failure);
-	}, [sessionId, inputAnswers, runSideMutation, backend]);
+	}, [sessionId, inputAnswers, answerRequest, backend]);
 	const updateSettings = useCallback((sideId: string, model: string, effort: string) => {
 		const available = operationCurrent(sideId);
 		if (!available()) return;
