@@ -1758,6 +1758,9 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
 	result, err := s.manager.RequestKill(ports.WithStopReport(ctx), id)
+	if err == nil && result.Missing {
+		return result, nil
+	}
 	// Terminal intent is acknowledged even while cleanup still runs: the
 	// session has ended for the user, also when a later step then failed.
 	s.recordKillOutcome(ctx, before, live, err)

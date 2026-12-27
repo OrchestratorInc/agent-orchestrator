@@ -2359,7 +2359,7 @@ const SEARCH_VALUE_FLAGS = new Set([
 	"-M", "--max-columns", "-j", "--threads", "--max-depth", "-d", "--include", "--exclude",
 	"--exclude-dir", "--type-add", "--sort", "--sortr",
 ]);
-const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
+const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "-p", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const POLL_FILTER_PROGRAMS = new Set(["echo", "printf", "date", "grep", "egrep", "fgrep", "rg", "jq", "awk", "cut", "tr", "head", "tail", "wc"]);
 const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli", "mongosh"]);

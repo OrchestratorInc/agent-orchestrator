@@ -753,7 +753,7 @@ var catalog = []catalogTool{
 	destructive(onSubagents(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"})))),
-	destructive(onSubagents(otherSession(routed("session_stop", "Stop a session", "Terminates and archives a session, as Archive in the app does. Its history and any uncommitted changes stay, and session_restore brings it back.", true,
+	destructive(onSubagents(otherSession(routed("session_stop", "Stop a session", "Terminates and archives a session, as Archive in the app does. Its history and any uncommitted changes stay, and session_restore can bring it back.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/kill",
 			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"callerSessionId": caller} }})))),
