@@ -335,8 +335,7 @@ export function MediaViewer({
 	const open = index !== null;
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const pressStartedOutside = useRef(false);
-	const actionId = useRef(0);
-	const nextActionId = useCallback(() => ++actionId.current, []);
+	const actions = useRef({ copy: 0, save: 0 });
 	const [actionError, setActionError] = useState<{ key: string; message: string }>();
 	const [last, setLast] = useState(0);
 	const [failedKeys, setFailedKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -363,9 +362,13 @@ export function MediaViewer({
 	const item = items[shown];
 	const { copied, confirm, reset } = useCopyFeedback(item?.src);
 	useLayoutEffect(() => {
+		const active = actions.current;
 		setActionError(undefined);
-		return () => { nextActionId(); };
-	}, [index, item?.src, nextActionId]);
+		return () => {
+			active.copy++;
+			active.save++;
+		};
+	}, [index, item?.src]);
 
 	const step = useCallback((delta: number) => {
 		if (index === null || count < 2) return;
@@ -405,10 +408,10 @@ export function MediaViewer({
 	const canSave = item.canSave ?? (item.kind === "image" && Boolean(item.src) && !item.openOriginalUrl);
 	const copySrc = item.kind === "image" && canSave && !broken ? item.src : undefined;
 	const copy = copySrc ? () => {
-		const id = nextActionId();
+		const id = ++actions.current.copy;
 		setActionError(undefined);
 		reset();
-		const isCurrent = () => id === actionId.current;
+		const isCurrent = () => id === actions.current.copy;
 		void copyChatImage(copySrc, isCurrent).then(
 			() => { if (isCurrent()) confirm(); },
 			() => { if (isCurrent()) setActionError({ key: itemKey, message: t("chat.image.copyFailed") }); },
@@ -426,10 +429,10 @@ export function MediaViewer({
 			return;
 		}
 		if (!item.src) return;
-		const id = nextActionId();
+		const id = ++actions.current.save;
 		setActionError(undefined);
 		void saveChatImage(item.src, item.saveName ? { fileName: item.saveName } : item.name).catch(() => {
-			if (id === actionId.current) setActionError({ key: itemKey, message: t("chat.image.saveFailed") });
+			if (id === actions.current.save) setActionError({ key: itemKey, message: t("chat.image.saveFailed") });
 		});
 	};
 
