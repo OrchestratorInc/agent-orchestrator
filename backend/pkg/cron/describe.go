@@ -1,4 +1,4 @@
-package domain
+package cron
 
 import (
 	"fmt"
@@ -9,8 +9,8 @@ import (
 
 var weekdayNames = []string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
 
-// DescribeCron says a 5-field cron schedule in words, such as "Every day at 6:30 pm", or returns it unchanged when it is not a common shape.
-func DescribeCron(expr string) string {
+// Describe says a 5-field cron schedule in words, such as "Every day at 6:30 pm", or returns it unchanged when it is not a common shape.
+func Describe(expr string) string {
 	f := strings.Fields(strings.ToLower(expr))
 	if len(f) != 5 {
 		return expr

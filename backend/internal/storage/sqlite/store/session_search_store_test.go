@@ -77,16 +77,27 @@ func seedSearchDoc(t *testing.T, s *sqlite.Store, doc domain.SessionSearchDoc) {
 
 func TestSearchSessionSearchDocsRanksTitleAboveBody(t *testing.T) {
 	s := newTestStore(t)
+	seedProject(t, s, "p")
+	named := func(name string) string {
+		rec := sampleRecord("p")
+		rec.DisplayName = name
+		session, err := s.CreateSession(context.Background(), rec)
+		if err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+		return string(session.ID)
+	}
+	byTitle, byBody := named("flaky login test"), named("tidy the sidebar")
 	seedSearchDoc(t, s, domain.SessionSearchDoc{
-		SourceKey: "chat:a", DocKey: "title", SessionID: "a", ProjectID: "p",
+		SourceKey: "chat:a", DocKey: "title", SessionID: byTitle, ProjectID: "p",
 		Kind: domain.SessionSearchKindTitle, Title: "flaky login test",
 	})
 	seedSearchDoc(t, s, domain.SessionSearchDoc{
-		SourceKey: "chat:b", DocKey: "m1", SessionID: "b", ProjectID: "p",
+		SourceKey: "chat:b", DocKey: "m1", SessionID: byBody, ProjectID: "p",
 		Kind: domain.SessionSearchKindUser, Body: "a long message that mentions the flaky login test in passing",
 	})
 	hits, err := s.SearchSessionSearchDocs(context.Background(), domain.SessionSearchParams{
-		MatchQuery: matchExpression("flaky login"),
+		MatchQuery: matchExpression("flaky login"), HighlightTerms: domain.ParseSessionSearchQuery("flaky login").HighlightTerms,
 	})
 	if err != nil {
 		t.Fatalf("SearchSessionSearchDocs: %v", err)
@@ -94,7 +105,7 @@ func TestSearchSessionSearchDocsRanksTitleAboveBody(t *testing.T) {
 	if len(hits) != 2 {
 		t.Fatalf("hits = %d, want 2", len(hits))
 	}
-	if hits[0].SessionID != "a" {
+	if hits[0].SessionID != byTitle {
 		t.Fatalf("first hit session = %q, want the title match", hits[0].SessionID)
 	}
 	if hits[0].Rank >= hits[1].Rank {
@@ -401,9 +412,10 @@ func TestSearchSessionSearchDocsPagesPastTheCandidateCap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("[%s] first page: %v", group, err)
 		}
-		// The first pages stay capped: that is what keeps a broad search fast.
-		if len(first) != 100 || !first[0].MatchTotalCapped {
-			t.Fatalf("[%s] first page = %d rows, capped=%v; want 100 from the capped candidates", group, len(first), len(first) > 0 && first[0].MatchTotalCapped)
+		// Message lists stay capped: that is what keeps a broad search fast.
+		// Sessions are all ranked, so their total is exact.
+		if capped := group == domain.SessionSearchGroupMessage; len(first) != 100 || first[0].MatchTotalCapped != capped {
+			t.Fatalf("[%s] first page = %d rows, capped=%v; want 100, capped=%v", group, len(first), len(first) > 0 && first[0].MatchTotalCapped, capped)
 		}
 		last, err := s.SearchSessionSearchDocs(context.Background(), domain.SessionSearchParams{
 			MatchQuery: matchExpression("zzcapped"), Limit: 100, Offset: 2000, Group: group, SkipSnippets: true,

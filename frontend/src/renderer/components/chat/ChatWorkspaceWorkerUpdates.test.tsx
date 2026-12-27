@@ -2148,6 +2148,110 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
 		});
 
+		describe("an answer to an earlier question that joins background work", () => {
+			const asked = { ...question("t2", 25, "accept"), createdAt: at(2) };
+			const answered = (sequence: number, requestId = "ask:1"): ConversationActivity => ({
+				...joinedBy(sequence), id: `answer-${sequence}`, summary: "Which one?: A",
+				detail: { event: "steer", origin: "human", text: "Which one?: A", clientMessageId: `input-answer:${requestId}` },
+			});
+			const chat = [human("t2", 2, "Pick a database"), asked, wake, busy, { ...reply("t3", 3, "Noted privately."), sequence: 40 }];
+			const settled = (list: ConversationItem[]) => snapshot(list);
+
+			it.each([["bubbles", true], ["plain", false]])("shows what follows it, live and settled, with the answer only under its question (%s)", (_name, bubbles) => {
+				const view = show(running("t3", [...chat, answered(50)]), {}, bubbles);
+				expect(workingRows()).toHaveLength(1);
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+				view.unmount();
+				for (const value of [
+					running("t3", [...chat, answered(50), { ...typed("t3", "Using A from here."), sequence: 60 }]),
+					settled([...chat, answered(50), later(60, reply("t3", 6, "Using A from here."))]),
+				]) {
+					const next = show(value, {}, bubbles);
+					expect(screen.getAllByText("Using A from here.")).toHaveLength(1);
+					expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+					expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+					next.unmount();
+				}
+			});
+
+			it("says it is working before the wake has any other row, and in a turn the answer opened", () => {
+				const wakeOnly = show(running("t3", [human("t2", 2, "Pick a database"), asked, { ...reply("t3", 3, "Noted privately."), sequence: 40 }, answered(50)]), { wakeTurnIds: new Set(["t3"]) });
+				expect(workingRows()).toHaveLength(1);
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				wakeOnly.unmount();
+				const opener: ConversationMessage = { ...human("t4", 4, "Which one?: A"), revision: 0, clientMessageId: "input-answer:ask:1" };
+				show(running("t4", [human("t2", 2, "Pick a database"), asked, opener]));
+				expect(workingRows()).toHaveLength(1);
+				expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+			});
+
+			it("draws nothing for a wake that ended without a reply to it", () => {
+				show(settled([...chat, answered(50)]));
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				expect([...document.querySelectorAll("[data-chat-turn]")].map((turn) => turn.getAttribute("data-chat-turn"))).toEqual(["t2-20"]);
+			});
+
+			it.each([["bubbles", true], ["plain", false]])("changes nothing in a turn the answer did not make the user's (%s)", (_name, bubbles) => {
+				const own = question("t3", 45, "accept");
+				let rendered = 0;
+				const told: ConversationActivity = { kind: "activity", id: "t3-told", turnId: "t3", sequence: 42, revision: 0, activityKind: "system", status: "completed", summary: "CI is green.", createdAt: at(4), detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "CI is green." } } };
+				const interim = later(60, reply("t3", 6, "I am working on it."));
+				const mine = [human("t3", 3, "Check CI"), { ...reply("t3", 3, "Two ways."), sequence: 40 }];
+				const drawn = (items: ConversationItem[], state: "completed" | "interrupted" | "running", list = items) => {
+					const value = { ...(state === "running" ? running("t3", list) : snapshot(list)), items, sessionId: `joined-${rendered += 1}` };
+					const view = show({ ...value, turns: value.turns.map((turn) => ({ ...turn, providerTurnId: `p-${turn.id}`, ...(turn.id === "t3" ? { state } : {}) })) }, { onRollback: vi.fn() }, bubbles);
+					const html = [...view.container.querySelectorAll("[data-chat-turn]")].map((turn) => turn.outerHTML.replace(/_r_\w+_/g, "")).join("\n");
+					view.unmount();
+					return html;
+				};
+				for (const [before, after] of [
+					[[...mine, own], []],
+					[[...mine, own], [interim]],
+					[[...chat.slice(0, 2), ...mine], []],
+					[[...chat.slice(0, 2), ...mine], [interim, later(70, busy)]],
+					[[wake, { ...reply("t3", 3, "Two ways."), sequence: 40 }, own], []],
+					[[wake, { ...reply("t3", 3, "Two ways."), sequence: 40 }, own], [interim, later(70, busy)]],
+				] as [ConversationItem[], ConversationItem[]][]) {
+					for (const state of ["completed", "interrupted", "running"] as const) expect(drawn([...before, answered(50), ...after], state, [...before, ...after])).toBe(drawn([...before, ...after], state));
+				}
+				for (const state of ["completed", "interrupted"] as const) expect(drawn([...chat, told, answered(50)], state, [...chat, told])).toBe(drawn([...chat, told], state));
+			});
+
+			it("keeps a wake that several answers joined in one piece, and says it is working after each", () => {
+				const second = { ...question("t2", 26, "accept"), id: "t2-question-2", requestId: "ask:2" };
+				const list = [...chat.slice(0, 2), second, ...chat.slice(2), answered(50), later(55, reply("t3", 5, "Using A from here.")), answered(60, "ask:2")];
+				const live = show(running("t3", list));
+				expect(workingRows()).toHaveLength(1);
+				live.unmount();
+				const value = settled(list);
+				show({ ...value, turns: value.turns.map((turn) => ({ ...turn, providerTurnId: `p-${turn.id}` })) }, { onRollback: vi.fn() }, false);
+				const turns = [...document.querySelectorAll<HTMLElement>("[data-chat-turn]")];
+				expect(turns).toHaveLength(2);
+				expect(within(turns[1]!).getByText("Using A from here.")).toBeInTheDocument();
+				expect(within(turns[1]!).getByRole("button", { name: /undo|roll back/i })).toBeInTheDocument();
+			});
+
+			it("goes quiet again once the answer has its reply", () => {
+				show(running("t3", [...chat, answered(50), later(60, reply("t3", 6, "Using A from here.")), later(70, busy)]));
+				expect(screen.getByText("Using A from here.")).toBeInTheDocument();
+				expect(workingRows()).toHaveLength(0);
+			});
+
+			it("shows the wake from the first of several answers on, and keeps other wakes hidden", () => {
+				const second = { ...question("t2", 26, "accept"), id: "t2-question-2", requestId: "ask:2" };
+				show(settled([
+					...chat.slice(0, 2), second, ...chat.slice(2),
+					answered(50), later(55, reply("t3", 5, "Using A from here.")), answered(56, "retry:2:ask:2"), later(60, reply("t3", 6, "And B for the cache.")),
+					automation("t5", 7, "Your follow-up fu_2 is due: check CI"), reply("t5", 8, "Still green."),
+				]));
+				expect(screen.getByText("Using A from here.")).toBeInTheDocument();
+				expect(screen.getByText("And B for the cache.")).toBeInTheDocument();
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				expect(screen.queryByText("Still green.")).not.toBeInTheDocument();
+			});
+		});
+
 		it("lets the user edit or delete a message that waits in the chat", async () => {
 			const user = userEvent.setup();
 			const ask = { ...human("t4", 4, "What is the status?"), delivery: "queued" as const };
