@@ -1176,8 +1176,7 @@ function senderKind(t: TFunction, { session, workspace }: SenderSource, projectI
 	const role = session.kind === "orchestrator" ? t("shell.orchestrator") : t("settings.models.workerRole");
 	const named = name.trim().toLowerCase() === role.toLowerCase();
 	const sender = [named ? undefined : role, session.agentUnknown ? undefined : agent].filter(Boolean).join(" · ");
-	if (!project) return sender || undefined;
-	return t("chat.sender.inProject", { sender: sender || role, project });
+	return sender && project ? t("chat.sender.inProject", { sender, project }) : sender || project;
 }
 
 function SenderBubble({ avatar, name, href, linkHostId, kind, createdAt, queued, children }: { avatar: ReactNode; name: string; href?: string; linkHostId?: string; kind?: string; createdAt: string; queued?: boolean; children: ReactNode }) {
