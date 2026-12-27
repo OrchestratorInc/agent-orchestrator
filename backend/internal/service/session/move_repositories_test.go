@@ -801,6 +801,7 @@ func TestMoveEndsWhenOriginGoesQuiet(t *testing.T) {
 					}
 					unchanged("once it ended")
 					m.restore()
+					gitrun.StallLimit, gitrun.SettleLimit = time.Minute, time.Minute
 					again := "m-1"
 					if end == "cancelled" {
 						again = "m-2"
