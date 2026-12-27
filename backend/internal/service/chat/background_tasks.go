@@ -684,8 +684,38 @@ func (s *Service) ListBackgroundTasks(ctx context.Context, projectID domain.Proj
 // ListBackgroundTasksForQuit checks live work without reusing the panel's cached readings.
 func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundTaskSnapshot, error) {
 	readings, err := s.listBackgroundTasks(ctx, "", true)
-	if err != nil || s.sides == nil {
+	if err != nil {
 		return readings, err
+	}
+	add := func(id domain.SessionID, task ports.ChatBackgroundTask) {
+		index := slices.IndexFunc(readings, func(r BackgroundTaskSnapshot) bool { return r.SessionID == id })
+		if index < 0 {
+			index = len(readings)
+			readings = append(readings, BackgroundTaskSnapshot{SessionID: id, Availability: "unavailable"})
+		}
+		readings[index].Tasks = append(readings[index].Tasks, task)
+	}
+	s.mu.RLock()
+	var reviewers []*Controller
+	for owner, controller := range s.ownerControllers {
+		if owner.Kind == domain.ConversationOwnerReview {
+			reviewers = append(reviewers, controller)
+		}
+	}
+	s.mu.RUnlock()
+	for _, reviewer := range reviewers {
+		reviewer.mu.Lock()
+		turn := cmp.Or(reviewer.pendingTurnID, reviewer.dispatchingTurnID)
+		reviewer.mu.Unlock()
+		if turn != "" {
+			add(reviewer.sessionID, ports.ChatBackgroundTask{
+				Kind: "review", ID: reviewer.reviewID, RunID: reviewer.generation + ":" + turn,
+				State: "running", Description: "Review (" + string(reviewer.harness) + ")",
+			})
+		}
+	}
+	if s.sides == nil {
+		return readings, nil
 	}
 	sides, err := s.sides.store.ListOpenSidesForRun(ctx, s.sides.launchID())
 	if err != nil {
@@ -696,16 +726,11 @@ func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundT
 		if err != nil {
 			return readings, err
 		}
-		index := slices.IndexFunc(readings, func(r BackgroundTaskSnapshot) bool { return r.SessionID == side.SessionID })
 		for _, turn := range turns {
 			if turn.State != "running" && turn.State != "queued" {
 				continue
 			}
-			if index < 0 {
-				index = len(readings)
-				readings = append(readings, BackgroundTaskSnapshot{SessionID: side.SessionID, Availability: "unavailable"})
-			}
-			readings[index].Tasks = append(readings[index].Tasks, ports.ChatBackgroundTask{
+			add(side.SessionID, ports.ChatBackgroundTask{
 				Kind: "side_chat", ID: side.ID, RunID: turn.ID, State: "running",
 				Description: cmp.Or(side.Label, "/btw"),
 			})

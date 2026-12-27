@@ -958,6 +958,17 @@ func TestReviewerChatUsesItsOwnProviderHost(t *testing.T) {
 	if !started.ReadOnly {
 		t.Fatal("reviewer provider was not launched read-only")
 	}
+	if readings, err := svc.ListBackgroundTasksForQuit(t.Context()); err != nil || len(readings) != 0 {
+		t.Fatalf("idle reviewer at quit: %+v, %v", readings, err)
+	}
+	if _, err := svc.SendForOwner(t.Context(), owner, ports.ChatUserMessage{Text: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	readings, err := svc.ListBackgroundTasksForQuit(t.Context())
+	if err != nil || len(readings) != 1 || readings[0].SessionID != testSession || len(readings[0].Tasks) != 1 ||
+		readings[0].Tasks[0].ID != owner.ID || readings[0].Tasks[0].RunID == "" {
+		t.Fatalf("running reviewer at quit: %+v, %v", readings, err)
+	}
 	svc.StopAll(context.Background())
 	if !closed.Load() {
 		t.Fatal("StopAll did not close the review-owned controller")
