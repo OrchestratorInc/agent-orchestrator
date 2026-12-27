@@ -125,7 +125,10 @@ export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; s
 					signIn={one}
 					busy={step.isPending}
 					failure={!shown && step.variables?.id === one.id ? failure : undefined}
-					onContinue={() => setShown({ id: one.id, windowId: one.windowId })}
+					onContinue={() => {
+						step.reset();
+						setShown({ id: one.id, windowId: one.windowId });
+					}}
 					onDecline={() => step.mutate({ id: one.id, step: { action: "decline" } })}
 					onOpen={() => start(one.id)}
 				/>
