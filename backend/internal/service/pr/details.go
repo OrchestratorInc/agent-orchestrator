@@ -96,6 +96,12 @@ func (s *ActionService) RefreshDetails(ctx context.Context, prID, prURL string) 
 	if err != nil {
 		return contract.PullRequestSummary{}, err
 	}
+	if tracked.ProviderID != "" && obs.PR.ProviderID != "" && tracked.ProviderID != obs.PR.ProviderID {
+		return contract.PullRequestSummary{}, errors.New("inconsistent pull request identity")
+	}
+	if tracked.Merged && !obs.PR.Merged || !obs.PR.UpdatedAtProvider.IsZero() && obs.PR.UpdatedAtProvider.Before(tracked.UpdatedAtProvider) {
+		return contract.PullRequestSummary{}, errors.New("provider returned an older pull request")
+	}
 	if obs.PR.HeadSHA == "" || obs.CI.HeadSHA != obs.PR.HeadSHA {
 		return contract.PullRequestSummary{}, errors.New("inconsistent pull request head")
 	}
@@ -115,5 +121,14 @@ func (s *ActionService) RefreshDetails(ctx context.Context, prID, prURL string) 
 	obs.Review = reviews
 	obs.PR.URL = tracked.URL
 	obs.ObservedAt = s.clock().UTC()
-	return session.FreshPRSummary(scm.ProjectObservation(obs)), nil
+	pr, checks, reviewRows, threads, comments := scm.ProjectObservation(obs)
+	// The panel gets this read immediately. The observer owns the stored
+	// summary and lifecycle, so only ask it to catch up when facts changed.
+	if !tracked.Merged && (tracked.HeadSHA != pr.HeadSHA || tracked.Draft != pr.Draft || tracked.Closed != pr.Closed || pr.Merged ||
+		tracked.Mergeability != pr.Mergeability || tracked.CI != pr.CI || tracked.Review != pr.Review ||
+		tracked.Additions != pr.Additions || tracked.Deletions != pr.Deletions || tracked.ChangedFiles != pr.ChangedFiles ||
+		pr.UpdatedAtProvider.After(tracked.UpdatedAtProvider)) {
+		s.requestRefresh(tracked.URL)
+	}
+	return session.FreshPRSummary(pr, checks, reviewRows, threads, comments), nil
 }

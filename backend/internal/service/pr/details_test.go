@@ -162,3 +162,41 @@ func TestRefreshDetailsReadsCurrentHeadDespiteStoredDetails(t *testing.T) {
 		t.Fatal("panel read overwrote observer data")
 	}
 }
+
+func TestPanelRefreshReconcilesOnlyChangedTrackedPR(t *testing.T) {
+	svc, store, reader, tracked := detailsFixture(false)
+	store.stored = true
+	refresh := &fakeRefresher{}
+	svc.refresher = refresh
+	obs := &reader.observation
+	obs.PR.HeadSHA = "current"
+	obs.PR.ProviderMergeStateStatus = "CLEAN"
+	obs.PR.ChangedFiles = 2
+	obs.CI = ports.SCMCIObservation{HeadSHA: "current", Summary: "passing"}
+	obs.Mergeability.State = "mergeable"
+	tracked.HeadSHA = "current"
+	tracked.CI = domain.CIPassing
+	tracked.Review = domain.ReviewNone
+	tracked.ChangedFiles = 2
+	tracked.UpdatedAtProvider = obs.PR.UpdatedAtProvider
+	tracked.Mergeability = domain.MergeConflicting
+	stored := &fakeActionStore{pr: tracked, ok: true}
+	svc.store = stored
+
+	if err := svc.LoadDetails(t.Context(), "7", tracked.URL); err != nil || len(reader.refs) != 0 || len(refresh.urls) != 0 {
+		t.Fatalf("background read bypassed stored details: err=%v reads=%v refreshes=%v", err, reader.refs, refresh.urls)
+	}
+	got, err := svc.RefreshDetails(t.Context(), "7", tracked.URL)
+	if err != nil || got.Mergeability.State != domain.MergeMergeable || got.ChangedFiles != 2 || len(refresh.urls) != 1 || refresh.urls[0] != tracked.URL {
+		t.Fatalf("summary=%+v err=%v refreshes=%v", got, err, refresh.urls)
+	}
+	stored.pr.Mergeability = domain.MergeMergeable
+	if _, err := svc.RefreshDetails(t.Context(), "7", tracked.URL); err != nil || len(refresh.urls) != 1 {
+		t.Fatalf("already synchronized: err=%v refreshes=%v", err, refresh.urls)
+	}
+	stored.pr.HeadSHA = "newer"
+	stored.pr.UpdatedAtProvider = obs.PR.UpdatedAtProvider.Add(time.Minute)
+	if _, err := svc.RefreshDetails(t.Context(), "7", tracked.URL); err == nil || len(refresh.urls) != 1 {
+		t.Fatalf("accepted stale snapshot: err=%v refreshes=%v", err, refresh.urls)
+	}
+}
