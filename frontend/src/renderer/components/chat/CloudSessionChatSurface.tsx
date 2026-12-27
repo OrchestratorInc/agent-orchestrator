@@ -3392,12 +3392,13 @@ export function CloudSessionChatSurface({
 	const startPickedSwitch = (pick: PendingAgentSwitch) => cloudSwitch.start(pick).then(
 		(started) => {
 			setChosenSwitch(undefined);
-			if (!cloud) return;
+			if (!cloud) return undefined;
 			const targetKey = `cloud-chat-settings:${cloud.orgId}:${session.id}:${pick.harness}`;
 			rememberAgentSwitchPick(targetKey, pick, started?.transition?.id);
 			// Settings held from an earlier spell on that agent (a switch back) are
 			// stale now: drop them, so the agent's saved choice is read once it runs.
 			setSelected((current) => current.key === targetKey ? { key: "", settings: {} } : current);
+			return started?.transition?.id;
 		},
 		(error: unknown) => {
 			setChosenSwitch(undefined);
@@ -4615,7 +4616,7 @@ export function CloudSessionChatSurface({
 					// once the switch is done: sent earlier, the mode would be read as the
 					// old agent's. Nothing was sent if the switch is refused, so the
 					// draft stays and the pick is dropped.
-					return startPickedSwitch(pendingSwitch).then(() => pendingSwitch.approvalMode ? cloudSwitch.finished(pendingSwitch.harness) : undefined).then(
+					return startPickedSwitch(pendingSwitch).then((id) => pendingSwitch.approvalMode ? cloudSwitch.finished(pendingSwitch.harness, id) : undefined).then(
 						() => sendMessage(pendingSwitch),
 						(error: unknown) => {
 							setSwitchError(error);

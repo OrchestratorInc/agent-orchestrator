@@ -5473,7 +5473,7 @@
 	"settings.agentAccounts.sessionAccount": "账户",
 	"settings.agentAccounts.handoff": "达到用量上限时切换到其他账户",
 	"settings.agentAccounts.handoffDescription": "适用于 Claude Code、Codex 和 AGY。当 Chat 会话达到用量上限时，Orchestrator 会将其移至另一个仍有余量的已登录账户，并重试提示一次。若没有账户有余量，且提供方报告了重置时间，Orchestrator 会在重置时恢复会话。API 密钥账户没有用量上限，因此会话不会移到这些账户，也不会从这些账户移出。会话不会移到 Claude Code、Codex 或 AGY 的 CLI 登录。",
-	"settings.agentAccounts.handoffCloudDescription": "适用于 Cloud 中的 Claude Code 和 Codex。当 Chat 会话达到用量上限时，它会移至您另一个仍有余量的已登录账户，并重新发送提示。若没有账户有余量，会话会等待重置。会话绝不会移到 API 密钥。",
+	"settings.agentAccounts.handoffCloudDescription": "适用于 Cloud 中的 Claude Code 和 Codex。当 Chat 会话达到用量上限时，它会移至您另一个仍有余量的已登录账户，并重新发送提示。若没有账户有余量，也没有其他智能体接手，会话会等待重置。会话绝不会移到 API 密钥。",
 	"settings.agentAccounts.fallback.label": "达到用量上限时切换智能体",
 	"settings.agentAccounts.fallback.cloudDescription": "当 Cloud Chat 会话达到用量上限，且其智能体没有其他已登录账户仍有余量时，会话会切换到此列表中第一个尚未使用且可以接手的智能体，并重新发送提示。此列表适用于所有智能体。绝不会使用 API 密钥。",
 	"settings.agentAccounts.fallback.add": "添加智能体",

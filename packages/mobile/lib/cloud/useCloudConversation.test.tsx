@@ -956,6 +956,22 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settings).toEqual({});
 	});
 
+	it("doesn't share an approval mode picked before the session switched away and back", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("Network request failed"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet", approvalMode: "bypass-permissions" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", approvalMode: "bypass-permissions" });
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, agentSwitchId: "switched-back" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+	});
+
 	it("makes the owner's choice the session's", async () => {
 		const client = withSettings();
 		await open(client);

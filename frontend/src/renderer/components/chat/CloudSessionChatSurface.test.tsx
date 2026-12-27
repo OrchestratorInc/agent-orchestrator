@@ -661,6 +661,19 @@ describe("CloudSessionChatSurface", () => {
 				view.rerender(surface("claude-code", { currentApprovalMode: "bypass-permissions", agentSwitchId: transition.id }));
 				expect(await sent("the next one")).toMatchObject({ approvalMode: "default" });
 			});
+
+			it("doesn't send the mode picked for the new agent to a later switch's", async () => {
+				cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "tui" });
+				cloudMocks.getSession.mockResolvedValue({ session: { interfaceMode: "chat", harness: "claude-code", agentSwitchId: "a-later-switch" } });
+				render(surfaceFor()("codex", { currentApprovalMode: "default" }));
+				await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+				act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", approvalMode: "bypass-permissions" }));
+				await waitFor(() => expect(chat().agentSwitch.pending).toBeTruthy());
+				let failure: unknown;
+				await act(async () => { failure = await chat().onSend("go", undefined, "with the switch").catch((error: unknown) => error); });
+				expect(failure).toMatchObject({ code: "AGENT_SWITCH_FAILED" });
+				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			});
 		});
 
 		it("keeps the draft and says why when the switch is refused", async () => {

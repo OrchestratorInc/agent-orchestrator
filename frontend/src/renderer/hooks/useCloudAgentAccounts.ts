@@ -90,7 +90,7 @@ export function useCloudUsageLimitHandoff() {
 		onSuccess: (saved) => queryClient.setQueryData(queryKey, saved),
 	});
 	return {
-		setting: setting.data,
+		setting: ready && usageLimitHandoff ? setting.data : undefined,
 		change: change.mutate,
 		saving: change.isPending,
 		error: change.error?.message,

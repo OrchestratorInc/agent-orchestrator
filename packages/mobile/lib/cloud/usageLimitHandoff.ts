@@ -10,7 +10,7 @@ export function useUsageLimitHandoff(client: CloudClient, userId: string | undef
 	const [setting, setSetting] = useState<CloudUsageLimitHandoff>();
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();
-	// Replaced by a change and by another person signing in: an answer asked for before is dropped.
+	// Replaced by a read, a change and another person signing in: an answer asked for before is dropped.
 	const latest = useRef({});
 	const saving = useRef(false);
 	useEffect(() => {
@@ -25,7 +25,7 @@ export function useUsageLimitHandoff(client: CloudClient, userId: string | undef
 
 	const load = useCallback(async () => {
 		if (!userId || saving.current) return;
-		const asked = latest.current;
+		const asked = (latest.current = {});
 		const saved = await client.getUsageLimitHandoff().catch(() => undefined);
 		if (saved && latest.current === asked) setSetting(saved);
 	}, [client, userId]);
