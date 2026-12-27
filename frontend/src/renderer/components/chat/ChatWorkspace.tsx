@@ -2658,14 +2658,16 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[activeRemoteHostId, onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
+	const workingPastQuestion =
+		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
 	const requestAnnouncement = useMemo(
 		() =>
 			stablePendingApproval
 				? approvalAnnouncement(stablePendingApproval)
-				: stablePendingUserInput
+				: stablePendingUserInput && !workingPastQuestion
 					? questionAnnouncement(stablePendingUserInput, snapshot.harness)
 					: undefined,
-		[snapshot.harness, stablePendingApproval, stablePendingUserInput],
+		[snapshot.harness, stablePendingApproval, stablePendingUserInput, workingPastQuestion],
 	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
@@ -10306,7 +10308,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.blocked = group.items.some(
 			(item) =>
 				item.kind === "activity" &&
-				(item.activityKind === "approval" || (item.activityKind === "user_input" && !item.detail?.inputAsync)) &&
+				(item.activityKind === "approval" || (item.activityKind === "user_input" && !outlivesTurn(item))) &&
 				item.status === "pending",
 		);
 		group.liveProviderFailure = [...group.items]
