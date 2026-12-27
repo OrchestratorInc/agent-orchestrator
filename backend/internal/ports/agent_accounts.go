@@ -25,6 +25,9 @@ var (
 	ErrAgentAccountColorTaken       = errors.New("another account of the provider already uses that color")
 )
 
+// ErrAgentAccountLimitsUnverified marks a conflicting usage report for an unchanged login.
+var ErrAgentAccountLimitsUnverified = errors.Errorf("usage does not match the saved login: %w", ErrAgentAccountChanged)
+
 // ErrAgentAccountImportPinned refuses a move of an imported conversation whose
 // agent resumes in the import's own folder, which names the login it runs on.
 var ErrAgentAccountImportPinned = errors.New("the imported conversation resumes in its own folder, not the account's")

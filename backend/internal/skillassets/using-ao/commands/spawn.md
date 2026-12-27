@@ -46,8 +46,11 @@ ao spawn [flags]
 `--agent` is an alias for `--harness`.
 
 It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
-`{session: {id, status, displayName, url?, provisionState?}, ...}`, where
-fields marked `?` are left out when empty. If the command exits with an error,
+`{session: {id, status, displayName, url?, provisionState?, harness?, model?, modelPending?, effort?}, ...}`, where
+fields marked `?` are left out when empty. The session reports the settings
+returned by the daemon. A true `modelPending` means the model is still being
+determined. Check the account with `ao account show <id>`.
+If the command exits with an error,
 a session may or may not exist: check `ao session ls` before spawning again, and
 follow the error's own retry advice. Pass the session id to `ao session wait`.
 

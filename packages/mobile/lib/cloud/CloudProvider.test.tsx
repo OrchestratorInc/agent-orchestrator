@@ -21,6 +21,7 @@ const fixtures = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
+vi.mock("expo-constants", () => ({ default: { expoConfig: { version: "1.2.3" } } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
 vi.mock("expo/fetch", () => ({ fetch: () => undefined }));
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));

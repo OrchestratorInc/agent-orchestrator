@@ -133,7 +133,7 @@ type Service struct {
 	wakeRuns           map[domain.SessionID]*wakeRun
 	backgroundWakes    map[domain.SessionID]*backgroundWake
 	autoResumeMu       sync.Mutex
-	autoResumeRetryAt  map[string]time.Time
+	autoResumeRetry    map[string]usageLimitRetry
 	autoResumeInFlight map[string]bool
 	autoResumeScanning bool
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's
@@ -2331,6 +2331,9 @@ func (s *Service) ResolveInput(
 		return err
 	}
 	turn, err := s.Send(ctx, id, asMessage.UserMessage(requestID))
+	if err == nil {
+		turn = controller.steerQueuedAnswer(ctx, turn)
+	}
 	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
@@ -2346,6 +2349,9 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 		return err
 	}
 	turn, err := s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
+	if err == nil {
+		turn = controller.steerQueuedAnswer(ctx, turn)
+	}
 	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
@@ -3766,18 +3772,18 @@ func (s *Service) RetryTurn(
 	id domain.SessionID,
 	turnID string,
 ) (domain.ConversationTurn, error) {
-	return s.retryTurn(ctx, id, turnID, false)
+	return s.retryTurn(ctx, id, turnID, nil)
 }
 
-func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID string, autoResume bool) (domain.ConversationTurn, error) {
+func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID string, armVersion *int64) (domain.ConversationTurn, error) {
 	controller, release, err := s.workingController(ctx, id)
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
 	defer release()
 	var result domain.ConversationTurn
-	if autoResume {
-		result, err = controller.retryUsageLimitTurn(ctx, turnID)
+	if armVersion != nil {
+		result, err = controller.retryUsageLimitTurn(ctx, turnID, *armVersion)
 	} else {
 		result, err = controller.RetryTurn(ctx, turnID)
 	}

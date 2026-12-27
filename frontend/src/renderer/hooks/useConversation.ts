@@ -3489,6 +3489,7 @@ export function useConversationCommands(
 		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
 		return reorderQueuedTurns.mutateAsync(turnIds);
 	});
+	const resetSwitchAndContinueError = useLatestCallback(() => switchAndContinue.reset());
 
 	return {
 		send: sendCommand,
@@ -3548,7 +3549,7 @@ export function useConversationCommands(
 			switchAndContinue.variables?.targetSessionId === sessionId && switchAndContinue.error
 				? apiErrorMessage(switchAndContinue.error)
 				: undefined,
-		resetSwitchAndContinueError: () => switchAndContinue.reset(),
+		resetSwitchAndContinueError,
 		switchAndContinue: (
 			request: Omit<components["schemas"]["ControllersSwitchAndContinueConversationRequest"], "idempotencyKey"> & {
 				idempotencyKey?: string;
