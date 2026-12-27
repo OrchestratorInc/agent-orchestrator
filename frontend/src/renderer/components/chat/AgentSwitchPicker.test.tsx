@@ -940,6 +940,57 @@ describe("AgentModelPicker", () => {
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-x" }));
 	});
 
+	describe.each(["local", "cloud"])("%s exact model search", (scope) => {
+		const composed = "synthetic/caf\u00e9-pro";
+		const decomposed = "synthetic/cafe\u0301-pro";
+
+		async function search(ids: string[], query: string, disabled: string[] = []) {
+			const user = userEvent.setup();
+			const onPickModel = vi.fn();
+			const models = ids.map((id) => ({ id, label: "Twins", unavailableReason: disabled.includes(id) ? "Unavailable" : undefined }));
+			if (scope === "cloud") cloudModels.mockResolvedValue({ source: "worker", models: models.map(({ id, label }) => ({ id, displayName: label })) });
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<AgentModelPicker currentHarness="codex" terminal={false}
+						current={{ models, modelLabel: "Base", onPickModel, efforts: [] }}
+						agentSwitch={{ projectId: "", cloudOrgId: scope === "cloud" ? "org" : undefined, agents: [], onPendingChange: vi.fn() }} />
+				</QueryClientProvider>,
+			);
+			await user.click(pickerTrigger());
+			const input = screen.getByRole("searchbox");
+			await user.click(input);
+			await user.paste(query);
+			const rows = screen.getAllByRole("menuitemradio");
+			expect(rows).toHaveLength(ids.length);
+			rows.forEach((row, i) => expect(row).toHaveTextContent(ids[i]));
+			return { user, onPickModel, input, rows };
+		}
+
+		it.each([[composed, decomposed], [decomposed, composed]])("prefers the exact ID over an equivalent first result %s", async (first, exact) => {
+			const { user, input, rows, onPickModel } = await search([first, exact], first);
+			expect(input).toHaveAttribute("aria-activedescendant", rows[0].id);
+			fireEvent.change(input, { target: { value: exact } });
+			expect(input).toHaveAttribute("aria-activedescendant", rows[1].id);
+			await user.keyboard("{Enter}");
+			expect(onPickModel).toHaveBeenCalledExactlyOnceWith(exact);
+		});
+
+		it("honors explicit navigation to the other equivalent result", async () => {
+			const { user, rows, onPickModel } = await search([composed, decomposed], decomposed);
+			await user.keyboard("{ArrowDown}");
+			expect(rows[0]).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(onPickModel).toHaveBeenCalledExactlyOnceWith(composed);
+		});
+
+		it("skips a disabled exact ID and keeps the available equivalent selectable", async () => {
+			const { user, input, rows, onPickModel } = await search([composed, decomposed], composed, [composed]);
+			expect(input).toHaveAttribute("aria-activedescendant", rows[1].id);
+			await user.keyboard("{Enter}");
+			expect(onPickModel).toHaveBeenCalledExactlyOnceWith(decomposed);
+		});
+	});
+
 	it("picks the running agent's searched model without a switch", async () => {
 		const user = userEvent.setup();
 		const { current, onPendingChange } = open();

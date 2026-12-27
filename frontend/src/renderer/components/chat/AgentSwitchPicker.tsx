@@ -862,6 +862,7 @@ export function AgentModelPicker({
 					)}
 					footer={settingsFooter}
 					pickable={searchPickable}
+					getModelId={(row) => row.model?.id}
 					leads={namesSetupAgent}
 					onBrowseStep={stepAgent}
 				>

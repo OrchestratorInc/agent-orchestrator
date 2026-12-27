@@ -242,6 +242,38 @@ describe("ModelMenuChoices", () => {
 		expect(pane().style.getPropertyValue("--model-list-rows")).toBe("calc((var(--line-height-row) + var(--space-1_5) * 2) * 5 + 1px * 5)");
 	});
 
+	it("keeps an exact ID beyond the search cap reachable and ignores disabled matches", async () => {
+		const user = userEvent.setup();
+		const picked = vi.fn();
+		const id = "synthetic/cafe\u0301";
+		const models = [
+			...generateModels(60).map((model) => ({ ...model, label: "synthetic/café", unavailableReason: "Unavailable" })),
+			{ id, label: "synthetic/café", unavailableReason: undefined },
+		];
+		const menu = (rows: typeof models) => (
+			<ModelMenuChoices models={rows} searchable>
+				{(matches, _active, optionID) => matches.map((model) => (
+					<button key={model.id} id={optionID?.(model.id)} role="menuitemradio" type="button"
+						aria-disabled={Boolean(model.unavailableReason)} onClick={() => picked(model.id)}>
+						{model.id}
+					</button>
+				))}
+			</ModelMenuChoices>
+		);
+		const { rerender } = render(menu(models));
+		const input = screen.getByRole("searchbox");
+		await user.click(input);
+		await user.paste(id);
+		expect(screen.getAllByRole("menuitemradio")).toHaveLength(50);
+		expect(input).toHaveAttribute("aria-activedescendant", screen.getByRole("menuitemradio", { name: id }).id);
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledExactlyOnceWith(id);
+		rerender(menu(models.slice(0, -1)));
+		expect(input).not.toHaveAttribute("aria-activedescendant");
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledTimes(1);
+	});
+
 	it("passes over matches that cannot be picked when Enter picks from the search", async () => {
 		const user = userEvent.setup();
 		const picked = vi.fn();
