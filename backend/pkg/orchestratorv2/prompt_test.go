@@ -34,6 +34,7 @@ func TestPromptArchivesFinishedWorkersOnEveryHost(t *testing.T) {
 			"Archive each worker you started with `ao session kill <id>` once its work is done: its PRs are merged or closed, or its result",
 			"Never archive a worker whose PR is still open, in review or in CI, one the user is talking to directly, or a task the user started.",
 			"archive a finished one.",
+			"Right before, check with `ao session get <id>` that it is still idle and its PRs are still merged or closed.",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("host %d prompt is missing %q", host, want)
