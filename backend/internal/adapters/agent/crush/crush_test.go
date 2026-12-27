@@ -478,7 +478,7 @@ func TestGetAgentHooksGitignoresManagedCrushFiles(t *testing.T) {
 		t.Fatalf("read gitignore: %v", err)
 	}
 	text := string(data)
-	for _, want := range []string{hookutil.GitignoreSentinel, "/" + crushSystemPromptName} {
+	for _, want := range []string{hookutil.GitignoreSentinel, "/" + crushSystemPromptName, "/init", "/crush.db*"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf(".gitignore missing %q:\n%s", want, text)
 		}
@@ -721,6 +721,32 @@ func TestTerminalLaunchSkipsProjectInitializationQuestion(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(workspace, ".crush", "init")); os.IsNotExist(err) != chat {
 			t.Fatalf("chat = %v: init marker stat err = %v", chat, err)
 		}
+	}
+}
+
+func TestConcurrentLaunchesShareOneInitializationMarker(t *testing.T) {
+	for range 30 {
+		workspace := t.TempDir()
+		start, results := make(chan struct{}), make(chan error, 16)
+		for range cap(results) {
+			go func() {
+				<-start
+				results <- markCrushProjectInitialized(workspace)
+			}()
+		}
+		close(start)
+		for range cap(results) {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	other := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, ".crush", "init"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := markCrushProjectInitialized(other); err == nil {
+		t.Fatal("accepted a directory as the marker")
 	}
 }
 

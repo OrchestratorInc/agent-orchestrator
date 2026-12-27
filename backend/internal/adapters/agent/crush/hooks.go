@@ -46,7 +46,7 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return errors.New("crush.GetAgentHooks: WorkspacePath is required")
 	}
 	// Crush's "initialize this project?" question would take the first task as
-	// its answer. Chat keeps its data directory outside the workspace.
+	// its answer. Chat in its own workspace never reads the marker.
 	if !cfg.ChatMode || (cfg.NativeSessionID != "" && cfg.ImportConfigDir != "") {
 		if err := markCrushProjectInitialized(cfg.WorkspacePath); err != nil {
 			return err
@@ -92,8 +92,10 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	return ignoreCrushManagedFiles(cfg.WorkspacePath)
 }
 
+// ignoreCrushManagedFiles also covers Crush's own state: Crush ignores its
+// whole folder only when that has no .gitignore yet.
 func ignoreCrushManagedFiles(workspacePath string) error {
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Join(workspacePath, crushConfigDirName), crushSystemPromptName, "init"); err != nil {
+	if err := hookutil.EnsureWorkspaceGitignore(filepath.Join(workspacePath, crushConfigDirName), crushSystemPromptName, "init", "crush.db*", "logs/", "migrate.lock"); err != nil {
 		return errors.Errorf("crush.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
@@ -348,20 +350,19 @@ func markCrushProjectInitialized(workspace string) error {
 		return err
 	}
 	marker := filepath.Join(".crush", "init")
-	if info, err := root.Lstat(marker); err == nil {
-		if !info.Mode().IsRegular() {
-			return errors.New("crush initialization marker is not a regular file")
-		}
-	} else if errors.Is(err, os.ErrNotExist) {
-		file, err := root.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
-		}
-		if err := file.Close(); err != nil {
-			return err
-		}
-	} else {
+	file, err := root.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		return file.Close()
+	}
+	if !errors.Is(err, os.ErrExist) {
 		return err
+	}
+	info, err := root.Lstat(marker)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("crush initialization marker is not a regular file")
 	}
 	return nil
 }
