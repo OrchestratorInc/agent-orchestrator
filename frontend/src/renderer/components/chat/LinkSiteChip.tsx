@@ -45,23 +45,24 @@ export const LINK_CHIP_CLASS = cn(PULL_REQUEST_CHIP_CLASS, "relative max-w-full"
 
 /**
  * What a bare link's chip shows: GitHub's mark and `repo#N` for an issue, else the
- * site's icon and name. `children` is the address as the message wrote it.
+ * site's icon and name. `children` is the address as the message wrote it. An
+ * `untrusted` address gets a globe: even a cached icon can be requested from its site.
  */
-export function LinkSiteChipContent({ url, cachedIcon, children }: { url: string; cachedIcon?: boolean; children?: ReactNode }) {
+export function LinkSiteChipContent({ url, untrusted, children }: { url: string; untrusted?: boolean; children?: ReactNode }) {
 	const issue = githubIssueLabel(url);
 	return (
 		<>
-			{issue ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={url} cachedOnly={cachedIcon} />}
+			{issue ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : untrusted ? <LinkFavicon className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={url} />}
 			{children ? <ChipLabel label={label} data-link-site="">{children}</ChipLabel> : <span data-link-site="" className="min-w-0 truncate">{label}</span>}
 		</>
 	);
 }
 
-/** A link's site icon: asked for as it renders unless `cachedOnly`, a globe for a local page or none. */
-export function LinkSiteIcon({ url, cachedOnly = false, className }: { url: string; cachedOnly?: boolean; className?: string }) {
+/** A link's site icon: asked for as it renders, a globe for a local page or none. */
+export function LinkSiteIcon({ url, className }: { url: string; className?: string }) {
 	const cachedState = useCachedLinkFavicons(url);
 	const favicons = cachedState === "failed" ? undefined : cachedState;
-	const loadable = useMemo(() => !cachedOnly && canLoadLinkFavicon(url), [cachedOnly, url]);
+	const loadable = useMemo(() => canLoadLinkFavicon(url), [url]);
 	useEffect(() => {
 		if (!favicons && loadable) preloadLinkFavicon(url);
 	}, [favicons, loadable, url]);
@@ -96,12 +97,12 @@ export function SiteLinkChip({ href, children }: { href: string; children?: stri
 		>
 			{children ? (
 				<>
-					<LinkSiteIcon url={href} cachedOnly />
+					<LinkFavicon className="size-icon-sm shrink-0 self-center" />
 					<span className="shrink-0">{children}</span>
 					<span className="min-w-0 truncate font-normal text-muted-foreground">{linkSiteLabel(href)}</span>
 				</>
 			) : (
-				<LinkSiteChipContent url={href} cachedIcon />
+				<LinkSiteChipContent url={href} untrusted />
 			)}
 		</AppLink>
 	);

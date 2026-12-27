@@ -5,6 +5,8 @@ import { ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { linkSiteLabel, SiteLinkChip } from "./LinkSiteChip";
 import { aoBridge } from "../../lib/bridge";
 import { preloadLinkFavicon } from "../../lib/link-preload";
+import { queryClient } from "../../lib/query-client";
+import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
 import { TooltipProvider } from "../ui/tooltip";
 
 vi.mock("../../lib/link-preload", async (original) => {
@@ -38,9 +40,13 @@ describe("linkSiteLabel", () => {
 describe("SiteLinkChip", () => {
 	it("names its whole address and contacts nothing before it is opened", () => {
 		vi.mocked(preloadLinkFavicon).mockClear();
-		render(<><SiteLinkChip href="https://example.com/connect" /><SiteLinkChip href="https://example.com/connect">Open requested URL</SiteLinkChip></>);
+		queryClient.setQueryData(linkPreviewQueryKey("https://example.com/"), { url: "https://example.com/", faviconUrl: "https://example.com/icon.png" });
+		const { container } = render(<><SiteLinkChip href="https://example.com/connect" /><SiteLinkChip href="https://example.com/connect">Open requested URL</SiteLinkChip></>);
 		expect(screen.getByRole("link", { name: "Open requested URL https://example.com/connect" })).toHaveTextContent("example.com");
 		expect(preloadLinkFavicon).not.toHaveBeenCalled();
+		expect(container.querySelector("img")).toBeNull();
+		expect(render(<ChatMarkdown text="https://example.com/" />).container.querySelector("img")).toHaveAttribute("src", "https://example.com/icon.png");
+		queryClient.removeQueries({ queryKey: linkPreviewQueryKey("https://example.com/") });
 		render(<ChatMarkdown text="https://example.org/" />);
 		expect(preloadLinkFavicon).toHaveBeenCalledWith("https://example.org/");
 	});
