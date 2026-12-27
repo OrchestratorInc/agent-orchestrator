@@ -201,7 +201,7 @@ import { CLOUD_DESKTOP_FEATURE, SHARE_FEATURE, startsInPlace } from "../lib/clou
 import { takeCloudPaneSplit } from "../lib/cloud-pane";
 import { useCloudSessionEventListener, useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
 import { latestScriptRun, SCRIPT_RUN_END_EVENTS, SCRIPT_STEP_EVENT } from "../lib/cloud-script-runs";
-import { cloudChatHistoryKey, type CloudChatHistory } from "../lib/cloud-chat-history";
+import { CLOUD_CHAT_NEWEST, cloudChatHistoryKey, type CloudChatHistory } from "../lib/cloud-chat-history";
 import { cloudChatEventsQueryKey, cloudScriptStepsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
@@ -593,6 +593,8 @@ function startupEventProgress(events: readonly CloudCpClientEvent[], cutoff: num
 }
 
 const STARTUP_EVENT_TYPES: readonly string[] = [...new Set([...WORKSPACE_STARTUP_EVENT_TYPES, SCRIPT_STEP_EVENT, ...SCRIPT_RUN_END_EVENTS])];
+/** The longest a running Setup step can go without an event: its 120 minute limit, with room to report. */
+const SETUP_STEP_QUIET_MAX_MS = 150 * 60_000;
 const PANE_SPLIT_EVENT_TYPES: readonly string[] = ["pane.split"];
 
 function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, eventsFromChat = false, resolving = false, queuedMessage, onArchive }: {
@@ -623,13 +625,14 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 		if (setupBeforeChat) void queryClient.invalidateQueries({ queryKey: cloudScriptStepsQueryKey(orgId, sessionId), exact: true });
 	}, [chatGeneration, orgId, queryClient, sessionId, setupBeforeChat]);
 	const replayCutoff = useRef(Date.now() - 60 * 60 * 1_000);
+	const runningSetupCutoff = useRef(Date.now() - SETUP_STEP_QUIET_MAX_MS);
 	// The project's Setup log, fed by this loader's own stream and poll below,
 	// or read from the chat's own list under a Chat session.
 	const scriptRuns = useCloudScriptRuns(orgId || undefined, sessionId, { fetch: setupBeforeChat });
 	const newestSetup = terminalOnly ? undefined : latestScriptRun(scriptRuns, "setup");
 	// One from before both the chat's window and the cutoff is an earlier start's.
 	const earlierSetup = setupBeforeChat && newestSetup && newestSetup.lastSequence < (chatEvents?.[0]?.sequence ?? 0)
-		&& Date.parse(newestSetup.lastEventAt ?? "") < replayCutoff.current;
+		&& Date.parse(newestSetup.lastEventAt ?? "") < (newestSetup.status === "running" ? runningSetupCutoff : replayCutoff).current;
 	const latestSetup = earlierSetup ? undefined : newestSetup;
 	const setupRun = latestSetup?.status === "running" || latestSetup?.status === "failed" ? latestSetup : undefined;
 	const factIndex = cloudStartupStage(observedState, workerConnected, terminalOnly);
@@ -3175,6 +3178,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 		}).catch((error: unknown) => console.warn("Cloud pane split failed", error));
 	};
+	const openCloudPaneSplitRef = useRef(openCloudPaneSplit);
+	openCloudPaneSplitRef.current = openCloudPaneSplit;
 	useCloudSessionEventListener({
 		baseUrl: cloudCpBaseUrl,
 		orgId: session?.cloud?.orgId,
@@ -3182,9 +3187,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		enabled: cloudSplitEnabled,
 		types: PANE_SPLIT_EVENT_TYPES,
 		onEvent: openCloudPaneSplit,
-		// The chat's list holds what the stream skipped; a request already taken is not taken again.
+		// What the stream skipped is in the chat's list, or below its newest page; a request already taken is not taken again.
 		onSkip: () => {
-			for (const event of queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsQueryKey(session?.cloud?.orgId ?? "", sessionId)) ?? []) openCloudPaneSplit(event);
+			const orgId = session?.cloud?.orgId ?? "";
+			for (const event of queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsQueryKey(orgId, sessionId)) ?? []) openCloudPaneSplit(event);
+			void cloudCpClient.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: 20, types: PANE_SPLIT_EVENT_TYPES })
+				.then((page) => page.events.forEach((event) => openCloudPaneSplitRef.current(event)), () => undefined);
 		},
 	});
 

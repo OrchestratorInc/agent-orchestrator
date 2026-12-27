@@ -5971,11 +5971,13 @@ AssertionError: expected refusal telemetry to match
 		});
 		return () => {
 			const received: number[] = [];
+			const onSkip = vi.fn();
 			const unsubscribe = subscribeCloudSessionEvents({ baseUrl: cloudSetup.baseUrl, orgId: "org-1", sessionId: session.id }, {
 				types: ["workspace.changed"],
 				onEvent: (item) => { if (item.type === "workspace.changed") received.push(item.sequence); },
+				onSkip,
 			});
-			return { received, unsubscribe };
+			return { received, onSkip, unsubscribe };
 		};
 	};
 
@@ -6005,13 +6007,16 @@ AssertionError: expected refusal telemetry to match
 		await waitFor(() => expect(panel.received).toEqual([2]));
 	});
 
-	it("starts an uncached chat's stream just before it opened, so the panels get what changed during its first read", async () => {
+	it.each([
+		["get what changed during its first read", "2026-01-01T00:00:00Z", 0],
+		["read again when its first page began after it opened", undefined, 1],
+	])("starts an uncached chat's stream just before it opened, so the panels %s", async (_, oldestAt, skips) => {
 		const event = (sequence: number, type: string, createdAt: string): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, payload: { text: `Message ${sequence}`, turnId: `turn-${sequence}` }, createdAt });
 		const now = new Date().toISOString();
-		const events = [event(7, "chat.user_message", "2026-01-01T00:00:00Z"), event(8, "workspace.changed", now), event(9, "chat.user_message", now)];
+		const events = [event(7, "chat.user_message", oldestAt ?? now), event(8, "workspace.changed", now), event(9, "chat.user_message", now)];
 		cloudSetup.baseUrl = "https://cloud.test";
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
-		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 9, hasOlder: false, nextBefore: 7 });
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 9, hasOlder: true, nextBefore: 7 });
 		const openStream = vi.spyOn(aoBridge.cloudCp, "openStream").mockResolvedValue({ streamId: "stream-1" });
 		const followPanel = replayToPanel(openStream, events);
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -6019,8 +6024,9 @@ AssertionError: expected refusal telemetry to match
 		const panel = followPanel();
 		onTestFinished(() => { view.unmount(); panel.unsubscribe(); cloudSetup.baseUrl = ""; vi.restoreAllMocks(); });
 		await waitFor(() => expect(openStream).toHaveBeenCalled());
-		expect(JSON.stringify(openStream.mock.calls[0])).toContain("after=7&");
+		expect(JSON.stringify(openStream.mock.calls[0])).toContain(oldestAt ? "after=7&" : "after=6&");
 		await waitFor(() => expect(panel.received).toEqual([8]));
+		expect(panel.onSkip).toHaveBeenCalledTimes(skips);
 	});
 
 	it("reads a plan refusal only in the shape the control plane reports it", () => {

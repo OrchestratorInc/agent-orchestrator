@@ -34,6 +34,7 @@ import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
+import { skipCloudSessionEvents } from "../../lib/cloud-cp/session-events-hub";
 import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileReferenceEvents } from "../../hooks/useCloudFileReferences";
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -60,7 +61,7 @@ import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../../lib/cloud-script-runs";
-import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, cloudChatHistoryPartial, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
@@ -618,6 +619,8 @@ const STREAM_FLUSH_MS = 32;
 const STREAM_HOLD_STEP_MS = 100;
 /** How long a cached chat holds stream events for that read, so a hung one cannot freeze it. */
 const STREAM_CATCH_UP_MAX_MS = 15_000;
+/** The same after a reconnect, where a reply may be under way. */
+const STREAM_RECONNECT_HOLD_MAX_MS = 2_500;
 /** How far before a chat opened its stream starts, allowing for clock skew, when nothing was cached. */
 const STREAM_OPEN_OVERLAP_MS = 30_000;
 /** How often the chat's events are read while its stream is up: a safety net. */
@@ -648,10 +651,13 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	const openedAfter = useRef<number>(undefined);
 	/** When the chat opened, until its stream is up. */
 	const openedAt = useRef<number>(undefined);
+	/** The first page began after the chat opened, so the stream starts past events the panels need. */
+	const startedLate = useRef(false);
 	const streamKey = `${orgId ?? ""}|${sessionId}`;
 	useEffect(() => {
 		catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
 		openedAt.current = Date.now();
+		startedLate.current = false;
 		openedAfter.current = queryClient.getQueryData<CloudCpClientEvent[]>(["cloud-chat-events", orgId ?? "", sessionId])?.at(-1)?.sequence;
 		return () => {
 			if (batch.current.timer !== undefined) window.clearTimeout(batch.current.timer);
@@ -690,6 +696,7 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		if (openedAfter.current !== undefined) return openedAfter.current;
 		const since = openedAt.current === undefined ? Infinity : openedAt.current - STREAM_OPEN_OVERLAP_MS;
 		const recent = loaded.find((event) => Date.parse(event.createdAt) >= since);
+		startedLate.current = recent !== undefined && recent === loaded[0] && cloudChatHistoryPartial(queryClient, orgId ?? "", sessionId);
 		return recent ? recent.sequence - 1 : loaded.at(-1)?.sequence ?? 0;
 	}, [orgId, queryClient, sessionId]);
 	const open = useCloudSessionEventStream({ baseUrl, orgId, sessionId, enabled, onEvent, resumeAfter });
@@ -699,12 +706,14 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 		if (!open || !orgId) return;
 		openedAfter.current = undefined;
 		openedAt.current = undefined;
+		if (startedLate.current) skipCloudSessionEvents({ baseUrl, orgId, sessionId });
+		startedLate.current = false;
 		if (openedFor.current === streamKey) {
-			catchUpUntil.current = Date.now() + STREAM_CATCH_UP_MAX_MS;
+			catchUpUntil.current = Date.now() + STREAM_RECONNECT_HOLD_MAX_MS;
 			void queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", orgId, sessionId] });
 		}
 		openedFor.current = streamKey;
-	}, [open, orgId, queryClient, sessionId, streamKey]);
+	}, [baseUrl, open, orgId, queryClient, sessionId, streamKey]);
 	return open;
 }
 

@@ -156,6 +156,26 @@ describe("CloudSessionChatSurface event stream", () => {
 		view.unmount();
 	});
 
+	it("shows a reply again within seconds of a reconnect whose history read hangs", async () => {
+		const view = renderView(<CloudSessionChatSurface session={session} />);
+		await waitFor(() => expect(chatStream()?.emit).toBeDefined());
+		cloudMocks.listChatEvents.mockReturnValue(new Promise(() => undefined));
+		const first = chatStream()!;
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		act(() => first.emit!({ type: "end" } as CloudCpStreamEvent));
+		await act(async () => { await vi.advanceTimersByTimeAsync(2_200); });
+		const second = streams.at(-1)!;
+		expect(second).not.toBe(first);
+		const reply = { sessionId: session.id, sequence: 4, type: "chat.assistant_delta", payload: { text: "more" }, createdAt: session.updatedAt };
+		act(() => second.emit!({ type: "chunk", data: `data: ${JSON.stringify(reply)}\n\n` }));
+		const held = () => view.queryClient.getQueryData<{ sequence: number }[]>(["cloud-chat-events", "org-1", session.id])?.at(-1)?.sequence;
+		await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+		expect(held()).toBe(3);
+		await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+		expect(held()).toBe(4);
+		view.unmount();
+	});
+
 	it("streams events into the chat's list", async () => {
 		const view = renderView(<CloudSessionChatSurface session={session} />);
 		await waitFor(() => expect(chatStream()?.emit).toBeDefined());

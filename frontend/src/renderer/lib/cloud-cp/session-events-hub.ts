@@ -376,6 +376,11 @@ export function subscribeCloudSessionEvents(
 	};
 }
 
+/** Tells the session's subscribers that the stream may have started past events they need. */
+export function skipCloudSessionEvents(target: CloudSessionEventsTarget): void {
+	for (const subscriber of [...(hubs.get(hubKey(target))?.subscribers ?? [])]) subscriber.onSkip?.();
+}
+
 /** The session stream's current state, for a subscriber that joins an open stream. */
 export function cloudSessionEventsState(target: CloudSessionEventsTarget): CloudSessionEventsState {
 	return hubs.get(hubKey(target))?.state ?? CLOSED_CLOUD_SESSION_EVENTS;

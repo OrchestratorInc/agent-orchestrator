@@ -1,9 +1,10 @@
 // @vitest-environment node
 import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CloudCpChatEventsResponse, CloudCpClientEvent } from "./cloud-cp";
 import {
 	CLOUD_CHAT_NEWEST,
+	CLOUD_CHAT_PAGE_TIMEOUT_MS,
 	CLOUD_CHAT_READ_BACK_PAGES,
 	cloudChatEventsKey,
 	cloudChatHistoryKey,
@@ -96,6 +97,21 @@ describe("readCloudChatEvents", () => {
 });
 
 describe("loadCloudChatHistory", () => {
+	it("gives up on a read that hangs and asks again, waiting longer each time", async () => {
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+			const controller = new AbortController();
+			setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms / 1_000);
+			return controller.signal;
+		});
+		onTestFinished(() => timeout.mockRestore());
+		const cp = client();
+		cp.listChatEvents.mockReturnValueOnce(new Promise(() => undefined)).mockReturnValueOnce(new Promise(() => undefined)).mockResolvedValueOnce(back([event(40)], true));
+		const queryClient = new QueryClient();
+		const events = await queryClient.fetchQuery({ queryKey: cloudChatEventsKey(ORG, SESSION), retry: 3, retryDelay: 0, queryFn: () => loadCloudChatHistory(queryClient, cp, ORG, SESSION) });
+		expect(sequences(events)).toEqual([40]);
+		expect(timeout.mock.calls.map(([ms]) => ms / CLOUD_CHAT_PAGE_TIMEOUT_MS)).toEqual([1, 2, 4]);
+	});
+
 	it("records what the newest page holds", async () => {
 		const queryClient = new QueryClient();
 		const events = await loadCloudChatHistory(queryClient, client(back([event(40), event(41)], true)), ORG, SESSION);
