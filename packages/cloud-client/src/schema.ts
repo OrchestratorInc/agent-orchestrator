@@ -12154,7 +12154,10 @@ export interface components {
             syncId?: string;
             /** @description Whether the caller has sent connectors to Cloud. */
             saved: boolean;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Server time of the last successful upload, refresh or removal. Required while saved is true. Another desktop can replace a saved sync only after 30 minutes without a successful refresh. Clients must treat an absent or invalid timestamp on a saved sync as an active lease.
+             */
             updatedAt?: string;
             connectors: components["schemas"]["CloudConnector"][];
         };
