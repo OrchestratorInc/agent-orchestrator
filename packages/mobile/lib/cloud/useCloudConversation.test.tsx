@@ -129,12 +129,16 @@ it("keeps the last update after a chat read fails and drops the warning when eve
 	expect(chat.error).toBeNull();
 });
 
+function retainEditedChat(client: CloudClient, sequence: number) {
+	retainCloudChat(cloudChatKey(client.baseUrl, "org", "s1"), [
+		...range(1, sequence - 1), { ...event(sequence), type: "chat.branch_activated", payload: { branchId: "edited" } },
+	], undefined);
+}
+
 it("retries the branch read blocking a reopened conversation without waiting for its timer", async () => {
 	vi.useFakeTimers();
 	const client = cloud(52);
-	retainCloudChat(cloudChatKey(client.baseUrl, "org", "s1"), [
-		...range(1, 51), { ...event(52), type: "chat.branch_activated", payload: { branchId: "edited" } },
-	], undefined);
+	retainEditedChat(client, 52);
 	client.getChatBranches = vi.fn(async () => ({ activeBranchId: "edited", hiddenTurnIds: ["t1"] }))
 		.mockRejectedValueOnce(new CloudError("Offline", { status: 0 }));
 	await open(client);
@@ -144,6 +148,33 @@ it("retries the branch read blocking a reopened conversation without waiting for
 	await act(async () => { await chat.refresh(); });
 	expect(chat.error).toBeNull();
 	expect(chat.snapshot?.turns.map((turn) => turn.id)).toEqual(["t2"]);
+});
+
+it.each(["history", "branch"])("keeps Retry busy until the automatic %s read settles without duplicating it", async (kind) => {
+	vi.useFakeTimers();
+	const client = cloud(53);
+	let finish!: () => void;
+	const wait = new Promise<void>((resolve) => { finish = resolve; });
+	const offline = new CloudError("Offline", { status: 0 });
+	if (kind === "branch") {
+		retainEditedChat(client, 53);
+		client.getChatBranches = vi.fn(async () => { await wait; return { activeBranchId: "edited", hiddenTurnIds: ["t1"] }; })
+			.mockRejectedValueOnce(offline);
+	} else {
+		client.listChatEvents.mockRejectedValueOnce(offline).mockImplementationOnce(async () => { await wait; return page(range(1, 53)); });
+	}
+	await open(client);
+	await act(async () => { await vi.advanceTimersByTimeAsync(kind === "branch" ? 5_000 : 1_000); });
+	expect(chat.error).toBeTruthy();
+	const read = kind === "branch" ? client.getChatBranches : client.listChatEvents;
+	expect(read).toHaveBeenCalledTimes(2);
+	const done = vi.fn();
+	await act(async () => { void chat.refresh().then(done); });
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(done).not.toHaveBeenCalled();
+	await act(async () => { finish(); });
+	expect(done).toHaveBeenCalledOnce();
+	expect(chat.error).toBeNull();
 });
 
 // Seen on the desktop: a long Cloud chat showed nothing for seconds while its

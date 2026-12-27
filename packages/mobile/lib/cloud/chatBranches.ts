@@ -33,9 +33,8 @@ export function useShownCloudChat(input: {
 		if (!active || !waiting || !orgId || !branchKey) return;
 		const abort = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const load = async () => {
-			retryRead.current = undefined;
-			clearTimeout(timer);
+		let pending: Promise<void> | undefined;
+		const read = async () => {
 			try {
 				const { activeBranchId, hiddenTurnIds } = await client.getChatBranches(orgId, sessionId, abort.signal);
 				if (abort.signal.aborted) return;
@@ -46,10 +45,16 @@ export function useShownCloudChat(input: {
 			} catch (cause) {
 				if (abort.signal.aborted) return;
 				setRead({ key: branchKey, error: cloudErrorMessage(cause) });
-				retryRead.current = load;
 				timer = setTimeout(() => void load(), RETRY_MS);
 			}
 		};
+		const load = () => {
+			if (pending) return pending;
+			clearTimeout(timer);
+			pending = read().finally(() => { pending = undefined; });
+			return pending;
+		};
+		retryRead.current = load;
 		void load();
 		return () => { abort.abort(); clearTimeout(timer); retryRead.current = undefined; };
 	}, [active, branchId, branchKey, client, orgId, sessionId, waiting]);

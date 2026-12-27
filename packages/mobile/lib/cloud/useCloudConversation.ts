@@ -382,7 +382,7 @@ export function useCloudConversation(input: {
 	sessionKeyRef.current = `${orgId}/${sessionId}`;
 	const historyRef = useRef(history);
 	historyRef.current = history;
-	const loadingEvents = useRef(false);
+	const loadingEvents = useRef<Promise<void>>(undefined);
 	const loadingOlderRef = useRef(false);
 	// Changes when the list starts over (another session, or the newest page
 	// again), so a read made for the earlier list is dropped.
@@ -418,6 +418,7 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		const held = chatKey ? retainedCloudChat(chatKey) : undefined;
 		generation.current++;
+		loadingEvents.current = undefined;
 		eventsRef.current = held?.events ?? [];
 		historyRef.current = held?.history;
 		setSession(initial ?? null);
@@ -494,9 +495,8 @@ export function useCloudConversation(input: {
 		}
 	}, [client, orgId, sessionId]);
 
-	const loadEvents = useCallback(async () => {
-		if (!orgId || loadingEvents.current) return;
-		loadingEvents.current = true;
+	const readEvents = useCallback(async () => {
+		if (!orgId || sessionKeyRef.current !== `${orgId}/${sessionId}`) return;
 		lastPoll.current = Date.now();
 		const own = generation.current;
 		try {
@@ -519,10 +519,19 @@ export function useCloudConversation(input: {
 			if (own !== generation.current) return;
 			setHistoryRead(true);
 			setEventsError(cloudErrorMessage(cause));
-		} finally {
-			loadingEvents.current = false;
 		}
 	}, [chatKey, client, hold, orgId, sessionId]);
+
+	// Retry waits for the current poll. Background ticks and send follow-ups
+	// can still return immediately when a read is already running.
+	const loadEvents = useCallback(() => {
+		if (loadingEvents.current) return Promise.resolve();
+		const reading = readEvents().finally(() => {
+			if (loadingEvents.current === reading) loadingEvents.current = undefined;
+		});
+		loadingEvents.current = reading;
+		return reading;
+	}, [readEvents]);
 
 	const loadOlder = useCallback(async (recent = false) => {
 		const held = historyRef.current;
@@ -1169,7 +1178,7 @@ export function useCloudConversation(input: {
 	const loadOlderPage = useCallback(() => loadOlder(), [loadOlder]);
 
 	const refresh = useCallback(async () => {
-		await Promise.all([loadSession(), loadEvents(), retryBranches()]);
+		await Promise.all([loadSession(), loadingEvents.current ?? loadEvents(), retryBranches()]);
 	}, [loadEvents, loadSession, retryBranches]);
 
 	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
