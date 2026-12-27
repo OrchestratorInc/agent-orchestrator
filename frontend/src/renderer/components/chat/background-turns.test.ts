@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage, ConversationTurn } from "../../types/conversation";
 import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
-import { daemonTurnIds, shownWakeItems } from "./background-turns";
+import { daemonTurnIds, isLongAnswer, shownWakeItems } from "./background-turns";
 
 const lead = (turnId: string, extra: Partial<ConversationMessage> = {}): ConversationMessage => ({
 	kind: "message", id: `${turnId}-lead`, turnId, sequence: 1, revision: 0, role: "user", origin: "automation",
 	streaming: false, createdAt: "2026-12-20T00:00:00Z", text: "Check in on the workers.", ...extra,
+});
+
+describe("isLongAnswer", () => {
+	it.each([
+		["Japanese prose right after a URL", `詳細はhttps://example.com/pr/5をご覧ください。${"監査が終わりました。".repeat(30)}`, true],
+		["a link target with parentheses", `[report](https://example.com/(tabs)/${"x".repeat(241)})`, false],
+	])("reads %s", (_, text, long) => {
+		expect(isLongAnswer(lead("t", { role: "assistant", origin: "provider", text }))).toBe(long);
+	});
 });
 
 describe("daemonTurnIds", () => {

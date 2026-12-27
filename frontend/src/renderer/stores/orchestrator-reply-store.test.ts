@@ -54,6 +54,7 @@ function setup(initial: WorkspaceSession, viewing = false, projectId = "project-
 describe("useOrchestratorReplyState", () => {
 	beforeEach(() => {
 		fetchRecentConversation.mockReset();
+		mode.current = "v1";
 		window.localStorage.clear();
 		act(() => useOrchestratorReplyStore.setState({ replyAt: {}, seenAt: {}, handledAt: {} }));
 	});
@@ -267,6 +268,20 @@ describe("useOrchestratorReplyState", () => {
 		const hook = afterYourReply();
 		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
 		await waitFor(() => expect(hook.result.current).toBe("unread"));
+	});
+
+	it.each([["v1", false, "unread"], ["v2", false, null], ["v2", true, "unread"]] as const)("signals a long answer to worker traffic only where the chat shows it (%s, told %s)", async (current, told, expected) => {
+		mode.current = current;
+		const answered = workerTurn("Two exports stopped after the schema change and were mapped again. ".repeat(5));
+		fetchRecentConversation.mockResolvedValue({ ...answered, items: [...answered.items, ...(told ? [{
+			kind: "activity", id: "tell", turnId: "t1", sequence: 3, revision: 0, activityKind: "system", status: "completed", summary: "Exports are fixed.", createdAt: "2026-11-08T10:05:30Z",
+			detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Exports are fixed." } },
+		}] : [])] });
+		const hook = afterYourReply();
+		hook.rerender({ orchestrator: orchestrator("idle", "2026-11-08T10:05:30Z"), viewing: false, projectId: "project-a" });
+		await waitFor(() => expect(fetchRecentConversation).toHaveBeenCalled());
+		await act(async () => {});
+		expect(hook.result.current).toBe(expected);
 	});
 
 	it("lights up when worker traffic ticks off the plan", async () => {
