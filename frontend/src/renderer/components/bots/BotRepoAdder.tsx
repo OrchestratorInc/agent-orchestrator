@@ -5,10 +5,12 @@ import { usePreparedClone, type CloneProgress } from "../../hooks/usePreparedClo
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import CloneRepositoryDialog, { cloneParentKey, lastCloneParent, type CloneRepositoryDetails, type CloneRepositorySelection } from "../CloneRepositoryDialog";
+import { GitHubIcon } from "../GitHubIcon";
 import { RemoteDirectoryPicker } from "../RemoteDirectoryPicker";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { useOptionalBotOps } from "./bot-ops";
+import { GitHubAccountRepoDialog } from "./GitHubAccountRepoDialog";
 
 function defaultCloneDetails(hostId?: string): CloneRepositoryDetails {
 	return { remoteUrl: "", destinationParent: lastCloneParent(hostId).parent };
@@ -49,6 +51,7 @@ export function useBotRepoAdding({ onAdd, onAddFolders, existingPaths = [] }: {
 		setProgress(null);
 	};
 	const [cloneOpen, setCloneOpen] = useState(false);
+	const [githubOpen, setGitHubOpen] = useState(false);
 	const [details, setDetails] = useState<CloneRepositoryDetails>(() => defaultCloneDetails(host?.id));
 	const [activity, setActivity] = useState<"cloning" | null>(null);
 	const [progress, setProgress] = useState<CloneProgress | null>(null);
@@ -148,6 +151,17 @@ export function useBotRepoAdding({ onAdd, onAddFolders, existingPaths = [] }: {
 					} : undefined}
 				/>
 			) : null}
+			{githubOpen ? <GitHubAccountRepoDialog
+				open
+				onOpenChange={setGitHubOpen}
+				hostId={host?.id}
+				hostLabel={host?.label}
+				onPick={(remoteUrl) => {
+					setError(null);
+					setDetails((current) => ({ ...current, remoteUrl }));
+					setCloneOpen(true);
+				}}
+			/> : null}
 			<CloneRepositoryDialog
 				backdrop
 				remote={Boolean(host)}
@@ -175,10 +189,10 @@ export function useBotRepoAdding({ onAdd, onAddFolders, existingPaths = [] }: {
 		</>
 	);
 
-	return { openFolder: () => void openFolder(), openClone: () => setCloneOpen(true), elements };
+	return { openFolder: () => void openFolder(), openClone: () => setCloneOpen(true), openGitHub: () => setGitHubOpen(true), elements };
 }
 
-/** The "Add repo" menu: add local folders, or clone a repo. */
+/** The "Add repo" menu: add local folders, pick a repo from the machine's GitHub accounts, or clone one by URL. */
 export function BotRepoAdder({
 	onAdd,
 	onAddFolders,
@@ -215,6 +229,10 @@ export function BotRepoAdder({
 					<DropdownMenuItem onSelect={adding.openFolder}>
 						<FolderOpen aria-hidden="true" />
 						<span className="min-w-0 wrap-anywhere">{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}</span>
+					</DropdownMenuItem>
+					<DropdownMenuItem onSelect={adding.openGitHub}>
+						<GitHubIcon className="size-icon-sm" />
+						{t("bots.repos.fromGitHub")}
 					</DropdownMenuItem>
 					<DropdownMenuItem onSelect={adding.openClone}>
 						<GitBranch aria-hidden="true" />

@@ -7202,6 +7202,26 @@ paths:
         repository under
       tags:
       - import
+  /api/v1/imports/github-repos:
+    get:
+      operationId: listImportGitHubRepos
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImporterGitHubReposResult'
+          description: OK
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the repositories of every GitHub account gh on this machine is
+        signed in to, to clone one here
+      tags:
+      - import
   /api/v1/imports/prepare-git:
     post:
       operationId: prepareImportGit
@@ -34250,6 +34270,20 @@ components:
       - root
       - nextStep
       type: object
+    ImporterGitHubAccountRepos:
+      properties:
+        error:
+          type: string
+        login:
+          type: string
+        repos:
+          items:
+            $ref: '#/components/schemas/ImporterGitHubRepo'
+          type: array
+      required:
+      - login
+      - repos
+      type: object
     ImporterGitHubAvailabilityResult:
       properties:
         available:
@@ -34277,6 +34311,28 @@ components:
           type: array
       required:
       - owners
+      type: object
+    ImporterGitHubRepo:
+      properties:
+        cloneUrl:
+          type: string
+        fullName:
+          type: string
+        private:
+          type: boolean
+      required:
+      - fullName
+      - cloneUrl
+      - private
+      type: object
+    ImporterGitHubReposResult:
+      properties:
+        accounts:
+          items:
+            $ref: '#/components/schemas/ImporterGitHubAccountRepos'
+          type: array
+      required:
+      - accounts
       type: object
     InitializeRepositoryInput:
       properties:

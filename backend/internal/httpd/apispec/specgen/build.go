@@ -4411,6 +4411,14 @@ func importOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/imports/github-repos", id: "listImportGitHubRepos", tag: "import",
+			summary: "List the repositories of every GitHub account gh on this machine is signed in to, to clone one here",
+			resps: []respUnit{
+				{http.StatusOK, importsvc.GitHubReposResult{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/imports/github-availability", id: "checkImportGitHubAvailability", tag: "import",
 			summary:    "Check whether a GitHub repository name is free to create for a project import",
 			pathParams: []any{importsvc.GitHubAvailabilityQuery{}},

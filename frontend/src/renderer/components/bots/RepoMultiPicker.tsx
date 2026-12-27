@@ -1,7 +1,7 @@
 import { Check, Lock, Plus, Search } from "@/components/app-icons";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sameRepository } from "../../lib/cloud-project-repos";
+import { sameRepository, typedGitHubRepository } from "../../lib/cloud-project-repos";
 import { cn } from "../../lib/utils";
 import { portaledListScroll } from "../SearchablePicker";
 import { Pressable } from "../ui/pressable";
@@ -11,7 +11,9 @@ import type { CloudRepoChoice } from "./CloudRepoSources";
 /**
  * Orchestrator V2's repository dropdown: it stays open while repositories are
  * ticked and unticked, and each one joins the caller's picks at once. The
- * search box keeps the focus: arrows move, Enter ticks, Escape closes.
+ * search box keeps the focus: arrows move, Enter ticks, Escape closes. A
+ * GitHub URL (or owner/name) typed there that the list doesn't hold is offered
+ * first, to add by URL.
  */
 export function RepoMultiPicker({ trigger, repos, picked, action, onToggle }: {
 	/** The button that opens it. */
@@ -29,7 +31,8 @@ export function RepoMultiPicker({ trigger, repos, picked, action, onToggle }: {
 	const [query, setQuery] = useState("");
 	const [active, setActive] = useState(0);
 	const isPicked = (repo: CloudRepoChoice) => picked.some((url) => sameRepository(url, repo.url));
-	const shown = repos.filter((repo) => repo.fullName.toLowerCase().includes(query.trim().toLowerCase()));
+	const typed = typedGitHubRepository(query, repos);
+	const shown = [...(typed ? [typed] : []), ...repos.filter((repo) => repo.fullName.toLowerCase().includes(query.trim().toLowerCase()))];
 	const optionId = (index: number) => `${listId}-${index}`;
 	const move = (index: number) => {
 		setActive(index);
@@ -68,8 +71,8 @@ export function RepoMultiPicker({ trigger, repos, picked, action, onToggle }: {
 						aria-autocomplete="list"
 						aria-controls={listId}
 						aria-activedescendant={shown[active] ? optionId(active) : undefined}
-						aria-label={t("createProject.searchRepositories")}
-						placeholder={t("createProject.searchRepositories")}
+						aria-label={t("projectBots.cloudRepos.searchOrPaste")}
+						placeholder={t("projectBots.cloudRepos.searchOrPaste")}
 						value={query}
 						onChange={(event) => {
 							setQuery(event.target.value);
@@ -81,7 +84,7 @@ export function RepoMultiPicker({ trigger, repos, picked, action, onToggle }: {
 					<span aria-live="polite" className="shrink-0 text-xs text-muted-foreground">{picked.length ? t("projectBots.create.reposSelected", { count: picked.length }) : null}</span>
 				</div>
 				<div ref={portaledListScroll} id={listId} role="listbox" aria-multiselectable aria-label={t("projectBots.cloudRepos.addRepositories")} className="settings-thin-scrollbar max-h-72 overflow-y-auto overscroll-contain p-1">
-					{shown.length === 0 ? <p className="px-3 py-5 text-center text-xs text-muted-foreground">{repos.length ? t("projectBots.create.noReposMatch", { query: query.trim() }) : t("projectBots.cloudRepos.noneLeft")}</p> : null}
+					{shown.length === 0 ? <p className="px-3 py-5 text-center text-xs text-muted-foreground">{repos.length ? t("projectBots.create.noReposMatch", { query: query.trim() }) : t("projectBots.cloudRepos.noneLeftOrPaste")}</p> : null}
 					{shown.map((repo, index) => {
 						const on = isPicked(repo);
 						return (
@@ -90,7 +93,7 @@ export function RepoMultiPicker({ trigger, repos, picked, action, onToggle }: {
 								id={optionId(index)}
 								role="option"
 								aria-selected={on}
-								aria-label={repo.fullName}
+								aria-label={repo === typed ? t("projectBots.cloudRepos.addFromUrl", { repository: repo.fullName }) : repo.fullName}
 								// The search box keeps the focus, so the keyboard still works after a click.
 								onMouseDown={(event) => event.preventDefault()}
 								onMouseMove={() => setActive(index)}
@@ -100,7 +103,7 @@ export function RepoMultiPicker({ trigger, repos, picked, action, onToggle }: {
 								<span aria-hidden="true" className={cn("grid size-4 shrink-0 place-items-center rounded-sm border border-border-strong bg-input/90 text-primary-foreground", on && "border-primary bg-primary")}>
 									{on ? <Check className="size-icon-xs" /> : null}
 								</span>
-								<span className="min-w-0 flex-1 truncate">{repo.fullName}</span>
+								<span className="min-w-0 flex-1 truncate">{repo === typed ? t("projectBots.cloudRepos.addFromUrl", { repository: repo.fullName }) : repo.fullName}</span>
 								{repo.isPrivate ? <Lock aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" /> : null}
 							</div>
 						);

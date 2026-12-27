@@ -26,6 +26,7 @@ type ImportService interface {
 type ImportGitHubService interface {
 	GitHubOwners(ctx context.Context) (importsvc.GitHubOwnersResult, error)
 	GitHubRepositoryAvailability(ctx context.Context, in importsvc.GitHubAvailabilityQuery) (importsvc.GitHubAvailabilityResult, error)
+	GitHubRepos(ctx context.Context) (importsvc.GitHubReposResult, error)
 }
 
 // ImportController owns the /import routes.
@@ -41,6 +42,7 @@ func (c *ImportController) Register(r chi.Router) {
 	r.Post("/imports/prepare-git", c.prepareGit)
 	r.Get("/imports/github-owners", c.githubOwners)
 	r.Get("/imports/github-availability", c.githubAvailability)
+	r.Get("/imports/github-repos", c.githubRepos)
 }
 
 func (c *ImportController) github(w http.ResponseWriter, r *http.Request, method, path string) (ImportGitHubService, bool) {
@@ -57,6 +59,19 @@ func (c *ImportController) githubOwners(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	result, err := svc.GitHubOwners(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
+}
+
+func (c *ImportController) githubRepos(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.github(w, r, http.MethodGet, "/api/v1/imports/github-repos")
+	if !ok {
+		return
+	}
+	result, err := svc.GitHubRepos(r.Context())
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

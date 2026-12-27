@@ -116,7 +116,9 @@ func TestCheckRepo(t *testing.T) {
 	// Folders that can never be a bot repo are refused, not offered a fix.
 	nested := mkdir(t, filepath.Join(root, "nested"))
 	runGit(t, mkdir(t, filepath.Join(nested, "child")), "init", "-q")
-	if _, err := svc.CheckRepo(ctx, nested); !errors.Is(err, ErrFolderNestedRepos) {
+	_, err = svc.CheckRepo(ctx, nested)
+	var inside *NestedReposError
+	if !errors.As(err, &inside) || len(inside.Repos) != 1 || !filepath.IsAbs(inside.Repos[0]) || filepath.Base(inside.Repos[0]) != "child" {
 		t.Fatalf("nested err = %v", err)
 	}
 	if _, err := svc.CheckRepo(ctx, mkdir(t, filepath.Join(ready, "sub"))); !errors.Is(err, ErrFolderNotInitable) {

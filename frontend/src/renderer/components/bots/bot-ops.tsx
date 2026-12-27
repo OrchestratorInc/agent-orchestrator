@@ -7,7 +7,7 @@ import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepo
 import { type OrchestratorFollowUps, useOrchestratorFollowUps } from "../../hooks/useOrchestratorFollowUps";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
-import { sameRepository } from "../../lib/cloud-project-repos";
+import { addCloudRepositoryByUrl, sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../../lib/repo-add";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
@@ -261,8 +261,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 								grants = (await granted.refetch()).data ?? [];
 								grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
 							}
-							if (!grant) throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
-							await cloudClient.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId);
+							await (grant ? cloudClient.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId) : addCloudRepositoryByUrl(cloudClient, cloudOrgId, projectId, url));
 						} catch (error) {
 							failures.push({ repo: url, error });
 						}

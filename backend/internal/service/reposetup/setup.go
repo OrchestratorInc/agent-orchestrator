@@ -374,7 +374,7 @@ func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, Folde
 			return RepoCheck{}, facts, err
 		}
 		if len(facts.NestedRepos) > 0 {
-			return RepoCheck{}, facts, errors.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
+			return RepoCheck{}, facts, newNestedReposError(facts.Path, facts.NestedRepos)
 		}
 		check.Gaps = []RepoGap{{ID: GapNotGit, Options: repoOptions(check.Name)}}
 	default:

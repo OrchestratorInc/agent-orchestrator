@@ -1082,6 +1082,8 @@ export interface CloudCpClient {
 	listProjectRepositories(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ repositories: CloudCpProjectRepository[] }>;
 	/** POST /orgs/{orgId}/projects/{projectId}/repos: adds one repository the organization grants. */
 	addProjectRepository(orgId: string, projectId: string, githubRepositoryId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
+	/** POST /orgs/{orgId}/projects/{projectId}/repos: adds one repository by its GitHub URL, granted or public (or reachable with the person's GitHub token). */
+	addProjectRepositoryByUrl(orgId: string, projectId: string, url: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
 	/** DELETE /orgs/{orgId}/projects/{projectId}/repos/{name}: removes one repository by folder name. */
 	removeProjectRepository(orgId: string, projectId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectRepositoryChange>;
 	/** POST /orgs/{orgId}/projects/{projectId}/orchestrator/ensure-chat: brings the orchestrator to Chat. */
@@ -2167,6 +2169,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { signal: o?.signal }),
 		addProjectRepository: (orgId, projectId, githubRepositoryId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { body: { githubRepositoryId }, signal: o?.signal }),
+		addProjectRepositoryByUrl: (orgId, projectId, url, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos`, { body: { url }, signal: o?.signal }),
 		removeProjectRepository: (orgId, projectId, name, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/repos/${seg(name)}`, { signal: o?.signal }),
 		ensureChatOrchestrator: (orgId, projectId, body, o) =>

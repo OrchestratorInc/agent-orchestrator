@@ -6,7 +6,7 @@ import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
-import { sameRepository } from "../lib/cloud-project-repos";
+import { addCloudRepositoryByUrl, sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
@@ -315,20 +315,18 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 			({ repositories: attached } = await client.removeProjectRepository(cloudOrgId, projectId, repo.name));
 			addedRepositories.current.delete(mine);
 		}
-		const missing: { url: string; id: string }[] = [];
+		const missing: { url: string; id?: string }[] = [];
 		for (const url of paths) {
-			const grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
-			if (!grant) {
-				failures.push({ repo: url, error: new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`) });
-				continue;
-			}
-			const id = grant.githubRepositoryId;
-			if (attached.some((repo) => repo.githubRepositoryId === id) || missing.some((repo) => repo.id === id)) continue;
-			missing.push({ url, id });
+			if (attached.some((repo) => sameRepository(repo.url, url)) || missing.some((repo) => sameRepository(repo.url, url))) continue;
+			const id = grants.find((repo) => sameRepository(repo.htmlUrl, url))?.githubRepositoryId;
+			if (id && attached.some((repo) => repo.githubRepositoryId === id)) continue;
+			missing.push({ url, ...(id ? { id } : {}) });
 		}
-		const add = async ({ url, id }: { url: string; id: string }) => {
+		// A granted repository goes first: it is the one to become main.
+		missing.sort((a, b) => Number(Boolean(b.id)) - Number(Boolean(a.id)));
+		const add = async ({ url, id }: { url: string; id?: string }) => {
 			try {
-				await client.addProjectRepository(cloudOrgId, projectId, id);
+				await (id ? client.addProjectRepository(cloudOrgId, projectId, id) : addCloudRepositoryByUrl(client, cloudOrgId, projectId, url));
 				addedRepositories.current.add(url);
 				return true;
 			} catch (error) {

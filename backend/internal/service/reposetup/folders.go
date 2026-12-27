@@ -70,6 +70,28 @@ type FolderFacts struct {
 	OriginURL string `json:"originUrl,omitempty"`
 }
 
+// NestedReposError is ErrFolderNestedRepos with the repos inside the folder,
+// as absolute paths, so a picker can offer adding those instead.
+type NestedReposError struct {
+	Repos []string
+	rel   []string
+}
+
+func newNestedReposError(folder string, rel []string) *NestedReposError {
+	repos := make([]string, len(rel))
+	for i, r := range rel {
+		repos[i] = filepath.Join(folder, filepath.FromSlash(r))
+	}
+	return &NestedReposError{Repos: repos, rel: rel}
+}
+
+func (e *NestedReposError) Error() string {
+	return ErrFolderNestedRepos.Error() + ": " + strings.Join(e.rel, ", ")
+}
+
+// Unwrap lets errors.Is match ErrFolderNestedRepos.
+func (e *NestedReposError) Unwrap() error { return ErrFolderNestedRepos }
+
 // InitFolderInput makes a folder a repo.
 type InitFolderInput struct {
 	Path string `json:"path"`
@@ -441,7 +463,7 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 		return facts, errors.Errorf("%w: it is %s", ErrFolderNotInitable, facts.Kind)
 	}
 	if len(facts.NestedRepos) > 0 {
-		return facts, errors.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
+		return facts, newNestedReposError(facts.Path, facts.NestedRepos)
 	}
 	if in.Gitignore != nil && facts.HasGitignore {
 		return facts, ErrFolderHasGitignore

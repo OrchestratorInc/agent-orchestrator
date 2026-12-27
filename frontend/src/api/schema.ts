@@ -2510,6 +2510,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports/github-repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the repositories of every GitHub account gh on this machine is signed in to, to clone one here */
+        get: operations["listImportGitHubRepos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports/prepare-git": {
         parameters: {
             query?: never;
@@ -11773,6 +11790,11 @@ export interface components {
             root: components["schemas"]["RepoGitStatus"];
             warning?: string;
         };
+        ImporterGitHubAccountRepos: {
+            error?: string;
+            login: string;
+            repos: components["schemas"]["ImporterGitHubRepo"][];
+        };
         ImporterGitHubAvailabilityResult: {
             available: boolean;
             message?: string;
@@ -11783,6 +11805,14 @@ export interface components {
         };
         ImporterGitHubOwnersResult: {
             owners: components["schemas"]["ImporterGitHubOwner"][];
+        };
+        ImporterGitHubRepo: {
+            cloneUrl: string;
+            fullName: string;
+            private: boolean;
+        };
+        ImporterGitHubReposResult: {
+            accounts: components["schemas"]["ImporterGitHubAccountRepos"][];
         };
         InitializeRepositoryInput: {
             create?: boolean;
@@ -24859,6 +24889,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImporterGitHubOwnersResult"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listImportGitHubRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImporterGitHubReposResult"];
                 };
             };
             /** @description Not Implemented */

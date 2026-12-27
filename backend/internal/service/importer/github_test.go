@@ -126,3 +126,40 @@ func TestGitHubRepositoryAvailabilityIsNotFreeWithoutGh(t *testing.T) {
 		t.Fatalf("got %+v, want the sign-in message", got)
 	}
 }
+
+// Every account gh holds is listed, the active one first; another account is
+// read as itself, and an old gh without account status gives the active one.
+func TestGitHubReposListsEveryAccount(t *testing.T) {
+	stubGh(t, func(args []string) (string, error) {
+		switch {
+		case args[0] == "auth":
+			return `{"hosts":{"github.com":[{"login":"work","active":false,"state":"success"},{"login":"octo","active":true,"state":"success"},{"login":"gone","active":false,"state":"error"}]}}`, nil
+		case args[0] == "api" && strings.HasPrefix(args[1], "user/repos"):
+			return "octo/app\thttps://github.com/octo/app.git\tfalse\n", nil
+		}
+		return "", errors.New("unexpected")
+	})
+	prev := githubAccountOutput
+	githubAccountOutput = func(_ context.Context, login string, _ ...string) (string, error) {
+		return "acme/api\thttps://github.com/acme/api.git\ttrue\n", nil
+	}
+	t.Cleanup(func() { githubAccountOutput = prev })
+	got, err := (&Manager{}).GitHubRepos(context.Background())
+	if err != nil || len(got.Accounts) != 2 || got.Accounts[0].Login != "octo" || got.Accounts[1].Login != "work" ||
+		got.Accounts[0].Repos[0].FullName != "octo/app" || !got.Accounts[1].Repos[0].Private {
+		t.Fatalf("accounts = %+v, err = %v", got.Accounts, err)
+	}
+
+	stubGh(t, func(args []string) (string, error) {
+		switch {
+		case args[0] == "auth":
+			return "unknown flag: --json", errors.New("exit 1")
+		case args[1] == "user":
+			return "octo\n", nil
+		}
+		return "octo/app\thttps://github.com/octo/app.git\tfalse\n", nil
+	})
+	if got, _ := (&Manager{}).GitHubRepos(context.Background()); len(got.Accounts) != 1 || got.Accounts[0].Login != "octo" || len(got.Accounts[0].Repos) != 1 {
+		t.Fatalf("old gh accounts = %+v", got.Accounts)
+	}
+}

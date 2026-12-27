@@ -191,6 +191,14 @@ func folderSetupAPIError(err error, details map[string]any, code func(string) st
 	if errors.As(err, &secrets) {
 		return apierr.Conflict(code("REPO_SETUP_HAS_SECRETS"), err.Error(), map[string]any{"files": secrets.Files})
 	}
+	var nested *reposetup.NestedReposError
+	if errors.As(err, &nested) {
+		withRepos := map[string]any{"repos": nested.Repos}
+		for key, value := range details {
+			withRepos[key] = value
+		}
+		return apierr.Conflict(code("REPO_FOLDER_NESTED_REPOS"), err.Error(), withRepos)
+	}
 	switch {
 	case errors.Is(err, reposetup.ErrStagingChanged):
 		return apierr.Conflict(code("REPO_SETUP_STAGING_KEPT"), err.Error(), details)

@@ -13,10 +13,11 @@ import {
 } from "../../hooks/useRepoSetup";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiErrorMessage } from "../../lib/api-client";
-import { checkRepos, repoFailuresText, throwRepoFailures } from "../../lib/repo-add";
+import { checkRepos, nestedReposOf, repoFailuresText, throwRepoFailures } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { BotMascot } from "./BotMascot";
+import { NestedReposOffer } from "./NestedReposOffer";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -54,6 +55,8 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 	const hostId = useOptionalBotOps()?.host?.id;
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
 	const [setUpError, setSetUpError] = useState<unknown>();
+	// Folders refused for holding several repos, offered as the repos inside them.
+	const [nested, setNested] = useState<{ folder: string; repos: string[] }[]>([]);
 	// The repos as they are when the save runs: saving a list read before the folder dialog would drop ones added since.
 	const repos = useRef(bot.repos);
 	repos.current = bot.repos;
@@ -61,17 +64,29 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 	const add = async (path: string, signal?: AbortSignal) => {
 		setToSetUp(undefined);
 		setSetUpError(undefined);
-		const check = await checkBotRepo(path, hostId);
-		if (signal?.aborted) return;
+		setNested([]);
+		const check = await checkBotRepo(path, hostId).catch((error: unknown) => {
+			const inside = nestedReposOf(error);
+			if (!inside) throw error;
+			setNested([{ folder: path, repos: inside }]);
+		});
+		if (!check || signal?.aborted) return;
 		if (check.ready) await save([path]);
 		else setToSetUp([{ path, check }]);
 	};
 	const addFolders = async (paths: string[]) => {
 		setToSetUp(undefined);
 		setSetUpError(undefined);
+		setNested([]);
 		const picked = [...new Set(paths)];
 		const fresh = picked.filter((path) => !repos.current.some((repo) => repo.path === path));
-		const { checks, failures } = await checkRepos(fresh, hostId);
+		const { checks, failures: checkFailures } = await checkRepos(fresh, hostId);
+		const offers = checkFailures.flatMap(({ repo, error }) => {
+			const inside = nestedReposOf(error);
+			return inside ? [{ folder: repo, repos: inside }] : [];
+		});
+		setNested(offers);
+		const failures = checkFailures.filter(({ repo }) => !offers.some((offer) => offer.folder === repo));
 		const ready = checks.filter((item) => item.check.ready);
 		const pending = checks.filter((item) => !item.check.ready);
 		const saved = ready.length ? await save(ready.map((item) => item.path)).then(() => undefined, (error: unknown) => ({ error })) : undefined;
@@ -79,7 +94,7 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 		// The only folder saved comes back with a bare error: among several picked, it says which one.
 		if (saved && ready.length === 1) failures.unshift({ repo: ready[0]!.path, error: saved.error });
 		if (!saved || ready.length === 1) {
-			throwRepoFailures(failures, picked.length, t("bots.repos.addFailed"));
+			throwRepoFailures(failures, picked.length - offers.length, t("bots.repos.addFailed"));
 			return;
 		}
 		const refused = failures.length ? repoFailuresText(failures, t("bots.repos.addFailed")) : "";
@@ -103,6 +118,17 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 		/>
 	) : setUpError ? (
 		<p role="alert" className="whitespace-pre-line text-sm text-error">{apiErrorMessage(setUpError, t("bots.repos.addFailed"))}</p>
+	) : nested[0] ? (
+		<NestedReposOffer
+			key={nested[0].folder}
+			folder={nested[0].folder}
+			repos={nested[0].repos}
+			onAdd={(inside) => {
+				setNested((current) => current.slice(1));
+				void addFolders(inside).catch(setSetUpError);
+			}}
+			onDismiss={() => setNested((current) => current.slice(1))}
+		/>
 	) : null;
 	return { add, addFolders, settingUp: Boolean(toSetUp), element };
 }

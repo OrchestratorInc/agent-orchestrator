@@ -18,7 +18,7 @@ import {
 } from "../../lib/bot-setup";
 import { botColorVar } from "../../lib/bot-palette";
 import { sameRepository } from "../../lib/cloud-project-repos";
-import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { checkRepos, nestedReposOf, repoFailuresText } from "../../lib/repo-add";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
@@ -31,6 +31,7 @@ import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { BotMascot } from "./BotMascot";
 import { useBotRepoAdding } from "./BotRepoAdder";
+import { NestedReposOffer } from "./NestedReposOffer";
 import { type BotView, projectBotViewId, useBotOps } from "./bot-ops";
 import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
 import { type CloudRepoSources, cloudReposProblem, useCloudRepoSources } from "./CloudRepoSources";
@@ -467,6 +468,8 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 	const [checking, setChecking] = useState(false);
 	// What the check said of each newly picked folder: one that can never be a bot's repo is flagged on its row.
 	const [blocked, setBlocked] = useState<Record<string, string>>({});
+	// Folders refused for holding several repos, with the repos inside each.
+	const [nested, setNested] = useState<Record<string, string[]>>({});
 	// The newest check of each folder; an older one that settles later is ignored.
 	const checkIds = useRef<Record<string, number>>({});
 	// Folders already set up on GitHub, kept until the repos are saved so a retry still names where they went.
@@ -535,7 +538,9 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		const current = () => checkIds.current[path] === id;
 		void checkRepo(path, host?.id).then(
 			() => {
-				if (current()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
+				if (!current()) return;
+				setBlocked(({ [path]: _cleared, ...rest }) => rest);
+				setNested(({ [path]: _cleared, ...rest }) => rest);
 			},
 			(err: unknown) => {
 				if (!current()) return;
@@ -543,6 +548,8 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 				// else (the daemon restarting, a dropped request) leaves it to Continue, which checks again.
 				if (isRepoFolderRefusal(apiErrorCode(err))) {
 					setBlocked((blockedNow) => ({ ...blockedNow, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+					const inside = nestedReposOf(err);
+					setNested(({ [path]: _cleared, ...rest }) => (inside ? { ...rest, [path]: inside } : rest));
 				} else {
 					setBlocked(({ [path]: _cleared, ...rest }) => rest);
 				}
@@ -580,6 +587,13 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		checkPicked(path);
 	};
 	const addRepos = (paths: string[]) => paths.forEach(addRepo);
+	const addNested = (folder: string, repos: string[]) => {
+		setPicked((current) => current.filter((item) => item !== folder));
+		setAdded((current) => current.filter((repo) => repo.path !== folder));
+		setBlocked(({ [folder]: _cleared, ...rest }) => rest);
+		setNested(({ [folder]: _cleared, ...rest }) => rest);
+		addRepos(repos);
+	};
 	if (addReposRef) addReposRef.current = addRepos;
 	const togglePicked = (path: string) => {
 		const on = !picked.includes(path);
@@ -609,20 +623,32 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		// A cloud orchestrator picks from a dropdown, so only the picked repos are rows, under it.
 		const shown = sources ? picked.map((path) => all.find((repo) => repo.path === path) ?? { path, name: nameOf(path), lastUsed: false }) : all;
 		if (sources?.needsAuthorization) picker = sources.authorization;
-		else if (sources?.connected) {
+		else if (sources) {
+			// Without GitHub connected there is nothing granted to list, but a public repository still joins by its URL.
 			picker = (
 				<RepoMultiPicker
 					trigger={
 						<Pressable disabled={busy} className="flex h-control-form w-full items-center gap-2 rounded-(--radius-control) border border-border bg-(--color-bg-import-card) px-3 text-control text-muted-foreground transition-colors hover:border-foreground/30 disabled:opacity-50">
-							<Plus aria-hidden="true" className="size-icon-sm shrink-0" />
-							<span className="min-w-0 flex-1 truncate">{t("projectBots.cloudRepos.addRepositories")}</span>
+							{sources.connected ? <Plus aria-hidden="true" className="size-icon-sm shrink-0" /> : <GitFork aria-hidden="true" className="size-icon-sm shrink-0" />}
+							<span className="min-w-0 flex-1 truncate">{sources.connected ? t("projectBots.cloudRepos.addRepositories") : t("projectBots.cloudRepos.addByUrl")}</span>
 							<ChevronDown aria-hidden="true" className="size-icon-sm shrink-0" />
 						</Pressable>
 					}
-					repos={sources.granted}
+					repos={sources.connected ? sources.granted : []}
 					picked={picked}
 					onToggle={(url, on) => setPicked((current) => (on ? [...current, url] : current.filter((item) => !sameRepository(item, url))))}
 				/>
+			);
+		}
+		const offers = sources ? [] : Object.entries(nested).filter(([folder]) => picked.includes(folder));
+		if (offers.length) {
+			// A folder holding several repos offers them in its place, above the list it was picked into.
+			picker = (
+				<div className="flex flex-col gap-2">
+					{offers.map(([folder, repos]) => (
+						<NestedReposOffer key={folder} folder={folder} repos={repos} disabled={busy} onAdd={(inside) => addNested(folder, inside)} onDismiss={() => setNested(({ [folder]: _cleared, ...rest }) => rest)} />
+					))}
+				</div>
 			);
 		}
 		choices = shown.map((repo): Choice => ({
@@ -655,6 +681,10 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => adding.openFolder()}>
 					<FolderOpen aria-hidden="true" />
 					{host ? t("bots.repos.openHostFolder", { host: host.label }) : t("bots.repos.openFolder")}
+				</Button>
+				<Button variant="quiet" size="sm" disabled={busy} onClick={() => adding.openGitHub()}>
+					<GitHubIcon className="size-icon-sm" />
+					{t("bots.repos.fromGitHub")}
 				</Button>
 				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => cloning.start()}>
 					<GitFork aria-hidden="true" />

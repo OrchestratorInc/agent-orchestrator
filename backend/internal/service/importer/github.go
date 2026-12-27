@@ -2,9 +2,14 @@ package importer
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // GitHubOwner is an account a project import can create its GitHub repository
@@ -31,7 +36,29 @@ type GitHubAvailabilityResult struct {
 	Message   string `json:"message,omitempty"`
 }
 
+// GitHubRepo is one repository a GitHub account on this machine can clone.
+type GitHubRepo struct {
+	FullName string `json:"fullName"`
+	CloneURL string `json:"cloneUrl"`
+	Private  bool   `json:"private"`
+}
+
+// GitHubAccountRepos is one GitHub account gh is signed in to on this
+// machine, with its most recently pushed repositories. Error says why they
+// could not be listed.
+type GitHubAccountRepos struct {
+	Login string       `json:"login"`
+	Repos []GitHubRepo `json:"repos"`
+	Error string       `json:"error,omitempty"`
+}
+
+// GitHubReposResult is the body of GET /api/v1/imports/github-repos.
+type GitHubReposResult struct {
+	Accounts []GitHubAccountRepos `json:"accounts"`
+}
+
 const (
+	githubReposTimeout  = 20 * time.Second
 	githubOwnersTimeout = 8 * time.Second
 	githubLookupTimeout = 8 * time.Second
 )
@@ -97,4 +124,88 @@ func (m *Manager) GitHubRepositoryAvailability(ctx context.Context, in GitHubAva
 		return GitHubAvailabilityResult{Available: true}, nil
 	}
 	return GitHubAvailabilityResult{Message: "Could not check this repository name. Confirm GitHub CLI is signed in."}, nil
+}
+
+// githubReposPath lists an account's own, collaborator and organization
+// repositories, most recently pushed first.
+const githubReposPath = "user/repos?per_page=100&sort=pushed&affiliation=owner,collaborator,organization_member"
+
+// GitHubRepos lists the repositories of every GitHub account gh is signed in
+// to on this machine, the active one first, so a project can clone one here.
+// gh without multi-account status lists the active account only; no gh, or gh
+// signed out, lists none.
+func (m *Manager) GitHubRepos(ctx context.Context) (GitHubReposResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, githubReposTimeout)
+	defer cancel()
+	result := GitHubReposResult{Accounts: []GitHubAccountRepos{}}
+	logins := githubAccountLogins(ctx)
+	for i, login := range logins {
+		account := GitHubAccountRepos{Login: login, Repos: []GitHubRepo{}}
+		out, err := importGhOutputFunc(ctx, "", "api", githubReposPath, "--jq", ".[] | [.full_name, .clone_url, (.private | tostring)] | @tsv")
+		if i > 0 {
+			out, err = githubAccountOutput(ctx, login, "api", githubReposPath, "--jq", ".[] | [.full_name, .clone_url, (.private | tostring)] | @tsv")
+		}
+		if err != nil {
+			account.Error = "Couldn't list this account's repositories. Check `gh auth status` on this machine."
+		}
+		for _, line := range strings.Split(out, "\n") {
+			fields := strings.Split(strings.TrimSpace(line), "\t")
+			if err != nil || len(fields) != 3 || fields[0] == "" || fields[1] == "" {
+				continue
+			}
+			account.Repos = append(account.Repos, GitHubRepo{FullName: fields[0], CloneURL: fields[1], Private: fields[2] == "true"})
+		}
+		result.Accounts = append(result.Accounts, account)
+	}
+	return result, nil
+}
+
+// githubAccountLogins is every account gh is signed in to on github.com, the
+// active one first. A gh too old to report them all gives the active one.
+func githubAccountLogins(ctx context.Context) []string {
+	var status struct {
+		Hosts map[string][]struct {
+			Login  string `json:"login"`
+			Active bool   `json:"active"`
+			State  string `json:"state"`
+		} `json:"hosts"`
+	}
+	if out, err := importGhOutputFunc(ctx, "", "auth", "status", "--hostname", "github.com", "--json", "hosts"); err == nil && json.Unmarshal([]byte(out), &status) == nil {
+		var active, others []string
+		for _, account := range status.Hosts["github.com"] {
+			if account.Login == "" || (account.State != "" && account.State != "success") || !githubOwnerSegment.MatchString(account.Login) {
+				continue
+			}
+			if account.Active {
+				active = append(active, account.Login)
+			} else {
+				others = append(others, account.Login)
+			}
+		}
+		if len(active) > 0 {
+			return append(active, others...)
+		}
+	}
+	login, err := importGhOutputFunc(ctx, "", "api", "user", "--jq", ".login")
+	if login = strings.TrimSpace(login); err != nil || !githubOwnerSegment.MatchString(login) {
+		return nil
+	}
+	return []string{login}
+}
+
+// githubAccountOutput runs gh as login, one of the accounts gh holds that is
+// not the active one, without switching the active account. Its token reaches
+// gh only through the environment, never the command line.
+var githubAccountOutput = func(ctx context.Context, login string, args ...string) (string, error) {
+	token, err := importGhOutputFunc(ctx, "", "auth", "token", "--hostname", "github.com", "--user", login)
+	if token = strings.TrimSpace(token); err != nil || token == "" {
+		return "", errors.Errorf("gh has no token for %s: %w", login, err)
+	}
+	cmd := aoprocess.CommandContext(ctx, "gh", args...)
+	cmd.Env = append(os.Environ(), "GH_TOKEN="+token, "GH_HOST=github.com")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", errors.Errorf("gh %s as %s: %w", strings.Join(args, " "), login, err)
+	}
+	return string(out), nil
 }

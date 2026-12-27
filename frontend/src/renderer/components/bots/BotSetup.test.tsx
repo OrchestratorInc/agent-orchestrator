@@ -129,7 +129,7 @@ describe("BotSetup", () => {
 		const choices = within(card).getAllByRole("button").map((button) => button.textContent);
 		expect(choices[0]).toBe("AwebLast used");
 		expect(choices[1]).toBe("Bapi");
-		expect(choices.slice(2)).toEqual(["Add a local folder", "Clone a repo", "Add later", "Continue"]);
+		expect(choices.slice(2)).toEqual(["Add a local folder", "From GitHub", "Clone a repo", "Add later", "Continue"]);
 	});
 
 	it("never suggests a folder Orchestrator owns, such as another orchestrator's", () => {
@@ -175,7 +175,7 @@ describe("BotSetup", () => {
 		render(<HostHarness />);
 		const choices = within(reposCard()).getAllByRole("button").map((button) => button.textContent);
 		// Neither this machine's projects nor its recent folders.
-		expect(choices).toEqual(["Abox-api", "Add a folder on Box B", "Clone a repo", "Add later", "Continue"]);
+		expect(choices).toEqual(["Abox-api", "Add a folder on Box B", "From GitHub", "Clone a repo", "Add later", "Continue"]);
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Add a folder on Box B" }));
 		expect(checkRepo).toHaveBeenCalledWith("/src/new", "box-b");
 		await userEvent.click(within(reposCard()).getByRole("button", { name: "Continue" }));

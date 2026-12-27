@@ -62,3 +62,10 @@ export async function addProjectFolder(projectId: string, path: string, hostId?:
 		if (code !== "PROJECT_REPO_NAME_TAKEN" || attempt >= MAX_NAME_ATTEMPTS) throw error;
 	}
 }
+
+/** The repos inside a folder the daemon refused for holding them (REPO_FOLDER_NESTED_REPOS), by path on that machine. */
+export function nestedReposOf(error: unknown): string[] | undefined {
+	if (apiErrorCode(error) !== "REPO_FOLDER_NESTED_REPOS") return undefined;
+	const repos = apiErrorDetails(error)?.repos;
+	return Array.isArray(repos) && repos.length > 0 && repos.every((repo) => typeof repo === "string") ? repos : undefined;
+}

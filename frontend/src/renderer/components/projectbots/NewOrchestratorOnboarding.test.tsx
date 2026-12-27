@@ -24,6 +24,7 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		readiness: {} as Record<string, object[] | "pending" | undefined>,
 		settings: {} as Record<string, object | "pending" | undefined>,
 		permissionModes: undefined as { modes: Map<string, string[]>; unavailable: Map<string, string> } | undefined,
+		githubAccounts: [] as { login: string; repos: { fullName: string; cloneUrl: string; private: boolean }[] }[],
 	},
 	navigate: vi.fn(),
 	create: vi.fn(),
@@ -88,6 +89,10 @@ vi.mock("../../hooks/useProviderConnections", () => ({
 	useProviderConnections: () => ({ isSuccess: state.agentsLoaded, isLoading: false, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }),
 }));
 vi.mock("../../lib/cloud-upgrade", () => ({ openCloudUpgrade: upgrade }));
+vi.mock("../../hooks/useHostGitHubRepos", async (importOriginal) => ({
+	hostGitHubRepoChoices: (await importOriginal<typeof import("../../hooks/useHostGitHubRepos")>()).hostGitHubRepoChoices,
+	useHostGitHubRepos: () => ({ data: state.githubAccounts }),
+}));
 vi.mock("../../hooks/useRepoSetup", () => ({ checkRepo: async (path: string, hostId?: string) => (await check(path, hostId), { ready: true }), isRepoFolderRefusal: (code?: string) => code === "REPO_FOLDER_NESTED_REPOS" }));
 vi.mock("../../lib/bridge", async (importOriginal) => {
 	const { aoBridge } = await importOriginal<typeof import("../../lib/bridge")>();
@@ -139,6 +144,7 @@ describe("NewOrchestratorOnboarding", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		check.mockReset();
+		state.githubAccounts = [];
 		window.localStorage.clear();
 		resetBotSetupCache();
 		state.cloud = true;
@@ -305,6 +311,37 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		expect(prepare).toHaveBeenCalledWith("https://github.com/OrchestratorInc/agent-orchestrator.git", "~/ao/projects", expect.any(Function));
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web", "/Users/me/ao/projects/agent-orchestrator"]);
+	});
+
+	it("picks a repo from the machine's GitHub accounts and clones it there when Continue is pressed", async () => {
+		state.githubAccounts = [{ login: "me", repos: [{ fullName: "acme/api", cloneUrl: "https://github.com/acme/api.git", private: true }] }];
+		prepare.mockResolvedValue({ path: "/Users/me/ao/projects/api", remoteUrl: "" });
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Add from GitHub" }));
+		await userEvent.click(screen.getByRole("option", { name: "acme/api" }));
+		await userEvent.keyboard("{Escape}");
+		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
+		await next();
+		expect(prepare).toHaveBeenCalledWith("https://github.com/acme/api.git", "~/ao/projects", expect.any(Function));
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/web", "/Users/me/ao/projects/api"]);
+	});
+
+	it("offers the repos inside a folder that holds several, in its place", async () => {
+		chooseDirectories.mockResolvedValue(["/src/mono"]);
+		check.mockImplementation(async (path: string) => {
+			if (path === "/src/mono") throw { code: "REPO_FOLDER_NESTED_REPOS", message: "It holds other repos.", details: { repos: ["/src/mono/api", "/src/mono/web"] } };
+		});
+		await start();
+		await next();
+		await next();
+		await userEvent.click(screen.getByRole("button", { name: "Add a local folder" }));
+		expect(await screen.findByText("mono holds other repos")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Add the repos inside" }));
+		expect(screen.queryByRole("checkbox", { name: "mono" })).toBeNull();
+		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "web" })).toBeChecked();
 	});
 
 	it("asks a signed-out user to sign in on the repos step before Cloud can make it", async () => {

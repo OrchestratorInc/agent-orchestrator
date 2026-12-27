@@ -1604,7 +1604,7 @@ export interface paths {
         /** @description Every repository the project's sessions check out, its main one first, as one list. Empty for a project with no repository. */
         get: operations["listProjectRepositories"];
         put?: never;
-        /** @description Add one repository the organization's GitHub App grants. The first repository a project without one gains becomes its main repository (the project is laid out as a workspace from then on); later ones are additional repositories. A repository may be granted through any of the GitHub App's installations, not only the main one's. Repositories decide what every session checks out, so only the owner of a private orchestrator or an organization owner or admin may add one (403 admin_required). A repository already in the project is refused with 409 repository_already_added; one past the limit with 422 validation_error; one the organization does not grant with 404. Sessions already running keep their checkouts. */
+        /** @description Add one repository: by id, one the organization's GitHub App grants; by URL, also a public one or one the person's stored GitHub token reaches, which its sessions read without the App (422 repository_not_accessible when neither reaches it). The first repository a project without one gains becomes its main repository (the project is laid out as a workspace from then on); later ones are additional repositories, except that a granted repository takes the place of a main one the App does not grant. A repository may be granted through any of the GitHub App's installations, not only the main one's. Repositories decide what every session checks out, so only the owner of a private orchestrator or an organization owner or admin may add one (403 admin_required). A repository already in the project is refused with 409 repository_already_added; one past the limit with 422 validation_error; one the organization does not grant with 404. Sessions already running keep their checkouts. */
         post: operations["addProjectRepository"];
         delete?: never;
         options?: never;
@@ -7922,9 +7922,12 @@ export interface components {
             project: components["schemas"]["Project"];
             repositories: components["schemas"]["ProjectRepositoryEntry"][];
         };
+        /** @description Exactly one of githubRepositoryId and url. */
         AddProjectRepositoryInput: {
             /** @description A repository the organization's GitHub App grants (GET .../github/repositories). */
-            githubRepositoryId: string;
+            githubRepositoryId?: string;
+            /** @description A GitHub repository URL. A repository the organization grants is added as by its id; any other must be public, or reachable with the person's stored GitHub token, and its sessions read it without the GitHub App. */
+            url?: string;
         };
         EnsureChatOrchestratorInput: {
             harness?: string;

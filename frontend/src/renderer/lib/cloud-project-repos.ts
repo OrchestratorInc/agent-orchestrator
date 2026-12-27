@@ -10,6 +10,9 @@
 //   by side in one folder, where the agent starts, like a local workspace. Its
 //   first repository is the project's main one only for authorization.
 
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import type { CloudCpClient } from "./cloud-cp/client";
+import { CloudCpError } from "./cloud-cp/errors";
 import type { CloudCpAgentStartsIn, CloudCpProject, CloudCpProjectRepo } from "./cloud-cp/types";
 
 export const STANDALONE_REPOSITORY_HOST = "scratch.ao.local";
@@ -360,4 +363,28 @@ export function normalizeWorkingDirectory(value: string): string {
 /** UTF-8 byte length, for the 16 KB rules limit. */
 export function utf8Bytes(text: string): number {
 	return new TextEncoder().encode(text).length;
+}
+
+/**
+ * Adds a repository the organization's GitHub App doesn't grant by its URL: a
+ * public one, or one the person's GitHub token reaches. A control plane from
+ * before adding by URL refuses the request body; it is told as before.
+ */
+export async function addCloudRepositoryByUrl(client: Pick<CloudCpClient, "addProjectRepositoryByUrl">, orgId: string, projectId: string, url: string) {
+	try {
+		return await client.addProjectRepositoryByUrl(orgId, projectId, url);
+	} catch (error) {
+		if (error instanceof CloudCpError && error.code === "invalid_request") {
+			throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
+		}
+		throw error;
+	}
+}
+
+/** A GitHub repository typed or pasted into a picker's search (a URL or owner/name) that the list doesn't hold, to add by its URL. */
+export function typedGitHubRepository(query: string, listed: readonly { url: string }[]): { url: string; fullName: string; owner: string; isPrivate: boolean } | undefined {
+	const value = query.trim();
+	const fullName = gitHubFullName(value) ?? (/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(value) ? value.replace(/\.git$/i, "") : undefined);
+	if (!fullName || listed.some((repo) => sameRepository(repo.url, fullName))) return undefined;
+	return { url: canonicalGitHubUrl(fullName), fullName, owner: fullName.split("/")[0]!, isPrivate: false };
 }

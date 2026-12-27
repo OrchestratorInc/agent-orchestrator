@@ -17,7 +17,7 @@ import { gitHubFullNameFromRemote } from "../../lib/cloud-folder-upload";
 import { ORCHESTRATORS_FEATURE, cloudMeQueryKey } from "../../lib/cloud-offering";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { queryClient } from "../../lib/query-client";
-import { checkRepos, repoFailuresText } from "../../lib/repo-add";
+import { checkRepos, nestedReposOf, repoFailuresText } from "../../lib/repo-add";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { sameRepository } from "../../lib/cloud-project-repos";
 import { repositoryOwnerAvatar } from "../../lib/repository-avatar";
@@ -30,6 +30,8 @@ import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { BotRepoSetupQueue, type BotRepoToSetUp } from "../bots/BotRepoSetup";
 import { cloudReposProblem, useCloudRepoSources } from "../bots/CloudRepoSources";
+import { NestedReposOffer } from "../bots/NestedReposOffer";
+import { hostGitHubRepoChoices, useHostGitHubRepos } from "../../hooks/useHostGitHubRepos";
 import { RepoMultiPicker } from "../bots/RepoMultiPicker";
 import { cloneParentKey, clonePhaseKeys, joinCloneDestination, lastCloneParent, repositoryNameFromGitUrl } from "../CloneRepositoryDialog";
 import { GitHubIcon } from "../GitHubIcon";
@@ -240,6 +242,8 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	// What each row is doing while Continue clones it, or why it can't join.
 	const [rowStatus, setRowStatus] = useState<Record<string, string>>({});
 	const [blocked, setBlocked] = useState<Record<string, string>>({});
+	// Folders refused for holding several repos, with the repos inside each.
+	const [nested, setNested] = useState<Record<string, string[]>>({});
 	const [working, setWorking] = useState(false);
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
 	const [stepError, setStepError] = useState<string>();
@@ -283,11 +287,15 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		const current = () => checkSeq.current[path] === seq && machine.current === hostId;
 		void checkRepo(path, hostId).then(
 			() => {
-				if (current()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
+				if (!current()) return;
+				setBlocked(({ [path]: _cleared, ...rest }) => rest);
+				setNested(({ [path]: _cleared, ...rest }) => rest);
 			},
 			(err: unknown) => {
 				if (!current() || !isRepoFolderRefusal(apiErrorCode(err))) return;
 				setBlocked((now) => ({ ...now, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+				const inside = nestedReposOf(err);
+				setNested(({ [path]: _cleared, ...rest }) => (inside ? { ...rest, [path]: inside } : rest));
 				if (justAdded) update({ localPicked: (latest.current.localPicked ?? []).filter((item) => item !== path) });
 			},
 		);
@@ -310,6 +318,20 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			localPicked: localPicked.includes(repo.key) ? localPicked : [...localPicked, repo.key],
 		});
 		setAdding(false);
+	};
+	// The repositories of the GitHub accounts gh is signed in to on the machine it is made on, cloned there.
+	const github = useHostGitHubRepos(hostId, !cloud && hostReady);
+	const githubRepos = useMemo(() => hostGitHubRepoChoices(github.data ?? []), [github.data]);
+	const githubPicked = added.flatMap((repo) => (repo.clone && localPicked.includes(repo.key) ? [repo.clone.url] : []));
+	const toggleGitHubRepo = (repoUrl: string, on: boolean) => {
+		if (on) {
+			const name = repositoryNameFromGitUrl(repoUrl);
+			if (name) addLocal({ key: `clone:${repoUrl}`, name, clone: { url: repoUrl, parent: cloneParent } });
+			return;
+		}
+		const now = latest.current;
+		const keys = (now.added ?? []).filter((repo) => repo.clone && sameRepository(repo.clone.url, repoUrl)).map((repo) => repo.key);
+		update({ added: (now.added ?? []).filter((repo) => !keys.includes(repo.key)), localPicked: (now.localPicked ?? localPicked).filter((key) => !keys.includes(key)) });
 	};
 	const repoName = repositoryNameFromGitUrl(url.trim());
 	const addClone = () => {
@@ -336,6 +358,13 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		setAdding(false);
 		setQuery("");
 		fresh.forEach((path) => checkFolder(path, true));
+	};
+	const addNested = (folder: string, repos: string[]) => {
+		const now = latest.current;
+		update({ added: (now.added ?? []).filter((item) => item.key !== folder), localPicked: (now.localPicked ?? localPicked).filter((item) => item !== folder) });
+		setBlocked(({ [folder]: _cleared, ...rest }) => rest);
+		setNested(({ [folder]: _cleared, ...rest }) => rest);
+		addFolders(repos);
 	};
 	const openLocalFolder = async () => {
 		if (hostId) {
@@ -370,6 +399,14 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	});
 
 	const busy = working || creating;
+	const githubRow = !cloud && githubRepos.length > 0 ? (
+		<RepoMultiPicker
+			trigger={<AddRow icon={<GitHubIcon className="size-icon-sm" />} label={t("projectBots.create.addFromGitHub")} disabled={busy || !hostReady} />}
+			repos={githubRepos}
+			picked={githubPicked}
+			onToggle={toggleGitHubRepo}
+		/>
+	) : null;
 	const waitingForAgent = !made && Boolean(agentPending);
 	// Signed in, the organization and its offering load after: until they do, a plan with orchestrators is not known to be missing.
 	// A failed lookup is not a missing plan: it asks to retry, never to upgrade.
@@ -563,13 +600,21 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						onToggle={(repoUrl, on) => update({ cloudPicked: on ? [...draft.cloudPicked, repoUrl] : draft.cloudPicked.filter((item) => !sameRepository(item, repoUrl)) })}
 					/>
 				) : (
-					<div className={REPO_ROW_CLASS}>
-						<RepoSlot><GitHubIcon className="size-icon-sm" /></RepoSlot>
-						<span className="flex-1 font-medium text-foreground">{t("report.github")}</span>
-						<Button variant="secondary" size="sm" disabled={sources.connecting} onClick={sources.connect}>
-							{t("projectBots.cloudRepos.connectGitHub")}
-						</Button>
-					</div>
+					<>
+						<div className={REPO_ROW_CLASS}>
+							<RepoSlot><GitHubIcon className="size-icon-sm" /></RepoSlot>
+							<span className="flex-1 font-medium text-foreground">{t("report.github")}</span>
+							<Button variant="secondary" size="sm" disabled={sources.connecting} onClick={sources.connect}>
+								{t("projectBots.cloudRepos.connectGitHub")}
+							</Button>
+						</div>
+						<RepoMultiPicker
+							trigger={<AddRow icon={<GitFork className="size-icon-sm" />} label={t("projectBots.cloudRepos.addByUrl")} disabled={busy || sources.busy} />}
+							repos={[]}
+							picked={draft.cloudPicked}
+							onToggle={(repoUrl, on) => update({ cloudPicked: on ? [...draft.cloudPicked, repoUrl] : draft.cloudPicked.filter((item) => !sameRepository(item, repoUrl)) })}
+						/>
+					</>
 				)}
 				{folderRow(sources.openFolder, busy || sources.busy)}
 			</>
@@ -662,6 +707,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			</div>
 		) : (
 			<>
+				{githubRow}
 				<AddRow icon={<GitFork className="size-icon-sm" />} label={t("projectBots.create.cloneFromUrl")} disabled={busy} onClick={() => setAdding(true)} />
 				{folderRow(() => void openLocalFolder(), busy || !hostReady, hostId ? t("bots.repos.openHostFolder", { host: hostLabel }) : undefined)}
 			</>
@@ -762,6 +808,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 								<span className="shrink-0 text-xs text-muted-foreground">{t("projectBots.create.reposSelected", { count: pickedLocalRows.length })}</span>
 							</div>
 						) : null}
+						{!cloud && !busy ? Object.entries(nested).filter(([folder]) => localRows.some((row) => row.path === folder)).map(([folder, repos]) => (
+							<div key={folder} className="mb-1">
+								<NestedReposOffer folder={folder} repos={repos} onAdd={(inside) => addNested(folder, inside)} onDismiss={() => setNested(({ [folder]: _cleared, ...rest }) => rest)} />
+							</div>
+						)) : null}
 						<div className={cn("flex flex-col", scrolls && (adding ? "max-h-31 overflow-y-auto" : "max-h-49 overflow-y-auto"))} data-repo-list="">
 							{rows}
 						</div>
