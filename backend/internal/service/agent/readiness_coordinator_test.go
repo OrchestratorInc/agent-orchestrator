@@ -1141,16 +1141,20 @@ func TestReadinessCoordinatorNormalWaitsForPresenceOnlyCheck(t *testing.T) {
 }
 
 func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclusive(t *testing.T) {
-	t.Parallel()
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	for _, tc := range []struct {
 		name     string
+		agent    string
 		inFlight bool
 		before   ports.AgentAuthStatus
+		recheck  error
 		want     domain.AgentAuthenticationState
 	}{
-		{"signed in", false, ports.AgentAuthStatusAuthorized, domain.AgentAuthenticationUnknown},
-		{"signed in, check in flight", true, ports.AgentAuthStatusAuthorized, domain.AgentAuthenticationUnknown},
-		{"signed out", false, ports.AgentAuthStatusUnauthorized, domain.AgentAuthenticationUnauthorized},
+		{"signed in", "autohand", false, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown},
+		{"signed in, check in flight", "autohand", true, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown},
+		{"signed out", "autohand", false, ports.AgentAuthStatusUnauthorized, nil, domain.AgentAuthenticationUnauthorized},
+		{"OpenCode 2 signed out", "opencode-v2", false, ports.AgentAuthStatusUnauthorized, context.DeadlineExceeded, domain.AgentAuthenticationUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1161,7 +1165,7 @@ func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclu
 				resolve: func(context.Context) (string, error) { return "/bin/autohand", nil },
 				auth: func(context.Context) (ports.AgentAuthStatus, error) {
 					if removed.Load() {
-						return ports.AgentAuthStatusUnknown, nil
+						return ports.AgentAuthStatusUnknown, tc.recheck
 					}
 					if hold.Load() {
 						close(started)
@@ -1171,11 +1175,12 @@ func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclu
 				},
 			}
 			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
-				Agents: []agentregistry.HarnessAgent{readinessHarness("autohand", "Autohand", agent)},
+				Agents: []agentregistry.HarnessAgent{readinessHarness(tc.agent, tc.agent, agent)},
 			})
+			coordinator.storeFingerprint = func(context.Context) string { return "unchanged" }
 			ensure := func() domain.AgentReadinessSnapshot {
 				t.Helper()
-				items, err := coordinator.Ensure(t.Context(), []string{"autohand"}, domain.AgentReadinessPurposeLaunch)
+				items, err := coordinator.Ensure(t.Context(), []string{tc.agent}, domain.AgentReadinessPurposeLaunch)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1184,7 +1189,7 @@ func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclu
 			hold.Store(inFlight)
 			first := make(chan error, 1)
 			go func() {
-				_, err := coordinator.Ensure(t.Context(), []string{"autohand"}, domain.AgentReadinessPurposeLaunch)
+				_, err := coordinator.Ensure(t.Context(), []string{tc.agent}, domain.AgentReadinessPurposeLaunch)
 				first <- err
 			}()
 			if inFlight {

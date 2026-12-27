@@ -976,7 +976,11 @@ func (c *readinessCoordinator) CredentialRemoved() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, entry := range c.entries {
-		entry.invalidate(readinessInvalidateAuthentication)
+		mode := readinessInvalidateAuthentication
+		if entry.snapshot.Authentication.State == domain.AgentAuthenticationUnauthorized {
+			mode = readinessRecheckAuthentication
+		}
+		entry.invalidate(mode)
 		entry.credentialRemoved = true
 	}
 }
