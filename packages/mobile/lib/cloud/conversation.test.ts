@@ -6,6 +6,8 @@ import { retryableTurnIds } from "../chat/turnRetry";
 import { groupConversationByTurn, nextPageSeams, type PageSeams, queuedConversationMessages, readableConversationItems } from "../chat/timelineModel";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
+import { waitsOnReader } from "../chat/liveStep";
+import { questionInChat } from "../chat/orchestratorQuestion";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -493,21 +495,19 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 			.toEqual(["Order", "Let me ask.", "card resolved", "Tea.", "card resolved", "Noted."]);
 	});
 
-	it("leaves an open card last and puts it where it was asked once answered", () => {
-		const open = [...prompt("t1", "Order"), ask("t1"), reply("t1", "a", "Tell me when ready."), end("t1")];
-		expect(groupsOf(numbered(open)).rows).toEqual(["Order", "Tell me when ready.", "card pending"]);
-		expect(groupsOf(numbered([...open, ...prompt("t2", "Tea"), answer("t1"), reply("t2", "b", "Tea it is.")])).rows)
-			.toEqual(["Order", "card resolved", "Tell me when ready.", "Tea", "Tea it is."]);
-	});
-
-	it("gives what the agent wrote before the answer a row of its own, so the card lands above it and not in it", () => {
+	it("draws an open card where it was asked and answers it in place", () => {
 		const open = [...prompt("t1", "Order"), ask("t1"), reply("t1", "a", "Tell me when ready."), end("t1")];
 		const before = groupsOf(numbered(open));
 		const after = groupsOf(numbered([...open, ...prompt("t2", "Tea"), answer("t1"), reply("t2", "b", "Tea it is.")]));
-		expect(before.groups).toEqual([["Order"], ["Tell me when ready."], ["card pending"]]);
-		expect(after.groups).toEqual([["Order", "card resolved"], ["Tell me when ready."], ["Tea", "Tea it is."]]);
-		expect(after.keys.slice(0, 2)).toEqual(before.keys.slice(0, 2));
-		expect(groupsOf(numbered(held)).groups).toEqual([["Order", "Let me ask.", "card resolved", "Tea."]]);
+		expect(before.groups).toEqual([["Order", "card pending", "Tell me when ready."]]);
+		expect(after.groups).toEqual([["Order", "card resolved", "Tell me when ready."], ["Tea", "Tea it is."]]);
+		expect(after.keys.slice(0, 1)).toEqual(before.keys);
+	});
+
+	it("asks the newest open card in the chat, and holds up neither its turn nor the live row", () => {
+		const running = cloudConversationSnapshot({ ...session(), kind: "orchestrator" } as CloudSession, numbered([...prompt("t1", "Order"), ask("t1"), ask("t1", "q2")]));
+		expect(questionInChat(running, true)?.requestId).toBe("q2");
+		expect(waitsOnReader(running.items)).toBe(false);
 	});
 
 	it("puts a wake's card before what the wake told, and still hides the wake's own text", () => {
@@ -517,6 +517,7 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 			event("chat.activity", { turnId: "w", activity: { id: "m", kind: "system", summary: "Tea.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Tea." } } } }),
 			event("chat.activity", { activity: { id: "n", kind: "system", summary: "All done.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "All done." } } } }),
 		];
+		expect(groupsOf(numbered(wake.slice(0, 4))).rows).toEqual(["card pending"]);
 		expect(groupsOf(numbered(wake)).rows).toEqual(["card resolved", "Tea.", "All done."]);
 	});
 

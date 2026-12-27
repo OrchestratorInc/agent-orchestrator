@@ -279,6 +279,8 @@ export type ActivityDetail = {
 	tokensReclaimed?: number;
 	contextWindow?: number;
 	inputMode?: "form" | "url";
+	/** The question outlives the turn that asked it. */
+	inputAsync?: boolean;
 	message?: string;
 	schema?: {
 		title?: string;
@@ -309,9 +311,7 @@ export type ConversationActivity = {
 	providerItemId?: string;
 	decisions?: DecisionOption[];
 	inputResponse?: InputResponse;
-	/** The turn that asked a question which outlives it, and so carries no turnId. */
-	askedInTurnId?: string;
-	/** Where in the conversation that question was answered. */
+	/** Where in the conversation an async question was answered. */
 	answeredSequence?: number;
 	createdAt: string;
 };

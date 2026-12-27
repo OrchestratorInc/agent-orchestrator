@@ -219,19 +219,8 @@ export function groupConversationByTurn(
 		const seam = seams.has(item.id);
 		const turnId = drawnTurnId(item, carried);
 		if (!turnId) {
-			const askedIn = item.kind === "activity" && item.status !== "pending" ? item.askedInTurnId : undefined;
-			const asking = askedIn ? byTurn.get(askedIn) : undefined;
-			if (asking && !seam) {
-				asking.items.push(item);
-				continue;
-			}
-			if (askedIn) {
-				// None of its turn is drawn above it: it goes just before what the turn says next.
-				groups.push({ key: `loose-${item.sequence}`, anchor: asking?.anchor ?? turns.get(askedIn)?.anchorSequence ?? firstSequence.get(askedIn) ?? item.sequence, items: [item] });
-				continue;
-			}
 			const previous = groups.at(-1);
-			if (previous && !previous.turnId && !seam && previous.anchor === previous.items[0].sequence) previous.items.push(item);
+			if (previous && !previous.turnId && !seam) previous.items.push(item);
 			else groups.push({ key: `loose-${item.sequence}`, anchor: item.sequence, items: [item] });
 			continue;
 		}
@@ -254,8 +243,7 @@ export function groupConversationByTurn(
 	groups.sort((left, right) => left.anchor - right.anchor);
 	// The plan draws under the turn's last rows, below any seam.
 	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
-	const asked = items.filter((item): item is ConversationActivity => item.kind === "activity" && item.askedInTurnId !== undefined);
-	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group), writtenBeforeAnswers(group, asked)));
+	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group)));
 	const replyStartFor = indexSplitReplies(snapshot.items);
 	for (const part of parts) part.replyStart = replyStartFor(part.items);
 	return mergeQueuedPullRequestFeedback(parts);
@@ -357,21 +345,6 @@ function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): Conversati
 }
 
 /**
- * Where a turn's words after a question, but before its answer, begin. They get
- * a row of their own: the list holds rows in place, not what is inside them,
- * and the answered card goes in above these words.
- */
-function writtenBeforeAnswers(group: ConversationGroup, asked: readonly ConversationActivity[]): ReadonlySet<number> {
-	const starts = new Set<number>();
-	for (const question of asked) {
-		if (question.askedInTurnId !== group.turnId) continue;
-		const index = group.items.findIndex((item) => item.sequence > question.sequence && !(item.kind === "activity" && item.askedInTurnId));
-		if (index > 0 && group.items[index].sequence < (question.answeredSequence ?? Infinity)) starts.add(index);
-	}
-	return starts;
-}
-
-/**
  * A steer is the person speaking, so it opens a new visual turn even though the
  * provider keeps running the same one, as on the desktop: the work before it
  * settles into its own "Worked for" row instead of folding the steer away with
@@ -379,7 +352,7 @@ function writtenBeforeAnswers(group: ConversationGroup, asked: readonly Conversa
  * carries the real turn's live state, outcome, actions and plan. A steer another
  * session or a labelled automation sent stays in the work (isAutomationSteer).
  */
-function splitAtSteers(group: ConversationGroup, cutAt: string | undefined, writtenBeforeAnswer: ReadonlySet<number>): ConversationGroup[] {
+function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGroup[] {
 	const turn = group.turn;
 	if (!turn) return [group];
 	if (turn.state === "queued") return [{ ...group, endsTurn: true, sourceTurn: turn }];
@@ -399,7 +372,6 @@ function splitAtSteers(group: ConversationGroup, cutAt: string | undefined, writ
 			}
 			continue;
 		}
-		if (writtenBeforeAnswer.has(index)) starts.push(index);
 		if (!isHumanItem(item) && !isEmptyAssistantPlaceholder(item)) {
 			segmentHasWork = true;
 		}
@@ -420,7 +392,7 @@ function splitAtSteers(group: ConversationGroup, cutAt: string | undefined, writ
 		const items = group.items.slice(from, to);
 		const last = to === group.items.length && ends;
 		const part: ConversationGroup = {
-			key: opens(from) ? group.key : isHumanSteer(items[0]) ? `${group.key}:steer:${steerKey(items[0])}` : `${group.key}:after:${items[0].id}`,
+			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
 			turnId: group.turnId,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,
