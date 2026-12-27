@@ -23,21 +23,22 @@ describe("agentAccountProviderFor", () => {
 
 	it("leaves out a device-only provider, whose own login is the only one it has", () => {
 		expect(agentAccountProviderFor("opencode")).toBeNull();
+		expect(agentAccountProviderFor("perplexity")).toBeNull();
 	});
 });
 
 describe("agentAccountProviderHarness", () => {
 	it("is the harness each provider's accounts sign in, the inverse of agentAccountProviderFor", () => {
-		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode", grok: "grok" });
+		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy", opencode: "opencode", grok: "grok", perplexity: "perplexity" });
 		for (const [provider, harness] of Object.entries(agentAccountProviderHarness)) {
-			expect(agentAccountProviderFor(harness)).toBe(provider === "opencode" || provider === "grok" ? null : provider);
+			expect(agentAccountProviderFor(harness)).toBe(provider === "opencode" || provider === "grok" || provider === "perplexity" ? null : provider);
 		}
 	});
 });
 
 describe("agentAccountProviderNames", () => {
 	it("names each provider as people know it", () => {
-		expect(agentAccountProviderNames).toEqual({ claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode", grok: "Grok" });
+		expect(agentAccountProviderNames).toEqual({ claude: "Claude Code", codex: "Codex", agy: "AGY", opencode: "OpenCode", grok: "Grok", perplexity: "Perplexity" });
 	});
 });
 

@@ -128,6 +128,29 @@ text of a question, and adds the terminal turns that came after them. The
 device note is left out of what Chat shows, and the remembered device id
 survives the switch.
 
+## Plan limits
+
+Usage → Limits and Settings → Agents → Perplexity show the plan's included
+usage. AO reads it by running the user's own CLI: `perplexity account status
+--json` for the email and plan, then `perplexity computer usage --json`. AO
+never reads, copies or changes the CLI's saved login. The CLI may renew it
+itself, as it does whenever it runs.
+
+- The command is documented; its JSON fields are not. They were published by a
+  maintainer in perplexityai/perplexity#4 for 2026.12.23 and later: `included`
+  with `kind`, `percent_used`, `percent_left` and `resets_at`, optional
+  `instant` and `higher_modes` objects of the same shape, and `included_error`.
+- Only paid Consumer Pro includes weekly usage. For other plans `included` is
+  `null`, shown as a plan without usage limits.
+- A failed read, an unknown shape or a window past its reset is an error, never
+  a number. Earlier numbers stay with the time they were read.
+- Exit status 3 is signed out, 4 an expired sign-in, 6 no CLI access, and 2 or 8
+  a CLI too old to report limits.
+- Reads are cached for five minutes and run with `PERPLEXITY_CLI_LOG=off`,
+  `DO_NOT_TRACK=1` and `PERPLEXITY_CLI_DISABLE=telemetry,update-check,browser`.
+- The account only reports limits. It has no entry in `AgentHarnessFor`, so no
+  session is bound to it and its state never blocks a launch.
+
 ## Limits
 
 - **Shell commands run without asking**, in the terminal and in Chat, whatever
@@ -138,6 +161,9 @@ survives the switch.
   restrictions are refused.
 - A restored terminal session keeps the model it started with.
 - Perplexity reports credits, not tokens, so AO shows no token usage.
+- Plan limits cover the included usage only. AO shows no credit balance: the CLI
+  has reported 0 for accounts that still had promotional credits
+  (perplexityai/perplexity#7).
 - A command that changed folder more than once before it started is not found by
   Kill. macOS uses `kern.procargs2` for the lookup, which was not tested live.
 - On Windows, commands already running when a session is killed run to their end.

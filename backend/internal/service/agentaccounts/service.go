@@ -580,7 +580,7 @@ func (s *Service) needsReadingLocked(id string, refresh bool) bool {
 		if r.resetBy(now) {
 			return true
 		}
-	case r.identityErr == "" && r.limitsErr == "" && r.limits != nil:
+	case r.identityErr == "" && r.limitsErr == "" && r.limits != nil && !r.limits.NoPlanLimits:
 		ttl = retryEmptyAfter
 	}
 	return now.Sub(r.at) >= ttl

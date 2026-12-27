@@ -110,7 +110,7 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 				const countdown = formatCountdown(window.resetsAt, now);
 				return <LimitWindowRow key={window.id} window={window} label={window.label} observedAt={fetchedAt} harness={harness} now={now} resets={countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""} />;
 			})}
-			{windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
+			{windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{account.limits?.noPlanLimits ? t("usage.limits.noPlanLimits", { agent: agentAccountProviderNames[account.provider] }) : t("usage.limits.noWindows")}</p> : null}
 		</>
 	);
 }

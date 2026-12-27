@@ -17,10 +17,12 @@ const (
 	AgentAccountProviderOpencode AgentAccountProvider = "opencode"
 	// AgentAccountProviderGrok only shows the computer's own plan limits; no harness runs on its accounts.
 	AgentAccountProviderGrok AgentAccountProvider = "grok"
+	// AgentAccountProviderPerplexity only shows the computer's own plan limits; no harness runs on its accounts.
+	AgentAccountProviderPerplexity AgentAccountProvider = "perplexity"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderOpencode, AgentAccountProviderGrok}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderOpencode, AgentAccountProviderGrok, AgentAccountProviderPerplexity}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -229,6 +231,8 @@ type AgentLimitReading struct {
 // subscription limits. AO never reads the account's token to get it.
 type AgentAccountLimits struct {
 	Windows []AgentAccountLimitWindow `json:"windows"`
+	// NoPlanLimits is set when the provider answered that the plan has no usage limits.
+	NoPlanLimits bool `json:"noPlanLimits,omitempty"`
 	// AutoResumeResetsAt is present only when native rolling limits identify an
 	// unambiguous future deadline. Nil does not establish available capacity.
 	AutoResumeResetsAt *time.Time `json:"-"`

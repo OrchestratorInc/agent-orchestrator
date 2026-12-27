@@ -100,7 +100,8 @@ func TestAgentAccountsListNamesTheSameLogin(t *testing.T) {
 }
 
 // Each account names the harness it runs, so a client can match a session to
-// its accounts without its own list of providers.
+// its accounts without its own list of providers. Perplexity's only reports
+// limits: naming a harness would offer it as an account to start sessions on.
 func TestAgentAccountsListNamesTheHarness(t *testing.T) {
 	var views []agentaccounts.AccountView
 	for _, p := range domain.AgentAccountProviders {
@@ -125,7 +126,8 @@ func TestAgentAccountsListNamesTheHarness(t *testing.T) {
 	}
 	for _, account := range out.Accounts {
 		want, ok := domain.AgentHarnessFor(domain.AgentAccountProvider(account.Provider))
-		if ok != (account.Provider != string(domain.AgentAccountProviderGrok)) || account.Harness != string(want) {
+		limitsOnly := account.Provider == string(domain.AgentAccountProviderGrok) || account.Provider == string(domain.AgentAccountProviderPerplexity)
+		if ok == limitsOnly || account.Harness != string(want) {
 			t.Fatalf("%s account harness = %q, want %q", account.Provider, account.Harness, want)
 		}
 	}
