@@ -1669,7 +1669,11 @@ func (s *Service) runsBinaryWrittenSince(ctx context.Context, target Target, sin
 	if err != nil {
 		return false
 	}
-	info, err := os.Stat(verified.ResolvedPath)
+	installed, ok := installedCLI(verified.ResolvedPath)
+	if !ok {
+		return false
+	}
+	info, err := os.Stat(installed)
 	return err == nil && !info.ModTime().Before(since)
 }
 
