@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
+vi.mock("electron", () => ({ app: { getVersion: () => "0.16.2" }, ipcMain: { handle: vi.fn(), on: vi.fn() } }));
 const { tokenMock, credentialMock, deletedMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn(), deletedMock: vi.fn() }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock, signOutDeletedCloudAccount: deletedMock }));
 

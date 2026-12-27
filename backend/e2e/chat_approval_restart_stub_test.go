@@ -95,7 +95,10 @@ func TestFakeApprovalACP(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
+// useFakeApprovalAgent puts an opencode shim running TestFakeApprovalACP first on PATH and
+// returns the log of the provider calls it gets.
+func useFakeApprovalAgent(t *testing.T) string {
+	t.Helper()
 	binDir := t.TempDir()
 	testBinary, err := os.Executable()
 	if err != nil {
@@ -112,6 +115,11 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	t.Setenv("AO_E2E_FAKE_APPROVAL_ACP", "1")
 	callsPath := filepath.Join(t.TempDir(), "provider-calls.log")
 	t.Setenv("AO_E2E_ACP_CALLS", callsPath)
+	return callsPath
+}
+
+func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
+	callsPath := useFakeApprovalAgent(t)
 
 	dataDir := t.TempDir()
 	d := startDaemon(t, dataDir)
