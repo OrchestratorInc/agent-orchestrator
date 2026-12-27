@@ -3269,9 +3269,9 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 	font-size: inherit;
 	line-height: 1.125rem;
 }
-.chat-md-small [data-chat-chip] :is(svg, img, [data-link-favicon]) {
-	width: 0.75rem;
-	height: 0.75rem;
+.chat-md-small :is([data-link-chip], [data-pr-chip]) :is(svg, img, [data-link-favicon]) {
+	width: var(--size-icon-xs);
+	height: var(--size-icon-xs);
 }
 
 /* Markdown set in small text (a plan's explanation, the question dock's notes): its code
