@@ -20,6 +20,8 @@ export interface UsageLimitNoticeProps {
 	pending?: boolean;
 	/** Prevents starting work; cancellation only waits for an in-flight request. */
 	disabled?: boolean;
+	/** A settings write only blocks immediate dispatch. The timer belongs to the held turn. */
+	resumeDisabled?: boolean;
 	error?: string;
 	/** Another way forward, said before the controls. Left out once a resume is scheduled: the user chose to wait. */
 	hint?: ReactNode;
@@ -80,6 +82,7 @@ export function UsageLimitNotice({
 	onAutoResumeChange,
 	pending = false,
 	disabled = false,
+	resumeDisabled = false,
 	error,
 	hint,
 	className,
@@ -137,7 +140,7 @@ export function UsageLimitNotice({
 				<Button
 					loading={pending} loadingLabel={t("settings.harness.working")}
 					type="button" size="sm" variant="primary" onClick={onResume}
-					disabled={disabled}
+					disabled={disabled || resumeDisabled}
 				>
 					<Play aria-hidden="true" className="size-icon-sm" />
 					{resumeOn ? t("chat.usageLimit.resumeOn", { name: resumeOn }) : t("chat.usageLimit.resume")}

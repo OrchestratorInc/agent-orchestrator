@@ -1168,16 +1168,19 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return agentModelDisplayLabel(currentHarness, choiceName ?? catalogName ?? pendingCurrentModelId);
 	}, [currentHarness, currentModelOption?.choices, models, pendingCurrentModelId, pendingSwitch]);
 	const limitedTurn = latestSettledTurn?.usageLimit ? latestSettledTurn : undefined;
-	const [limitBaseline, setLimitBaseline] = useState<{ turnId: string; model?: string }>();
 	const defaultedTurnId = limitedTurn && !limitedTurn.model ? limitedTurn.id : undefined;
 	const modelReady = !settingsLoading && targetChatControllerReady && !controllerTransitioning &&
 		!configOptions.pending && !commands.choosingSettings && !snapshot?.settingsUnconfirmed;
-	useEffect(() => {
-		if (!defaultedTurnId || !modelReady) return;
-		setLimitBaseline((current) => current?.turnId === defaultedTurnId ? current : { turnId: defaultedTurnId, model: liveModel });
-	}, [defaultedTurnId, liveModel, modelReady]);
+	// Reopening the same held turn must not make the new choice its original model.
+	const limitBaseline = useQuery({
+		queryKey: ["chat-limit-model", uiSessionId, defaultedTurnId],
+		enabled: Boolean(defaultedTurnId && modelReady),
+		initialData: defaultedTurnId && modelReady ? { model: liveModel } : undefined,
+		queryFn: () => ({ model: liveModel }),
+		staleTime: "static",
+	}).data;
 	const movedModel = limitedTurn && liveModel && (limitedTurn.model ? limitedTurn.model !== liveModel
-		: limitBaseline?.turnId === limitedTurn.id && limitBaseline.model !== liveModel);
+		: limitBaseline && limitBaseline.model !== liveModel);
 	const resumeOn = pendingSwitch ? agentLabel(pendingSwitch.harness) : movedModel ? pendingModelLabel : undefined;
 	const sameAgentPendingDiff = Boolean(
 		runningTurn &&
@@ -1684,13 +1687,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				customEndpointCatalog={customEndpointCatalog}
 				onChooseSettings={hasProviderMode ? undefined : commands.chooseSettings}
 				// A Scratchpad session has no project to remember a mode for.
-				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || (can(renderSnapshot, "config_options") && !configOptions.loaded)
+				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || snapshot?.settingsUnconfirmed || (can(renderSnapshot, "config_options") && !configOptions.loaded)
 					? undefined : projectPermissions.remember}
 				rememberPermissionsPending={projectPermissions.pending}
 				rememberPermissionsError={projectPermissions.error}
 				rememberedPermissionMode={projectPermissions.savedMode}
 				appPermissionMode={projectPermissions.appMode}
-				onRememberForAllProjects={projectPermissions.rememberForAll}
+				onRememberForAllProjects={snapshot?.settingsUnconfirmed ? undefined : projectPermissions.rememberForAll}
 				configOptions={offeredConfigOptions}
 				onChooseConfigOption={configOptions.setOption}
 				configOptionPending={configOptions.pending || commands.choosingSettings}

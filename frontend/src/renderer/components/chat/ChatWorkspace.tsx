@@ -3055,7 +3055,8 @@ function ChatWorkspaceContent({
 						: undefined}
 					pending={retryControl.pending || retryControl.autoResumePending}
 					// A usage limit holds follow-ups in the queue until the failed turn resumes.
-					disabled={Boolean(durableTurn?.state === "running" || snapshot.settingsUnconfirmed || configOptionPending || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
+					disabled={Boolean(durableTurn?.state === "running" || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
+					resumeDisabled={snapshot.settingsUnconfirmed || configOptionPending}
 					error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 						(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
 					// Until an agent is picked, say that picking one is a way on.

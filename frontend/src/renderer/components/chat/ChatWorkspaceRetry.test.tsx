@@ -160,6 +160,16 @@ describe("ChatWorkspace retry", () => {
 		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeEnabled();
 	});
 
+	it.each([true, false])("can opt in at reset while manual retry waits for settings (pending %s)", async (pending) => {
+		const snapshot = { ...limitedSnapshot(), settingsUnconfirmed: !pending };
+		const retryControl = { retry: vi.fn(), resumeOn: "Mini", setAutoResume: vi.fn() };
+		render(<ChatWorkspace snapshot={snapshot} retryControl={retryControl} configOptionPending={pending} />);
+		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Auto-resume at reset" }));
+		expect(retryControl.setAutoResume).toHaveBeenCalledWith("turn-1", true);
+		expect(retryControl.retry).not.toHaveBeenCalled();
+	});
+
 	it("can schedule recovery at reset while follow-ups wait in the queue", async () => {
 		const snapshot = limitedSnapshot();
 		snapshot.turns.push({ id: "queued", state: "queued", requestedAt: new Date().toISOString() });

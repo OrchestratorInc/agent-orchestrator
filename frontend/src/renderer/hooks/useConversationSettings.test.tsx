@@ -4,15 +4,50 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatFixtureEmpty } from "../lib/chat-fixture";
 
-const { patch } = vi.hoisted(() => ({ patch: vi.fn() }));
+const { patch, get } = vi.hoisted(() => ({ patch: vi.fn(), get: vi.fn() }));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ PATCH: patch, GET: get }) }));
 vi.mock("../lib/api-client", () => ({
-	apiClient: { PATCH: patch },
+	getApiBaseUrl: () => "",
 	apiErrorMessage: () => "Failed", apiErrorCode: () => undefined,
 }));
-import { conversationQueryKey, useConversationCommands } from "./useConversation";
+import { applyConversationRows, conversationQueryKey, isLocalConversationRefreshing, refreshLocalConversationOnce, refreshRemoteConversation, useConversationCommands } from "./useConversation";
 
 describe("confirmed conversation settings", () => {
-	beforeEach(() => { patch.mockReset(); });
+	beforeEach(() => { patch.mockReset(); get.mockReset(); });
+
+	it.each([undefined, "remote"])("ignores stale settings from an open read and streamed updates across a lost write response (host %s)", async (host) => {
+		const client = new QueryClient();
+		const key = conversationQueryKey("session-a", host);
+		const snapshot = { ...chatFixtureEmpty, sessionId: "session-a", nativeForkAvailableAfterSequence: 0, settings: { model: "original" } };
+		client.setQueryData(key, { pages: [snapshot], pageParams: [undefined] });
+		const oldRead = Promise.withResolvers<unknown>();
+		const freshRead = Promise.withResolvers<unknown>();
+		get.mockReturnValueOnce(oldRead.promise).mockReturnValueOnce(freshRead.promise);
+		const wrapper = ({ children }: { children: ReactNode }) =>
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => useConversationCommands("session-a", host), { wrapper });
+		const refresh = async () => {
+			if (host) return refreshRemoteConversation(client, "session-a", host);
+			refreshLocalConversationOnce(client, "session-a");
+			await waitFor(() => expect(isLocalConversationRefreshing(client, "session-a")).toBe(false));
+		};
+		const stale = refresh();
+		patch.mockRejectedValueOnce(new TypeError("Connection lost"));
+		act(() => result.current.chooseSettings({ model: "picked" }));
+		await waitFor(() => expect(result.current.error).toBe("Failed"));
+		oldRead.resolve({ data: { ...snapshot, controller: "ready" } });
+		await stale;
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "picked" }, settingsUnconfirmed: true }] });
+		applyConversationRows(client, host, {
+			v: 1, sessionId: snapshot.sessionId, mode: "sync", set: { ...snapshot, controller: "ready", title: "Updated" },
+		});
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ title: "Updated", settings: { model: "picked" }, settingsUnconfirmed: true }] });
+		const fresh = host ? undefined : refresh();
+		freshRead.resolve({ data: { ...snapshot, controller: "ready", settings: { model: "accepted" } } });
+		await fresh;
+		await waitFor(() => expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "accepted" } }] }));
+		expect(client.getQueryData(key)).not.toMatchObject({ pages: [{ settingsUnconfirmed: true }] });
+	});
 
 	it.each([
 		{ first: { data: { model: "confirmed" } }, expected: "confirmed" },

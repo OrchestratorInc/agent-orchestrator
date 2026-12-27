@@ -1415,8 +1415,11 @@ describe("SessionChatSurface usage-limited chat", () => {
 		conversationState.snapshot = { ...conversationState.snapshot, settings: { model: "gpt-5.4-mini" } };
 		view.rerender(surface());
 		expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i);
+		view.unmount();
+		const reopened = render(surface());
+		expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i);
 		conversationState.snapshot = { ...conversationState.snapshot, turns: [{ ...limited, id: "another-turn" }] };
-		view.rerender(surface());
+		reopened.rerender(surface());
 		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
 	});
 
@@ -2729,6 +2732,17 @@ describe("controller catalogs during an interface handoff", () => {
 });
 
 describe("project remembering waits for provider permissions", () => {
+	it("does not offer to remember an approval mode until the save is confirmed", () => {
+		conversationState.snapshot = { capabilities: [], settings: { approvalMode: "auto" }, settingsUnconfirmed: true };
+		const client = new QueryClient();
+		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>;
+		const view = render(surface());
+		expect(screen.getByTestId("remember-available")).toHaveTextContent("false");
+		conversationState.snapshot = { ...conversationState.snapshot, settingsUnconfirmed: false };
+		view.rerender(surface());
+		expect(screen.getByTestId("remember-available")).toHaveTextContent("true");
+	});
+
 	it.each([undefined, "Catalog unavailable"])("withholds Remember when provider catalog is not known (%s)", (error) => {
 		conversationState.snapshot = { capabilities: ["config_options"] };
 		configState.error = error;
