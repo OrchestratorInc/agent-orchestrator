@@ -24,8 +24,12 @@ Each pairing code works once for one device and expires after 10 minutes. The sa
 
 **Can't scan?** Tap **Try again** or **Enter details manually**. Only pair with a computer you trust. Fill in **Name** and enter the pairing code in **Password**. Update older apps that still require a password.
 
+On the computer, **Settings → Mobile** shows a **Pairing code** and one **Address**. This can be the LAN address even with **Remote access on**. With **Use Tailscale** active, it's the `ts.net` URL.
+
+To list all available addresses, run `ao remote pair` on that computer. Use the **new pairing code** it prints with your chosen address.
+
 - **Plain HTTP on a trusted LAN** — Enter the computer's local address in **Host** and the displayed port in **Port**. The LAN port defaults to `3011` but can change. On the phone, `127.0.0.1` means the phone itself.
-- **Tailscale or managed HTTPS** — Paste the full HTTPS address into **Host** and leave **Port** blank. The app uses `443` for both the Tailscale `ts.net` URL and managed HTTPS addresses.
+- **Tailscale or managed HTTPS** — Paste the full HTTPS address into **Host** and leave **Port** blank to use `443`. Managed tunnel names typically end in `useao.dev` or `trycloudflare.com`.
 
 ## Test your iPhone off Wi-Fi
 
