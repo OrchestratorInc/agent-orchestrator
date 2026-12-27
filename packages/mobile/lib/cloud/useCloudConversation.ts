@@ -308,10 +308,11 @@ export function useCloudConversation(input: {
 	// them read-only and their turns run with them, as on the desktop.
 	const lockedSettings = useMemo(() => live && !live.canConfigure ? fromSessionChatSettings(live.chatSettings) : undefined, [live]);
 	const viewerUserId = live?.you || input.viewerUserId;
-	// The mode Cloud took from this phone, until the live state is read again.
-	const [taken, setTaken] = useState<{ live: CloudSessionLive; approvalMode?: CloudApprovalMode }>();
+	// The settings Cloud took from this phone, until the live state is read again.
+	const [taken, setTaken] = useState<{ live: CloudSessionLive; settings: CloudSessionChatSettings }>();
 	const canConfigure = live?.canConfigure === true;
-	const cloudApproval = taken && taken.live === live ? taken.approvalMode : live?.chatSettings?.approvalMode;
+	const cloudSettings = taken && taken.live === live ? taken.settings : live?.chatSettings;
+	const cloudApproval = cloudSettings?.approvalMode;
 	const sentApproval = useMemo(() => lastSentApproval(events, viewerUserId), [events, viewerUserId]);
 	const settingsOwner = `${orgId}/${sessionId}/${harness}`;
 	// The owner's mode follows them between devices: Cloud's, unless this phone's pick is still on its way there.
@@ -319,7 +320,7 @@ export function useCloudConversation(input: {
 	const kept = useMemo(() => {
 		if (!canConfigure || !harness || settingsRead !== settingsOwner) return keptSettings;
 		const pick = approvalPick(keptSettings);
-		if (pick.unsaved && !pick.unsaved.replaces && pickedBlind.current === settingsOwner) pick.unsaved = { replaces: cloudApproval ? [cloudApproval] : [] };
+		if (pick.unsaved && !pick.unsaved.replaces && pickedBlind.current === settingsOwner) pick.unsaved = { replaces: cloudApproval && cloudApproval !== pick.mode ? [cloudApproval] : [] };
 		return withApproval(keptSettings, settleCloudApproval(harness, pick, cloudApproval, sentApproval));
 	}, [canConfigure, cloudApproval, harness, keptSettings, sentApproval, settingsOwner, settingsRead]);
 	const ownSettings = useMemo((): CloudTurnSettings => {
@@ -779,8 +780,8 @@ export function useCloudConversation(input: {
 	const latest = useRef({ key: "", ready: false, kept, models, session, settings, sentApproval });
 	latest.current = { key: `${orgId}/${sessionId}`, ready: Boolean(live) && (settingsRead === settingsOwner || Boolean(lockedSettings)), kept, models, session, settings, sentApproval };
 	// The live state never came: messages go without waiting until it does.
-	const liveMissing = useRef(false);
-	if (live) liveMissing.current = false;
+	const liveMissing = useRef<string | undefined>(undefined);
+	if (live) liveMissing.current = undefined;
 	/**
 	 * The settings a message goes with. Until the live state says which mode
 	 * Cloud holds, one picked on another device would be missed and the turn
@@ -789,13 +790,13 @@ export function useCloudConversation(input: {
 	 */
 	const settingsToSend = useCallback(async () => {
 		const own = latest.current;
-		if (own.ready || own.kept.unsavedApproval || own.settings.plan || own.session?.isTerminated || liveMissing.current) return own;
+		if (own.ready || own.kept.unsavedApproval || own.settings.plan || own.session?.isTerminated) return own;
 		const shown = () => latest.current.key === own.key;
-		const ready = await cloudSettingsReady(() => !shown() || latest.current.ready || Boolean(latest.current.kept.unsavedApproval));
+		const ready = liveMissing.current !== own.key && await cloudSettingsReady(() => !shown() || latest.current.ready || Boolean(latest.current.kept.unsavedApproval));
 		if (!shown()) return own;
 		const now = latest.current;
 		if (ready || !now.session) return now;
-		liveMissing.current = true;
+		liveMissing.current = own.key;
 		const approvalMode = stricterApproval(now.session.harness, now.settings.approvalMode, now.sentApproval);
 		if (approvalMode === now.settings.approvalMode) return now;
 		setSettings((current) => withApproval(current, { mode: approvalMode }));
@@ -997,8 +998,8 @@ export function useCloudConversation(input: {
 		}));
 	}, [canConfigure, cloudApproval, harnessNow, kept, lockedSettings, models, orgId, ownSettings, session, sessionId, settingsOwner]);
 
-	const liveRef = useRef(live);
-	liveRef.current = live;
+	const liveRef = useRef({ live, settings: cloudSettings });
+	liveRef.current = { live, settings: cloudSettings };
 	const sharing = useRef<Promise<unknown>>(Promise.resolve());
 	// Shares the owner's choice until the server takes it: a refused write
 	// leaves everyone else on the old settings, so it is offered again, and the
@@ -1013,17 +1014,24 @@ export function useCloudConversation(input: {
 			if (cancelled) return undefined;
 			const now = liveRef.current;
 			const { approvalMode } = latest.current.settings;
-			const saved = pending.approvalOnly ? now?.chatSettings : undefined;
-			const shared = saved && Object.keys(saved).length ? { ...saved, ...(approvalMode ? { approvalMode } : {}) } : shareableRef.current({ ...pending.settings, approvalMode });
-			setFastLeftOut(pending.settings.fastMode && !shared.fastMode ? sessionKey : undefined);
-			return client.setSessionChatSettings(orgId, sessionId, shared).then(() => ({ live: now, approvalMode }));
+			const saved = pending.approvalOnly && now.settings && Object.keys(now.settings).length ? now.settings : undefined;
+			const shared = saved ? { ...saved, ...(approvalMode ? { approvalMode } : {}) } : shareableRef.current({ ...pending.settings, approvalMode });
+			if (!saved) setFastLeftOut(pending.settings.fastMode && !shared.fastMode ? sessionKey : undefined);
+			return client.setSessionChatSettings(orgId, sessionId, shared).then(() => ({ live: now.live, settings: shared }));
 		};
 		// One save at a time, so an older one never lands last.
 		const saving = sharing.current.then(share, share);
 		sharing.current = saving;
 		void saving.then((saved) => {
 			if (cancelled || !saved) return;
-			if (saved.live) setTaken({ live: saved.live, approvalMode: saved.approvalMode });
+			if (saved.live) setTaken({ live: saved.live, settings: saved.settings });
+			const { kept } = latest.current;
+			// A newer live state may hold another mode, so then the pick stays marked.
+			if (kept.unsavedApproval && kept.approvalMode === saved.settings.approvalMode && saved.live === liveRef.current.live) {
+				const settled = withApproval(kept, { mode: kept.approvalMode });
+				setSettings(settled);
+				if (settingsHarness.current) void writeSettings(settingsKey(orgId, sessionId, settingsHarness.current), settled).catch(() => {});
+			}
 			setSettingsShareError(undefined);
 			setUnshared((current) => (current === pending ? undefined : current));
 		}, (cause: unknown) => {

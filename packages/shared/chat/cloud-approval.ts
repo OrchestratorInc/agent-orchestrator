@@ -36,8 +36,10 @@ export function pickCloudApproval(previous: CloudApprovalPick, mode: CloudApprov
  */
 export function settleCloudApproval(harness: string, pick: CloudApprovalPick, cloud: CloudApproval | undefined, sent?: CloudApproval): CloudApprovalPick {
 	if (!cloud) return pick.mode || !sent ? pick : { mode: sent, unsaved: { replaces: [] } };
-	if (!pick.unsaved || !pick.mode || cloud === pick.mode) return { mode: cloud };
+	if (!pick.unsaved || !pick.mode) return { mode: cloud };
+	// Also a pick back to Cloud's mode: a save of the one between may still land.
 	if (pick.unsaved.replaces?.includes(cloud)) return pick;
+	if (cloud === pick.mode) return { mode: cloud };
 	return stricterApproval(harness, pick.mode, cloud) === pick.mode ? { mode: pick.mode, unsaved: { replaces: [cloud] } } : { mode: cloud };
 }
 

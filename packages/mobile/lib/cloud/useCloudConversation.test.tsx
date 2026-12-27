@@ -1168,6 +1168,64 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.sentMode()).toBeUndefined();
 	});
 
+	it("follows a stricter mode sent from another device while the live settings are still missing", async () => {
+		vi.useFakeTimers();
+		keep({ approvalMode: "bypass-permissions" });
+		const client = owner();
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
+		expect(client.sentMode()).toBe("bypass-permissions");
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" })]));
+		await act(async () => { await chat.refresh(); });
+		await act(async () => { sent = chat.send("again"); await vi.advanceTimersByTimeAsync(0); await sent; });
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it("keeps a model just saved when the mode is changed before Cloud's settings are read again", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ model: "opus", approvalMode: "default" }));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await settle();
+		await act(async () => { await chat.chooseSettings({ approvalMode: "auto" }); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", approvalMode: "auto" });
+	});
+
+	it("saves a missing mode without putting this phone's stored model and Fast mode over Cloud's", async () => {
+		keep({ model: "sonnet", fastMode: true, approvalMode: "accept-edits" });
+		const client = Object.assign(owner(), { listAgentModels: vi.fn(async () => ({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] })) });
+		await start(client);
+		await show(live({ model: "haiku", reasoningEffort: "low" }));
+		await settle();
+		expect(client.setSessionChatSettings.mock.calls).toEqual([["org", "s1", { model: "haiku", reasoningEffort: "low", approvalMode: "accept-edits" }]]);
+	});
+
+	it("keeps a pick back to Cloud's mode marked until the save before it is undone", async () => {
+		const stored = keep();
+		const answers: (() => void)[] = [];
+		const client = owner();
+		client.setSessionChatSettings.mockImplementation((_org, _session, chatSettings) => new Promise((resolve) => { answers.push(() => resolve({ chatSettings })); }));
+		await start(client);
+		await show(live({ approvalMode: "default" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "default" }); });
+		await settle();
+		// Closed now, the first save still lands: the next open must know the pick replaces it.
+		expect(stored()).toEqual({ approvalMode: "default", unsavedApproval: { replaces: ["default", "bypass-permissions"] } });
+		await act(async () => { answers[0]?.(); });
+		await settle();
+		await act(async () => { answers[1]?.(); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { approvalMode: "default" });
+		expect(stored()).toEqual({ approvalMode: "default" });
+	});
+
 	it("never saves the old agent's mode for the agent switched to", async () => {
 		keep({ approvalMode: "bypass-permissions" });
 		const client = owner();

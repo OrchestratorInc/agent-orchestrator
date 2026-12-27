@@ -4414,7 +4414,7 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(chat()?.onSend).toBeTypeOf("function"));
 			await waitFor(() => expect(cloudMocks.listChatEvents).toHaveBeenCalled());
 			await waitFor(() => expect(queryClient.isFetching({ queryKey: ["cloud-chat-events"] })).toBe(0));
-			return { ...view, show: async (next: CloudCpSessionLive | undefined, provider?: string) => {
+			return { ...view, queryClient, show: async (next: CloudCpSessionLive | undefined, provider?: string) => {
 				cloudLive.current = next;
 				await act(async () => { view.rerender(draw(provider)); });
 			} };
@@ -4531,6 +4531,78 @@ describe("CloudSessionChatSurface", () => {
 			await open(live({ model: "opus" }));
 			expect(await sentMode("nobody")).toBeUndefined();
 			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
+		});
+
+		it("waits again for another chat's settings, and follows a stricter mode sent elsewhere, after one never loaded", async () => {
+			keep({ approvalMode: "bypass-permissions" });
+			localStorage.setItem("cloud-chat-settings:org-1:session-1:codex", JSON.stringify({ approvalMode: "bypass-permissions", approvalModeChosen: true }));
+			const view = await open();
+			vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+			onTestFinished(() => { vi.useRealTimers(); });
+			let sent = chat().onSend("go", [], "never-1");
+			await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("bypass-permissions");
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [prompt(1, { approvalMode: "accept-edits", authorUserId: "user-1" })], hasMore: false, nextAfter: 1 });
+			await act(async () => { void view.queryClient.invalidateQueries({ queryKey: ["cloud-chat-events"] }); await vi.advanceTimersByTimeAsync(200); });
+			await act(async () => { sent = chat().onSend("go", [], "never-2"); await vi.advanceTimersByTimeAsync(0); await sent; });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("accept-edits");
+			await view.show(undefined, "codex");
+			sent = chat().onSend("go", [], "other");
+			await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(2);
+			await view.show(live({ approvalMode: "accept-edits" }), "codex");
+			await act(async () => { await vi.advanceTimersByTimeAsync(200); await sent; });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("accept-edits");
+		});
+
+		it("keeps a model still being saved when the mode is changed after it", async () => {
+			const answers: (() => void)[] = [];
+			cloudMocks.setSessionChatSettings.mockReset().mockImplementation(() => new Promise<object>((resolve) => { answers.push(() => resolve({})); }));
+			await open(live({ model: "opus", approvalMode: "default" }));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "sonnet" }, "model"));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, approvalMode: "auto" }, "approvalMode"));
+			await waitFor(() => expect(answers).toHaveLength(1));
+			await act(async () => { answers[0]?.(); });
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(2));
+			expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "sonnet", approvalMode: "auto" });
+		});
+
+		it("drops a save still waiting when the agent is switched", async () => {
+			const answers: (() => void)[] = [];
+			cloudMocks.setSessionChatSettings.mockReset().mockImplementation(() => new Promise<object>((resolve) => { answers.push(() => resolve({})); }));
+			const view = await open(live({ approvalMode: "default" }));
+			pick("accept-edits");
+			pick("bypass-permissions");
+			await waitFor(() => expect(answers).toHaveLength(1));
+			await view.show(live({}), "codex");
+			await act(async () => { answers[0]?.(); });
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+			expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(1);
+		});
+
+		it("saves a missing mode without putting this computer's stored model and Fast mode over Cloud's", async () => {
+			keep({ model: "sonnet", fastMode: true, approvalMode: "accept-edits" });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [{ id: "sonnet", displayName: "Sonnet", default: true, supportsFast: true }] });
+			await open(live({ model: "haiku", reasoningEffort: "low" }));
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalled());
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+			expect(cloudMocks.setSessionChatSettings.mock.calls).toEqual([["org-1", session.id, { model: "haiku", reasoningEffort: "low", approvalMode: "accept-edits" }]]);
+		});
+
+		it("keeps a pick back to Cloud's mode marked until the save before it is undone", async () => {
+			const answers: (() => void)[] = [];
+			cloudMocks.setSessionChatSettings.mockReset().mockImplementation(() => new Promise<object>((resolve) => { answers.push(() => resolve({})); }));
+			await open(live({ approvalMode: "default" }));
+			pick("bypass-permissions");
+			pick("default");
+			await waitFor(() => expect(answers).toHaveLength(1));
+			expect(kept()).toMatchObject({ approvalMode: "default", unsavedApproval: { replaces: ["default", "bypass-permissions"] } });
+			await act(async () => { answers[0]?.(); });
+			await waitFor(() => expect(answers).toHaveLength(2));
+			await act(async () => { answers[1]?.(); });
+			await waitFor(() => expect(kept()).not.toHaveProperty("unsavedApproval"));
+			expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(2);
+			expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { approvalMode: "default" });
 		});
 
 		it("never saves the old agent's mode for the agent switched to", async () => {
