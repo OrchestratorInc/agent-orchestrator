@@ -1974,7 +1974,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	queuedPrompt := ""
 	if asyncChat {
-		queuedPrompt = appendAttachmentReferences(prompt, spawnAttachmentRefs(cfg.Attachments))
+		queuedPrompt = attachmentstore.AppendReferences(prompt, spawnAttachmentRefs(cfg.Attachments), ports.AttachmentNames(cfg.Attachments)...)
 	}
 	if prep != nil {
 		// A synchronous spawn can be promoted as ready only after the hidden
@@ -2179,7 +2179,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
 		}
-		prompt = appendAttachmentReferences(prompt, refs)
+		prompt = attachmentstore.AppendReferences(prompt, refs, ports.AttachmentNames(cfg.Attachments)...)
 	}
 
 	if cfg.BeforeStart != nil {

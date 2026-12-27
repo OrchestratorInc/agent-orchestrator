@@ -95,6 +95,7 @@ func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachme
 		}
 		digest := sha256.Sum256([]byte(fmt.Sprintf("%q:%q:%d:%s:%s", sessionID(r), handle, len(files), f.SHA256, f.Name)))
 		input.Fingerprint = hex.EncodeToString(digest[:16])
+		input.OriginalName = f.Name
 		if size <= min(maxConversationImageBytes, remaining) {
 			switch f.MIME() {
 			case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
@@ -151,7 +152,7 @@ func (c *SessionsController) stageMessageFiles(w http.ResponseWriter, r *http.Re
 		writeAttachmentWriteError(w, r, err)
 		return nil, nil, false
 	}
-	*text = attachmentstore.AppendReferences(*text, refs)
+	*text = attachmentstore.AppendReferences(*text, refs, ports.AttachmentNames(files)...)
 	release := func() {
 		defer unlock()
 		// Chat acceptance commits the leases in the message transaction.

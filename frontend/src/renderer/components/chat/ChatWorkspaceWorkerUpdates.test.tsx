@@ -514,7 +514,7 @@ describe("orchestrator worker updates", () => {
 	});
 
 	it("shows the worker's attachments in the receiving chat without its prompt suffix", () => {
-		const files = "Attached files (read these files in the workspace for context):\n- .ao/attachments/attachment-a.png\n- .ao/attachments/attachment-b.txt";
+		const files = "Attached files (read these files in the workspace for context):\n- .ao/attachments/attachment-a.png\n- .ao/attachments/attachment-b.txt (name \"launch.txt\")";
 		renderOrchestrator([
 			{ ...automation("t1", 1, `[from proj-187] Ready\n\n${files}`), senderSessionId: "proj-187" },
 			reply("t1", 2, "Ready to launch?"),
@@ -522,6 +522,7 @@ describe("orchestrator worker updates", () => {
 		const row = screen.getByTestId("worker-update");
 		expect(row).toHaveTextContent("Ready");
 		expect(within(row).getByRole("list", { name: "Attached files" }).children).toHaveLength(2);
+		expect(within(row).getByTitle("launch.txt")).toBeInTheDocument();
 		expect(row).not.toHaveTextContent("read these files");
 	});
 

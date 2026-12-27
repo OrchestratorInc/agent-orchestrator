@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"hash/fnv"
 	"io"
 	"io/fs"
@@ -909,7 +910,9 @@ func (r contextReader) Read(p []byte) (int, error) {
 }
 
 // AppendReferences adds the workspace paths used by chat and opening prompts.
-func AppendReferences(prompt string, refs []string) string {
+// An agent has no composer to remember original file names. Include only
+// the basename as a quoted label, separate from the path the agent opens.
+func AppendReferences(prompt string, refs []string, names ...string) string {
 	if len(refs) == 0 {
 		return prompt
 	}
@@ -919,9 +922,15 @@ func AppendReferences(prompt string, refs []string) string {
 		b.WriteString("\n\n")
 	}
 	b.WriteString("Attached files (read these files in the workspace for context):")
-	for _, ref := range refs {
+	for i, ref := range refs {
 		b.WriteString("\n- ")
 		b.WriteString(ref)
+		if i < len(names) && names[i] != "" {
+			label, _ := json.Marshal(names[i])
+			b.WriteString(" (name ")
+			b.Write(label)
+			b.WriteByte(')')
+		}
 	}
 	return b.String()
 }

@@ -256,7 +256,18 @@ type SpawnAttachment struct {
 	Data        []byte
 	Upload      string
 	Fingerprint string
-	Image       *ChatContent
+	// OriginalName is a display hint. The daemon generates the storage path.
+	OriginalName string
+	Image        *ChatContent
+}
+
+// AttachmentNames keeps the display names in the order of the staged paths.
+func AttachmentNames(files []SpawnAttachment) []string {
+	names := make([]string, len(files))
+	for i, file := range files {
+		names[i] = file.OriginalName
+	}
+	return names
 }
 
 // AttachmentImages lists the native image inputs in attachment order.

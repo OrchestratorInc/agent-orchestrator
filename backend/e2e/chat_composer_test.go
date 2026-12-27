@@ -248,6 +248,12 @@ func TestAgentFileDelivery(t *testing.T) {
 		d.mustAO(sender, "", args...)
 	}
 	snap := d.awaitConversation(receiver, 30*time.Second, "a single relay with both files", func(s snapshot) bool { return len(s.Turns) >= 2 && s.Turns[1].State == "completed" })
+	checkName := func(text string) {
+		t.Helper()
+		if !strings.Contains(text, `.txt (name "release, notes.txt")`) || strings.Contains(text, dir) {
+			t.Fatalf("want the basename alongside the workspace path: %q", text)
+		}
+	}
 	var paths []string
 	fileRef := regexp.MustCompile(`\.ao/attachments/attachment-[a-zA-Z0-9]+\.[a-z]+`)
 	for _, m := range snap.Messages {
@@ -255,6 +261,7 @@ func TestAgentFileDelivery(t *testing.T) {
 			if m.Origin != "automation" || !strings.Contains(m.Text, sender) {
 				t.Fatalf("sender missing: %+v", m)
 			}
+			checkName(m.Text)
 			paths = append(paths, fileRef.FindAllString(m.Text, -1)...)
 		}
 	}
@@ -277,6 +284,11 @@ func TestAgentFileDelivery(t *testing.T) {
 	if len(snap.Turns) != 3 || !strings.Contains(describe(snap), "Check the notes again") {
 		t.Fatalf("steer: %s", describe(snap))
 	}
+	for _, m := range snap.Messages {
+		if m.Role == "user" && strings.Contains(m.Text, "Check the notes again") {
+			checkName(m.Text)
+		}
+	}
 	project := strings.TrimSuffix(sender, "-1")
 	spawnArgs := []string{"spawn", "--name", "Orbit", "--project", project, "--mode", "chat", "--harness", "codex", "--prompt", "Check launch", "--attach", image, "--attach", note, "--client-message-id", "spawn-files"}
 	child := ""
@@ -292,6 +304,7 @@ func TestAgentFileDelivery(t *testing.T) {
 	if len(snap.Turns) != 1 || strings.Count(snap.Messages[0].Text, ".ao/attachments/") != 2 {
 		t.Fatalf("spawn: %s", describe(snap))
 	}
+	checkName(snap.Messages[0].Text)
 	// Reusing the same local handle for another recipient stages a separate pair.
 	args[1] = child
 	d.mustAO(sender, "", args...)

@@ -13,7 +13,7 @@ var findAttachmentSuffix = regexp.MustCompile(`(?:\n\n|^)(?:Attached files \(rea
 
 const findReferenceBlocksPerMessage = 2
 
-var findStagedPath = regexp.MustCompile(`^\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var findStagedPath = regexp.MustCompile(`^\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*(?: \(name "(?:[^"\\]|\\.)*"\))?$`)
 var findInlineImage = regexp.MustCompile(`\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*\.(?i:png|jpe?g|gif|webp|bmp)`)
 
 const maxFindBlockCacheBytes = 16 << 20

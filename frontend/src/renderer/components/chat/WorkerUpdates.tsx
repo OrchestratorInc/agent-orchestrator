@@ -57,13 +57,14 @@ export interface WorkerUpdate {
 	projectId?: string;
 	body: string;
 	paths?: string[];
+	names?: Record<string, string>;
 	cloudAttachments?: ConversationMessage["cloudAttachments"];
 	createdAt: string;
 }
 
 function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudAttachments"]) {
-	const { body, attachments } = stagedAttachmentParts(text);
-	return { body, paths: attachments.length ? attachments : undefined, cloudAttachments };
+	const { body, attachments, names } = stagedAttachmentParts(text);
+	return { body, paths: attachments.length ? attachments : undefined, names, cloudAttachments };
 }
 
 function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
@@ -73,7 +74,7 @@ function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUp
 	return (
 		<AttachmentStrip className="my-1">
 			{source && files.paths ? (
-				<StagedAttachmentItems paths={files.paths} sessionId={source.sessionId} apiBaseUrl={source.baseUrl ?? null} ariaLabel={t("chat.attachment.list")} className="contents" />
+				<StagedAttachmentItems paths={files.paths} names={files.names} sessionId={source.sessionId} apiBaseUrl={source.baseUrl ?? null} ariaLabel={t("chat.attachment.list")} className="contents" />
 			) : null}
 			<CloudMessageAttachments attachments={files.cloudAttachments} className="contents" />
 		</AttachmentStrip>
