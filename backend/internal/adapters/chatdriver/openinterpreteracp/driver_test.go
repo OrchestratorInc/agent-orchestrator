@@ -148,6 +148,12 @@ func TestChatKeepsTheProviderItStartedWith(t *testing.T) {
 	start(resumed)
 	allowed(resumed, "openai")
 
+	if err := os.WriteFile(record, []byte("damaged\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start(resumed)
+	allowed(resumed, "openai")
+
 	start(cfg)
 	allowed(cfg, "anthropic")
 }

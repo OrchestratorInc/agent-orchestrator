@@ -69,7 +69,13 @@ func saveProvider(ctx context.Context, cfg acpdriver.LaunchConfig) error {
 	if err != nil {
 		return err
 	}
-	_, err = acpdriver.WriteSessionPrompt(ctx, cfg, bindingName, providerFile, nativeProvider(ctx, cfg, home))
+	provider, err := nativeProvider(ctx, cfg, home)
+	if err != nil {
+		if _, statErr := os.Stat(filepath.Join(acpdriver.SessionPromptDir(cfg, bindingName), providerFile)); statErr == nil {
+			return nil
+		}
+	}
+	_, err = acpdriver.WriteSessionPrompt(ctx, cfg, bindingName, providerFile, provider)
 	return err
 }
 
@@ -77,17 +83,18 @@ func chatProvider(ctx context.Context, cfg acpdriver.LaunchConfig, home string) 
 	if saved, err := os.ReadFile(filepath.Join(acpdriver.SessionPromptDir(cfg, bindingName), providerFile)); err == nil && cfg.DataDir != "" {
 		return strings.TrimSpace(string(saved))
 	}
-	return nativeProvider(ctx, cfg, home)
+	provider, _ := nativeProvider(ctx, cfg, home)
+	return provider
 }
 
-func nativeProvider(ctx context.Context, cfg acpdriver.LaunchConfig, home string) string {
+func nativeProvider(ctx context.Context, cfg acpdriver.LaunchConfig, home string) (string, error) {
 	if cfg.ProviderConversationID != "" {
-		if provider, ok := openinterpreter.RecordedProvider(ctx, home, cfg.ProviderConversationID); ok {
-			return provider
+		if provider, err := openinterpreter.RecordedProvider(ctx, home, cfg.ProviderConversationID); provider != "" || err != nil {
+			return provider, err
 		}
 	}
 	provider, _ := openinterpreter.ConfiguredProvider(home)
-	return provider
+	return provider, nil
 }
 
 // validateModel refuses a model of another provider: `interpreter acp` 0.0.56 ignores -c model_provider

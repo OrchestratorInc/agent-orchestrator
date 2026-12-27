@@ -107,10 +107,10 @@ type sessionMetadata struct {
 }
 
 // RecordedProvider reports the provider a stored conversation runs on. The native client keeps it
-// for the conversation's lifetime, whatever the configuration says later.
-func RecordedProvider(ctx context.Context, home, id string) (string, bool) {
-	_, metadata, ok, err := findTranscript(ctx, filepath.Join(home, "sessions"), id)
-	return metadata.ModelProvider, err == nil && ok && metadata.ModelProvider != ""
+// for the conversation's lifetime, whatever the configuration says later. It is empty without a record.
+func RecordedProvider(ctx context.Context, home, id string) (string, error) {
+	_, metadata, _, err := findTranscript(ctx, filepath.Join(home, "sessions"), id)
+	return metadata.ModelProvider, err
 }
 
 // Validation bounds for native history. Records stream one at a time, so a
