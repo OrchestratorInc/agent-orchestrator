@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,16 +357,21 @@ func TestAKeyCannotHoldTheSeparatorOfToolNames(t *testing.T) {
 	}
 }
 
-func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
-	for _, host := range []string{"intranet", "100.64.0.1", "100.127.255.255", "198.18.0.1", "198.19.255.255", "[::ffff:100.64.0.1]"} {
-		if cloudRemote("https://" + host + "/mcp") {
-			t.Errorf("non-public connector %s eligible for export", host)
-		}
+func syntheticLookup(_ context.Context, _, host string) ([]netip.Addr, error) {
+	addrs := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	if host == "mixed.example.test" {
+		addrs = append(addrs, netip.MustParseAddr("10.0.0.1"))
 	}
+	return addrs, nil
+}
+
+func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 	ctx := context.Background()
 	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.lookupIP = syntheticLookup
 	off := false
 	inputs := []Input{
+		{Name: "mixed", Transport: TransportHTTP, URL: "https://mixed.example.test/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Fixture": "test"}},
 		{Name: "docs", Transport: TransportHTTP, URL: "https://docs.example.com/mcp?key=k1", Auth: AuthHeader, Headers: map[string]string{"Authorization": "Bearer h1"}},
 		{Name: "files", Transport: TransportStdio, Command: "npx", Args: []string{"-y", "server"}, Env: map[string]string{"TOKEN": "e1"}},
 		{Name: "scoped", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e2"}, ProjectID: "demo"},
@@ -374,12 +380,15 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 		{Name: "linear", Transport: TransportHTTP, URL: "https://mcp.linear.app/mcp?api_key=q1", Auth: AuthOAuth},
 		{Name: "paused", Transport: TransportStdio, Command: "npx", Enabled: &off},
 	}
+	for i, host := range []string{"intranet", "100.64.0.1", "100.127.255.255", "198.18.0.1", "198.19.255.255", "[::ffff:100.64.0.1]"} {
+		inputs = append(inputs, Input{Name: fmt.Sprintf("private-%d", i), Transport: TransportHTTP, URL: "https://" + host + "/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Fixture": "test"}})
+	}
 	for _, in := range inputs {
 		if _, err := svc.Create(ctx, in); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, err := svc.CloudExport(ctx)
+	got, err := svc.CloudExport(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +396,15 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 	for _, one := range got {
 		byKey[one.Key] = one
 	}
-	if len(got) != 6 || byKey["paused"].Key != "" {
+	if mixed := byKey["mixed"]; !mixed.LocalAddress || mixed.URL != "" || mixed.Headers != nil {
+		t.Fatal("mixed DNS result included private connector values")
+	}
+	for _, one := range got {
+		if strings.HasPrefix(one.Key, "private-") && (!one.LocalAddress || one.URL != "" || one.Headers != nil) {
+			t.Errorf("%s has private connector values", one.Key)
+		}
+	}
+	if len(got) != len(inputs)-1 || byKey["paused"].Key != "" {
 		t.Fatalf("export = %+v", got)
 	}
 	if docs := byKey["docs"]; docs.Headers["Authorization"] != "Bearer h1" || docs.URL != "https://docs.example.com/mcp?key=k1" {
@@ -419,6 +436,7 @@ func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *test
 	}))
 	defer tokens.Close()
 	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.lookupIP = syntheticLookup
 	created, err := svc.Create(ctx, httpInput("linear"))
 	if err != nil {
 		t.Fatal(err)
@@ -427,14 +445,18 @@ func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *test
 	svc.mu.Lock()
 	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: soon}
 	svc.mu.Unlock()
+	snapshot, err := svc.CloudExport(ctx, false)
+	if err != nil || snapshot[0].Headers != nil {
+		t.Fatalf("read-only export renewed the sign-in: %v", err)
+	}
 	expired, cancel := context.WithCancel(ctx)
 	cancel()
-	fallback, _, err := svc.cloudToken(expired, created.ID)
+	fallback, _, err := svc.cloudToken(expired, created.ID, true)
 	if err != nil || fallback == nil || fallback.AccessToken != "old" {
 		t.Fatalf("refresh deadline lost the valid token: %v", err)
 	}
 	refused.Store(true)
-	got, err := svc.CloudExport(ctx)
+	got, err := svc.CloudExport(ctx, true)
 	if err != nil || got[0].Headers["Authorization"] != "Bearer old" {
 		t.Fatalf("export with renewal down = %+v, %v", got, err)
 	}
@@ -442,7 +464,7 @@ func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *test
 		t.Fatalf("local token after failed renewal = %+v, %v", token, err)
 	}
 	refused.Store(false)
-	got, err = svc.CloudExport(ctx)
+	got, err = svc.CloudExport(ctx, true)
 	if err != nil || got[0].Headers["Authorization"] != "Bearer renewed" || !got[0].ExpiresAt.After(soon) {
 		t.Fatalf("export = %+v, %v", got, err)
 	}
@@ -454,6 +476,7 @@ func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *test
 func TestCloudExportNeverPairsATokenWithATargetChangedWhileExporting(t *testing.T) {
 	ctx := context.Background()
 	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.lookupIP = syntheticLookup
 	var id string
 	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		moved := httpInput("linear")
@@ -473,7 +496,7 @@ func TestCloudExportNeverPairsATokenWithATargetChangedWhileExporting(t *testing.
 	svc.mu.Lock()
 	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: time.Now().Add(5 * time.Minute)}
 	svc.mu.Unlock()
-	got, err := svc.CloudExport(ctx)
+	got, err := svc.CloudExport(ctx, true)
 	if err != nil || len(got) != 1 || got[0].Headers != nil || !got[0].SignInMissing {
 		t.Fatalf("export = %+v, %v", got, err)
 	}
@@ -482,6 +505,7 @@ func TestCloudExportNeverPairsATokenWithATargetChangedWhileExporting(t *testing.
 func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
 	ctx := context.Background()
 	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.lookupIP = syntheticLookup
 	for i := range 65 {
 		in := Input{Name: fmt.Sprintf("files %02d", i), Key: fmt.Sprintf("files-%02d", i), Transport: TransportHTTP, URL: "https://files.example.org/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Token": "e"}}
 		if _, err := svc.Create(ctx, in); err != nil {
@@ -496,7 +520,7 @@ func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
 	i := svc.index(created.ID)
 	svc.records[i].OAuth = &oauthToken{AccessToken: strings.Repeat("t", cloudMaxValueBytes-3), TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}
 	svc.mu.Unlock()
-	got, err := svc.CloudExport(ctx)
+	got, err := svc.CloudExport(ctx, true)
 	if err != nil || len(got) != 66 {
 		t.Fatalf("export = %d, %v", len(got), err)
 	}

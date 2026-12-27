@@ -37,7 +37,7 @@ type CloudConnector struct {
 }
 
 // CloudExport rechecks connector state after refreshing any expiring access tokens.
-func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
+func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector, error) {
 	s.mu.Lock()
 	if err := s.load(); err != nil {
 		s.mu.Unlock()
@@ -45,6 +45,7 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 	}
 	records := slices.Clone(s.records)
 	s.mu.Unlock()
+	public := s.cloudTargets(ctx, records, renew)
 	renewCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	out := []CloudConnector{}
@@ -63,7 +64,7 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 		case rec.ProjectID != "" || len(rec.ProjectIDs) > 0 || len(rec.ExcludedProjectIDs) > 0:
 			one.ProjectScoped = true
 		case rec.Transport == TransportStdio:
-		case !cloudRemote(rec.URL):
+		case !public[rec.ID]:
 			one.LocalAddress = true
 		default:
 			one.URL, one.Headers = rec.URL, maps.Clone(rec.Headers)
@@ -73,7 +74,7 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 			continue
 		}
 		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth {
-			token, source, err := s.cloudToken(renewCtx, rec.ID)
+			token, source, err := s.cloudToken(renewCtx, rec.ID, renew)
 			if err != nil || token == nil || token.AccessToken == "" || !token.Valid() {
 				one.URL, one.Headers = "", nil
 				if rec.OAuth != nil && !rec.OAuth.Expiry.IsZero() && !rec.OAuth.Expiry.After(s.now()) {
@@ -123,25 +124,55 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 	return out, ctx.Err()
 }
 
-func cloudRemote(raw string) bool {
-	target, err := url.Parse(raw)
-	if err != nil || target.Scheme != "https" || target.User != nil || target.Fragment != "" {
-		return false
+// Resolve once per host before copying values or attempting renewal. Share a
+// bounded DNS budget so unreachable names cannot stall the entire snapshot.
+func (s *Service) cloudTargets(ctx context.Context, records []record, resolve bool) map[string]bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	public := make(map[string]bool)
+	hosts := make(map[string]bool)
+	for _, rec := range records {
+		if !rec.Enabled || rec.Transport != TransportHTTP || rec.ProjectID != "" || len(rec.ProjectIDs)+len(rec.ExcludedProjectIDs) != 0 {
+			continue
+		}
+		target, err := url.Parse(rec.URL)
+		if err != nil || target.Scheme != "https" || target.User != nil || target.Fragment != "" {
+			continue
+		}
+		host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+		if addr, err := netip.ParseAddr(host); err == nil {
+			public[rec.ID] = cloudAddress(addr)
+			continue
+		}
+		if !resolve || !strings.Contains(host, ".") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
+			continue
+		}
+		if _, known := hosts[host]; !known {
+			addrs, err := s.lookupIP(ctx, "ip", host)
+			hosts[host] = err == nil && len(addrs) > 0 && !slices.ContainsFunc(addrs, func(a netip.Addr) bool { return !cloudAddress(a) })
+		}
+		public[rec.ID] = hosts[host]
 	}
-	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
-	if addr, err := netip.ParseAddr(host); err == nil {
-		addr = addr.Unmap()
-		return addr.IsGlobalUnicast() && !addr.IsPrivate() &&
-			!netip.MustParsePrefix("100.64.0.0/10").Contains(addr) &&
-			!netip.MustParsePrefix("198.18.0.0/15").Contains(addr)
-	}
-	return strings.Contains(host, ".") && !strings.HasSuffix(host, ".local") && !strings.HasSuffix(host, ".localhost") && !strings.HasSuffix(host, ".internal")
+	return public
 }
 
-func (s *Service) cloudToken(ctx context.Context, id string) (*oauth2.Token, *savingSource, error) {
+func cloudAddress(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+		!netip.MustParsePrefix("100.64.0.0/10").Contains(addr) &&
+		!netip.MustParsePrefix("198.18.0.0/15").Contains(addr)
+}
+
+func (s *Service) cloudToken(ctx context.Context, id string, renew bool) (*oauth2.Token, *savingSource, error) {
 	source := s.tokenSource(id)
 	if source == nil {
 		return nil, nil, nil
+	}
+	if !renew {
+		source.mu.Lock()
+		token := source.token
+		source.mu.Unlock()
+		return &token, source, nil
 	}
 	if token, renewed := source.renewBefore(ctx, s.now().Add(cloudTokenFreshness)); renewed {
 		return token, source, nil

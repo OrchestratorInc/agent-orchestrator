@@ -78,20 +78,31 @@ describe("ConnectorsSection", () => {
 		};
 		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...account, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
 		let stopped = false;
+		let failed = false;
 		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockImplementation(async ({ orgId }) => ({
 			sending: true, removalPending: false, syncId: "sync",
 			otherWorkspaces: organizations.filter(org => org.id !== orgId && (!stopped || org.id !== "personal"))
-				.map(org => ({ orgId: org.id, removalPending: false })),
+				.map(org => ({ orgId: org.id, removalPending: failed, failed })),
 		}));
-		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockImplementation(async () => { stopped = true; });
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockImplementation(async () => {
+			if (!failed) {
+				failed = true;
+				throw new Error("offline");
+			}
+			stopped = true;
+		});
 		renderSection(queryClient);
 		await screen.findByText(/Cloud encrypts/);
 		activeOrganizationId = "team";
 		await queryClient.invalidateQueries({ queryKey: ["cloud-connectors", "organization"] });
 		await waitFor(() => expect(screen.getAllByRole("switch", { name: /^Sync with / })[0]).toHaveAccessibleName("Sync with Team"));
 		await userEvent.click(await screen.findByRole("switch", { name: "Sync with Personal" }));
+		await screen.findByText(/Not removed from Cloud yet/);
+		await screen.findByText(/Check your connection/);
+		await userEvent.click(screen.getByRole("switch", { name: "Sync with Personal" }));
 		await waitFor(() => expect(screen.queryByRole("switch", { name: "Sync with Personal" })).toBeNull());
-		expect(stop).toHaveBeenCalledExactlyOnceWith({ ...account, orgId: "personal" });
+		expect(stop).toHaveBeenCalledTimes(2);
+		expect(stop).toHaveBeenLastCalledWith({ ...account, orgId: "personal" });
 		expect(screen.getByRole("switch", { name: "Sync with Team" })).toBeChecked();
 	});
 

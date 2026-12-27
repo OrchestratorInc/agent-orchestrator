@@ -641,7 +641,7 @@ export type CloudCpCreateSecretRequest = CreateSecretInput;
 export type CloudCpUpdateSecretRequest = UpdateSecretInput;
 /** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
 export type CloudCpSecretScope = { projectId: string } | "me";
-export type CloudCpConnectors = CloudConnectors;
+export type CloudCpConnectors = CloudConnectors & { leaseExpired?: boolean };
 export type CloudCpConnector = CloudConnector;
 export type CloudCpSessionConnectors = SessionConnectors;
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;

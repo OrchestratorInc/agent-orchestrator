@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"html/template"
@@ -12,7 +14,9 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -42,7 +46,7 @@ type ConnectorService interface {
 	SignOut(ctx context.Context, ref string) (connectors.Connector, error)
 	CallbackURL() string
 	SessionConnectors(ctx context.Context, sessionID string) ([]connectors.SessionConnector, error)
-	CloudExport(ctx context.Context) ([]connectors.CloudConnector, error)
+	CloudExport(ctx context.Context, renew bool) ([]connectors.CloudConnector, error)
 	ImportCandidates(ctx context.Context) ([]connectors.ImportCandidate, error)
 	Import(ctx context.Context, ids []string, values map[string]map[string]string) ([]connectors.Connector, error)
 	ServeProxy(w http.ResponseWriter, r *http.Request, sessionID, key string)
@@ -125,6 +129,24 @@ func (c *ConnectorsController) forSession(w http.ResponseWriter, r *http.Request
 	envelope.WriteJSON(w, http.StatusOK, ListSessionConnectorsResponse{Connectors: out})
 }
 
+// Loopback exports are read-only by default. Only the attached desktop can
+// request OAuth maintenance, bound to this challenge for a short window.
+func (c *ConnectorsController) renewForExport(challenge, signature string) bool {
+	proof, err := base64.StdEncoding.DecodeString(signature)
+	if err != nil || len(proof) != sha256.Size {
+		return false
+	}
+	minute := time.Now().Unix() / 60
+	for _, stamp := range []int64{minute, minute - 1} {
+		mac := hmac.New(sha256.New, c.ExportKey)
+		mac.Write([]byte("renew:" + strconv.FormatInt(stamp, 10) + ":" + challenge))
+		if hmac.Equal(mac.Sum(nil), proof) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *ConnectorsController) cloudExport(w http.ResponseWriter, r *http.Request) {
 	if !c.ready(w, r, http.MethodGet, "/api/v1/desktop/connectors/cloud") {
 		return
@@ -138,7 +160,7 @@ func (c *ConnectorsController) cloudExport(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
-	all, err := c.Svc.CloudExport(r.Context())
+	all, err := c.Svc.CloudExport(r.Context(), c.renewForExport(challenge, r.Header.Get("X-AO-Connector-Renew")))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

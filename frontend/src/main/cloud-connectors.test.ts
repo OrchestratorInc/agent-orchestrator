@@ -14,7 +14,7 @@ const OTHER_ORG = "22222222-2222-4222-8222-222222222222";
 const scope = { baseUrl: "https://cp.example.test", userId: "user-a", orgId: ORG };
 const other = { ...scope, orgId: OTHER_ORG };
 
-function setup(options: { server?: Map<string, string>; stateFile?: string; exported?: unknown[]; refuse?: (url: string) => boolean; refuseDelete?: () => boolean; expired?: boolean; restart?: boolean } = {}) {
+function setup(options: { server?: Map<string, string>; stateFile?: string; exported?: unknown[]; refuse?: (url: string) => boolean; refuseDelete?: () => boolean; expired?: boolean; serverTime?: string; restart?: boolean } = {}) {
 	const server = options.server ?? new Map<string, string>();
 	const calls: Array<{ method: string; url: string; body?: string; token?: string }> = [];
 	let current = options.exported ?? [{ key: "docs", name: "Docs", transport: "http", url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer s" } }];
@@ -39,7 +39,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 		if (init?.method === "DELETE" && options.refuseDelete?.()) return Response.json({ message: "delete refused" }, { status: 503 });
 		if (init?.method === "PUT") server.set(url, JSON.parse(String(init.body)).syncId);
 		if (init?.method === "DELETE") server.delete(url);
-		return Response.json({ saved: server.has(url), syncId: server.get(url), revision: server.has(url) ? "updated" : "first", updatedAt: options.expired ? new Date(0).toISOString() : undefined, accountId: user, connectors: [] });
+		return Response.json({ saved: server.has(url), syncId: server.get(url), revision: server.has(url) ? "updated" : "first", updatedAt: options.expired || options.serverTime ? new Date(0).toISOString() : undefined, accountId: user, connectors: [] }, { headers: { Date: options.serverTime ?? new Date().toUTCString() } });
 	});
 	const stateFile = options.stateFile ?? path.join(mkdtempSync(path.join(tmpdir(), "cloud-connectors-")), "cloud-connectors.json");
 	const deps = {
@@ -131,6 +131,24 @@ describe("cloud connectors", () => {
 		expect(calls.map((call) => call.method)).toEqual(["PUT", "DELETE"]);
 	});
 
+	it("persists stop before a slow background export finishes, including for a different workspace", async () => {
+		const first = setup();
+		await first.connectors.sync(scope);
+		await first.connectors.sync(other);
+		const release = first.hold();
+		const refresh = first.connectors.resync();
+		const stopped = first.connectors.stop(other);
+		try {
+			const restarted = setup({ stateFile: first.stateFile, server: first.server });
+			await vi.waitFor(async () => expect((await restarted.connectors.status(other)).removalPending).toBe(true));
+		} finally {
+			release();
+			await Promise.all([stopped, refresh]);
+		}
+		expect((await first.connectors.status(scope)).sending).toBe(true);
+		expect(first.server.size).toBe(1);
+	});
+
 	it("sends a change made during an upload once that upload finishes", async () => {
 		const { connectors, calls, change, hold } = setup();
 		await connectors.sync(scope);
@@ -208,6 +226,16 @@ describe("cloud connectors", () => {
 		expect(server.size).toBe(2);
 		expect((await connectors.status(other)).otherWorkspaces).toEqual([{ orgId: ORG, removalPending: false }]);
 		expect((await connectors.status({ ...other, baseUrl: "https://different.example.test" })).otherWorkspaces).toEqual([]);
+	});
+
+	it("cannot take over or cancel a live lease even with a fast desktop clock", async () => {
+		const first = setup();
+		await first.connectors.sync(scope);
+		const next = setup({ server: first.server, serverTime: new Date(60_000).toUTCString() });
+		await expect(next.connectors.sync(scope)).rejects.toThrow(/Another desktop/);
+		await next.connectors.stop(scope);
+		expect(next.calls).toEqual([]);
+		expect(first.server.size).toBe(1);
 	});
 
 	it("fences a failed takeover at the expired revision before cancelling renewal", async () => {
