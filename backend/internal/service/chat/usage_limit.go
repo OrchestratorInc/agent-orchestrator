@@ -297,7 +297,9 @@ func usageLimitResetAt(limits domain.AgentAccountLimits, provider domain.AgentAc
 	return limits.AutoResumeResetsAt
 }
 
-func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.ConversationTurn) error {
+var errResetAccountUnverified = errors.Errorf("cannot verify the account for the reset lookup: %w", ports.ErrAgentAccountChanged)
+
+func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.ConversationTurn, expectedAccount string) error {
 	s.mu.RLock()
 	accounts := s.usageLimitAccounts
 	s.mu.RUnlock()
@@ -316,10 +318,16 @@ func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.
 		return nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	_, limits, err := accounts.SessionLimits(readCtx, source.HandledBySessionID, record.Harness, true)
+	account, limits, err := accounts.SessionLimits(readCtx, source.HandledBySessionID, record.Harness, true)
 	cancel()
+	if errors.Is(err, ports.ErrAgentAccountChanged) {
+		return errResetAccountUnverified
+	}
 	if err != nil {
 		return err
+	}
+	if expectedAccount != "" && account != expectedAccount {
+		return ports.ErrAgentAccountChanged
 	}
 	conversation, err := s.store.ConversationForSession(ctx, source.HandledBySessionID)
 	if err != nil {
@@ -358,7 +366,7 @@ func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, p
 	if err != nil || turn.UsageLimit == nil || turn.UsageLimit.ResetsAt != nil {
 		return
 	}
-	_ = s.resolveTurnUsageLimitReset(ctx, turn)
+	_ = s.resolveTurnUsageLimitReset(ctx, turn, "")
 }
 
 func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, sessionID domain.SessionID) error {
