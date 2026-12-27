@@ -114,8 +114,6 @@ describe("cloudCpFetch", () => {
 		}
 	});
 
-	// The main process cannot be told to stop, but the caller stops waiting
-	// when its signal fires, as with fetch.
 	it("gives up when the caller's signal fires", async () => {
 		const w = window as unknown as { ao?: { cloudCp?: { request: () => Promise<never> } } };
 		const before = w.ao;
@@ -125,6 +123,26 @@ describe("cloudCpFetch", () => {
 			const pending = cloudCpFetch("https://cp.test/api/cloud/v1/me/hosts", { signal: controller.signal });
 			controller.abort(new Error("timed out"));
 			await expect(pending).rejects.toThrow("timed out");
+		} finally {
+			w.ao = before;
+		}
+	});
+
+	it("forwards cancellation to main when cancelRequest is available", async () => {
+		const w = window as unknown as { ao?: { cloudCp?: { request: (init: { requestId?: string }) => Promise<never>; cancelRequest?: (requestId: string) => void } } };
+		const before = w.ao;
+		const request = vi.fn((_init: { requestId?: string }) => new Promise<never>(() => undefined));
+		const cancelRequest = vi.fn();
+		w.ao = { ...before, cloudCp: { request, cancelRequest } };
+		try {
+			const controller = new AbortController();
+			const pending = cloudCpFetch("https://cp.test/api/cloud/v1/me", { signal: controller.signal });
+			const requestId = request.mock.calls[0]?.[0]?.requestId;
+			expect(typeof requestId).toBe("string");
+			controller.abort(new DOMException("cancelled", "AbortError"));
+			await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+			expect(cancelRequest).toHaveBeenCalledOnce();
+			expect(cancelRequest).toHaveBeenCalledWith(requestId);
 		} finally {
 			w.ao = before;
 		}

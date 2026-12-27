@@ -15,7 +15,7 @@
 import { app, ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken, getCloudCredential, signOutDeletedCloudAccount } from "./cloud-auth";
-import { ExpectedIpcError } from "./main-error-capture";
+import { captureMainError, ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
 import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
@@ -29,6 +29,7 @@ import {
 } from "../shared/cloud-binary";
 
 export const CLOUD_CP_REQUEST_CHANNEL = "cloudCp:request";
+export const CLOUD_CP_CANCEL_REQUEST_CHANNEL = "cloudCp:cancelRequest";
 export const CLOUD_CP_REQUEST_BINARY_CHANNEL = "cloudCp:requestBinary";
 export const CLOUD_CP_CANCEL_BINARY_CHANNEL = "cloudCp:cancelBinary";
 export const CLOUD_CP_OPEN_STREAM_CHANNEL = "cloudCp:openStream";
@@ -70,6 +71,7 @@ export interface CloudCpProxyRequestInit {
 	method: string;
 	headers?: Record<string, string>;
 	body?: string;
+	requestId?: string;
 	/** As CloudCpProxyBinaryRequestInit.account: another account's sign-in answers 409, unsent. */
 	account?: string;
 }
@@ -129,7 +131,9 @@ export interface CloudCpStreamSender {
 
 export interface CloudCpProxy {
 	/** internal is for the main process only: renderer requests never carry it. */
-	request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse>;
+	request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }, sender?: CloudCpBinarySender): Promise<CloudCpProxyResponse>;
+	/** Abort one of a WebContents' text requests; another's is never touched. */
+	cancelRequest(sender: Pick<CloudCpBinarySender, "id">, requestId: unknown): void;
 	/** sender is the WebContents that asked: its requests end when it goes away. */
 	requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse>;
 	/** Abort one of a WebContents' binary requests; another's is never touched. */
@@ -192,9 +196,14 @@ export function parseCloudBaseUrl(baseUrl: unknown): URL {
 }
 
 function validateInit(init: unknown): CloudCpProxyRequestInit {
-	const { body, account } = (typeof init === "object" && init !== null ? init : {}) as Record<string, unknown>;
+	const { body, requestId, account } = (typeof init === "object" && init !== null ? init : {}) as Record<string, unknown>;
 	if (body !== undefined && typeof body !== "string") throw invalid("body must be a string when present.");
-	return { ...(validateRequestTarget(init) as CloudCpProxyRequestInit), account: validateAccount(account) };
+	if (requestId !== undefined && (typeof requestId !== "string" || !REQUEST_ID.test(requestId))) throw invalid("requestId must be a short token.");
+	return {
+		...(validateRequestTarget(init) as CloudCpProxyRequestInit),
+		requestId: requestId as string | undefined,
+		account: validateAccount(account),
+	};
 }
 
 function validateAccount(account: unknown): string | undefined {
@@ -484,7 +493,58 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	async function request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse> {
+	const ID_COLLECTIONS = new Set([
+		"orgs", "sessions", "side-chats", "automations", "runs", "hosts",
+		"artifacts", "attachments", "artifact-shares", "messages", "projects",
+		"users", "connections", "accounts", "sandboxes", "workspaces", "threads", "tasks",
+	]);
+
+	function cloudCpRouteTemplate(method: string, url: string): string {
+		const pathname = new URL(url).pathname;
+		const prefixIndex = pathname.indexOf(API_PREFIX);
+		const apiPath = prefixIndex >= 0 ? pathname.slice(prefixIndex) : pathname;
+		const rest = apiPath.startsWith(`${API_PREFIX}/`) ? apiPath.slice(API_PREFIX.length + 1).split("/") : [];
+		const normalized = rest.map((segment, index) => {
+			const prev = index > 0 ? rest[index - 1] : undefined;
+			if (prev !== undefined && ID_COLLECTIONS.has(prev)) return ":id";
+			return /^[0-9]+$|^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(segment) ? ":id" : segment;
+		});
+		return `${method} ${API_PREFIX}${normalized.length ? `/${normalized.join("/")}` : ""}`;
+	}
+
+	function isInsufficientResourcesError(error: unknown): boolean {
+		const normalized = chromiumFetchError(error);
+		return normalized instanceof TypeError &&
+			(normalized.cause as { code?: unknown } | undefined)?.code === "ERR_INSUFFICIENT_RESOURCES";
+	}
+
+	let openRequests = 0;
+	const inFlightRequests = new Map<number, Map<string, AbortController>>();
+
+	function trackRequest(sender: CloudCpBinarySender | undefined, requestId: string | undefined, controller: AbortController): () => void {
+		if (sender === undefined || requestId === undefined) return () => undefined;
+		let requests = inFlightRequests.get(sender.id);
+		if (requests === undefined) {
+			requests = new Map();
+			inFlightRequests.set(sender.id, requests);
+			sender.once("destroyed", () => {
+				for (const pending of inFlightRequests.get(sender.id)?.values() ?? []) pending.abort();
+				inFlightRequests.delete(sender.id);
+			});
+		}
+		requests.get(requestId)?.abort();
+		requests.set(requestId, controller);
+		return () => {
+			if (requests.get(requestId) === controller) requests.delete(requestId);
+		};
+	}
+
+	function cancelRequest(sender: Pick<CloudCpBinarySender, "id">, requestId: unknown): void {
+		if (typeof requestId !== "string") return;
+		inFlightRequests.get(sender.id)?.get(requestId)?.abort();
+	}
+
+	async function request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }, sender?: CloudCpBinarySender): Promise<CloudCpProxyResponse> {
 		const valid = validateInit(init);
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
 		const redact = internal?.hostTokens !== true && isAccountHostsUrl(url);
@@ -502,26 +562,59 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		const requestHeaders = buildHeaders(valid.headers, token ?? undefined);
 		const repeatable = method === "GET" || method === "HEAD" ||
 			(method === "POST" && requestHeaders.has("Idempotency-Key") && REPEATABLE_WRITE.test(new URL(url).pathname));
-		const response = await doFetch(url, {
-			method,
-			headers: requestHeaders,
-			body: valid.body,
-			signal: internal?.signal,
-		}, repeatable ? options.repeatableFetchImpl : undefined);
-		const headers: Record<string, string> = {};
-		response.headers.forEach((value, key) => {
-			headers[key] = value;
-		});
-		let body: string;
+		const cancelled = sender !== undefined && valid.requestId !== undefined ? new AbortController() : undefined;
+		const untrack = cancelled ? trackRequest(sender, valid.requestId, cancelled) : () => undefined;
+		const signal = internal?.signal && cancelled
+			? AbortSignal.any([internal.signal, cancelled.signal])
+			: (cancelled?.signal ?? internal?.signal);
+		const reqInit: RequestInit = { method, headers: requestHeaders, body: valid.body, signal };
+		openRequests++;
 		try {
-			body = await response.text();
-		} catch (error) {
-			// An abort nobody here asked for is the transport's own time limit.
-			if ((error as Error).name === "AbortError" && !internal?.signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
-			throw withAppOrigin(chromiumFetchError(error));
+			let response: Response;
+			try {
+				response = await doFetch(url, reqInit, repeatable ? options.repeatableFetchImpl : undefined);
+			} catch (error) {
+				if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+				if (repeatable && options.repeatableFetchImpl && isInsufficientResourcesError(error)) {
+					captureMainError({
+						category: "ipc",
+						reason: "handler",
+						detail: "channel:cloudCp:request",
+						error: chromiumFetchError(error),
+						route: cloudCpRouteTemplate(method, url),
+						openRequests,
+					});
+					try {
+						response = await doFetch(url, reqInit, fetchImpl);
+					} catch (fallbackError) {
+						if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: fallbackError });
+						throw fallbackError;
+					}
+				} else {
+					throw error;
+				}
+			}
+			const headers: Record<string, string> = {};
+			response.headers.forEach((value, key) => {
+				headers[key] = value;
+			});
+			let body: string;
+			try {
+				body = await response.text();
+			} catch (error) {
+				if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+				// An abort nobody here asked for is the transport's own time limit.
+				if ((error as Error).name === "AbortError" && !internal?.signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+				const normalized = chromiumFetchError(error);
+				if (isUnreachableFetchError(normalized)) throw new ExpectedIpcError((normalized as Error).message, { cause: normalized });
+				throw withAppOrigin(normalized);
+			}
+			if (response.status === 401 && token) signOutIfDeleted(token, body);
+			return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
+		} finally {
+			openRequests--;
+			untrack();
 		}
-		if (response.status === 401 && token) signOutIfDeleted(token, body);
-		return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 	}
 
 	// In-flight binary requests by WebContents and request id, so a cancel
@@ -664,7 +757,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		teardown(streamId, stream);
 	}
 
-	return { request, requestBinary, cancelBinary, openStream, closeStream };
+	return { request, cancelRequest, requestBinary, cancelBinary, openStream, closeStream };
 }
 
 const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
@@ -686,7 +779,10 @@ const chromiumFetch: typeof fetch = async (input, init) => {
 
 export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
 	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl, repeatableFetchImpl: chromiumFetch });
-	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (_event, init: unknown) => proxy.request(init));
+	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (event, init: unknown) => proxy.request(init, undefined, event.sender));
+	ipcMain.on(CLOUD_CP_CANCEL_REQUEST_CHANNEL, (event, requestId: unknown) => {
+		proxy.cancelRequest(event.sender, requestId);
+	});
 	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown) => proxy.requestBinary(init, event.sender));
 	ipcMain.on(CLOUD_CP_CANCEL_BINARY_CHANNEL, (event, requestId: unknown) => {
 		proxy.cancelBinary(event.sender, requestId);

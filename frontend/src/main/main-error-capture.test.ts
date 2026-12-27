@@ -87,6 +87,26 @@ describe("main error capture", () => {
 		for (const detail of ["signal:SIGKILL", "code:1", "code:1:already_running", "code:-3", "code:3221225477:crashed", "code:-1073741819", "channel:app:chooseDirectory", "kind:invalid-signature"]) {
 			expect(sanitizeMainErrorCapture({ category: "daemon", reason: "exited", detail })?.detail).toBe(detail);
 		}
+		expect(sanitizeMainErrorCapture({ category: "ipc", reason: "handler", route: "GET /api/cloud/v1/orgs/:id/sessions/:id", openRequests: 42 })).toEqual({
+			category: "ipc",
+			reason: "handler",
+			route: "GET /api/cloud/v1/orgs/:id/sessions/:id",
+			openRequests: 42,
+		});
+		expect(sanitizeMainErrorCapture({ category: "ipc", reason: "handler", route: "HEAD /api/cloud/v1/me", openRequests: 0 })).toEqual({
+			category: "ipc",
+			reason: "handler",
+			route: "HEAD /api/cloud/v1/me",
+			openRequests: 0,
+		});
+		expect(sanitizeMainErrorCapture({ category: "ipc", reason: "handler", route: "GET /api/cloud/v1/orgs?secret=1", openRequests: -1 })).toEqual({
+			category: "ipc",
+			reason: "handler",
+		});
+		expect(sanitizeMainErrorCapture({ category: "ipc", reason: "handler", openRequests: 1_000_001 })).toEqual({
+			category: "ipc",
+			reason: "handler",
+		});
 	});
 
 	it("never lets a failing sink break the caller", () => {

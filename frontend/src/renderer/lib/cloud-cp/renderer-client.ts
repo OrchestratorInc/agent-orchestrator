@@ -15,8 +15,11 @@ type CloudCpBridgeRequest = (init: {
 	method: string;
 	headers?: Record<string, string>;
 	body?: string;
+	requestId?: string;
 	account?: string;
 }) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
+
+type CloudCpBridgeCancelRequest = (requestId: string) => void;
 
 const API_PREFIX = "/api/cloud/v1";
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
@@ -28,6 +31,12 @@ function bridgeRequest(): CloudCpBridgeRequest | undefined {
 	return (w.aoBridge?.cloudCp?.request ?? w.ao?.cloudCp?.request) as CloudCpBridgeRequest | undefined;
 }
 
+function bridgeCancelRequest(): CloudCpBridgeCancelRequest | undefined {
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	const w = window as any;
+	return (w.aoBridge?.cloudCp?.cancelRequest ?? w.ao?.cloudCp?.cancelRequest) as CloudCpBridgeCancelRequest | undefined;
+}
+
 /** With `account`, the main process sends the request only while that account is signed in. */
 export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit, account?: string): Promise<Response> => {
 	const request = bridgeRequest();
@@ -37,19 +46,26 @@ export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit,
 	const mount = prefixIndex > 0 ? url.pathname.slice(0, prefixIndex) : "";
 	// An aborted caller sends nothing, as with fetch.
 	if (init?.signal?.aborted) throw init.signal.reason;
-	const pending = request({
-		baseUrl: url.origin + mount,
-		path: url.pathname.slice(mount.length) + url.search,
-		method: init?.method ?? "GET",
-		headers: Object.fromEntries(new Headers(init?.headers).entries()),
-		body: typeof init?.body === "string" ? init.body : undefined,
-		...(account === undefined ? {} : { account }),
-	});
-	// The main process finishes the request regardless; the caller stops
-	// waiting when its signal fires, as with fetch.
-	const result = init?.signal ? await raceAbort(pending, init.signal) : await pending;
-	const body = NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
-	return new Response(body, { status: result.status, headers: result.headers });
+	const cancelRequest = init?.signal ? bridgeCancelRequest() : undefined;
+	const requestId = cancelRequest ? crypto.randomUUID() : undefined;
+	const onAbort = requestId && cancelRequest ? () => cancelRequest(requestId) : undefined;
+	if (onAbort && init?.signal) init.signal.addEventListener("abort", onAbort, { once: true });
+	try {
+		const pending = request({
+			baseUrl: url.origin + mount,
+			path: url.pathname.slice(mount.length) + url.search,
+			method: init?.method ?? "GET",
+			headers: Object.fromEntries(new Headers(init?.headers).entries()),
+			body: typeof init?.body === "string" ? init.body : undefined,
+			...(requestId === undefined ? {} : { requestId }),
+			...(account === undefined ? {} : { account }),
+		});
+		const result = init?.signal ? await raceAbort(pending, init.signal) : await pending;
+		const body = NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
+		return new Response(body, { status: result.status, headers: result.headers });
+	} finally {
+		if (onAbort && init?.signal) init.signal.removeEventListener("abort", onAbort);
+	}
 };
 
 export function createRendererCloudCpClient(baseUrl: string, account?: string): CloudCpClient {

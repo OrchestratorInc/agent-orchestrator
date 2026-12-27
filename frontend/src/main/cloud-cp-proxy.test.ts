@@ -354,7 +354,7 @@ describe("network failures keep the proxy frame that made the request", () => {
 	});
 
 	it("when the response body fails mid-read", async () => {
-		const original = undiciFailure("terminated", "UND_ERR_SOCKET");
+		const original = undiciFailure("terminated", "EADDRNOTAVAIL");
 		const response = { status: 200, headers: new Headers(), text: async () => { throw original; } } as unknown as Response;
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => response) as typeof fetch });
 		expectRethrownFromProxy(await proxy.request(init).catch((error: unknown) => error), original);
@@ -404,5 +404,88 @@ describe("requests on the connection that may send one twice", () => {
 		const error = await proxy.request({ ...base, method: "GET" }).catch((cause: unknown) => cause);
 		expect(error).toBeInstanceOf(ExpectedIpcError);
 		expect((error as Error).message).toBe("fetch failed");
+	});
+
+	it("falls back to Node fetch on ERR_INSUFFICIENT_RESOURCES and records route template and open request count", async () => {
+		const { resetMainErrorCaptureForTests, setMainErrorSink } = await import("./main-error-capture");
+		resetMainErrorCaptureForTests();
+		const captured: Array<Record<string, unknown>> = [];
+		setMainErrorSink((capture) => captured.push(capture));
+		try {
+			let releaseFirst!: () => void;
+			let callCount = 0;
+			const repeatableFetchImpl = vi.fn(async () => {
+				callCount++;
+				if (callCount === 1) {
+					await new Promise<void>((resolve) => { releaseFirst = resolve; });
+					return new Response("{}");
+				}
+				throw new Error("net::ERR_INSUFFICIENT_RESOURCES");
+			}) as typeof fetch;
+			const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch;
+			const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+
+			const first = proxy.request({ ...base, method: "GET", path: "/api/cloud/v1/orgs/org-123/sessions" });
+			const second = await proxy.request({ ...base, method: "GET", path: "/api/cloud/v1/orgs/org-123/sessions/sess-456?cursor=abc" });
+			releaseFirst();
+			await first;
+
+			expect(second.status).toBe(200);
+			expect(fetchImpl).toHaveBeenCalledOnce();
+			expect(captured).toHaveLength(1);
+			expect(captured[0]).toMatchObject({
+				category: "ipc",
+				reason: "handler",
+				detail: "channel:cloudCp:request",
+				route: "GET /api/cloud/v1/orgs/:id/sessions/:id",
+				openRequests: 2,
+			});
+		} finally {
+			resetMainErrorCaptureForTests();
+		}
+	});
+
+	it("cancels an in-flight request via cancelRequest or sender destruction and rejects with ExpectedIpcError", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const signals: AbortSignal[] = [];
+		const fetchImpl = vi.fn((_input: unknown, init?: RequestInit) => {
+			if (init?.signal) signals.push(init.signal);
+			return new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted", "AbortError")), { once: true });
+			});
+		}) as typeof fetch;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl: fetchImpl });
+
+		const destroyedListeners: Array<() => void> = [];
+		const sender = { id: 10, once: (_event: "destroyed", listener: () => void) => { destroyedListeners.push(listener); } };
+		const otherSender = { id: 20, once: () => undefined };
+
+		const req1 = proxy.request({ ...base, method: "GET", requestId: "req-1" }, undefined, sender);
+		await vi.waitFor(() => expect(signals).toHaveLength(1));
+
+		// Another WebContents cannot cancel this sender's request.
+		proxy.cancelRequest(otherSender, "req-1");
+		expect(signals[0]?.aborted).toBe(false);
+
+		proxy.cancelRequest(sender, "req-1");
+		expect(signals[0]?.aborted).toBe(true);
+		await expect(req1).rejects.toBeInstanceOf(ExpectedIpcError);
+
+		const req2 = proxy.request({ ...base, method: "GET", requestId: "req-2" }, undefined, sender);
+		await vi.waitFor(() => expect(signals).toHaveLength(2));
+		for (const listener of destroyedListeners) listener();
+		expect(signals[1]?.aborted).toBe(true);
+		await expect(req2).rejects.toBeInstanceOf(ExpectedIpcError);
+	});
+
+	it.each([
+		new Error("net::ERR_CONNECTION_RESET"),
+		undiciFailure("terminated", "ECONNRESET"),
+	])("treats connection reset during response.text() as ExpectedIpcError", async (bodyError) => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const broken = { status: 200, headers: new Headers(), text: async () => { throw bodyError; } } as unknown as Response;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, repeatableFetchImpl: (async () => broken) as typeof fetch });
+		const error = await proxy.request({ ...base, method: "GET" }).catch((cause: unknown) => cause);
+		expect(error).toBeInstanceOf(ExpectedIpcError);
 	});
 });

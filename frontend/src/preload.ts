@@ -302,6 +302,9 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 	return Object.keys(request).length === 1 && typeof request.requestId === "string" && request.requestId.length <= 64;
 }
 
+// Control-plane requests this page has running, by requestId.
+const requestsInFlight = new Set<string>();
+
 // Binary control-plane requests this page has running, by requestId.
 const binaryRequestsInFlight = new Set<string>();
 
@@ -1369,8 +1372,17 @@ const api = {
 	// main (main/cloud-cp-proxy.ts), which attaches the token; the token itself
 	// never crosses this bridge.
 	cloudCp: {
-		request: (init: CloudCpProxyRequestInit) =>
-			ipcRenderer.invoke("cloudCp:request", init) as Promise<CloudCpProxyResponse>,
+		request: (init: CloudCpProxyRequestInit) => {
+			const { requestId } = init;
+			if (requestId) requestsInFlight.add(requestId);
+			return (ipcRenderer.invoke("cloudCp:request", init) as Promise<CloudCpProxyResponse>).finally(() => {
+				if (requestId) requestsInFlight.delete(requestId);
+			});
+		},
+		cancelRequest: (requestId: string) => {
+			requestsInFlight.delete(requestId);
+			ipcRenderer.send("cloudCp:cancelRequest", requestId);
+		},
 		/**
 		 * A request with a bytes body or response (session attachments). Name it
 		 * with requestId to cancel it; main ends it after timeoutMs, and on a
@@ -1413,6 +1425,8 @@ const api = {
 // A reload or navigation abandons the page that asked: its uploads and
 // downloads are cancelled rather than left running in main for no one.
 window.addEventListener("pagehide", () => {
+	for (const requestId of requestsInFlight) ipcRenderer.send("cloudCp:cancelRequest", requestId);
+	requestsInFlight.clear();
 	for (const requestId of binaryRequestsInFlight) ipcRenderer.send("cloudCp:cancelBinary", requestId);
 	binaryRequestsInFlight.clear();
 	for (const requestId of artifactMovesInFlight) ipcRenderer.send("cloudMove:cancelArtifacts", requestId);
