@@ -221,7 +221,7 @@ Si necesitas ayuda para describir un problema, únete al [canal de triaje de bug
 
 ## Telemetría del producto
 
-Orchestrator.inc recopila telemetría limitada de uso y fiabilidad, nunca tu código, prompts, conversaciones con agentes ni credenciales. Incluye un ID de instalación y tu nombre de usuario de GitHub; si inicias sesión en AO Cloud, también incluye tu ID de usuario de AO Cloud y la dirección de correo de esa cuenta, que se registra como propiedad de persona en PostHog (nunca se lee de la configuración de Git). En Settings > General > Privacy, desactiva **Share usage analytics** para dejar de compartir datos de uso desde el escritorio, el daemon y el teléfono vinculado. El envío de informes de errores se desactiva por separado con **Share error events**. [Consulta exactamente qué recopilamos y cómo desactivarlo](../docs/telemetry.md).
+Orchestrator.inc recopila telemetría limitada de uso y fiabilidad, nunca tu código, prompts, conversaciones con agentes ni credenciales. Incluye un ID de instalación y tu nombre de usuario de GitHub; si inicias sesión en AO Cloud, también incluye tu ID de usuario de AO Cloud y la dirección de correo de esa cuenta, que se registra como propiedad de persona en PostHog (nunca se lee de la configuración de Git). En Settings > General > Privacy, desactiva **Share usage analytics** para dejar de compartir datos de uso desde el escritorio y el daemon. Cuando el teléfono vinculado vuelva a conectarse, dejará de enviar tanto datos de uso como informes de errores. Para desactivar los informes de errores del escritorio y del daemon, desactiva **Share error events**. [Consulta exactamente qué recopilamos y cómo desactivarlo](../docs/telemetry.md).
 
 ## Licencia
 

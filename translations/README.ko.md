@@ -221,7 +221,7 @@ Orchestrator.inc를 열고 관리할 저장소를 지정하세요. 데스크톱 
 
 ## 제품 텔레메트리
 
-Orchestrator.inc는 제한된 사용 및 안정성 텔레메트리를 수집하며, 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 수집하지 않습니다. 여기에는 설치 ID와 GitHub 사용자 이름이 포함됩니다. AO Cloud에 로그인하면 AO Cloud 사용자 ID와 해당 계정의 이메일 주소도 포함됩니다. 이메일 주소는 PostHog의 사용자 속성으로 설정됩니다(Git 설정에서 읽지 않음). Settings > General > Privacy에서 **Share usage analytics**를 끄면 데스크톱, 데몬, 페어링된 휴대폰의 사용 데이터 공유가 중단됩니다. 오류 보고는 **Share error events**에서 별도로 끌 수 있습니다. [수집 항목과 옵트아웃 방법 자세히 보기](../docs/telemetry.md).
+Orchestrator.inc는 제한된 사용 및 안정성 텔레메트리를 수집하며, 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 수집하지 않습니다. 여기에는 설치 ID와 GitHub 사용자 이름이 포함됩니다. AO Cloud에 로그인하면 AO Cloud 사용자 ID와 해당 계정의 이메일 주소도 포함됩니다. 이메일 주소는 PostHog의 사용자 속성으로 설정됩니다(Git 설정에서 읽지 않음). Settings > General > Privacy에서 **Share usage analytics**를 끄면 데스크톱과 데몬의 사용 데이터 공유가 중단됩니다. 페어링된 휴대폰은 다시 연결될 때부터 사용 데이터와 오류 보고서를 모두 전송하지 않습니다. 데스크톱과 데몬의 오류 보고를 중단하려면 **Share error events**도 끄세요. [수집 항목과 옵트아웃 방법 자세히 보기](../docs/telemetry.md).
 
 ## 라이선스
 

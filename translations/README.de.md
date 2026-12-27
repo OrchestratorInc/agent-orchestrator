@@ -221,7 +221,7 @@ Komm auf unseren [Discord](https://discord.com/invite/UZv7JjxbwG), wenn du Hilfe
 
 ## Produkttelemetrie
 
-Orchestrator.inc erfasst begrenzte Nutzungs- und Zuverlässigkeitstelemetrie, niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten. Sie umfasst eine Installations-ID und deinen GitHub-Benutzernamen; wenn du dich bei AO Cloud anmeldest, zusätzlich deine AO-Cloud-Benutzer-ID und die E-Mail-Adresse dieses Kontos, die als PostHog-Personeneigenschaft gespeichert wird (niemals aus der Git-Konfiguration gelesen). Unter Settings > General > Privacy deaktivierst du mit **Share usage analytics** die Nutzungsanalyse für Desktop, Daemon und gekoppeltes Smartphone. Den Versand von Fehlerberichten schaltest du separat über **Share error events** ab. [Genau nachlesen, was wir erfassen und wie du widersprichst](../docs/telemetry.md).
+Orchestrator.inc erfasst begrenzte Nutzungs- und Zuverlässigkeitstelemetrie, niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten. Sie umfasst eine Installations-ID und deinen GitHub-Benutzernamen; wenn du dich bei AO Cloud anmeldest, zusätzlich deine AO-Cloud-Benutzer-ID und die E-Mail-Adresse dieses Kontos, die als PostHog-Personeneigenschaft gespeichert wird (niemals aus der Git-Konfiguration gelesen). Unter Settings > General > Privacy deaktivierst du mit **Share usage analytics** die Nutzungsanalyse für Desktop und Daemon. Sobald sich dein gekoppeltes Smartphone wieder verbindet, sendet es weder Nutzungsdaten noch Fehlerberichte. Fehlerberichte von Desktop und Daemon schaltest du separat über **Share error events** ab. [Genau nachlesen, was wir erfassen und wie du widersprichst](../docs/telemetry.md).
 
 ## Lizenz
 

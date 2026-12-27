@@ -221,7 +221,7 @@
 
 ## 产品遥测
 
-Orchestrator.inc 收集有限的使用情况和可靠性遥测数据，绝不收集你的代码、提示词、智能体对话或凭据。这些数据包括安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的 AO Cloud 用户 ID 和该账号的电子邮件地址。邮箱地址会作为用户属性记录在 PostHog 中（绝不会从 Git 配置中读取）。在 Settings > General > Privacy 中关闭 **Share usage analytics**，即可停止共享桌面端、守护进程和已配对手机的使用数据。错误报告需通过 **Share error events** 单独关闭。[详细了解我们收集哪些数据以及如何选择退出](../docs/telemetry.md)。
+Orchestrator.inc 收集有限的使用情况和可靠性遥测数据，绝不收集你的代码、提示词、智能体对话或凭据。这些数据包括安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的 AO Cloud 用户 ID 和该账号的电子邮件地址。邮箱地址会作为用户属性记录在 PostHog 中（绝不会从 Git 配置中读取）。在 Settings > General > Privacy 中关闭 **Share usage analytics**，即可停止共享桌面端和守护进程的使用数据。已配对的手机下次连接时会停止发送使用数据和错误报告。要停止发送桌面端和守护进程的错误报告，还需关闭 **Share error events**。[详细了解我们收集哪些数据以及如何选择退出](../docs/telemetry.md)。
 
 ## 许可证
 

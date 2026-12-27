@@ -221,7 +221,7 @@ Participe do [Discord](https://discord.com/invite/UZv7JjxbwG) para receber ajuda
 
 ## Telemetria do produto
 
-O Orchestrator.inc coleta telemetria limitada de uso e confiabilidade, nunca seu código, prompts, conversas com agentes ou credenciais. Ela inclui um ID de instalação e seu nome de usuário do GitHub; se você entrar no AO Cloud, também inclui seu ID de usuário do AO Cloud e o endereço de e-mail dessa conta, registrado como propriedade de pessoa no PostHog (nunca lido da configuração do Git). Em Settings > General > Privacy, desative **Share usage analytics** para interromper o compartilhamento de dados de uso do desktop, do daemon e do celular pareado. Para desativar também o envio de relatórios de erro, desligue **Share error events**. [Saiba exatamente o que coletamos e como desativar](../docs/telemetry.md).
+O Orchestrator.inc coleta telemetria limitada de uso e confiabilidade, nunca seu código, prompts, conversas com agentes ou credenciais. Ela inclui um ID de instalação e seu nome de usuário do GitHub; se você entrar no AO Cloud, também inclui seu ID de usuário do AO Cloud e o endereço de e-mail dessa conta, registrado como propriedade de pessoa no PostHog (nunca lido da configuração do Git). Em Settings > General > Privacy, desative **Share usage analytics** para interromper o compartilhamento de dados de uso do desktop e do daemon. Na próxima conexão, o celular pareado deixará de enviar tanto dados de uso quanto relatórios de erro. Para interromper o envio de relatórios de erro do desktop e do daemon, desative **Share error events**. [Saiba exatamente o que coletamos e como desativar](../docs/telemetry.md).
 
 ## Licença
 
