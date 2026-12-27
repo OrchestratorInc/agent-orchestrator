@@ -25,7 +25,7 @@ Open **Cmd+K** on macOS or **Ctrl+K** on Windows/Linux. Search for **Import**. C
 
 Import saves the conversation history and leaves the session idle. Opening it prepares its workspace and resumes the saved agent conversation. Git folders that are not yet projects become projects during import.
 
-For Git projects, the first open copies the source folder's uncommitted changes into the new session worktree. Keep the source folder available until that first open.
+For Git projects, the first open copies tracked changes and untracked files into the new session worktree. It skips ignored files such as `.env`. Keep the source folder available until you've verified the session and copied any required ignored files that [workspace setup](/configuration/projects#setup-and-rules) didn't provide.
 
 The agent must be installed and signed in to continue. Claude Code supports both Chat and Terminal UI in Orchestrator.
 
