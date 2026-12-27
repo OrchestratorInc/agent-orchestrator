@@ -33,7 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
 import { CloudUsageLimits } from "./CloudUsageLimits";
-import { LocalCursorLimits } from "./CursorLimits";
+import { CloudCursorLimits, LocalCursorLimits } from "./CursorLimits";
 import { UsageLimits } from "./UsageLimits";
 import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
@@ -154,6 +154,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 		<>
 			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
 			<CloudUsageLimits accounts={cloudAccounts.data} limits={cloudLimits.data ?? []} now={now} />
+			<CloudCursorLimits accounts={cloudAccounts.data} />
 		</>
 	) : cloudAccounts.error ? (
 		failed(cloudAccounts.error)
