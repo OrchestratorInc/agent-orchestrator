@@ -138,7 +138,8 @@ lists and reasoning effort are rejected rather than silently ignored.
   provider switch moves to the new provider.
 - **Changing `JCODE_HOME` mid-session.** AO finds a session's saved files through
   the project's current `JCODE_HOME`. If you change it while a session runs, AO
-  stops counting that session's tokens until you change it back.
+  stops counting that session's tokens, and Restore cannot find its conversation,
+  until you change it back.
 - **Chat.** `jcode acp` was tested live with a signed-in provider. A project
   `.jcode/prompt-overlay.md` does reach the model (an ACP session answered
   with an instruction only the overlay contained), and `session/load` replays

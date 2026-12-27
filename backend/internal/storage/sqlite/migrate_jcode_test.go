@@ -64,6 +64,11 @@ func TestJCodeSchemaRepairAddsMissingHarness(t *testing.T) {
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&schema); err != nil || !strings.Contains(schema, "'jcode', 'fake'))") {
 		t.Fatalf("repaired schema lacks jcode: %v", err)
 	}
+	// A Down that stopped before goose recorded it has already removed JCode.
+	mustExec(t, db, `PRAGMA writable_schema = ON`)
+	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''jcode'', ', '') WHERE type = 'table' AND name = 'sessions'`)
+	mustExec(t, db, `PRAGMA writable_schema = RESET`)
+	downTo(t, db, beforeJCodeVersion)
 }
 
 // TestJCodeMigrationAfterEarlierBranchNumber covers a development database

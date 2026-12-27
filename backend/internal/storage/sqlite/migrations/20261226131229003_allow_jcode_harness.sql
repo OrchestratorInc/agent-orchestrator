@@ -29,6 +29,7 @@ DROP TABLE jcode_schema_guard;
 -- Refuse a rollback if JCode rows would violate the restored CHECK or the
 -- constraint no longer has the shape this migration knows how to reverse.
 -- JCode need not precede fake immediately: later harnesses may follow it.
+-- An already restored constraint is accepted, so an interrupted Down can be retried.
 -- +goose StatementBegin
 CREATE TEMP TABLE IF NOT EXISTS jcode_schema_guard (valid INTEGER NOT NULL CHECK (valid = 1));
 -- +goose StatementEnd
@@ -37,7 +38,7 @@ INSERT INTO jcode_schema_guard (valid)
 SELECT CASE WHEN EXISTS (SELECT 1 FROM sessions WHERE harness = 'jcode')
     OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'
         AND sql LIKE '%CHECK (harness IN (%' AND sql LIKE '%''fake''))%'
-        AND instr(sql, '''jcode''') > 0)
+        AND (instr(sql, '''jcode'', ') > 0 OR instr(sql, '''jcode''') = 0))
     THEN 0 ELSE 1 END;
 -- +goose StatementEnd
 -- +goose StatementBegin
@@ -50,7 +51,7 @@ PRAGMA writable_schema = ON;
 UPDATE sqlite_master SET sql = replace(sql, '''jcode'', ', '')
 WHERE type = 'table' AND name = 'sessions'
     AND sql LIKE '%CHECK (harness IN (%' AND sql LIKE '%''fake''))%'
-    AND instr(sql, '''jcode''') > 0;
+    AND instr(sql, '''jcode'', ') > 0;
 -- +goose StatementEnd
 -- +goose StatementBegin
 PRAGMA writable_schema = RESET;
