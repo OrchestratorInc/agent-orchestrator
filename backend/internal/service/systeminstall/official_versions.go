@@ -99,9 +99,8 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 		// opencode.ai/v2/install reads the same release document.
 		return officialSource{kind: officialJSON, ref: "https://opencode.ai/update/api/latest/cli/npm", field: "version"}, true
 	case TargetMemcode:
-		// memcode.ai/install.sh downloads through memcode.ai/dl, which
-		// redirects to this repository's latest release.
-		return officialSource{kind: officialGitHub, ref: "memcode-ai/memcode"}, true
+		// memcode.ai/install.sh downloads the latest release from memcode.ai/dl.
+		return officialSource{kind: officialText, ref: "https://memcode.ai/dl/latest"}, true
 	case TargetQwen:
 		// The standalone installer installs the CLI's vN tags. GitHub's Latest
 		// release of the repository can be another product's (an SDK, the
