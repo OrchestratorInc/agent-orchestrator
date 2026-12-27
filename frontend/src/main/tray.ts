@@ -6,6 +6,7 @@ import { buildTrayIconWithLabel } from "./tray-badge";
 // (1.3 MB) into main.js. Regenerate with `node scripts/sync-tray-catalog.mjs`.
 import { trayCatalogs, type TrayMessageKey } from "./tray-catalog.generated";
 import type { AppLocale } from "../shared/ui-locale";
+import type { AwakeToggleState } from "./awake-tray";
 
 type MessageKey = TrayMessageKey;
 type PluralMessageKey = TrayMessageKey extends infer Key extends string
@@ -38,6 +39,7 @@ export type TrayController = {
 	setState(state: TrayAttentionState): void;
 	setLocale(locale: AppLocale): void;
 	setAwakeState(active: boolean | null): void;
+	setAwakeToggle(state: AwakeToggleState | null): void;
 	refreshMenu(): void;
 	clear(): void;
 	dispose(): void;
@@ -48,6 +50,7 @@ export type TrayControllerOptions = {
 	openOrchestrator: (target: TrayOpenOrchestratorTarget) => void;
 	openSettings: () => void;
 	settingsAccelerator?: () => string | undefined;
+	setStayAwake?: (on: boolean) => void;
 	quitCompletely: () => void;
 	locale: AppLocale;
 	iconPath?: string;
@@ -70,6 +73,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 	let orchestrators: TrayOrchestratorEntry[] = [];
 	let orchestratorIcons = new Map<string, NativeImage>();
 	let awake: boolean | null = false;
+	let awakeToggle: AwakeToggleState | null = null;
 	let lastAwake = false;
 	let locale = options.locale;
 	let catalog = catalogFor(locale);
@@ -120,17 +124,19 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		tray.setToolTip([count > 0 ? tPlural("tray.attentionTooltip", count) : "Orchestrator", awakeLabel].filter(Boolean).join(" — "));
 
 		const items: MenuItemConstructorOptions[] = [];
-		if (awakeLabel) {
-			items.push({ label: awakeLabel, enabled: false }, { type: "separator" });
-		}
 		if (orchestrators.length > 0) {
 			items.push(...orchestrators.map(orchestratorItem), { type: "separator" });
+		}
+		const stayAwake = awakeToggle;
+		if (stayAwake?.supported && options.setStayAwake) {
+			const setStayAwake = options.setStayAwake;
+			items.push({ label: t("awake.title"), type: "checkbox", checked: stayAwake.on, click: () => setStayAwake(!stayAwake.on) }, { type: "separator" });
 		}
 		const settingsAccelerator = options.settingsAccelerator?.();
 		items.push(
 			{ label: t("tray.open"), click: () => options.focusWindow() },
 			{
-				label: t("tray.settings"),
+				label: t("settings.title"),
 				...(settingsAccelerator ? { accelerator: settingsAccelerator, registerAccelerator: false } : {}),
 				click: () => options.openSettings(),
 			},
@@ -164,6 +170,10 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 			if (awake === active) return;
 			awake = active;
 			if (active !== null) lastAwake = active;
+			render();
+		},
+		setAwakeToggle(state) {
+			awakeToggle = state;
 			render();
 		},
 		refreshMenu() {

@@ -3327,7 +3327,6 @@
 	"tray.attentionTooltip_other": "{{count}} sessões precisam de atenção",
 	"tray.open": "Abrir Orchestrator",
 	"tray.quit": "Sair completamente do Orchestrator",
-	"tray.settings": "Configurações…",
 	"time.daysAgo": "há {{n}}d",
 	"time.hoursAgo": "há {{n}}h",
 	"time.justNow": "agora mesmo",

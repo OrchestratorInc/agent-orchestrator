@@ -3249,7 +3249,6 @@
 	"tray.attentionTooltip_other": "{{count}} 件のセッションに対応が必要です",
 	"tray.open": "Orchestrator を開く",
 	"tray.quit": "Orchestrator を完全に終了",
-	"tray.settings": "設定…",
 	"time.daysAgo": "{{n}}日前",
 	"time.hoursAgo": "{{n}}時間前",
 	"time.justNow": "たった今",

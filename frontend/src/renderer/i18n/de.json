@@ -3249,7 +3249,6 @@
 	"tray.attentionTooltip_other": "{{count}} Sitzungen benötigen Aufmerksamkeit",
 	"tray.open": "Orchestrator öffnen",
 	"tray.quit": "Orchestrator vollständig beenden",
-	"tray.settings": "Einstellungen…",
 	"time.daysAgo": "vor {{n}} T.",
 	"time.hoursAgo": "vor {{n}} Std.",
 	"time.justNow": "gerade eben",

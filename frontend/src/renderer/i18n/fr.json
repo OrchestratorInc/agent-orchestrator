@@ -3327,7 +3327,6 @@
 	"tray.attentionTooltip_other": "{{count}} sessions nécessitent votre attention",
 	"tray.open": "Ouvrir Orchestrator",
 	"tray.quit": "Quitter complètement Orchestrator",
-	"tray.settings": "Paramètres…",
 	"time.daysAgo": "il y a {{n}}j",
 	"time.hoursAgo": "il y a {{n}}h",
 	"time.justNow": "à l'instant",

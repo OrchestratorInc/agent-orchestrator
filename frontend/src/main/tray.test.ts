@@ -9,6 +9,7 @@ type MenuItem = {
 	type?: string;
 	role?: string;
 	accelerator?: string;
+	checked?: boolean;
 	registerAccelerator?: boolean;
 	icon?: { reps: { scaleFactor: number; dataURL: string }[]; setTemplateImage: ReturnType<typeof vi.fn> };
 	click?: () => void;
@@ -103,10 +104,11 @@ function setup() {
 	const openSettings = vi.fn();
 	const focusWindow = vi.fn();
 	const quitCompletely = vi.fn();
-	const controller = createTrayController({ focusWindow, openOrchestrator, openSettings, settingsAccelerator: () => "Command+,", quitCompletely, locale: "en" });
+	const setStayAwake = vi.fn();
+	const controller = createTrayController({ focusWindow, openOrchestrator, openSettings, settingsAccelerator: () => "Command+,", setStayAwake, quitCompletely, locale: "en" });
 	if (!controller) throw new Error("expected a tray controller");
 	const tray = trayInstances[trayInstances.length - 1];
-	return { controller, tray, openOrchestrator, openSettings, focusWindow, quitCompletely };
+	return { controller, tray, openOrchestrator, openSettings, setStayAwake, focusWindow, quitCompletely };
 }
 
 const labels = (tray: { template: MenuItem[] }) => tray.template.map((item) => item.label ?? item.type);
@@ -125,7 +127,6 @@ describe("createTrayController", () => {
 		expect(tray.title).toBe("");
 		expect(tray.icon).toMatchObject({ path: expect.stringContaining("trayAwakeIconTemplate.png") });
 		expect(tray.tooltip).toContain("keeping this Mac awake");
-		expect(tray.template.some((i) => i.label === "Stay Awake: keeping this Mac awake" && i.enabled === false)).toBe(true);
 		controller.setState({ sessions: [entry({ sessionId: "s1" })] });
 		expect(tray.title).toBe("");
 		expect(tray.icon).toMatchObject({ reps: expect.any(Array) });
@@ -145,15 +146,29 @@ describe("createTrayController", () => {
 	it("shows Open, Settings and Quit with no title before any orchestrator or attention", () => {
 		const { tray } = setup();
 		expect(tray.title).toBe("");
-		expect(labels(tray)).toEqual(["Open Orchestrator", "Settings…", "separator", "Quit Orchestrator Completely"]);
+		expect(labels(tray)).toEqual(["Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
 	});
 
 	it("opens Settings with the settings shortcut shown but not registered globally", () => {
 		const { tray, openSettings } = setup();
-		const settings = tray.template.find((item) => item.label === "Settings…");
+		const settings = tray.template.find((item) => item.label === "Settings");
 		expect(settings).toMatchObject({ accelerator: "Command+,", registerAccelerator: false });
 		settings?.click?.();
 		expect(openSettings).toHaveBeenCalledTimes(1);
+	});
+
+	it("switches Stay Awake from a checkbox only where this Mac supports it", () => {
+		const { controller, tray, setStayAwake } = setup();
+		controller.setAwakeToggle({ supported: false, on: false });
+		expect(labels(tray)).not.toContain("Stay Awake");
+		controller.setAwakeToggle({ supported: true, on: true });
+		const item = tray.template.find((i) => i.label === "Stay Awake");
+		expect(item).toMatchObject({ type: "checkbox", checked: true });
+		expect(labels(tray)).toEqual(["Stay Awake", "separator", "Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
+		item?.click?.();
+		expect(setStayAwake).toHaveBeenCalledWith(false);
+		controller.setAwakeToggle(null);
+		expect(labels(tray)).not.toContain("Stay Awake");
 	});
 
 	it("hands the explicit quit action to the quitCompletely delegate", () => {
@@ -180,7 +195,7 @@ describe("createTrayController", () => {
 		const { controller, tray } = setup();
 		controller.setState({ sessions: [entry({ sessionId: "s1" }), entry({ sessionId: "s2" })], orchestrators: [bot("rsrch"), bot("meow")] });
 		expect(tray.tooltip).toBe("2 sessions need attention");
-		expect(labels(tray)).toEqual(["rsrch", "meow", "separator", "Open Orchestrator", "Settings…", "separator", "Quit Orchestrator Completely"]);
+		expect(labels(tray)).toEqual(["rsrch", "meow", "separator", "Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
 		const icon = tray.template[0].icon;
 		expect(icon?.reps).toEqual([{ scaleFactor: 1, dataURL: `${PNG}1-rsrch` }, { scaleFactor: 2, dataURL: `${PNG}2-rsrch` }]);
 		expect(icon?.setTemplateImage).not.toHaveBeenCalled();
@@ -210,7 +225,7 @@ describe("createTrayController", () => {
 		controller.setState({ sessions: [entry({ sessionId: "s1" })], orchestrators: [bot("meow")] });
 		controller.clear();
 		expect(tray.title).toBe("");
-		expect(labels(tray)).toEqual(["Open Orchestrator", "Settings…", "separator", "Quit Orchestrator Completely"]);
+		expect(labels(tray)).toEqual(["Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
 	});
 
 	it("keeps a readable text title for assistive tech instead of drawing the count", () => {
@@ -246,7 +261,7 @@ describe("createTrayController", () => {
 		controller.setState({ sessions: [entry({ sessionId: "s1", zone: "action" })] });
 		controller.setLocale("zh-CN");
 		expect(tray.tooltip).toBe("1 个会话需要关注");
-		expect(labels(tray)).toEqual(["打开 Orchestrator", "设置…", "separator", "完全退出 Orchestrator"]);
+		expect(labels(tray)).toEqual(["打开 Orchestrator", "设置", "separator", "完全退出 Orchestrator"]);
 	});
 
 	it("uses the Russian few and many plural forms in the tooltip", () => {

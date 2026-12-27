@@ -3933,7 +3933,6 @@
 	"tray.attentionTooltip_other": "{{count}} sessions need attention",
 	"tray.open": "Open Orchestrator",
 	"tray.quit": "Quit Orchestrator Completely",
-	"tray.settings": "Settings…",
 	"time.daysAgo": "{{n}}d ago",
 	"time.hoursAgo": "{{n}}h ago",
 	"time.justNow": "just now",

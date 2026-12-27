@@ -3915,7 +3915,6 @@
 	"tray.attentionTooltip_other": "{{count}} сессии требуют внимания",
 	"tray.open": "Открыть Orchestrator",
 	"tray.quit": "Полностью выйти из Orchestrator",
-	"tray.settings": "Настройки…",
 	"time.daysAgo": "{{n}} дн. назад",
 	"time.hoursAgo": "{{n}} ч. назад",
 	"time.justNow": "только что",

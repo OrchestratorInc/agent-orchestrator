@@ -7,8 +7,9 @@ export const TRAY_MESSAGE_KEYS = [
 	"tray.attentionTooltip_one",
 	"tray.attentionTooltip_other",
 	"tray.open",
-	"tray.settings",
 	"tray.quit",
+	"awake.title",
+	"settings.title",
 	"browser.profile.defaultName"
 ] as const;
 
@@ -21,8 +22,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} session needs attention",
 		"tray.attentionTooltip_other": "{{count}} sessions need attention",
 		"tray.open": "Open Orchestrator",
-		"tray.settings": "Settings…",
 		"tray.quit": "Quit Orchestrator Completely",
+		"awake.title": "Stay Awake",
+		"settings.title": "Settings",
 		"browser.profile.defaultName": "Personal"
 	},
 	"zh-CN": {
@@ -31,8 +33,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} 个会话需要关注",
 		"tray.attentionTooltip_other": "{{count}} 个会话需要关注",
 		"tray.open": "打开 Orchestrator",
-		"tray.settings": "设置…",
 		"tray.quit": "完全退出 Orchestrator",
+		"awake.title": "保持唤醒",
+		"settings.title": "设置",
 		"browser.profile.defaultName": "个人"
 	},
 	"ja": {
@@ -41,8 +44,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} 件のセッションに対応が必要です",
 		"tray.attentionTooltip_other": "{{count}} 件のセッションに対応が必要です",
 		"tray.open": "Orchestrator を開く",
-		"tray.settings": "設定…",
 		"tray.quit": "Orchestrator を完全に終了",
+		"awake.title": "スリープ防止",
+		"settings.title": "設定",
 		"browser.profile.defaultName": "個人"
 	},
 	"ko": {
@@ -51,8 +55,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}}개 세션에 확인이 필요합니다",
 		"tray.attentionTooltip_other": "{{count}}개 세션에 확인이 필요합니다",
 		"tray.open": "Orchestrator 열기",
-		"tray.settings": "설정…",
 		"tray.quit": "Orchestrator 완전히 종료",
+		"awake.title": "깨어 있기",
+		"settings.title": "설정",
 		"browser.profile.defaultName": "개인"
 	},
 	"es": {
@@ -61,8 +66,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} sesión requiere atención",
 		"tray.attentionTooltip_other": "{{count}} sesiones requieren atención",
 		"tray.open": "Abrir Orchestrator",
-		"tray.settings": "Ajustes…",
 		"tray.quit": "Salir completamente de Orchestrator",
+		"awake.title": "Mantener activo",
+		"settings.title": "Ajustes",
 		"browser.profile.defaultName": "Personal",
 		"tray.attentionTooltip_many": "{{count}} sesiones requieren atención"
 	},
@@ -72,8 +78,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} session nécessite votre attention",
 		"tray.attentionTooltip_other": "{{count}} sessions nécessitent votre attention",
 		"tray.open": "Ouvrir Orchestrator",
-		"tray.settings": "Paramètres…",
 		"tray.quit": "Quitter complètement Orchestrator",
+		"awake.title": "Rester éveillé",
+		"settings.title": "Paramètres",
 		"browser.profile.defaultName": "Personnel",
 		"tray.attentionTooltip_many": "{{count}} sessions nécessitent votre attention"
 	},
@@ -83,8 +90,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} Sitzung benötigt Aufmerksamkeit",
 		"tray.attentionTooltip_other": "{{count}} Sitzungen benötigen Aufmerksamkeit",
 		"tray.open": "Orchestrator öffnen",
-		"tray.settings": "Einstellungen…",
 		"tray.quit": "Orchestrator vollständig beenden",
+		"awake.title": "Wach bleiben",
+		"settings.title": "Einstellungen",
 		"browser.profile.defaultName": "Persönlich"
 	},
 	"pt-BR": {
@@ -93,8 +101,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} sessão precisa de atenção",
 		"tray.attentionTooltip_other": "{{count}} sessões precisam de atenção",
 		"tray.open": "Abrir Orchestrator",
-		"tray.settings": "Configurações…",
 		"tray.quit": "Sair completamente do Orchestrator",
+		"awake.title": "Manter acordado",
+		"settings.title": "Configurações",
 		"browser.profile.defaultName": "Pessoal",
 		"tray.attentionTooltip_many": "{{count}} sessões precisam de atenção"
 	},
@@ -104,8 +113,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} сессия требует внимания",
 		"tray.attentionTooltip_other": "{{count}} сессии требуют внимания",
 		"tray.open": "Открыть Orchestrator",
-		"tray.settings": "Настройки…",
 		"tray.quit": "Полностью выйти из Orchestrator",
+		"awake.title": "Не засыпать",
+		"settings.title": "Настройки",
 		"browser.profile.defaultName": "Личный",
 		"tray.attentionTooltip_few": "{{count}} сессии требуют внимания",
 		"tray.attentionTooltip_many": "{{count}} сессий требуют внимания"
@@ -116,8 +126,9 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_one": "{{count}} oturum ilgi bekliyor",
 		"tray.attentionTooltip_other": "{{count}} oturum ilgi bekliyor",
 		"tray.open": "Orchestrator'ı açın",
-		"tray.settings": "Ayarlar…",
 		"tray.quit": "Orchestrator'dan tamamen çıkın",
+		"awake.title": "Uyanık Tut",
+		"settings.title": "Ayarlar",
 		"browser.profile.defaultName": "Kişisel"
 	}
 };

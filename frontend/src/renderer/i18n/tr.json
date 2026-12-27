@@ -3830,7 +3830,6 @@
 	"tray.attentionTooltip_other": "{{count}} oturum ilgi bekliyor",
 	"tray.open": "Orchestrator'ı açın",
 	"tray.quit": "Orchestrator'dan tamamen çıkın",
-	"tray.settings": "Ayarlar…",
 	"time.daysAgo": "{{n}}g önce",
 	"time.hoursAgo": "{{n}}s önce",
 	"time.justNow": "az önce",
