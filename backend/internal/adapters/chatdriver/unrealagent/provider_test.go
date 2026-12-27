@@ -316,18 +316,37 @@ func TestProviderSettlesFailedTurnAfterRestart(t *testing.T) {
 		AOSessionID: "ao-session", ProviderConversationID: "provider-session",
 		DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
 	}
-	stopped := &providerRuntime{cfg: cfg, active: activeTurnState{ProviderTurnID: "turn-1", MessageID: "message-1", Failed: true}}
-	if err := stopped.writeActiveTurn(); err != nil {
-		t.Fatal(err)
-	}
-	client := &fakeProviderClient{request: make(chan llm.Request, 1)}
-	stopping, stopNow := context.WithCancel(t.Context())
+	client := &failOnceClient{fakeProviderClient: fakeProviderClient{request: make(chan llm.Request, 1)}, tools: []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "slow", Name: tool.BashName, Arguments: `{"command":"echo $$ >> slow.pid; sleep 60"}`}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "quick", Name: tool.BashName, Arguments: `{"command":"true"}`}},
+	}}
+	stopping, stopNow := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stopNow()
-	stopWhenReady := writerFunc(func(value []byte) (int, error) { stopNow(); return len(value), nil })
-	idleInput, _ := io.Pipe()
-	_ = runProvider(stopping, cfg, idleInput, stopWhenReady, client, "test-model")
-	if active, err := stopped.readActiveTurn(); err != nil || !active.Failed {
-		t.Fatalf("turn after a shutdown = (%+v, %v), want it kept as failed until its commands are stopped", active, err)
+	stopOnFailure := writerFunc(func(value []byte) (int, error) {
+		var outgoing frame
+		if json.Unmarshal(value, &outgoing) == nil && outgoing.Event != nil && outgoing.Event.Kind == ports.ChatEventError {
+			stopNow()
+		}
+		return len(value), nil
+	})
+	firstInput, firstWriter := io.Pipe()
+	defer func() { _ = firstWriter.Close() }()
+	go func() {
+		_ = json.NewEncoder(firstWriter).Encode(command{
+			Version: protocolVersion, Type: "turn", RequestID: "request-1",
+			ProviderTurnID: "turn-1", MessageID: "message-1", Text: "hello",
+		})
+	}()
+	_ = runProvider(stopping, cfg, firstInput, stopOnFailure, client, "test-model")
+	stopped := &providerRuntime{cfg: cfg}
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(10 * time.Millisecond) {
+		active, err := stopped.readActiveTurn()
+		if err == nil && active.Failed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("turn after a shutdown = (%+v, %v), want it kept as failed until its commands are stopped", active, err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -348,6 +367,14 @@ func TestProviderSettlesFailedTurnAfterRestart(t *testing.T) {
 			state = incoming.Event.TurnState
 		}
 		ready = incoming.Event != nil && incoming.Event.ControllerState == ports.ChatControllerReady
+	}
+	pids, err := os.ReadFile(filepath.Join(cfg.WorkspacePath, "slow.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := exec.Command("kill", "-0", strings.TrimSpace(string(pids))).Run() == nil
+	if starts := strings.Count(string(pids), "\n"); running || starts != 1 {
+		t.Fatalf("command after restart: running = %v, started %d times, want it stopped and not run again", running, starts)
 	}
 	if state != domain.TurnStateFailed || len(client.request) != 0 {
 		t.Fatalf("turn after restart = %q with %d model calls, want failed with none", state, len(client.request))

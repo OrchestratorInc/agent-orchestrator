@@ -144,8 +144,7 @@ func runProvider(ctx context.Context, cfg providerConfig, input io.Reader, outpu
 			return err
 		}
 	}
-	observerID := store.AddObserver(runtime.observe)
-	defer store.RemoveObserver(observerID)
+	store.AddObserver(runtime.observe)
 	if err := runtime.startCoordinator(); err != nil {
 		return err
 	}
