@@ -57,10 +57,10 @@ export function SharedComposerStrip(props: SharedComposerStripProps) {
 					<div key={request.id} className="flex min-w-0 items-center gap-2 border-b border-border py-1.5 pr-1.5 pl-3 last:border-b-0" data-write-request={request.id}>
 						{person ? <SharedPersonCircle person={person} /> : null}
 						<p className="min-w-0 flex-1 truncate" role="status">{t("chat.together.asksToWrite", { name: request.requestedBy.name || t("chat.shared.someone") })}</p>
-						<Button type="button" variant="ghost" size="sm" disabled={decidingId === request.id} onClick={() => onDecide(request, "decline")}>{t("chat.together.decline")}</Button>
+						<Button type="button" variant="ghost" size="sm" disabled={Boolean(decidingId)} onClick={() => onDecide(request, "decline")}>{t("chat.together.decline")}</Button>
 						<Tooltip>
 							<TooltipTrigger asChild>
-								<Button type="button" variant="secondary" size="sm" disabled={decidingId === request.id} onClick={() => onDecide(request, "approve")}>{t("chat.together.allow")}</Button>
+								<Button type="button" variant="secondary" size="sm" disabled={Boolean(decidingId)} onClick={() => onDecide(request, "approve")}>{t("chat.together.allow")}</Button>
 							</TooltipTrigger>
 							<TooltipContent>{t("chat.together.allowHint")}</TooltipContent>
 						</Tooltip>

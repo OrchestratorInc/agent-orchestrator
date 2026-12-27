@@ -19,6 +19,20 @@ type DraftClient = Pick<CloudCpClient, "publishSessionDraft" | "readSessionDraft
 // A session's draft with its pasted parts, kept while another session is on screen.
 const keptDrafts = new Map<string, SharedDraft>();
 
+/** What this window has shared in a session. `shared` stays set until the server confirms the draft is gone. */
+interface Publication {
+	shared: boolean;
+	busy: boolean;
+	again?: () => void;
+}
+const publications = new Map<string, Publication>();
+
+function publicationOf(sessionId: string): Publication {
+	const known = publications.get(sessionId) ?? { shared: false, busy: false };
+	publications.set(sessionId, known);
+	return known;
+}
+
 function readHidden(): boolean {
 	try {
 		return localStorage.getItem(HIDDEN_KEY) === "1";
@@ -49,9 +63,6 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 	const draft = useRef<SharedDraft>(keptDrafts.get(sessionId) ?? EMPTY_SHARED_DRAFT);
 	const caret = useRef(0);
 	const typedAt = useRef(0);
-	const shared = useRef(false);
-	const busy = useRef(false);
-	const again = useRef(false);
 	const publishTimer = useRef<number | undefined>(undefined);
 	const idleTimer = useRef<number | undefined>(undefined);
 	const [writing, setWriting] = useState(false);
@@ -59,8 +70,6 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 	if (shownSession.current !== sessionId) {
 		shownSession.current = sessionId;
 		draft.current = keptDrafts.get(sessionId) ?? EMPTY_SHARED_DRAFT;
-		shared.current = false;
-		again.current = false;
 		window.clearTimeout(publishTimer.current);
 		window.clearTimeout(idleTimer.current);
 		publishTimer.current = undefined;
@@ -73,15 +82,18 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 		window.clearTimeout(publishTimer.current);
 		publishTimer.current = undefined;
 		if (!orgId) return;
-		if (busy.current) {
-			again.current = true;
+		const publication = publicationOf(sessionId);
+		if (publication.busy) {
+			publication.again = () => void publish();
 			return;
 		}
+		// The refs hold the draft of the session on screen: for one left meanwhile, only a removal is right.
+		const left = shownSession.current !== sessionId;
 		const { text, cursor } = readableDraft(draft.current, caret.current);
-		const has = text.trim() !== "" && now.current.active;
-		if (!has && !shared.current) return;
-		busy.current = true;
-		shared.current = has;
+		const has = !left && text.trim() !== "" && now.current.active;
+		if (!has && !publication.shared) return;
+		publication.busy = true;
+		if (has) publication.shared = true;
 		try {
 			await client.publishSessionDraft(orgId, sessionId, has
 				? {
@@ -89,14 +101,14 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 					typing: Date.now() - typedAt.current < TYPING_IDLE_MS, ...(now.current.hidden ? { hidden: true } : {}),
 				}
 				: { text: "", cursor: 0, typing: false });
+			publication.shared = has;
 		} catch {
-			// Shown to nobody until the next share; the draft itself is safe in the composer.
+			// Shared or removed again by the next keepalive; the draft itself is safe in the composer.
 		} finally {
-			busy.current = false;
-			if (again.current) {
-				again.current = false;
-				void publish();
-			}
+			publication.busy = false;
+			const next = publication.again;
+			publication.again = undefined;
+			next?.();
 		}
 	}, [client, orgId, sessionId]);
 

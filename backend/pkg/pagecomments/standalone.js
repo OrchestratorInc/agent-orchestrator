@@ -67,6 +67,7 @@ if (window.parent !== window) {
     if (selectionStyle) selectionStyle.textContent = (sharing && typeof state.own === "string" ? "::selection{background-color:" + tintOf(state.own) + "}" : "") +
       others.map(function (person, n) { return "::highlight(ao-person-" + n + "){background-color:" + tintOf(person.color) + "}"; }).join("");
     if (sharing) reportSelection();
+    else reported = "";
     if (others.length && !selectionObserver && window.MutationObserver && document.body) {
       selectionObserver = new window.MutationObserver(scheduleSelections);
       selectionObserver.observe(document.body, { childList: true, subtree: true, characterData: true });

@@ -87,6 +87,7 @@ export function SharedDocumentSelections({ containerRef, path }: { containerRef:
 				if (containerRef.current) report.current?.(selectedIn(containerRef.current));
 			}, REPORT_MS);
 		};
+		onChange();
 		document.addEventListener("selectionchange", onChange);
 		return () => {
 			document.removeEventListener("selectionchange", onChange);

@@ -643,6 +643,10 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 		expect(cloud.postMessage).not.toHaveBeenCalled();
 		cloud.context({ selections: { on: true, own: "rgb(1, 2, 3)", others: [] } });
 		expect(cloud.postMessage).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/selection", params: { quote: "Total 40", occurrence: 1 } }, "*");
+		cloud.context({ selections: { on: false } });
+		cloud.postMessage.mockClear();
+		cloud.context({ selections: { on: true, own: "rgb(1, 2, 3)", others: [] } });
+		expect(cloud.postMessage).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/selection", params: { quote: "Total 40", occurrence: 1 } }, "*");
 	});
 
 	it("says where the text someone else selected is, by the host's own id for them", () => {

@@ -710,7 +710,7 @@ export interface ChatWorkspaceProps {
 	/** What a steered message then runs with, said on its Steer. */
 	steerHint?: string;
 	/** Whether this person may answer what a turn's agent asks for; everyone by default. */
-	canAnswerRequest?: (turnId: string | undefined) => boolean;
+	canAnswerRequest?: (request: ConversationActivity) => boolean;
 	/** Overrides the ordinary empty-chat hint, without changing artifact or orchestrator guidance. */
 	emptyComposerPlaceholder?: string;
 	sendBlockedReason?: string;
@@ -2521,8 +2521,8 @@ function ChatWorkspaceContent({
 			? snapshot.modelReroute
 			: undefined;
 	const stableModelReroute = useStableValue(currentModelReroute);
-	const stablePendingApproval = useStableValue(pendingApproval && (canAnswerRequest?.(pendingApproval.turnId) ?? true) ? pendingApproval : undefined);
-	const stablePendingUserInput = useStableValue(pendingUserInput && (canAnswerRequest?.(pendingUserInput.turnId) ?? true) ? pendingUserInput : undefined);
+	const stablePendingApproval = useStableValue(pendingApproval && (canAnswerRequest?.(pendingApproval) ?? true) ? pendingApproval : undefined);
+	const stablePendingUserInput = useStableValue(pendingUserInput && (canAnswerRequest?.(pendingUserInput) ?? true) ? pendingUserInput : undefined);
 	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
 	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
 	// A message sent after the question is not an answer to it: the card stops taking answers.
@@ -2730,7 +2730,7 @@ function ChatWorkspaceContent({
 			...(queuedInChat ? {
 				waits: true,
 				error: queuedSteerFailures[turnId],
-				...(canSteerQueuedMessage && !steeringQueuedTurnIds?.has(turnId) && (maySteerQueuedMessage?.(message) ?? true)
+				...(canSteerQueuedMessage && !turnId.startsWith("local:") && !steeringQueuedTurnIds?.has(turnId) && (maySteerQueuedMessage?.(message) ?? true)
 					? { onSteer: () => void promoteQueuedTurn(turnId), steerHint } : {}),
 			} : {}),
 		}]));

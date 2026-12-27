@@ -25,6 +25,13 @@ describe("shared draft", () => {
 
 	it("keeps a paste private when it is removed and undone", () => {
 		expect(shown(type(withPaste, "use ", `use ${secret}`)).text).toBe(`use ${PASTED_MARK}`);
+		const undone: [removed: string, back: string][] = [["", `use ${secret}`], ["5", `use ${secret}`], ["", "use sk-1x2345"], ["", `use ${secret} now`]];
+		for (const [removed, back] of undone) {
+			const visible = shown(type(withPaste, back, removed, back)).text;
+			expect(visible, back).not.toMatch(/sk-|123|345/);
+			expect(visible).toContain(PASTED_MARK);
+		}
+		expect(shown(type(withPaste, "", "u", "us", "use 5")).text).toBe("use 5");
 	});
 
 	it("hides a large text that arrives at once without a paste", () => {

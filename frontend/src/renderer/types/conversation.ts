@@ -486,6 +486,8 @@ export interface CommandDetail {
 /** ACP form/URL elicitation projected into a durable AO activity. */
 export interface UserInputDetail {
 	inputAsync?: boolean;
+	/** The turn that asked an async question, which the question itself is not grouped with. */
+	askedInTurnId?: string;
 	inputMode?: "form" | "url";
 	message?: string;
 	schema?: {

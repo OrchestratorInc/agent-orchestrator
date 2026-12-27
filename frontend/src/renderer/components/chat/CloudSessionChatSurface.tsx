@@ -1492,7 +1492,7 @@ export function cloudInputActivity(event: CloudCpClientEvent, turnID: string | u
 	return {
 		kind: "activity", id: `cloud-input-${requestId}`, turnId: payload.async === true && !orchestrator ? undefined : turnID, sequence: event.sequence, revision: 1,
 		activityKind: "user_input", status: "pending", summary: message || "Agent question", requestId,
-		detail: { inputMode: mode, ...(payload.async === true ? { inputAsync: true } : {}), message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
+		detail: { inputMode: mode, ...(payload.async === true ? { inputAsync: true, askedInTurnId: turnID } : {}), message, ...(schema ? { schema } : {}), ...(mode === "url" && typeof payload.url === "string" ? { url: payload.url } : {}) },
 		createdAt: event.createdAt,
 	} as ConversationActivity;
 }
@@ -3483,7 +3483,21 @@ export function CloudSessionChatSurface({
 	// message shown as running that no worker has taken yet (unclaimed) is still
 	// queued on the control plane, and cancelling it would withdraw it.
 	const workerTurn = activeTurn && !activeTurn.unclaimed ? activeTurn : undefined;
-	const directsTurn = useCallback((turnId: string | undefined) => directsEveryTurn || Boolean(turnId && ownTurns.has(turnId)), [directsEveryTurn, ownTurns]);
+	// A long turn's prompt can be above the loaded history: who sent it is read on its own.
+	const firstLoaded = history?.hasOlder ? eventsQuery.data?.[0]?.sequence : undefined;
+	const authorlessTurn = collaboration && !directsEveryTurn && firstLoaded !== undefined
+		? [activeTurn?.id, ...snapshot.items.map((item) => item.kind === "activity" && item.status === "pending" ? item.detail?.askedInTurnId : undefined)]
+			.find((turnId) => turnId && !eventsQuery.data?.some((event) => event.type === "chat.user_message" && eventTurnID(event) === turnId))
+		: undefined;
+	const earlierPrompts = useQuery({
+		queryKey: ["cloud-turn-prompts", cloud?.orgId ?? "", session.id, authorlessTurn],
+		enabled: Boolean(cloud && ready && authorlessTurn),
+		staleTime: Infinity,
+		queryFn: async () => (await client.listChatEvents(cloud!.orgId, session.id, { before: firstLoaded, limit: 100, types: ["chat.user_message"] })).events,
+	}).data;
+	const earlierOwnTurns = useMemo(() => ownMessageTurns(earlierPrompts, me), [earlierPrompts, me]);
+	const directsTurn = useCallback((turnId: string | undefined) => directsEveryTurn || Boolean(turnId && (ownTurns.has(turnId) || earlierOwnTurns.has(turnId))), [directsEveryTurn, earlierOwnTurns, ownTurns]);
+	const directsRequest = useCallback((request: ConversationActivity) => directsTurn(request.turnId ?? request.detail?.askedInTurnId), [directsTurn]);
 	const waitingInChat = Boolean(collaboration) && (together.metOthers || snapshot.turns.some((turn) => turn.state === "queued" && !ownTurns.has(turn.id)));
 	const request = collaboration && activeTurn
 		? snapshot.items.findLast((item) => item.kind === "activity" && (item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending" && item.turnId === activeTurn.id)
@@ -4438,7 +4452,7 @@ export function CloudSessionChatSurface({
 			queuedInChat={waitingInChat}
 			canSteerQueuedMessage={collaboration?.steer === "own" ? (message) => Boolean(message.turnId && ownTurns.has(message.turnId)) : undefined}
 			steerHint={appI18n.t("chat.together.steerHint")}
-			canAnswerRequest={collaboration ? directsTurn : undefined}
+			canAnswerRequest={collaboration ? directsRequest : undefined}
 			settingsLocked={settingsLocked}
 			onOpenFiles={onOpenFiles}
 			onOpenFile={openFileFromChat}
