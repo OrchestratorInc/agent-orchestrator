@@ -357,6 +357,11 @@ func TestAKeyCannotHoldTheSeparatorOfToolNames(t *testing.T) {
 }
 
 func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
+	for _, host := range []string{"intranet", "100.64.0.1", "100.127.255.255", "198.18.0.1", "198.19.255.255", "[::ffff:100.64.0.1]"} {
+		if cloudRemote("https://" + host + "/mcp") {
+			t.Errorf("non-public connector %s eligible for export", host)
+		}
+	}
 	ctx := context.Background()
 	svc := New(t.TempDir(), "http://127.0.0.1:3001")
 	off := false
@@ -422,6 +427,12 @@ func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *test
 	svc.mu.Lock()
 	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: soon}
 	svc.mu.Unlock()
+	expired, cancel := context.WithCancel(ctx)
+	cancel()
+	fallback, _, err := svc.cloudToken(expired, created.ID)
+	if err != nil || fallback == nil || fallback.AccessToken != "old" {
+		t.Fatalf("refresh deadline lost the valid token: %v", err)
+	}
 	refused.Store(true)
 	got, err := svc.CloudExport(ctx)
 	if err != nil || got[0].Headers["Authorization"] != "Bearer old" {

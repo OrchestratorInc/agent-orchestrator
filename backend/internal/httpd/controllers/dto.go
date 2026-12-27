@@ -3465,7 +3465,7 @@ type CloudConnectorExport struct {
 
 // CloudConnectorsExportResponse is the body of GET /api/v1/desktop/connectors/cloud.
 type CloudConnectorsExportResponse struct {
-	Connectors []CloudConnectorExport `json:"connectors"`
+	Sealed string `json:"sealed" description:"Base64 AES-256-GCM envelope for Electron main, bound to the request challenge."`
 }
 
 // ListSessionConnectorsResponse is the body of GET /api/v1/sessions/{sessionId}/connectors.

@@ -2173,7 +2173,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export the enabled connectors with their values for the loopback desktop supervisor to send to AO Cloud */
+        /** Export encrypted connectors for Electron main using its X-AO-Connector-Challenge UUID */
         get: operations["exportCloudConnectors"];
         put?: never;
         post?: never;
@@ -9372,25 +9372,9 @@ export interface components {
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
         };
-        CloudConnectorExport: {
-            /** Format: date-time */
-            expiresAt?: null | string;
-            headers?: {
-                [key: string]: string;
-            };
-            key: string;
-            localAddress?: boolean;
-            name: string;
-            projectScoped?: boolean;
-            signInMissing?: boolean;
-            /** @description Over AO Cloud's connector limits, or past the first 64 connectors with values; sent without values. */
-            tooLarge?: boolean;
-            /** @enum {string} */
-            transport: "http" | "stdio";
-            url?: string;
-        };
         CloudConnectorsExportResponse: {
-            connectors: components["schemas"]["CloudConnectorExport"][];
+            /** @description Base64 AES-256-GCM envelope for Electron main, bound to the request challenge. */
+            sealed: string;
         };
         CloudSpawnOrigin: {
             name: string;

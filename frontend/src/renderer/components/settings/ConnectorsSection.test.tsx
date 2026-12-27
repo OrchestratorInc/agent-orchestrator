@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectorKeyFrom, joinCommandLine, splitCommandLine, type Connector } from "../../hooks/useConnectors";
+import * as cloudCp from "../../hooks/useCloudCp";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
@@ -46,6 +47,24 @@ describe("ConnectorsSection", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		vi.mocked(useWorkspaceQuery).mockReset();
+	});
+
+	it("keeps a failed first upload cancellable while Cloud still reports an expired desktop", async () => {
+		mockList([]);
+		const scope = { baseUrl: "https://cloud.example.test", userId: "owner", orgId: "org" };
+		const client = {
+			me: async () => ({ organizations: [{ id: scope.orgId, displayName: "Demo" }] }),
+			getMyConnectors: async () => ({ accountId: scope.userId, saved: true, syncId: "old", revision: "r1", updatedAt: stamp, connectors: [] }),
+		};
+		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...scope, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
+		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockResolvedValue({ sending: true, removalPending: false, syncId: "pending", initialRevision: "r1" });
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockResolvedValue(undefined);
+		renderSection();
+		const toggle = await screen.findByRole("switch", { name: "Sync with Demo" });
+		await screen.findByText(/Upload pending/);
+		expect(toggle).toBeChecked();
+		await userEvent.click(toggle);
+		expect(stop).toHaveBeenCalledWith(scope);
 	});
 
 	it("shows each connector with its target and a truthful state", async () => {

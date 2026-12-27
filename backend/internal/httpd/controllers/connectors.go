@@ -3,6 +3,10 @@ package controllers
 import (
 	"cmp"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/base64"
+	"encoding/json"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -52,7 +56,8 @@ type ConnectorService interface {
 
 // ConnectorsController owns the connector routes.
 type ConnectorsController struct {
-	Svc ConnectorService
+	Svc       ConnectorService
+	ExportKey []byte
 }
 
 // Register mounts the connector routes.
@@ -128,6 +133,11 @@ func (c *ConnectorsController) cloudExport(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
+	challenge := r.Header.Get("X-AO-Connector-Challenge")
+	if len(c.ExportKey) != 32 || len(challenge) != 36 {
+		http.NotFound(w, r)
+		return
+	}
 	all, err := c.Svc.CloudExport(r.Context())
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -146,8 +156,25 @@ func (c *ConnectorsController) cloudExport(w http.ResponseWriter, r *http.Reques
 		}
 		out = append(out, entry)
 	}
+	block, err := aes.NewCipher(c.ExportKey)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	aead, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	plain, err := json.Marshal(out)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	defer clear(plain)
+	sealed := aead.Seal(nil, nil, plain, []byte(challenge)) //nolint:gosec // NewGCMWithRandomNonce generates the nonce and requires nil here.
 	w.Header().Set("Cache-Control", "no-store")
-	envelope.WriteJSON(w, http.StatusOK, CloudConnectorsExportResponse{Connectors: out})
+	envelope.WriteJSON(w, http.StatusOK, CloudConnectorsExportResponse{Sealed: base64.StdEncoding.EncodeToString(sealed)})
 }
 
 func (c *ConnectorsController) propose(w http.ResponseWriter, r *http.Request) {

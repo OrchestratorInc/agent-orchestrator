@@ -45,6 +45,8 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 	}
 	records := slices.Clone(s.records)
 	s.mu.Unlock()
+	renewCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
 	out := []CloudConnector{}
 	sources := map[string]*savingSource{}
 	exported := map[string]record{}
@@ -71,7 +73,7 @@ func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 			continue
 		}
 		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth {
-			token, source, err := s.cloudToken(ctx, rec.ID)
+			token, source, err := s.cloudToken(renewCtx, rec.ID)
 			if err != nil || token == nil || token.AccessToken == "" || !token.Valid() {
 				one.URL, one.Headers = "", nil
 				if rec.OAuth != nil && !rec.OAuth.Expiry.IsZero() && !rec.OAuth.Expiry.After(s.now()) {
@@ -129,33 +131,32 @@ func cloudRemote(raw string) bool {
 	host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()
-		return addr.IsGlobalUnicast() && !addr.IsPrivate()
+		return addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+			!netip.MustParsePrefix("100.64.0.0/10").Contains(addr) &&
+			!netip.MustParsePrefix("198.18.0.0/15").Contains(addr)
 	}
 	return strings.Contains(host, ".") && !strings.HasSuffix(host, ".local") && !strings.HasSuffix(host, ".localhost") && !strings.HasSuffix(host, ".internal")
 }
 
 func (s *Service) cloudToken(ctx context.Context, id string) (*oauth2.Token, *savingSource, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
 	source := s.tokenSource(id)
 	if source == nil {
 		return nil, nil, nil
 	}
-	if token, renewed := source.renewBefore(s.now().Add(cloudTokenFreshness)); renewed {
+	if token, renewed := source.renewBefore(ctx, s.now().Add(cloudTokenFreshness)); renewed {
 		return token, source, nil
 	}
-	token, err := source.Token()
+	token, err := source.tokenWithContext(ctx)
 	return token, source, err
 }
 
-func (t *savingSource) renewBefore(deadline time.Time) (*oauth2.Token, bool) {
+func (t *savingSource) renewBefore(ctx context.Context, deadline time.Time) (*oauth2.Token, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.token.Expiry.IsZero() || t.token.RefreshToken == "" || !t.token.Expiry.Before(deadline) || !t.token.Valid() {
 		return nil, false
 	}
-	next, err := t.refresh(t.token.RefreshToken)
+	next, err := t.refresh(ctx, t.token.RefreshToken)
 	if err != nil {
 		current := t.token
 		return &current, true

@@ -27,7 +27,7 @@ func connectorsOn(t *testing.T) *connectors.Service {
 func newConnectorTestServer(t *testing.T, lan bool) *httptest.Server {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t), ConnectorExportKey: []byte(strings.Repeat("x", 32))}, httpd.ControlDeps{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if lan {
 			r = r.WithContext(requestscope.WithLAN(r.Context()))
@@ -43,6 +43,9 @@ func connectorCall(t *testing.T, srv *httptest.Server, method, path, body string
 	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.HasPrefix(path, "/api/v1/desktop/connectors/cloud") && !strings.HasSuffix(path, "#missing") {
+		req.Header.Set("X-AO-Connector-Challenge", "11111111-1111-4111-8111-111111111111")
 	}
 	if strings.HasPrefix(path, "/oauth/mcp/callback") || strings.HasSuffix(path, "#from-another-site") {
 		req.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -298,7 +301,7 @@ func TestConnectorProposalRoutesAddNothingBeforeApproval(t *testing.T) {
 
 func TestARemoteClientCannotTurnOnAConnectorThatRunsACommand(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t), ConnectorExportKey: []byte(strings.Repeat("x", 32))}, httpd.ControlDeps{})
 	remote := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if remote {
@@ -329,7 +332,7 @@ func TestARemoteClientCannotTurnOnAConnectorThatRunsACommand(t *testing.T) {
 
 func TestARemoteClientCannotAimAConnectorAtTheMachineItself(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t), ConnectorExportKey: []byte(strings.Repeat("x", 32))}, httpd.ControlDeps{})
 	remote := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if remote {
@@ -368,7 +371,14 @@ func TestARemoteClientCannotAimAConnectorAtTheMachineItself(t *testing.T) {
 func TestCloudConnectorExportIsDesktopOnly(t *testing.T) {
 	const path = "/api/v1/desktop/connectors/cloud"
 	desktop := newConnectorTestServer(t, false)
-	if status, _ := connectorCall(t, desktop, http.MethodGet, path, ""); status != http.StatusOK {
+	if status, _ := connectorCall(t, desktop, http.MethodGet, path+"#missing", ""); status != http.StatusNotFound {
+		t.Fatalf("missing challenge returned %d", status)
+	}
+	if status, _ := connectorCall(t, desktop, http.MethodPost, "/api/v1/connectors",
+		`{"name":"Notes","transport":"http","url":"https://notes.example.test/mcp?key=synthetic","auth":"header","headers":{"Authorization":"Bearer fixture"}}`); status != http.StatusCreated {
+		t.Fatal("could not create fixture")
+	}
+	if status, body := connectorCall(t, desktop, http.MethodGet, path, ""); status != http.StatusOK || !strings.Contains(body, `"sealed":`) || strings.Contains(body, "synthetic") || strings.Contains(body, "fixture") {
 		t.Fatalf("desktop export returned %d", status)
 	}
 	if status, _ := connectorCall(t, desktop, http.MethodGet, path+"#from-another-site", ""); status < 400 {

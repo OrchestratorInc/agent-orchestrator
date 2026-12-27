@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createCipheriv, createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,11 +14,12 @@ const OTHER_ORG = "22222222-2222-4222-8222-222222222222";
 const scope = { baseUrl: "https://cp.example.test", userId: "user-a", orgId: ORG };
 const other = { ...scope, orgId: OTHER_ORG };
 
-function setup(options: { server?: Map<string, string>; stateFile?: string; exported?: unknown[]; refuse?: (url: string) => boolean; refuseDelete?: () => boolean } = {}) {
+function setup(options: { server?: Map<string, string>; stateFile?: string; exported?: unknown[]; refuse?: (url: string) => boolean; refuseDelete?: () => boolean; expired?: boolean; restart?: boolean } = {}) {
 	const server = options.server ?? new Map<string, string>();
 	const calls: Array<{ method: string; url: string; body?: string; token?: string }> = [];
 	let current = options.exported ?? [{ key: "docs", name: "Docs", transport: "http", url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer s" } }];
 	let user = "user-a";
+	let daemonReady = true;
 	let holdExport: Promise<void> | null = null;
 	const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input);
@@ -25,31 +27,40 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 		if (url.startsWith("http://127.0.0.1:9")) {
 			const snapshot = current;
 			if (holdExport) await holdExport;
-			return Response.json({ connectors: snapshot });
+			const key = createHmac("sha256", "fixture").update("ao-desktop-connector-export-v1").digest();
+			const nonce = randomBytes(12);
+			const cipher = createCipheriv("aes-256-gcm", key, nonce);
+			cipher.setAAD(Buffer.from(new Headers(init?.headers).get("X-AO-Connector-Challenge")!));
+			const sealed = Buffer.concat([nonce, cipher.update(JSON.stringify(snapshot)), cipher.final(), cipher.getAuthTag()]);
+			return Response.json({ sealed: sealed.toString("base64") });
 		}
 		if (init?.method !== "GET") calls.push({ method: init?.method ?? "GET", url, body: init?.body as string | undefined, token: (init?.headers as Record<string, string>).authorization });
 		if (init?.method === "PUT" && options.refuse?.(url)) return Response.json({ message: "refused" }, { status: 500 });
 		if (init?.method === "DELETE" && options.refuseDelete?.()) return Response.json({ message: "delete refused" }, { status: 503 });
 		if (init?.method === "PUT") server.set(url, JSON.parse(String(init.body)).syncId);
 		if (init?.method === "DELETE") server.delete(url);
-		return Response.json({ saved: server.has(url), syncId: server.get(url), revision: server.has(url) ? "updated" : "first", accountId: user, connectors: [] });
+		return Response.json({ saved: server.has(url), syncId: server.get(url), revision: server.has(url) ? "updated" : "first", updatedAt: options.expired ? new Date(0).toISOString() : undefined, accountId: user, connectors: [] });
 	});
 	const stateFile = options.stateFile ?? path.join(mkdtempSync(path.join(tmpdir(), "cloud-connectors-")), "cloud-connectors.json");
-	const connectors = createCloudConnectors({
-		daemonUrl: () => "http://127.0.0.1:9",
-		controlPlaneUrl: async () => "https://cp.example.test/",
+	const deps = {
+		desktopToken: "fixture", daemonUrl: () => "http://127.0.0.1:9",
+		controlPlaneUrl: async () => daemonReady ? "https://cp.example.test/" : null,
 		getCredential: async () => ({ token: `bearer-${user}`, userId: user }),
 		accountId: async () => user,
 		stateFile,
 		trustedSender: () => true,
 		fetch: fetchImpl as unknown as typeof fetch,
-	});
+	};
+	const connectors = options.restart
+		? registerCloudConnectorsIpc({ handle: vi.fn() }, deps, { setInterval: (() => ({})) as unknown as typeof setInterval })
+		: createCloudConnectors(deps);
 	return {
 		server,
 		connectors,
 		calls,
 		stateFile,
 		change: (next: unknown[]) => { current = next; },
+		setDaemonReady: (ready: boolean) => { daemonReady = ready; },
 		signInAs: (next: string) => { user = next; },
 		hold: () => {
 			let release = () => {};
@@ -177,6 +188,44 @@ describe("cloud connectors", () => {
 		expect(calls.map((call) => call.method)).toEqual(["PUT", "PUT"]);
 	});
 
+	it("records an offline stop before resolving the daemon and deletes after restart", async () => {
+		const first = setup();
+		await first.connectors.sync(scope);
+		first.setDaemonReady(false);
+		await expect(first.connectors.stop(scope)).rejects.toThrow();
+		expect(await first.connectors.status(scope)).toMatchObject({ sending: false, removalPending: true });
+		const restarted = setup({ stateFile: first.stateFile, server: first.server });
+		await restarted.connectors.resync();
+		expect(restarted.calls.map(call => call.method)).toEqual(["DELETE"]);
+	});
+
+	it("keeps overlapping opt-ins for different organizations independent", async () => {
+		const { connectors, server } = setup();
+		await Promise.all([connectors.sync(scope), connectors.sync(other)]);
+		expect(server.size).toBe(2);
+	});
+
+	it("fences a failed takeover at the expired revision before cancelling renewal", async () => {
+		const first = setup();
+		await first.connectors.sync(scope);
+		const next = setup({ server: first.server, expired: true, refuse: () => true });
+		await expect(next.connectors.sync(scope)).rejects.toThrow(/refused/);
+		expect(await next.connectors.status(scope)).toMatchObject({ sending: true, initialRevision: "updated" });
+		await next.connectors.stop(scope);
+		expect(await next.connectors.resync()).toBe(false);
+		expect(next.calls.map(call => call.method)).toEqual(["PUT", "DELETE"]);
+		expect(first.server.size).toBe(0);
+	});
+
+	it("renews an expired lease when IPC starts with a ready daemon and saved consent", async () => {
+		const first = setup();
+		await first.connectors.sync(scope);
+		const [syncId] = first.server.values();
+		const restarted = setup({ stateFile: first.stateFile, server: first.server, expired: true, restart: true });
+		await vi.waitFor(() => expect(restarted.calls.map(call => call.method)).toEqual(["PUT"]));
+		expect(JSON.parse(restarted.calls[0].body!).syncId).toBe(syncId);
+	});
+
 	it("refuses changed scope and never revives a superseded sync after restart", async () => {
 		const { connectors, stateFile, server, calls, signInAs } = setup();
 		await expect(connectors.sync({ ...scope, baseUrl: "https://elsewhere.test" })).rejects.toThrow();
@@ -194,7 +243,7 @@ describe("cloud connectors", () => {
 	it("refuses a sender outside the app window", async () => {
 		const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 		registerCloudConnectorsIpc({ handle: (channel, handler) => handlers.set(channel, handler) }, {
-			daemonUrl: () => null, controlPlaneUrl: async () => null, getCredential: async () => null, accountId: async () => undefined,
+			desktopToken: "fixture", daemonUrl: () => null, controlPlaneUrl: async () => null, getCredential: async () => null, accountId: async () => undefined,
 			stateFile: path.join(tmpdir(), "unused.json"), trustedSender: () => false,
 		}, { setInterval: (() => ({})) as unknown as typeof setInterval });
 		expect(() => handlers.get("cloudConnectors:sync")?.({ sender: {}, senderFrame: { parent: null } }, ORG)).toThrow(/app window/);
