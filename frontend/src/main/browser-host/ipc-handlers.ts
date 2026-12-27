@@ -58,6 +58,7 @@ import { viewerRuns } from "./webcontents-wiring";
 export type BrowserIpcContext = {
   options: BrowserViewHostOptions;
   entries: Map<string, BrowserSessionEntry>;
+  clearingCookiePartitions: Set<string>;
   ipcDisposers: Array<() => void>;
   shellWebContents: WebContents;
   historyFaviconCache: WeakMap<Session, Map<string, Promise<string | undefined>>>;
@@ -148,6 +149,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
   const {
     options,
     entries,
+    clearingCookiePartitions,
     ipcDisposers,
     shellWebContents,
     historyFaviconCache,
@@ -309,24 +311,35 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     const contents = tab?.view.webContents;
     const origin = originOf(contents?.getURL() ?? "");
     if (!session || !tab || tab.agentTab !== undefined || !contents?.session ||
-        session.profileSwitching || session.agentBrowserCommands || !origin || !canOpenInUserBrowser(origin)) {
+        session.profileSwitching || !origin || !canOpenInUserBrowser(origin)) {
       throw browserError("BROWSER_URL_FORBIDDEN", "Cannot clear cookies for this tab.");
+    }
+    if (clearingCookiePartitions.has(session.profilePartition) || [...entries.values()].some(
+      other => other.profilePartition === session.profilePartition && other.agentBrowserCommands > 0,
+    )) {
+      throw browserError("BROWSER_PROFILE_ACTIVE", "This browser profile is busy.");
     }
     const host = new URL(origin).hostname;
     const site = getDomain(host, { allowPrivateDomains: true }) ?? host;
-    const target: BrowserCookieTarget = { viewId, instanceId: session.instanceId, tabId: tab.tabId, profileId: session.profileId, site };
+    const target: BrowserCookieTarget = { viewId, webContentsId: contents.id, tabId: tab.tabId, profileId: session.profileId, site };
     return { target, session, partition: contents.session, origin };
   }
   handle("browser:cookieTarget", (event, viewId: string) => cookieTarget(event, viewId).target);
   handle("browser:clearSiteCookies", async (event, input: BrowserCookieTarget) => {
     const { target, session, partition, origin } = cookieTarget(event, input.viewId);
-    if (target.instanceId !== input.instanceId || target.tabId !== input.tabId ||
+    if (target.webContentsId !== input.webContentsId || target.tabId !== input.tabId ||
         target.profileId !== input.profileId || target.site !== input.site) {
       throw browserError("BROWSER_URL_FORBIDDEN", "The browser tab, site or profile changed.");
     }
-    return withBrowserOperation(session, () => partition.clearData({
-      dataTypes: ["cookies"], origins: [origin], originMatchingMode: "origin-in-all-contexts",
-    }));
+    const { profilePartition } = session;
+    clearingCookiePartitions.add(profilePartition);
+    try {
+      await withBrowserOperation(session, () => partition.clearData({
+        dataTypes: ["cookies"], origins: [origin], originMatchingMode: "origin-in-all-contexts",
+      }));
+    } finally {
+      clearingCookiePartitions.delete(profilePartition);
+    }
   });
   handle("browser:userBrowser", async () => (await options.describeUserBrowser?.()) ?? null);
   // The page comes from the tab itself, never from the renderer.

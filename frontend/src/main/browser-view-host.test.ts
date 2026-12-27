@@ -3476,6 +3476,51 @@ describe("browser profile partitions and replacement", () => {
 		expect(third.host.isProfileLive(profile.id)).toBe(false);
 	});
 
+	it("rejects a cookie confirmation from an earlier temporary profile", async () => {
+		const { host, invoke } = setupTabHost(fakeBrowserProfileStore(profile, { "worker-1": profile.id }));
+		const { viewId } = await invoke("browser:ensure", "worker-1") as BrowserNavState;
+		await host.switchProfile(viewId, null);
+		await invoke("browser:navigate", { viewId, url: "https://mail.google.com/" });
+		const target = await invoke("browser:cookieTarget", viewId) as BrowserCookieTarget;
+		await host.switchProfile(viewId, profile.id);
+		await host.switchProfile(viewId, null);
+		await invoke("browser:navigate", { viewId, url: "https://mail.google.com/" });
+		expect(await invoke("browser:cookieTarget", viewId)).toMatchObject({ tabId: target.tabId, site: target.site, profileId: null });
+		await expect(invoke("browser:clearSiteCookies", target)).rejects.toThrow();
+	});
+
+	it("keeps cookie deletion and agent commands apart across workers sharing a profile", async () => {
+		const store = fakeBrowserProfileStore(profile, { "worker-1": profile.id, "worker-2": profile.id });
+		const { host, invoke, runtime, views } = setupTabHost(store);
+		const { viewId } = await invoke("browser:ensure", "worker-1") as BrowserNavState;
+		await invoke("browser:navigate", { viewId, url: "https://mail.google.com/" });
+		const target = await invoke("browser:cookieTarget", viewId);
+		const clear = () => invoke("browser:clearSiteCookies", target);
+		await invoke("browser:ensure", "worker-2");
+		let release!: () => void;
+		vi.mocked(runtime.runAction).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({}); }));
+		const command = host.execute("worker-2", "open", { url: "https://example.com/" });
+		await vi.waitFor(() => expect(release).toBeDefined());
+		try {
+			await expect(clear()).rejects.toMatchObject({ code: "BROWSER_PROFILE_ACTIVE" });
+		} finally {
+			release();
+			await command;
+		}
+		const { clearData } = views[0]!.webContents.session;
+		expect(clearData).not.toHaveBeenCalled();
+		clearData.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+		const clearing = clear();
+		await vi.waitFor(() => expect(clearData).toHaveBeenCalledOnce());
+		try {
+			await expect(host.execute("worker-2", "snapshot")).rejects.toMatchObject({ code: "BROWSER_PROFILE_ACTIVE" });
+		} finally {
+			release();
+			await clearing;
+		}
+		await expect(host.execute("worker-2", "tabs")).resolves.toBeDefined();
+	});
+
 	it("clears an old temporary partition only after a switch to a profile succeeds", async () => {
 		const bindings: Record<string, string> = {};
 		const store = fakeBrowserProfileStore(profile, bindings);

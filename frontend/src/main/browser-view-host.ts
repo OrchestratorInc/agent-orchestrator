@@ -208,6 +208,7 @@ export function createBrowserViewHost(
   const agentTabPrimeMs = options.agentTabPrimeMs ?? DEFAULT_AGENT_TAB_PRIME_MS;
   const agentIdleReleaseMs = options.agentIdleReleaseMs ?? DEFAULT_AGENT_IDLE_RELEASE_MS;
   const entries = new Map<string, BrowserSessionEntry>();
+  const clearingCookiePartitions = new Set<string>();
   const historyFaviconCache = new WeakMap<
     Session,
     Map<string, Promise<string | undefined>>
@@ -440,6 +441,9 @@ export function createBrowserViewHost(
     phase?: BrowserAgentActivityState["phase"],
     reveal?: boolean,
   ): void => {
+    if (active && clearingCookiePartitions.has(session.profilePartition)) {
+      throw browserError("BROWSER_PROFILE_ACTIVE", "This profile is clearing site cookies.");
+    }
     const wasIdle = session.agentBrowserCommands === 0;
     session.agentBrowserCommands = Math.max(
       0,
@@ -3778,6 +3782,7 @@ export function createBrowserViewHost(
   registerBrowserIpcHandlers({
     options,
     entries,
+    clearingCookiePartitions,
     ipcDisposers,
     shellWebContents,
     historyFaviconCache,

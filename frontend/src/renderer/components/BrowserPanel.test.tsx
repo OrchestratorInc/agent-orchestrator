@@ -905,7 +905,7 @@ describe("BrowserPanel", () => {
 
 	it("requires confirmation before clearing cookies across the site's subdomains", async () => {
 		hookState.navState = { ...hookState.navState, url: "https://mail.google.com/mail/u/1/" };
-		const target = { viewId: "42:sess-1", instanceId: 1, tabId: "t1", profileId: null, site: "google.com" };
+		const target = { viewId: "42:sess-1", webContentsId: 1, tabId: "t1", profileId: null, site: "google.com" };
 		vi.spyOn(window.ao!.browser, "cookieTarget").mockResolvedValue(target);
 		const clear = vi.spyOn(window.ao!.browser, "clearSiteCookies").mockResolvedValue(undefined);
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);

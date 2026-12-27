@@ -66,7 +66,7 @@ export type BrowserProfileListState = {
 
 export type BrowserCookieTarget = {
 	viewId: string;
-	instanceId: number;
+	webContentsId: number;
 	tabId: string;
 	profileId: BrowserProfileId | null;
 	site: string;
