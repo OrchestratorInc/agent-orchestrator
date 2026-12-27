@@ -554,7 +554,7 @@ export function FileContentPane({
 			) : null}
 			<CompleteFileView active={active} annotationRange={annotationRange} annotationReady={annotationReady}
 				annotation={newerLiveText ? { ...annotation, begin: () => {} } : annotation}
-				detail={editing && draftFingerprint ? { ...displayDetail, content: draft } : displayDetail}
+				detail={displayDetail}
 				editing={editing && effectiveMode === "file"}
 				revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined}
 				onEditChange={changeDraft}
@@ -799,7 +799,7 @@ export function FileContentPane({
 				) : effectiveMode === "rendered" && renderedAvailable ? (
 					renderedView
 				) : (
-					fileView
+					<div className="contents">{fileView}</div>
 				)}
 				</EditProvider>
 				{saveErrorNode}

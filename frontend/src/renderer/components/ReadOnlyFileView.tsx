@@ -93,6 +93,8 @@ export function ReadOnlyFileView({
 	// The line a reveal brought into view, marked briefly so the eye lands on it.
 	const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
 	const editorInstanceId = useId();
+	const edit = useRef({ editing: false, count: 0 });
+	if (edit.current.editing !== editing) edit.current = { editing, count: edit.current.count + 1 };
 	const gutterHover = usePersistentGutterUtility(containerRef);
 	const revealRequestedLine = useCallback(() => {
 		const target = pendingRevealRef.current;
@@ -260,7 +262,7 @@ export function ReadOnlyFileView({
 			<File<string>
 				disableWorkerPool={typeof Worker === "undefined"}
 				edit={editing}
-				editStateKey={`${sessionUiKey(sessionId, hostId)}:${detail.path}:file:${editorInstanceId}`}
+				editStateKey={`${sessionUiKey(sessionId, hostId)}:${detail.path}:file:${editorInstanceId}:${edit.current.count}`}
 				editorOptions={{
 					onAttach: (editor) => requestAnimationFrame(() => editor.focus({ lineNumber: "first-visible" })),
 					ownsVerticalViewport: true,

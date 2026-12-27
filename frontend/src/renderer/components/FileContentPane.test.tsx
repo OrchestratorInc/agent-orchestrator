@@ -35,12 +35,12 @@ vi.mock("../lib/cloud-cp/daemon-client", () => ({
 }));
 
 vi.mock("./ReadOnlyFileView", () => ({
-	ReadOnlyFileView: ({ detail, side, editing, onEditChange, annotationReady }: { annotationReady?: boolean; side?: string; detail: { content: string; path: string; imageMediaType?: string }; editing?: boolean; onEditChange?: (content: string) => void }) => (editing && editorTexts.push(detail.content), detail.imageMediaType) ? (
+	ReadOnlyFileView: ({ detail, side, editing, onEditChange, annotationReady }: { annotationReady?: boolean; side?: string; detail: { content: string; path: string; imageMediaType?: string }; editing?: boolean; onEditChange?: (content: string) => void }) => (editing && editorTexts.push(`${detail.path}: ${detail.content}`), detail.imageMediaType) ? (
 		<img alt={detail.path} src="/api/v1/sessions/sess-1/workspace/file/blob" />
 	) : editing ? (
 		<textarea
 			aria-label={`Edit ${detail.path}`}
-			value={detail.content}
+			defaultValue={detail.content}
 			onChange={(event) => onEditChange?.(event.target.value)}
 		/>
 	) : <code data-side={side} data-annotation-ready={String(annotationReady)}>{detail.content}</code>,
@@ -838,7 +838,25 @@ describe("FileContentPane", () => {
 		} });
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialEditing initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
 		await screen.findByRole("textbox", { name: "Edit a.ts" });
-		expect(new Set(editorTexts)).toEqual(new Set(["original"]));
+		expect(new Set(editorTexts)).toEqual(new Set(["a.ts: original"]));
+	});
+
+	it("never puts one file's unsaved text in the editor of the next file", async () => {
+		editorTexts.length = 0;
+		getMock.mockImplementation(async (_url: string, options: { params: { query: { path: string } } }) => ({ data: {
+			sessionId: "sess-1", path: options.params.query.path, status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			content: `text of ${options.params.query.path}`, contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: options.params.query.path,
+		} }));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const pane = (path: string) => <QueryClientProvider client={client}><TooltipProvider><FileContentPane annotation={noopAnnotation()} initialMode="file" path={path} sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>;
+		const view = render(pane("b.ts"));
+		await screen.findByRole("button", { name: "Edit file" });
+		view.rerender(pane("a.ts"));
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "typed in a" } });
+		view.rerender(pane("b.ts"));
+		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
+		expect(new Set(editorTexts.filter((text) => text.startsWith("b.ts")))).toEqual(new Set(["b.ts: text of b.ts"]));
 	});
 
 	it("keeps an open Cloud file and its edit when the session is paused", async () => {
@@ -880,7 +898,7 @@ describe("FileContentPane", () => {
 
 	it("asks before a Cloud save overwrites a newer version of the file", async () => {
 		const detail = {
-			sessionId: "sess-1", path: "a.ts", status: "modified", additions: 1, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
+			sessionId: "sess-1", path: "a.ts", status: "unmodified", additions: 0, deletions: 0, size: 8, binary: false, deleted: false, editable: true,
 			content: "original", contentTruncated: false, diff: "", diffTruncated: false, workspaceVersion: "v1", fileFingerprint: "file-1",
 		};
 		getMock.mockResolvedValue({ data: detail });
@@ -890,7 +908,7 @@ describe("FileContentPane", () => {
 
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
 		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
-		getMock.mockResolvedValue({ data: { ...detail, content: "the agent's", fileFingerprint: "file-2" } });
+		getMock.mockResolvedValue({ data: { ...detail, status: "modified", content: "the agent's", fileFingerprint: "file-2" } });
 		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
