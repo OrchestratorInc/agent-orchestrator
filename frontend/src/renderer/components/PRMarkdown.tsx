@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Image } from "@/components/app-icons";
 import { commentPlugins, isDecorativeIcon, isGitHubImage, isReviewAsset } from "../lib/github-html";
+import { useMainViewVisible } from "../lib/main-view-visibility";
 import { cn } from "../lib/utils";
 import { useResolvedTheme } from "../stores/ui-store";
 import { AppLink } from "./AppLink";
@@ -70,10 +71,11 @@ function ReviewAsset({ src, alt, width, height }: ComponentProps<"img">) {
 	);
 }
 
-/** GitHub publishes a new attachment minutes after it is posted, so each time its tab is shown again it gets another try. */
+/** GitHub publishes a new attachment minutes after it is posted, so each time it is shown again it gets another try. */
 function useLoadFailed() {
 	const [failed, setFailed] = useState(false);
-	useEffect(() => setFailed(false), []);
+	const visible = useMainViewVisible();
+	useEffect(() => setFailed(false), [visible]);
 	return [failed, setFailed] as const;
 }
 

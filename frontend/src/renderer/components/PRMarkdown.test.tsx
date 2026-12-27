@@ -110,22 +110,23 @@ describe("PRMarkdown", () => {
 		const picture = `<picture><source srcset="https://example.com/a.gif"><source media="(prefers-color-scheme: dark)" srcset="https://example.com/b.gif"><img src="${badge}" srcset="https://example.com/c.gif 2x"><img src="https://example.com/d.gif" alt="far"></picture>`;
 		const link = `<a href="https://github.com/user-attachments/assets/1a">Demo ${picture}</a>`;
 		const { container } = render(<PRMarkdown body={[
-			`<p>${link}</p>`, `<table background="https://example.com/e.gif"><tr><td background="https://example.com/f.gif">${link}</td><td>${picture}</td></tr></table>`,
+			`<p>${link}</p>`, `<p><a href="https://github.com/user-attachments/assets/3c">Clip</a></p>`, `<table background="https://example.com/e.gif"><tr><td background="https://example.com/f.gif">${link}</td><td>${picture}</td></tr></table>`,
 			`<div>${link}</div>`, `<details open><summary>${picture}</summary><blockquote>${link}</blockquote></details>`, `<video src="https://github.com/user-attachments/assets/2b">${picture}</video>`,
 		].join("\n\n")} />);
 		const videos = container.querySelectorAll("video");
-		expect(videos).toHaveLength(3);
+		expect(videos).toHaveLength(2);
 		videos.forEach((video) => fireEvent.error(video));
 		expect(container.querySelector("video, source, picture, [srcset], [background], [poster], [style]")).toBeNull();
 		expect(new Set([...container.querySelectorAll("[src]")].map((element) => element.getAttribute("src")))).toEqual(new Set([badge]));
-		expect(screen.getAllByRole("link", { name: "Demo" })).toHaveLength(2);
+		expect(screen.getByRole("link", { name: "Clip" })).toBeInTheDocument();
 	});
 
 	it("shows GitHub images in place and plays an attachment link alone in its paragraph or cell, as GitHub does", () => {
 		const asset = "https://github.com/user-attachments/assets/";
-		const { container } = render(<PRMarkdown body={`| Before | After |\n| --- | --- |\n| ![one](${asset}1) | <img src="${asset}2" alt="two" width="320"> |\n| [cell.mp4](${asset}3) | Base ${asset}4 |\n\n${asset}5\n\n[Recording](${asset}6)\n\n- [Item](${asset}7)\n\n<picture><source media="(prefers-color-scheme: dark)" srcset="${asset}8 2x"><source media="(prefers-color-scheme: light)" srcset="${asset}8 2x"><img src="${asset}9" alt="nine"></picture>`} />);
+		const { container } = render(<PRMarkdown body={`| Before | After |\n| --- | --- |\n| ![one](${asset}1) | <img src="${asset}2" alt="two" width="320"> |\n| [cell.mp4](${asset}3) | Base ${asset}4 |\n\n${asset}5\n\n[Recording](${asset}6)\n\n- [Item](${asset}7)\n\n[![Linked](${asset}10)](${asset}10)\n\n<picture><source media="(prefers-color-scheme: dark)" srcset="${asset}8 2x"><source media="(prefers-color-scheme: light)" srcset="${asset}8 2x"><img src="${asset}9" alt="nine"></picture>`} />);
 		expect(screen.getByRole("img", { name: "one" })).toHaveAttribute("src", `${asset}1`);
 		expect(screen.getByRole("img", { name: "two" })).toHaveAttribute("width", "320");
+		expect(screen.getByRole("img", { name: "Linked" })).toHaveAttribute("src", `${asset}10`);
 		expect(screen.getByRole("img", { name: "nine" })).toHaveAttribute("src", `${asset}9`);
 		expect([...container.querySelectorAll("video")].map((video) => video.getAttribute("src"))).toEqual([`${asset}3`, `${asset}5`, `${asset}6`]);
 		expect(screen.getByRole("link", { name: "Item" })).toHaveAttribute("href", `${asset}7`);

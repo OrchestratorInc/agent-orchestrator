@@ -1375,6 +1375,7 @@ export const SessionInspector = memo(function SessionInspector({
 							session={activePROwner.session}
 							url={activePR.url}
 							variant="sidebar"
+							visible={isInspectorVisible}
 						/>
 					) : undefined
 				}
