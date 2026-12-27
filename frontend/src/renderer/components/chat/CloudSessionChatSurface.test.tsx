@@ -566,6 +566,75 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "back on Claude", model: "sonnet", reasoningEffort: "low" });
 		});
 
+		describe("approval modes", () => {
+			const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+			const surfaceFor = () => {
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				return (provider: WorkspaceSession["provider"], cloud: object = {}) => <QueryClientProvider client={queryClient}>
+					<CloudSessionChatSurface session={{ ...cloudSession, provider, cloud: { ...cloudSession.cloud, permissionMode: "trusted", ...cloud } }} />
+				</QueryClientProvider>;
+			};
+			const sent = async (key: string) => {
+				await act(async () => { await chat().onSend("go", undefined, key); });
+				return cloudMocks.sendSessionMessage.mock.lastCall?.[2];
+			};
+
+			it("leaves out a mode saved or remembered before the switch, until one is picked again", async () => {
+				const fullAccess = JSON.stringify({ approvalMode: "default", approvalModeChosen: true });
+				localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, fullAccess);
+				localStorage.setItem(`cloud-chat-approval:org-1:${session.workspaceId}:codex`, fullAccess);
+				const surface = surfaceFor();
+				const switched = (agentSwitchId: string) => surface("codex", { currentApprovalMode: "accept-edits", agentSwitchId });
+				const view = render(switched("switch-1"));
+				await waitFor(() => expect(chat().snapshot.settings.approvalMode).toBe("accept-edits"));
+				expect(await sent("kept")).not.toHaveProperty("approvalMode");
+
+				act(() => chat().onChooseSettings({ approvalMode: "auto" }, "approvalMode"));
+				expect(await sent("picked")).toMatchObject({ approvalMode: "auto" });
+				view.unmount();
+				const again = render(switched("switch-1"));
+				expect(await sent("picked, read back")).toMatchObject({ approvalMode: "auto" });
+				again.rerender(switched("switch-2"));
+				expect(await sent("switched again")).not.toHaveProperty("approvalMode");
+			});
+
+			it.each([
+				// Codex's default is full access; Claude Code's asks before each change.
+				{ source: "codex", mode: "default", target: "claude-code", starts: "bypass-permissions" },
+				{ source: "claude-code", mode: "default", target: "codex", starts: "accept-edits" },
+				{ source: "claude-code", mode: "auto", target: "cursor", starts: "accept-edits" },
+			] as const)("shows that $target takes over a $source chat in $mode in $starts", async ({ source, mode, target, starts }) => {
+				cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: ["claude-code", "codex", "cursor"].map((provider) => ({ provider, label: "default", validationState: "valid" })) });
+				render(surfaceFor()(source, { currentApprovalMode: mode }));
+				await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+				act(() => chat().agentSwitch.onPendingChange({ harness: target }));
+				await waitFor(() => expect(chat().agentSwitch.chatPermissionMode).toBe(starts));
+			});
+
+			it("sends the mode picked for the new agent only once that agent runs", async () => {
+				cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: { ...transition, phase: "draining" } });
+				cloudMocks.getSession.mockResolvedValue({ session: { interfaceMode: "chat", harness: "claude-code" } });
+				const surface = surfaceFor();
+				const view = render(surface("codex", { currentApprovalMode: "default" }));
+				await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+				act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", approvalMode: "default" }));
+				act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", model: "sonnet" }));
+				expect(chat().agentSwitch.pending).toEqual({ harness: "claude-code", model: "sonnet", approvalMode: "default" });
+
+				let delivered: Promise<unknown> | undefined;
+				act(() => { delivered = chat().onSend("go", undefined, "with the switch"); });
+				await waitFor(() => expect(cloudMocks.startInterfaceTransition).toHaveBeenCalled());
+				await waitFor(() => expect(chat().agentSwitch.pending).toBeUndefined());
+				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+				cloudMocks.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "tui" });
+				await act(async () => { await delivered; });
+				expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "go", approvalMode: "default" });
+
+				view.rerender(surface("claude-code", { currentApprovalMode: "bypass-permissions", agentSwitchId: transition.id }));
+				expect(await sent("the next one")).toMatchObject({ approvalMode: "default" });
+			});
+		});
+
 		it("keeps the draft and says why when the switch is refused", async () => {
 			cloudMocks.startInterfaceTransition.mockReset().mockRejectedValue(
 				new CloudCpError("The session's owner has no valid cursor login.", { status: 409, code: "AGENT_LOGIN_REQUIRED" }));
@@ -6417,6 +6486,28 @@ describe("toSnapshot agent switches", () => {
 		expect(first).toBeLessThan(marker);
 		expect(marker).toBeLessThan(held);
 		expect(items[marker].sequence).toBeLessThan(items[held].sequence);
+	});
+});
+
+describe("toSnapshot moves nobody made by hand", () => {
+	const events = (moved: object) => [
+		["chat.user_message", { text: "go", turnId: "turn-1" }],
+		["chat.turn_started", { turnId: "turn-1" }],
+		["chat.turn_aborted", { turnId: "turn-1", reason: "usage_limit", error: "You've hit your limit" }],
+		moved,
+		["chat.turn_started", { turnId: "turn-1", attempt: 2 }],
+		["chat.assistant_delta", { turnId: "turn-1", text: "done" }],
+		["chat.turn_completed", { turnId: "turn-1" }],
+	].map((entry, index) => ({ sessionId: session.id, sequence: index + 1, type: (entry as unknown[])[0], payload: (entry as unknown[])[1], createdAt: session.updatedAt })) as CloudCpClientEvent[];
+
+	it.each([
+		["chat.agent_account_switched", { agent: "codex", accountId: "a-2", reason: "usage_limit" }, { event: "account.limit_handoff", accountId: "a-2", moveReason: "usage_limit", retry: "sent" }],
+		["chat.agent_switched", { sourceHarness: "codex", targetHarness: "claude-code", reason: "usage_limit" }, { event: "provider_switch", targetHarness: "claude-code", moveReason: "usage_limit" }],
+	])("draws %s between the refused message and the answer it then got", (type, payload, detail) => {
+		const { items, turns } = toSnapshot(session, events([type, { transitionId: "t-1", turnId: "turn-1", ...payload }]));
+		expect(items.map((item) => item.kind === "message" ? item.role : item.detail?.event)).toEqual(["user", detail.event, "assistant"]);
+		expect(items[1]).toMatchObject({ turnId: "turn-1", detail });
+		expect(turns).toMatchObject([{ id: "turn-1", state: "completed" }]);
 	});
 });
 
