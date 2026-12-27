@@ -1295,6 +1295,7 @@ const api = {
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<
+				| { accountId: string }
 				| string
 				| { secret: string; refreshToken?: string; expiresIn?: number; refreshTokenExpiresIn?: number }
 				| void

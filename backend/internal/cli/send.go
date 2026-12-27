@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -258,7 +259,10 @@ func (c *commandContext) printSendDelivery(opts sendOptions, delivery string) {
 	if opts.steer || opts.result != nil {
 		return
 	}
-	session := strings.TrimSpace(opts.session)
+	_ = writeSendDelivery(c.deps.Out, strings.TrimSpace(opts.session), delivery)
+}
+
+func writeSendDelivery(out io.Writer, session, delivery string) error {
 	var line string
 	switch delivery {
 	case "seen_active":
@@ -270,7 +274,8 @@ func (c *commandContext) printSendDelivery(opts sendOptions, delivery string) {
 	default:
 		line = "Orchestrator accepted the message for %s; delivery to the agent is not confirmed."
 	}
-	_, _ = fmt.Fprintf(c.deps.Out, line+"\n", session)
+	_, err := fmt.Fprintf(out, line+"\n", session)
+	return err
 }
 
 func (opts sendOptions) usage() error {
