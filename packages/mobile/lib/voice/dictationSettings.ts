@@ -8,7 +8,8 @@ const LANGUAGE_CACHE_KEY = "ao.dictation.language";
 let syncVersion = 0;
 let activeHost: string | undefined;
 let pendingSave = 0;
-let desktopTarget: ServerConfig | null = null;
+let desktop: { cfg: ServerConfig | null; status: RemoteDictationStatus | null } = { cfg: null, status: null };
+const desktopListeners = new Set<() => void>();
 
 export function desktopEngineReady(status: RemoteDictationStatus | null): boolean {
 	return status !== null && status.selected !== "native-macos"
@@ -16,11 +17,23 @@ export function desktopEngineReady(status: RemoteDictationStatus | null): boolea
 }
 
 export function getDesktopDictationTarget(): ServerConfig | null {
-	return desktopTarget;
+	return desktopEngineReady(desktop.status) ? desktop.cfg : null;
 }
 
-function setDesktopTarget(cfg: ServerConfig | null, status: RemoteDictationStatus | null): void {
-	desktopTarget = desktopEngineReady(status) ? cfg : null;
+export function getDesktopDictationStatus(): RemoteDictationStatus | null {
+	return desktop.status;
+}
+
+export function subscribeDesktopDictation(listener: () => void): () => void {
+	desktopListeners.add(listener);
+	return () => {
+		desktopListeners.delete(listener);
+	};
+}
+
+function setDesktop(cfg: ServerConfig | null, status: RemoteDictationStatus | null): void {
+	desktop = { cfg, status };
+	for (const listener of desktopListeners) listener();
 }
 
 function hostKey(cfg: ServerConfig | null, owner?: string): string | undefined {
@@ -112,7 +125,7 @@ export async function saveDictationLanguage(cfg: ServerConfig | null, language: 
 		if (!cfg?.host || version !== syncVersion) return null;
 		const status = await postDictationLanguage(cfg, local ?? "");
 		if (version !== syncVersion) return null;
-		setDesktopTarget(cfg, status);
+		setDesktop(cfg, status);
 		const synced = typeof status.language === "string" ? normalizePreference(status.language) : local;
 		setSharedDictationLanguage(synced);
 		await saveCachedDictationLanguage(synced, host);
@@ -148,7 +161,7 @@ export async function syncSharedDictationLanguage(cfg: ServerConfig | null, owne
 	status: RemoteDictationStatus | null;
 }> {
 	const host = hostKey(cfg, owner);
-	if (cfg !== desktopTarget) desktopTarget = null;
+	if (cfg !== desktop.cfg) setDesktop(cfg, null);
 	if (host !== activeHost) {
 		activeHost = host;
 		syncVersion++;
@@ -160,7 +173,7 @@ export async function syncSharedDictationLanguage(cfg: ServerConfig | null, owne
 	const cached = await loadCachedDictationLanguage(host);
 	const status = await fetchDictationStatus(cfg);
 	if (version !== syncVersion) return { language: getSharedDictationLanguage(), status };
-	setDesktopTarget(cfg, status);
+	setDesktop(cfg, status);
 	if (status && typeof status.language === "string") {
 		const remote = normalizePreference(status.language);
 		if (remote !== null || status.languageConfigured) {

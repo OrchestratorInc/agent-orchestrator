@@ -125,11 +125,25 @@ export function useVoiceInput({
 		});
 	}, [clearNotice, showDeniedNotice]);
 
-	// Availability is a device fact, not a permission — check it once so the mic
-	// key can hide entirely rather than failing on press.
+	// A paired desktop can come and go, so availability is re-read between recordings.
 	useEffect(() => {
-		if (!device.available()) setPhase("unavailable");
-	}, [device, setPhase]);
+		if (state === "starting" || state === "recording") return;
+		const update = () => {
+			if (!device.available()) setPhase("unavailable");
+			else if (stateRef.current === "unavailable") setPhase("idle");
+		};
+		update();
+		return device.onAvailabilityChange?.(() => {
+			if (stateRef.current === "starting" || stateRef.current === "recording") return;
+			update();
+			if (stateRef.current !== "denied") return;
+			void device.checkPermission().then((granted) => {
+				if (!granted || !mountedRef.current || stateRef.current !== "denied") return;
+				clearNotice();
+				setPhase("idle");
+			});
+		});
+	}, [device, state, setPhase, clearNotice]);
 
 	useEffect(() => {
 		mountedRef.current = true;

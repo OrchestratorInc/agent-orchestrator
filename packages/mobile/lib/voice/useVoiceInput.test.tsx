@@ -71,6 +71,26 @@ it("latches hands-free dictation on one activation and finishes it on the next",
 	expect(voice.current.state).toBe("idle");
 });
 
+it("follows a paired desktop that appears or leaves, but not mid-recording", async () => {
+	const { provider, started } = fakeProvider();
+	let available = false;
+	const listeners = new Set<() => void>();
+	provider.available = () => available;
+	provider.onAvailabilityChange = (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+	const change = (next: boolean) => act(() => { available = next; for (const listener of [...listeners]) listener(); });
+	const voice = mount(provider);
+	expect(voice.current.state).toBe("unavailable");
+	change(true);
+	expect(voice.current.state).toBe("idle");
+
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[0].callbacks.onReady());
+	change(false);
+	expect(voice.current.state).toBe("recording");
+	act(() => started[0].callbacks.onFinal("done"));
+	expect(voice.current.state).toBe("unavailable");
+});
+
 // The key taps for every press, so the double tap that latches must not tap
 // again from here; the next buzz is the one that says the mic is listening.
 it("latches on a double tap without a second haptic of its own", async () => {

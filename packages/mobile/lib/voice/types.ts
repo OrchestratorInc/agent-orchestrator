@@ -58,6 +58,8 @@ export interface VoiceProvider {
 	readonly id: "device" | "desktop" | "cloud";
 	/** False when this device/build can't transcribe at all — the mic key hides. */
 	available(): boolean;
+	/** Reports that `available()` or the needed permission may have changed; returns the unsubscribe. */
+	onAvailabilityChange?(listener: () => void): () => void;
 	/** Resolved recognition locale, or null before it has been determined. */
 	language(): string | null;
 	/** Prompts on first call. Resolves false if the user declined. */

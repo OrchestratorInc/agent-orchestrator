@@ -6,6 +6,7 @@ import type { VoiceProvider } from "./types";
 type Buffer = { data: ArrayBuffer; sampleRate: number; channels: number };
 const microphone = vi.hoisted(() => ({
 	rate: 16_000,
+	allowed: true,
 	streams: [] as { listener?: (buffer: Buffer) => void; stop: () => void; running: boolean }[],
 }));
 
@@ -14,6 +15,8 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {} }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-audio", () => ({
 	AudioModule: {
+		getRecordingPermissionsAsync: async () => ({ granted: false }),
+		requestRecordingPermissionsAsync: async () => ({ granted: microphone.allowed }),
 		AudioStream: class {
 			listener?: (buffer: Buffer) => void;
 			running = false;
@@ -32,14 +35,15 @@ vi.mock("expo-audio", () => ({
 
 class Socket {
 	static all: Socket[] = [];
-	onopen?: () => void;
-	onclose?: () => void;
-	onerror?: () => void;
-	onmessage?: (event: { data: string }) => void;
+	onopen?: (() => void) | null;
+	onclose?: (() => void) | null;
+	onerror?: (() => void) | null;
+	onmessage?: ((event: { data: string }) => void) | null;
 	sent: unknown[] = [];
 	constructor(readonly url: string, _protocols: unknown, readonly options: { headers: Record<string, string> }) { Socket.all.push(this); }
 	send(data: unknown) { this.sent.push(data); }
-	close() { this.onclose?.(); }
+	closed = false;
+	close() { this.closed = true; this.onclose?.(); }
 	event(event: object) { this.onmessage?.({ data: JSON.stringify(event) }); }
 }
 
@@ -49,10 +53,10 @@ const cfg: ServerConfig = { host: "desk.test", httpPort: "3011", muxPort: "", pa
 function setup(target: ServerConfig | null = cfg) {
 	const device: VoiceProvider = {
 		id: "device",
-		available: () => true,
+		available: vi.fn(() => true),
 		language: () => "it-IT",
-		requestPermission: async () => true,
-		checkPermission: async () => true,
+		requestPermission: vi.fn(async () => true),
+		checkPermission: vi.fn(async () => true),
 		start: vi.fn(async () => {}),
 		stop: vi.fn(),
 		abort: vi.fn(),
@@ -69,7 +73,8 @@ async function record(test: ReturnType<typeof setup>) {
 	await settle();
 	const socket = Socket.all[0];
 	socket.onopen?.();
-	await vi.advanceTimersByTimeAsync(400);
+	socket.event({ type: "listening" });
+	await settle();
 	return socket;
 }
 
@@ -79,10 +84,11 @@ beforeEach(() => {
 	Socket.all = [];
 	microphone.streams = [];
 	microphone.rate = 16_000;
+	microphone.allowed = true;
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("streams to a reachable desktop, holding speech until its model is loaded", async () => {
+it("streams to a desktop whose model is loaded, sending the last words before stop", async () => {
 	const test = setup();
 	const socket = await record(test);
 	expect(socket.url).toBe("ws://desk.test:3011/api/v1/dictation/stream");
@@ -91,12 +97,11 @@ it("streams to a reachable desktop, holding speech until its model is loaded", a
 	const first = buffer(0.1);
 	const last = buffer(0.2);
 	microphone.streams[0].listener?.(first);
-	expect(socket.sent).toEqual([]);
+	expect(socket.sent).toEqual([first.data]);
 
 	test.provider.stop();
 	microphone.streams[0].listener?.(last);
 	expect(microphone.streams[0].running).toBe(false);
-	socket.event({ type: "listening" });
 	expect(socket.sent).toEqual([first.data, last.data, JSON.stringify({ type: "stop" })]);
 	socket.event({ type: "text", text: "ship" });
 	socket.event({ type: "end", text: "ship it" });
@@ -120,6 +125,72 @@ it.each([
 	expect(test.cb.onError).not.toHaveBeenCalled();
 	test.provider.stop();
 	expect(test.device.stop).toHaveBeenCalledOnce();
+});
+
+it.each([
+	["loads", { type: "listening" }],
+	["fails to load", { type: "error", message: "model failed" }],
+])("uses the phone recognizer while the desktop model %s", async (_name, outcome) => {
+	const test = setup();
+	void test.provider.start(test.cb);
+	await settle();
+	const socket = Socket.all[0];
+	socket.onopen?.();
+	await vi.advanceTimersByTimeAsync(400);
+	expect(test.device.start).toHaveBeenCalledOnce();
+	expect(test.cb.onReady).not.toHaveBeenCalled();
+	expect(microphone.streams).toEqual([]);
+
+	test.provider.abort();
+	expect(socket.closed).toBe(false);
+	await test.provider.start(test.cb);
+	expect(Socket.all).toHaveLength(1);
+
+	socket.event(outcome);
+	expect(socket.closed).toBe(true);
+	expect(test.cb.onError).not.toHaveBeenCalled();
+	void test.provider.start(test.cb);
+	await settle();
+	expect(Socket.all).toHaveLength(2);
+	test.provider.abort();
+});
+
+it("needs only the microphone when the phone has no recognizer, and waits for the model", async () => {
+	const test = setup();
+	vi.mocked(test.device.available).mockReturnValue(false);
+	expect(test.provider.available()).toBe(true);
+	expect(await test.provider.requestPermission()).toBe(true);
+	expect(test.device.requestPermission).not.toHaveBeenCalled();
+
+	void test.provider.start(test.cb);
+	await settle();
+	Socket.all[0].onopen?.();
+	await vi.advanceTimersByTimeAsync(5000);
+	expect(test.cb.onReady).not.toHaveBeenCalled();
+	Socket.all[0].event({ type: "listening" });
+	await settle();
+	expect(test.cb.onReady).toHaveBeenCalledOnce();
+	test.provider.abort();
+
+	void test.provider.start(test.cb);
+	await settle();
+	Socket.all[1].onopen?.();
+	Socket.all[1].event({ type: "error", message: "dictation is busy" });
+	await settle();
+	expect(test.cb.onError.mock.calls).toEqual([["dictation is busy"]]);
+	expect(test.device.start).not.toHaveBeenCalled();
+});
+
+it("reports a denied microphone, and a denied phone recognizer on fallback", async () => {
+	microphone.allowed = false;
+	const test = setup();
+	expect(await test.provider.requestPermission()).toBe(false);
+
+	vi.mocked(test.device.requestPermission).mockResolvedValue(false);
+	void test.provider.start(test.cb);
+	await vi.advanceTimersByTimeAsync(1500);
+	expect(test.cb.onError).toHaveBeenCalledOnce();
+	expect(test.device.start).not.toHaveBeenCalled();
 });
 
 it("skips an unreachable desktop for a while, then tries it again", async () => {
@@ -152,7 +223,6 @@ it("uses the phone recognizer when there is no usable desktop or 16 kHz input", 
 it("keeps the words heard when the desktop drops mid-recording", async () => {
 	const test = setup();
 	const socket = await record(test);
-	socket.event({ type: "listening" });
 	socket.event({ type: "text", text: "keep this" });
 	socket.onclose?.();
 	expect(test.cb.onFinal.mock.calls).toEqual([["keep this"]]);

@@ -70,6 +70,8 @@ describe("shared dictation language sync", () => {
 		reply({ selected: "whisper-small", models });
 		await settings.syncSharedDictationLanguage(a);
 		expect(settings.getDesktopDictationTarget()).toBe(a);
+		const seen: (string | undefined)[] = [];
+		const unsubscribe = settings.subscribeDesktopDictation(() => seen.push(settings.getDesktopDictationStatus()?.selected));
 
 		requestMock.mockRejectedValueOnce(new Error("unreachable"));
 		const switching = settings.syncSharedDictationLanguage(host("b"));
@@ -80,6 +82,9 @@ describe("shared dictation language sync", () => {
 		reply({ selected: "native-macos", models: [{ id: "native-macos", installed: true }] });
 		await settings.syncSharedDictationLanguage(host("b"));
 		expect(settings.getDesktopDictationTarget()).toBeNull();
+		expect(seen[0]).toBeUndefined();
+		expect(seen.at(-1)).toBe("native-macos");
+		unsubscribe();
 	});
 
 	it("uses the selected machine's cache when its status request fails", async () => {
