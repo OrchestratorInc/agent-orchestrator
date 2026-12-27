@@ -710,6 +710,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		session.id,
 		Boolean(controllerCatalogsEnabled && snapshot) && !hasProviderModel,
 		hostId,
+		{
+			accountId: accountSwitch.choice?.value,
+			pending: Boolean(accountMoving || accountSwitch.moving || accountSwitch.loading),
+		},
 	);
 	const allowDeviceCatalog = !session.cloud && !accountMoving && snapshot?.harness === session.provider && accountSwitch.allowDeviceCatalog;
 	const { models, configOptions: offeredConfigOptions } = useChatModelChoices(

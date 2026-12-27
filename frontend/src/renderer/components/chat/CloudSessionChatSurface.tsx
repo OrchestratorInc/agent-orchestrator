@@ -7,6 +7,7 @@ import type { SessionOpenOptions } from "../../lib/session-panel";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSessionModelsQuery } from "../../hooks/useSessionModelsQuery";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useReportCloudSessionRead } from "../../hooks/useReportSessionRead";
@@ -1771,13 +1772,16 @@ export function CloudSessionChatSurface({
 	const workspaceReady = useCloudWorkspaceReady(session);
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
-	const modelsQuery = useQuery({
+	const modelPrefix = useMemo(() => [
+		"cloud-chat-models", baseUrl, userId, cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? "",
+	], [baseUrl, userId, cloud?.orgId, session.id, session.provider, session.terminalGeneration]);
+	const modelsQuery = useSessionModelsQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the
 		// catalog for each new worker, including the one a restore starts,
 		// instead of keeping an answer from a worker that is gone. An agent
 		// switch keeps the worker generation, so the agent keys it too.
-		queryKey: ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
+		queryKey: modelPrefix,
 		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true &&
 			(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy")),
 		// The TUI may change its native model while Chat is unmounted.
@@ -1809,11 +1813,14 @@ export function CloudSessionChatSurface({
 			// The worker listed the account's own models, which the control plane
 			// keeps as the account's Cloud list: every New Task and settings picker
 			// for this agent reads it again now rather than on its next refresh.
-			if (catalog.accountListed && userId) {
+			if (!signal.aborted && catalog.accountListed && userId) {
 				void invalidateCloudModelCatalogs(queryClient, { baseUrl, userId, orgId: cloud!.orgId, agent: session.provider });
 			}
 			return { ...catalog, selectionVersionAtFetch, sequenceAtFetch };
 		},
+	}, {
+		accountId: accountSwitch.bindingId,
+		pending: Boolean(accountMoving || accountSwitch.moving || accountSwitch.bindingPending),
 	});
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({

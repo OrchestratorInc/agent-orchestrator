@@ -1141,6 +1141,38 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 	});
 
+	it("waits for the local binding before reading live models and changes lists with the saved account", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const binding = Promise.withResolvers<unknown>();
+		const list = vi.fn().mockResolvedValueOnce({ data: { models: [{ id: "first" }] } })
+			.mockResolvedValueOnce({ data: { models: [{ id: "second" }] } });
+		client.setQueryData(["agent-accounts"], ["a", "b"].map((id) => ({ id, provider: "codex", signedIn: true })));
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex", capabilities: [] };
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/accounts/sessions/{sessionId}") return binding.promise;
+			if (path === "/api/v1/sessions/{sessionId}/conversation/models") return list();
+			return { data: {} };
+		});
+		const real = await vi.importActual<typeof import("../../hooks/useConversation")>("../../hooks/useConversation");
+		const hook = vi.mocked(useConversationModels).mockImplementation(real.useConversationModels);
+		try {
+			const view = (moving: boolean) => <Wrapper client={client}><SessionChatSurface session={session} accountMoving={moving} /></Wrapper>;
+			const { rerender } = render(view(false));
+			expect(list).not.toHaveBeenCalled();
+			binding.resolve({ data: { codex: "a" } });
+			await waitFor(() => expect(hook.mock.lastCall?.[3]?.accountId).toBe("a"));
+			await waitFor(() => expect(list).toHaveBeenCalledOnce());
+			rerender(view(true));
+			await act(async () => { client.setQueryData(["agent-accounts", "session", session.id], { codex: "b" }); });
+			await waitFor(() => expect(hook.mock.lastCall?.[3]?.accountId).toBe("b"));
+			expect(list).toHaveBeenCalledOnce();
+			rerender(view(false));
+			await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+		} finally {
+			hook.mockReset();
+		}
+	});
+
 	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
 		// The chat stays open past the time the cache keeps what nothing observes.
