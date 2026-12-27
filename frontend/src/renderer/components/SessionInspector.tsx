@@ -1438,7 +1438,20 @@ const browserTabIdFromView = (view: InspectorView | undefined | null): string | 
 
 function SessionTabPreviewTrigger({ children }: { children: ReactNode }) {
 	const close = useHoverCardDismiss();
-	return <HoverCardTrigger asChild onPointerDownCapture={close}>{children}</HoverCardTrigger>;
+	return (
+		<HoverCardTrigger
+			asChild
+			onPointerDownCapture={close}
+			onPointerEnter={(event) => {
+				if (event.buttons !== 0) event.preventDefault();
+			}}
+			onFocus={(event) => {
+				if (!event.target.matches(":focus-visible")) event.preventDefault();
+			}}
+		>
+			{children}
+		</HoverCardTrigger>
+	);
 }
 
 function SessionTabPreview({
@@ -1454,7 +1467,7 @@ function SessionTabPreview({
 		<HoverCard>
 			<SessionTabPreviewTrigger>{children}</SessionTabPreviewTrigger>
 			{/* oxlint-disable-next-line shadcn/no-restyle -- the session card inside draws its own frame, as on the sidebar rows */}
-			<HoverCardContent className="w-68 border-0 bg-transparent p-0" collisionPadding={8}>
+			<HoverCardContent className="w-68 border-0 bg-transparent p-0" collisionPadding={8} data-browser-native-overlay="true">
 				<SessionPreviewCardAdapter onOpenPR={onOpenPR} session={session} />
 			</HoverCardContent>
 		</HoverCard>
