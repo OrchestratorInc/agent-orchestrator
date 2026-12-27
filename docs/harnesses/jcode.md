@@ -67,8 +67,8 @@ tokens and its smoke steps send prompts.
 | Area | How AO drives jcode |
 | --- | --- |
 | Launch | `jcode --no-update [--model <id>]`, with `JCODE_NO_AUTO_UPDATE=1` so jcode never updates itself mid-session. A chosen model is also set as `JCODE_MODEL`, because the TUI opens new sessions on its own default despite `--model` |
-| First prompt | jcode's TUI takes no prompt argument. AO waits for the empty `1>` composer to hold for two seconds with the server connected, then types the task. Multi-line and long (over 512 characters) tasks are sent as one bracketed paste, because a typed newline is jcode's Ctrl+J shortcut and would be dropped |
-| Instructions | jcode has no system-prompt flag. AO writes its instructions to `.jcode/prompt-overlay.md` in the worktree (git-ignored), which jcode appends to its assembled system prompt. A project `.jcode/system-prompt.md` replaces only jcode's base prompt, so AO's instructions still apply. AO refuses to replace an overlay file it did not create, or to write through a symlinked `.jcode` folder |
+| First prompt | jcode's TUI takes no prompt argument. AO waits for the empty `1>` composer to hold for two seconds with the server connected, then types the task. Multi-line and long (over 512 characters) tasks and later messages are sent as one bracketed paste, because a typed newline is jcode's Ctrl+J shortcut and would be dropped |
+| Instructions | jcode has no system-prompt flag. AO writes its instructions to `.jcode/prompt-overlay.md` in the worktree (git-ignored, unless the project has its own `.jcode/.gitignore`; add `prompt-overlay.md` to that file), which jcode appends to its assembled system prompt. A project `.jcode/system-prompt.md` replaces only jcode's base prompt, so AO's instructions still apply. AO refuses to replace an overlay file it did not create, or to write through a symlinked `.jcode` folder |
 | Daemon | jcode's TUI is a client of a background `jcode serve`. Each AO session gets its own daemon (`JCODE_RUNTIME_DIR` and `JCODE_SOCKET` under AO's data dir), so its hooks run with that session's AO environment. Kill and **Exit agent** quit the TUI, then stop that daemon with `jcode server stop --force` and any command it was still running, which jcode v1.11.7 would leave behind; the saved conversation stays resumable. The daemon outlives a TUI you quit yourself, so AO stops a leftover one before each launch |
 | Status | AO sets jcode's lifecycle hook variables: `session_start` → idle (and captures the session id), `turn_start` → working, `turn_end` → idle. It does not use `session_end`, which also fires on `/clear` and during a resume; AO sees the exit from the process itself. Hooks you configured for the same events in `config.toml` or the environment run first. AO accepts messages only after the first `session_start`, because jcode v0.99.1 drops anything typed while it starts |
 | Token usage | jcode saves `token_usage` on every assistant message of `~/.jcode/sessions/<id>.json`, a file it rewrites on each save. On every jcode hook and when the session ends, AO appends the messages it has not exported yet, keyed by their message id, to its own ledger under the AO data dir, and reads usage from there. `prompt_tokens` is the whole prompt, so cached tokens count once, and a resumed session does not add earlier messages again |
@@ -136,6 +136,9 @@ lists and reasoning effort are rejected rather than silently ignored.
   the snapshot (its journal already folded in by a checkpoint) takes the
   snapshot's model, so a turn not yet exported when jcode checkpoints after a
   provider switch moves to the new provider.
+- **Changing `JCODE_HOME` mid-session.** AO finds a session's saved files through
+  the project's current `JCODE_HOME`. If you change it while a session runs, AO
+  stops counting that session's tokens until you change it back.
 - **Chat.** `jcode acp` was tested live with a signed-in provider. A project
   `.jcode/prompt-overlay.md` does reach the model (an ACP session answered
   with an instruction only the overlay contained), and `session/load` replays

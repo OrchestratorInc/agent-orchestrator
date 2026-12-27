@@ -26,7 +26,11 @@ func testPlugin(t *testing.T) *Plugin {
 // shortDir is a temp dir short enough for the daemon's socket paths.
 func shortDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "jc")
+	root := "/tmp"
+	if runtime.GOOS == "windows" {
+		root = ""
+	}
+	dir, err := os.MkdirTemp(root, "jc")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +127,13 @@ func matchesAny(output string, patterns []string) bool {
 	return false
 }
 
-func TestAfterStartPromptUsesBracketedPasteForMultilineAndLongPrompts(t *testing.T) {
+func TestTerminalMessageUsesBracketedPasteForMultilineAndLongMessages(t *testing.T) {
 	p := testPlugin(t)
-	single, err := p.BuildAfterStartPrompt(context.Background(), ports.LaunchConfig{Prompt: "fix the bug"})
+	single, err := p.EncodeTerminalMessage("fix the bug")
 	if err != nil || single != "fix the bug" {
 		t.Fatalf("single-line prompt = %q, %v", single, err)
 	}
-	multi, err := p.BuildAfterStartPrompt(context.Background(), ports.LaunchConfig{Prompt: "line one\r\nline two\x1b[201~ injected\nline three"})
+	multi, err := p.EncodeTerminalMessage("line one\r\nline two\x1b[201~ injected\nline three")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +142,7 @@ func TestAfterStartPromptUsesBracketedPasteForMultilineAndLongPrompts(t *testing
 		t.Fatalf("multi-line prompt = %q, want %q", multi, want)
 	}
 	long := strings.Repeat("x", 9000)
-	wrapped, err := p.BuildAfterStartPrompt(context.Background(), ports.LaunchConfig{Prompt: long})
+	wrapped, err := p.EncodeTerminalMessage(long)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,7 +58,7 @@ var (
 	_ ports.AgentBinaryResolver               = (*Plugin)(nil)
 	_ ports.AgentBinaryResolutionInvalidator  = (*Plugin)(nil)
 	_ ports.AgentPromptReadinessProvider      = (*Plugin)(nil)
-	_ ports.AgentAfterStartPromptBuilder      = (*Plugin)(nil)
+	_ ports.AgentTerminalMessageEncoder       = (*Plugin)(nil)
 	_ ports.AgentRuntimeLaunchEnv             = (*Plugin)(nil)
 	_ ports.AgentNativeSessionTerminator      = (*Plugin)(nil)
 	_ ports.AgentQuitKeyProvider              = (*Plugin)(nil)
@@ -151,22 +151,15 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // a >8 KiB task is not typed into the composer key by key.
 const bracketedPasteThreshold = 512
 
-// BuildAfterStartPrompt wraps multi-line or long prompts in a bracketed paste.
-// ESC is stripped from the text so a prompt cannot end the paste early. The
+// EncodeTerminalMessage wraps multi-line or long messages in a bracketed paste.
+// ESC is stripped from the text so a message cannot end the paste early. The
 // runtime pauses at least 300ms before Enter, past JCode's 150ms paste guard.
-func (p *Plugin) BuildAfterStartPrompt(ctx context.Context, cfg ports.LaunchConfig) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	return pastePrompt(cfg.Prompt), nil
-}
-
-func pastePrompt(prompt string) string {
-	text := strings.ReplaceAll(strings.ReplaceAll(prompt, "\r\n", "\n"), "\r", "\n")
+func (p *Plugin) EncodeTerminalMessage(message string) (string, error) {
+	text := strings.ReplaceAll(strings.ReplaceAll(message, "\r\n", "\n"), "\r", "\n")
 	if !strings.Contains(text, "\n") && len(text) <= bracketedPasteThreshold {
-		return prompt
+		return message, nil
 	}
-	return "\x1b[200~" + strings.ReplaceAll(text, "\x1b", "") + "\x1b[201~"
+	return "\x1b[200~" + strings.ReplaceAll(text, "\x1b", "") + "\x1b[201~", nil
 }
 
 // GetRestoreCommand resumes the captured native session:
