@@ -221,6 +221,12 @@ type UsageHookRecorder interface {
 	RecordHook(ctx context.Context, id domain.SessionID, signal usagesvc.HookSignal) error
 }
 
+// SideArtifactOwner maps a side chat's own session ID to the session its artifacts belong to.
+type SideArtifactOwner interface {
+	SideArtifactSession(hostID domain.SessionID) (domain.SessionID, bool)
+	ClaimSideArtifacts(ctx context.Context, hostID domain.SessionID, paths []string)
+}
+
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
@@ -245,6 +251,8 @@ type SessionsController struct {
 	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
+	// SideChats saves a side chat's artifacts to its parent session; nil leaves them unregistrable.
+	SideChats SideArtifactOwner
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
 	Canvas *canvas.Store
 	// Snapshots prepares artifacts for a client publishing them elsewhere;

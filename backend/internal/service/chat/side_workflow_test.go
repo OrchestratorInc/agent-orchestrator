@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1563,5 +1565,69 @@ func TestSideStopReleasesQueueButFailureHoldsIt(t *testing.T) {
 	snap = h.awaitSide(t, side.ID, func(domain.SideSnapshot) bool { return true })
 	if state, _ := turnState(snap, "third"); state != "queued" || provider.sendCallCount() != 2 {
 		t.Fatalf("provider failure released the queue: third=%q sends=%d", state, provider.sendCallCount())
+	}
+}
+
+func TestSideArtifactsStayOffTheMainTurn(t *testing.T) {
+	h := newSideWorkflow(t, "")
+	h.source(t)
+	dir := artifactDirFor(t, h.harness)
+	start := time.Now().Add(-time.Hour)
+	writeTurnArtifact(t, dir, "shared.md", "one\n", start)
+	mainTurn, err := h.svc.Send(t.Context(), testSession, ports.ChatUserMessage{Text: "main work", ClientMessageID: "main-work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	side := h.side(t, "side", true)
+	if _, err := h.svc.SendSideQuestion(t.Context(), testSession, side.ID, ports.ChatUserMessage{Text: "make a page", ClientMessageID: "page"}); err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSide(t, side.ID, func(domain.SideSnapshot) bool { return h.provider(0).sendCallCount() == 1 })
+	host := domain.SessionID("btw-workflow-" + side.ID)
+	if parent, ok := h.svc.SideArtifactSession(host); !ok || parent != testSession {
+		t.Fatalf("side artifacts belong to %q (%v), want the parent session", parent, ok)
+	}
+
+	later := start.Add(time.Minute)
+	writeTurnArtifact(t, dir, "main.html", "main", later)
+	writeTurnArtifact(t, dir, "early.html", "side", later)
+	writeTurnArtifact(t, dir, "late.html", "side", later)
+	writeTurnArtifact(t, dir, "shared.md", "two\n", later)
+	detail, err := json.Marshal(map[string]any{"files": []map[string]string{{"path": filepath.Join(dir, "shared.md")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc.ClaimSideArtifacts(t.Context(), host, []string{"early.html"})
+	const sideTurnID = "provider-turn-1"
+	h.provider(0).emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: sideTurnID, ProviderItemID: "edit", ActivityKind: domain.ActivityKindFileChange, Detail: detail})
+	h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return len(s.Activities) == 1 })
+
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: mainTurn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	mainFiles := func(want ...string) func(store.ConversationSnapshot) bool {
+		return func(s store.ConversationSnapshot) bool {
+			artifacts := s.Turns[len(s.Turns)-1].Artifacts
+			if artifacts == nil {
+				return false
+			}
+			got := []string{}
+			for _, file := range artifacts.Files {
+				got = append(got, file.Path)
+			}
+			return slices.Equal(got, want)
+		}
+	}
+	h.awaitSnapshot(t, mainFiles("late.html", "main.html"))
+	h.svc.ClaimSideArtifacts(t.Context(), host, []string{"late.html"})
+	h.awaitSnapshot(t, mainFiles("main.html"))
+
+	h.provider(0).emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: sideTurnID, TurnState: domain.TurnStateCompleted})
+	settled := h.awaitSide(t, side.ID, func(s domain.SideSnapshot) bool { return s.Turns[0].State == "completed" })
+	want := []domain.ConversationTurnArtifact{
+		{Path: "early.html", Status: domain.TurnArtifactAdded},
+		{Path: "late.html", Status: domain.TurnArtifactAdded},
+		{Path: "shared.md", Status: domain.TurnArtifactModified},
+	}
+	if got := settled.Turns[0].Artifacts; !slices.Equal(got, want) {
+		t.Fatalf("side turn artifacts = %+v, want %+v", got, want)
 	}
 }

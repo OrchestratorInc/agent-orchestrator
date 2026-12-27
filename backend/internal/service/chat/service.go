@@ -1543,6 +1543,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.endpointRefresh = s.requestEndpointRefresh
 		s.watchBackgroundTasks(controller)
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
+		controller.artifactTurns = s.sides.sessionArtifactTurns(cfg.SessionID)
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing

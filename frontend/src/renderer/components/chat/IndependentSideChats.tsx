@@ -581,6 +581,7 @@ export function useIndependentSideChats(
 	panelShown = true,
 	onTabsChange?: (tabs: SideChatTabs) => void,
 	docked = false,
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -2475,6 +2476,7 @@ export function useIndependentSideChats(
 										}));
 									}}
 									onForeignAnnotation={(annotation) => onNavigate?.(annotation)}
+									onOpenArtifact={onOpenArtifact}
 									onDecide={readOnly ? undefined : (requestId, decisionId) => void resolveApproval(activeId, requestId, decisionId)}
 									busy={!readOnly && conversation.controller.state === "busy"}
 									retryControl={readOnly || openingFailure || !backend.supports.retry ? undefined : { retry: (turnId) => retry(activeId, turnId) }}

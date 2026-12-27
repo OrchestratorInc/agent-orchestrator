@@ -124,6 +124,7 @@ function sideConversationTurn(turn: SideTurn): ConversationTurn {
 		requestedAt: turn.createdAt,
 		startedAt: turn.startedAt ?? undefined,
 		completedAt: turn.completedAt ?? undefined,
+		artifacts: turn.artifacts as ConversationTurn["artifacts"],
 	};
 }
 
