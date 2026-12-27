@@ -853,7 +853,14 @@ function SessionChipMark({ href }: { href: string }) {
 
 /** Whether a link's text is just its address (`https://a.com/x`, `a.com/x/`), not words of its own. */
 function isBareLinkText(href: string, text: string): boolean {
-	const bare = (value: string) => value.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "").toLowerCase();
+	const bare = (value: string) => {
+		const address = value.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "");
+		try {
+			return decodeURI(address).toLowerCase();
+		} catch {
+			return address.toLowerCase();
+		}
+	};
 	return bare(text) !== "" && bare(text) === bare(href);
 }
 
@@ -1216,7 +1223,22 @@ export function ArtifactPathCode({ text, children, unlisted = children }: { text
 	return useMemo(() => {
 		if (href) return <MarkdownLink href={href} menuPath={path && isAbsoluteFileReference(path) ? path : undefined}>{children}</MarkdownLink>;
 		return path ? <ChatPathMenu path={path}><span>{unlisted}</span></ChatPathMenu> : <>{unlisted}</>;
-	}, [children, href, path, unlisted]);
+	}, [children, className, href, path, text, unlisted]);
+}
+
+/** Inline code naming, by file name alone, the one artifact of that name this chat's session lists; else `unlisted`. */
+function ArtifactNameCode({ name, sessionId, children, unlisted }: { name: string; sessionId: string; children: ReactNode; unlisted: ReactNode }) {
+	const workspaces = useChatLinkWorkspaces();
+	const href = useMemo(() => {
+		const fileName = name.replace(FILE_POSITION, "");
+		const matches = workspaces.flatMap((workspace) => workspace.sessions
+			.filter((session) => session.id === sessionId)
+			.flatMap((session) => (session.artifactFiles ?? [])
+				.filter((file) => file.path.split("/").at(-1) === fileName)
+				.map((file) => artifactLink(workspace.id, sessionId, file.path))));
+		return matches.length === 1 ? matches[0] : undefined;
+	}, [name, sessionId, workspaces]);
+	return useMemo(() => (href ? <MarkdownLink href={href} labelText={name}>{children}</MarkdownLink> : <>{unlisted}</>), [children, href, name, unlisted]);
 }
 
 function InlineSessionReference({ id, node, fallback }: { id: string; node?: HastElement; fallback: ReactNode }) {

@@ -140,11 +140,11 @@ describe("ElicitationHistory", () => {
 		expect(screen.queryByText("Note")).not.toBeInTheDocument();
 	});
 
-	it("retains URL consent as a read-only record", () => {
-		render(<ElicitationHistory activity={question({
+	it.each([false, true])("retains URL consent as a read-only record (bubbles: %s)", (bubbles) => {
+		render(<BubbleReplies.Provider value={bubbles}><ElicitationHistory activity={question({
 			detail: { inputMode: "url", message: "Connect the account", url: "https://example.com/connect" },
 			inputResponse: { action: "accept" },
-		})} />);
+		})} /></BubbleReplies.Provider>);
 		expect(screen.getByText("Connect the account")).toBeVisible();
 		// The address reads as its site's chip, as a bare link does in a reply.
 		expect(screen.getByRole("link", { name: "example.com" })).toHaveAttribute("href", "https://example.com/connect");

@@ -1037,6 +1037,11 @@ describe("ChatMarkdown", () => {
 		const link = screen.getByRole("link", { name: "release-notes.md" });
 		expect(link).toHaveAttribute("data-chat-chip", "");
 		expect(link).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/release-notes.md");
+		renderWithQueries(<ChatLinkProvider sessionId="worker-1" onSessionLinkOpen={vi.fn()}><ChatMarkdown text="See `release-notes.md:12`." /></ChatLinkProvider>);
+		const atLine = screen.getByRole("link", { name: "release-notes.md:12" });
+		expect(atLine).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/release-notes.md");
+		expect(atLine.querySelector("[data-chip-label]")).toHaveTextContent(/^release-notes\.md$/);
+		atLine.remove();
 		// Two artifacts of one name, or none: no guess, the name stays code.
 		expect(screen.getAllByRole("link")).toHaveLength(1);
 		expect(screen.getByText("dup.md").tagName).toBe("CODE");
@@ -1052,7 +1057,38 @@ describe("ChatMarkdown", () => {
 		cleanup();
 		// A written path whose link is already its in-app route still reads as the file's name.
 		renderWithSessionLinkHandler("[/tmp/ao/artifacts/worker-1/plans/q3.md](ao://sessions/project/worker-1/artifacts/plans/q3.md)", vi.fn());
-		expect(screen.getByRole("link")).toHaveTextContent(/^q3\.md$/);
+		expect(screen.getByRole("link").querySelector("[data-chip-label]")).toHaveTextContent(/^q3\.md$/);
+	});
+
+	it("names a listed artifact by its file when its link's words are its full path, written plain or as code", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plans/q3.md" }] }] }];
+		renderWithSessionLinkHandler("[/tmp/ao/artifacts/worker-1/plans/q3.md](/tmp/ao/artifacts/worker-1/plans/q3.md), [`/tmp/ao/artifacts/worker-1/plans/q3.md`](/tmp/ao/artifacts/worker-1/plans/q3.md) and [`/tmp/ao/artifacts/worker-9/q3.md`](/tmp/ao/artifacts/worker-9/q3.md)", vi.fn());
+		const links = screen.getAllByRole("link");
+		expect(links).toHaveLength(3);
+		expect(links[0]).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/plans/q3.md");
+		for (const link of links) {
+			expect(link).toHaveAttribute("data-chat-chip", "");
+			expect(link.querySelector("[data-chip-label]")).toHaveTextContent(/^q3\.md$/);
+		}
+		cleanup();
+		// Words of its own stay, as code or not.
+		renderWithSessionLinkHandler("[Read `plans/q3.md`](/tmp/ao/artifacts/worker-1/plans/q3.md)", vi.fn());
+		expect(screen.getByRole("link")).toHaveTextContent(/^Read plans\/q3\.md$/);
+	});
+
+	it.each([
+		["See https://example.com/docs then needle.", "https://example.com/docs", "example.com"],
+		["See <https://example.com/caf\u00c9> then needle.", "https://example.com/caf\u00c9", "example.com"],
+		["Read `/tmp/ao/artifacts/worker-1/plans/q3.md` then needle.", "/tmp/ao/artifacts/worker-1/plans/q3.md", "q3.md"],
+		["Read [/tmp/ao/artifacts/worker-1/My Guide.md](</tmp/ao/artifacts/worker-1/My Guide.md>) then needle.", "/tmp/ao/artifacts/worker-1/My Guide.md", "My Guide.md"],
+	])("keeps find offsets and quotes on a shortened chip's own source: %s", (source, written, label) => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plans/q3.md" }, { path: "My Guide.md" }] }] }];
+		const { container } = renderWithSessionLinkHandler(source, vi.fn());
+		expect(container.querySelector("[data-chip-label]")).toHaveTextContent(label);
+		expect(renderedFindBlocks(container).map((block) => block.text)).toEqual(findBlocks(source, true));
+		const range = document.createRange();
+		range.selectNodeContents(container.querySelector("[data-chip-text]")!);
+		expect(captureExcerptSnapshot(container, range, source).snapshot.rawText).toBe(written);
 	});
 
 	it("never nests a session link inside a session chip whose words are code", () => {

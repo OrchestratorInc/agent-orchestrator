@@ -97,6 +97,12 @@ export const HISTORY_ACTIONS_CLASS = "flex shrink-0 items-center gap-0.5 opacity
 /** Request ids of the questions whose answer still waits in the queue behind the running turn. */
 export const QueuedAnswers = createContext<ReadonlySet<string>>(new Set());
 
+function RequestedUrl({ url }: { url: string }) {
+	return isWebLink(url)
+		? <p className="m-0"><SiteLinkChip href={url} /></p>
+		: <p className="break-all text-muted-foreground">{url}</p>;
+}
+
 export function ElicitationHistory({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
@@ -140,7 +146,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 								<div data-history-question="" className={REPLY_BUBBLE_CLASS}>
 									<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words" />
 									{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
-									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <p className="break-all text-muted-foreground">{activity.detail.url}</p> : null}
+									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <RequestedUrl url={activity.detail.url} /> : null}
 								</div>
 								<div className={HISTORY_ACTIONS_CLASS} data-bubble-copy="">
 									<div className="size-7 shrink-0">
@@ -191,13 +197,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 				<div data-history-question="" className="space-y-1">
 					<DockText text={message} className="font-medium text-foreground" />
 					{schema?.description ? <DockText text={schema.description} /> : null}
-					{activity.detail?.inputMode === "url" && activity.detail.url ? (
-						isWebLink(activity.detail.url) ? (
-							<p className="m-0"><SiteLinkChip href={activity.detail.url} /></p>
-						) : (
-							<p className="break-all text-muted-foreground">{activity.detail.url}</p>
-						)
-					) : null}
+					{activity.detail?.inputMode === "url" && activity.detail.url ? <RequestedUrl url={activity.detail.url} /> : null}
 					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
 			)}

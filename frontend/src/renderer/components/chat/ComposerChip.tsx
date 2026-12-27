@@ -51,6 +51,21 @@ export type ComposerChipSources = {
 export const ComposerChipSourcesContext = createContext<ComposerChipSources>({});
 
 /**
+ * A chip's label over the message's own text (`children`), which find, excerpts,
+ * copy and screen readers use. The chip around it must be `relative`.
+ */
+export function ChipLabel({ label, children, ...props }: { label: string; children: ReactNode } & ComponentProps<"span">) {
+	return (
+		<>
+			<span {...props} aria-hidden="true" data-chip-label="" className="min-w-0 overflow-clip text-ellipsis select-none">{label}</span>
+			{/* The text lies over the whole chip, invisible like the PDF text layer:
+			    any selection that touches the chip takes all of it, whichever way it runs. */}
+			<span data-chip-text="" className="absolute inset-0 overflow-hidden whitespace-nowrap text-transparent select-all selection:bg-(--color-term-selection-light) selection:text-transparent **:bg-transparent! **:text-transparent!">{children}</span>
+		</>
+	);
+}
+
+/**
  * The chip's mark and label, inside whatever element is the chip. A sent chip
  * passes `text`, what the message itself says there (`src/app.ts`, a feature's
  * instruction): it lies invisibly over the chip, so find, excerpts and copy
