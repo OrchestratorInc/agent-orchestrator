@@ -495,11 +495,11 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			const schema = inputMode === "form" && isFormSchema(payload.schema) ? payload.schema : undefined;
 			if (!requestId || !inputMode || requests.has(requestId) || (inputMode === "form" && !schema)) continue;
 			const message = str(payload.message);
-			// Codex can ask without waiting: its turn ends and the question stays open, so it belongs to no turn.
+			// An async question stays open after its turn; an orchestrator's keeps its place in it, as on the desktop.
 			const activity: ConversationActivity = {
-				kind: "activity", id: `cloud-input-${requestId}`, ...(payload.async === true ? {} : { turnId }), sequence: event.sequence, revision: 1,
+				kind: "activity", id: `cloud-input-${requestId}`, ...(payload.async === true && session.kind !== "orchestrator" ? {} : { turnId }), sequence: event.sequence, revision: 1,
 				activityKind: "user_input", status: "pending", summary: message || "Agent question",
-				requestId, detail: { inputMode, message, schema, url: inputMode === "url" ? str(payload.url) : undefined },
+				requestId, detail: { inputMode, ...(payload.async === true ? { inputAsync: true } : {}), message, schema, url: inputMode === "url" ? str(payload.url) : undefined },
 				createdAt: event.createdAt,
 			};
 			requests.set(requestId, activity);
@@ -761,7 +761,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	}
 	for (const message of assistant.values()) if (!message.turnId || !running.has(message.turnId)) message.streaming = false;
 	for (const request of requests.values()) {
-		if (request.status === "pending" && request.turnId && !running.has(request.turnId) && turns.get(request.turnId)?.state !== "queued") {
+		if (request.status === "pending" && !request.detail?.inputAsync && request.turnId && !running.has(request.turnId) && turns.get(request.turnId)?.state !== "queued") {
 			request.status = "cancelled";
 			request.revision++;
 		}

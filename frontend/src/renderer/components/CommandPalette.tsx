@@ -398,7 +398,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		target: activeFileTarget ?? { projectId: "", sessionId: "" },
 		query: normalizedFileQuery,
 		errorMessage: t("command.searchFilesError"),
-		cloud,
 	});
 	// Each search keeps its last answer on screen until the next one lands, so
 	// typing never blanks the rows the user is reading. File answers are kept
@@ -410,14 +409,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		placeholderData: (previous, previousQuery) =>
 			sameSearchTarget(previousQuery?.queryKey, fileSearchOptions.queryKey, normalizedFileQuery) ? previous : undefined,
 	});
-	// File contents (this session's daemon) and chats (this machine) are searched
-	// beside file names; Cloud sessions have no daemon to search their contents.
+	// File contents and chats are searched beside file names.
 	const searchQueryReady = isOpen && normalizedFileQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS;
 	// A Cloud session's contents are searched by its worker, once Cloud is signed in.
 	const contentTarget = activeFileTarget && (!activeFileTarget.cloudOrgId || cloudReady) ? activeFileTarget : undefined;
 	// Text inside files is searched only from Go to file, not the main list.
 	const contentSearchEnabled = searchQueryReady && view.mode === "file-search" && Boolean(contentTarget);
-	const contentSearchOptions = commandPaletteContentSearchQueryOptions(contentTarget ?? { projectId: "", sessionId: "" }, normalizedFileQuery, t("command.searchContentError"), cloud);
+	const contentSearchOptions = commandPaletteContentSearchQueryOptions(contentTarget ?? { projectId: "", sessionId: "" }, normalizedFileQuery, t("command.searchContentError"));
 	const contentSearchQuery = useQuery({
 		...contentSearchOptions,
 		enabled: contentSearchEnabled,
@@ -846,21 +844,26 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		const recents = normalizedSessionQuery === "";
 		// The open session heads the list with its own actions, so it is listed too.
 		const listed = new Set([
-			...(currentSession ? [currentSession.id] : []),
+			...(recents && currentSession ? [currentSession.id] : []),
 			// Needs attention and session rows are "attention:<id>" and "session:<id>".
 			...commandGroups.flatMap((group) => (group.id === "attention" || group.id === "sessions"
 				? group.items.map((item) => item.id.slice(item.id.indexOf(":") + 1))
 				: [])),
 		]);
-		const searchRows = recents
-			? sessionSearchItems.filter((item) => item.action?.kind !== "open-search-result" || !listed.has(item.action.sessionId)).slice(0, PALETTE_RECENTS_LIMIT)
-			: sessionSearchItems;
+		// A typed query keeps a listed session's text row when it opens at a message,
+		// or when the name lacks the words, so its session row may be far down.
+		const repeated = new Set(sessionSearchHits
+			.filter((hit) => !hit.hostId && listed.has(hit.sessionId) && (recents || (hit.namedForQuery && !hit.messageId)))
+			.map((hit) => hit.sessionId));
+		const searchRows = sessionSearchItems
+			.filter((item) => item.action?.kind !== "open-search-result" || item.action.hostId || !repeated.has(item.action.sessionId))
+			.slice(0, recents ? PALETTE_RECENTS_LIMIT : undefined);
 		if (searchRows.length === 0) return commandGroups;
 		const searchGroup = { id: "search" as const, label: recents ? t("command.recentSessions") : t("command.sessionText"), items: searchRows };
 		if (recents) return [...commandGroups, searchGroup];
 		const at = commandGroups.findIndex((group) => isSearchGroup(group.id as CommandItemModel["group"]));
 		return at === -1 ? [...commandGroups, searchGroup] : [...commandGroups.slice(0, at), searchGroup, ...commandGroups.slice(at)];
-	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
+	}, [view.mode, rootItems, rootContextItems, artifactItems, currentSession, sessionActionItems, fileSessionItems, menuViewItems, fileItems, contentItems, chatItems, sessionSearchItems, sessionSearchHits, normalizedSessionQuery, query, normalizedFileQuery, orchestrators, t, i18n.resolvedLanguage]);
 
 	const visibleItems = useMemo(() => groups.flatMap((group) => group.items), [groups]);
 	// Rows a search found for an earlier query stay visible while the next one

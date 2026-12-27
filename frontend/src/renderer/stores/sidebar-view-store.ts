@@ -27,6 +27,8 @@ export const SIDEBAR_ORCHESTRATORS_HEIGHT_STORAGE_KEY = "ao.sidebar.orchestrator
 
 const EXPANDED_BOTS_KEY = "ao.sidebar.expanded-orchestrators";
 const SESSIONS_OPEN_KEY = "ao.sidebar.sessions-open";
+const SHARED_OPEN_KEY = "ao.sidebar.shared-open";
+const COLLAPSED_SHARERS_KEY = "ao.sidebar.collapsed-sharers";
 const PINNED_OPEN_KEY = "ao.sidebar.pinned-open";
 const COLLAPSED_PLACES_KEY = "ao.sidebar.collapsed-places";
 const LEGACY_COLLAPSED_HOSTS_KEY = "ao.sidebar.collapsed-hosts";
@@ -34,6 +36,11 @@ const PLACE_ORDER_KEY = "ao.sidebar.place-order";
 
 /** The `sessionOrders` group of the Standalone sessions list. */
 export const STANDALONE_SESSIONS_GROUP = "@sidebar/standalone";
+
+/** The `sessionOrders` group of one sharer's sessions in the Shared with you list. */
+export function sharedSessionsGroup(sharerKey: string): string {
+	return `@sidebar/shared:${sharerKey}`;
+}
 
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
 const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name", "manual"];
@@ -134,6 +141,11 @@ type SidebarViewState = {
 	setWorkersExpanded: (key: string, expanded: boolean | undefined) => void;
 	sessionsOpen: boolean;
 	setSessionsOpen: (open: boolean) => void;
+	sharedOpen: boolean;
+	setSharedOpen: (open: boolean) => void;
+	/** Sharers whose sessions the Shared with you list folds under their label. */
+	collapsedSharers: string[];
+	setSharerCollapsed: (sharerKey: string, collapsed: boolean) => void;
 	/** Place groups (local, cloud, host:<id>) whose orchestrators the Orchestrators list folds under their heading. */
 	collapsedPlaces: string[];
 	setPlaceCollapsed: (placeKey: string, collapsed: boolean) => void;
@@ -163,7 +175,7 @@ type SidebarViewState = {
 	setDensity: (density: SidebarDensity) => void;
 	sessionSort: SidebarSessionSort;
 	setSessionSort: (sort: SidebarSessionSort) => void;
-	/** Each session list's dragged order, keyed by its group: an orchestrator's key for its workers, or STANDALONE_SESSIONS_GROUP. */
+	/** Each session list's dragged order, keyed by its group: an orchestrator's key for its workers, STANDALONE_SESSIONS_GROUP, or a sharedSessionsGroup. */
 	sessionOrders: Readonly<Record<string, GroupOrder>>;
 	setSessionOrders: (orders: Readonly<Record<string, GroupOrder>>) => void;
 	/** Records optimistic activity so the orchestrator moves to the top immediately. */
@@ -220,6 +232,19 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
 	setSessionsOpen: (sessionsOpen) => {
 		write(SESSIONS_OPEN_KEY, sessionsOpen);
 		set({ sessionsOpen });
+	},
+	sharedOpen: read(SHARED_OPEN_KEY) !== false,
+	setSharedOpen: (sharedOpen) => {
+		write(SHARED_OPEN_KEY, sharedOpen);
+		set({ sharedOpen });
+	},
+	collapsedSharers: readStringSet(COLLAPSED_SHARERS_KEY),
+	setSharerCollapsed: (sharerKey, collapsed) => {
+		const current = get().collapsedSharers;
+		if (current.includes(sharerKey) === collapsed) return;
+		const next = collapsed ? [...current, sharerKey] : current.filter((key) => key !== sharerKey);
+		write(COLLAPSED_SHARERS_KEY, next);
+		set({ collapsedSharers: next });
 	},
 	collapsedPlaces: readCollapsedPlaces(),
 	placeOrder: readStringSet(PLACE_ORDER_KEY),
