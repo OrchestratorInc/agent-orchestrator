@@ -72,9 +72,15 @@ var plans = []Plan{
 	// Open Interpreter in the provider-key catalog, which offers the keys its
 	// generated Anthropic, Gemini, OpenRouter and DeepSeek providers read.
 	plan("open-interpreter", ActionLogin, "Log in to Open Interpreter", []string{"interpreter", "login"}, "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install"),
-	plan("perplexity", ActionLogin, "Log in to Perplexity", []string{"perplexity", "login"}, "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity"),
+	perplexityLoginPlan(),
 	plan("freebuff", ActionLogin, "Log in to Freebuff", []string{"freebuff", "login"}, "Native browser sign-in; the login URL is also printed for copying", "https://freebuff.com"),
 	plan("pool", ActionSetup, "Log in to Poolside Pool", []string{"pool", "login"}, "Native Poolside login; standalone providers use the documented environment settings. Configured credentials are not verified authorization.", "https://docs.poolside.ai/get-started/log-in"),
+}
+
+func perplexityLoginPlan() Plan {
+	p := plan("perplexity", ActionLogin, "Log in to Perplexity", []string{"perplexity", "login"}, "Native Perplexity account sign-in; approve the code shown in the terminal in your browser", "https://github.com/perplexityai/perplexity")
+	p.ConnectCommand = "perplexity connect"
+	return p
 }
 
 func terminalInputPlan(agentID string, action Action, title string, command []string, terminalInput, guidance, docs string) Plan {

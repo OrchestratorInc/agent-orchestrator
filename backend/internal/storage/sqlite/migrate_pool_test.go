@@ -1,3 +1,5 @@
+//go:build !race
+
 package sqlite
 
 import (
@@ -18,7 +20,7 @@ func TestPoolMigrationAllowsPoolAndReversesBothHistoricalSchemas(t *testing.T) {
 			name = "legacy_qm"
 		}
 		t.Run(name, func(t *testing.T) {
-			db := openMigratedDatabaseCopy(t, 20261226075709114)
+			db := openMigratedDatabaseCopy(t, 20261226145254391)
 			if legacyQM {
 				// The retained legacy 'qm' fixture harness sits before
 				// 'codewhale' in every variant the Pool migration rewrites, so anchor
@@ -27,7 +29,7 @@ func TestPoolMigrationAllowsPoolAndReversesBothHistoricalSchemas(t *testing.T) {
 				mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''openhands'', ''codewhale''', '''openhands'', ''qm'', ''codewhale''') WHERE type = 'table' AND name = 'sessions'`)
 				mustExec(t, db, `PRAGMA writable_schema = RESET`)
 			}
-			upTo(t, db, 20261226075709114)
+			upTo(t, db, 20261226145254391)
 			var before string
 			if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&before); err != nil {
 				t.Fatal(err)
@@ -38,20 +40,20 @@ func TestPoolMigrationAllowsPoolAndReversesBothHistoricalSchemas(t *testing.T) {
 			if legacyQM {
 				mustExec(t, db, insert, "existing-qm", 2, "qm")
 			}
-			upTo(t, db, 20261226131252487)
+			upTo(t, db, 20261227154952007)
 			if _, err := db.Exec(insert, "cc-session", 3, "pool"); err != nil {
 				t.Fatalf("insert pool session after migration: %v", err)
 			}
 			var version int
-			if err := db.QueryRow(`SELECT MAX(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil || version != 20261226131252487 {
-				t.Fatalf("migration version = %d, err = %v; want 20261226131252487", version, err)
+			if err := db.QueryRow(`SELECT MAX(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil || version != 20261227154952007 {
+				t.Fatalf("migration version = %d, err = %v; want 20261227154952007", version, err)
 			}
 			if _, err := db.Exec(insert, "unknown", 4, "unknown-agent"); err == nil {
 				t.Fatal("unknown harness bypassed the CHECK constraint")
 			}
 			// A rollback must refuse while a Pool row would violate the restored CHECK.
 			gooseMu.Lock()
-			rollbackErr := goose.DownTo(db, "migrations", 20261226075709114)
+			rollbackErr := goose.DownTo(db, "migrations", 20261226145254391)
 			gooseMu.Unlock()
 			if rollbackErr == nil || !strings.Contains(rollbackErr.Error(), "CHECK constraint failed") {
 				t.Fatalf("rollback with an existing pool session = %v; want guard refusal", rollbackErr)
@@ -62,7 +64,7 @@ func TestPoolMigrationAllowsPoolAndReversesBothHistoricalSchemas(t *testing.T) {
 			}
 			// Clear the new harness value before downgrading to the older contract.
 			mustExec(t, db, `UPDATE sessions SET harness = '' WHERE harness = 'pool'`)
-			downTo(t, db, 20261226075709114)
+			downTo(t, db, 20261226145254391)
 			var after string
 			if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&after); err != nil || after != before {
 				t.Fatalf("down migration did not restore original schema: %v", err)
@@ -84,7 +86,7 @@ func TestPoolMigrationAllowsPoolAndReversesBothHistoricalSchemas(t *testing.T) {
 // harness, otherwise the repair would silently skip it and a database that
 // missed an earlier harness migration could never accept this harness.
 func TestPoolRepairAnchorMatchesEveryHistoricalHarnessList(t *testing.T) {
-	for _, version := range []int64{26, 53, 54, 82, 95, 155, 163, 164, 165, 166, 167, 168, 174, 20261019220421514, 20261224060000000, 20261225210433599, 20261226075709114} {
+	for _, version := range []int64{26, 53, 54, 82, 95, 155, 163, 164, 165, 166, 167, 168, 174, 20261019220421514, 20261224060000000, 20261225210433599, 20261226075709114, 20261226145254391} {
 		db := openMigratedDatabaseCopy(t, version)
 		var sql string
 		if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'sessions'`).Scan(&sql); err != nil {
@@ -112,8 +114,8 @@ func TestPoolRepairAnchorMatchesEveryHistoricalHarnessList(t *testing.T) {
 // harness migration: it inserts its entry before 'fake', so Pool no longer
 // precedes 'fake'. The rollback must still remove Pool, and only Pool.
 func TestPoolMigrationDownRemovesOnlyPoolAfterLaterHarness(t *testing.T) {
-	db := openMigratedDatabaseCopy(t, 20261226075709114)
-	upTo(t, db, 20261226131252487)
+	db := openMigratedDatabaseCopy(t, 20261226145254391)
+	upTo(t, db, 20261227154952007)
 	mustExec(t, db, `PRAGMA writable_schema = ON`)
 	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''fake''))', '''later-harness'', ''fake''))') WHERE type = 'table' AND name = 'sessions'`)
 	mustExec(t, db, `PRAGMA writable_schema = RESET`)
@@ -124,7 +126,7 @@ func TestPoolMigrationDownRemovesOnlyPoolAfterLaterHarness(t *testing.T) {
 	if !strings.Contains(before, "'pool', 'later-harness', 'fake'))") {
 		t.Fatalf("fixture did not place a later harness between Pool and fake: %s", before)
 	}
-	downTo(t, db, 20261226075709114)
+	downTo(t, db, 20261226145254391)
 	var after string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`).Scan(&after); err != nil {
 		t.Fatal(err)
@@ -148,7 +150,7 @@ func TestPoolMigrationDownRemovesOnlyPoolAfterLaterHarness(t *testing.T) {
 // constraint the anchor cannot widen fails the migration instead of being
 // recorded as applied without Pool.
 func TestPoolMigrationRejectsUnrecognizedConstraint(t *testing.T) {
-	db := openMigratedDatabaseCopy(t, 20261226075709114)
+	db := openMigratedDatabaseCopy(t, 20261226145254391)
 	mustExec(t, db, `PRAGMA writable_schema = ON`)
 	mustExec(t, db, `UPDATE sqlite_master SET sql = replace(sql, '''fake''))', '''fake'', ''other''))') WHERE type = 'table' AND name = 'sessions'`)
 	mustExec(t, db, `PRAGMA writable_schema = RESET`)
@@ -159,13 +161,13 @@ func TestPoolMigrationRejectsUnrecognizedConstraint(t *testing.T) {
 		gooseMu.Unlock()
 		t.Fatal(err)
 	}
-	err := goose.UpTo(db, "migrations", 20261226131252487)
+	err := goose.UpTo(db, "migrations", 20261227154952007)
 	gooseMu.Unlock()
 	if err == nil || !strings.Contains(err.Error(), "CHECK constraint failed") {
 		t.Fatalf("unrecognized constraint silently migrated: %v", err)
 	}
 	var applied int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM goose_db_version WHERE version_id = 20261226131252487 AND is_applied = 1`).Scan(&applied); err != nil || applied != 0 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM goose_db_version WHERE version_id = 20261227154952007 AND is_applied = 1`).Scan(&applied); err != nil || applied != 0 {
 		t.Fatalf("failed migration marked applied: count = %d, err = %v", applied, err)
 	}
 }

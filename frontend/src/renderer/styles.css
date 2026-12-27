@@ -944,7 +944,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
  * lists its tabs flat: each child of [data-tab-strip] holds one frame. The
  * same divider rules as the session strip's above: none beside the selected
  * pill, none after the last tab, which ends one gap before New tab. */
-:is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-tab-strip]:not(.session-inspector__tablist--modular) > :has(+ * [data-terminal-tab-frame][data-active]) [data-terminal-tab-frame]::after,
+:is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-tab-strip]:not(.session-inspector__tablist--modular) > :where(.browser-panel__tab):has(+ * [data-terminal-tab-frame][data-active]) [data-terminal-tab-frame]::after,
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-tab-strip]:not(.session-inspector__tablist--modular) > :last-child [data-terminal-tab-frame]::after {
 	content: none;
 }
@@ -962,7 +962,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > :last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after,
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after,
-.center-panel-shell--tab-pills .session-inspector__tablist--modular > :has(+ [data-terminal-tab-key] [data-terminal-tab-frame][data-active]) > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after {
+.center-panel-shell--tab-pills .session-inspector__tablist--modular > :where([data-tab-dock-items]):has(+ [data-terminal-tab-key] [data-terminal-tab-frame][data-active]) > [data-terminal-tab-key]:last-child [data-terminal-tab-frame]::after {
 	content: none;
 }
 
@@ -1127,11 +1127,15 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	flex-direction: column;
 }
 
+.sidebar-sections-split[data-extra-section] {
+	--sidebar-section-extra: 36px;
+}
+
 .sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
 	flex: none;
 	height: max(
 		var(--sidebar-section-min),
-		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
+		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--sidebar-section-extra, 0px) - var(--space-2))
 	);
 }
 
@@ -2798,6 +2802,64 @@ textarea,
 	top: calc(var(--tree-arm-y) - var(--tree-elbow));
 }
 
+/* With folders, rows differ in height, so each row paints its own piece of the
+   spine down to the next one instead of the list painting it once. */
+.sidebar-tree[data-tree-folders] {
+	--tree-arm-y: calc(var(--spacing) * 4);
+	--tree-gap: calc(var(--spacing) * 0.5);
+}
+
+.sidebar-tree[data-tree-folders="detailed"] {
+	--tree-arm-y: calc(var(--spacing) * 3.75);
+	--tree-gap: calc(var(--spacing) * 1.5);
+}
+
+/* A folder's sessions hang under its icon: the row's 8px inset plus half the 14px icon. */
+.sidebar-tree-nested {
+	--tree-x: calc(var(--spacing) * 2 + var(--size-icon-sm) / 2);
+	--tree-indent: calc(var(--tree-x) + var(--tree-arm) + 2px);
+}
+
+.sidebar-tree[data-tree-folders]::before {
+	display: none;
+}
+
+.sidebar-tree[data-tree-folders] .sidebar-tree-item[data-sidebar-folder]::before {
+	--tree-arm-y: calc(var(--spacing) * 4);
+}
+
+.sidebar-tree[data-tree-folders] .sidebar-tree-item::before {
+	bottom: auto;
+	height: calc(var(--tree-arm-y) * 2);
+}
+
+.sidebar-tree[data-tree-folders] .sidebar-tree-item:not(:last-child)::after {
+	display: block;
+	top: calc(-1 * var(--tree-gap));
+	bottom: 0;
+	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
+	width: var(--tree-stroke);
+	background: var(--tree-line);
+}
+
+/* The last row's spine piece stops where its elbow starts. */
+.sidebar-tree[data-tree-folders]:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::before {
+	display: block;
+	top: calc(-1 * var(--tree-gap));
+	left: calc(var(--tree-x) - var(--tree-stroke) / 2);
+	width: var(--tree-stroke);
+	height: calc(var(--tree-gap) + var(--tree-arm-y) - var(--tree-elbow));
+	background: var(--tree-line);
+}
+
+.sidebar-tree[data-tree-folders]:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:last-child::after {
+	top: calc(var(--tree-arm-y) - var(--tree-elbow));
+}
+
+.sidebar-tree[data-tree-folders]:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item[data-sidebar-folder]:last-child::after {
+	--tree-arm-y: calc(var(--spacing) * 4);
+}
+
 /* The same tree rail for nested lists in the chat (Interface v2): the calls in
    an open tool-call group, related-call subgroups, a subagent's steps and the
    background updates list. Rows there open in place, so the rail cannot be
@@ -3586,6 +3648,10 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
+[data-slot="session-panel-body"]:has(> [data-quick-details-docked][data-quick-details-shown]) > [data-session-banner] {
+	padding-right: calc(var(--quick-details-reserve) + var(--space-4));
+}
+
 .session-split > [data-panel]:has(~ [data-quick-details-slide])[data-session-content],
 .session-split > [data-panel]:has(~ [data-quick-details-slide]) [data-session-content] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
@@ -3730,6 +3796,30 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	opacity: 1;
 }
 
+@media (forced-colors: active) {
+	:where([data-testid="settings-page"] [data-keyboard-focus], [data-sidebar-settings-nav] [data-keyboard-focus]):focus-visible {
+		outline-color: Highlight !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) {
+		forced-color-adjust: none;
+		color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"])[data-keyboard-focus]:focus-visible {
+		outline-color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) * {
+		color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) > [data-nav-row-highlight] {
+		forced-color-adjust: none;
+		background-color: Highlight !important;
+	}
+}
+
 /* Project label/icon go foreground whenever the project's pill is lit, including
    when the pointer or keyboard focus is on a trailing action outside the nav button. */
 [data-project-drag-row][data-focus-visible-within] :is([data-project-label], [data-project-folder-visual]) {
@@ -3796,12 +3886,12 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	}
 
 	/* Compact workers sit 2px apart, matching the flat list's 1px reach. */
-	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] .sidebar-tree-item {
+	[data-slot="sidebar"] .sidebar-tree:is([data-orchestrator-workers], [data-standalone-folders]) .sidebar-tree-item {
 		--nav-row-reach: 1px;
 	}
 
-	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-row]::before,
-	[data-slot="sidebar"] .sidebar-tree[data-orchestrator-workers] [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-open]::after {
+	[data-slot="sidebar"] .sidebar-tree:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-row]::before,
+	[data-slot="sidebar"] .sidebar-tree:is([data-orchestrator-workers], [data-standalone-folders]) [data-slot="sidebar-menu-sub"] > .sidebar-tree-item:is(:first-child, :last-child) [data-session-open]::after {
 		top: calc(-1 * var(--nav-row-reach));
 		bottom: calc(-1 * var(--nav-row-reach));
 	}
@@ -3863,7 +3953,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	cursor: grabbing;
 }
 
-[data-list-dragging="true"] > [data-slot="sidebar-menu-sub-item"] {
+[data-list-dragging="true"] > li {
 	pointer-events: none;
 }
 
@@ -4393,19 +4483,6 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
 	font-size: var(--font-size-composer-input) !important;
 }
 
-/* FLIP docking uses transform only so the move stays on the compositor. */
-.cursor-chat-composer-dock[data-composer-motion="animating"] {
-	will-change: transform;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.cursor-chat-composer-dock[data-composer-motion="animating"] {
-		will-change: auto;
-		transition: none !important;
-		transform: none !important;
-	}
-}
-
 /* A composer attachment's corner remove button: a solid disc with the tile's
    own hairline border. Solid copies
    because a translucent window clears the composer and button fills, which let
@@ -4595,7 +4672,7 @@ html[data-new-desktop-ui] .chat-tree.subagent-thread > li:last-child > div > [da
    floating controls never cover its actions, and skip the transcript padding and
    jump-to-latest lift since the stack no longer overlaps the transcript. */
 [data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
-[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
+[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack]) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
 	position: static;
 	pointer-events: auto;
 }
@@ -5057,11 +5134,11 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 	border-bottom-left-radius: 4px;
 }
 
-[data-bubble-user] > :has(+ div .cursor-chat-human-message) > [data-bot-reply] {
+[data-bubble-user] > :where([data-bot-reply-quote]):has(+ div .cursor-chat-human-message) > [data-bot-reply] {
 	border-bottom-right-radius: 4px;
 }
 
-[data-bubble-user] > :has(> [data-bot-reply]) + div .cursor-chat-human-message {
+[data-bubble-user] > :where([data-bot-reply-quote]):has(> [data-bot-reply]) + div .cursor-chat-human-message {
 	border-top-right-radius: 4px;
 }
 
@@ -5192,8 +5269,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 }
 
 [data-bubble-stack] > [data-bubble-user] + :not([data-bubble-user]) [data-new-messages],
-[data-bubble-stack] > :has(> .chat-question-card) + * [data-new-messages],
-[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) + * [data-new-messages] {
+[data-bubble-stack] > :where([data-bubble-row]):has(> .chat-question-card) + * [data-new-messages],
+[data-bubble-stack] > :where([data-bot-question], [data-answered-questions]):has(> [data-bubble-row] > .chat-question-card) + * [data-new-messages] {
 	margin-top: 0;
 }
 
@@ -5270,8 +5347,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    12px apart, and 12px from the bubble above and below (the 4px row gap plus
    8px of their own). A card straight after the user's message keeps that
    message's own gap. */
-[data-bubble-stack] > :has(> .chat-question-card),
-[data-bubble-stack] > :has(> [data-bubble-row] > .chat-question-card) {
+[data-bubble-stack] > :where([data-bubble-row]):has(> .chat-question-card),
+[data-bubble-stack] > :where([data-bot-question], [data-answered-questions]):has(> [data-bubble-row] > .chat-question-card) {
 	row-gap: 12px;
 	margin-block: 8px;
 }
@@ -5399,20 +5476,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 .chat-human-edit-field::after,
 .chat-human-edit-field > textarea {
 	grid-area: 1 / 1;
-}
-
-/* Opacity only, so the fade stays on the compositor. */
-.chat-welcome-leaving {
-	animation: chat-welcome-out var(--duration-normal) var(--ease-out) both;
-}
-
-@keyframes chat-welcome-out {
-	from {
-		opacity: 1;
-	}
-	to {
-		opacity: 0;
-	}
 }
 
 /* A long user message folded to about ten lines (CollapsibleHumanBody). The text
@@ -5688,10 +5751,6 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 @media (prefers-reduced-motion: reduce) {
 	.chat-human-fold[data-animating] {
 		transition: none;
-	}
-
-	.chat-welcome-leaving {
-		animation: none;
 	}
 }
 
@@ -10249,7 +10308,7 @@ html[data-new-desktop-ui] :where([data-slot="input"], [data-slot="textarea"], .s
 }
 
 /* Heights: 32px fields, 28px compact and search fields. */
-html[data-new-desktop-ui] :is(.settings-field-control:not(textarea), [data-slot="select-trigger"]:not([data-size="auto"], [data-field]), [data-field="field"]) {
+html[data-new-desktop-ui] :is(.settings-field-control:not(textarea), [data-slot="select-trigger"]:not([data-size="auto"], [data-size="wrap"], [data-field]), [data-field="field"]) {
 	height: var(--size-control-form);
 }
 

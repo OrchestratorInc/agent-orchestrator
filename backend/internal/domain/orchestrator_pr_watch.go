@@ -6,20 +6,21 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 // PR events a PR watch waits for.
 const (
 	// PRWatchAddressed fires when every review comment of the user is replied to, resolved or outdated, or a review is requested again.
-	PRWatchAddressed FollowUpEvent = "addressed"
+	PRWatchAddressed FollowUpEvent = prwatch.PRWatchAddressed
 	// PRWatchReviewRequested fires when the user's review is requested.
-	PRWatchReviewRequested FollowUpEvent = "review_requested"
+	PRWatchReviewRequested FollowUpEvent = prwatch.PRWatchReviewRequested
 	// PRWatchNewCommits fires when the PR's head commit changes.
-	PRWatchNewCommits FollowUpEvent = "new_commits"
+	PRWatchNewCommits FollowUpEvent = prwatch.PRWatchNewCommits
 	// PRWatchCIFinished fires when the checks of the PR's head commit have finished.
-	PRWatchCIFinished FollowUpEvent = "ci_finished"
+	PRWatchCIFinished FollowUpEvent = prwatch.PRWatchCIFinished
 	// PRWatchClosed fires when the PR is merged or closed.
-	PRWatchClosed FollowUpEvent = "closed"
+	PRWatchClosed FollowUpEvent = prwatch.PRWatchClosed
 )
 
 // MaxWatchedPRs is how many different PRs all orchestrators on this computer can watch at once.
