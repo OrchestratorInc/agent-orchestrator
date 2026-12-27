@@ -223,7 +223,7 @@ func TestTerminateNativeSessionFallsBackToTheDefaultDaemonSocket(t *testing.T) {
 	}
 }
 
-func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingARemovedKey(t *testing.T) {
+func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
 	for _, name := range primeAPIKeyEnvVars {
 		t.Setenv(name, "")
 	}
@@ -261,7 +261,7 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingARemovedKey(t *testing.T) {
 		}
 	}
 	launch("key-one", 0)
-	launch("replaced-key", 0)
+	launch("key-one", 0)
 	for _, inUse := range []string{
 		`{"activity":"idle","attachedClients":1}`,
 		`{"activity":"working","attachedClients":0}`,
@@ -274,8 +274,18 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingARemovedKey(t *testing.T) {
 	live = "not running"
 	launch("", 0)
 	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
-	launch("key-two", 1)
+	launch("replaced-key", 1)
 	launch("", 2)
 	launch("", 2)
-	launch("key-three", 2)
+	launch("added-key", 3)
+
+	// Two launches race to start the daemon: either one's keys may win.
+	for _, key := range []string{"added-key", ""} {
+		if err := os.Remove(socket); err != nil {
+			t.Fatal(err)
+		}
+		launch(key, 3)
+	}
+	launch("", 4)
+	launch("", 4)
 }

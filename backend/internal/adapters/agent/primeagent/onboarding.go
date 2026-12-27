@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -29,7 +28,7 @@ var _ interface {
 } = (*Plugin)(nil)
 
 // PreLaunch records first-run onboarding as done in AO's Prime profile and
-// retires an idle daemon that still holds a removed provider key.
+// retires an idle daemon that started with other provider keys.
 func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -41,11 +40,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if err := markOnboardingShown(filepath.Join(dir, settingsFileName)); err != nil {
 		return errors.Errorf("prime-agent.PreLaunch: %w", err)
 	}
-	if err := p.retireStaleDaemon(ctx, cfg); err != nil {
-		// Without the record the next launch checks the daemon again.
-		_ = os.Remove(filepath.Join(dir, daemonKeysFileName))
-		slog.Warn("prime-agent: could not retire the background service", "error", err)
-	}
+	p.RetireStaleDaemon(ctx, cfg.DataDir, cfg.Env)
 	return ctx.Err()
 }
 
