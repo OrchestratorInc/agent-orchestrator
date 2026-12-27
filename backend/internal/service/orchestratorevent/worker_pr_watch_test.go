@@ -22,6 +22,7 @@ type countedPRs struct {
 }
 
 func (p *countedPRs) FetchWatchedThreads(_ context.Context, refs []domain.PRWatchRef, _ string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
+	p.requests++
 	if p.threads == nil {
 		return nil, ports.WatchAllowance{}, nil
 	}
@@ -388,4 +389,60 @@ func TestAReviewOnlyWorkerLeavesWatchesAlone(t *testing.T) {
 	if open := r.openPRWatches(); len(open) != 1 {
 		t.Fatalf("watches = %+v, want only the review's", open)
 	}
+}
+
+func TestAnInstructionThatNoLongerFitsIsRefusedAndNothingIsLost(t *testing.T) {
+	r := newPRRig(t)
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	long := strings.Repeat("a", domain.MaxReportTextCharacters-10)
+	r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", CI: ports.WatchedCIPending}
+	early := r.watch(domain.PRWatchNewCommits, domain.FollowUpRequestedByOrchestrator, "test the new commit")
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = false })
+	joined := r.watch(domain.PRWatchNeedsUser, domain.FollowUpRequestedByOrchestrator, long)
+	_, err := r.svc.Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), PR: workerPR, State: string(domain.PRWatchCIFinished), Instruction: "send failures to the worker", RequestedBy: domain.FollowUpRequestedByOrchestrator})
+	if err == nil || !strings.Contains(err.Error(), "over 1000 characters") {
+		t.Fatalf("err = %v, want the limit", err)
+	}
+	r.look(time.Minute, 0, "checks running")
+	if got := r.followUp(joined.ID); got.Status != domain.FollowUpOpen || got.Instruction != long {
+		t.Fatalf("watch = %+v, want it unchanged", got)
+	}
+	if got := r.followUp(early.ID); got.Status != domain.FollowUpOpen {
+		t.Fatalf("earlier watch is %s, want it kept open", got.Status)
+	}
+	r.pr.HeadSHA = "two"
+	r.observe(domain.CIPending, domain.ReviewNone, domain.MergeUnknown)
+	r.look(time.Minute, 1, "pushed")
+	r.lastWakeHas("test the new commit")
+}
+
+func TestCommentsLeftAfterTheWorkerEndedAreFound(t *testing.T) {
+	r := newPRRig(t)
+	r.observe(domain.CIPassing, domain.ReviewApproved, domain.MergeMergeable)
+	r.look(time.Minute, 1, "ready to merge")
+	r.look(time.Minute, 1, "told once")
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", UpdatedAt: "1", CI: ports.WatchedCIPassed,
+		Needs: needs.Facts{Review: needs.ReviewApproved, Merge: needs.MergeMergeable, CommentsUnread: true}}
+	r.github.threads = &ports.WatchedThreads{}
+	r.look(time.Minute, 1, "worker ended")
+	before := r.github.requests
+	r.look(10*time.Minute, 1, "nothing changed")
+	if got := r.github.requests - before; got != 1 {
+		t.Fatalf("%d requests for an unchanged PR, want no thread read", got)
+	}
+	r.github.pr.UpdatedAt, r.github.threads = "2", &ports.WatchedThreads{Total: 1, Read: 1, Actionable: 1}
+	r.look(10*time.Minute, 2, "a reviewer commented")
+	r.lastWakeHas("review comments are still open, and no worker is on it any more")
+}
+
+func TestCommentsLeftJustBeforeTheWorkerEndedAreToldAfterTheGrace(t *testing.T) {
+	r := newPRRig(t)
+	r.look(time.Minute, 0, "checks running")
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", UpdatedAt: "1", CI: ports.WatchedCIPending, Needs: needs.Facts{CommentsUnread: true}}
+	r.github.threads = &ports.WatchedThreads{Total: 1, Read: 1, Actionable: 1}
+	r.look(time.Minute, 0, "within the grace")
+	r.look(needs.ReleaseGrace, 1, "nobody took it over")
+	r.lastWakeHas("review comments are still open")
 }

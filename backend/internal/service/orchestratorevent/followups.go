@@ -170,6 +170,9 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 			"Only if the user asks you to watch more or all of their PRs, raise it with: ao orchestrator set-objective-rules %s --pr-watch-limit <number up to %d, or all>",
 			limit, limit, f.ProjectID, domain.MaxWatchedPRs), nil)
 	}
+	if errors.Is(err, domain.ErrPRWatchInstructionLimit) {
+		return domain.OrchestratorFollowUp{}, apierr.Conflict("PR_WATCH_INSTRUCTION_LIMIT", fmt.Sprintf("This PR's watch already has an instruction, and with this one it would be over %d characters, so nothing was changed. Shorten this one, or cancel that watch first to replace its instruction", domain.MaxReportTextCharacters), nil)
+	}
 	if errors.Is(err, domain.ErrPRWatchLimit) {
 		return domain.OrchestratorFollowUp{}, apierr.Conflict("TOO_MANY_PR_WATCHES", fmt.Sprintf("%d PRs are already being watched. Cancel a watch you no longer need", domain.MaxWatchedPRs), nil)
 	}

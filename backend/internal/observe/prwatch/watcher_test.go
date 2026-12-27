@@ -477,3 +477,30 @@ func TestSharedPRWatchCases(t *testing.T) {
 		})
 	}
 }
+
+func TestACommentFoundOnlyByTheConfirmingReadHoldsBackReadiness(t *testing.T) {
+	ref := domain.PRWatchRef{Owner: "acme", Name: "app", Number: 1}
+	for name, tc := range map[string]struct {
+		reopened int
+		want     string
+	}{
+		"reopened in between": {reopened: 1},
+		"both reads agree":    {want: "It is ready to merge: its checks passed and nothing blocks it."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.watch("w", "acme/app#1", domain.PRWatchNeedsUser)
+			f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "head", UpdatedAt: "1", CI: ports.WatchedCIPassed,
+				Needs: rules.Facts{Merge: rules.MergeMergeable, CommentsUnread: true}}
+			first := ports.WatchedThreads{Total: 101, Read: 100, Mine: 1, Resolved: 1, Partial: true, Before: "cursor"}
+			f.provider.threads[ref.Key()] = first
+			f.provider.earlier = ports.WatchedPRThreads{ref.Key(): {Total: 101, Read: 1}}
+			first.Actionable = tc.reopened
+			f.provider.reread = ports.WatchedPRThreads{ref.Key(): first}
+			f.pass(0)
+			if got := f.store.find("w").Outcome; got != tc.want || f.provider.firstReads != 2 {
+				t.Fatalf("outcome = %q after %d full reads, want %q after 2", got, f.provider.firstReads, tc.want)
+			}
+		})
+	}
+}

@@ -134,7 +134,8 @@ to merge, or stuck: the worker sat on a problem for 30 minutes, or left it.
 
 - Your own watch on such a PR, for any event but `closed`, joins that watch and
   adds your instruction to it. The command says so. Setting it twice adds
-  nothing.
+  nothing. If both instructions together are over 1000 characters, it is refused
+  and nothing changes: shorten yours, or cancel that watch first.
 - One the user asked for (`--requested-by user`) keeps its exact event, such as
   "tell me when CI finishes".
 - If the worker ends or releases the PR, the watch stays, and Orchestrator looks

@@ -69,6 +69,9 @@ func TestEveryReadyObjectiveComesSetUp(t *testing.T) {
 			t.Errorf("%s routines = %+v", id, cfg.Routines)
 		}
 	}
+	if rules, _ := OrchestratorObjectiveTemplateRules("ios-engineer"); !strings.Contains(rules, "Watch each other PR your morning check picked out") {
+		t.Error("ios-engineer no longer watches the PRs no worker is on")
+	}
 	for id, promise := range map[string]string{"cost-cutter": "only after the user agrees to that exact item", "metric-optimizer": "one change at a time", "qa-engineer": "latest commit", "ios-engineer": "Set no watch on a PR your workers are fixing"} {
 		if rules, _ := OrchestratorObjectiveTemplateRules(id); !strings.Contains(strings.ToLower(rules), strings.ToLower(promise)) {
 			t.Errorf("%s rules lost %q", id, promise)

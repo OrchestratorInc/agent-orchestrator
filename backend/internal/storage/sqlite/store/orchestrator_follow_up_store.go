@@ -350,8 +350,14 @@ func (s *Store) AttachNeedsUserWatch(ctx context.Context, f domain.OrchestratorF
 		})
 		return created, err
 	}
-	instruction := prwatch.JoinInstruction(last.Instruction, f.Instruction, domain.MaxReportTextCharacters)
-	if instruction == last.Instruction || last.RequestedBy == domain.FollowUpRequestedByUser {
+	if last.RequestedBy == domain.FollowUpRequestedByUser {
+		return last, nil
+	}
+	instruction, fits := prwatch.JoinInstruction(last.Instruction, f.Instruction, domain.MaxReportTextCharacters)
+	if !fits {
+		return domain.OrchestratorFollowUp{}, domain.ErrPRWatchInstructionLimit
+	}
+	if instruction == last.Instruction {
 		return last, nil
 	}
 	row, err := s.qw.SetOrchestratorFollowUpInstruction(ctx, gen.SetOrchestratorFollowUpInstructionParams{Instruction: instruction, ID: last.ID})

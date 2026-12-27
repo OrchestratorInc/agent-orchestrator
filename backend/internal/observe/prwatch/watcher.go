@@ -230,8 +230,11 @@ func (w *Watcher) passTracked(ctx context.Context, now time.Time) (rest []domain
 		t, ok := tracked[ref.Key()]
 		if ok && t.Handled && f.RequestedBy == domain.FollowUpRequestedByOrchestrator && f.MatchEvent != domain.PRWatchNeedsUser &&
 			rules.NeedsUserCovers(string(f.MatchEvent)) && !t.PR.Merged && !t.PR.Closed {
-			errs = append(errs, w.fold(ctx, f, now))
-			continue
+			// A watch whose instruction no longer fits stays its own.
+			if err := w.fold(ctx, f, now); !errors.Is(err, domain.ErrPRWatchInstructionLimit) {
+				errs = append(errs, err)
+				continue
+			}
 		}
 		if !ok || !rules.StoredDecides(string(f.MatchEvent), t.PR) {
 			rest = append(rest, f)
@@ -338,10 +341,20 @@ func (w *Watcher) nextBatch(open []domain.OrchestratorFollowUp, now time.Time) [
 	return due[:min(len(due), ports.MaxWatchedPRBatch)]
 }
 
-// needsComments reports whether only open review comments could still keep a needs_user watch from firing.
-func needsComments(f watch, pr ports.WatchedPR, now time.Time) bool {
-	if f.MatchEvent != domain.PRWatchNeedsUser {
+// needsThreads reports whether a watch needs the PR's review threads now: when they may have changed since they were
+// read, and for a needs_user watch also while only open comments could keep it from firing or a problem runs its time.
+func needsThreads(f watch, pr ports.WatchedPR, now time.Time) bool {
+	if f.MatchEvent != domain.PRWatchAddressed && f.MatchEvent != domain.PRWatchNeedsUser {
 		return false
+	}
+	if f.seen.ThreadsFor != pr.UpdatedAt || now.Sub(f.seen.ThreadsAt) >= threadRecheck {
+		return true
+	}
+	if f.MatchEvent == domain.PRWatchAddressed {
+		return false
+	}
+	if f.seen.Needs.Waiting() {
+		return true
 	}
 	pr.Needs.CommentsUnread = false
 	return rules.Judge(string(f.MatchEvent), f.seen, pr, ports.WatchedThreads{}, false, now).Outcome != ""
@@ -357,8 +370,7 @@ func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.Watche
 			continue
 		}
 		for _, f := range t.watches {
-			if needsComments(f, pr, now) ||
-				(f.MatchEvent == domain.PRWatchAddressed && (f.seen.ThreadsFor != pr.UpdatedAt || now.Sub(f.seen.ThreadsAt) >= threadRecheck)) {
+			if needsThreads(f, pr, now) {
 				refs = append(refs, t.ref)
 				break
 			}
@@ -380,9 +392,9 @@ func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.Watche
 		}
 		t, err = w.earlierThreads(ctx, ref, t, now)
 		// Pages come from separate requests with no snapshot across them, so a thread answered on one page may reopen
-		// before another is read. An aggregate that would end the watch is read again in full, and kept only if both
-		// reads agree.
-		if err == nil && !t.Partial && t.Mine > 0 && t.Open() == 0 {
+		// before another is read. An aggregate that would end the watch, or says that nothing is open, is read again in
+		// full, and kept only if both reads agree.
+		if err == nil && !t.Partial && (t.Actionable == 0 || (t.Mine > 0 && t.Open() == 0)) {
 			t, err = w.confirmThreads(ctx, ref, t, now)
 		}
 		threads[ref.Key()] = t
@@ -419,7 +431,8 @@ func (w *Watcher) earlierThreads(ctx context.Context, ref domain.PRWatchRef, t p
 	return t, nil
 }
 
-// confirmThreads reads all of a PR's thread pages again and keeps t complete only when the second read matches it.
+// confirmThreads reads all of a PR's thread pages again and keeps t complete only when the second read matches it. A
+// comment either read found open counts as open.
 func (w *Watcher) confirmThreads(ctx context.Context, ref domain.PRWatchRef, t ports.WatchedThreads, now time.Time) (ports.WatchedThreads, error) {
 	unconfirmed := t
 	unconfirmed.Partial = true
@@ -433,7 +446,8 @@ func (w *Watcher) confirmThreads(ctx context.Context, ref domain.PRWatchRef, t p
 	}
 	w.count(cost, now)
 	again, err := w.earlierThreads(ctx, ref, pages[ref.Key()], now)
-	if err != nil || again.Partial || again.Mine != t.Mine || again.Resolved != t.Resolved || again.Replied != t.Replied ||
+	unconfirmed.Actionable = max(t.Actionable, again.Actionable)
+	if err != nil || again.Partial || again.Actionable != t.Actionable || again.Mine != t.Mine || again.Resolved != t.Resolved || again.Replied != t.Replied ||
 		again.Outdated != t.Outdated || again.Read != t.Read || again.Total != t.Total {
 		return unconfirmed, err
 	}

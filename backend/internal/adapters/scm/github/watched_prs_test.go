@@ -168,6 +168,10 @@ func TestWatchedPRReadsWhatStillNeedsAPerson(t *testing.T) {
 	if needs := watchedPR(pr).Needs; !needs.Rereview || !needs.CommentsUnread {
 		t.Fatalf("needs = %+v, want another review and unread comments", needs)
 	}
+	pr["latestOpinionatedReviews"].(map[string]any)["pageInfo"] = map[string]any{"hasNextPage": true}
+	if watchedPR(pr).Needs.Rereview {
+		t.Fatal("ready for another review although some reviews were not read")
+	}
 	human := map[string]any{"login": "ann", "__typename": "User"}
 	bot := map[string]any{"login": "lint", "__typename": "Bot"}
 	thread := func(resolved bool, line any, author map[string]any) any {

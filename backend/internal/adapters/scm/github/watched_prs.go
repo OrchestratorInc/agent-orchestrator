@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	watchedPRFields      = `state isDraft reviewDecision mergeable mergeStateStatus headRefOid updatedAt viewerLatestReviewRequest{ id } latestOpinionatedReviews(first:100){ nodes{ state commit{ oid } author{ login } } } commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ ` + watchedContextFields + ` } } } } }`
+	watchedPRFields      = `state isDraft reviewDecision mergeable mergeStateStatus headRefOid updatedAt viewerLatestReviewRequest{ id } latestOpinionatedReviews(first:100){ nodes{ state commit{ oid } author{ login } } pageInfo{ hasNextPage } } commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ ` + watchedContextFields + ` } } } } }`
 	watchedContextFields = `nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { id context state } } pageInfo{ hasNextPage endCursor }`
 	// A thread's last comment says who answered last, and its replyTo is the comment that started the thread. Reading
 	// only that keeps the cost at one point per PR.
@@ -172,7 +172,9 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	}
 	out.Needs.Draft, _ = pr["isDraft"].(bool)
 	out.Needs.Review = string(reviewDecisionFromGraphQL(pr))
-	out.Needs.Rereview = prwatch.Rereview(out.HeadSHA, watchedReviews(pr))
+	latest, _ := pr["latestOpinionatedReviews"].(map[string]any)
+	// An unread review may ask for changes on the head.
+	out.Needs.Rereview = !pageInfoHasMore(latest) && prwatch.Rereview(out.HeadSHA, watchedReviews(latest))
 	out.Needs.CommentsUnread = true
 	switch {
 	case str(pr["mergeable"]) == "CONFLICTING":
@@ -201,8 +203,7 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	return out
 }
 
-func watchedReviews(pr map[string]any) []prwatch.Review {
-	latest, _ := pr["latestOpinionatedReviews"].(map[string]any)
+func watchedReviews(latest map[string]any) []prwatch.Review {
 	reviews := nodes(latest["nodes"])
 	out := make([]prwatch.Review, 0, len(reviews))
 	for _, n := range reviews {

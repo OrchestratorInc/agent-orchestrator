@@ -106,16 +106,20 @@ func StoredDecides(event string, pr WatchedPR) bool {
 	return true
 }
 
-// JoinInstruction adds an instruction to a needs_user watch's, or keeps only the newer one when both exceed limit.
-func JoinInstruction(old, added string, limit int) string {
+// JoinInstruction adds an instruction to a needs_user watch's; the standard one gives way to any other. It returns old
+// and false when both together exceed limit.
+func JoinInstruction(old, added string, limit int) (string, bool) {
 	if added == NeedsUserInstruction || strings.Contains(old, added) {
-		return old
+		return old, true
+	}
+	if old == NeedsUserInstruction {
+		return added, true
 	}
 	joined := old + "\n" + added
-	if old == NeedsUserInstruction || utf8.RuneCountInString(joined) > limit {
-		return added
+	if utf8.RuneCountInString(joined) > limit {
+		return old, false
 	}
-	return joined
+	return joined, true
 }
 
 // attend says in one sentence what a person has to do about the PR, or returns "" when nothing new needs them.
@@ -134,14 +138,14 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 	if kind, text := problem(pr); kind != "" {
 		return attendProblem(after, pr, kind, text, now)
 	}
+	if f.Draft && !strings.HasPrefix(after.Told, toldStuck) {
+		after.Told = ""
+	}
 	if f.CommentsUnread {
 		return "", after
 	}
 	if after.Problem != "" {
 		after.Problem, after.ProblemSince, after.Since = "", time.Time{}, now
-	}
-	if f.Draft && !strings.HasPrefix(after.Told, toldStuck) {
-		after.Told = ""
 	}
 	if f.Draft || f.Queued || (pr.CI != WatchedCIPassed && pr.CI != WatchedCINone) {
 		return "", after
