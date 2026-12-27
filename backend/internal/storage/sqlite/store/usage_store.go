@@ -1242,6 +1242,10 @@ func (s *Store) HasOpenUsageAttribution(ctx context.Context, sourceID int64) (bo
 }
 
 func usageEventReplayDisposition(harness domain.AgentHarness, existing gen.GetModelUsageEventByKeyRow, event domain.ModelUsageEvent) (matches, promoteAttribution bool) {
+	// A re-exported jcode message can carry a later model; its first attribution stays.
+	if harness == domain.HarnessJCode && existing.ProviderUsageJson.Valid && existing.ProviderUsageJson.String == event.ProviderUsageJSON {
+		return true, false
+	}
 	genericMatches := existing.ProviderID == string(event.ProviderID) &&
 		existing.UsageMeasurementKind == string(event.MeasurementKind) &&
 		existing.InputTokens == ptrInt64ToNull(event.Tokens.InputTokens) &&

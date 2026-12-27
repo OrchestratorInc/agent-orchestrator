@@ -94,6 +94,19 @@ func TestCollectorExportsJCodeMessageUsageOnceAcrossRewrites(t *testing.T) {
 	if info, err := os.Stat(ledger); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("ledger mode = %v, %v", info, err)
 	}
+
+	// A failed append leaves half a record; the next one must not join it.
+	file, err := os.OpenFile(ledger, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // test-owned path
+	mustNoError(t, err)
+	_, err = file.WriteString(`{"type":"jcode.usage","id":"message_8","mod`)
+	mustNoError(t, err)
+	mustNoError(t, file.Close())
+	assistant4 := strings.ReplaceAll(jcodeAssistant3, "message_6", "message_8")
+	writeJCodeSession(t, jcodeHome, jcodeUser, jcodeAssistant1, jcodeToolResult, jcodeAssistant2, jcodeUser, jcodeAssistant3, assistant4)
+	mustNoError(t, collector.RecordHook(ctx, session.ID, HookSignal{Harness: domain.HarnessJCode, Event: "stop", NativeSessionID: jcodeTestNativeID}))
+	if got := strings.Join(readLedgerIDs(t, ledger), ","); got != "message_2,message_4,message_6,message_8" {
+		t.Fatalf("ledger ids after a partial write = %s", got)
+	}
 }
 
 // Between checkpoints jcode appends each save's new messages to

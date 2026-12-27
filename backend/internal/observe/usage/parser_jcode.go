@@ -52,21 +52,24 @@ func parseJCode(source domain.UsageSourceContext, records []jsonlRecord, result 
 			recordMalformed(result)
 			continue
 		}
-		tokens, provider, ok := normalizeJCodeUsage(native.Provider, usage)
+		billingProvider := jcodeBillingProvider(native.Provider)
+		tokens, provider, ok := normalizeJCodeUsage(billingProvider, usage)
 		if !ok {
 			recordMalformed(result)
 			continue
 		}
 		event := domain.ModelUsageEvent{
-			ProviderID:        provider,
-			ModelID:           model,
-			MeasurementKind:   domain.UsageMeasurementNativeReported,
-			Tokens:            tokens,
-			ProviderUsageJSON: boundedProviderUsage(native.TokenUsage),
-			CreatedAt:         parseUsageTimestamp(native.Timestamp),
+			ProviderID:            provider,
+			BillingProviderID:     billingProvider,
+			BillingProviderSource: domain.ObservedBillingProviderSource(billingProvider),
+			ModelID:               model,
+			MeasurementKind:       domain.UsageMeasurementNativeReported,
+			Tokens:                tokens,
+			ProviderUsageJSON:     boundedProviderUsage(native.TokenUsage),
+			CreatedAt:             parseUsageTimestamp(native.Timestamp),
 			// The native message id is stable across rewrites of jcode's session
 			// file and across resumes, so re-reading never re-adds a message.
-			SourceEventKey: stableSourceEventKey("jcode", source.NativeRootID, source.Source.SubagentID, id, model),
+			SourceEventKey: stableSourceEventKey("jcode", source.NativeRootID, source.Source.SubagentID, id),
 		}
 		if existing, duplicate := seen[event.SourceEventKey]; duplicate {
 			if !usageEventsEqual(existing, event) {
@@ -80,10 +83,24 @@ func parseJCode(source domain.UsageSourceContext, records []jsonlRecord, result 
 	}
 }
 
+// jcodeBillingProvider names the provider behind jcode's saved provider_key,
+// which also records the login: claude-oauth, openai-api, claude-oauth@account.
+func jcodeBillingProvider(providerKey string) string {
+	key, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(providerKey)), "@")
+	switch key {
+	case "claude", "claude-oauth", "claude-api", "anthropic", "anthropic-api", "anthropic-api-key":
+		return "anthropic"
+	case "openai", "openai-oauth", "openai-api", "openai-api-key":
+		return "openai"
+	default:
+		return canonicalBillingProvider(key)
+	}
+}
+
 // normalizeJCodeUsage derives the canonical counters from jcode's object. The
 // whole prompt is prompt_tokens when reported, so cached tokens are counted
 // once whichever convention the provider used for input_tokens.
-func normalizeJCodeUsage(provider string, usage jcodeTokenUsage) (domain.UsageTokenMetrics, domain.UsageProviderID, bool) {
+func normalizeJCodeUsage(billingProvider string, usage jcodeTokenUsage) (domain.UsageTokenMetrics, domain.UsageProviderID, bool) {
 	cached, cacheWrite := usage.CacheReadTokens, usage.CacheCreationTokens
 	if usage.InputTokens < 0 || cached < 0 || cacheWrite < 0 || usage.OutputTokens < 0 {
 		return domain.UsageTokenMetrics{}, "", false
@@ -96,8 +113,8 @@ func normalizeJCodeUsage(provider string, usage jcodeTokenUsage) (domain.UsageTo
 	if direct < 0 {
 		return domain.UsageTokenMetrics{}, "", false
 	}
-	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "claude", "anthropic", "anthropic-api", "bedrock":
+	switch billingProvider {
+	case "anthropic", "bedrock":
 		tokens, ok := normalizeAnthropicUsage(direct, cacheWrite, cached, usage.OutputTokens, nil, nil)
 		return tokens, domain.UsageProviderAnthropic, ok
 	default:

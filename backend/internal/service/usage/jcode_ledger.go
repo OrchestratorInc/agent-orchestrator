@@ -137,6 +137,9 @@ func (c *Collector) syncJCodeLedger(ctx context.Context, nativeID string, sessio
 		return "", errors.Errorf("create jcode usage ledger dir: %w", err)
 	}
 	if state.exported == nil || !sameJCodeFile(state.ledgerInfo, ledgerInfo) {
+		if err := dropPartialLedgerLine(path); err != nil {
+			return "", errors.Errorf("repair jcode usage ledger: %w", err)
+		}
 		state.exported, err = ledgerMessageIDs(path)
 		if err != nil {
 			return "", err
@@ -337,6 +340,22 @@ func applyJCodeJournal(ctx context.Context, path string, session *jcodeNativeSes
 			return offset, readErr
 		}
 	}
+}
+
+// dropPartialLedgerLine cuts the unfinished record a failed write leaves behind.
+func dropPartialLedgerLine(path string) error {
+	data, err := os.ReadFile(path) //nolint:gosec // AO-owned ledger path
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	end := bytes.LastIndexByte(data, '\n') + 1
+	if end == len(data) {
+		return nil
+	}
+	return os.Truncate(path, int64(end))
 }
 
 func ledgerMessageIDs(path string) (map[string]bool, error) {

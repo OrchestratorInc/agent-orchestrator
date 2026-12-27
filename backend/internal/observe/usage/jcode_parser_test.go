@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func TestParseJCodeLedgerAnthropicUsage(t *testing.T) {
 	source.NativeRootID = "session_elephant_1793375224099_dccf0b8667353cd1"
 	records := []jsonlRecord{
 		{Offset: 0, Data: []byte(`{"type":"jcode.usage","id":"message_1793375281634_1729629423521544423","session_id":"session_elephant_1793375224099_dccf0b8667353cd1","timestamp":"2026-10-30T15:41:21.634Z","model":"claude-opus-5-5","provider":"claude","token_usage":{"prompt_tokens":26544,"input_tokens":423,"output_tokens":225,"cache_read_input_tokens":18804,"cache_creation_input_tokens":7317}}`)},
-		{Offset: 400, Data: []byte(`{"type":"jcode.usage","id":"message_1793375283277_7015021863367367151","session_id":"session_elephant_1793375224099_dccf0b8667353cd1","timestamp":"2026-10-30T15:41:23.277Z","model":"claude-opus-5-5","provider":"claude","token_usage":{"prompt_tokens":26830,"input_tokens":61,"output_tokens":108,"cache_read_input_tokens":26121,"cache_creation_input_tokens":648}}`)},
+		{Offset: 400, Data: []byte(`{"type":"jcode.usage","id":"message_1793375283277_7015021863367367151","session_id":"session_elephant_1793375224099_dccf0b8667353cd1","timestamp":"2026-10-30T15:41:23.277Z","model":"claude-opus-5-5","provider":"claude-oauth","token_usage":{"prompt_tokens":26830,"input_tokens":61,"output_tokens":108,"cache_read_input_tokens":26121,"cache_creation_input_tokens":648}}`)},
 	}
 	result := parseRecords(source, records, 800, time.Unix(1700000000, 0).UTC())
 	if result.err != nil || len(result.Events) != 2 {
@@ -36,6 +37,11 @@ func TestParseJCodeLedgerAnthropicUsage(t *testing.T) {
 	if tokenValue(first.Tokens.InputTokens) != 26544 || tokenValue(first.Tokens.CachedInputTokens) != 18804 ||
 		tokenValue(first.Tokens.UncachedInputTokens) != 7740 || tokenValue(first.Tokens.OutputTokens) != 225 {
 		t.Fatalf("tokens = %+v", first.Tokens)
+	}
+	for _, event := range result.Events {
+		if event.ProviderID != domain.UsageProviderAnthropic || event.BillingProviderID != "anthropic" || event.BillingProviderSource != domain.UsageBillingProviderObserved {
+			t.Fatalf("billing identity = %+v", event)
+		}
 	}
 	if result.Events[0].SourceEventKey == result.Events[1].SourceEventKey {
 		t.Fatal("distinct native messages share one event key")
@@ -123,6 +129,14 @@ func TestIngestorCountsJCodeLedgerOncePerMessage(t *testing.T) {
 	restarted := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }})
 	ingestSourceFully(ctx, t, restarted, source.ID)
 	assertTokenAggregate(t, store, session.ID, 26544+225+26830+108)
+
+	// A recreated ledger can attribute an old message to a later model.
+	moved := strings.ReplaceAll(strings.ReplaceAll(first, "claude-opus-5-5", "gpt-5.5"), `"provider":"claude"`, `"provider":"openai"`)
+	third := `{"type":"jcode.usage","id":"message_6","session_id":"` + nativeID + `","timestamp":"2026-10-30T15:42:00Z","model":"gpt-5.5","provider":"openai","token_usage":{"prompt_tokens":1000,"input_tokens":1000,"output_tokens":50}}` + "\n"
+	mustNoError(t, osAppend(path, moved+third))
+	now = now.Add(30 * time.Second)
+	ingestSourceFully(ctx, t, restarted, source.ID)
+	assertTokenAggregate(t, store, session.ID, 26544+225+26830+108+1050)
 }
 
 // TestJCodeModelSwitchKeepsPerModelUsage drives the collector, ingestor and
