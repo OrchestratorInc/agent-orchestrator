@@ -97,8 +97,8 @@ func New(d Deps) *Manager {
 // already covers. It must not block. Set it before the first Notify.
 func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.onRepeat = hear }
 
-// OrchestratorWaiting says how a V2 orchestrator's needs-input notification reads: its name and the question source asks.
-// muted keeps it out of the app and the phone; ok is false for any other session.
+// OrchestratorWaiting reads the question source asks, and for a V2 orchestrator's session its name too.
+// muted keeps it out of the app and the phone; ok is false for any other session, whose question still counts.
 type OrchestratorWaiting func(ctx context.Context, id, source domain.SessionID) (name, question string, muted, ok bool)
 
 // SetOrchestratorWaiting sets what reads a V2 orchestrator's needs-input notifications.
@@ -129,8 +129,12 @@ func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.Notif
 		}
 	}
 	if read := m.orchestrator.Load(); read != nil && intent.Type == domain.NotificationNeedsInput {
-		if name, question, muted, ok := (*read)(ctx, intent.SessionID, source); ok {
-			intent.SessionDisplayName, intent.Body = name, domain.NotificationLine(question)
+		name, question, muted, ok := (*read)(ctx, intent.SessionID, source)
+		if ok || question != "" {
+			intent.Body = domain.NotificationLine(question)
+		}
+		if ok {
+			intent.SessionDisplayName = name
 			intent.BotOnly = intent.BotOnly || muted
 		}
 	}
