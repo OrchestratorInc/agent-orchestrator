@@ -134,6 +134,7 @@ func capturedDiffSegments(patch string, oldCount, newCount int) ([]capturedDiffS
 	return segments, true
 }
 
+// ResolveCapturedDiffInterval checks that captured rows form one continuous patch interval.
 func ResolveCapturedDiffInterval(ref Reference, result Resolution, patch string, before, after Revision) (Resolution, bool) {
 	if before.Binary || after.Binary || before.Truncated || after.Truncated || len(ref.Lines) == 0 {
 		return result, false

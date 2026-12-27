@@ -1,3 +1,4 @@
+// Package workspacereader matches captured code against host-provided revisions.
 package workspacereader
 
 import (
@@ -6,17 +7,26 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// Reference is captured code supplied by a host.
 type Reference = ports.ChatFileReference
+
+// ReferenceLine retains a captured row and its coordinates.
 type ReferenceLine = ports.ChatFileReferenceLine
+
+// ReferenceSource identifies a comparison without authorizing reads.
 type ReferenceSource = ports.ChatFileReferenceSource
 
+// Side identifies a comparison revision.
 type Side string
 
 const (
+	// Before is the comparison's original revision.
 	Before Side = "before"
-	After  Side = "after"
+	// After is the comparison's resulting revision.
+	After Side = "after"
 )
 
+// Revision is bounded content read and authorized by the host.
 type Revision struct {
 	Exists    bool
 	Content   string
@@ -24,6 +34,7 @@ type Revision struct {
 	Truncated bool
 }
 
+// Resolution describes a match without rewriting captured code.
 type Resolution struct {
 	State         string `json:"state" enum:"unchanged,changed,unavailable,moved"`
 	Reason        string `json:"reason,omitempty"`
@@ -35,6 +46,7 @@ type Resolution struct {
 	NewLineOffset int    `json:"newLineOffset,omitempty"`
 }
 
+// IsFileViewCapture identifies a capture from a file rather than a diff.
 func IsFileViewCapture(ref Reference) bool {
 	if ref.Side == "file" {
 		return true
@@ -47,7 +59,7 @@ func IsFileViewCapture(ref Reference) bool {
 	return len(ref.Lines) > 0
 }
 
-// Each side keeps its own line numbering. A recorded match wins before relocation.
+// ResolveCapturedFileRows matches a validated capture against host-provided revisions.
 func ResolveCapturedFileRows(ref Reference, read func(Side) (Revision, error)) Resolution {
 	if ref.Truncated {
 		return Resolution{State: "unavailable", Reason: "truncated"}
