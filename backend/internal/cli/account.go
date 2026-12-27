@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -10,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type agentAccount struct {
@@ -47,12 +52,18 @@ type switchSessionAccountRequest struct {
 }
 
 type accountTransition struct {
-	ID              string `json:"id"`
-	Phase           string `json:"phase"`
-	SourceAccountID string `json:"sourceAccountId,omitempty"`
-	TargetAccountID string `json:"targetAccountId,omitempty"`
-	ErrorCode       string `json:"errorCode,omitempty"`
-	ErrorDetail     string `json:"errorDetail,omitempty"`
+	SessionID       string                                 `json:"sessionId,omitempty"`
+	ID              string                                 `json:"id"`
+	Phase           domain.SessionInterfaceTransitionPhase `json:"phase"`
+	SourceAccountID string                                 `json:"sourceAccountId,omitempty"`
+	TargetAccountID string                                 `json:"targetAccountId,omitempty"`
+	ErrorCode       string                                 `json:"errorCode,omitempty"`
+	ErrorDetail     string                                 `json:"errorDetail,omitempty"`
+}
+
+func (m *accountTransition) matches(sessionID, accountID string) bool {
+	return m != nil && strings.TrimSpace(m.ID) != "" && m.Phase != "" &&
+		(m.SessionID == "" || m.SessionID == sessionID) && (m.TargetAccountID == "" || m.TargetAccountID == accountID)
 }
 
 type switchSessionAccountResponse struct {
@@ -230,16 +241,20 @@ func newAccountDefaultCommand(ctx *commandContext) *cobra.Command {
 		Short: "Make an account the default for new sessions of its agent",
 		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(args[0])
+			if id == "" {
+				return usageError{fmt.Errorf("account id is required; run `ao account ls`")}
+			}
 			var res agentAccountsResponse
-			if err := ctx.postJSON(cmd.Context(), "agents/accounts/"+url.PathEscape(args[0])+"/default", struct{}{}, &res); err != nil {
+			if err := ctx.postJSON(cmd.Context(), "agents/accounts/"+url.PathEscape(id)+"/default", struct{}{}, &res); err != nil {
 				return err
 			}
 			for _, account := range res.Accounts {
-				if account.ID == args[0] {
+				if account.ID == id && account.Default {
 					return ctx.printResult(cmd.OutOrStdout(), account, fmt.Sprintf("%s (%s) is now the default for new %s sessions", account.ID, accountLabel(account), accountAgentLabel(account.Provider)))
 				}
 			}
-			return ctx.printResult(cmd.OutOrStdout(), agentAccount{ID: args[0], Default: true}, args[0]+" is now the default")
+			return fmt.Errorf("could not confirm %s as the default; check `ao account ls` before retrying", id)
 		},
 	})
 }
@@ -275,8 +290,8 @@ func newAccountShowCommand(ctx *commandContext) *cobra.Command {
 }
 
 func accountSessionID(args []string) (string, error) {
-	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
-		return strings.TrimSpace(args[0]), nil
+	if len(args) > 0 {
+		return normalizeSessionID(args[0])
 	}
 	if id := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); id != "" {
 		return id, nil
@@ -295,27 +310,50 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 			"An agent that moves its own session without --stop-turn moves after its turn ends, so do not pass --wait then.",
 		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sessionID, accountID := args[0], args[1]
+			sessionID, err := normalizeSessionID(args[0])
+			if err != nil {
+				return err
+			}
+			accountID := strings.TrimSpace(args[1])
+			switch {
+			case accountID == "":
+				return usageError{fmt.Errorf("account id is required; run `ao account ls`")}
+			case !wait && cmd.Flags().Changed("timeout"):
+				return usageError{fmt.Errorf("--timeout needs --wait")}
+			case timeout <= 0:
+				return usageError{fmt.Errorf("--timeout must be positive")}
+			case wait && !stopTurn && sessionID == ctx.fromSession:
+				return usageError{fmt.Errorf("this session moves after its turn ends; omit --wait")}
+			}
 			var res switchSessionAccountResponse
 			if err := ctx.putJSON(cmd.Context(), "agents/accounts/sessions/"+url.PathEscape(sessionID), switchSessionAccountRequest{AccountID: accountID, StopTurn: stopTurn}, &res); err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
-			if !wait {
-				return ctx.printResult(out, res, fmt.Sprintf("moving %s to %s (transition %s, %s)", sessionID, accountID, res.Transition.ID, res.Transition.Phase))
+			if res.SessionID != sessionID || !res.Transition.matches(sessionID, accountID) {
+				return fmt.Errorf("could not confirm the move of %s to %s; check `ao account show %s` before retrying", sessionID, accountID, sessionID)
 			}
-			done, err := ctx.awaitAccountSwitch(cmd.Context(), sessionID, res.Transition, timeout)
-			if err != nil {
+			if wait {
+				res.Transition, err = ctx.awaitAccountSwitch(cmd.Context(), sessionID, accountID, res.Transition, timeout)
+			}
+			move := res.Transition
+			if err == nil && move.Phase.Terminal() && move.Phase != domain.SessionInterfaceTransitionCompleted {
+				err = fmt.Errorf("move of %s to %s ended %s: %s; check `ao account show %s`", sessionID, accountID, move.Phase, dash(cmp.Or(move.ErrorDetail, move.ErrorCode)), sessionID)
+			}
+			out := cmd.OutOrStdout()
+			if ctx.json {
+				if writeErr := writeJSON(out, res); writeErr != nil {
+					return writeErr
+				}
+			}
+			if err != nil || ctx.json {
 				return err
 			}
-			if done.Phase != "completed" {
-				detail := done.ErrorDetail
-				if detail == "" {
-					detail = done.ErrorCode
-				}
-				return fmt.Errorf("move of %s to %s ended %s: %s", sessionID, accountID, done.Phase, dash(detail))
+			if move.Phase == domain.SessionInterfaceTransitionCompleted {
+				_, err = fmt.Fprintf(out, "moved %s to %s\n", sessionID, accountID)
+			} else {
+				_, err = fmt.Fprintf(out, "moving %s to %s (transition %s, %s)\n", sessionID, accountID, move.ID, move.Phase)
 			}
-			return ctx.printResult(out, switchSessionAccountResponse{SessionID: sessionID, Transition: done}, fmt.Sprintf("moved %s to %s", sessionID, accountID))
+			return err
 		},
 	}
 	markJSON(cmd)
@@ -325,29 +363,37 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
-func (c *commandContext) awaitAccountSwitch(ctx context.Context, sessionID string, started accountTransition, timeout time.Duration) (accountTransition, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func (c *commandContext) awaitAccountSwitch(ctx context.Context, sessionID, accountID string, current accountTransition, timeout time.Duration) (accountTransition, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	current := started
-	for {
-		switch current.Phase {
-		case "completed", "failed", "cancelled", "recovery_required":
-			return current, nil
-		}
-		select {
-		case <-ctx.Done():
-			return current, fmt.Errorf("move of %s still %s after %s; check it with `ao account show %s`", sessionID, current.Phase, timeout, sessionID)
-		case <-time.After(accountSwitchPoll):
-		}
+	for !current.Phase.Terminal() {
 		var status sessionTransitionStatus
-		if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sessionID)+"/interface-transition", &status); err != nil {
-			return current, err
+		var err error
+		select {
+		case <-waitCtx.Done():
+			err = waitCtx.Err()
+		case <-time.After(accountSwitchPoll):
+			err = c.getJSON(waitCtx, "sessions/"+url.PathEscape(sessionID)+"/interface-transition", &status)
 		}
-		if status.Transition != nil && status.Transition.ID != started.ID {
-			return current, fmt.Errorf("move of %s ended, but a later change (transition %s) replaced it before its outcome was read; check it with `ao account show %s`", sessionID, status.Transition.ID, sessionID)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return current, ctx.Err()
+		case errors.Is(err, context.DeadlineExceeded) && waitCtx.Err() == context.DeadlineExceeded:
+			input, _ := json.Marshal(map[string]string{"sessionId": sessionID})
+			return current, exitError{code: exitTimedOut, err: hintedError{
+				err:  fmt.Errorf("transition %s for %s was still %s when the %s wait ended", current.ID, sessionID, current.Phase, timeout),
+				hint: fmt.Sprintf("do not start the move again. Run `ao call session.interface-transition --input %s`. Check transition.phase only if transition.id matches %s. Otherwise the outcome is unknown", shellQuote(string(input)), current.ID),
+			}}
+		case err != nil:
+			return current, fmt.Errorf("could not check transition %s: %w; check `ao account show %s`", current.ID, err, sessionID)
+		case status.Transition != nil && status.Transition.ID != "" && status.Transition.ID != current.ID:
+			return current, fmt.Errorf("a later change (transition %s) replaced it before its outcome was read; check `ao account show %s`", status.Transition.ID, sessionID)
+		case !status.Transition.matches(sessionID, accountID):
+			return current, fmt.Errorf("could not confirm transition %s for %s to %s. Check `ao account show %s`", current.ID, sessionID, accountID, sessionID)
 		}
-		if status.Transition != nil {
-			current = *status.Transition
-		}
+		status.Transition.SourceAccountID = cmp.Or(status.Transition.SourceAccountID, current.SourceAccountID)
+		status.Transition.TargetAccountID = cmp.Or(status.Transition.TargetAccountID, current.TargetAccountID)
+		current = *status.Transition
 	}
+	return current, nil
 }
