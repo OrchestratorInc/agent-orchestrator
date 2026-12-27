@@ -468,6 +468,9 @@ if (typeof window !== "undefined") {
 			historyFavicon: async () => undefined,
 			userBrowser: async () => null,
 			cookieTarget: async () => { throw new Error("Browser cookies are unavailable."); },
+			prepareLocalSignins: async () => { throw new Error("Browser sign-ins are unavailable."); },
+			importLocalSignins: async () => { throw new Error("Browser sign-ins are unavailable."); },
+			discardLocalSignins: async () => undefined,
 			clearSiteCookies: async () => { throw new Error("Browser cookies are unavailable."); },
 			openInUserBrowser: async () => ({ name: "", chrome: false }),
 			clear: async (viewId: string) => ({

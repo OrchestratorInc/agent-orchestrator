@@ -843,6 +843,11 @@ const api = {
 		stop: (viewId: string) => ipcRenderer.invoke("browser:stop", viewId) as Promise<BrowserNavState>,
 		/** The person's own browser (Chrome when installed), or null when unavailable. */
 		userBrowser: () => ipcRenderer.invoke("browser:userBrowser") as Promise<UserBrowser | null>,
+		prepareLocalSignins: (input: { viewId: string; profileId: string | null; sourceId: string; profileIds: string[] }) =>
+			ipcRenderer.invoke("browser:prepareLocalSignins", input) as Promise<CloudSigninsPrepared>,
+		importLocalSignins: (input: { viewId: string; token: string; sites: string[] }) =>
+			ipcRenderer.invoke("browser:importLocalSignins", input) as Promise<{ sites: number; failed: number }>,
+		discardLocalSignins: () => ipcRenderer.invoke("browser:discardLocalSignins") as Promise<void>,
 		cookieTarget: (viewId: string) => ipcRenderer.invoke("browser:cookieTarget", viewId) as Promise<BrowserCookieTarget>,
 		clearSiteCookies: (target: BrowserCookieTarget) => ipcRenderer.invoke("browser:clearSiteCookies", target) as Promise<void>,
 		/** Open the view's current page in the person's own browser. */

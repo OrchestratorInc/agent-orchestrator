@@ -1765,6 +1765,7 @@ async function createWindowInternal(): Promise<void> {
 			shell,
 			notify: (state) => shellWebContents.send("browser:downloadsChanged", state),
 		}),
+		readBrowserCookies: (sourceId, profileIds, signal) => profileImporter.readCookies(sourceId, profileIds, signal),
 		clearBrowserProfileData: clearElectronBrowserProfileData,
 		openInUserBrowser: (url) => userBrowser.open(url),
 		describeUserBrowser: () => userBrowser.describe(),

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CookiesSetDetails } from "electron";
-import { createCloudSignins, groupBySite, registerCloudSigninsIpc, type CloudSigninsDeps } from "./cloud-browser-signins";
+import { groupBySite } from "./browser-signins";
+import { createCloudSignins, registerCloudSigninsIpc, type CloudSigninsDeps } from "./cloud-browser-signins";
 
 vi.mock("electron", () => ({ ipcMain: {} }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn() }));
@@ -49,10 +50,7 @@ describe("browser sign-ins for Cloud", () => {
 	it("groups by site and never offers localhost", () => {
 		const sites = groupBySite(COOKIES);
 		expect([...sites.keys()].sort()).toEqual(["example.co.uk", "google.com"]);
-		expect(sites.get("google.com")).toEqual([
-			{ name: "SID", value: "v-SID", domain: ".google.com", path: "/", secure: true, httpOnly: true, sameSite: "None", expires: 1_893_456_000 },
-			{ name: "__Host-GAPS", value: "v-__Host-GAPS", domain: "accounts.google.com", path: "/", secure: true, httpOnly: false, sameSite: "Lax", expires: 0 },
-		]);
+		expect(sites.get("google.com")).toEqual(COOKIES.slice(0, 2));
 	});
 
 	it("sends only the ticked sites to the configured control plane, then reloads the person's live sessions", async () => {
@@ -66,7 +64,10 @@ describe("browser sign-ins for Cloud", () => {
 		expect(saved).toEqual({ sites: 2, cookies: 3, sessions: 3, failed: 1 });
 		expect(calls[0]).toMatchObject({ method: "PUT", url: "https://cp.example.test/api/cloud/v1/orgs/org-1/projects/proj-1/browser-signins", auth: "Bearer bearer-1", redirect: "error" });
 		expect((calls[0]!.body as { sites: number; cookies: Array<{ name: string }> }).sites).toBe(1);
-		expect((calls[0]!.body as { cookies: Array<{ name: string }> }).cookies.map((c) => c.name)).toEqual(["SID", "__Host-GAPS"]);
+		expect((calls[0]!.body as { cookies: unknown[] }).cookies).toEqual([
+			{ name: "SID", value: "v-SID", domain: ".google.com", path: "/", secure: true, httpOnly: true, sameSite: "None", expires: 1_893_456_000 },
+			{ name: "__Host-GAPS", value: "v-__Host-GAPS", domain: "accounts.google.com", path: "/", secure: true, httpOnly: false, sameSite: "Lax", expires: 0 },
+		]);
 		expect(calls.slice(1).map((c) => `${c.method} ${c.url}`)).toEqual([
 			"POST https://cp.example.test/api/cloud/v1/orgs/org-1/sessions/s1/agent-browser/signins/refresh",
 			"POST https://cp.example.test/api/cloud/v1/orgs/org-1/sessions/s2/agent-browser/signins/refresh",

@@ -253,6 +253,7 @@ export type BrowserWebContents = Pick<
     | "on"
     | "removeListener"
     | "downloadURL"
+    | "cookies"
     | "clearData"
     | "setPermissionCheckHandler"
     | "setPermissionRequestHandler"
@@ -363,6 +364,7 @@ export type BrowserViewHostOptions = {
   browserProfileStore?: BrowserProfileStore;
   browserHistoryStore?: BrowserHistoryStore;
   browserDownloadManager?: BrowserDownloadManager;
+  readBrowserCookies?: import("../browser-signins").ReadBrowserCookies;
   clearBrowserProfileData?: (partition: string) => Promise<void>;
   /** Open a page in the person's own browser (Chrome when installed). */
   openInUserBrowser?: (url: string) => Promise<UserBrowser>;

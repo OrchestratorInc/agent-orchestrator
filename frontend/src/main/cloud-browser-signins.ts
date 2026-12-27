@@ -1,9 +1,7 @@
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
-import { randomUUID } from "node:crypto";
-import { BlockList, isIP } from "node:net";
 import type { CookiesSetDetails } from "electron";
-import { getDomain } from "tldts";
-import type { BrowserImportWarning } from "../shared/browser-profile-import";
+import { createSigninSelection, type ReadBrowserCookies } from "./browser-signins";
+export type { CloudSigninSite, CloudSigninsPrepared } from "./browser-signins";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 
@@ -12,11 +10,8 @@ export const CLOUD_SIGNINS_SEND_CHANNEL = "cloudSignins:send";
 export const CLOUD_SIGNINS_DISCARD_CHANNEL = "cloudSignins:discard";
 export const CLOUD_SIGNINS_CLEAR_CHANNEL = "cloudSignins:clear";
 
-const HOLD_MS = 10 * 60 * 1_000;
 const ID = /^[\w-]{1,128}$/;
 
-export type CloudSigninSite = { site: string; cookies: number };
-export type CloudSigninsPrepared = { token: string; sites: CloudSigninSite[]; warnings: BrowserImportWarning[] };
 export type CloudSigninsSaved = { sites: number; cookies: number; sessions: number; failed: number };
 
 type WireCookie = {
@@ -31,7 +26,7 @@ type WireCookie = {
 };
 
 export type CloudSigninsDeps = {
-	readCookies: (sourceId: unknown, profileIds: unknown, signal: AbortSignal) => Promise<{ cookies: CookiesSetDetails[]; warnings: BrowserImportWarning[] }>;
+	readCookies: ReadBrowserCookies;
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	getToken: () => Promise<string | null>;
 	trustedSender: (sender: unknown) => boolean;
@@ -41,38 +36,17 @@ export type CloudSigninsDeps = {
 
 const SAME_SITE: Record<string, WireCookie["sameSite"]> = { strict: "Strict", lax: "Lax", no_restriction: "None" };
 
-const LOOPBACK = new BlockList();
-LOOPBACK.addSubnet("127.0.0.0", 8, "ipv4");
-LOOPBACK.addAddress("::1", "ipv6");
-
-function loopback(host: string): boolean {
-	const bare = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-	if (bare === "localhost" || bare.endsWith(".localhost")) return true;
-	const family = isIP(bare);
-	return family !== 0 && LOOPBACK.check(bare, family === 4 ? "ipv4" : "ipv6");
-}
-
-export function groupBySite(cookies: CookiesSetDetails[]): Map<string, WireCookie[]> {
-	const sites = new Map<string, WireCookie[]>();
-	for (const cookie of cookies) {
-		const domain = cookie.domain ?? new URL(cookie.url).hostname;
-		const host = domain.replace(/^\./, "");
-		if (!cookie.name || !host || loopback(host)) continue;
-		const site = getDomain(host, { allowPrivateDomains: true }) ?? host;
-		const list = sites.get(site) ?? [];
-		list.push({
-			name: cookie.name,
-			value: cookie.value ?? "",
-			domain,
-			path: cookie.path || "/",
-			secure: cookie.secure === true,
-			httpOnly: cookie.httpOnly === true,
-			sameSite: SAME_SITE[cookie.sameSite ?? ""] ?? "",
-			expires: cookie.expirationDate ?? 0,
-		});
-		sites.set(site, list);
-	}
-	return sites;
+function wireCookie(cookie: CookiesSetDetails): WireCookie {
+	return {
+		name: cookie.name!,
+		value: cookie.value ?? "",
+		domain: cookie.domain ?? new URL(cookie.url).hostname,
+		path: cookie.path || "/",
+		secure: cookie.secure === true,
+		httpOnly: cookie.httpOnly === true,
+		sameSite: SAME_SITE[cookie.sameSite ?? ""] ?? "",
+		expires: cookie.expirationDate ?? 0,
+	};
 }
 
 function target(input: unknown): { orgId: string; projectId: string } {
@@ -85,15 +59,7 @@ function target(input: unknown): { orgId: string; projectId: string } {
 
 export function createCloudSignins(deps: CloudSigninsDeps) {
 	const fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
-	const now = deps.now ?? Date.now;
-	let held: { token: string; sites: Map<string, WireCookie[]>; until: number } | undefined;
-	let reading: AbortController | undefined;
-	const drop = (): void => {
-		reading?.abort();
-		reading = undefined;
-		held = undefined;
-	};
-
+	const selection = createSigninSelection(deps.readCookies, deps.now);
 	const call = async (method: string, path: string, body?: unknown): Promise<Response> => {
 		const configured = await deps.controlPlaneUrl();
 		if (!configured) throw new AoError("CLOUD_NOT_CONFIGURED", "No Orchestrator Cloud control plane is configured.");
@@ -123,41 +89,12 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 	};
 
 	return {
-		async prepare(input: unknown): Promise<CloudSigninsPrepared> {
-			const { sourceId, profileIds } = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
-			drop();
-			const controller = new AbortController();
-			reading = controller;
-			const { cookies, warnings } = await deps.readCookies(sourceId, profileIds, controller.signal);
-			if (controller.signal.aborted) throw new AoError("CLOUD_SIGNINS_CANCELLED", "Reading the sign-ins was cancelled.");
-			reading = undefined;
-			const sites = groupBySite(cookies);
-			const token = randomUUID();
-			held = { token, sites, until: now() + HOLD_MS };
-			setTimeout(() => {
-				if (held?.token === token) drop();
-			}, HOLD_MS).unref?.();
-			return {
-				token,
-				sites: [...sites].map(([site, cookies]) => ({ site, cookies: cookies.length })).sort((a, b) => a.site.localeCompare(b.site)),
-				warnings,
-			};
-		},
-		discard(): void {
-			drop();
-		},
+		prepare: selection.prepare,
+		discard: () => selection.discard(),
 		async send(input: unknown): Promise<CloudSigninsSaved> {
-			const { token, sites } = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
-			const current = held;
-			if (!current || current.token !== token || current.until < now()) {
-				drop();
-				throw new AoError("CLOUD_SIGNINS_EXPIRED", "The sign-ins were read too long ago. Read them again.");
-			}
-			const picked = Array.isArray(sites) ? [...new Set(sites.filter((site): site is string => current.sites.has(site as string)))] : [];
-			if (picked.length === 0) throw new AoError("CLOUD_SIGNINS_NONE_TICKED", "Tick at least one site.");
-			const cookies = picked.flatMap((site) => current.sites.get(site)!);
-			const saved = await save(input, { sites: picked.length, cookies });
-			if (held === current) drop();
+			const { sites, cookies, token } = selection.select(input);
+			const saved = await save(input, { sites: sites.length, cookies: cookies.map(wireCookie) });
+			selection.discard(token);
 			return saved;
 		},
 		clear(input: unknown): Promise<CloudSigninsSaved> {
