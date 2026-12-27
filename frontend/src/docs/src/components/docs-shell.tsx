@@ -8,6 +8,7 @@ import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { splitLocalePath } from "@/i18n/paths";
 import { navLabel } from "@/i18n/ui-messages";
 import { COMPANY } from "@/lib/constants";
 import { compactCount } from "@/lib/github-stars";
@@ -132,7 +133,7 @@ function Logo({ homeUrl }: { homeUrl: string }) {
   const { i18n } = useLingui();
   const docs = i18n._(msg`Docs`);
   return (
-    <Link href={homeUrl} prefetch={false} className="docs-logo" aria-label={`${COMPANY.NAME} ${docs}`}>
+    <Link href={homeUrl} className="docs-logo" aria-label={`${COMPANY.NAME} ${docs}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/docs/ao-logo.svg" alt="" width={24} height={24} className="size-6 shrink-0" />
       <span>{COMPANY.NAME}</span>
@@ -162,7 +163,7 @@ function Header({ homeUrl, installUrl, stars, onMenu }: { homeUrl: string; insta
         <Logo homeUrl={homeUrl} />
         <nav className="docs-tabs" aria-label={i18n._(msg({ message: "Sections", context: "header" }))}>
           {tabs.map((tab) => (
-            <Link key={tab.id} href={tab.url} prefetch={false} className="docs-tab" aria-current={tab.id === active.id ? "page" : undefined}>
+            <Link key={tab.id} href={tab.url} className="docs-tab" aria-current={tab.id === active.id ? "page" : undefined}>
               {tabLabel(i18n, tab.id)}
             </Link>
           ))}
@@ -175,7 +176,7 @@ function Header({ homeUrl, installUrl, stars, onMenu }: { homeUrl: string; insta
             <ChevronDown className="size-3.5" />
           </LanguageSelect>
           <Community stars={stars} />
-          <Link href={installUrl} prefetch={false} className="docs-cta">
+          <Link href={installUrl} className="docs-cta">
             {Mark && <Mark className="size-4" />}
             {i18n._(msg({ message: "Download", context: "header" }))}
           </Link>
@@ -229,8 +230,10 @@ function SideLink({ url, external, active, children }: { url: string; external?:
       </a>
     );
   }
+  const { path } = splitLocalePath(url);
+  const prefetch = !active && (path === "/quickstart/" || path === "/dashboard/") ? null : false;
   return (
-    <Link href={url} prefetch={false} className="docs-side-link" aria-current={active ? "page" : undefined}>
+    <Link href={url} prefetch={prefetch} className="docs-side-link" aria-current={active ? "page" : undefined}>
       <span className="min-w-0 flex-1">{children}</span>
     </Link>
   );
