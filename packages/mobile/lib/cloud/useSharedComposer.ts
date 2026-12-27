@@ -52,15 +52,6 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 	const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const [writing, setWriting] = useState(false);
 	const opened = useRef<string | undefined>(undefined);
-	useEffect(() => {
-		const publication = publicationOf(sessionId);
-		publication.open += 1;
-		opened.current = sessionId;
-		return () => {
-			publication.open -= 1;
-			opened.current = undefined;
-		};
-	}, [sessionId]);
 	// Hidden unless this person chose to share: a field that cannot report pastes may show a short password.
 	const [choice, setChoice] = useState<boolean>();
 	const hidden = choice ?? true;
@@ -73,16 +64,18 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 	}, []);
 
 	const publish = useCallback(async () => {
-		clearTimeout(publishTimer.current);
-		publishTimer.current = undefined;
+		// Once this field is closed only a removal is right, or nothing while another one has the session open.
+		const left = opened.current !== sessionId;
+		if (!left) {
+			clearTimeout(publishTimer.current);
+			publishTimer.current = undefined;
+		}
 		if (!orgId) return;
 		const publication = publicationOf(sessionId);
 		if (publication.busy) {
 			publication.again = () => void publish();
 			return;
 		}
-		// Once this field is closed only a removal is right, or nothing while another one has the session open.
-		const left = opened.current !== sessionId;
 		if (left && publication.open > 0) return;
 		const { text, cursor } = readableDraft(draft.current, caret.current);
 		const has = !left && text.trim() !== "" && now.current.active;
@@ -106,6 +99,16 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 			next?.();
 		}
 	}, [client, orgId, sessionId]);
+	useEffect(() => {
+		const publication = publicationOf(sessionId);
+		publication.open += 1;
+		opened.current = sessionId;
+		return () => {
+			publication.open -= 1;
+			opened.current = undefined;
+			setTimeout(() => { if (publication.open === 0) void publish(); });
+		};
+	}, [publish, sessionId]);
 
 	const noteDraft = useCallback((text: string, position?: number) => {
 		const edited = text !== draft.current.text;
