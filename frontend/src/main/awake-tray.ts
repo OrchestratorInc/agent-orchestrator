@@ -28,6 +28,7 @@ export function createAwakeTrayMonitor(options: {
 	let lastToggle: string | undefined;
 	let lastMobile: MobileStatus | undefined;
 	let pollAgain = false;
+	let writes = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const schedule = () => {
 		if (disposed) return;
@@ -70,15 +71,18 @@ export function createAwakeTrayMonitor(options: {
 			return;
 		}
 		inFlight = true;
+		const generation = writes;
+		// A read that overlapped a menu bar write may predate it; the poll after the write replaces it.
+		const fresh = () => generation === writes;
 		try {
 			const [awake, mobile] = await Promise.allSettled([
-				read(base, "awake").then((state: AwakeState) => { publishAwake(state, base); return state; }),
+				read(base, "awake").then((state: AwakeState) => { if (fresh()) publishAwake(state, base); return state; }),
 				read(base, "mobile/status") as Promise<MobileStatus>,
 			]);
 			const states = [awake.status === "fulfilled" ? awake.value.active : undefined, mobile.status === "fulfilled" ? mobile.value.keepAwake?.active : undefined];
 			// A failed probe is not evidence that an existing wake hold ended.
 			const active = states.some((state) => state === true) ? true : states.every((state) => state === false) ? false : null;
-			if (!disposed && base === options.baseURL()) {
+			if (!disposed && base === options.baseURL() && fresh()) {
 				lastActive = active;
 				if (mobile.status === "fulfilled") lastMobile = mobile.value;
 				options.setState(active);
@@ -99,6 +103,7 @@ export function createAwakeTrayMonitor(options: {
 	const apply = async (on: boolean) => {
 		const base = options.baseURL();
 		if (disposed || !base) return;
+		writes++;
 		const current = () => {
 			if (disposed || options.baseURL() !== base) throw new AoError("STAY_AWAKE_DAEMON_CHANGED", "Stay Awake daemon changed");
 		};
@@ -112,12 +117,17 @@ export function createAwakeTrayMonitor(options: {
 			if (!response.ok) throw new AoError("STAY_AWAKE_UPDATE_FAILED", `Stay Awake ${route} failed`);
 			return response.json();
 		};
+		const setMobile = async (body: { enabled: boolean; lidClosed: boolean }) => {
+			const status = (await post("mobile/keep-awake", body)) as MobileStatus;
+			current();
+			if (status?.keepAwake) lastMobile = status;
+		};
 		try {
 			if (!on) {
-				await Promise.allSettled([post("awake/stop"), post("mobile/keep-awake", { enabled: false, lidClosed: false })]);
+				await Promise.allSettled([post("awake/stop"), setMobile({ enabled: false, lidClosed: false })]);
 				return;
 			}
-			if (lastMobile?.keepAwake?.lidSupported) await post("mobile/keep-awake", { enabled: true, lidClosed: true }).catch(() => undefined);
+			if (lastMobile?.keepAwake?.lidSupported) await setMobile({ enabled: true, lidClosed: true }).catch(() => undefined);
 			current();
 			let state = (await read(base, "awake")) as AwakeState;
 			if (state.paused) state = await post("awake/resume");
@@ -125,7 +135,8 @@ export function createAwakeTrayMonitor(options: {
 		} catch {
 			// The next poll shows what the daemon holds.
 		} finally {
-			// Republish after every attempt: the native checkbox already flipped, and the sidebar refreshes on a push.
+			// Republish after every attempt: the menu already flipped, and the sidebar refreshes on a push.
+			writes++;
 			lastToggle = undefined;
 			lastAwake = undefined;
 			if (inFlight) pollAgain = true;

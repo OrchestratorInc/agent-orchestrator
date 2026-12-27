@@ -53,6 +53,7 @@ export function TrayRuntime({ workspaces = NO_WORKSPACES, remoteWorkspaces = NO_
 	const sessions = useWorkspaceTraySessions().data ?? [];
 	const navigate = useNavigate();
 	const theme = useResolvedTheme();
+	const themeStyle = useUiStore((state) => state.themeStyle);
 	const bots = useTrayBots(workspaces, remoteWorkspaces, remoteHosts);
 	const botsKey = JSON.stringify(bots);
 	const [orchestrators, setOrchestrators] = useState<TrayOrchestratorEntry[]>([]);
@@ -67,7 +68,7 @@ export function TrayRuntime({ workspaces = NO_WORKSPACES, remoteWorkspaces = NO_
 		return () => {
 			current = false;
 		};
-	}, [botsKey, theme]);
+	}, [botsKey, theme, themeStyle]);
 
 	useEffect(() => {
 		let current = true;
@@ -77,7 +78,7 @@ export function TrayRuntime({ workspaces = NO_WORKSPACES, remoteWorkspaces = NO_
 		return () => {
 			current = false;
 		};
-	}, [theme]);
+	}, [theme, themeStyle]);
 
 	const lastPushed = useRef<string | null>(null);
 	const orchestratorsKey = useMemo(() => JSON.stringify(orchestrators), [orchestrators]);

@@ -132,11 +132,11 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		const stayAwake = awakeToggle;
 		if (stayAwake?.supported && options.setStayAwake) {
 			const setStayAwake = options.setStayAwake;
-			// A checkbox would add macOS's state column to every row: the icon shows the state instead.
+			// A checkbox adds macOS's state column to every row, so the icon shows the state; the checkbox is the fallback.
 			const icon = orchestratorIcon(stayAwake.on ? stayAwakeIcons?.on : stayAwakeIcons?.off);
 			items.push({
 				label: t("awake.title"),
-				...(icon ? { icon } : {}),
+				...(icon ? { icon } : { type: "checkbox", checked: stayAwake.on }),
 				click: () => {
 					const on = !stayAwake.on;
 					awakeToggle = { ...stayAwake, on };

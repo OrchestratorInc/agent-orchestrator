@@ -162,6 +162,7 @@ describe("createTrayController", () => {
 		controller.setAwakeToggle({ supported: false, on: false });
 		expect(labels(tray)).not.toContain("Stay Awake");
 		controller.setAwakeToggle({ supported: true, on: true });
+		expect(tray.template.find((i) => i.label === "Stay Awake")).toMatchObject({ type: "checkbox", checked: true });
 		controller.setState({ sessions: [], stayAwakeIcons: { off: { x1: `${PNG}1-off`, x2: `${PNG}2-off` }, on: { x1: `${PNG}1-on`, x2: `${PNG}2-on` } } });
 		const item = tray.template.find((i) => i.label === "Stay Awake");
 		expect(item?.type).toBeUndefined();
