@@ -1128,9 +1128,20 @@ func (m *Service) Remove(ctx context.Context, id domain.ProjectID) (RemoveResult
 }
 
 func (m *Service) refuseRegisteredPath(ctx context.Context, path string, id domain.ProjectID, activeProjects []domain.ProjectRecord) error {
+	existing, registered, err := m.registeredProject(ctx, path, activeProjects)
+	if err != nil || !registered {
+		return err
+	}
+	return apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
+		"existingProjectId":  existing.ID,
+		"suggestedProjectId": string(m.suggestID(ctx, id)),
+	})
+}
+
+func (m *Service) registeredProject(ctx context.Context, path string, activeProjects []domain.ProjectRecord) (domain.ProjectRecord, bool, error) {
 	existing, registered, err := m.store.FindProjectByPath(ctx, path)
 	if err != nil {
-		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+		return domain.ProjectRecord{}, false, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
 	if !registered {
 		// Existing records retain the user's chosen path. Compare directory
@@ -1146,13 +1157,7 @@ func (m *Service) refuseRegisteredPath(ctx context.Context, path string, id doma
 			}
 		}
 	}
-	if !registered {
-		return nil
-	}
-	return apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
-		"existingProjectId":  existing.ID,
-		"suggestedProjectId": string(m.suggestID(ctx, id)),
-	})
+	return existing, registered, nil
 }
 
 func (m *Service) suggestID(ctx context.Context, base domain.ProjectID) domain.ProjectID {

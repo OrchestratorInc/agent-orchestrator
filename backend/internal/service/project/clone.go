@@ -107,7 +107,13 @@ func (m *Service) CloneForMove(ctx context.Context, in CloneInput, onProgress fu
 	if project, found, err := m.clonedEarlier(ctx, in); err != nil || found {
 		return project, err
 	}
-	return m.clone(ctx, in, onProgress)
+	project, err := m.clone(ctx, in, onProgress)
+	if err != nil {
+		if finished, found, _ := m.clonedEarlier(ctx, in); found {
+			return finished, nil
+		}
+	}
+	return project, err
 }
 
 // RemoveAbandonedClones removes the partly cloned folders of moves that were
@@ -144,12 +150,13 @@ func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bo
 	if len(in.WorkspaceRemoteURLs) > 0 && in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
 	}
-	row, found, err := m.store.FindProjectByPath(ctx, filepath.Join(parent, name))
+	projects, err := m.store.ListProjects(ctx)
 	if err != nil {
 		return Project{}, false, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
-	if !found {
-		return Project{}, false, nil
+	row, found, err := m.registeredProject(ctx, filepath.Join(parent, name), projects)
+	if err != nil || !found {
+		return Project{}, false, err
 	}
 	have := []string{domain.RepositoryKey(row.RepoOriginURL)}
 	folders := []string{row.Path}
@@ -296,7 +303,8 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput, onProgress 
 	return m.Add(ctx, AddInput{Path: root, ProjectID: in.ProjectID, Name: &name, Config: in.Config, AsWorkspace: true})
 }
 
-// rollBackWorkspaceClone keeps every folder when another request registered root meanwhile.
+// rollBackWorkspaceClone keeps every folder when another request registered root meanwhile, and one that holds a
+// registered project.
 func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepared []ClonePreparationResult) {
 	m.addMu.Lock()
 	defer m.addMu.Unlock()
@@ -314,6 +322,12 @@ func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepa
 		return
 	}
 	for _, clone := range prepared {
+		if slices.ContainsFunc(projects, func(p domain.ProjectRecord) bool {
+			return isDescendantPath(comparablePath(p.Path), comparablePath(clone.Path))
+		}) {
+			removeClonePreparationMarker(clone.Path)
+			continue
+		}
 		if err := m.cleanupPreparedCloneLocked(ctx, clone.Path, ClonePreparationCleanupInput{PreparationID: clone.PreparationID}); err != nil {
 			m.logger.Warn("project: failed to clean up prepared clone", "path", clone.Path, "error", err)
 		}
