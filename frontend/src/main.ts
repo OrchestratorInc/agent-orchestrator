@@ -614,6 +614,7 @@ const desktopQuit = createDesktopQuitController({
 });
 let quitConfirmReady = false;
 let queuedQuitConfirm: QuitConfirmRequest | undefined;
+let claimedQuitWork: QuitConfirmRequest["work"];
 let quitFallback: AbortController | undefined;
 const quitConfirm = createQuitConfirmController({
 	canConfirm: () => {
@@ -624,7 +625,7 @@ const quitConfirm = createQuitConfirmController({
 		const shell = getShellWebContents();
 		return Boolean(mainWindow?.isVisible() && !mainWindow.isMinimized() && shell && !shell.isDestroyed() && !shell.isCrashed());
 	},
-	hasUnsavedFiles: () => quitConfirmReady && !chatDraftQuitConfirmed && chatDraftRisks.includes("unsaved-files"),
+	hasUnsavedFiles: () => !quitFallback && quitConfirmReady && !chatDraftQuitConfirmed && chatDraftRisks.includes("unsaved-files"),
 	requestConfirm: (work) => {
 		if (systemSessionEnding || shouldPreserveAgentsOnQuit() || browserQuitRequested) return;
 		quitTelemetry.confirmShown();
@@ -658,6 +659,7 @@ const quitConfirm = createQuitConfirmController({
 });
 
 function dismissQuitFallback() {
+	claimedQuitWork = undefined;
 	queuedQuitConfirm = undefined;
 	quitFallback?.abort();
 }
@@ -794,6 +796,14 @@ let chatDraftDialog: ChatDraftDialogCopy | undefined;
 let chatDraftQuitConfirmed = false;
 let chatDraftWindowCloseConfirmed = false;
 const chatDraftFlushGate = createChatDraftFlushGate({
+	onTimeout: () => {
+		const work = claimedQuitWork;
+		if (!work) return;
+		claimedQuitWork = undefined;
+		const shell = getShellWebContents();
+		if (shell && !shell.isDestroyed()) shell.send(QUIT_CONFIRM_REQUEST_CHANNEL, { dismissedRequestId: work.requestId });
+		void confirmWithoutShell(work);
+	},
 	requestFlush: (requestId) => {
 		const shell = getShellWebContents();
 		if (!shell || shell.isDestroyed()) return false;
@@ -4209,12 +4219,15 @@ ipcMain.on(QUIT_CONFIRM_REQUEST_CHANNEL, (event) => {
 
 ipcMain.handle(QUIT_CONFIRM_REQUEST_CHANNEL, (event, requestId: unknown) => {
 	if (event.sender !== getShellWebContents() || typeof requestId !== "number" || requestId !== queuedQuitConfirm?.work?.requestId) return false;
+	claimedQuitWork = queuedQuitConfirm.work;
 	queuedQuitConfirm = undefined;
 	return true;
 });
 
 ipcMain.on(QUIT_CONFIRM_RESULT_CHANNEL, (event, confirmed: unknown, requestId?: number) => {
 	if (event.sender !== getShellWebContents() || typeof confirmed !== "boolean" || queuedQuitConfirm || quitFallback) return;
+	if (requestId !== claimedQuitWork?.requestId) return;
+	claimedQuitWork = undefined;
 	resolveQuitConfirm(confirmed, requestId);
 });
 
@@ -6288,6 +6301,7 @@ app.on("before-quit", (event) => {
 			? () => readQuitRisk(desktopDaemonForQuit(), fetch)
 			: undefined)
 	) {
+		chatDraftQuitConfirmed = false;
 		event.preventDefault();
 		return;
 	}

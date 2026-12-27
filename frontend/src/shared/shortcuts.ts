@@ -522,6 +522,7 @@ export const KEYBOARD_SHORTCUTS_HELP_CHANNEL = "app:keyboard-shortcuts-help";
 export const QUIT_CONFIRM_REQUEST_CHANNEL = "app:quit-confirm-request";
 /** keepsRunning: quitting only closes the window; AO stays in the menu bar. */
 export type QuitConfirmRequest = {
+	dismissedRequestId?: number;
 	keepsRunning: boolean;
 	work?: import("./quit-risk").QuitRisk & { requestId: number };
 };

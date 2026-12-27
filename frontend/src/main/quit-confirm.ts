@@ -10,7 +10,7 @@ export function createQuitConfirmController(options: {
 }) {
 	let pending: "menu" | "checking" | "files" | "approved" | { requestId: number } | undefined;
 	let nextId = 0;
-	let checkedGeneration: number;
+	let checkedGeneration: number | undefined;
 
 	function proceed() {
 		if (pending !== "files" && options.hasUnsavedFiles?.()) {
@@ -25,7 +25,9 @@ export function createQuitConfirmController(options: {
 
 	return {
 		menuQuit(fromShortcut: boolean): void {
+			if (typeof pending === "object") return options.quit();
 			if (pending && pending !== "menu") return;
+			checkedGeneration = undefined;
 			if (!fromShortcut || pending || !options.canConfirm()) {
 				pending = undefined;
 				options.quit();

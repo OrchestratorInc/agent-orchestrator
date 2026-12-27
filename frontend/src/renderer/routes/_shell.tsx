@@ -1594,6 +1594,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			aoBridge.app.onQuitConfirmRequest((request) => {
+				if (request.dismissedRequestId !== undefined) {
+					setQuitRequest((current) => current?.work?.requestId === request.dismissedRequestId ? undefined : current);
+					return;
+				}
 				// Edited Cloud files ask Save, Discard or Cancel in place of "Quit AO?".
 				const unsavedFiles = unsavedFileQuitGuard();
 				if (!request.work && unsavedFiles) {
