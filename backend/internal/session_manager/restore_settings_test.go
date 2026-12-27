@@ -123,25 +123,33 @@ func TestRestoreMovedEffort(t *testing.T) {
 			name         string
 			override     bool
 			effort, want string
+			picks        RestoreSettings
 		}{
-			{"inherit", false, "", "high"},
-			{"reset", true, "", ""},
-			{"level", true, "low", "low"},
+			{"inherit", false, "", "high", RestoreSettings{}},
+			{"model_only", false, "", "high", RestoreSettings{Model: "sonnet"}},
+			{"same_level", false, "", "high", RestoreSettings{Model: "opus", Effort: "high"}},
+			{"reset", true, "", "", RestoreSettings{}},
+			{"level", true, "low", "low", RestoreSettings{}},
 		} {
 			t.Run(string(mode)+"/"+tc.name, func(t *testing.T) {
 				f := spawnTerminatedWorker(t, ports.SpawnConfig{
 					RequestedMode: mode, Harness: domain.HarnessClaudeCode, MovedHere: true,
 					AgentConfig: ports.AgentConfig{Model: "opus", Effort: tc.effort}, EffortOverride: tc.override,
 				}, domain.AgentConfig{Model: "opus", Effort: "high"})
-				if _, err := f.manager.RestoreWithMode(t.Context(), f.rec.ID); err != nil {
+				if _, err := f.manager.RestoreWithSettings(t.Context(), f.rec.ID, tc.picks); err != nil {
 					t.Fatal(err)
 				}
-				if model, effort, ok := f.launched(t, mode); !ok || model != "opus" || effort != tc.want {
-					t.Fatalf("restore launched=%t model=%q effort=%q, want opus and %q", ok, model, effort, tc.want)
+				wantModel := "opus"
+				if tc.picks.Model != "" {
+					wantModel = tc.picks.Model
+				}
+				if model, effort, ok := f.launched(t, mode); !ok || model != wantModel || effort != tc.want {
+					t.Fatalf("restore launched=%t model=%q effort=%q, want %q and %q", ok, model, effort, wantModel, tc.want)
 				}
 				stored, found, err := f.store.GetSession(t.Context(), f.rec.ID)
-				if err != nil || !found || stored.MoveEffortOverride == nil || *stored.MoveEffortOverride != tc.override || stored.Metadata.Effort != tc.want {
-					t.Fatalf("expected effort %q with override %t after restore, found=%v err=%v", tc.want, tc.override, found, err)
+				wantOverride := tc.override || tc.picks.Effort != ""
+				if err != nil || !found || stored.MoveEffortOverride == nil || *stored.MoveEffortOverride != wantOverride || stored.Metadata.Effort != tc.want {
+					t.Fatalf("expected effort %q with override %t after restore, found=%v err=%v", tc.want, wantOverride, found, err)
 				}
 			})
 		}

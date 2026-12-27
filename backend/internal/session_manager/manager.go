@@ -3893,6 +3893,13 @@ func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.Session
 	return m.resolveRelaunchSettings(ctx, rec, picks, project.Config)
 }
 
+func (m *Manager) codexSessionAccountID(ctx context.Context, rec domain.SessionRecord) (string, error) {
+	if rec.Harness != domain.HarnessCodex || m.agentAccounts == nil {
+		return "", nil
+	}
+	return m.agentAccounts.SessionAccountID(ctx, rec.ID, rec.Harness)
+}
+
 func (m *Manager) resolveRelaunchSettings(ctx context.Context, rec domain.SessionRecord, picks RestoreSettings, project domain.ProjectConfig) (string, string, error) {
 	if picks == (RestoreSettings{}) {
 		return rec.Metadata.Model, rec.Metadata.Effort, nil
@@ -3901,13 +3908,9 @@ func (m *Manager) resolveRelaunchSettings(ctx context.Context, rec domain.Sessio
 	if err := validateSpawnModel(rec.Harness, model); err != nil && picks.Model != "" {
 		return "", "", errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
 	}
-	var accountID string
-	if rec.Harness == domain.HarnessCodex && m.agentAccounts != nil {
-		var err error
-		accountID, err = m.agentAccounts.SessionAccountID(ctx, rec.ID, rec.Harness)
-		if err != nil {
-			return "", "", err
-		}
+	accountID, err := m.codexSessionAccountID(ctx, rec)
+	if err != nil {
+		return "", "", err
 	}
 	resolve := func(effort string) (ports.AgentConfig, error) {
 		cfg := ports.SpawnConfig{
@@ -4788,7 +4791,8 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		}
 		// The relaunch reads the pick from rec; it is saved only once every guard
 		// below has passed, so a refused restore leaves the session as it was.
-		changed := model != rec.Metadata.Model || effort != rec.Metadata.Effort
+		explicitEffort := picks.Effort != "" && rec.MoveEffortOverride != nil && !*rec.MoveEffortOverride
+		changed := model != rec.Metadata.Model || effort != rec.Metadata.Effort || explicitEffort
 		rec.Metadata.Model, rec.Metadata.Effort = model, effort
 		savePicks = func() error {
 			// A resumed chat runs on its conversation's saved model, not the
@@ -4808,6 +4812,9 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 			current, err := m.getRecord(ctx, id)
 			if err == nil {
 				current.Metadata.Model, current.Metadata.Effort = model, effort
+				if explicitEffort {
+					current.MoveEffortOverride = new(true)
+				}
 				err = m.store.UpdateSession(ctx, current)
 			}
 			if err != nil {

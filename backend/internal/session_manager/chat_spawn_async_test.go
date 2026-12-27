@@ -435,6 +435,7 @@ func TestResumeFailedAsyncChatSpawnRevalidatesSavedTuning(t *testing.T) {
 		model        string
 		chatModel    string
 		catalogDrift bool
+		home         string
 		catalogError bool
 		wantModel    string
 		wantEffort   string
@@ -446,6 +447,8 @@ func TestResumeFailedAsyncChatSpawnRevalidatesSavedTuning(t *testing.T) {
 		{name: "chat_model_lacks_saved_effort", model: "original", chatModel: "small", wantModel: "small"},
 		{name: "chat_model_supports_saved_effort", model: "original", chatModel: "large", wantModel: "large", wantEffort: "xhigh"},
 		{name: "saved_model_capabilities_changed", model: "original", catalogDrift: true, wantModel: "original"},
+		{name: "bound_account", home: "account", model: "original", catalogDrift: true, wantModel: "original", wantEffort: "xhigh"},
+		{name: "project_home", home: "project", model: "original", catalogDrift: true, wantModel: "original", wantEffort: "xhigh"},
 		{name: "catalog_unavailable", model: "original", catalogError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -479,6 +482,15 @@ func TestResumeFailedAsyncChatSpawnRevalidatesSavedTuning(t *testing.T) {
 			}
 			project := st.projects[string(chatTestProject)]
 			project.Config.AgentConfig = domain.AgentConfig{Model: "small", Effort: "low"}
+			home := t.TempDir()
+			switch tc.home {
+			case "account":
+				accounts := newTransitionAccounts(new([]string))
+				accounts.homeKey, accounts.homes["acct-b"], accounts.bound[rec.ID] = "CODEX_HOME", home, "acct-b"
+				m.agentAccounts = codexAccountsFake{AgentAccountLaunchEnv: accounts, homes: map[string]string{"": "", "acct-b": home}}
+			case "project":
+				project.Config.Env = map[string]string{"CODEX_HOME": home}
+			}
 			st.projects[string(chatTestProject)] = project
 			if tc.chatModel != "" {
 				if err := m.PersistChatModel(context.Background(), rec.ID, tc.chatModel); err != nil {
@@ -521,10 +533,14 @@ func TestResumeFailedAsyncChatSpawnRevalidatesSavedTuning(t *testing.T) {
 			if ready.ProvisionState != domain.SessionProvisionReady || ready.Metadata.Model != tc.wantModel || ready.Metadata.Effort != tc.wantEffort {
 				t.Fatalf("persisted retry = %+v, want ready with launched tuning", ready)
 			}
-			if len(refreshes) == 0 {
+			if tc.home != "" {
+				if got := launcher.started[0].Env["CODEX_HOME"]; got != home || len(refreshes) != 0 {
+					t.Fatalf("retry home = %q, device catalog reads = %v", got, refreshes)
+				}
+			} else if len(refreshes) == 0 {
 				t.Fatalf("catalog reads = %v, want validation against the saved catalog", refreshes)
 			}
-			if tc.catalogDrift {
+			if tc.catalogDrift && tc.home == "" {
 				// Drift is answered from the saved catalog; the rediscovery runs
 				// in the background rather than inside the retry.
 				waitForBackgroundRefresh(t, refreshed)

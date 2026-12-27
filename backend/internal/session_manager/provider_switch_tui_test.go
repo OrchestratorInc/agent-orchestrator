@@ -315,3 +315,28 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 		t.Fatalf("restart with no thread to resume = %v, restores = %d; want a refusal before anything stops", err, agent.restoreCalls)
 	}
 }
+
+func TestFailedTerminalSwitchRestoresInheritedEffort(t *testing.T) {
+	for _, target := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+		t.Run(string(target), func(t *testing.T) {
+			ctx := t.Context()
+			f := spawnTerminatedWorker(t, ports.SpawnConfig{
+				RequestedMode: domain.SessionModeTUI, Harness: domain.HarnessClaudeCode, MovedHere: true,
+				AgentConfig: ports.AgentConfig{Model: "opus"},
+			}, domain.AgentConfig{Model: "opus", Effort: "high"})
+			if _, err := f.manager.RestoreWithMode(ctx, f.rec.ID); err != nil {
+				t.Fatal(err)
+			}
+			f.runtime.createErrSequence = []error{errors.New("target failed")}
+			err := f.manager.SwitchTUIProvider(ctx, f.rec.ID, domain.ProviderSwitchRequest{TargetHarness: target, Effort: "low", HandoffNote: "new task", Force: true})
+			var failure *domain.ProviderSwitchError
+			if !errors.As(err, &failure) || failure.Kind != domain.ProviderSwitchRefusalUnavailable || len(f.runtime.createErrSequence) != 0 {
+				t.Fatalf("expected a failed target launch and successful recovery, got %v", err)
+			}
+			got, ok, err := f.store.GetSession(ctx, f.rec.ID)
+			if err != nil || !ok || got.Harness != f.rec.Harness || got.Metadata.Effort != "high" || got.MoveEffortOverride == nil || *got.MoveEffortOverride {
+				t.Fatalf("rollback harness=%q effort=%q override=%v err=%v", got.Harness, got.Metadata.Effort, got.MoveEffortOverride, err)
+			}
+		})
+	}
+}

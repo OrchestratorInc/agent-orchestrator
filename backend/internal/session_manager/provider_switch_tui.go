@@ -42,6 +42,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: err.Error(), Cause: err}
 	}
 	sameAgent := rec.Harness == target
+	explicitEffort := request.Effort != ""
 	if sameAgent && !tuiSettingsChange(rec.Metadata, request) {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
@@ -178,7 +179,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	md.Model, md.Effort = request.Model, request.Effort
 	if sameAgent {
 		targetLaunch = sourceLaunch
+		if source.MoveEffortOverride != nil && (explicitEffort || request.Effort != source.Metadata.Effort) {
+			targetRecord.MoveEffortOverride = new(true)
+		}
 	} else {
+		targetRecord.MoveEffortOverride = nil
 		targetRecord.Harness = target
 		md.AgentSessionID, md.NativeTranscriptPath, md.NativeIdentityObservedAt = "", "", time.Time{}
 		md.LatestUserPrompt, md.LatestAssistantUpdate = "", ""
