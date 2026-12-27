@@ -187,6 +187,8 @@ func (s *FollowUps) Create(ctx context.Context, in CreateFollowUpInput) (domain.
 	return created, nil
 }
 
+var errPRWatchUnavailable = apierr.Conflict("PR_WATCH_UNAVAILABLE", "PRs can't be watched now: Orchestrator is not connected to GitHub on this computer, or PR watching is off. Use a timer instead", nil)
+
 // prFollowUp makes f a watch on a pull request.
 func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollowUp, in CreateFollowUpInput) error {
 	ref, ok := domain.ParsePRWatchRef(in.PR)
@@ -198,12 +200,17 @@ func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollow
 		return apierr.Invalid("INVALID_FOLLOW_UP", "With --pr, only set --state to addressed, review_requested, new_commits, ci_finished, closed or needs_user", nil)
 	}
 	f.TargetKind, f.Kind, f.FireMode, f.MatchEvent, f.RelatedRef = domain.FollowUpTargetPR, domain.FollowUpEventWatch, domain.FollowUpOnEvent, event, ref.String()
+	baseline := s.prWatching.Load()
+	unavailable := baseline == nil || *baseline == nil
 	tracked, err := s.store.ListTrackedPRs(ctx)
 	if err != nil {
 		return err
 	}
 	if tracked[ref.Key()].Handled && (event == domain.PRWatchNeedsUser ||
 		(f.RequestedBy == domain.FollowUpRequestedByOrchestrator && prwatch.NeedsUserCovers(string(event)))) {
+		if unavailable {
+			return errPRWatchUnavailable
+		}
 		// Its worker's own tracking already follows this PR, so the orchestrator's watch joins that one.
 		f.MatchEvent = domain.PRWatchNeedsUser
 		return nil
@@ -215,9 +222,8 @@ func (s *FollowUps) prFollowUp(ctx context.Context, f *domain.OrchestratorFollow
 	if !ok || project.Config.Identity == nil || !project.Config.Identity.PRWatch {
 		return apierr.Conflict("PR_WATCH_NOT_ATTACHED", "You don't have PR watch. If your objective needs it, or the user asked you to watch a PR, attach it with: ao orchestrator set-objective-rules "+string(f.ProjectID)+" --pr-watch on", nil)
 	}
-	baseline := s.prWatching.Load()
-	if baseline == nil || *baseline == nil {
-		return apierr.Conflict("PR_WATCH_UNAVAILABLE", "PRs can't be watched now: Orchestrator is not connected to GitHub on this computer, or PR watching is off. Use a timer instead", nil)
+	if unavailable {
+		return errPRWatchUnavailable
 	}
 	// What the PR looks like now is what the watch compares with, so a change made before the first look still counts.
 	if event == domain.PRWatchNewCommits || event == domain.PRWatchAddressed || event == domain.PRWatchReviewRequested {

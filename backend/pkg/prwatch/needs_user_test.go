@@ -11,7 +11,7 @@ func TestAttend(t *testing.T) {
 	long := now.Add(-time.Hour)
 	fixing := Worker{Fixing: true}
 	red := WatchedPR{HeadSHA: "one", CI: WatchedCIFailed, Needs: Facts{Worker: fixing}}
-	seenRed := Attention{Worked: true, Problem: "ci:one", ProblemSince: long}
+	seenRed := Attention{Worked: true, Problem: "ci:one", ProblemSince: long, Head: "one", Since: long}
 	with := func(pr WatchedPR, edit func(*WatchedPR)) WatchedPR { edit(&pr); return pr }
 	for name, tc := range map[string]struct {
 		before Attention
@@ -32,10 +32,14 @@ func TestAttend(t *testing.T) {
 		"a reported wait is not stuck":          {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.WaitingUntil = now.Add(time.Hour) })},
 		"an expired wait is stuck":              {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.WaitingUntil = now.Add(-time.Minute) }), want: "looks stuck", told: toldStuck + "ci:one"},
 		"a blocked report already said it":      {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.BlockedAt = now.Add(-time.Minute) })},
+		"a report before the problem was seen":  {before: Attention{Worked: true, Problem: "ci:one", ProblemSince: now.Add(-StuckAfter), Head: "one", Since: long}, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.BlockedAt = now.Add(-StuckAfter - time.Minute) })},
+		"a report on an older commit":           {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.BlockedAt = long.Add(-time.Minute) }), want: "looks stuck", told: toldStuck + "ci:one"},
+		"unread comments wait":                  {pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Merge: MergeMergeable, CommentsUnread: true}}},
+		"partly read comments are said":         {pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Merge: MergeMergeable, CommentsPartial: true}}, want: "check for open ones first", told: toldMerge},
 		"a new head starts the clock again":     {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.HeadSHA = "two" })},
 		"a problem no worker ever had":          {pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker = Worker{} })},
 		"left with conflicts and nobody on it":  {before: Attention{Worked: true, Left: long}, pr: WatchedPR{Needs: Facts{Merge: MergeConflicting}}, want: "no worker is on it any more", told: toldStuck + "conflict:"},
-		"blocked although green and unreviewed": {before: Attention{Worked: true, Problem: "blocked:", ProblemSince: long}, pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Merge: MergeBlocked, Worker: fixing}}, want: "GitHub still blocks the merge", told: toldStuck + "blocked:"},
+		"blocked although green and unreviewed": {before: Attention{Worked: true, Problem: "blocked:", ProblemSince: long, Since: long}, pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Merge: MergeBlocked, Worker: fixing}}, want: "GitHub still blocks the merge", told: toldStuck + "blocked:"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, after := attend(tc.before, tc.pr, now)
@@ -46,5 +50,26 @@ func TestAttend(t *testing.T) {
 				t.Fatalf("said again: %q", again)
 			}
 		})
+	}
+}
+
+func TestRereview(t *testing.T) {
+	changes := func(author, sha string) Review {
+		return Review{Author: author, State: ReviewChangesRequested, TargetSHA: sha}
+	}
+	for name, tc := range map[string]struct {
+		reviews []Review
+		want    bool
+	}{
+		"none":                          {},
+		"on the head":                   {reviews: []Review{changes("a", "head")}},
+		"on an older commit":            {reviews: []Review{changes("a", "old")}, want: true},
+		"replaced on the head":          {reviews: []Review{changes("b", "old"), changes("a", "head"), {Author: "a", State: ReviewApproved, TargetSHA: "head"}}, want: true},
+		"one of two still on the head":  {reviews: []Review{changes("b", "old"), changes("a", "head")}},
+		"a comment replaces no verdict": {reviews: []Review{changes("a", "head"), {Author: "a", State: "none", TargetSHA: "head"}}},
+	} {
+		if got := Rereview("head", tc.reviews); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
 	}
 }

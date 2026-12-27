@@ -291,7 +291,11 @@ func (w *Watcher) passPolled(ctx context.Context, open []domain.OrchestratorFoll
 	for _, t := range batch {
 		read, ok := threads[t.ref.Key()]
 		for _, f := range t.watches {
-			fired, err := w.judge(ctx, f, prs[t.ref.Key()], read, ok, now)
+			pr := prs[t.ref.Key()]
+			if ok {
+				pr.Needs.CommentsUnread, pr.Needs.CommentsPartial, pr.Needs.OpenComments = false, read.Partial, read.Actionable > 0
+			}
+			fired, err := w.judge(ctx, f, pr, read, ok, now)
 			matched = matched || fired
 			errs = append(errs, err)
 		}
@@ -334,7 +338,16 @@ func (w *Watcher) nextBatch(open []domain.OrchestratorFollowUp, now time.Time) [
 	return due[:min(len(due), ports.MaxWatchedPRBatch)]
 }
 
-// threads reads the review threads the addressed watches of batch need now, or none when the allowance is better kept for
+// needsComments reports whether only open review comments could still keep a needs_user watch from firing.
+func needsComments(f watch, pr ports.WatchedPR, now time.Time) bool {
+	if f.MatchEvent != domain.PRWatchNeedsUser {
+		return false
+	}
+	pr.Needs.CommentsUnread = false
+	return rules.Judge(string(f.MatchEvent), f.seen, pr, ports.WatchedThreads{}, false, now).Outcome != ""
+}
+
+// threads reads the review threads the watches of batch need now, or none when the allowance is better kept for
 // workers; a PR left out is tried again on its next look.
 func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.WatchedPRs, now time.Time) (ports.WatchedPRThreads, error) {
 	var refs []domain.PRWatchRef
@@ -344,7 +357,8 @@ func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.Watche
 			continue
 		}
 		for _, f := range t.watches {
-			if f.MatchEvent == domain.PRWatchAddressed && (f.seen.ThreadsFor != pr.UpdatedAt || now.Sub(f.seen.ThreadsAt) >= threadRecheck) {
+			if needsComments(f, pr, now) ||
+				(f.MatchEvent == domain.PRWatchAddressed && (f.seen.ThreadsFor != pr.UpdatedAt || now.Sub(f.seen.ThreadsAt) >= threadRecheck)) {
 				refs = append(refs, t.ref)
 				break
 			}
@@ -394,6 +408,7 @@ func (w *Watcher) earlierThreads(ctx context.Context, ref domain.PRWatchRef, t p
 			break
 		}
 		t.Mine += page.Mine
+		t.Actionable += page.Actionable
 		t.Resolved += page.Resolved
 		t.Replied += page.Replied
 		t.Outdated += page.Outdated

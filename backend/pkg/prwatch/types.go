@@ -95,6 +95,8 @@ type WatchedThreads struct {
 	// Before is the cursor for the preceding page. Read includes other authors' threads.
 	Before      string
 	Read, Total int
+	// Actionable is how many threads of anyone still wait for an answer.
+	Actionable int
 }
 
 // Open is how many of the account's threads nobody has answered yet.

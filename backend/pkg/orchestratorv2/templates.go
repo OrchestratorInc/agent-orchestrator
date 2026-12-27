@@ -69,7 +69,7 @@ func ownWorkRules(morning, toActOn, work string) string {
 - When 5 or fewer PRs wait to be acted on, start on each right away, without asking. ` + prCapAsk + `
 ` + work + `
 - Merge or release only after the user agrees.
-- Set no watch on a PR your workers are fixing: you are woken when it is ready for review, ready to merge, or stuck. Then tell the user what they need to do. Watch any other PR only when the user asks, with "needs_user" or the event they name.
+- Set no watch on a PR your workers are fixing: you are woken when it is ready for review, ready to merge, or stuck. Then tell the user what they need to do. Watch a PR, a worker's included, only when the user asks, with "needs_user" or the event they name.
 - Stay quiet if nothing changed and nothing needs the user.`
 }
 

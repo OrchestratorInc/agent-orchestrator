@@ -160,3 +160,23 @@ func TestFetchWatchedPRsReadsChecksPastTheFirstPage(t *testing.T) {
 		})
 	}
 }
+
+func TestWatchedPRReadsWhatStillNeedsAPerson(t *testing.T) {
+	pr := map[string]any{"headRefOid": "new", "reviewDecision": "CHANGES_REQUESTED", "latestOpinionatedReviews": map[string]any{"nodes": []any{
+		map[string]any{"state": "CHANGES_REQUESTED", "commit": map[string]any{"oid": "old"}, "author": map[string]any{"login": "ann"}},
+	}}}
+	if needs := watchedPR(pr).Needs; !needs.Rereview || !needs.CommentsUnread {
+		t.Fatalf("needs = %+v, want another review and unread comments", needs)
+	}
+	human := map[string]any{"login": "ann", "__typename": "User"}
+	bot := map[string]any{"login": "lint", "__typename": "Bot"}
+	thread := func(resolved bool, line any, author map[string]any) any {
+		return map[string]any{"isResolved": resolved, "path": "a.go", "line": line, "comments": map[string]any{"nodes": []any{map[string]any{"author": author}}}}
+	}
+	got := watchedThreads(map[string]any{"totalCount": float64(5), "nodes": []any{
+		thread(false, float64(3), human), thread(false, nil, human), thread(false, float64(3), bot), thread(false, nil, bot), thread(true, float64(3), human),
+	}})
+	if got.Actionable != 3 {
+		t.Fatalf("actionable = %d, want 3", got.Actionable)
+	}
+}

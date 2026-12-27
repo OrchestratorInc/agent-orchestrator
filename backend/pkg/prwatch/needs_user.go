@@ -41,6 +41,8 @@ type Facts struct {
 	Merge  string
 	// OpenComments is set while review comments wait for an answer.
 	OpenComments bool
+	// CommentsUnread is set while nobody looked for open comments, and CommentsPartial when only some could be read.
+	CommentsUnread, CommentsPartial bool
 	// Rereview is set when every change request is about an older commit.
 	Rereview bool
 	// Queued is set while the PR is in a merge queue.
@@ -63,6 +65,10 @@ type Attention struct {
 	Told         string    `json:"told,omitempty"`
 	Problem      string    `json:"problem,omitempty"`
 	ProblemSince time.Time `json:"problemSince,omitzero"`
+	// Head is the commit last looked at. A blocked report made after Since is about the present problem.
+	Head  string    `json:"head,omitempty"`
+	Since time.Time `json:"since,omitzero"`
+	Busy  bool      `json:"busy,omitempty"`
 	// Worked is set once a worker was seen fixing the PR; Left is when it stopped.
 	Worked bool      `json:"worked,omitempty"`
 	Left   time.Time `json:"left,omitzero"`
@@ -115,6 +121,10 @@ func JoinInstruction(old, added string, limit int) string {
 // attend says in one sentence what a person has to do about the PR, or returns "" when nothing new needs them.
 func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 	f, after := pr.Needs, before
+	if after.Since.IsZero() || after.Head != pr.HeadSHA || (f.Worker.Busy && !after.Busy) {
+		after.Since = now
+	}
+	after.Head, after.Busy = pr.HeadSHA, f.Worker.Busy
 	switch {
 	case f.Worker.Fixing:
 		after.Worked, after.Left = true, time.Time{}
@@ -124,7 +134,12 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 	if kind, text := problem(pr); kind != "" {
 		return attendProblem(after, pr, kind, text, now)
 	}
-	after.Problem, after.ProblemSince = "", time.Time{}
+	if f.CommentsUnread {
+		return "", after
+	}
+	if after.Problem != "" {
+		after.Problem, after.ProblemSince, after.Since = "", time.Time{}, now
+	}
 	if f.Draft && !strings.HasPrefix(after.Told, toldStuck) {
 		after.Told = ""
 	}
@@ -135,6 +150,10 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 	if pr.CI == WatchedCINone {
 		checks = "it has no checks"
 	}
+	unsure := ""
+	if f.CommentsPartial {
+		unsure = " Not all of its review comments could be read, so check for open ones first."
+	}
 	switch {
 	case f.Review == ReviewRequired || f.Review == ReviewChangesRequested:
 		if f.Worker.Busy || after.Told == toldReview {
@@ -142,9 +161,9 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 		}
 		after.Told = toldReview
 		if f.Review == ReviewChangesRequested {
-			return "It is ready for another review: " + checks + " and the requested changes were answered with new commits.", after
+			return "It is ready for another review: " + checks + " and the requested changes were answered with new commits." + unsure, after
 		}
-		return "It is ready for review: " + checks + " and it needs a person's approval.", after
+		return "It is ready for review: " + checks + " and it needs a person's approval." + unsure, after
 	case f.Merge == MergeMergeable:
 		if after.Told == toldMerge {
 			return "", after
@@ -153,7 +172,7 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 		if f.Review == ReviewApproved {
 			checks += ", it is approved"
 		}
-		return "It is ready to merge: " + checks + " and nothing blocks it.", after
+		return "It is ready to merge: " + checks + " and nothing blocks it." + unsure, after
 	}
 	return "", after
 }
@@ -164,6 +183,9 @@ func attendProblem(after Attention, pr WatchedPR, kind, text string, now time.Ti
 		after.Told = ""
 	}
 	key := kind + ":" + pr.HeadSHA
+	if after.Problem != "" && after.Problem != key {
+		after.Since = now
+	}
 	if after.Problem != key || f.Worker.Busy {
 		after.Problem, after.ProblemSince = key, now
 	}
@@ -177,7 +199,7 @@ func attendProblem(after Attention, pr WatchedPR, kind, text string, now time.Ti
 		after.Told = toldStuck + key
 		return "It is stuck: " + text + ", and no worker is on it any more.", after
 	}
-	if f.Worker.Busy || now.Sub(after.ProblemSince) < StuckAfter || f.Worker.BlockedAt.After(after.ProblemSince) || now.Before(f.Worker.WaitingUntil) {
+	if f.Worker.Busy || now.Sub(after.ProblemSince) < StuckAfter || f.Worker.BlockedAt.After(after.Since) || now.Before(f.Worker.WaitingUntil) {
 		return "", after
 	}
 	after.Told = toldStuck + key
@@ -200,4 +222,31 @@ func problem(pr WatchedPR) (kind, text string) {
 		return "blocked", "GitHub still blocks the merge although its checks passed"
 	}
 	return "", ""
+}
+
+// Review is one submitted review of a PR.
+type Review struct {
+	Author, State, TargetSHA string
+}
+
+// Rereview reports whether every change request that still stands is about an older commit than head. Reviews are oldest
+// first; an author's later verdict replaces their earlier one.
+func Rereview(head string, reviews []Review) bool {
+	latest := map[string]Review{}
+	for _, r := range reviews {
+		if r.State == ReviewApproved || r.State == ReviewChangesRequested {
+			latest[r.Author] = r
+		}
+	}
+	older := false
+	for _, r := range latest {
+		if r.State != ReviewChangesRequested {
+			continue
+		}
+		if r.TargetSHA == "" || r.TargetSHA == head {
+			return false
+		}
+		older = true
+	}
+	return older
 }

@@ -18,6 +18,14 @@ const workerPR = "acme/web#7"
 type countedPRs struct {
 	watchedPRs
 	requests int
+	threads  *ports.WatchedThreads
+}
+
+func (p *countedPRs) FetchWatchedThreads(_ context.Context, refs []domain.PRWatchRef, _ string) (ports.WatchedPRThreads, ports.WatchAllowance, error) {
+	if p.threads == nil {
+		return nil, ports.WatchAllowance{}, nil
+	}
+	return ports.WatchedPRThreads{refs[0].Key(): *p.threads}, ports.WatchAllowance{}, nil
 }
 
 func (p *countedPRs) FetchWatchedPRs(ctx context.Context, refs []domain.PRWatchRef, spend func(ports.WatchAllowance) bool) (ports.WatchedPRs, error) {
@@ -226,6 +234,61 @@ func TestABlockedReportStandsForTheStuckPR(t *testing.T) {
 	r.report(r.worker, domain.ReportStuck, "CI needs a secret I can't set")
 	r.look(time.Minute, 1, "blocked report")
 	r.look(time.Hour, 1, "the PR says nothing new")
+}
+
+func TestABlockedReportBeforeTheProblemWasSeenStandsForIt(t *testing.T) {
+	r := newPRRig(t)
+	r.look(time.Minute, 0, "checks running")
+	r.report(r.worker, domain.ReportStuck, "CI will fail without a secret I can't set")
+	r.look(time.Minute, 1, "blocked report")
+	r.observe(domain.CIFailing, domain.ReviewNone, domain.MergeBlocked)
+	r.look(time.Minute, 1, "red")
+	r.look(time.Hour, 1, "the PR says nothing new")
+}
+
+func TestAWatchOnAWorkersPRIsRefusedWhilePRWatchingIsOff(t *testing.T) {
+	r := newPRRig(t)
+	r.svc = r.followUps()
+	_, err := r.svc.Create(r.ctx, CreateFollowUpInput{SessionID: r.orchestratorID(), PR: workerPR, State: string(domain.PRWatchNeedsUser), Instruction: "x", RequestedBy: domain.FollowUpRequestedByUser})
+	if err == nil || !strings.Contains(err.Error(), "PRs can't be watched now") {
+		t.Fatalf("err = %v, want PR watching unavailable", err)
+	}
+}
+
+func TestARefusedReplacementKeepsTheWatch(t *testing.T) {
+	r := newPRRig(t)
+	r.look(time.Minute, 0, "checks running")
+	watch := r.openPRWatches()[0]
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	r.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 1 })
+	other := watch
+	other.ID, other.RelatedRef, other.MatchEvent, other.CreatedAt = domain.NewFollowUpID(), "acme/web#8", domain.PRWatchClosed, r.now
+	r.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 2 })
+	if _, err := r.store.CreateOrchestratorFollowUp(r.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	r.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 1 })
+	users := watch
+	users.ID, users.RequestedBy, users.CreatedAt = domain.NewFollowUpID(), domain.FollowUpRequestedByUser, r.now
+	if _, err := r.store.AttachNeedsUserWatch(r.ctx, users); err == nil {
+		t.Fatal("replacement was accepted past the limit")
+	}
+	if got := r.followUp(watch.ID).Status; got != domain.FollowUpOpen {
+		t.Fatalf("watch is %s after its replacement was refused, want open", got)
+	}
+}
+
+func TestAnEndedWorkersPRWaitsForItsOpenComments(t *testing.T) {
+	r := newPRRig(t)
+	r.look(time.Minute, 0, "checks running")
+	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
+	r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", CI: ports.WatchedCIPassed,
+		Needs: needs.Facts{Review: needs.ReviewApproved, Merge: needs.MergeMergeable, CommentsUnread: true}}
+	r.github.threads = &ports.WatchedThreads{Actionable: 1, Read: 1, Total: 1}
+	r.look(6*time.Minute, 0, "approved with an open comment")
+	r.github.threads = &ports.WatchedThreads{Read: 1, Total: 1}
+	r.look(6*time.Minute, 1, "the comment is resolved")
+	r.lastWakeHas("It is ready to merge")
 }
 
 func TestANeedOutlivesTheWorker(t *testing.T) {
