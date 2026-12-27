@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { collapseModelVariants, findModelVariant, groupModelsByVendor, modelGroupLabel, pickModelVariant, providerQualifiedChoice, readableModelLabel } from "./model-variants";
 

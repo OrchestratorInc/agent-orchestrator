@@ -9,7 +9,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { CloudCpError, type CloudCpAutomation, type CloudCpAutomationRun, type CloudCpClient, type CloudCpCreateAutomationRequest, type CloudCpUpdateAutomationRequest } from "../lib/cloud-cp";
 import { agentLabel } from "../lib/agent-options";
-import { AUTOMATIONS_FEATURE } from "../lib/cloud-offering";
+import { withQueryFields } from "../lib/query-result";
+import { AUTOMATION_CALLS_FEATURE, AUTOMATIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudMeUserId } from "./useCloudMeUserId";
 import { useCloudOffering } from "./useCloudOffering";
@@ -24,7 +25,7 @@ export type CloudAutomationRun = CloudCpAutomationRun;
 export type CloudAutomation = CloudCpAutomation & { hiddenInFlightRun?: CloudAutomationRun };
 
 /** Harnesses a cloud automation can run: those with a Chat controller, whose opening turn ends the run. */
-export const CLOUD_AUTOMATION_HARNESSES = ["claude-code", "codex", "cursor"] as const;
+export const CLOUD_AUTOMATION_HARNESSES = ["claude-code", "codex", "cursor", "agy"] as const;
 
 export const cloudAutomationsQueryKey = ["cloud-automations"] as const;
 
@@ -92,15 +93,16 @@ async function findHiddenInFlightRun(client: CloudCpClient, orgId: string, autom
 
 /** Whether cloud automations are offered, and the organization and query key they live under. */
 export function useCloudAutomationsScope() {
-	const { client, baseUrl } = useCloudCp();
+	const { client, baseUrl, userId: accountId } = useCloudCp();
 	const offering = useCloudOffering();
 	const orgId = offering.org?.id ?? "";
 	const available = offering.ready && orgId !== "" && offering.features.includes(AUTOMATIONS_FEATURE);
-	return { client, orgId, available, queryKey: [...cloudAutomationsQueryKey, baseUrl, orgId] as const };
+	const calls = available && offering.features.includes(AUTOMATION_CALLS_FEATURE);
+	return { client, orgId, accountId, available, calls, queryKey: [...cloudAutomationsQueryKey, baseUrl, orgId, accountId] as const };
 }
 
 export function useCloudAutomations() {
-	const { client, orgId, available, queryKey } = useCloudAutomationsScope();
+	const { client, orgId, accountId, available, calls, queryKey } = useCloudAutomationsScope();
 	// runAs and createdByUserId are control-plane user ids (GET /me user.id),
 	// not the desktop's sign-in account id, which is the identity provider's.
 	const userId = useCloudMeUserId();
@@ -131,7 +133,7 @@ export function useCloudAutomations() {
 		refetchInterval: (current) => cloudAutomationPollInterval(current.state.data),
 	});
 	/** The signed-in Cloud user's control-plane id, undefined until known: an edit by anyone else makes the automation run as the editor. */
-	return { ...query, available, orgId, userId };
+	return withQueryFields(query, { available, calls, orgId, userId, accountId });
 }
 
 /**
@@ -154,18 +156,20 @@ function useCacheAutomation() {
 }
 
 export function useCreateCloudAutomation() {
-	const { client, orgId } = useCloudAutomationsScope();
+	const { client, orgId, queryKey } = useCloudAutomationsScope();
 	const cache = useCacheAutomation();
 	return useMutation({
+		mutationKey: queryKey,
 		mutationFn: async (body: CloudCpCreateAutomationRequest) => (await client.createAutomation(orgId, body)).automation,
 		onSuccess: cache,
 	});
 }
 
 export function useUpdateCloudAutomation() {
-	const { client, orgId } = useCloudAutomationsScope();
+	const { client, orgId, queryKey } = useCloudAutomationsScope();
 	const cache = useCacheAutomation();
 	return useMutation({
+		mutationKey: queryKey,
 		mutationFn: async ({ id, body }: { id: string; body: CloudCpUpdateAutomationRequest }) => (await client.updateAutomation(orgId, id, body)).automation,
 		onSuccess: cache,
 	});

@@ -5,8 +5,6 @@ package hostupdate
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -29,6 +29,8 @@ const (
 installer="$(mktemp)"
 trap 'rm -f -- "$installer"' EXIT
 curl -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1" -o "$installer"
+# With --retry, curl on macOS 27 exits 0 after a failed download.
+[[ -s "$installer" ]] || exit 1
 shift
 bash "$installer" "$@"`
 	launchdRun = `( sleep 1800; echo "The update took longer than 30 minutes." >&2; kill $$ ) &
@@ -154,7 +156,7 @@ func runCommand(ctx context.Context, name string, args ...string) ([]byte, error
 	out, err := process.CommandContext(ctx, name, args...).Output()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && len(bytes.TrimSpace(exitErr.Stderr)) > 0 {
-		return out, fmt.Errorf("%w: %s", err, bytes.TrimSpace(exitErr.Stderr))
+		return out, errors.Errorf("%w: %s", err, bytes.TrimSpace(exitErr.Stderr))
 	}
 	return out, err
 }

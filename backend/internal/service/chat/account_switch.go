@@ -3,8 +3,8 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -78,7 +78,7 @@ func (s *Service) MarkAccountSwitch(ctx context.Context, id domain.SessionID, ac
 	}
 	detail, err := json.Marshal(map[string]string{"event": AccountSwitchedEvent, "accountId": accountID})
 	if err != nil {
-		return fmt.Errorf("encode account switch: %w", err)
+		return errors.Errorf("encode account switch: %w", err)
 	}
 	return s.store.UpsertActivity(ctx, conversation.ID, turn.ProviderTurnID, domain.ConversationActivity{
 		ID:             s.newID(),

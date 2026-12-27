@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -126,4 +127,9 @@ func TestProtocolPreservesBlockedDiagnosticAndReportsSinkErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	_, err := Start(context.Background(), "", nil, nil)
+	errorstest.RequireOriginStack(t, err, "adapters/agent/fx/herdr")
 }

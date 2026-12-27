@@ -3,7 +3,6 @@
 package shellterm
 
 import (
-	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -15,8 +14,6 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestCueReadinessUsesEffectiveZshEnvironment(t *testing.T) {
@@ -145,30 +142,6 @@ func TestCueReadinessHandsZshBackTheUsersZDOTDIR(t *testing.T) {
 	}
 }
 
-func TestCueCommandPreparesReadinessWithProjectEnvironment(t *testing.T) {
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("ENV", "/daemon/profile")
-	root := t.TempDir()
-	profile := filepath.Join(root, "project.env")
-	rt := newFakeShellRuntime()
-	rt.cueReady = true
-	rt.onCreate = func(cfg ports.RuntimeConfig) {
-		data, err := os.ReadFile(cfg.Env["ENV"])
-		if err != nil || !strings.HasPrefix(string(data), ". "+shellSingleQuote(profile)+"\n") {
-			t.Errorf("readiness profile = %q, error = %v", data, err)
-		}
-	}
-	svc := newTestService(rt, &fakeShellTerminalStore{}, &fakeProjectRootLocator{
-		roots: map[domain.ProjectID]string{"project": root},
-		envs:  map[domain.ProjectID]map[string]string{"project": {"ENV": profile}},
-	})
-	svc.dataDir = t.TempDir()
-	_, err := svc.RunCueCommand(context.Background(), RunCueCommandInput{ProjectID: "project", Command: "pwd"})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestCueReadinessFromInteractiveUnixShell(t *testing.T) {
 	for _, name := range []string{"bash", "zsh", "sh", "fish"} {
 		t.Run(name, func(t *testing.T) {
@@ -283,6 +256,60 @@ func TestCueReadinessFromInteractiveUnixShell(t *testing.T) {
 				time.Sleep(25 * time.Millisecond)
 			}
 			t.Fatalf("%s did not signal at its first prompt", name)
+		})
+	}
+}
+
+func TestCueShellRunsCommandAtFirstPromptWithoutInput(t *testing.T) {
+	for _, name := range []string{"bash", "zsh", "fish"} {
+		t.Run(name, func(t *testing.T) {
+			path, err := exec.LookPath(name)
+			if err != nil {
+				t.Skipf("%s unavailable: %v", name, err)
+			}
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("ZDOTDIR", "")
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+			marker := filepath.Join(home, "ran")
+			dataDir := t.TempDir()
+			argv := []string{path}
+			delivery, err := prepareCueCommand(dataDir, argv, "printf ran > "+shellSingleQuote(marker))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer delivery.cleanup()
+			ready, err := prepareCueShell(dataDir, argv, nil, delivery.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ready.cleanup()
+			if !ready.autorun {
+				t.Fatalf("%s should run the command from its first-prompt hook", name)
+			}
+			cmd := exec.Command(ready.argv[0], ready.argv[1:]...)
+			cmd.Dir = home
+			cmd.Env = append(os.Environ(), "HOME="+home)
+			for key, value := range ready.env {
+				cmd.Env = append(cmd.Env, key+"="+value)
+			}
+			terminal, err := pty.Start(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = cmd.Process.Kill(); _ = terminal.Close(); _ = cmd.Wait() }()
+			go func() { _, _ = io.Copy(io.Discard, terminal) }()
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				if data, _ := os.ReadFile(marker); string(data) == "ran" {
+					if _, err := os.Stat(delivery.file); !os.IsNotExist(err) {
+						t.Fatalf("%s ran the command but left its file behind", name)
+					}
+					return
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			t.Fatalf("%s did not run the command at its first prompt", name)
 		})
 	}
 }

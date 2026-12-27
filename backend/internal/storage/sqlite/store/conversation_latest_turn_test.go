@@ -195,3 +195,90 @@ func TestListFailedLatestTurnsFollowsTheActiveBranch(t *testing.T) {
 		t.Fatalf("a failed turn on an inactive branch was reported: %q", message)
 	}
 }
+
+// A failed latest turn holds the queue whoever authored its prompt (#9794), so
+// the read skips what has not run (queued) or was withdrawn (cancelled) and only
+// a newer turn that ran replaces the answer.
+func TestConversationQueueHeldByFailedTurnReadsTheLatestTurnThatRan(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	held := func() bool {
+		t.Helper()
+		got, err := s.ConversationQueueHeldByFailedTurn(ctx, conversation.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if held() {
+		t.Fatal("empty conversation reported a failed turn holding the queue")
+	}
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "a", "A")
+	if held() {
+		t.Fatal("a turn that has not run reported as a failure holding the queue")
+	}
+	if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "You've hit your usage limit.", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if !held() {
+		t.Fatal("failed latest turn not reported")
+	}
+	// The user's message queued behind it waits; it does not replace the failure.
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "b", "B")
+	if !held() {
+		t.Fatal("a queued turn cleared the failure holding the queue")
+	}
+	if err := s.CancelQueuedTurnByID(ctx, conversation.ID, "turn-b", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if !held() {
+		t.Fatal("a withdrawn queued turn cleared the failure")
+	}
+	// A newer turn that ran and completed releases the queue.
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "c", "C")
+	if err := s.SettleTurnByID(ctx, "turn-c", domain.TurnStateCompleted, "", testNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if held() {
+		t.Fatal("a completed newer turn still reported the old failure")
+	}
+	// Rolling that turn back makes the failure the latest turn again.
+	if _, err := s.RollbackTurns(ctx, conversation.ID, "turn-c", testNow.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !held() {
+		t.Fatal("the failure behind a rolled-back turn was not reported")
+	}
+}
+
+// The read follows the active branch: a failure on a branch the person switched
+// away from does not hold this branch's queue.
+func TestConversationQueueHeldByFailedTurnFollowsTheActiveBranch(t *testing.T) {
+	ctx := context.Background()
+	s, session, conversation := seededChatConversation(t)
+	rootBranch := conversation.ActiveBranchID
+	appendBranchPrompt(t, s, session, conversation, "generation-root", "a", "A")
+	if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateCompleted, "", testNow); err != nil {
+		t.Fatal(err)
+	}
+	child := domain.ConversationBranch{
+		ID: "held-child", ConversationID: conversation.ID, SessionID: session.ID,
+		ProviderConversationID: "thread-held-child", ParentBranchID: rootBranch,
+		ForkAfterTurnID: "turn-a", ForkAfterSequence: 2,
+	}
+	if err := s.CreateConversationBranch(ctx, child, testNow); err != nil {
+		t.Fatal(err)
+	}
+	activateTestBranch(t, s, session, conversation, child.ID, child.ProviderConversationID, "generation-child")
+	appendBranchPrompt(t, s, session, conversation, "generation-child", "b", "B")
+	if err := s.SettleTurnByID(ctx, "turn-b", domain.TurnStateFailed, "You've hit your usage limit.", testNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ConversationQueueHeldByFailedTurn(ctx, conversation.ID); err != nil || !got {
+		t.Fatalf("failure on the active branch = %v, %v, want it to hold the queue", got, err)
+	}
+	activateTestBranch(t, s, session, conversation, rootBranch, "thread-root", "generation-root-2")
+	if got, err := s.ConversationQueueHeldByFailedTurn(ctx, conversation.ID); err != nil || got {
+		t.Fatalf("failure on an inactive branch = %v, %v, want it ignored", got, err)
+	}
+}

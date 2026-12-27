@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import {
@@ -95,6 +96,11 @@ describe("cloudChatStartingInPlace", () => {
 		// A session being deleted or archived is going away, not getting ready.
 		expect(cloudChatStartingInPlace(freestyleChat("deleted", "stopped"))).toBe(false);
 		expect(cloudChatStartingInPlace(freestyleChat("deleted", "running"))).toBe(false);
+	});
+
+	it("holds a boat Chat session on its conversation as it does a Freestyle one", () => {
+		const boat = freestyleChat("running", "provisioning");
+		expect(cloudChatStartingInPlace({ ...boat, cloud: { ...boat.cloud!, sandboxProvider: "boat" } })).toBe(true);
 	});
 
 	it("leaves other providers and terminal sessions to the startup screen", () => {

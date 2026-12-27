@@ -23,6 +23,15 @@ const plan: ConversationPlan = {
 };
 
 describe("TurnPlan", () => {
+	it("renders a plan's explanation and steps as markdown, so code and file names read as chips", () => {
+		const { container } = render(
+			<TurnPlan plan={{ explanation: "Rename `total` in `src/cart-page.ts`.", steps: [{ text: "Run `npm test`", status: "pending" }] }} />,
+		);
+		expect(container.querySelector("code")?.textContent).toBe("total");
+		expect(container.querySelector("[data-named-path=\"file\"]")?.textContent).toContain("src/cart-page.ts");
+		expect([...container.querySelectorAll("code")].map((code) => code.textContent)).toContain("npm test");
+	});
+
 	it("renders the steps as a list with the plan's own explanation", () => {
 		render(<TurnPlan plan={plan} />);
 		expect(screen.getByRole("list")).toBeInTheDocument();

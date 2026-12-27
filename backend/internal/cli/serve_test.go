@@ -168,6 +168,10 @@ func TestDaemonExitedErrorNamesDataDirLock(t *testing.T) {
 }
 
 func TestServeEnvTelemetry(t *testing.T) {
+	previousKey := servePostHogKey
+	servePostHogKey = "phc_test"
+	t.Cleanup(func() { servePostHogKey = previousKey })
+	t.Setenv("AO_TELEMETRY_REMOTE", "posthog")
 	cases := []struct {
 		name       string
 		base       []string
@@ -217,13 +221,13 @@ func TestTelemetryOptedOutReadsAppMarker(t *testing.T) {
 	}
 }
 
-// The desktop app and `ao serve` must export to the same PostHog project.
+// Source builds must have no production telemetry credentials.
 func TestServePostHogKeyMatchesDesktopApp(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "src", "shared", "posthog-config.ts"))
 	if err != nil {
 		t.Skipf("frontend source not available: %v", err)
 	}
-	if !strings.Contains(string(src), fmt.Sprintf("DEFAULT_POSTHOG_PROJECT_KEY = %q", servePostHogKey)) {
+	if servePostHogKey != "" || !strings.Contains(string(src), `DEFAULT_POSTHOG_PROJECT_KEY = ""`) {
 		t.Fatalf("servePostHogKey differs from DEFAULT_POSTHOG_PROJECT_KEY in posthog-config.ts")
 	}
 }
@@ -1425,5 +1429,37 @@ func TestServeForegroundAlternatingNotReadyAndUnhealthyIsBounded(t *testing.T) {
 	}
 	if waited := h.now.Sub(since); waited < serveReplacementReadyWait-2*serveWatchInterval {
 		t.Fatalf("gave up after %s; it gets %s", waited, serveReplacementReadyWait)
+	}
+}
+
+func TestServeSourceBuildDefaultsToLocalTelemetry(t *testing.T) {
+	previousKey := servePostHogKey
+	servePostHogKey = ""
+	t.Cleanup(func() { servePostHogKey = previousKey })
+	for _, version := range []string{"dev", "1.2.3", "1.2.3-rc.1", "1.2.3-nightly.202612060000"} {
+		env := envMap(serveEnv(nil, 0, false, version))
+		if env["AO_TELEMETRY_REMOTE"] != "off" || env["AO_TELEMETRY_EVENTS"] != "on" {
+			t.Fatalf("source build %s enabled remote export: %v", version, env)
+		}
+	}
+}
+
+func TestServeReleaseDefaultsToLocalTelemetryInCIAndContainers(t *testing.T) {
+	previousKey := servePostHogKey
+	servePostHogKey = "phc_test"
+	t.Cleanup(func() { servePostHogKey = previousKey })
+	t.Setenv("AO_TELEMETRY_REMOTE", "")
+	for _, tc := range []struct{ name, ci, container string }{
+		{"CI", "1", ""},
+		{"container", "0", "podman"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_TELEMETRY_CI", tc.ci)
+			t.Setenv("container", tc.container)
+			env := envMap(serveEnv(nil, 0, false, "1.2.3"))
+			if env["AO_TELEMETRY_REMOTE"] != "off" || env["AO_TELEMETRY_EVENTS"] != "on" {
+				t.Fatalf("want local-only telemetry in %s, got remote=%q events=%q", tc.name, env["AO_TELEMETRY_REMOTE"], env["AO_TELEMETRY_EVENTS"])
+			}
+		})
 	}
 }

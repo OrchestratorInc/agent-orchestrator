@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_INSTALL_METHODS, ONBOARDING_SENTRY_REASONS, onboardingFailureCause, onboardingFailureCode, onboardingInstallMethod, onboardingSentryTarget, parseOnboardingFailureCode } from "./onboarding-failures";
 

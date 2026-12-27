@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
 	buildLinuxAppMenuTemplate,
@@ -207,7 +208,8 @@ describe("macOS top bar commands", () => {
 
 	it("keeps Windows and Linux menus free of the commands", () => {
 		for (const template of [buildWindowsAppMenuTemplate(), buildLinuxAppMenuTemplate()]) {
-			expect(template.some((item) => item.label === "Go" || item.label === "File")).toBe(false);
+			const items = template.flatMap((item) => (Array.isArray(item.submenu) ? item.submenu : []));
+			expect(items.some((item) => item.id !== undefined)).toBe(false);
 		}
 	});
 

@@ -32,7 +32,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useUiStore } from "../stores/ui-store";
 import { applyOptimisticProjectRemovals, clearOptimisticProjectRemoval, isOptimisticallyRemovedProject } from "./optimistic-project-removals";
-import { isRemoveTarget, useRemoveProject } from "./useRemoveProject";
+import { isRemoveTarget, resetRemovalForAddedProject, useRemoveProject } from "./useRemoveProject";
 import { cloudProjectsQueryKey, remoteProjectsQueryKey, remoteSessionsQueryKey, remoteWorkspaceQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKey } from "./useWorkspaceQuery";
 
 const project = (id: string, name: string, extra: Partial<WorkspaceSummary> = {}): WorkspaceSummary => ({
@@ -183,6 +183,15 @@ describe("useRemoveProject", () => {
 
 		await waitFor(() => expect(toasts()[0]).toMatchObject({ title: "Could not remove doomed", tone: "error" }));
 		expect(localIds(queryClient)).toEqual(["proj-1", "proj-2", "proj-3"]);
+
+		queryClient.setQueryData(workspaceQueryKey, [first, last]);
+		queryClient.setQueryData(workspaceQueryKey, serverLocal.map((row) => ({ ...row })));
+		act(() => toasts()[0]?.action?.run());
+		expect(deleteMock).toHaveBeenCalledTimes(1);
+		act(() => resetRemovalForAddedProject("proj-2", "box-a"));
+		expect(toasts()[0]?.action?.label).toBe("Retry");
+		act(() => resetRemovalForAddedProject("proj-2"));
+		expect(toasts()).toHaveLength(0);
 	});
 
 	it("stays removed when the request failed but the teardown finished anyway", async () => {
@@ -306,6 +315,33 @@ describe("useRemoveProject", () => {
 		expect(queryClient.getQueryState(automationsKey)?.isInvalidated).toBe(false);
 		await act(async () => accept({}));
 		await waitFor(() => expect(queryClient.getQueryState(automationsKey)?.isInvalidated).toBe(true));
+	});
+
+	it("reads what is kept again once the daemon has removed a local project, and not before", async () => {
+		const answer = deferred<unknown>();
+		deleteMock.mockImplementationOnce(() => answer.promise);
+		const { queryClient, remove } = setup();
+		queryClient.setQueryData(["kept-artifacts"], []);
+
+		act(() => remove("proj-2"));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalled());
+		expect(queryClient.getQueryState(["kept-artifacts"])?.isInvalidated).toBe(false);
+		serverLocal = [first, last];
+		await act(async () => answer.resolve({ data: { projectId: "proj-2", removedStorageDir: false } }));
+		await waitFor(() => expect(queryClient.getQueryState(["kept-artifacts"])?.isInvalidated).toBe(true));
+	});
+
+	it("reads what is kept again when the request failed but the teardown finished anyway", async () => {
+		deleteMock.mockImplementationOnce(async () => {
+			serverLocal = [first, last];
+			return { error: { message: "Failed to remove project" } };
+		});
+		const { queryClient, remove } = setup();
+		queryClient.setQueryData(["kept-artifacts"], []);
+
+		act(() => remove("proj-2"));
+
+		await waitFor(() => expect(queryClient.getQueryState(["kept-artifacts"])?.isInvalidated).toBe(true));
 	});
 
 	it("leaves the cloud automations alone when a local project is removed", async () => {

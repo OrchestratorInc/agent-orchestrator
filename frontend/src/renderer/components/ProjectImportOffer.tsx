@@ -41,7 +41,7 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 		return (
 			<div className={className}>
 				<div role="status" className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
-					<Check aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+					<Check aria-hidden="true" className="size-icon-sm shrink-0 text-success" />
 					<span className="min-w-0 flex-1 truncate">{t("sessionImport.projectImported", { count: importedCount, project: project.name })}</span>
 					{dismiss}
 				</div>
@@ -54,13 +54,13 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 	return (
 		<div className={cn("animate-in fade-in-0 duration-slow motion-reduce:animate-none", className)}>
 			<div className="flex items-center gap-3 rounded-lg border border-border bg-surface py-1.5 pl-3 pr-1.5">
-				<Download aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+				<Download aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 				<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
 					<span className="whitespace-nowrap text-sm text-foreground">{t("sessionImport.projectOffer", { count: chats.length })}</span>
 					<span className="flex items-center gap-2 text-xs text-muted-foreground">
 						{[...perAgent].map(([harness, count]) => (
 							<span key={harness} className="flex items-center gap-1 whitespace-nowrap">
-								<AgentAvatar className="size-3.5" decorative provider={harness} />
+								<AgentAvatar className="size-icon-sm" decorative provider={harness} />
 								{agentLabel(harness)} {count}
 							</span>
 						))}
@@ -69,8 +69,8 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 				<Button size="sm" variant="quiet" disabled={importing} onClick={() => openProjectImport(projectId)}>
 					{t("sessionImport.review")}
 				</Button>
-				<Button size="sm" variant="primary" disabled={importing} onClick={() => void run(chats.map((chat) => chat.id))}>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importShort")}
+				<Button size="sm" variant="primary" loading={importing} loadingLabel={t("sessionImport.importing")} onClick={() => void run(chats.map((chat) => chat.id))}>
+					{t("sessionImport.importShort")}
 				</Button>
 				{dismiss}
 			</div>

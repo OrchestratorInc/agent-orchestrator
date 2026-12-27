@@ -3,9 +3,9 @@
 package datadirlock
 
 import (
-	"errors"
-	"fmt"
 	"os"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sys/windows"
 )
@@ -42,7 +42,7 @@ func lockError(err error) error {
 	case errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, windows.ERROR_IO_PENDING):
 		return ErrLocked
 	case errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_INVALID_FUNCTION):
-		return fmt.Errorf("%w: %w", ErrUnsupported, err)
+		return errors.Errorf("%w: %w", ErrUnsupported, err)
 	}
 	return err
 }

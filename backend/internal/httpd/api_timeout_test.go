@@ -68,8 +68,15 @@ func (s *timeoutProbeSessionService) Spawn(ctx context.Context, _ ports.SpawnCon
 }
 
 func (s *timeoutProbeSessionService) GetRecord(ctx context.Context, _ domain.SessionID) (domain.SessionRecord, error) {
-	s.previewBudget <- remainingRequestBudget(ctx)
+	if s.previewBudget != nil {
+		s.previewBudget <- remainingRequestBudget(ctx)
+	}
 	return domain.SessionRecord{}, errors.New("probe only")
+}
+
+func (s *timeoutProbeSessionService) ArtifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	rec, err := s.GetRecord(ctx, id)
+	return rec, false, err
 }
 
 // recordBudget is the deadline GetRecord saw. The route has run by the time it
@@ -132,7 +139,7 @@ type timeoutProbeSessionMover struct {
 	budget chan time.Duration
 }
 
-func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _, _ string) ([]sessionsvc.MoveTarget, error) {
+func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _ []string, _ string) ([]sessionsvc.MoveTarget, error) {
 	m.budget <- remainingRequestBudget(ctx)
 	return nil, nil
 }
@@ -190,6 +197,19 @@ func TestAgentBrowserProxyHasNoRequestTimeout(t *testing.T) {
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/sessions/ao-1/agent-browser/ws/cdp", nil))
 	if budget := svc.recordBudget(t); budget != 0 {
 		t.Fatalf("agent browser budget = %s, want no deadline", budget)
+	}
+}
+
+func TestServedFilesHaveNoRequestTimeout(t *testing.T) {
+	svc := &timeoutProbeSessionService{previewBudget: make(chan time.Duration, 1)}
+	router := NewRouterWithControl(config.Config{RequestTimeout: 250 * time.Millisecond}, discardLogger(), nil, APIDeps{Sessions: svc}, ControlDeps{})
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		for _, path := range []string{"preview/files/clip.mp4", "preview/artifacts/clip.mp4", "artifact-files/clip.mp4"} {
+			router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/api/v1/sessions/ao-1/"+path, nil))
+			if budget := svc.recordBudget(t); budget != 0 {
+				t.Errorf("%s %s budget = %s, want no deadline", method, path, budget)
+			}
+		}
 	}
 }
 
@@ -640,33 +660,36 @@ type timeoutProbeDevices struct {
 
 func (d *timeoutProbeDevices) probe(ctx context.Context) { d.budget <- remainingRequestBudget(ctx) }
 
-func (d *timeoutProbeDevices) Install(ctx context.Context, _ domain.SessionID, _ string) (devices.Lease, error) {
+func (d *timeoutProbeDevices) Install(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ devices.InstallRequest) (devices.Installed, error) {
 	d.probe(ctx)
-	return devices.Lease{}, nil
+	return devices.Installed{}, nil
 }
 
-func (d *timeoutProbeDevices) Launch(ctx context.Context, _ domain.SessionID, _ string) (devices.Lease, error) {
+func (d *timeoutProbeDevices) Launch(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ devices.LaunchRequest) (devices.Launched, error) {
 	d.probe(ctx)
-	return devices.Lease{}, nil
+	return devices.Launched{}, nil
 }
 
-func (d *timeoutProbeDevices) Close(ctx context.Context, _ domain.SessionID, _ bool) error {
-	d.probe(ctx)
-	return nil
-}
-
-func (d *timeoutProbeDevices) PressButton(ctx context.Context, _ domain.SessionID, _ string) error {
+func (d *timeoutProbeDevices) Close(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ bool) error {
 	d.probe(ctx)
 	return nil
 }
 
-func (d *timeoutProbeDevices) Lease(domain.SessionID) (devices.Lease, bool) {
+func (d *timeoutProbeDevices) PressButton(ctx context.Context, _ domain.SessionID, _ ports.DevicePlatform, _ string) error {
+	d.probe(ctx)
+	return nil
+}
+
+func (d *timeoutProbeDevices) Lease(domain.SessionID, ports.DevicePlatform) (devices.Lease, bool) {
 	return devices.Lease{}, false
 }
 
-func (d *timeoutProbeDevices) SetAvailable(bool) {}
-
 func (d *timeoutProbeDevices) Status(ctx context.Context) devices.Status {
+	d.probe(ctx)
+	return devices.Status{}
+}
+
+func (d *timeoutProbeDevices) Support(ctx context.Context) devices.Status {
 	d.probe(ctx)
 	return devices.Status{}
 }
@@ -687,6 +710,7 @@ func TestDeviceCommandRoutesOutlastTheRESTBudget(t *testing.T) {
 		{http.MethodPost, "/api/v1/sessions/s-1/device/close", `{"shutdown":true}`, true},
 		{http.MethodPost, "/api/v1/sessions/s-1/device/button", `{"button":"home"}`, true},
 		{http.MethodGet, "/api/v1/devices", "", false},
+		{http.MethodGet, "/api/v1/devices?summary=true", "", false},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
 		req.Header.Set("Content-Type", "application/json")

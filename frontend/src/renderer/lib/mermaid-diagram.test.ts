@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isRenderableDiagram, MAX_DIAGRAM_CHARS, renderMermaidDiagram } from "./mermaid-diagram";
 

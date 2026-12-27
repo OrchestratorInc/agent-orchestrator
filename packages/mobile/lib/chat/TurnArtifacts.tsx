@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewInstance } from "react-native";
 import { turnArtifactVerb, type TurnArtifact } from "../../../shared/artifacts/turn-artifacts";
 import { ArtifactPoster } from "../ArtifactPoster";
 import type { SessionArtifact } from "../artifacts";
@@ -101,7 +101,7 @@ export function TurnArtifacts({ artifacts, source }: { artifacts: TurnArtifact<S
  * while another screen covers the chat.
  */
 function useInChatView() {
-	const ref = useRef<View>(null);
+	const ref = useRef<ViewInstance>(null);
 	const { height: viewportHeight } = useWindowDimensions();
 	const focused = useIsFocused();
 	const [visible, setVisible] = useState(false);

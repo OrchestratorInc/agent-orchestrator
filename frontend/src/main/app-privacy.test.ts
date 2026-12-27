@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { APP_PRIVACY_SCRIPT, APP_PRIVACY_TIMEOUT_MS, appBundlePath, parseAppPrivacy, readAppPrivacy, requestAppPrivacy } from "./app-privacy";
 

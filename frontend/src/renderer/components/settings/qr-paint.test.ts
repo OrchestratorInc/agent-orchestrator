@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeQr } from "../../lib/qr-matrix";
 import { paintQr, QR_INK, QR_PAPER, quietZonePx } from "./qr-paint";

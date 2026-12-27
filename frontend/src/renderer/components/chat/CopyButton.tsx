@@ -65,9 +65,9 @@ export function CopyButton({
 			className={className}
 		>
 			{copied ? (
-				<Check aria-hidden="true" className={cn(compact ? "size-3.5" : "size-3", "text-success")} />
+				<Check aria-hidden="true" className={cn(compact ? "size-icon-sm" : "size-icon-xs", "text-success")} />
 			) : (
-				<Copy aria-hidden="true" className={compact ? "size-3.5" : "size-3"} />
+				<Copy aria-hidden="true" className={compact ? "size-icon-sm" : "size-icon-xs"} />
 			)}
 			{compact ? null : copied ? copiedLabel : "Copy"}
 		</Button>

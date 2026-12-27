@@ -16,11 +16,11 @@
 
 import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ChevronRight, Loader2, RunKindEdit, RunKindExecute, RunKindFetch, RunKindOther, RunKindRead, RunKindSearch } from "@/components/app-icons";
+import { ChevronRight, Loader2, SpinningIcon, RunKindEdit, RunKindExecute, RunKindFetch, RunKindOther, RunKindRead, RunKindSearch } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { Pressable } from "../ui/pressable";
-import { ActivityRow, ActivityTransition, RevealedChatActivity } from "./ChatTimelineItems";
+import { ActivityRail, ActivityRow, ActivityTransition, RevealedChatActivity } from "./ChatTimelineItems";
 import { useChatEntrance } from "./chat-entrance";
 import {
 	ACTIVITY_SUMMARY_BUTTON_CLASS,
@@ -32,6 +32,7 @@ import { aoActionName, isFailedSpawn, mergeFailedSpawns, summarizeAOActions } fr
 import { activityCommandStep, activityToolStep, isExploratoryTool, type CommandStep } from "./activity-step";
 import { fileChangeFiles, type ConversationActivity } from "../../types/conversation";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { isCanvasActivity, summarizeCanvasRun } from "../../lib/mcp-tool";
 
 export const ActivityRun = memo(function ActivityRun({
 	activities: recorded,
@@ -113,6 +114,7 @@ export const ActivityRun = memo(function ActivityRun({
 			<Pressable
 				onClick={() => updateOverride(disclosureKey ?? "", !open)}
 				aria-expanded={open}
+				data-thread-parent={open ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle", withThumbs && "w-auto min-w-0")}
 			>
 				<RunMark activities={activities} />
@@ -123,22 +125,22 @@ export const ActivityRun = memo(function ActivityRun({
 					<ActivityTransition value={summary} inline enter={entering}>{summary}</ActivityTransition>
 				</span>
 				{nonzeroExits > 0 ? (
-					<span className="activity-row-target text-xs text-muted-foreground/70">
+					<span className="activity-row-target text-xs text-passive">
 						{nonzeroExits} exited
 					</span>
 				) : null}
 				{failed > 0 ? (
-					<span className="text-xs text-muted-foreground">
+					<span className="activity-row-target text-xs text-muted-foreground">
 						{failed} failed
 					</span>
 				) : null}
 				{cancelled > 0 ? (
-					<span className="activity-row-target text-xs text-muted-foreground/70">
+					<span className="activity-row-target text-xs text-passive">
 						{cancelled} stopped
 					</span>
 				) : null}
 				{diffTotals.additions > 0 || diffTotals.deletions > 0 ? (
-					<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/70">
+					<span className="shrink-0 font-mono text-xs tabular-nums text-passive">
 						{diffTotals.additions > 0 ? (
 							<span className="text-success">+{diffTotals.additions}</span>
 						) : null}
@@ -150,14 +152,14 @@ export const ActivityRun = memo(function ActivityRun({
 				) : null}
 				</span>
 				{running ? (
-					<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
+					<SpinningIcon aria-hidden="true" className="size-icon-xs animate-spin text-passive" icon={Loader2} />
 				) : null}
 				{/* Always visible: the line has to read as openable, or a reader who
 				    wants the detail has no reason to think it is there. */}
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+						"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground",
 						open && "rotate-90",
 					)}
 				/>
@@ -174,7 +176,7 @@ export const ActivityRun = memo(function ActivityRun({
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<div className="chat-tree flex flex-col gap-1 pt-1">
+						<ActivityRail className="chat-tree flex flex-col gap-1 pt-1 [--thread-gap:0.25rem] [--thread-lead:0.25rem] [--thread-lead-top:0px]">
 							{subgroups.length === 1
 								? renderActivityRows(subgroups[0]!.activities, nodesByActivityID)
 								: subgroups.map((group) => (
@@ -187,7 +189,7 @@ export const ActivityRun = memo(function ActivityRun({
 											nodesByActivityID={nodesByActivityID}
 										/>
 								  ))}
-						</div>
+						</ActivityRail>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -280,8 +282,7 @@ function renderActivityRows(
 function repeatableLabel(activity: ConversationActivity): string | undefined {
 	if (activity.activityKind !== "command" || activity.status !== "completed") return undefined;
 	const step = activityCommandStep(activity);
-	// A row that shows its command folds only with the same command.
-	return step.command ?? [step.done, step.target].filter(Boolean).join(" ");
+	return [step.done, step.site, step.target].filter(Boolean).join(" ");
 }
 
 type ActivitySubgroupData = { key: string; activities: ConversationActivity[] };
@@ -303,6 +304,7 @@ function activityGroupKey(activity: ConversationActivity): string {
 		return `command:${commandCategory(activity.detail?.command ?? activity.summary)}${parentSuffix}`;
 	}
 	if (activity.activityKind === "mcp_tool") {
+		if (isCanvasActivity(activity)) return `mcp_tool:canvas${parentSuffix}`;
 		return `mcp_tool:${activityToolStep(activity)?.icon ?? "other"}${parentSuffix}`;
 	}
 	if (activity.activityKind === "ao_action") {
@@ -361,6 +363,7 @@ function ActivitySubgroup({
 			<Pressable
 				onClick={() => updateOverride(!open)}
 				aria-expanded={open}
+				data-thread-parent={open ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle", withThumbs && "w-auto min-w-0")}
 			>
 				<RunMark activities={activities} />
@@ -369,7 +372,13 @@ function ActivitySubgroup({
 						{summary}
 					</ActivityTransition>
 				</span>
-				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
+				<ChevronRight
+					aria-hidden="true"
+					className={cn(
+						"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground",
+						open && "rotate-90",
+					)}
+				/>
 			</Pressable>
 			)}
 			</ToolImageThumbsRow>
@@ -382,9 +391,9 @@ function ActivitySubgroup({
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<div className="chat-tree flex flex-col gap-1">
+						<ActivityRail className="chat-tree flex flex-col gap-1 [--thread-gap:0.25rem]">
 							{renderActivityRows(activities, nodesByActivityID)}
-						</div>
+						</ActivityRail>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -406,6 +415,8 @@ function summarizeSubgroup(activities: ConversationActivity[]): string {
 		return `Changed ${files} ${files === 1 ? "file" : "files"}`;
 	}
 	if (first.activityKind === "mcp_tool") {
+		const canvas = summarizeCanvasRun(activities);
+		if (canvas) return canvas;
 		const verb = activities.every(isExploratoryTool) ? "Explored" : "Used";
 		return `${verb} ${activities.length} ${activities.length === 1 ? "tool call" : "tool calls"}`;
 	}
@@ -444,6 +455,10 @@ function summarizeExploration(activities: ConversationActivity[]): string | unde
 				break;
 			case "Found files":
 				kind = step.target ? "find-pattern" : "find";
+				break;
+			case "Searched":
+				if (step.icon !== "web") return undefined;
+				kind = "web-search";
 				break;
 			case "Searched the web":
 			case "Searched the web for":
@@ -506,10 +521,10 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 				aria-expanded={open}
 				className="activity-row-toggle flex min-h-7 w-full select-none items-center gap-2 text-control text-muted-foreground hover:text-foreground"
 			>
-				<span className="font-medium text-foreground/80">Subagent</span>
+				<span className="activity-row-label font-medium text-foreground">Subagent</span>
 				<span>{count} {count === 1 ? "step" : "steps"}</span>
-				{running ? <Loader2 aria-hidden="true" className="size-3 animate-spin" /> : null}
-				<ChevronRight aria-hidden="true" className={cn("size-3 transition-transform", open && "rotate-90")} />
+				{running ? <SpinningIcon aria-hidden="true" className="size-icon-xs animate-spin" icon={Loader2} /> : null}
+				<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform", open && "rotate-90")} />
 			</Pressable>
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -587,7 +602,7 @@ const RUN_KIND_ICON = {
 	other: RunKindOther,
 } as const;
 
-/** What a step did, for its run's mark: a command that shows itself counts as one run. */
+/** What a step did, for its run's mark. */
 function runKind(activity: ConversationActivity): RunKind | undefined {
 	if (activity.activityKind === "file_change") return "edit";
 	if (activity.activityKind === "plan" || activity.activityKind === "reasoning") return undefined;
@@ -595,7 +610,6 @@ function runKind(activity: ConversationActivity): RunKind | undefined {
 		? activityCommandStep(activity)
 		: activity.activityKind === "mcp_tool" ? activityToolStep(activity) : undefined;
 	if (!step) return "other";
-	if (activity.activityKind === "command" && step.command) return "execute";
 	switch (step.icon) {
 		case "read": return "read";
 		case "search": case "find": case "list": return "search";
@@ -626,10 +640,12 @@ function RunMark({ activities }: { activities: readonly ConversationActivity[] }
 		return most;
 	}, [activities]);
 	const Icon = RUN_KIND_ICON[best];
-	return <Icon aria-hidden="true" data-run-kind={best} className="size-3.5 shrink-0 text-muted-foreground/70" />;
+	return <Icon aria-hidden="true" data-run-kind={best} className="activity-row-icon size-icon-sm shrink-0 text-passive" />;
 }
 
 function summarize(activities: ConversationActivity[]): string {
+	const canvas = summarizeCanvasRun(activities);
+	if (canvas) return canvas;
 	let toolCalls = 0;
 	let aoActions = 0;
 	let changedFiles = 0;

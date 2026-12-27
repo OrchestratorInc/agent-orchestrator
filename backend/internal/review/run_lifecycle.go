@@ -2,14 +2,13 @@ package review
 
 import (
 	stdctx "context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1076,7 +1075,7 @@ func (e *Engine) reapOrphan(ctx stdctx.Context, workerID domain.SessionID, revie
 		return err
 	}
 	if !stopped {
-		return fmt.Errorf("reviewer %s: process tree still alive after force-stop", review.ID)
+		return errors.Errorf("reviewer %s: process tree still alive after force-stop", review.ID)
 	}
 	return e.store.ClearReviewerHandleByHarness(ctx, workerID, review.Harness)
 }
@@ -1232,6 +1231,9 @@ func (e *Engine) readoptable(ctx stdctx.Context, run domain.ReviewRun, review do
 		return false
 	}
 	if review.InterfaceMode != domain.ReviewerInterfaceChat && (run.LaunchID == "" || run.LaunchID != review.ReviewerLaunchID) {
+		return false
+	}
+	if review.InterfaceMode != domain.ReviewerInterfaceChat && !e.launcherPolicyCurrent(ctx, review.Harness, review.ReviewerHandleID, review.ReviewerLaunchID) {
 		return false
 	}
 	probe := e.probeReviewer(ctx, review, probes)

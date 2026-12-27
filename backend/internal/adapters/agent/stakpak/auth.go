@@ -3,8 +3,6 @@ package stakpak
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -61,7 +61,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 		return withEnvironmentKey(ctx, status, err)
 	}
 	if runErr != nil {
-		return ports.AgentAuthStatusUnknown, fmt.Errorf("stakpak auth status: %w", runErr)
+		return ports.AgentAuthStatusUnknown, errors.Errorf("stakpak auth status: %w", runErr)
 	}
 	return ports.AgentAuthStatusUnknown, nil
 }
@@ -151,7 +151,7 @@ type stakpakConfig struct {
 func activeProviders(data []byte, profile string, getenv func(string) string) ([]provider, error) {
 	var config stakpakConfig
 	if err := toml.Unmarshal(data, &config); err != nil {
-		return nil, fmt.Errorf("parse stakpak config: %w", err)
+		return nil, errors.Errorf("parse stakpak config: %w", err)
 	}
 	merged := map[string]provider{}
 	for _, name := range []string{"all", profile} {

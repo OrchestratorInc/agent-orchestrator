@@ -1,4 +1,4 @@
-import type { CloudError } from "./errors";
+import { planRefusalMessage, type CloudError } from "./errors";
 import { invalidateCloudPlan } from "./planStore";
 
 // Every request the organization's plan refuses (New task, waking a paused
@@ -20,9 +20,10 @@ export function presentPlanRefusal(error: CloudError, open: (params: PlanSheetPa
 	invalidateCloudPlan();
 	if (now - lastShown < PLAN_SHEET_COOLDOWN_MS) return false;
 	lastShown = now;
+	const message = planRefusalMessage(error);
 	open({
 		...(error.code ? { code: error.code } : {}),
-		...(error.message ? { message: error.message } : {}),
+		...(message ? { message } : {}),
 		...(error.resetsAt ? { resetsAt: error.resetsAt } : {}),
 	});
 	return true;

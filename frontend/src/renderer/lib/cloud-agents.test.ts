@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudCpProviderConnection } from "./cloud-cp";
 import { cloudAgentInfos, connectedCredentialType, credentialModelScope, isCloudHarnessConnected } from "./cloud-agents";
@@ -65,8 +66,8 @@ describe("connectedCredentialType", () => {
 });
 
 describe("cloudAgentInfos", () => {
-	it("offers Claude Code, Codex, Cursor, and OpenCode on cloud", () => {
-		expect(cloudAgentInfos([]).map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode"]);
+	it("offers Claude Code, Codex, Cursor, OpenCode, and Antigravity on cloud", () => {
+		expect(cloudAgentInfos([]).map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode", "agy"]);
 	});
 
 	it("marks an agent ready only when its connection is valid", () => {
@@ -80,6 +81,7 @@ describe("cloudAgentInfos", () => {
 			["codex", "not_ready"],
 			["cursor", "not_ready"],
 			["opencode", "not_ready"],
+			["agy", "not_ready"],
 		]);
 	});
 });
@@ -105,5 +107,15 @@ describe("isCloudHarnessConnected", () => {
 
 	it("is false without connections", () => {
 		expect(isCloudHarnessConnected(undefined, "codex")).toBe(false);
+	});
+});
+
+describe("cloudAgentInfos with custom model endpoints", () => {
+	it("counts a harness with a usable endpoint as ready without its own login", () => {
+		const ready = (infos: ReturnType<typeof cloudAgentInfos>, id: string) => infos.find((info) => info.id === id)?.effectiveReadiness;
+		expect(ready(cloudAgentInfos([]), "claude-code")).toBe("not_ready");
+		expect(ready(cloudAgentInfos([], new Set(["claude-code"])), "claude-code")).toBe("ready");
+		expect(ready(cloudAgentInfos([], new Set(["claude-code"])), "codex")).toBe("not_ready");
+		expect(ready(cloudAgentInfos([connection("codex")], new Set(["claude-code"])), "codex")).toBe("ready");
 	});
 });

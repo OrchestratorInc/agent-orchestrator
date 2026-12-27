@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { formatOrchestratorStartupError } from "./orchestrator-startup-error";
 

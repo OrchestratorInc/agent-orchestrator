@@ -14,7 +14,9 @@ const fixtures = vi.hoisted(() => ({
 	configForHost: vi.fn((_id: string): unknown => null),
 	ping: vi.fn(async (_config: unknown) => {}),
 	phoneOffline: false,
+	v2: false,
 	routeId: "a",
+	routeKey: undefined as string | undefined,
 	forget: vi.fn(),
 	alert: vi.fn(),
 	push: vi.fn(),
@@ -50,7 +52,7 @@ vi.mock("expo-router", async () => {
 			Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton") }),
 		},
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-		useLocalSearchParams: () => ({ id: fixtures.routeId }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId, key: fixtures.routeKey }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
@@ -93,6 +95,8 @@ vi.mock("./store", () => ({
 	}),
 }));
 vi.mock("./haptics", () => ({ haptics: fixtures.haptics }));
+vi.mock("./experiments/store", () => ({ useExperiment: () => fixtures.v2 }));
+vi.mock("./orchestratorMode", () => ({ useOrchestratorMode: () => (fixtures.v2 ? "v2" : "v1") }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("./ui", () => ({ EmptyState: "EmptyState" }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
@@ -125,7 +129,9 @@ beforeEach(() => {
 	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setParams, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
+	fixtures.v2 = false;
 	fixtures.routeId = "a";
+	fixtures.routeKey = undefined;
 	fixtures.followHostId.mockReset();
 	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
 	fixtures.platform.Version = 34;
@@ -171,6 +177,16 @@ describe("a machine's page on iOS", () => {
 		expect(edit.props).toMatchObject({ accessibilityLabel: "Edit Studio Mac", children: "Edit" });
 		act(() => edit.props.onPress());
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/edit", params: { id: "a" } });
+	});
+
+	it("opens orchestrator notifications only on a V2 machine with the experiment on", async () => {
+		await open();
+		expect(queryTestID("environment-orchestrator-notifications-a")).toHaveLength(0);
+		await act(async () => renderer?.unmount());
+		fixtures.v2 = true;
+		await open();
+		act(() => byTestID("environment-orchestrator-notifications-a").props.onPress());
+		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/orchestrators", params: { id: "a" } });
 	});
 
 	// Each new options object sets the header again, and the page re-renders on
@@ -362,6 +378,19 @@ describe("a machine's page on iOS", () => {
 		expect(byTestID("environment-forget-a")).toBeTruthy();
 
 		await act(async () => finishOlder([{ ...a, id: "" }, b]));
+		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+		expect(byTestID("environment-forget-a")).toBeTruthy();
+	});
+
+	// Settings was open while the machine adopted an id, so it opened the page
+	// at the stand-in route: the key it sent finds the machine at its new id.
+	it("finds a machine opened by its key after it adopted an id", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.routeKey = "key-a";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, unidentifiedKey: "key-a" }, b]);
+		fixtures.followHostId.mockImplementation((held: { id: string; unidentifiedKey?: string }) =>
+			held.id !== "" ? held.id : held.unidentifiedKey === "key-a" ? "a" : null);
+		await open();
 		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 		expect(byTestID("environment-forget-a")).toBeTruthy();
 	});

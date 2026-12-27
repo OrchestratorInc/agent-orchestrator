@@ -267,11 +267,12 @@ describe("CreateProjectAgentSheet", () => {
 		expect(screen.getByRole("button", { name: "Create and start" })).toBeDisabled();
 
 		await userEvent.type(screen.getByLabelText("Assignee"), "octocat");
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
 		await userEvent.click(screen.getByRole("button", { name: "Create and start" }));
 
 		await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
 		expect(onSubmit).toHaveBeenCalledWith({
-			trackerIntake: { enabled: true, assignee: "octocat" },
+			trackerIntake: { enabled: true, assignee: "octocat", label: "self-merge-candidate" },
 		});
 	});
 
@@ -289,7 +290,7 @@ describe("CreateProjectAgentSheet", () => {
 		renderSheet();
 		// The compact setup control uses the shared switch styling; descriptive prose is not shown.
 		expect(screen.getByLabelText("Automatically work on assigned issues")).toBeInTheDocument();
-		expect(screen.queryByText(/Auto-spawn worker sessions from matching tracker issues/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Auto-spawn workers from matching tracker issues/)).not.toBeInTheDocument();
 
 		await userEvent.click(screen.getByLabelText("Automatically work on assigned issues"));
 		expect(screen.queryByText("Repository")).not.toBeInTheDocument();

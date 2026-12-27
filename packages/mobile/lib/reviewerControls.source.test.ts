@@ -90,7 +90,7 @@ describe("reviewer control integration", () => {
 	});
 
 	it("only offers open review comments with words to the worker", () => {
-		expect(comments).toContain("onSend={commentCanSend(comment) ? () => void sendOne(comment) : undefined}");
+		expect(comments).toContain("onSend={!readOnly && commentCanSend(comment) ? () => void sendOne(comment) : undefined}");
 		expect(comments).toContain('...(onSend && !sent ? [{ id: "send", label: "Send to agent"');
 	});
 
@@ -125,12 +125,14 @@ describe("reviewer control integration", () => {
 	// A native menu nested in the row's Pressable lost its tap to the row, which
 	// opened the reviewer instead of the menu.
 	it("lays the reviewer's button and menu over its row instead of nesting them", () => {
-		const start = detail.indexOf("onPress={openReviewer} android_ripple=");
+		const start = detail.indexOf("<ReviewerStatusRow ");
 		const end = detail.indexOf("{closedNote ?");
 		expect(start).toBeGreaterThanOrEqual(0);
 		expect(end).toBeGreaterThan(start);
 		const row = detail.slice(start, end);
-		expect(row.indexOf("</Pressable>")).toBeLessThan(row.indexOf("<ItemActionsMenu"));
+		const rowClose = row.indexOf("/>");
+		expect(rowClose).toBeGreaterThan(0);
+		expect(rowClose).toBeLessThan(row.indexOf("<ItemActionsMenu"));
 		expect(detail).toContain('<View style={styles.overlaySlot} pointerEvents="box-none">');
 	});
 
@@ -155,11 +157,11 @@ describe("reviewer control integration", () => {
 	});
 
 	it("merges like desktop: only when ready, fenced to the head commit, after confirmation", () => {
-		expect(detail).toContain("const merge = pr ? mergeReadiness(pr) : undefined;");
-		expect(detail).toContain("await trackPRMerge(mergeKey, () => live.merge(sessionId, pr))");
-		expect(backend).toContain("merge: (_sessionId, pr) => mergeSessionPR(config, pr),");
+		expect(detail).toContain("const merge = pr ? mergeReadiness(pr, now) : undefined;");
+		expect(detail).toContain("await trackPRMerge(mergeKey, async () => { queued = (await live.merge(sessionId, pr, { method })).queued; return { queued }; })");
+		expect(backend).toContain("merge: (_sessionId, pr, options) => mergeSessionPR(config, pr, options),");
 		expect(backend).toContain("await client.mergePullRequest(orgId, sessionId, pr.number, pr.url, pr.headSha);");
-		expect(detail).toContain("This will squash-merge PR #${pr.number} in the remote repository.");
+		expect(detail).toContain('This will ${method === "squash" ? "squash-merge" : method === "rebase" ? "rebase and merge" : "merge"} PR #${pr.number} in the remote repository.');
 	});
 
 	// A raw message can be an engine string or a bare HTTP status; the shared

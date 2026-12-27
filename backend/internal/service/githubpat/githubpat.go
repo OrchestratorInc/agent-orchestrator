@@ -4,14 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -109,7 +109,7 @@ func (s *Service) StoreOAuthToken(_ context.Context, token, refreshToken string,
 // writeLocked persists a record. The caller must hold s.mu.
 func (s *Service) writeLocked(rec storedPAT) error {
 	if err := os.MkdirAll(s.dataDir, 0o700); err != nil {
-		return fmt.Errorf("creating data dir: %w", err)
+		return errors.Errorf("creating data dir: %w", err)
 	}
 	data, err := json.Marshal(rec) //nolint:gosec // G117: storedPAT intentionally persists the OAuth refresh token to a 0600 local file so the daemon can renew the GitHub App token without a user reconnect.
 	if err != nil {
@@ -151,7 +151,7 @@ func (s *Service) loadStoredLocked() (storedPAT, error) {
 		return storedPAT{}, err
 	}
 	if stored.Token == "" {
-		return storedPAT{}, fmt.Errorf("no GitHub token stored")
+		return storedPAT{}, errors.Errorf("no GitHub token stored")
 	}
 	return stored, nil
 }
@@ -243,14 +243,14 @@ func (s *Service) refreshLocked(ctx context.Context, stored storedPAT) (storedPA
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return storedPAT{}, fmt.Errorf("github token refresh: %w", err)
+		return storedPAT{}, errors.Errorf("github token refresh: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
 			return storedPAT{}, ErrInvalidCredentials
 		}
-		return storedPAT{}, fmt.Errorf("github token refresh: status %d", resp.StatusCode)
+		return storedPAT{}, errors.Errorf("github token refresh: status %d", resp.StatusCode)
 	}
 	var out struct {
 		AccessToken           string `json:"access_token"`
@@ -261,13 +261,13 @@ func (s *Service) refreshLocked(ctx context.Context, stored storedPAT) (storedPA
 		ErrorDescription      string `json:"error_description"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return storedPAT{}, fmt.Errorf("github token refresh: decode: %w", err)
+		return storedPAT{}, errors.Errorf("github token refresh: decode: %w", err)
 	}
 	if out.Error != "" {
 		return storedPAT{}, ErrInvalidCredentials
 	}
 	if out.AccessToken == "" {
-		return storedPAT{}, fmt.Errorf("github token refresh: no access token returned")
+		return storedPAT{}, errors.Errorf("github token refresh: no access token returned")
 	}
 	now := s.clock()
 	refreshed := storedPAT{
@@ -306,7 +306,7 @@ func expiryFrom(now time.Time, seconds int, prior time.Time) time.Time {
 func (s *Service) ListRepos(ctx context.Context) ([]Repo, error) {
 	token, err := s.accessToken(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("no GitHub token stored: %w", err)
+		return nil, errors.Errorf("no GitHub token stored: %w", err)
 	}
 	repos, status, err := s.fetchRepos(ctx, token)
 	if err != nil {
@@ -322,7 +322,7 @@ func (s *Service) ListRepos(ctx context.Context) ([]Repo, error) {
 			if errors.Is(rerr, ErrInvalidCredentials) {
 				return nil, ErrInvalidCredentials
 			}
-			return nil, fmt.Errorf("%w: %w", apierr.Unavailable("GITHUB_REFRESH_UNAVAILABLE", "GitHub credential refresh is temporarily unavailable"), rerr)
+			return nil, errors.Errorf("%w: %w", apierr.Unavailable("GITHUB_REFRESH_UNAVAILABLE", "GitHub credential refresh is temporarily unavailable"), rerr)
 		}
 		repos, status, err = s.fetchRepos(ctx, newToken)
 		if err != nil {
@@ -333,7 +333,7 @@ func (s *Service) ListRepos(ctx context.Context) ([]Repo, error) {
 		}
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("github api %d", status)
+		return nil, errors.Errorf("github api %d", status)
 	}
 	return repos, nil
 }
@@ -343,14 +343,14 @@ func (s *Service) ListRepos(ctx context.Context) ([]Repo, error) {
 func (s *Service) fetchRepos(ctx context.Context, token string) ([]Repo, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.apiURL+"/user/repos?per_page=100&sort=updated&direction=desc", http.NoBody)
 	if err != nil {
-		return nil, 0, fmt.Errorf("building request: %w", err)
+		return nil, 0, errors.Errorf("building request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("github api: %w", err)
+		return nil, 0, errors.Errorf("github api: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -359,7 +359,7 @@ func (s *Service) fetchRepos(ctx context.Context, token string) ([]Repo, int, er
 			return nil, resp.StatusCode, nil
 		}
 		body, _ := io.ReadAll(resp.Body)
-		return nil, resp.StatusCode, fmt.Errorf("github api %d: %s", resp.StatusCode, string(body))
+		return nil, resp.StatusCode, errors.Errorf("github api %d: %s", resp.StatusCode, string(body))
 	}
 
 	var raw []struct {
@@ -370,7 +370,7 @@ func (s *Service) fetchRepos(ctx context.Context, token string) ([]Repo, int, er
 		CloneURL      string `json:"clone_url"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("decoding response: %w", err)
+		return nil, resp.StatusCode, errors.Errorf("decoding response: %w", err)
 	}
 
 	repos := make([]Repo, len(raw))

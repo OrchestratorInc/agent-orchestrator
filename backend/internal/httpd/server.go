@@ -2,8 +2,6 @@ package httpd
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
 )
@@ -25,6 +24,7 @@ type Server struct {
 	cfg    config.Config
 	log    *slog.Logger
 	http   *http.Server
+	router http.Handler
 	listen net.Listener
 	// listen6 serves the same router on [::1] at the loopback port; nil when
 	// that address could not be bound (see bindIPv6Loopback).
@@ -52,12 +52,12 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		if !isAddrInUse(err) {
-			return nil, fmt.Errorf("bind %s: %w", cfg.Addr(), err)
+			return nil, errors.Errorf("bind %s: %w", cfg.Addr(), err)
 		}
 		// Configured port is taken by a non-AO process: retry on an ephemeral port.
 		fallback, ferr := net.Listen("tcp", net.JoinHostPort(cfg.Host, "0"))
 		if ferr != nil {
-			return nil, fmt.Errorf("bind %s (in use) and ephemeral fallback: %w", cfg.Addr(), ferr)
+			return nil, errors.Errorf("bind %s (in use) and ephemeral fallback: %w", cfg.Addr(), ferr)
 		}
 		log.Warn("configured port in use; bound an ephemeral port instead",
 			"configured", cfg.Addr(), "bound", fallback.Addr().String())
@@ -71,12 +71,13 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		listen6:           bindIPv6Loopback(cfg, ln, log),
 		shutdownRequested: make(chan struct{}),
 	}
+	srv.router = NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
+		RequestShutdown:      srv.requestShutdown,
+		RequestAgentShutdown: srv.requestAgentShutdown,
+		IPv6Loopback:         srv.listen6 != nil,
+	})
 	srv.http = &http.Server{
-		Handler: NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
-			RequestShutdown:      srv.requestShutdown,
-			RequestAgentShutdown: srv.requestAgentShutdown,
-			IPv6Loopback:         srv.listen6 != nil,
-		}),
+		Handler: loopbackHostGuard(srv.router),
 		// ReadHeaderTimeout guards against slow-loris even on loopback;
 		// per-request body/handler timeouts are applied per-surface.
 		ReadHeaderTimeout: 10 * time.Second,
@@ -123,8 +124,9 @@ func (s *Server) IPv6LoopbackAddr() net.Addr {
 
 // Handler returns the loopback server's built router so the daemon can share
 // the exact same handler instance with the LAN listener (via NewMobileLAN),
-// keeping the loopback and LAN surfaces identical.
-func (s *Server) Handler() http.Handler { return s.http.Handler }
+// keeping the loopback and LAN surfaces identical. It omits loopbackHostGuard:
+// LAN and tunnel requests carry other hosts.
+func (s *Server) Handler() http.Handler { return s.router }
 
 // Run serves until ctx is cancelled (SIGINT/SIGTERM via signal.NotifyContext),
 // then performs a graceful shutdown bounded by cfg.ShutdownTimeout. It writes
@@ -157,7 +159,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		if s.listen6 != nil {
 			_ = s.listen6.Close()
 		}
-		return fmt.Errorf("write run-file: %w", err)
+		return errors.Errorf("write run-file: %w", err)
 	}
 	defer func() {
 		if err := runfile.RemoveIfOwned(s.cfg.RunFilePath, info.PID); err != nil {
@@ -209,7 +211,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 		// The deadline elapsed with connections still open; force them closed.
 		s.log.Warn("graceful shutdown timed out, forcing close", "err", err)
 		_ = s.http.Close()
-		return fmt.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
+		return errors.Errorf("graceful shutdown exceeded %s: %w", s.cfg.ShutdownTimeout, err)
 	}
 
 	s.log.Info("daemon stopped cleanly")

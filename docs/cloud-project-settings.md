@@ -9,7 +9,7 @@ Agents. It owns the draft, inline fields, role rows, approval controls,
 validation, and debounced autosave. Separate adapters load and save through
 the control plane or daemon and provide each project's supported capabilities.
 Local readiness, scratch/workspace fields, orchestrator replacement, Issue
-Intake, session prefix, and Cues retain their existing local behavior. Pending
+Intake, and session prefix retain their existing local behavior. Pending
 writes disable the shared editor, and the dialog waits for completion before
 closing. Save errors retain the draft and allow retry. Model catalogs come
 from the existing agent discovery API, without a local project lookup or a
@@ -79,4 +79,3 @@ it starts when the session next runs. Session `autoInjectReview` controls
 delivery of review feedback to the worker; disabling injection does not disable
 reviews. Issue Intake and session prefix are not
 exposed because the Cloud settings launch path does not consume them.
-Local Cues settings stay in local project settings because Cloud does not consume them.

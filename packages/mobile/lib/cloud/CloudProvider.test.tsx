@@ -5,6 +5,7 @@ import type { CloudMe, CloudOrganization, CloudProject } from "./types";
 
 type Fn = Mock<(...args: any[]) => any>;
 const fixtures = vi.hoisted(() => ({
+	retrying: [] as Array<{ cancelled: () => boolean }>,
 	client: {} as Record<string, Fn>,
 	options: undefined as { onForbidden?: () => void } | undefined,
 	unregister: undefined as unknown as Fn,
@@ -14,6 +15,9 @@ const fixtures = vi.hoisted(() => ({
 	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
 	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
 	signOutOfAccount: undefined as unknown as Fn,
+	permissionGranted: undefined as (() => void) | undefined,
+	savedBoard: null as unknown,
+	saveBoard: undefined as unknown as Fn,
 }));
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -33,10 +37,19 @@ vi.mock("../account", () => ({
 }));
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
+vi.mock("../push", () => ({ onPushPermissionGranted: (listener: () => void) => { fixtures.permissionGranted = listener; return () => {}; } }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
+vi.mock("./cloudBoard", () => ({
+	loadCloudBoard: async () => fixtures.savedBoard,
+	cloudBoardSaver: { schedule: (...args: unknown[]) => fixtures.saveBoard(...args), flush: async () => {} },
+}));
 vi.mock("../forgetLocalState", () => ({ forgetAccountState: (...args: unknown[]) => fixtures.forgetAccountState(...args) }));
 vi.mock("./push", () => ({
 	registerCloudPush: (...args: unknown[]) => fixtures.register(...args),
+	registerCloudPushUntilTaken: (register: () => Promise<unknown>, options: { cancelled: () => boolean }) => {
+		fixtures.retrying.push(options);
+		return register();
+	},
 	unregisterCloudPush: (...args: unknown[]) => fixtures.unregister(...args),
 }));
 vi.mock("./client", async (actual) => ({
@@ -68,11 +81,14 @@ async function mount() {
 const reResolve = () => act(async () => { fixtures.options?.onForbidden?.(); await flush(); });
 
 beforeEach(() => {
+	fixtures.retrying = [];
 	fixtures.unregister = vi.fn(async () => true);
 	fixtures.register = vi.fn(async () => ({ ok: true }));
 	fixtures.forgetDrafts = vi.fn(async () => {});
 	fixtures.forgetAccountState = vi.fn(async () => {});
 	fixtures.signOutOfAccount = vi.fn(async () => {});
+	fixtures.savedBoard = null;
+	fixtures.saveBoard = vi.fn();
 	fixtures.accountState = { kind: "signed-in", account: { id: "u1", email: "u@example.com" } };
 	fixtures.client = {
 		getMe: vi.fn(async () => me("a")),
@@ -91,6 +107,38 @@ afterEach(() => {
 });
 
 describe("CloudProvider", () => {
+	it("draws the account's saved board while sign-in is out, then the reads replace it", async () => {
+		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [{ id: "s0", projectId: "saved-p" }] };
+		let answerMe!: (value: CloudMe) => void;
+		fixtures.client.getMe.mockImplementationOnce(() => new Promise((resolve) => { answerMe = resolve; }));
+		await mount();
+		expect(latest).toMatchObject({ status: "connecting", org: { id: "a" }, projectsLoaded: true, projects: [{ id: "saved-p" }], sessions: [{ id: "s0" }] });
+		// Nothing is saved from the saved board itself.
+		expect(fixtures.saveBoard).not.toHaveBeenCalled();
+
+		await act(async () => { answerMe(me("a")); await flush(); });
+		expect(latest).toMatchObject({ status: "ready", projects: [{ id: "a-p" }], sessions: [] });
+		expect(fixtures.saveBoard).toHaveBeenLastCalledWith(expect.objectContaining({ account: "u1", org: org("a"), projects: [project("a-p", "a")], sessions: [] }));
+	});
+
+	it("drops a saved board of another organization once sign-in resolves", async () => {
+		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("old"), org: org("old"), projects: [project("old-p", "old")], sessions: [] };
+		let answerMe!: (value: CloudMe) => void;
+		fixtures.client.getMe.mockImplementationOnce(() => new Promise((resolve) => { answerMe = resolve; }));
+		await mount();
+		expect(latest?.org?.id).toBe("old");
+		await act(async () => { answerMe(me("a")); await flush(); });
+		expect(latest).toMatchObject({ org: { id: "a" }, projects: [{ id: "a-p" }] });
+	});
+
+	it("leaves the live workspace alone when the saved board is read after it", async () => {
+		let readBoard!: (value: unknown) => void;
+		fixtures.savedBoard = new Promise((resolve) => { readBoard = resolve; });
+		await mount();
+		await act(async () => { readBoard({ account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [] }); await flush(); });
+		expect(latest?.projects).toEqual([project("a-p", "a")]);
+	});
+
 	it("drops the old organization's projects, and its loads still out, when it resolves to another", async () => {
 		await mount();
 		expect(latest).toMatchObject({ status: "ready", org: { id: "a" }, projects: [{ id: "a-p" }] });
@@ -175,6 +223,15 @@ describe("CloudProvider", () => {
 		await act(async () => { await latest!.refreshProjects(); await flush(); });
 		await act(async () => { failA.forEach((reject) => reject(new Error("offline"))); await readA; await flush(); });
 		expect(latest).toMatchObject({ projectsError: null, error: null, projects: [{ id: "a-p" }] });
+	});
+
+	it("keeps why the connections did not load until they do, whatever else is read since", async () => {
+		fixtures.client.listProviderConnections.mockRejectedValueOnce(new Error("offline"));
+		await mount();
+		await act(async () => { await latest!.refreshSessions(); await flush(); });
+		expect(latest).toMatchObject({ error: null, connectionsLoaded: false, connectionsError: expect.any(String) });
+		await act(async () => { await latest!.refresh(); await flush(); });
+		expect(latest).toMatchObject({ connectionsLoaded: true, connectionsError: null });
 	});
 
 	it("reads the projects again when a polled session names one it hasn't read, once per project", async () => {
@@ -267,6 +324,100 @@ describe("CloudProvider", () => {
 		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
 	});
 
+	// Notifications just allowed in Settings, or a choice Cloud didn't take:
+	// a refresh registers again, as connecting does.
+	it("registers with Cloud again on refresh", async () => {
+		await mount();
+		const before = fixtures.register.mock.calls.length;
+		await act(async () => { await latest!.refresh(); await flush(); });
+		expect(fixtures.register.mock.calls.length).toBe(before + 1);
+	});
+
+	it("doesn't register with Cloud for a refresh that finishes after sign-out", async () => {
+		await mount();
+		let release!: () => void;
+		fixtures.client.listSessions.mockImplementation(() => new Promise((resolve) => { release = () => resolve(page([])); }));
+		const before = fixtures.register.mock.calls.length;
+		let refreshed!: Promise<void>;
+		await act(async () => { refreshed = latest!.refresh(); await flush(); });
+		await act(async () => { await latest!.signOut(); await flush(); });
+		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
+		await act(async () => { release(); await refreshed; await flush(); });
+		expect(fixtures.register.mock.calls.length).toBe(before);
+	});
+
+	it("stops a registration not yet sent once Cloud is muted", async () => {
+		const { setHostMuted, resetNotificationPreferencesForTests } = await import("../notificationPreferences");
+		const seen: Array<{ cancelled?: () => boolean }> = [];
+		fixtures.register.mockImplementation(async (_client: unknown, options: { cancelled?: () => boolean }) => {
+			seen.push(options);
+			return { ok: true };
+		});
+		try {
+			await mount();
+			expect(seen[0]?.cancelled?.()).toBe(false);
+			await act(async () => { setHostMuted("orchestrator-cloud", true); await flush(); });
+			expect(seen[0]?.cancelled?.()).toBe(true);
+			expect(seen.at(-1)?.cancelled?.()).toBe(false);
+		} finally {
+			resetNotificationPreferencesForTests();
+		}
+	});
+
+	it("stops a Cloud registration still retrying when the account changes or goes, not when it stays", async () => {
+		fixtures.retrying = [];
+		await mount();
+		// Connecting again would start a newer registration of its own; held, only the account change acts.
+		fixtures.client.getMe.mockImplementation(() => new Promise(() => {}));
+		const run = fixtures.retrying.at(-1)!;
+		await act(async () => { fixtures.accountChanged?.({ id: "u1", email: "u@example.com" }); await flush(); });
+		expect(run.cancelled()).toBe(false);
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(run.cancelled()).toBe(true);
+	});
+
+	it("stops a Cloud registration still retrying when the account signs out", async () => {
+		await mount();
+		const run = fixtures.retrying.at(-1)!;
+		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
+		expect(run.cancelled()).toBe(true);
+	});
+
+	// Push devices belong to the account: a workspace that didn't load still
+	// sends the Cloud mute.
+	it("sends a Cloud mute while the workspace couldn't load", async () => {
+		const { setHostMuted, resetNotificationPreferencesForTests } = await import("../notificationPreferences");
+		fixtures.client.getMe.mockImplementation(async () => { throw new Error("offline"); });
+		try {
+			await mount();
+			expect(latest!.status).toBe("error");
+			const before = fixtures.register.mock.calls.length;
+			await act(async () => { setHostMuted("orchestrator-cloud", true); await flush(); });
+			expect(fixtures.register.mock.calls.length).toBe(before + 1);
+		} finally {
+			resetNotificationPreferencesForTests();
+		}
+	});
+
+	// Sign-out stopped the Cloud sync; staying signed in, it starts again, so a
+	// mute the removal didn't land is still tried until Cloud takes it.
+	it("starts the Cloud sync again when sign-out couldn't remove the registration", async () => {
+		await mount();
+		const before = fixtures.register.mock.calls.length;
+		fixtures.unregister.mockImplementation(async () => false);
+		await act(async () => { await expect(latest!.signOut()).rejects.toBeInstanceOf(CloudPushRemovalError); await flush(); });
+		expect(fixtures.register.mock.calls.length).toBe(before + 1);
+	});
+
+	it("doesn't start the Cloud sync again for an expired session, or after signing out", async () => {
+		await mount();
+		const before = fixtures.register.mock.calls.length;
+		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+		await act(async () => { await expect(latest!.signOut()).rejects.toBeInstanceOf(CloudPushRemovalError); await flush(); });
+		await act(async () => { await latest!.signOut({ keepPush: true }); await flush(); });
+		expect(fixtures.register.mock.calls.length).toBe(before);
+	});
+
 	// Connecting registers the phone without waiting for it. Were that request
 	// to land after sign-out removed the registration, the phone would be
 	// registered again and keep getting the old account's notifications.
@@ -323,6 +474,106 @@ describe("CloudProvider", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
 			expect(order).toEqual(["registered", "removed"]);
 			expect(done).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// Muting Cloud starts another registration behind the one still out; that
+	// one was sent, so sign-out still waits for it before removing the device.
+	it("waits for an earlier sent registration when Cloud was muted after it", async () => {
+		const { setHostMuted, resetNotificationPreferencesForTests } = await import("../notificationPreferences");
+		const order: string[] = [];
+		let calls = 0;
+		fixtures.register.mockImplementation((_client: unknown, options: { sending?: () => void }) => {
+			calls++;
+			if (calls > 1) return Promise.resolve({ ok: false, reason: "unavailable" });
+			return new Promise((resolve) => {
+				options.sending?.();
+				setTimeout(() => { order.push("registered"); resolve({ ok: true }); }, 8_000);
+			});
+		});
+		fixtures.unregister.mockImplementation(async () => { order.push("removed"); return true; });
+		vi.useFakeTimers();
+		try {
+			await mount();
+			await act(async () => { setHostMuted("orchestrator-cloud", true); await flush(); });
+			let done = false;
+			void latest!.signOut().then(() => { done = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+			expect(order).toEqual([]);
+			expect(done).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+			expect(order).toEqual(["registered", "removed"]);
+			expect(done).toBe(true);
+		} finally {
+			vi.useRealTimers();
+			resetNotificationPreferencesForTests();
+		}
+	});
+
+	// A permission grant starts another registration, queued behind the
+	// connect's still on its way: sign-out waits for the one already sent, not
+	// only the newest.
+	it("waits for every registration already sent, not only the newest", async () => {
+		const order: string[] = [];
+		fixtures.register.mockImplementationOnce((_client: unknown, options: { sending?: () => void }) => new Promise((resolve) => {
+			options.sending?.();
+			setTimeout(() => { order.push("first registered"); resolve({ ok: true }); }, 8_000);
+		}));
+		fixtures.register.mockImplementationOnce(() => new Promise((resolve) => {
+			setTimeout(() => resolve({ ok: false }), 1_000);
+		}));
+		fixtures.unregister.mockImplementation(async () => { order.push("removed"); return true; });
+		vi.useFakeTimers();
+		try {
+			await mount();
+			await act(async () => { fixtures.permissionGranted?.(); });
+			expect(fixtures.retrying).toHaveLength(2);
+			void latest!.signOut();
+			await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+			expect(order).toEqual(["first registered", "removed"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// A sign-in landing while sign-out waits clears `signingOut`; a registration
+	// started before the sign-out must still see itself cancelled.
+	it("keeps a registration from before sign-out cancelled when a sign-in lands meanwhile", async () => {
+		let cancelled: (() => boolean) | undefined;
+		fixtures.register.mockImplementationOnce((_client: unknown, options: { cancelled: () => boolean }) => {
+			cancelled = options.cancelled;
+			return new Promise(() => {});
+		});
+		vi.useFakeTimers();
+		try {
+			await mount();
+			expect(cancelled?.()).toBe(false);
+			void latest!.signOut();
+			await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await vi.advanceTimersByTimeAsync(0); });
+			expect(cancelled?.()).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// Removal failed and the account stays signed in: the registration this
+	// sign-out stopped is replaced, not lost until the next launch.
+	it("registers again when sign-out stopped a registration and then couldn't remove the phone", async () => {
+		fixtures.register.mockImplementationOnce((_client: unknown, options: { cancelled: () => boolean }) => new Promise((resolve) => {
+			const poll = setInterval(() => { if (options.cancelled()) { clearInterval(poll); resolve({ ok: false }); } }, 100);
+		}));
+		fixtures.unregister.mockImplementation(async () => false);
+		vi.useFakeTimers();
+		try {
+			await mount();
+			expect(fixtures.register).toHaveBeenCalledTimes(1);
+			let failed = false;
+			void latest!.signOut().catch(() => { failed = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+			expect(failed).toBe(true);
+			expect(fixtures.register).toHaveBeenCalledTimes(2);
 		} finally {
 			vi.useRealTimers();
 		}

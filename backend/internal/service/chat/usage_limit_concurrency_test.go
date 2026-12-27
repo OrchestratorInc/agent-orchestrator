@@ -321,10 +321,10 @@ func TestUsageLimitAutoResumeRechecksConsentInRetryTransaction(t *testing.T) {
 	for _, action := range []string{"cancel", "change account", "postpone deadline"} {
 		t.Run(action, func(t *testing.T) {
 			var wrapped *usageLimitAppendHookStore
-			h := newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store {
+			h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
 				wrapped = &usageLimitAppendHookStore{Store: st}
 				return wrapped
-			})
+			}, domain.HarnessCodex)
 			ctx := context.Background()
 			if err := h.st.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderCodex, "account-a", h.now().Add(-time.Minute)); err != nil {
 				t.Fatal(err)

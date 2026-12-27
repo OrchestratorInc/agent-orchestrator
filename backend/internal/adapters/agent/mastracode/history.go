@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	_ "modernc.org/sqlite" // native, read-only local Mastra history
 
@@ -25,7 +25,7 @@ var nativeIDPattern = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F
 
 func openHistory(state nativeState) (*sql.DB, error) {
 	if _, err := os.Stat(state.Database); err != nil {
-		return nil, fmt.Errorf("required native history: %w", err)
+		return nil, errors.Errorf("required native history: %w", err)
 	}
 	u := url.URL{Path: state.Database}
 	return sql.Open("sqlite", "file:"+u.EscapedPath()+"?mode=ro&_pragma=busy_timeout(1000)")
@@ -61,7 +61,7 @@ func validateHistory(ctx context.Context, workspace, id string, mode ports.Permi
 	// functions decode both; treating the persisted blob as JSON text is wrong.
 	err = db.QueryRowContext(probe, `SELECT json_extract(metadata,'$.projectPath'), COALESCE(json_extract(metadata,'$.yolo'),0), COALESCE(json_extract(metadata,'$.escapeAsCancel'),1), (SELECT count(*) FROM mastra_messages WHERE thread_id=mastra_threads.id) FROM mastra_threads WHERE id=?`, id).Scan(&path, &yolo, &escape, &messages)
 	if err != nil {
-		return fmt.Errorf("missing or unreadable native Mastra history: %w", err)
+		return errors.Errorf("missing or unreadable native Mastra history: %w", err)
 	}
 	if !path.Valid || !sameWorkspace(path.String, workspace) || messages == 0 {
 		return errors.New("mastra-code history must belong to this exact workspace and contain real messages")

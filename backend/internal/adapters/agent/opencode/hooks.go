@@ -2,12 +2,13 @@ package opencode
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	_ "embed"
 
@@ -103,35 +104,35 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if _, err := os.Stat(pluginPath); err == nil {
 		managed, err := isAOManagedPlugin(pluginPath)
 		if err != nil {
-			return fmt.Errorf("opencode.GetAgentHooks: %w", err)
+			return errors.Errorf("opencode.GetAgentHooks: %w", err)
 		}
 		if !managed {
-			return fmt.Errorf("opencode.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s — move it so Orchestrator can install its plugin", pluginPath)
+			return errors.Errorf("opencode.GetAgentHooks: refusing to overwrite non-Orchestrator file at %s — move it so Orchestrator can install its plugin", pluginPath)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("opencode.GetAgentHooks: stat plugin: %w", err)
+		return errors.Errorf("opencode.GetAgentHooks: stat plugin: %w", err)
 	}
 	if err := removeManagedPlugin(filepath.Join(filepath.Dir(pluginPath), opencodeV2PluginFileName), opencodeV2PluginSentinel); err != nil {
-		return fmt.Errorf("opencode.GetAgentHooks: remove managed OpenCode 2 plugin: %w", err)
+		return errors.Errorf("opencode.GetAgentHooks: remove managed OpenCode 2 plugin: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(pluginPath), 0o750); err != nil {
-		return fmt.Errorf("opencode.GetAgentHooks: create plugin dir: %w", err)
+		return errors.Errorf("opencode.GetAgentHooks: create plugin dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(pluginPath, []byte(opencodePluginSource), 0o600); err != nil {
-		return fmt.Errorf("opencode.GetAgentHooks: write plugin: %w", err)
+		return errors.Errorf("opencode.GetAgentHooks: write plugin: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(pluginPath), opencodePluginFileName); err != nil {
-		return fmt.Errorf("opencode.GetAgentHooks: gitignore: %w", err)
+		return errors.Errorf("opencode.GetAgentHooks: gitignore: %w", err)
 	}
 	if err := InstallUsingAOSkill(cfg.WorkspacePath); err != nil {
-		return fmt.Errorf("opencode.GetAgentHooks: %w", err)
+		return errors.Errorf("opencode.GetAgentHooks: %w", err)
 	}
 	if err := hookutil.InstallBugTriageSkill(SkillsDir(cfg.WorkspacePath)); err != nil {
-		return fmt.Errorf("opencode.GetAgentHooks: %w", err)
+		return errors.Errorf("opencode.GetAgentHooks: %w", err)
 	}
 	if err := seedPluginDependencyStub(cfg.WorkspacePath); err != nil {
-		return fmt.Errorf("opencode.GetAgentHooks: %w", err)
+		return errors.Errorf("opencode.GetAgentHooks: %w", err)
 	}
 	return nil
 }
@@ -150,7 +151,7 @@ func seedPluginDependencyStub(workspacePath string) error {
 	dir := filepath.Join(workspacePath, opencodePluginDirName)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", dir, err)
+		return errors.Errorf("read %s: %w", dir, err)
 	}
 	stub := hasDependencyStub(dir)
 	foreign := false
@@ -163,7 +164,7 @@ func seedPluginDependencyStub(workspacePath string) error {
 		case opencodePluginSubDir:
 			plugins, err := os.ReadDir(filepath.Join(dir, opencodePluginSubDir))
 			if err != nil {
-				return fmt.Errorf("read %s: %w", filepath.Join(dir, opencodePluginSubDir), err)
+				return errors.Errorf("read %s: %w", filepath.Join(dir, opencodePluginSubDir), err)
 			}
 			for _, plugin := range plugins {
 				if name := plugin.Name(); name != opencodePluginFileName && name != ".gitignore" {
@@ -183,15 +184,15 @@ func seedPluginDependencyStub(workspacePath string) error {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "node_modules"), 0o750); err != nil {
-		return fmt.Errorf("seed opencode node_modules: %w", err)
+		return errors.Errorf("seed opencode node_modules: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(filepath.Join(dir, "package-lock.json"), []byte(dependencyStubLock+"\n"), 0o600); err != nil {
-		return fmt.Errorf("seed opencode package-lock.json: %w", err)
+		return errors.Errorf("seed opencode package-lock.json: %w", err)
 	}
 	// Ignored like every hook file (with what opencode ignores itself), so the
 	// worktree can still be removed.
 	if err := hookutil.EnsureWorkspaceGitignore(dir, "node_modules", "package.json", "package-lock.json", "bun.lock"); err != nil {
-		return fmt.Errorf("seed opencode .gitignore: %w", err)
+		return errors.Errorf("seed opencode .gitignore: %w", err)
 	}
 	return nil
 }
@@ -225,18 +226,18 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	pluginPath := opencodePluginPath(workspacePath)
 	managed, err := isAOManagedPlugin(pluginPath)
 	if err != nil {
-		return fmt.Errorf("opencode.UninstallHooks: %w", err)
+		return errors.Errorf("opencode.UninstallHooks: %w", err)
 	}
 	if managed {
 		if err := os.Remove(pluginPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("opencode.UninstallHooks: remove plugin: %w", err)
+			return errors.Errorf("opencode.UninstallHooks: remove plugin: %w", err)
 		}
 	}
 	if err := UninstallUsingAOSkill(workspacePath); err != nil {
-		return fmt.Errorf("opencode.UninstallHooks: %w", err)
+		return errors.Errorf("opencode.UninstallHooks: %w", err)
 	}
 	if err := hookutil.UninstallBugTriageSkill(SkillsDir(workspacePath)); err != nil {
-		return fmt.Errorf("opencode.UninstallHooks: %w", err)
+		return errors.Errorf("opencode.UninstallHooks: %w", err)
 	}
 	return nil
 }
@@ -253,7 +254,7 @@ func (p *Plugin) AreHooksInstalled(ctx context.Context, workspacePath string) (b
 	}
 	managed, err := isAOManagedPlugin(opencodePluginPath(workspacePath))
 	if err != nil {
-		return false, fmt.Errorf("opencode.AreHooksInstalled: %w", err)
+		return false, errors.Errorf("opencode.AreHooksInstalled: %w", err)
 	}
 	return managed, nil
 }
@@ -282,36 +283,36 @@ func InstallUsingAOSkill(workspacePath string) error {
 	skillDir := opencodeSkillDir(workspacePath)
 	if info, err := os.Stat(skillDir); err == nil {
 		if !info.IsDir() {
-			return fmt.Errorf("refusing to overwrite non-directory at %s — move it so Orchestrator can install using-ao", skillDir)
+			return errors.Errorf("refusing to overwrite non-directory at %s — move it so Orchestrator can install using-ao", skillDir)
 		}
 		managed, err := isAOManagedSkill(workspacePath)
 		if err != nil {
 			return err
 		}
 		if !managed {
-			return fmt.Errorf("refusing to overwrite non-Orchestrator skill at %s — move it so Orchestrator can install using-ao", skillDir)
+			return errors.Errorf("refusing to overwrite non-Orchestrator skill at %s — move it so Orchestrator can install using-ao", skillDir)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("stat skill dir: %w", err)
+		return errors.Errorf("stat skill dir: %w", err)
 	}
 
 	skillsParent := SkillsDir(workspacePath)
 	if err := os.MkdirAll(skillsParent, 0o750); err != nil {
-		return fmt.Errorf("create skills dir: %w", err)
+		return errors.Errorf("create skills dir: %w", err)
 	}
 	// Write ownership before Materialize clobbers using-ao/, so a crash mid-tree
 	// write leaves a marker that allows the next install attempt to recover.
 	if err := hookutil.AtomicWriteFile(opencodeSkillMarkerPath(workspacePath), []byte(opencodeSkillSentinel+"\n"), 0o600); err != nil {
-		return fmt.Errorf("write skill marker: %w", err)
+		return errors.Errorf("write skill marker: %w", err)
 	}
 	if err := skillassets.Materialize(skillDir); err != nil {
-		return fmt.Errorf("materialize using-ao skill: %w", err)
+		return errors.Errorf("materialize using-ao skill: %w", err)
 	}
 	if err := ensureSkillTreeGitignored(skillDir); err != nil {
-		return fmt.Errorf("skill gitignore: %w", err)
+		return errors.Errorf("skill gitignore: %w", err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(skillsParent, opencodeSkillMarkerFile); err != nil {
-		return fmt.Errorf("skill marker gitignore: %w", err)
+		return errors.Errorf("skill marker gitignore: %w", err)
 	}
 	return nil
 }
@@ -333,7 +334,7 @@ func ensureSkillTreeGitignored(skillRoot string) error {
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("walk skill tree: %w", err)
+		return errors.Errorf("walk skill tree: %w", err)
 	}
 	for dir, names := range byDir {
 		if err := hookutil.EnsureWorkspaceGitignore(dir, names...); err != nil {
@@ -354,11 +355,11 @@ func UninstallUsingAOSkill(workspacePath string) error {
 		return nil
 	}
 	if err := os.RemoveAll(opencodeSkillDir(workspacePath)); err != nil {
-		return fmt.Errorf("remove skill dir: %w", err)
+		return errors.Errorf("remove skill dir: %w", err)
 	}
 	markerPath := opencodeSkillMarkerPath(workspacePath)
 	if err := os.Remove(markerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove skill marker: %w", err)
+		return errors.Errorf("remove skill marker: %w", err)
 	}
 	return nil
 }
@@ -371,7 +372,7 @@ func isAOManagedPlugin(path string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", path, err)
+		return false, errors.Errorf("read %s: %w", path, err)
 	}
 	return strings.Contains(string(data), opencodePluginSentinel), nil
 }
@@ -401,7 +402,7 @@ func isAOManagedSkill(workspacePath string) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read skill marker: %w", err)
+		return false, errors.Errorf("read skill marker: %w", err)
 	}
 	return strings.Contains(string(data), opencodeSkillSentinel), nil
 }

@@ -379,10 +379,13 @@ func TestMCPSignInRoutes(t *testing.T) {
 	if status, _ := post(svc, "sign-in/finish", `{"server":"tracker","callbackUrl":"http://127.0.0.1:52136/callback?code=c1"}`); status != http.StatusNoContent {
 		t.Fatalf("finish = %d", status)
 	}
-	if want := []string{"start tracker", "finish tracker http://127.0.0.1:52136/callback?code=c1"}; !slices.Equal(svc.signInCalls, want) {
+	if status, _ := post(svc, "enabled", `{"server":"tracker","enabled":false}`); status != http.StatusNoContent {
+		t.Fatalf("enabled = %d", status)
+	}
+	if want := []string{"start tracker", "finish tracker http://127.0.0.1:52136/callback?code=c1", "enabled tracker false"}; !slices.Equal(svc.signInCalls, want) {
 		t.Fatalf("calls = %v, want %v", svc.signInCalls, want)
 	}
-	for _, path := range []string{"sign-in", "sign-in/finish"} {
+	for _, path := range []string{"sign-in", "sign-in/finish", "enabled"} {
 		if status, body := post(&fakeConversationService{}, path, `{"server":"  "}`); status != http.StatusBadRequest || code(body) != "CHAT_MCP_SERVER_REQUIRED" {
 			t.Fatalf("%s with no server = %d %#v", path, status, body)
 		}
@@ -394,6 +397,7 @@ func TestMCPSignInRoutes(t *testing.T) {
 		chatsvc.ErrMCPSignInUnsupported: {http.StatusConflict, "CHAT_MCP_SIGN_IN_UNSUPPORTED"},
 		chatsvc.ErrMCPSignInAddress:     {http.StatusBadRequest, "CHAT_MCP_SIGN_IN_ADDRESS"},
 		chatsvc.ErrMCPSignInClosed:      {http.StatusConflict, "CHAT_MCP_SIGN_IN_CLOSED"},
+		chatsvc.ErrMCPToggleUnsupported: {http.StatusConflict, "CHAT_MCP_TOGGLE_UNSUPPORTED"},
 	} {
 		status, body := post(&fakeConversationService{signInErr: failure}, "sign-in/finish", `{"server":"tracker","callbackUrl":"x"}`)
 		if status != want.status || code(body) != want.code {

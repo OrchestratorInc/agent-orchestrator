@@ -2,8 +2,9 @@ package usage
 
 import (
 	"context"
-	"errors"
 	"log/slog"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -29,6 +30,9 @@ type queuedHookSignal struct {
 	signal HookSignal
 	// flushed marks a flush point: Run closes it instead of recording.
 	flushed chan struct{}
+	// reactivate makes Run call ReactivateSession for launchID instead.
+	reactivate bool
+	launchID   string
 }
 
 const hookQueueSize = 1024
@@ -83,10 +87,15 @@ func (q *HookQueue) FinalizeSession(
 	return q.next.FinalizeSession(ctx, id, expectedRuntimeLaunchID, expectedSessionRevision)
 }
 
-// ReactivateSession passes through. Lifecycle takes its reactivator from the
-// finalizer, so the queue must provide both.
+// ReactivateSession queues the reactivation, so an agent's launch commit does
+// not wait behind a usage scan while it holds the project's workspace gate.
 func (q *HookQueue) ReactivateSession(ctx context.Context, id domain.SessionID, expectedRuntimeLaunchID string) error {
-	return q.next.ReactivateSession(ctx, id, expectedRuntimeLaunchID)
+	select {
+	case q.signals <- queuedHookSignal{id: id, reactivate: true, launchID: expectedRuntimeLaunchID}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Run records queued signals one at a time until ctx is done.
@@ -101,7 +110,12 @@ func (q *HookQueue) Run(ctx context.Context) {
 				close(item.flushed)
 				continue
 			}
-			err := q.next.RecordHook(ctx, item.id, item.signal)
+			var err error
+			if item.reactivate {
+				err = q.next.ReactivateSession(ctx, item.id, item.launchID)
+			} else {
+				err = q.next.RecordHook(ctx, item.id, item.signal)
+			}
 			if err != nil && ctx.Err() == nil && !errors.Is(err, ErrUsageSessionNotFound) {
 				q.log.Warn("usage hook processing failed", "session", item.id, "event", item.signal.Event, "err", err)
 			}

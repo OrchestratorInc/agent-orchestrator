@@ -2,7 +2,10 @@ import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const capture = vi.hoisted(() => vi.fn(async (_event: string, _props?: unknown) => undefined));
-vi.mock("../../lib/telemetry", () => ({ captureRendererEvent: capture, captureRendererEventOnUnload: vi.fn(() => true) }));
+vi.mock("../../lib/telemetry", () => ({
+	captureRendererEvent: capture,
+	captureRendererEventOnUnload: vi.fn(() => true),
+}));
 vi.mock("../../lib/sentry", () => ({ captureOnboardingFailureToSentry: vi.fn() }));
 const route = vi.hoisted(() => ({ pathname: "/" }));
 vi.mock("@tanstack/react-router", () => ({
@@ -231,21 +234,43 @@ describe("FirstTaskFunnel", () => {
 describe("landAfterSetup", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
-		useUiStore.setState({ createProjectNonce: 0 });
+		capture.mockClear();
+		useUiStore.setState({ createProjectNonce: 0, projectCreationPending: false });
 	});
 
-	it("opens Add Project on Home and starts the funnel", async () => {
-		const navigateHome = vi.fn(async () => undefined);
-		await landAfterSetup(navigateHome, { skipped: false, replay: false });
-		expect(navigateHome).toHaveBeenCalledOnce();
-		expect(useUiStore.getState().createProjectNonce).toBe(1);
-		expect(JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null")).toMatchObject({ step: "project", addProjectOpen: true });
+	it("lands a new install on New session, with the funnel waiting for a project", async () => {
+		const navigate = vi.fn(async (_to: "/" | "/new") => undefined);
+		await landAfterSetup(navigate, { skipped: false, replay: false });
+		expect(navigate).toHaveBeenCalledExactlyOnceWith("/new");
+		expect(useUiStore.getState().createProjectNonce).toBe(0);
+		const stored = JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null");
+		expect(stored).toMatchObject({ step: "project" });
+		expect(stored.addProjectOpen).toBeUndefined();
+	});
+
+	it("gives replays and installs with a project Home with Add Project", async () => {
+		const navigate = vi.fn(async (_to: "/" | "/new") => undefined);
+		await landAfterSetup(navigate, { skipped: false, replay: true });
+		await landAfterSetup(navigate, { skipped: false, replay: false, hasProject: true });
+		expect(navigate.mock.calls).toEqual([["/"], ["/"]]);
+		expect(useUiStore.getState().createProjectNonce).toBe(2);
+		expect(JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null")).toMatchObject({ step: "project", addProjectOpen: true, entry: "dialog" });
+	});
+
+	it("lands on Home without Add Project after an import added projects", async () => {
+		const navigate = vi.fn(async (_to: "/" | "/new") => undefined);
+		await landAfterSetup(navigate, { skipped: false, replay: false, hasProject: true, imported: true });
+		expect(navigate).toHaveBeenCalledExactlyOnceWith("/");
+		expect(useUiStore.getState().createProjectNonce).toBe(0);
+		const stored = JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null");
+		expect(stored).toMatchObject({ step: "project" });
+		expect(stored.addProjectOpen).toBeUndefined();
 	});
 
 	it("only goes Home after Skip setup", async () => {
-		const navigateHome = vi.fn(async () => undefined);
-		await landAfterSetup(navigateHome, { skipped: true, replay: false });
-		expect(navigateHome).toHaveBeenCalledOnce();
+		const navigate = vi.fn(async (_to: "/" | "/new") => undefined);
+		await landAfterSetup(navigate, { skipped: true, replay: false });
+		expect(navigate).toHaveBeenCalledExactlyOnceWith("/");
 		expect(useUiStore.getState().createProjectNonce).toBe(0);
 		expect(window.localStorage.getItem("ao.guidedTour")).toBeNull();
 	});

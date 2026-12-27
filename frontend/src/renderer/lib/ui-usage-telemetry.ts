@@ -5,10 +5,13 @@ import { captureRendererEvent, isAnalyticsOptedOut, isDeniedEvent, telemetryStor
 import {
 	CONTROL_FEATURES,
 	CONTROL_STAT_KEYS,
+	DEAD_CLICK_ZONE_ROWS_MAX,
 	HOVER_CONTROLS,
 	isErrorCode,
 	isShortcutId,
+	isToastMessageKey,
 	isUiControl,
+	isUiZone,
 	RETRY_CONTROLS,
 	SHORTCUT_CONTROLS,
 	SHORTCUT_STAT_KEYS,
@@ -20,6 +23,8 @@ import {
 	type AttachmentSource,
 	type ControlStatKey,
 	type DirectCounter,
+	BROWSER_USAGE_COUNTERS,
+	type BrowserUsageKind,
 	type ErrorKind,
 	type ErrorPresentation,
 	type SendInput,
@@ -30,6 +35,7 @@ import {
 	type SwitchSource,
 	type UiControl,
 	type UiFeature,
+	type UiZone,
 } from "./ui-usage-registry";
 import { isUiSurface, surfaceElementOf, TELEMETRY_SURFACE_ATTRIBUTE, type UiSurface } from "./ui-surfaces";
 
@@ -75,6 +81,7 @@ const ERROR_REPEAT_MS = 5 * 60_000;
 /** A click is not judged dead until a second click of a double-click could have arrived. */
 const DEAD_CLICK_SETTLE_MS = 500;
 const TELEMETRY_ID_SELECTOR = "[data-telemetry-id]";
+const TELEMETRY_ZONE_ATTRIBUTE = "data-telemetry-zone";
 // What a click can land on and still be "doing something". Anything else that
 // also has no pointer cursor is a dead click.
 const INTERACTIVE_SELECTOR = [
@@ -127,6 +134,8 @@ type PersistedState = {
 	surfaces: Partial<Record<UiSurface, SurfaceStats>>;
 	controls: Partial<Record<UiControl, ControlStats>>;
 	shortcuts: Partial<Record<AppShortcutId, ShortcutStats>>;
+	/** Dead clicks that landed in a named zone, keyed `<surface>|<zone>`. */
+	deadZones: Record<string, number>;
 };
 
 /** The click as dispatched; a listener after this one may still prevent its default. */
@@ -151,7 +160,7 @@ function newWindowId(): string {
 }
 
 function freshState(now: number, flushAt = now + FLUSH_MIN_MS + Math.random() * FLUSH_JITTER_MS): PersistedState {
-	return { version: 1, windowId: newWindowId(), windowStartedAt: now, windowFlushAt: flushAt, activeMs: 0, counters: {}, surfaces: {}, controls: {}, shortcuts: {} };
+	return { version: 1, windowId: newWindowId(), windowStartedAt: now, windowFlushAt: flushAt, activeMs: 0, counters: {}, surfaces: {}, controls: {}, shortcuts: {}, deadZones: {} };
 }
 
 function isFiniteNonNegative(value: unknown): value is number {
@@ -173,7 +182,7 @@ function numbersOf<K extends string>(value: unknown, keys: readonly K[]): Partia
 const SURFACE_STATE_KEYS = [...SURFACE_STAT_KEYS, "visible_ms", "focused_ms"] as const;
 
 /** Saved rows with only known names and numeric stats, so a damaged entry cannot stop a flush. */
-function cleanRows(parsed: Partial<PersistedState>): Pick<PersistedState, "counters" | "surfaces" | "controls" | "shortcuts"> {
+function cleanRows(parsed: Partial<PersistedState>): Pick<PersistedState, "counters" | "surfaces" | "controls" | "shortcuts" | "deadZones"> {
 	const counters = (numbersOf(parsed.counters, USAGE_SUMMARY_COUNTERS) ?? {}) as PersistedState["counters"];
 	// A window saved before shortcuts were counted by id (it has no `shortcuts`)
 	// counted every key chord as one. Dropped, so it is never sent as schema 2.
@@ -197,7 +206,18 @@ function cleanRows(parsed: Partial<PersistedState>): Pick<PersistedState, "count
 		const clean = numbersOf(stats, SHORTCUT_STAT_KEYS);
 		if (clean) shortcuts[shortcut] = clean;
 	}
-	return { counters, surfaces, controls, shortcuts };
+	// A window saved before dead clicks named their zone has none.
+	const deadZones: PersistedState["deadZones"] = {};
+	for (const [key, value] of Object.entries(parsed.deadZones ?? {})) {
+		if (deadZoneOf(key) && isFiniteNonNegative(value)) deadZones[key] = value;
+	}
+	return { counters, surfaces, controls, shortcuts, deadZones };
+}
+
+/** The surface and zone of a `<surface>|<zone>` key, when both are known names. */
+function deadZoneOf(key: string): { surface: UiSurface; zone: UiZone } | undefined {
+	const [surface, zone] = key.split("|");
+	return isUiSurface(surface) && isUiZone(zone) ? { surface, zone } : undefined;
 }
 
 function loadState(storage: Pick<Storage, "getItem"> | undefined, now: number): PersistedState {
@@ -616,6 +636,12 @@ export class UiUsageRuntime {
 		if (this.optedOut() || click.event.defaultPrevented || !isDeadClick(click.element, click.x, click.y)) return;
 		this.bumpSurface(click.surface, "dead_click_count");
 		this.bumpCounter("dead_click_count");
+		// The named part of the surface it landed in, if that part is zoned.
+		const zone = click.element.closest(`[${TELEMETRY_ZONE_ATTRIBUTE}]`)?.getAttribute(TELEMETRY_ZONE_ATTRIBUTE);
+		if (!isUiZone(zone)) return;
+		const key = `${click.surface}|${zone}`;
+		if (!(key in this.state.deadZones) && Object.keys(this.state.deadZones).length >= DEAD_CLICK_ZONE_ROWS_MAX) return;
+		this.state.deadZones[key] = (this.state.deadZones[key] ?? 0) + 1;
 	}
 
 	private trackRage(key: unknown, control: UiControl | undefined, surface: UiSurface | undefined, now: number): void {
@@ -710,6 +736,17 @@ export class UiUsageRuntime {
 		if (withAttachment) this.bumpCounter("send_with_attachment_count");
 	}
 
+	/**
+	 * A message already waiting in the queue was steered into the running turn,
+	 * from its row's Steer or the empty chat box's shortcut. It was counted as a
+	 * queued send when it was written, so this is not another send.
+	 */
+	queuedMessageSteered(): void {
+		if (this.optedOut()) return;
+		this.bumpCounter("queued_steer_count");
+		this.featureUsed("steer");
+	}
+
 	attachmentAdded(source: AttachmentSource): void {
 		if (this.optedOut()) return;
 		this.bumpCounter(`attachment_add_${source}_count`);
@@ -719,6 +756,13 @@ export class UiUsageRuntime {
 	draftDiscarded(): void {
 		if (this.optedOut()) return;
 		this.bumpCounter("composer_draft_discarded_count");
+	}
+
+	/** A Browser panel action by a person or an agent. Never its address. */
+	browserUsed(kind: BrowserUsageKind): void {
+		if (this.optedOut()) return;
+		const counter = BROWSER_USAGE_COUNTERS[kind];
+		if (counter) this.bumpCounter(counter);
 	}
 
 	modelChanged(): void {
@@ -747,7 +791,7 @@ export class UiUsageRuntime {
 		if (control) this.bumpControl(control, "shortcut_count");
 	}
 
-	errorShown(kind: ErrorKind, presentation: ErrorPresentation, surface?: UiSurface, errorCode?: string): void {
+	errorShown(kind: ErrorKind, presentation: ErrorPresentation, surface?: UiSurface, errorCode?: string, toastKey?: string): void {
 		if (this.optedOut()) return;
 		const now = this.now();
 		const attributed = surface ?? (this.intent && now - this.intent.at <= ERROR_ATTRIBUTION_MS ? this.intent.surface : undefined);
@@ -757,7 +801,9 @@ export class UiUsageRuntime {
 		// A toast or banner that keeps coming back is counted every time but sent once per few minutes.
 		// Keyed on the code that would actually be sent, so unknown codes share one key.
 		const code = isErrorCode(errorCode) ? errorCode : undefined;
-		const key = `${kind}|${presentation}|${attributed ?? ""}|${code ?? ""}`;
+		// An error toast is named by the catalog key of its title, when it has one.
+		const toast = presentation === "toast" && isToastMessageKey(toastKey) ? toastKey : undefined;
+		const key = `${kind}|${presentation}|${attributed ?? ""}|${code ?? ""}|${toast ?? ""}`;
 		const lastSent = this.lastErrorSentAt.get(key);
 		if (this.errorsInFlight.has(key) || (lastSent !== undefined && now - lastSent < ERROR_REPEAT_MS)) return;
 		// The quiet period starts only once an event actually went out.
@@ -767,6 +813,7 @@ export class UiUsageRuntime {
 			error_kind: kind,
 			...(attributed ? { surface: attributed } : {}),
 			...(code ? { error_code: code } : {}),
+			...(toast ? { toast_key: toast } : {}),
 		}).then((sent) => {
 			this.errorsInFlight.delete(key);
 			if (sent) this.lastErrorSentAt.set(key, this.now());
@@ -836,6 +883,10 @@ export class UiUsageRuntime {
 			for (const key of SHORTCUT_STAT_KEYS) if (stats[key]) row[key] = stats[key];
 			return row;
 		});
+		const dead_click_zones = Object.entries(state.deadZones).flatMap(([key, dead_click_count]) => {
+			const named = deadZoneOf(key);
+			return named && dead_click_count ? [{ ...named, dead_click_count }] : [];
+		});
 		const derived: Record<string, number> = {};
 		for (const surface of ["cmdk", "model_picker", "slash_menu", "mention_menu", "notifications_panel"] as const) {
 			const stats = state.surfaces[surface];
@@ -847,7 +898,8 @@ export class UiUsageRuntime {
 		}
 		return {
 			// 2: shortcut_count counts app shortcuts by id, not every key chord.
-			measurement_schema_version: 2,
+			// 3: dead clicks in a zoned surface name their zone (dead_click_zones), and a queued message steered into the running turn is counted (queued_steer_count).
+			measurement_schema_version: 3,
 			window_id: state.windowId,
 			window_duration_seconds: Math.round((now - state.windowStartedAt) / 1000),
 			active_seconds: Math.round(state.activeMs / 1000),
@@ -857,6 +909,7 @@ export class UiUsageRuntime {
 			surfaces,
 			controls,
 			shortcuts,
+			dead_click_zones,
 		};
 	}
 
@@ -987,13 +1040,16 @@ let runtime: UiUsageRuntime | null = null;
 export const uiUsage = {
 	sessionViewed: (key: string | undefined) => runtime?.sessionViewed(key),
 	messageSent: (input: SendInput, mode: "send" | "steer" | "queue", withAttachment: boolean) => runtime?.messageSent(input, mode, withAttachment),
+	queuedMessageSteered: () => runtime?.queuedMessageSteered(),
 	attachmentAdded: (source: AttachmentSource) => runtime?.attachmentAdded(source),
 	draftDiscarded: () => runtime?.draftDiscarded(),
 	modelChanged: () => runtime?.modelChanged(),
+	browserUsed: (kind: BrowserUsageKind) => runtime?.browserUsed(kind),
 	/** An app shortcut ran: by its chord (reported by main, or the page's own fallback) or from Cmd+K. */
 	shortcutUsed: (id: string, via: ShortcutVia) => runtime?.shortcutUsed(id, via),
 	featureUsed: (feature: UiFeature) => runtime?.featureUsed(feature),
-	errorShown: (kind: ErrorKind, presentation: ErrorPresentation, surface?: UiSurface, errorCode?: string) => runtime?.errorShown(kind, presentation, surface, errorCode),
+	/** `toastKey` is the message-catalog key of an error toast's title; the title itself is never sent. */
+	errorShown: (kind: ErrorKind, presentation: ErrorPresentation, surface?: UiSurface, errorCode?: string, toastKey?: string) => runtime?.errorShown(kind, presentation, surface, errorCode, toastKey),
 	dismissed: (surface: UiSurface) => runtime?.dismissed(surface),
 	/** A navigation the app started for a gesture or Cmd+K, so the next switch or open is attributed to it. */
 	noteIntent: (kind: "cmdk" | "swipe" | "shortcut") => runtime?.noteIntent(kind),
@@ -1097,6 +1153,9 @@ export function startUiUsageTelemetry(): () => void {
 	// Each chord main claims, once per press however many components handle it.
 	// Menu bar items run the same actions but are not reported here.
 	const stopShortcuts = aoBridge.app.onShortcutPressed?.((id) => current.shortcutUsed(id, "key"));
+	// What main sees inside Browser panel tabs: a person's link click, an
+	// agent's navigation, or DevTools opening at a person's request.
+	const stopBrowserUsage = aoBridge.browser.onUsage?.((kind) => current.browserUsed(kind));
 	const onWindowState = () => current.windowStateChanged();
 	const onPageHide = () => current.checkpoint();
 	document.addEventListener("click", onClick, passiveCapture);
@@ -1138,6 +1197,7 @@ export function startUiUsageTelemetry(): () => void {
 		window.clearInterval(checkpoint);
 		window.clearTimeout(flushTimer);
 		stopShortcuts?.();
+		stopBrowserUsage?.();
 		cancelAnimationFrame(hoverFrame);
 		document.removeEventListener("click", onClick, passiveCapture);
 		document.removeEventListener("keydown", onKeyDown, passiveCapture);

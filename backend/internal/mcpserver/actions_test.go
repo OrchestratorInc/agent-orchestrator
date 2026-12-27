@@ -91,6 +91,9 @@ func TestEveryToolRouteIsACatalogAction(t *testing.T) {
 		"pending_respond (input)":    {http.MethodPost, "sessions/{sessionId}/conversation/inputs/{requestId}/resolve"},
 		"session_spawn":              {http.MethodPost, "sessions"},
 		"session_fork":               {http.MethodPost, "sessions/{sessionId}/fork"},
+		"session_restore (read)":     {http.MethodGet, "sessions/{sessionId}"},
+		"session_restore":            {http.MethodPost, "sessions/{sessionId}/restore"},
+		"session_restore (resume)":   {http.MethodPost, "sessions/{sessionId}/resume-agent"},
 		"report":                     {http.MethodPost, "reports"},
 	} {
 		routes[name] = route

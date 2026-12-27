@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { isCommandPaletteEnabled, isDevelopmentBuild, isNightlyBuild, isTeamsEnabled, parseNightlyVersion } from "./build-channel";
+import { isDevelopmentBuild, isNightlyBuild, isTeamsEnabled, parseNightlyVersion } from "./build-channel";
 
 describe("isNightlyBuild", () => {
 	it("detects -nightly. stamps and rejects everything else", () => {
@@ -19,16 +20,6 @@ describe("isDevelopmentBuild", () => {
 		expect(isDevelopmentBuild("development")).toBe(true);
 		expect(isDevelopmentBuild("test")).toBe(false);
 		expect(isDevelopmentBuild("production")).toBe(false);
-	});
-});
-
-describe("isCommandPaletteEnabled", () => {
-	it("is on in dev or nightly, off otherwise", () => {
-		expect(isCommandPaletteEnabled("0.10.3", true)).toBe(true);
-		expect(isCommandPaletteEnabled(undefined, true)).toBe(true);
-		expect(isCommandPaletteEnabled("0.10.4-nightly.202607071200+abc123", false)).toBe(true);
-		expect(isCommandPaletteEnabled("0.10.3", false)).toBe(false);
-		expect(isCommandPaletteEnabled(undefined, false)).toBe(false);
 	});
 });
 

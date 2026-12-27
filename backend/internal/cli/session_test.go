@@ -117,6 +117,7 @@ func sessionJSON(id, project, kind, status string, terminated bool) string {
 	b, _ := json.Marshal(map[string]any{
 		"id":           id,
 		"projectId":    project,
+		"url":          "https://orchestrator.inc/open/session/" + project + "/" + id + "?host=h_1",
 		"kind":         kind,
 		"harness":      "codex",
 		"model":        "gpt-6.1-sol",
@@ -165,6 +166,30 @@ func TestSessionList_ProjectFilterAndDefaultFiltering(t *testing.T) {
 	}
 	if got := log.all(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests = %#v, want %#v", got, want)
+	}
+}
+
+// --mine lists the sessions the calling session started, whatever its kind.
+func TestSessionList_MineScopesToTheCallingSession(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, log := sessionCommandServer(t)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	t.Setenv("AO_SESSION_ID", "demo-2")
+	if _, errOut, err := executeCLI(t, deps, "session", "ls", "--mine"); err != nil {
+		t.Fatalf("session ls --mine failed: %v\nstderr=%s", err, errOut)
+	}
+	if got := log.all(); len(got) == 0 || got[0] != "GET /api/v1/sessions?active=true&parentSessionId=demo-2" {
+		t.Fatalf("requests = %#v, want the first scoped to the calling session", got)
+	}
+
+	if _, _, err := executeCLI(t, deps, "session", "ls", "--mine", "--project", "demo"); err == nil {
+		t.Fatal("--mine with --project was accepted")
+	}
+	t.Setenv("AO_SESSION_ID", "")
+	if _, _, err := executeCLI(t, deps, "session", "ls", "--mine"); err == nil {
+		t.Fatal("--mine outside a session was accepted")
 	}
 }
 
@@ -263,7 +288,8 @@ func TestSessionList_JSONOutputDecodes(t *testing.T) {
 	if len(got.Data) != 1 {
 		t.Fatalf("len(data) = %d, want 1; data=%#v", len(got.Data), got.Data)
 	}
-	if got.Data[0].ID != "demo-1" || got.Data[0].ProjectID != "demo" || got.Data[0].Role != "worker" {
+	if got.Data[0].ID != "demo-1" || got.Data[0].ProjectID != "demo" || got.Data[0].Role != "worker" ||
+		got.Data[0].URL != "https://orchestrator.inc/open/session/demo/demo-1?host=h_1" {
 		t.Fatalf("unexpected JSON entry: %#v", got.Data[0])
 	}
 	// `session get --json` already carries the display name; `ls --json` must too so scripts can tell sessions apart.
@@ -451,9 +477,35 @@ func TestSessionGet_SuccessWithProjectScope(t *testing.T) {
 		!strings.Contains(out, "model: gpt-6.1-sol") || !strings.Contains(out, "effort: high") {
 		t.Fatalf("unexpected get output:\n%s", out)
 	}
-	want := []string{"GET /api/v1/sessions/demo-1"}
+	want := []string{"GET /api/v1/sessions/demo-1", "GET /api/v1/reports?projectId=demo&sessionId=demo-1"}
 	if got := log.all(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests = %#v, want %#v", got, want)
+	}
+}
+
+func TestSessionGet_ShowsTheLatestReport(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/reports" {
+			_, _ = io.WriteString(w, `{"reports":[{"state":"waiting","note":"CI running","createdAt":"2026-12-20T09:00:00Z"},`+
+				`{"state":"done","note":"theme picker works","createdAt":"2026-12-20T10:00:00Z","outputs":[{"kind":"pr_created","reference":"https://example.test/pr/1"}]}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"session":{"id":"demo-1","projectId":"demo","kind":"worker","status":"idle","prs":[]}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "session", "get", "demo-1")
+	if err != nil || !strings.Contains(out, "latest report: done at 2026-12-20T10:00:00Z: theme picker works\n  pr_created: https://example.test/pr/1\n") || strings.Contains(out, "CI running") {
+		t.Fatalf("latest report: err=%v stderr=%s\n%s", err, errOut, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "get", "demo-1", "--json")
+	var got sessionDetailsResponse
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got.LatestReport == nil || got.LatestReport.State != "done" {
+		t.Fatalf("latest report JSON: err=%v\n%s", err, out)
 	}
 }
 
@@ -521,7 +573,7 @@ func TestSessionGet_PrintsArtifactsWithPublicLinks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session get failed: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "artifacts:\n  explainer.html (public link: https://share.test/abc)\n  notes.md\n") {
+	if !strings.Contains(out, "artifacts:\n  explainer.html (share link: https://share.test/abc)\n  notes.md\n") {
 		t.Fatalf("artifacts not listed with their links:\n%s", out)
 	}
 	if strings.Contains(out, "model:") || strings.Contains(out, "effort:") {
@@ -811,6 +863,7 @@ func TestSessionRestore_FailedStartRetries(t *testing.T) {
 			out, _, err = executeCLI(t, deps, "session", "restore", "demo-1")
 			want := []string{
 				"GET /api/v1/sessions/demo-1",
+				"GET /api/v1/reports?projectId=demo&sessionId=demo-1",
 				"GET /api/v1/sessions/demo-1",
 				"POST /api/v1/sessions/demo-1/resume-agent",
 				"GET /api/v1/sessions/demo-1",

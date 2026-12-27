@@ -76,7 +76,7 @@ export function TaskModelPicker({
 	if (agentId === "") {
 		return (
 			<span
-				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit cursor-not-allowed justify-start opacity-50`}
+				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit justify-start opacity-50`}
 				aria-disabled="true"
 				aria-label={t("newTask.model")}
 			>
@@ -215,7 +215,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button type="button" variant="quiet" size="icon-xs" aria-label={t("newTask.modelNotice.icon")} aria-describedby={problemId} className={`shrink-0 cursor-default ${blocking ? "text-destructive hover:text-destructive focus-visible:text-destructive" : "text-warning hover:text-warning focus-visible:text-warning"}`}>
-								<TriangleAlert aria-hidden="true" className="size-3.5" />
+								<TriangleAlert aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top" className="max-w-80">{problem}</TooltipContent>

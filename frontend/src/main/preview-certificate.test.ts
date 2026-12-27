@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { createPrivateKey, createPublicKey, sign, verify, X509Certificate } from "node:crypto";
 import { previewCertificate, trustPreviewCertificate } from "./preview-certificate";

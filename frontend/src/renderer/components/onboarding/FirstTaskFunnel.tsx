@@ -14,6 +14,7 @@ import {
 	skipOnboardingStep,
 	useOnboardingActivation,
 } from "../../lib/onboarding-telemetry";
+import type { OnboardingProjectEntry } from "../../lib/onboarding-telemetry-schema";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 
@@ -56,6 +57,8 @@ const CHAT_ROUTE = /(^|\/)sessions?\/[^/]+|^\/new(\/|$)/;
 // `startedAt`: when setup finished, for the activation window. `replay`:
 // started by a Developer Mode replay, which lasts one launch. `addProjectOpen`:
 // Add Project was opened for the person and they haven't closed it yet.
+// `entry`: where a first project is expected from (the Add Project dialog),
+// for tour_project's `entry`.
 // A per-viewer convenience, so localStorage (the key predates the rename).
 type FunnelState = {
 	step: FunnelStep;
@@ -64,6 +67,7 @@ type FunnelState = {
 	projectId?: string;
 	replay?: boolean;
 	addProjectOpen?: boolean;
+	entry?: Exclude<OnboardingProjectEntry, "other">;
 };
 const STORAGE_KEY = "ao.guidedTour";
 
@@ -91,6 +95,7 @@ function readState(): FunnelState | null {
 			// A run stored before the window was tracked starts it now.
 			startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : Date.now(),
 			projectId: typeof parsed.projectId === "string" ? parsed.projectId : undefined,
+			entry: parsed.entry === "dialog" ? parsed.entry : undefined,
 		};
 	} catch {
 		return null;
@@ -128,7 +133,13 @@ function moveOn(from: FunnelStep, patch: Partial<FunnelState> = {}) {
 	// The project step records where its project came from (a clone, a local
 	// folder, one that was already there).
 	const projectId = patch.projectId;
-	const extra = from === "project" ? { project_source: onboardingProjectSource(projectId, !projectId || !(state.known ?? []).includes(projectId)) } : {};
+	// and how the person got there: the Add Project dialog, or anything else.
+	const extra = from === "project"
+		? {
+			project_source: onboardingProjectSource(projectId, !projectId || !(state.known ?? []).includes(projectId)),
+			entry: state.entry ?? "other",
+		}
+		: {};
 	// A step can end before its view effect runs (restored on a page already
 	// past it), so its view is reported first.
 	ensureOnboardingStepViewed(FUNNEL_STEP[from], VARIANT);
@@ -155,17 +166,34 @@ function expired(run: FunnelState) {
 
 /** Starts measuring from the first step. */
 export function startFirstTaskFunnel({ replay = false, addProjectOpen = false }: { replay?: boolean; addProjectOpen?: boolean } = {}) {
-	setState({ step: "project", known: null, startedAt: Date.now(), ...(replay ? { replay } : {}), ...(addProjectOpen ? { addProjectOpen } : {}) });
+	setState({
+		step: "project",
+		known: null,
+		startedAt: Date.now(),
+		...(replay ? { replay } : {}),
+		...(addProjectOpen ? { addProjectOpen, entry: "dialog" as const } : {}),
+	});
 }
 
 /**
- * Where onboarding lands once its pages are done: Home, with Add Project open
- * and the funnel started. A skipped setup has no harness to run a project's
- * agents with, so it lands on Home without either.
+ * Where onboarding lands once its pages are done. A new install (no project,
+ * no import, not a replay) gets the New session page; replays and installs
+ * that already have a project get Home with Add Project open, unless the
+ * person imported projects during setup: then Home alone, the funnel waiting
+ * for one of them (or a new one) to be opened. A skipped setup has no harness
+ * to run agents with, so it lands on Home with no funnel.
  */
-export async function landAfterSetup(navigateHome: () => Promise<unknown>, { skipped, replay }: { skipped: boolean; replay: boolean }) {
-	await navigateHome();
+export async function landAfterSetup(
+	navigate: (to: "/" | "/new") => Promise<unknown>,
+	{ skipped, replay, hasProject = false, imported = false }: { skipped: boolean; replay: boolean; hasProject?: boolean; imported?: boolean },
+) {
+	const fresh = !skipped && !replay && !hasProject && !imported;
+	await navigate(fresh ? "/new" : "/");
 	if (skipped) return;
+	if (fresh || imported) {
+		startFirstTaskFunnel({ replay });
+		return;
+	}
 	startFirstTaskFunnel({ replay, addProjectOpen: true });
 	useUiStore.getState().requestCreateProject();
 }

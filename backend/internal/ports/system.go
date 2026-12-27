@@ -2,9 +2,10 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"io"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // ExecutableFinder resolves command names against the host PATH. Core

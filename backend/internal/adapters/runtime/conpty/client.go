@@ -6,13 +6,12 @@ package conpty
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net"
 	"syscall"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/inputdelay"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -108,8 +107,7 @@ func clientSendMessage(addr, message string) error {
 
 	// Brief pause before Enter (matches TS: Enter sent as a separate frame).
 	// Skipped for an empty message — an Enter-only nudge has no paste to let
-	// settle, and the pause would only widen the guard-read→Enter window
-	// (mirrors the tmux runtime's enterDelay contract).
+	// settle, and the pause would only widen the guard-read→Enter window.
 	if delay := inputdelay.ForMessage(message, ptyInputEnterDelay); delay > 0 {
 		time.Sleep(delay)
 	}
@@ -334,13 +332,13 @@ func clientKill(addr string) error {
 		if isConnRefused(err) {
 			return nil
 		}
-		return fmt.Errorf("dial pty-host for kill: %w", err)
+		return errors.Errorf("dial pty-host for kill: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(isAliveTimeout))
 	killFrame, _ := EncodeMessage(MsgKillReq, nil) // nil payload, never overflows
 	if _, err := conn.Write(withControl(killFrame)); err != nil {
-		return fmt.Errorf("write pty-host kill request: %w", err)
+		return errors.Errorf("write pty-host kill request: %w", err)
 	}
 	return nil
 }

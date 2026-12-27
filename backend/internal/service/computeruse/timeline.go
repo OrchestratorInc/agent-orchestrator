@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -47,7 +48,7 @@ type TimelineEntry struct {
 	OK        bool           `json:"ok"`
 	Error     string         `json:"error,omitempty"`
 	// RanOn names the other computer the call ran on; empty is this computer.
-	RanOn string `json:"ranOn,omitempty" description:"The other computer the call ran on, chosen under Run computer use on; absent when it ran on this computer."`
+	RanOn string `json:"ranOn,omitempty" description:"The other computer the call ran on; absent when it ran on this computer."`
 	// Screenshots are file names in the session's screenshot folder, oldest
 	// first; ones already pruned are left out on read.
 	Screenshots []string `json:"screenshots" description:"Screenshot file names, served by GET /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}."`

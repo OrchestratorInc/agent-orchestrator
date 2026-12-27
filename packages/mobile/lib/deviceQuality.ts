@@ -120,7 +120,7 @@ function useNetworkType(): NetworkStateType | undefined {
  * belongs to the device, so it goes back to full quality when the screen closes
  * (the daemon does the same when the lease ends).
  */
-export function useDeviceQuality(config: ServerConfig, sessionID: string): { quality: DeviceStreamQuality; report: (stats: DeviceStreamStats) => void } {
+export function useDeviceQuality(config: ServerConfig, sessionID: string, platform?: "ios" | "android"): { quality: DeviceStreamQuality; report: (stats: DeviceStreamStats) => void } {
 	const network = useNetworkType();
 	const ceiling = deviceQualityCeiling(network, config.endpointKind);
 	const state = useRef(initialQualityState(ceiling));
@@ -137,8 +137,8 @@ export function useDeviceQuality(config: ServerConfig, sessionID: string): { qua
 		// Nothing to change until the first connection type is known, and high
 		// is what a fresh stream already is.
 		if (network === undefined && quality === "high") return;
-		void setSessionDeviceQuality(config, sessionID, quality).catch(() => {});
-	}, [config, network, quality, sessionID]);
-	useEffect(() => () => { void setSessionDeviceQuality(config, sessionID, "high").catch(() => {}); }, [config, sessionID]);
+		void setSessionDeviceQuality(config, sessionID, quality, platform).catch(() => {});
+	}, [config, network, platform, quality, sessionID]);
+	useEffect(() => () => { void setSessionDeviceQuality(config, sessionID, "high", platform).catch(() => {}); }, [config, platform, sessionID]);
 	return { quality, report };
 }

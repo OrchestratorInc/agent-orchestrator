@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { ChromeApi } from "./chrome-api";
 import { ConsentManager } from "./consent";

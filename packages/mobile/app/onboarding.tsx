@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigation, useRouter } from "expo-router";
+import { useIsFocused, useNavigation, useRouter } from "expo-router";
 import { Alert, Image, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { loadAccount, signInToAccount, useAccountState } from "../lib/account";
+import { loadAccount, signInToAccount, useAccountState, type Account } from "../lib/account";
 import { syncAccountHosts } from "../lib/accountHosts";
 import { AppSymbol } from "../lib/AppSymbol";
 import { loadHosts } from "../lib/hosts";
+import { shouldOfferPushPrompt } from "../lib/push";
 import { completeOnboarding } from "../lib/onboardingNavigation";
-import { useApp } from "../lib/store";
+import { useAppSelector } from "../lib/store";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { Button, MASCOT_ASPECT } from "../lib/ui";
 import MASCOT from "../assets/mascot.png";
@@ -35,8 +36,9 @@ export default function OnboardingScreen() {
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const navigation = useNavigation();
+	const focused = useIsFocused();
 	const insets = useSafeAreaInsets();
-	const { reloadConfig } = useApp();
+	const reloadConfig = useAppSelector((state) => state.reloadConfig);
 	const { client: cloudClient } = useCloud();
 	// From the account's state: busy only while a sign-in is in front of the
 	// person; back here with one still open in the browser, the button continues it.
@@ -47,10 +49,24 @@ export default function OnboardingScreen() {
 	// sign-in, and bringing its machines in.
 	const running = useRef(false);
 	const [isRunning, setRunning] = useState(false);
+	// The account last taken on to the board from here.
+	const broughtIn = useRef<string | null>(null);
+	// Signed in while this screen is up by anything but its button (an Android
+	// sign-in finished from its browser callback, say): on to the board, once
+	// per account, without asking for a second tap.
+	const signedInId = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account.id : null;
 
 	useEffect(() => {
 		mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingStarted);
 	}, []);
+
+	// Only while this screen is in front: under the scanner or the manual form,
+	// going on to the board would close the pairing under way. Back here, it
+	// carries on. bringIn reads the latest state when it runs.
+	useEffect(() => {
+		if (!focused || !signedInId || running.current || broughtIn.current === signedInId) return;
+		bringIn(loadAccount);
+	}, [focused, signedInId]);
 
 	// The same sign-in as Settings, which an unpaired phone can't reach: the
 	// account's machines come in and the first one opens the board. An account
@@ -61,16 +77,31 @@ export default function OnboardingScreen() {
 			if (waitingForBrowser) void signInToAccount({ resume: true }).catch(() => {});
 			return;
 		}
+		bringIn(async () => (await loadAccount()) ?? (await signInToAccount(waitingForBrowser ? { resume: true } : undefined)));
+	}
+
+	// The account (signing in first, when `load` does), its machines, and on
+	// to the board.
+	function bringIn(load: () => Promise<Account | null>) {
 		running.current = true;
 		setRunning(true);
 		void (async () => {
-			const account = (await loadAccount()) ?? (await signInToAccount(waitingForBrowser ? { resume: true } : undefined));
+			const account = await load();
 			if (!account) return;
+			broughtIn.current = account.id;
 			await syncAccountHosts(account);
 			await reloadConfig();
-			if ((await loadHosts()).length > 0 || await hasCloud()) {
+			const ready = (await loadHosts()).length > 0 || await hasCloud();
+			// Signing in never shows the OS prompt (pairing does), so offer it here
+			// while the phone hasn't answered it yet.
+			const offerPush = ready && await shouldOfferPushPrompt().catch(() => false);
+			// Left for pairing meanwhile: that flow is not cut short, and coming
+			// back here finishes this.
+			if (!navigation.isFocused()) { broughtIn.current = null; return; }
+			if (ready) {
 				mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingCompleted);
-				completeOnboarding(navigation);
+				if (offerPush) router.replace("/allow-notifications");
+				else completeOnboarding(navigation);
 				return;
 			}
 			Alert.alert(
@@ -101,19 +132,21 @@ export default function OnboardingScreen() {
 				<Text style={styles.lede}>Pair with your computer or cloud to watch and steer your agents from anywhere.</Text>
 			</View>
 
-			{/* Where the thumb already is. */}
+			{/* Sign-in leads, where the thumb already is: it brings in every machine
+			    the account has plus Cloud, so most people never need to pair by hand.
+			    Pairing stays one tap below for those without an account. */}
 			<Button
-				title="Connect"
-				icon="link"
-				onPress={() => router.push("/pair?from=onboarding")}
+				title={waitingForBrowser ? "Continue signing in" : "Sign in"}
+				loading={signingIn || (isRunning && !waitingForBrowser)}
+				onPress={signIn}
 				style={styles.cta}
 			/>
 			<Button
-				title={waitingForBrowser ? "Continue signing in" : "Sign in"}
+				title="Connect"
+				icon="link"
 				variant="ghost"
-				loading={signingIn || (isRunning && !waitingForBrowser)}
-				onPress={signIn}
-				style={[styles.cta, styles.signIn]}
+				onPress={() => router.push("/pair?from=onboarding")}
+				style={[styles.cta, styles.secondary]}
 			/>
 		</View>
 	);
@@ -197,7 +230,7 @@ const makeStyles = (t: Theme) =>
 		lede: { ...type.callout, color: t.textSecondary, textAlign: "center", marginTop: space.sm, maxWidth: 300 },
 
 		cta: { alignSelf: "center", width: "100%", maxWidth: 400 },
-		signIn: { marginTop: space.sm },
+		secondary: { marginTop: space.sm },
 	});
 
 export { RouteErrorBoundary as ErrorBoundary } from "../lib/RouteErrorBoundary";

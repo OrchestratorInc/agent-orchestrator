@@ -3,6 +3,7 @@ package skillassets
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -98,6 +99,34 @@ func TestEmbeddedBrowserGuidanceKeepsNetworkCaptureOptional(t *testing.T) {
 	}
 }
 
+func TestEmbeddedLinksGuidanceDocumentsPlaceLinks(t *testing.T) {
+	catalog, err := files.ReadFile("using-ao/SKILL.md")
+	if err != nil {
+		t.Fatalf("read embedded catalog: %v", err)
+	}
+	if !strings.Contains(string(catalog), "[commands/links.md](commands/links.md)") {
+		t.Fatal("using-ao catalog must point at commands/links.md")
+	}
+	body, err := files.ReadFile("using-ao/commands/links.md")
+	if err != nil {
+		t.Fatalf("read embedded links guidance: %v", err)
+	}
+	for _, required := range []string{
+		"ao://settings/{section}",
+		"ao://artifacts",
+		"ao://automations",
+		"ao://projects/{project-id}",
+		"ao://projects/{project-id}/settings/{section}",
+		"#{section-name}",
+		"`agents`",
+		"`mobile`",
+	} {
+		if !strings.Contains(string(body), required) {
+			t.Fatalf("links guidance missing %q:\n%s", required, body)
+		}
+	}
+}
+
 func TestEmbeddedSessionGuidanceDocumentsCanonicalInAppLinks(t *testing.T) {
 	body, err := files.ReadFile("using-ao/commands/session.md")
 	if err != nil {
@@ -138,7 +167,9 @@ func TestEmbeddedSetupGuidanceStartsOrchestratorAndHandsOffInApp(t *testing.T) {
 		"Resume one marked `[exited]`",
 		"ao project set-config <project-id> --default-branch <branch>",
 		"ao session resume-agent <id>",
-		"do not give them `ao` commands to run",
+		"give them an `ao` command only when `command -v ao` finds one",
+		"run `ao skills install`",
+		"Run `ao login`",
 		"ao://sessions/{project-id}/{session-id}",
 	} {
 		if !strings.Contains(text, required) {
@@ -221,9 +252,6 @@ func TestInstall_WritesSkillAndIsIdempotent(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "spawn.md")); err != nil {
 		t.Fatalf("commands/spawn.md missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "cue.md")); err != nil {
-		t.Fatalf("commands/cue.md missing: %v", err)
-	}
 	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "browser.md")); err != nil {
 		t.Fatalf("commands/browser.md missing: %v", err)
 	}
@@ -290,8 +318,11 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 	guidance := strings.Join(strings.Fields(string(body)), " ")
 	for _, want := range []string{
 		"working material, not deliverables",
-		"Do not attach them unless requested or needed to explain an actionable failure",
-		"Summarize validation in the report note",
+		"Register evidence only when the user explicitly requests it as a deliverable",
+		"An orchestrator instruction counts as a user request only when it says the human asked",
+		"needed to explain an actionable failure",
+		"`ao artifact ls <session> --json` for a file with",
+		"attach it with `--artifact` without registering it",
 		"not external publishing authorization",
 		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` shows in the thread as a row naming it, not as the page itself",
 	} {
@@ -337,7 +368,7 @@ func TestArtifactGuidanceTreatsIterationAsRevision(t *testing.T) {
 		"register it once, and add each round to it",
 		"A before/after the user asked to see but not keep goes in the chat thread",
 		"A terminal session has no thread, so it uses the one comparison page above.",
-		"Review visuals nobody asked to see go in the system temp directory",
+		"Keep internal review visuals in the system temp directory",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("artifact guidance missing %q", want)
@@ -356,9 +387,75 @@ func TestArtifactGuidanceUsesPathsThatWorkInLocalSessions(t *testing.T) {
 		t.Fatal("artifact guidance names a variable local sessions do not set")
 	}
 	guidance := strings.Join(strings.Fields(string(body)), " ")
-	for _, want := range []string{"ao artifact add report.html", "`artifact: true` in `html_render`"} {
+	for _, want := range []string{"embed small assets and use relative links for large media", "ao artifact add report.html", "`artifact: true` in `html_render`"} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("artifact guidance missing %q", want)
+		}
+	}
+}
+
+func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
+	skills := filepath.Join(t.TempDir(), "skills")
+	path, err := InstallManaged(skills)
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	skillFile := filepath.Join(path, "SKILL.md")
+	if err := os.WriteFile(skillFile, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallManaged(skills); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if body, err := os.ReadFile(skillFile); err != nil || string(body) == "stale" {
+		t.Fatalf("refresh left SKILL.md stale: err=%v", err)
+	}
+
+	foreign := filepath.Join(t.TempDir(), "skills")
+	mine := filepath.Join(foreign, SkillName, "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallManaged(foreign); err == nil {
+		t.Fatal("install replaced a using-ao folder it did not write")
+	}
+	if body, _ := os.ReadFile(mine); string(body) != "mine" {
+		t.Fatalf("foreign SKILL.md = %q, want it untouched", body)
+	}
+
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(path, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallManaged(skills); err == nil {
+		t.Fatal("install replaced a using-ao folder the user made after removing ours")
+	}
+}
+
+func TestEmbeddedOrchestratorV2CatalogIsScoped(t *testing.T) {
+	body, err := files.ReadFile("using-ao/orchestrator-v2.md")
+	if err != nil {
+		t.Fatalf("read orchestrator-v2.md: %v", err)
+	}
+	text := string(body)
+	for _, link := range regexp.MustCompile(`\]\((commands/[a-z-]+\.md)\)`).FindAllStringSubmatch(text, -1) {
+		if _, err := files.ReadFile("using-ao/" + link[1]); err != nil {
+			t.Errorf("orchestrator-v2.md links missing guide %s", link[1])
+		}
+	}
+	for _, want := range []string{"`spawn`", "`subagent`", "`send`", "`session`", "`follow-up`", "commands/routine.md", "commands/cloud.md", "`add`", "use\nroutines for anything recurring"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("orchestrator-v2.md is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"commands/automation.md", "| `automation`", "| `wake`", "commands/setup.md", "commands/device.md", "commands/task.md"} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("orchestrator-v2.md lists %q, which a V2 orchestrator does not use", unwanted)
 		}
 	}
 }

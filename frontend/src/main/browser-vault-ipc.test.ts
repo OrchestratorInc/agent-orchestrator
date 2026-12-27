@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -36,7 +37,7 @@ describe("vault IPC", () => {
     const { call } = await setup();
     const saved = await call("vault:save", {
       label: "Demo",
-      origins: ["localhost:4173"],
+      origins: ["demo.example.test"],
       username: "alice",
       password: "ipc-secret-pass",
       totpSeed: "JBSWY3DPEHPK3PXP",
@@ -63,6 +64,9 @@ describe("vault IPC", () => {
     await expect(
       call("vault:save", { origins: ["ftp://x"], username: "u", password: "p", allowedProjects: [] }),
     ).rejects.toThrow(/http/i);
+    await expect(
+      call("vault:save", { origins: ["http://localhost:4173"], username: "u", password: "p", allowedProjects: [] }),
+    ).rejects.toThrow(/loopback/i);
   });
 
   it("reports an unavailable keychain instead of storing", async () => {

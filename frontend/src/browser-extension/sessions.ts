@@ -118,7 +118,7 @@ export class SessionTabRegistry {
 		return { logicalId, tabId, tab };
 	}
 
-	async createTab(session: SessionTabs, url: string | undefined): Promise<ActiveTab> {
+	async createTab(session: SessionTabs, url: string | undefined, active = false): Promise<ActiveTab> {
 		let windowId = session.windowId;
 		if (windowId !== undefined) {
 			const windows = await this.chrome.tabs.query({ windowId }).catch(() => []);
@@ -137,7 +137,7 @@ export class SessionTabRegistry {
 			windowId = created.id;
 			tab = created.tabs?.[0];
 		}
-		tab ??= await this.chrome.tabs.create({ url: url ?? "about:blank", active: false, windowId });
+		tab ??= await this.chrome.tabs.create({ url: url ?? "about:blank", active, windowId });
 		if (tab.id === undefined) throw new BridgeError("BROWSER_TARGET_UNAVAILABLE", "Chrome did not create a tab");
 		this.creating.add(tab.id);
 		try {
@@ -172,8 +172,12 @@ export class SessionTabRegistry {
 		return { logicalId, tabId, tab };
 	}
 
-	async select(session: SessionTabs, logicalId: string): Promise<ActiveTab> {
+	async select(session: SessionTabs, logicalId: string, show = false, signal?: AbortSignal): Promise<ActiveTab> {
+		throwIfAborted(signal);
 		const active = await this.tab(session, logicalId);
+		throwIfAborted(signal);
+		if (show) await this.chrome.tabs.update(active.tabId, { active: true });
+		throwIfAborted(signal);
 		session.activeTabId = logicalId;
 		await this.save();
 		return active;
@@ -285,4 +289,8 @@ export class SessionTabRegistry {
 		}
 		await this.save();
 	}
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+	if (signal?.aborted) throw new BridgeError("BROWSER_COMMAND_CANCELED", "Browser command was canceled");
 }

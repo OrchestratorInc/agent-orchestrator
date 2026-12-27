@@ -41,7 +41,7 @@ func newStopCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultStopTimeout, "How long to wait for daemon shutdown")
-	cmd.Flags().BoolVar(&opts.json, "json", false, "Output stop result as JSON")
+	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
 

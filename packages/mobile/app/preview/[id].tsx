@@ -1,23 +1,21 @@
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Platform, StyleSheet, Text, View } from "react-native";
+import { isAppActive } from "../../lib/appStatePoll";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewNavigation } from "react-native-webview";
 import { getPreview } from "../../lib/api";
 import { AppSymbol } from "../../lib/AppSymbol";
-import { AoError } from "../../../shared/telemetry/ao-error";
-import { ApprovalOverlay } from "../../lib/approvals/ApprovalOverlay";
-import { decideApproval, subscribeApprovals } from "../../lib/approvals/localApprovals";
-import type { ApprovalCard, ApprovalDecision } from "../../lib/approvals/types";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { rowDividerWidth } from "../../lib/divider";
 import { heldPreview, hostRouteMatches, machineState } from "../../lib/hostRoute";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useApp, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
 import { toolbarIcon } from "../../lib/toolbarIcon";
@@ -32,12 +30,13 @@ export default function SessionPreviewScreen() {
 }
 
 function SessionPreviewContent() {
-	const { id: rawID, title, hostId: routeHostId, approval: openedApproval } = useLocalSearchParams<{ id: string; title?: string; hostId?: string; approval?: string }>();
+	const { id: rawID, title, hostId: routeHostId } = useLocalSearchParams<{ id: string; title?: string; hostId?: string }>();
 	const sessionID = String(rawID ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
-	const app = useApp();
-	const { config, currentHostId } = app;
+	// Read via useApp() so preview requests queue ahead of selector-driven covered chats on resume.
+	const { config, currentHostId } = useApp();
+	const appMachine = useAppSelector(machineState);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const t = useTheme();
 	const { scheme } = useThemeState();
@@ -112,7 +111,7 @@ function SessionPreviewContent() {
 	const paneRoute = `${routeHostId ?? ""}|${sessionID}`;
 	const browserMountedFor = useRef<string | null>(null);
 	const browserHeld = !config && browserMountedFor.current === paneRoute;
-	const machine = !config ? machineState(app) : "ok";
+	const machine = !config ? appMachine : "ok";
 	const screenWaits = !hostMatches || (!preview && (machine !== "ok" || (!config && !browserHeld)));
 	useEffect(() => { browserMountedFor.current = !screenWaits && showingBrowser ? paneRoute : null; });
 	const [browserTitle, setBrowserTitle] = useState<string>();
@@ -162,14 +161,6 @@ function SessionPreviewContent() {
 		return () => subscription.remove();
 	}, [canGoBack, showingApp]));
 
-	// Approvals the agent waits on in this session, over whichever view shows.
-	const subscribeSessionApprovals = useCallback((onChange: (cards: ApprovalCard[]) => void) =>
-		config && hostMatches ? subscribeApprovals(config, sessionID, onChange) : () => {}, [config, hostMatches, sessionID]);
-	const decideSessionApproval = useCallback((id: string, decision: ApprovalDecision) => {
-		if (!currentConfig.current) return Promise.reject(new AoError("BROWSER_APPROVAL_OFFLINE", "Not connected to this machine"));
-		return decideApproval(currentConfig.current, id, decision);
-	}, []);
-
 	const refreshPreview = useCallback(async () => {
 		if (!hostMatches || !config || !sessionID) return;
 		const route = `${routeHostId ?? ""}|${sessionID}`;
@@ -194,7 +185,7 @@ function SessionPreviewContent() {
 		setPreviewError(undefined);
 		if (!hostMatches) return;
 		void refreshPreview();
-		const poll = setInterval(() => void refreshPreview(), 5_000);
+		const poll = setInterval(() => { if (isAppActive()) void refreshPreview(); }, 5_000);
 		return () => clearInterval(poll);
 	}, [hostMatches, refreshPreview]);
 
@@ -206,7 +197,7 @@ function SessionPreviewContent() {
 	// machine that is really gone says so, and one that refused this phone says
 	// that rather than spinning (see machineState).
 	if (!preview && machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
-	if (!preview && machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="This preview loads once the app reconnects." /></View>;
+	if (!preview && machine === "offline") return <View style={styles.center}><MachineOfflineState message="This preview loads once the app reconnects." /></View>;
 	if (!config && !preview && !browserHeld) return <View style={styles.center}><EmptyState busy title="Connecting to this machine…" /></View>;
 
 	return <View style={[styles.screen, { paddingTop: glassInset }]}>
@@ -242,7 +233,6 @@ function SessionPreviewContent() {
 				<Button variant="ghost" title="Retry" onPress={reloadApp} />
 			</View> : null}
 		</View>}
-		<ApprovalOverlay subscribe={subscribeSessionApprovals} decide={decideSessionApproval} openedFor={openedApproval} bottom={insets.bottom + space.lg} />
 	</View>;
 }
 

@@ -1,9 +1,15 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import type { BackgroundTask, BackgroundTaskReading } from "../hooks/useBackgroundTasks";
 import { BackgroundTasksBadge, ComposerBackgroundTasks, SessionBackgroundTasks, formatElapsed, resetStopsInFlightForTest } from "./BackgroundTasks";
+import { CloudBackgroundTasks } from "./chat/CloudBackgroundTasks";
+import type { CloudCpClient } from "../lib/cloud-cp/client";
+import { CloudCpError } from "../lib/cloud-cp/errors";
+import type { CloudCpBackgroundTask, CloudCpSessionLive } from "../lib/cloud-cp/types";
 import { failedTaskKey, useUiStore } from "../stores/ui-store";
 
 const { queryMock, mutateMock } = vi.hoisted(() => ({ queryMock: vi.fn(), mutateMock: vi.fn() }));
@@ -436,5 +442,91 @@ describe("opening a task in the side panel", () => {
 		expect(onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: "shell" }));
 		rerender(<ComposerBackgroundTasks sessionId="s" reading={reading} />);
 		expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Stop Dev server"]);
+	});
+});
+
+it("floats the above-composer stack without taking flow space when docked, with opaque task and band fills", () => {
+	const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8");
+	const stackRule = css.match(/\[data-composer-placement="dock"\]\s+\.chat-composer-floating-stack\s*\{([^}]*)\}/)?.[1] ?? "";
+	expect(stackRule).toMatch(/position:\s*absolute;/);
+	expect(stackRule).toMatch(/bottom:\s*100%;/);
+	expect(stackRule).toMatch(/pointer-events:\s*none;/);
+
+	const taskRule = css.match(/\.chat-composer-tasks\s*\{([^}]*)\}/)?.[1] ?? "";
+	expect(taskRule).toMatch(/var\(--solid-bg-primary,\s*var\(--color-bg-primary\)\)/);
+
+	const bandRule = css.match(/\.chat-composer-band-tray\s*\{([^}]*)\}/)?.[1] ?? "";
+	expect(bandRule).toMatch(/var\(--solid-bg-primary,\s*var\(--color-bg-primary\)\)/);
+});
+
+describe("a Cloud chat", () => {
+	const stopBackgroundTask = vi.fn();
+	const client = { stopBackgroundTask } as unknown as CloudCpClient;
+	const cloudTask = (id: string, description: string, extra: Partial<CloudCpBackgroundTask> = {}): CloudCpBackgroundTask => ({
+		id, kind: "shell", state: "running", description, startedAt: ago(12 * 60_000), stoppable: true, ...extra,
+	});
+	const bar = (backgroundTasks?: CloudCpBackgroundTask[]) => (
+		<CloudBackgroundTasks client={client} orgId="org" sessionId="s" live={{ type: "session.live", backgroundTasks } as CloudCpSessionLive} />
+	);
+	beforeEach(() => { stopBackgroundTask.mockResolvedValue({ ok: true }); });
+
+	it("draws what the local chat draws for the same tasks", async () => {
+		const tasks = [cloudTask("a", "npm run dev"), cloudTask("b", "Watcher", { state: "failed", endedAt: ago(11 * 60_000), stoppable: false })];
+		const local = render(<ComposerBackgroundTasks sessionId="s" reading={readingOf(tasks)} />);
+		const cloud = render(bar(tasks));
+		const markup = (container: HTMLElement) => container.innerHTML.replace(/aria-controls="[^"]*"| id="[^"]*"/g, "");
+		expect(markup(cloud.container)).toBe(markup(local.container));
+		for (const { container } of [local, cloud]) await userEvent.click(within(container).getByRole("button", { name: /1 running/ }));
+		expect(markup(cloud.container)).toBe(markup(local.container));
+		expect(within(cloud.container).getAllByRole("listitem")).toHaveLength(2);
+	});
+
+	it("shows nothing without tasks or from a server that reports none, and goes when they end", () => {
+		const { container, rerender } = render(bar());
+		expect(container).toBeEmptyDOMElement();
+		rerender(<CloudBackgroundTasks client={client} orgId="org" sessionId="s" />);
+		expect(container).toBeEmptyDOMElement();
+		rerender(bar([cloudTask("a", "Watcher")]));
+		expect(screen.getByText("Watcher")).toBeVisible();
+		rerender(bar());
+		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("stops through the control plane, never the local daemon", async () => {
+		render(bar([cloudTask("a", "Watcher")]));
+		await userEvent.click(screen.getByRole("button", { name: "Stop Watcher" }));
+		expect(stopBackgroundTask).toHaveBeenCalledExactlyOnceWith("org", "s", "a");
+		expect(mutateMock).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Stop Watcher" })).toBeDisabled();
+	});
+
+	it("says a stop failed, except for a task that already ended", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+		const settle = () => act(() => vi.advanceTimersByTimeAsync(2_000));
+		try {
+			const conflict = new CloudCpError("not stoppable", { status: 409 });
+			stopBackgroundTask.mockRejectedValueOnce(conflict).mockRejectedValueOnce(conflict).mockRejectedValueOnce(new CloudCpError("down", { status: 504 }));
+			const { rerender } = render(bar([cloudTask("a", "Watcher"), cloudTask("b", "Server")]));
+			await user.click(screen.getByRole("button", { name: /2 running/ }));
+			await user.click(screen.getByRole("button", { name: "Stop Watcher" }));
+			rerender(bar([cloudTask("b", "Server")]));
+			await settle();
+			expect(screen.queryByText("Couldn't stop")).toBeNull();
+			await user.click(screen.getByRole("button", { name: "Stop Server" }));
+			expect(screen.queryByText("Couldn't stop")).toBeNull();
+			await settle();
+			expect(screen.getByText("Couldn't stop")).toBeVisible();
+			expect(screen.getByRole("button", { name: "Stop Server" })).toBeEnabled();
+			rerender(bar([cloudTask("c", "Tunnel")]));
+			await user.click(screen.getByRole("button", { name: "Stop Tunnel" }));
+			expect(screen.getByText("Couldn't stop")).toBeVisible();
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("offers no stop to someone who may not stop it", () => {
+		render(bar([cloudTask("a", "Watcher", { stoppable: false })]));
+		expect(screen.getByText("Watcher")).toBeVisible();
+		expect(screen.queryByRole("button")).toBeNull();
 	});
 });

@@ -287,8 +287,8 @@ func TestDeletingForkLeavesNoLeftovers(t *testing.T) {
 		if err := m.DeleteSession(context.Background(), "mer-5", false); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(m.artifactDir("mer-5")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s: fork artifacts left: %v", harness, err)
+		if _, err := os.Stat(m.artifactDir("mer-5")); err != nil {
+			t.Fatalf("%s: fork artifacts removed before the caller chose: %v", harness, err)
 		}
 		if _, err := os.Stat(filepath.Join(native, "native-mer-5.jsonl")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s: fork's native session left: %v", harness, err)

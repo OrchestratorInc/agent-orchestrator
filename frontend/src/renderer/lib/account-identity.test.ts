@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_COLORS, accountAbbreviation, accountLetters } from "./account-identity";
 

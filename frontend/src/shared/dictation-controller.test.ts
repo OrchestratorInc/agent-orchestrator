@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { DictationEvent, DictationMessage } from "./dictation";
 import { createDictationController } from "./dictation-controller";

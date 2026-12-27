@@ -3,7 +3,8 @@ package nativetransfer
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // RewriteOpenCodeExport replaces the working directory an OpenCode 2 `session

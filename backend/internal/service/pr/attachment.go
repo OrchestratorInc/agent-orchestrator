@@ -3,8 +3,6 @@ package pr
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"mime"
 	"net/http"
 	"path"
@@ -14,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -119,13 +119,13 @@ type validatedAttachment struct {
 // extension.
 func validateAttachment(name, declared string, data []byte) (validatedAttachment, error) {
 	if strings.TrimSpace(name) == "" {
-		return validatedAttachment{}, fmt.Errorf("%w: name is required", ErrInvalidAttachment)
+		return validatedAttachment{}, errors.Errorf("%w: name is required", ErrInvalidAttachment)
 	}
 	if len(data) == 0 {
-		return validatedAttachment{}, fmt.Errorf("%w: file is empty", ErrInvalidAttachment)
+		return validatedAttachment{}, errors.Errorf("%w: file is empty", ErrInvalidAttachment)
 	}
 	if len(data) > MaxAttachmentBytes {
-		return validatedAttachment{}, fmt.Errorf("%w: %d bytes exceeds %d", ErrAttachmentTooLarge, len(data), MaxAttachmentBytes)
+		return validatedAttachment{}, errors.Errorf("%w: %d bytes exceeds %d", ErrAttachmentTooLarge, len(data), MaxAttachmentBytes)
 	}
 	safe := sanitizeAttachmentName(name)
 	ext := strings.ToLower(path.Ext(safe))
@@ -136,25 +136,25 @@ func validateAttachment(name, declared string, data []byte) (validatedAttachment
 	}
 	if contentType == "" {
 		if contentType = attachmentTypeForExtension(ext); contentType == "" {
-			return validatedAttachment{}, fmt.Errorf("%w: cannot tell the type of %q", ErrAttachmentTypeNotAllowed, safe)
+			return validatedAttachment{}, errors.Errorf("%w: cannot tell the type of %q", ErrAttachmentTypeNotAllowed, safe)
 		}
 	}
 	allowed, ok := attachmentTypes[contentType]
 	if !ok {
-		return validatedAttachment{}, fmt.Errorf("%w: %s", ErrAttachmentTypeNotAllowed, contentType)
+		return validatedAttachment{}, errors.Errorf("%w: %s", ErrAttachmentTypeNotAllowed, contentType)
 	}
 	if !containsString(allowed.extensions, ext) {
 		// An extension that belongs to another allowed type means the file was
 		// renamed or mislabeled. Any other suffix ("notes.v2", "page.html") is
 		// kept but followed by the type's own extension.
 		if other := attachmentTypeForExtension(ext); other != "" {
-			return validatedAttachment{}, fmt.Errorf("%w: extension %s does not match %s", ErrAttachmentTypeNotAllowed, ext, contentType)
+			return validatedAttachment{}, errors.Errorf("%w: extension %s does not match %s", ErrAttachmentTypeNotAllowed, ext, contentType)
 		}
 		safe = appendExtension(safe, allowed.extensions[0])
 	}
 	sniffed, _, _ := mime.ParseMediaType(http.DetectContentType(data))
 	if !allowed.sniff(data, sniffed) {
-		return validatedAttachment{}, fmt.Errorf("%w: content is %s, not %s", ErrAttachmentTypeNotAllowed, sniffed, contentType)
+		return validatedAttachment{}, errors.Errorf("%w: content is %s, not %s", ErrAttachmentTypeNotAllowed, sniffed, contentType)
 	}
 	return validatedAttachment{name: safe, contentType: contentType, image: allowed.image}, nil
 }
@@ -168,7 +168,7 @@ func canonicalAttachmentType(declared string) (string, error) {
 	}
 	mediaType, _, err := mime.ParseMediaType(declared)
 	if err != nil {
-		return "", fmt.Errorf("%w: malformed content type %q", ErrAttachmentTypeNotAllowed, declared)
+		return "", errors.Errorf("%w: malformed content type %q", ErrAttachmentTypeNotAllowed, declared)
 	}
 	mediaType = strings.ToLower(mediaType)
 	if mediaType == "application/octet-stream" {
@@ -290,7 +290,7 @@ func commentAttachments(body string, inputs []CommentAttachment) ([]ports.SCMAtt
 		return nil, nil
 	}
 	if len(inputs) > maxCommentAttachments {
-		return nil, fmt.Errorf("%w: a comment takes at most %d files", ErrInvalidAttachment, maxCommentAttachments)
+		return nil, errors.Errorf("%w: a comment takes at most %d files", ErrInvalidAttachment, maxCommentAttachments)
 	}
 	files := make([]ports.SCMAttachmentFile, 0, len(inputs))
 	total := 0
@@ -303,19 +303,19 @@ func commentAttachments(body string, inputs []CommentAttachment) ([]ports.SCMAtt
 		files = append(files, ports.SCMAttachmentFile{Name: file.name, ContentType: file.contentType, Data: in.Data})
 	}
 	if total > MaxCommentAttachmentsBytes {
-		return nil, fmt.Errorf("%w: a comment's files exceed %d bytes together", ErrAttachmentTooLarge, MaxCommentAttachmentsBytes)
+		return nil, errors.Errorf("%w: a comment's files exceed %d bytes together", ErrAttachmentTooLarge, MaxCommentAttachmentsBytes)
 	}
 	linked := make([]bool, len(inputs))
 	for _, link := range attachmentLinks(body) {
 		i, err := strconv.Atoi(body[link[2]:link[3]])
 		if err != nil || i >= len(inputs) {
-			return nil, fmt.Errorf("%w: the comment links a file it doesn't have", ErrInvalidAttachment)
+			return nil, errors.Errorf("%w: the comment links a file it doesn't have", ErrInvalidAttachment)
 		}
 		linked[i] = true
 	}
 	for i, ok := range linked {
 		if !ok {
-			return nil, fmt.Errorf("%w: file %d is not linked from the comment", ErrInvalidAttachment, i)
+			return nil, errors.Errorf("%w: file %d is not linked from the comment", ErrInvalidAttachment, i)
 		}
 	}
 	return files, nil
@@ -343,21 +343,21 @@ func linkAttachments(body string, urls []string) string {
 func (s *ActionService) AttachmentAccess(ctx context.Context, prID, prURL string) (AttachmentAccessResult, error) {
 	prNumber, err := parsePRNumber(prID)
 	if err != nil || strings.TrimSpace(prURL) == "" {
-		return AttachmentAccessResult{}, fmt.Errorf("%w: invalid pull request identity", ErrInvalidPR)
+		return AttachmentAccessResult{}, errors.Errorf("%w: invalid pull request identity", ErrInvalidPR)
 	}
 	if s.store == nil {
 		return AttachmentAccessResult{}, errors.New("pr: attachment action is not configured")
 	}
 	tracked, ok, err := s.store.GetPR(ctx, prURL)
 	if err != nil {
-		return AttachmentAccessResult{}, fmt.Errorf("load pull request: %w", err)
+		return AttachmentAccessResult{}, errors.Errorf("load pull request: %w", err)
 	}
 	if !ok || tracked.Number != prNumber {
 		return AttachmentAccessResult{}, ErrPRNotFound
 	}
 	repo, ok := scmRepoForPR(tracked)
 	if !ok {
-		return AttachmentAccessResult{}, fmt.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
+		return AttachmentAccessResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	if s.attachments == nil {
 		return AttachmentAccessResult{Reason: attachmentsUnsupported}, nil
@@ -382,7 +382,7 @@ const attachmentsUnsupported = "unsupported"
 // with a clear reason before anything is written.
 func (s *ActionService) storeCommentAttachments(ctx context.Context, ref ports.SCMPRRef, body string, files []ports.SCMAttachmentFile) (string, string, error) {
 	if s.attachments == nil {
-		return "", "", fmt.Errorf("%w: attachments", ErrUnsupported)
+		return "", "", errors.Errorf("%w: attachments", ErrUnsupported)
 	}
 	access, err := s.attachments.AttachmentAccess(ctx, ref)
 	if err != nil {
@@ -397,12 +397,12 @@ func (s *ActionService) storeCommentAttachments(ctx context.Context, ref ports.S
 	}
 	if len(stored.URLs) != len(files) {
 		s.discardAttachments(ctx, ref, stored.Handle)
-		return "", "", fmt.Errorf("store comment attachments: provider returned %d URLs for %d files", len(stored.URLs), len(files))
+		return "", "", errors.Errorf("store comment attachments: provider returned %d URLs for %d files", len(stored.URLs), len(files))
 	}
 	linked := linkAttachments(body, stored.URLs)
 	if len(linked) > maxCommentBodyBytes {
 		s.discardAttachments(ctx, ref, stored.Handle)
-		return "", "", fmt.Errorf("%w: comment body exceeds %d bytes with its file links", ErrInvalidComment, maxCommentBodyBytes)
+		return "", "", errors.Errorf("%w: comment body exceeds %d bytes with its file links", ErrInvalidComment, maxCommentBodyBytes)
 	}
 	return linked, stored.Handle, nil
 }
@@ -425,7 +425,7 @@ func (s *ActionService) discardAttachments(ctx context.Context, ref ports.SCMPRR
 // attachments, and maps the rest as any other PR mutation.
 func mapAttachmentError(op string, err error) error {
 	if errors.Is(err, ports.ErrSCMForbidden) {
-		return fmt.Errorf("%w: %w", ErrAttachmentsForbidden, err)
+		return errors.Errorf("%w: %w", ErrAttachmentsForbidden, err)
 	}
 	return mapMutationError(op, err)
 }

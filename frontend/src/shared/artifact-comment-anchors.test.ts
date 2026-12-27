@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type * as Contract from "../../../packages/cloud-client/src/types";
 import {

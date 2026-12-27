@@ -3,13 +3,12 @@ package claudecode
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -27,7 +26,7 @@ func (p *Plugin) ProcessConversationID(ctx context.Context, pid int) (string, bo
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("claude-code: read session of process %d: %w", pid, err)
+		return "", false, errors.Errorf("claude-code: read session of process %d: %w", pid, err)
 	}
 	var entry struct {
 		PID       int    `json:"pid"`

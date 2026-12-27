@@ -7,7 +7,6 @@ vi.mock("../hooks/useSystemRequirementsGate", () => ({
 		query: { isSuccess: true, refetch: vi.fn() },
 		requirements: [
 			{ id: "git", label: "git", satisfied: true, required: true, detail: "/usr/bin/git" },
-			{ id: "tmux", label: "tmux", satisfied: true, required: true, detail: "/usr/bin/tmux" },
 			{ id: "gh", label: "gh", satisfied: true, required: false, detail: "/usr/bin/gh" },
 		],
 		blocked: false,
@@ -21,6 +20,6 @@ describe("DaemonStartupLoader", () => {
 
 		const status = screen.getByRole("status", { name: "Orchestrator is starting" });
 		expect(status.textContent).toBe("");
-		expect(status.querySelector(".ao-startup-logo")).not.toBeNull();
+		expect(status.querySelector("img")).not.toBeNull();
 	});
 });

@@ -3,8 +3,7 @@ package controllers
 import (
 	"context"
 	"encoding/base64"
-	"errors"
-	"fmt"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -12,9 +11,12 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	"github.com/aoagents/agent-orchestrator/backend/internal/webhook"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
 )
 
 // AutomationService defines the automation operations exposed over HTTP.
@@ -25,13 +27,15 @@ type AutomationService interface {
 	Update(context.Context, domain.AutomationID, automationsvc.UpdateInput) (domain.Automation, error)
 	Delete(context.Context, domain.AutomationID) error
 	Runs(context.Context, domain.AutomationRunFilter) (domain.AutomationRunPage, error)
+	RunNow(context.Context, domain.AutomationID) (domain.AutomationRun, error)
 	Call(context.Context, string, automationsvc.CallInput) (automationsvc.CallResult, error)
 }
 
-const maxHookBodyBytes = 1 << 20
-
 // AutomationsController serves the automation API routes.
-type AutomationsController struct{ Svc AutomationService }
+type AutomationsController struct {
+	Svc     AutomationService
+	Webhook WebhookService
+}
 
 // Register mounts the automation API routes on r.
 func (c *AutomationsController) Register(r chi.Router) {
@@ -41,6 +45,7 @@ func (c *AutomationsController) Register(r chi.Router) {
 	r.Patch("/automations/{automationId}", c.update)
 	r.Delete("/automations/{automationId}", c.delete)
 	r.Get("/automations/{automationId}/runs", c.runs)
+	r.Post("/automations/{automationId}/run", c.runNow)
 }
 
 // RegisterHook mounts the route outside services call to start an automation.
@@ -53,7 +58,7 @@ func (c *AutomationsController) call(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "HOOKS_UNAVAILABLE", "Hooks are not available", nil)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBodyBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, hookcall.MaxBodyBytes))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -75,6 +80,30 @@ func (c *AutomationsController) call(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, status, HookCallResponse{Status: string(res.Status), RunID: string(res.RunID)})
 }
 
+func (c *AutomationsController) owner(w http.ResponseWriter, r *http.Request, route string) (PutSessionOwnerRequest, bool) {
+	var owner PutSessionOwnerRequest
+	header := r.Header.Get("X-Orchestrator-Automation-Owner")
+	if header == "" {
+		return owner, true
+	}
+	if !(&WebhookController{Svc: c.Webhook}).allowed(w, r, r.Method, route) {
+		return owner, false
+	}
+	data, err := base64.RawURLEncoding.DecodeString(header)
+	if err != nil || json.Unmarshal(data, &owner) != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_OWNER", "Invalid automation owner", nil)
+		return owner, false
+	}
+	if !validateSessionOwner(w, r, &owner) {
+		return owner, false
+	}
+	return owner, true
+}
+
+func writeWebhookFailure(w http.ResponseWriter, r *http.Request, rec domain.Automation) {
+	envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "AUTOMATION_WEBHOOK_NOT_SAVED", "Schedule "+string(rec.ID)+" was saved, but its webhook was not. Retry the webhook by updating this schedule with the same name. Do not create another schedule.", map[string]any{"automation": automationResponse(rec)})
+}
+
 func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/automations")
@@ -85,14 +114,25 @@ func (c *AutomationsController) create(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	owner, ok := c.owner(w, r, "/api/v1/automations")
+	if !ok {
+		return
+	}
 	rec, err := c.Svc.Create(r.Context(), automationsvc.CreateInput{
+		OwnerID: owner.ID, OwnerName: owner.Name,
 		ProjectID: domain.ProjectID(req.ProjectID), DisplayName: req.DisplayName, Prompt: req.Prompt, TemplateID: req.TemplateID, UseCase: req.UseCase,
 		Kind: domain.SessionKind(req.Kind), Harness: domain.AgentHarness(req.Harness), RRule: req.RRule,
 		Cron: req.Cron, Timezone: req.Timezone, Enabled: req.Enabled,
 		Model: req.Model, Mode: req.Mode, Effort: req.Effort,
 		Trigger: req.Trigger, HookSecret: req.HookSecret, HookSignatureHeader: req.HookSignatureHeader,
-		HookFilters: req.HookFilters, HookDedupeKey: req.HookDedupeKey,
+		HookFilters: req.HookFilters, HookDedupeKey: req.HookDedupeKey, ContinueSession: req.ContinueSession,
 	})
+	if err == nil && owner.WebhookURL != "" {
+		if err := c.Webhook.SaveBot(owner.ID, webhook.Config{URL: owner.WebhookURL, Key: owner.WebhookKey}); err != nil {
+			writeWebhookFailure(w, r, rec)
+			return
+		}
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -163,8 +203,12 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	input := automationsvc.UpdateInput{UseCase: req.UseCase, Model: req.Model, Mode: req.Mode, Effort: req.Effort, DisplayName: req.DisplayName, Prompt: req.Prompt, RRule: req.RRule, Cron: req.Cron, Timezone: req.Timezone, Enabled: req.Enabled,
-		HookSecret: req.HookSecret, HookSignatureHeader: req.HookSignatureHeader, HookFilters: req.HookFilters, HookDedupeKey: req.HookDedupeKey}
+	owner, ok := c.owner(w, r, "/api/v1/automations/{automationId}")
+	if !ok {
+		return
+	}
+	input := automationsvc.UpdateInput{OwnerID: owner.ID, OwnerName: owner.Name, UseCase: req.UseCase, Model: req.Model, Mode: req.Mode, Effort: req.Effort, DisplayName: req.DisplayName, Prompt: req.Prompt, RRule: req.RRule, Cron: req.Cron, Timezone: req.Timezone, Enabled: req.Enabled,
+		HookSecret: req.HookSecret, HookSignatureHeader: req.HookSignatureHeader, HookFilters: req.HookFilters, HookDedupeKey: req.HookDedupeKey, ContinueSession: req.ContinueSession}
 	if req.Kind != nil {
 		value := domain.SessionKind(*req.Kind)
 		input.Kind = &value
@@ -174,6 +218,12 @@ func (c *AutomationsController) update(w http.ResponseWriter, r *http.Request) {
 		input.Harness = &value
 	}
 	rec, err := c.Svc.Update(r.Context(), domain.AutomationID(chi.URLParam(r, "automationId")), input)
+	if err == nil && owner.WebhookURL != "" {
+		if err := c.Webhook.SaveBot(owner.ID, webhook.Config{URL: owner.WebhookURL, Key: owner.WebhookKey}); err != nil {
+			writeWebhookFailure(w, r, rec)
+			return
+		}
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -219,6 +269,19 @@ func (c *AutomationsController) runs(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, ListAutomationRunsResponse{Runs: items, NextCursor: next})
 }
 
+func (c *AutomationsController) runNow(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/automations/{automationId}/run")
+		return
+	}
+	run, err := c.Svc.RunNow(r.Context(), domain.AutomationID(chi.URLParam(r, "automationId")))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, AutomationRunEnvelope{Run: automationRunResponse(run)})
+}
+
 func automationResponse(rec domain.Automation) AutomationResponse {
 	var latest *AutomationRunSummaryResponse
 	if rec.LatestRun != nil {
@@ -231,17 +294,17 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 		active = &response
 	}
 	return AutomationResponse{ID: string(rec.ID), ProjectID: string(rec.ProjectID), DisplayName: rec.DisplayName, Prompt: rec.Prompt, TemplateID: rec.TemplateID, UseCase: rec.UseCase, Kind: string(rec.Kind), Harness: string(rec.Harness), Model: rec.Model, Mode: rec.Mode, Effort: rec.Effort, RRule: rec.RRuleText, Timezone: rec.Timezone, Enabled: rec.Enabled, NextRunAt: rec.NextRunAt, LastRunAt: rec.LastRunAt, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt, LatestRun: latest, ActiveRun: active,
-		Trigger: rec.Trigger, HookKey: rec.HookKey, HookSecretSet: rec.HookSecret != "", HookSignatureHeader: rec.HookSignatureHeader, HookFilters: rec.HookFilters, HookDedupeKey: rec.HookDedupeKey}
+		Trigger: rec.Trigger, HookKey: rec.HookKey, HookSecretSet: rec.HookSecret != "", HookSignatureHeader: rec.HookSignatureHeader, HookFilters: rec.HookFilters, HookDedupeKey: rec.HookDedupeKey, ContinueSession: rec.ContinueSession}
 }
 func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummaryResponse {
-	response := AutomationRunSummaryResponse{ID: string(run.ID), Status: string(run.Status), ScheduledFor: run.ScheduledFor, ErrorMessage: run.ErrorMessage, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
+	response := AutomationRunSummaryResponse{ID: string(run.ID), Status: string(run.Status), ScheduledFor: run.ScheduledFor, ErrorMessage: run.ErrorMessage, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Manual: run.Manual}
 	if run.SessionID != nil {
 		response.SessionID = string(*run.SessionID)
 	}
 	return response
 }
 func automationRunResponse(run domain.AutomationRun) AutomationRunResponse {
-	response := AutomationRunResponse{ID: string(run.ID), AutomationID: string(run.AutomationID), ScheduledFor: run.ScheduledFor, Status: string(run.Status), AttemptCount: run.AttemptCount, ClaimedAt: run.ClaimedAt, LeaseExpiresAt: run.LeaseExpiresAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, ErrorMessage: run.ErrorMessage, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt}
+	response := AutomationRunResponse{ID: string(run.ID), AutomationID: string(run.AutomationID), ScheduledFor: run.ScheduledFor, Status: string(run.Status), AttemptCount: run.AttemptCount, ClaimedAt: run.ClaimedAt, LeaseExpiresAt: run.LeaseExpiresAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, ErrorMessage: run.ErrorMessage, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt, Manual: run.Manual}
 	if run.SessionID != nil {
 		response.SessionID = string(*run.SessionID)
 	}
@@ -252,7 +315,7 @@ func automationPage(r *http.Request) (int64, int64, error) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || parsed < 1 || parsed > 100 {
-			return 0, 0, fmt.Errorf("limit must be between 1 and 100")
+			return 0, 0, errors.Errorf("limit must be between 1 and 100")
 		}
 		limit = parsed
 	}
@@ -260,11 +323,11 @@ func automationPage(r *http.Request) (int64, int64, error) {
 	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
 		decoded, err := base64.RawURLEncoding.DecodeString(cursor)
 		if err != nil {
-			return 0, 0, fmt.Errorf("cursor is invalid")
+			return 0, 0, errors.Errorf("cursor is invalid")
 		}
 		parsed, err := strconv.ParseInt(string(decoded), 10, 64)
 		if err != nil || parsed < 0 {
-			return 0, 0, fmt.Errorf("cursor is invalid")
+			return 0, 0, errors.Errorf("cursor is invalid")
 		}
 		offset = parsed
 	}

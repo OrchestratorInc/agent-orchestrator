@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Chat attachment leases record which staged files belong only to an unsent
@@ -30,7 +29,7 @@ func (s *Store) LeaseChatAttachment(ctx context.Context, id domain.SessionID, na
 	if _, err := s.writeDB.ExecContext(ctx, `
 INSERT INTO chat_attachment_leases (session_id, name, created_at_ms, renewed_at_ms)
 VALUES (?, ?, ?, ?)`, string(id), name, at, at); err != nil {
-		return fmt.Errorf("lease chat attachment %s/%s: %w", id, name, err)
+		return errors.Errorf("lease chat attachment %s/%s: %w", id, name, err)
 	}
 	return nil
 }
@@ -48,7 +47,7 @@ func (s *Store) HoldChatAttachmentLeases(ctx context.Context, id domain.SessionI
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("hold chat attachment leases %s: %w", id, err)
+		return nil, errors.Errorf("hold chat attachment leases %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	held := map[string]bool{}
@@ -61,14 +60,14 @@ func (s *Store) HoldChatAttachmentLeases(ctx context.Context, id domain.SessionI
 		if err := tx.QueryRowContext(ctx, `
 SELECT COUNT(*) FROM chat_attachment_leases
 WHERE session_id = ? AND reclaiming_at_ms IS NOT NULL AND reclaimed_at_ms IS NULL AND instr(?, name) > 0`, string(id), text).Scan(&claimed); err != nil {
-			return nil, fmt.Errorf("hold chat attachment leases %s: %w", id, err)
+			return nil, errors.Errorf("hold chat attachment leases %s: %w", id, err)
 		}
 		if claimed > 0 {
 			return nil, ErrChatAttachmentDiscarded
 		}
 		named, err := unclaimedLeasesNamedIn(ctx, tx, id, text)
 		if err != nil {
-			return nil, fmt.Errorf("hold chat attachment leases %s: %w", id, err)
+			return nil, errors.Errorf("hold chat attachment leases %s: %w", id, err)
 		}
 		for _, name := range named {
 			if !held[name] {
@@ -81,11 +80,11 @@ WHERE session_id = ? AND reclaiming_at_ms IS NOT NULL AND reclaimed_at_ms IS NUL
 		if _, err := tx.ExecContext(ctx, `
 UPDATE chat_attachment_leases SET accepting = accepting + 1
 WHERE session_id = ? AND name = ?`, string(id), name); err != nil {
-			return nil, fmt.Errorf("hold chat attachment lease %s/%s: %w", id, name, err)
+			return nil, errors.Errorf("hold chat attachment lease %s/%s: %w", id, name, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("hold chat attachment leases %s: %w", id, err)
+		return nil, errors.Errorf("hold chat attachment leases %s: %w", id, err)
 	}
 	return names, nil
 }
@@ -133,16 +132,16 @@ WHERE session_id = ? AND name = ? AND reclaiming_at_ms IS NULL`
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("settle chat attachment holds %s: %w", id, err)
+		return errors.Errorf("settle chat attachment holds %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, name := range names {
 		if _, err := tx.ExecContext(ctx, query, string(id), name); err != nil {
-			return fmt.Errorf("settle chat attachment hold %s/%s: %w", id, name, err)
+			return errors.Errorf("settle chat attachment hold %s/%s: %w", id, name, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("settle chat attachment holds %s: %w", id, err)
+		return errors.Errorf("settle chat attachment holds %s: %w", id, err)
 	}
 	return nil
 }
@@ -159,18 +158,18 @@ func (s *Store) ReleaseChatAttachmentLeases(ctx context.Context, id domain.Sessi
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("release chat attachment leases %s: %w", id, err)
+		return errors.Errorf("release chat attachment leases %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, name := range names {
 		if _, err := tx.ExecContext(ctx, `
 UPDATE chat_attachment_leases SET released_at_ms = ?
 WHERE session_id = ? AND name = ? AND released_at_ms IS NULL`, now.UnixMilli(), string(id), name); err != nil {
-			return fmt.Errorf("release chat attachment lease %s/%s: %w", id, name, err)
+			return errors.Errorf("release chat attachment lease %s/%s: %w", id, name, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("release chat attachment leases %s: %w", id, err)
+		return errors.Errorf("release chat attachment leases %s: %w", id, err)
 	}
 	return nil
 }
@@ -186,7 +185,7 @@ func (s *Store) RenewChatAttachmentLeases(ctx context.Context, id domain.Session
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("renew chat attachment leases %s: %w", id, err)
+		return nil, errors.Errorf("renew chat attachment leases %s: %w", id, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var released []string
@@ -194,20 +193,20 @@ func (s *Store) RenewChatAttachmentLeases(ctx context.Context, id domain.Session
 		if _, err := tx.ExecContext(ctx, `
 UPDATE chat_attachment_leases SET renewed_at_ms = ?
 WHERE session_id = ? AND name = ? AND released_at_ms IS NULL`, now.UnixMilli(), string(id), name); err != nil {
-			return nil, fmt.Errorf("renew chat attachment lease %s/%s: %w", id, name, err)
+			return nil, errors.Errorf("renew chat attachment lease %s/%s: %w", id, name, err)
 		}
 		var count int
 		if err := tx.QueryRowContext(ctx, `
 SELECT COUNT(*) FROM chat_attachment_leases
 WHERE session_id = ? AND name = ? AND released_at_ms IS NOT NULL`, string(id), name).Scan(&count); err != nil {
-			return nil, fmt.Errorf("renew chat attachment lease %s/%s: %w", id, name, err)
+			return nil, errors.Errorf("renew chat attachment lease %s/%s: %w", id, name, err)
 		}
 		if count > 0 {
 			released = append(released, name)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("renew chat attachment leases %s: %w", id, err)
+		return nil, errors.Errorf("renew chat attachment leases %s: %w", id, err)
 	}
 	return released, nil
 }
@@ -221,7 +220,7 @@ func (s *Store) ExpireChatAttachmentLeases(ctx context.Context, id domain.Sessio
 UPDATE chat_attachment_leases SET released_at_ms = ?
 WHERE released_at_ms IS NULL AND renewed_at_ms < ? AND (? = '' OR session_id = ?)`,
 		now.UnixMilli(), cutoff.UnixMilli(), string(id), string(id)); err != nil {
-		return fmt.Errorf("expire chat attachment leases: %w", err)
+		return errors.Errorf("expire chat attachment leases: %w", err)
 	}
 	return nil
 }
@@ -234,14 +233,14 @@ SELECT session_id, name FROM chat_attachment_leases
 WHERE released_at_ms IS NOT NULL AND reclaimed_at_ms IS NULL AND (? = '' OR session_id = ?)
 ORDER BY session_id, name`, string(id), string(id))
 	if err != nil {
-		return nil, fmt.Errorf("list released chat attachment leases: %w", err)
+		return nil, errors.Errorf("list released chat attachment leases: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	released := map[domain.SessionID][]string{}
 	for rows.Next() {
 		var session, name string
 		if err := rows.Scan(&session, &name); err != nil {
-			return nil, fmt.Errorf("list released chat attachment leases: %w", err)
+			return nil, errors.Errorf("list released chat attachment leases: %w", err)
 		}
 		released[domain.SessionID(session)] = append(released[domain.SessionID(session)], name)
 	}
@@ -263,11 +262,11 @@ WHERE session_id = ? AND name = ? AND released_at_ms IS NOT NULL AND reclaimed_a
   AND (accepting = 0 OR reclaiming_at_ms IS NOT NULL)`,
 		now.UnixMilli(), string(id), name)
 	if err != nil {
-		return false, fmt.Errorf("claim chat attachment lease %s/%s: %w", id, name, err)
+		return false, errors.Errorf("claim chat attachment lease %s/%s: %w", id, name, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return false, fmt.Errorf("claim chat attachment lease %s/%s: %w", id, name, err)
+		return false, errors.Errorf("claim chat attachment lease %s/%s: %w", id, name, err)
 	}
 	return n > 0, nil
 }
@@ -282,7 +281,7 @@ func (s *Store) MarkChatAttachmentReclaimed(ctx context.Context, id domain.Sessi
 UPDATE chat_attachment_leases SET reclaimed_at_ms = ?
 WHERE session_id = ? AND name = ? AND reclaiming_at_ms IS NOT NULL AND reclaimed_at_ms IS NULL`,
 		now.UnixMilli(), string(id), name); err != nil {
-		return fmt.Errorf("mark chat attachment reclaimed %s/%s: %w", id, name, err)
+		return errors.Errorf("mark chat attachment reclaimed %s/%s: %w", id, name, err)
 	}
 	return nil
 }
@@ -295,7 +294,7 @@ func (s *Store) PruneChatAttachmentTombstones(ctx context.Context, cutoff time.T
 	if _, err := s.writeDB.ExecContext(ctx, `
 DELETE FROM chat_attachment_leases WHERE reclaimed_at_ms IS NOT NULL AND reclaimed_at_ms < ?`,
 		cutoff.UnixMilli()); err != nil {
-		return fmt.Errorf("prune chat attachment tombstones: %w", err)
+		return errors.Errorf("prune chat attachment tombstones: %w", err)
 	}
 	return nil
 }

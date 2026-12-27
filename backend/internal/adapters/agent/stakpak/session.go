@@ -3,7 +3,6 @@ package stakpak
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -132,10 +132,10 @@ func writeLaunchRecord(dataDir, sessionID string, record launchRecord) error {
 		return err
 	}
 	if err := os.MkdirAll(sessionDir(dataDir, sessionID), 0o700); err != nil {
-		return fmt.Errorf("stakpak: create session dir: %w", err)
+		return errors.Errorf("stakpak: create session dir: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(launchRecordPath(dataDir, sessionID), data, 0o600); err != nil {
-		return fmt.Errorf("stakpak: record launch: %w", err)
+		return errors.Errorf("stakpak: record launch: %w", err)
 	}
 	return nil
 }
@@ -150,7 +150,7 @@ func readLaunchRecord(dataDir, sessionID string) (launchRecord, bool, error) {
 	}
 	var record launchRecord
 	if err := json.Unmarshal(data, &record); err != nil {
-		return launchRecord{}, false, fmt.Errorf("stakpak: read launch record: %w", err)
+		return launchRecord{}, false, errors.Errorf("stakpak: read launch record: %w", err)
 	}
 	return record, true, nil
 }
@@ -184,7 +184,7 @@ func (p *Plugin) listSessions(ctx context.Context, env map[string]string) ([]nat
 	}
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("stakpak: list sessions: %w", err)
+		return nil, errors.Errorf("stakpak: list sessions: %w", err)
 	}
 	return parseSessionList(out)
 }
@@ -194,7 +194,7 @@ func parseSessionList(out []byte) ([]nativeSession, error) {
 		Sessions []nativeSession `json:"sessions"`
 	}
 	if err := json.Unmarshal(out, &list); err != nil {
-		return nil, fmt.Errorf("stakpak: parse session list: %w", err)
+		return nil, errors.Errorf("stakpak: parse session list: %w", err)
 	}
 	return list.Sessions, nil
 }
@@ -389,7 +389,7 @@ func sessionShowResult(nativeID, out string, err error) (bool, error) {
 				return true, nil
 			}
 		}
-		return false, fmt.Errorf("stakpak: sessions show %s printed no matching ID", nativeID)
+		return false, errors.Errorf("stakpak: sessions show %s printed no matching ID", nativeID)
 	}
 	lower := strings.ToLower(out)
 	missing := strings.Contains(lower, "not found") || strings.Contains(out, "API error 404")
@@ -399,5 +399,5 @@ func sessionShowResult(nativeID, out string, err error) (bool, error) {
 	if missing && !strings.Contains(lower, "not found in configuration") {
 		return false, nil
 	}
-	return false, fmt.Errorf("stakpak: sessions show %s: %w", nativeID, err)
+	return false, errors.Errorf("stakpak: sessions show %s: %w", nativeID, err)
 }

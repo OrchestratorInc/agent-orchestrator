@@ -2,14 +2,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useAutomations, useCreateAutomation } from "./useAutomations";
+import { useAutomations, useCreateAutomation, useDeleteAutomation, useRemoteAutomations, useRunAutomation } from "./useAutomations";
 
-const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
+const { getMock, postMock, remote } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), remote: { GET: vi.fn(), DELETE: vi.fn() } }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock, POST: postMock },
 	apiErrorMessage: () => "request failed",
 }));
+vi.mock("../lib/host-clients", async () => {
+	const { apiClient } = await import("../lib/api-client");
+	return { clientForSessionHost: (hostId?: string) => hostId === "https://nuc" ? remote : apiClient };
+});
+vi.mock("./useHostConnection", () => ({ useConnectedHosts: () => ["https://nuc"] }));
 
 function wrapper(queryClient: QueryClient) {
 	return ({ children }: { children: ReactNode }) => (
@@ -57,5 +62,39 @@ describe("useAutomations", () => {
 
 		expect(postMock).toHaveBeenCalledWith("/api/v1/automations", { body: expect.objectContaining({ projectId: "", harness: "codex" }) });
 		expect(created?.projectId).toBe("__standalone__");
+	});
+
+	it("runs a local automation and refreshes the list with the queued run", async () => {
+		const queuedRun = { id: "run-1", status: "pending", manual: true };
+		getMock
+			.mockResolvedValueOnce({ data: { automations: [{ id: "a1" }] } })
+			.mockResolvedValueOnce({ data: { automations: [{ id: "a1", latestRun: queuedRun }] } });
+		postMock.mockResolvedValue({ data: { run: queuedRun } });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => ({
+			automations: useAutomations(),
+			run: useRunAutomation(),
+		}), { wrapper: wrapper(queryClient) });
+		await waitFor(() => expect(result.current.automations.data?.[0]?.id).toBe("a1"));
+
+		await act(async () => { await result.current.run.mutateAsync({ id: "a1" }); });
+
+		expect(postMock).toHaveBeenCalledWith("/api/v1/automations/{automationId}/run", { params: { path: { automationId: "a1" } } });
+		await waitFor(() => expect(result.current.automations.data?.[0]?.latestRun).toEqual(queuedRun));
+	});
+
+	it("reads a remote machine's automations from that machine and deletes them there", async () => {
+		remote.GET.mockResolvedValue({ data: { automations: [{ id: "nightly", projectId: "my-home" }, { id: "digest", projectId: "my-home" }] } });
+		remote.DELETE.mockResolvedValue({});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => ({ remote: useRemoteAutomations(), remove: useDeleteAutomation() }), { wrapper: wrapper(queryClient) });
+		await waitFor(() => expect(result.current.remote[0]?.data?.map((item) => item.id)).toEqual(["nightly", "digest"]));
+		expect(result.current.remote[0]?.hostId).toBe("https://nuc");
+
+		await act(async () => { await result.current.remove.mutateAsync({ id: "nightly", hostId: "https://nuc" }); });
+
+		expect(remote.DELETE).toHaveBeenCalledWith("/api/v1/automations/{automationId}", { params: { path: { automationId: "nightly" } } });
+		expect(getMock).not.toHaveBeenCalled();
+		await waitFor(() => expect(result.current.remote[0]?.data?.map((item) => item.id)).toEqual(["digest"]));
 	});
 });

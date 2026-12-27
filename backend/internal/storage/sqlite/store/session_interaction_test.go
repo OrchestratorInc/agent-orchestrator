@@ -178,6 +178,9 @@ func TestAcceptedSteeringInteractionIsIdempotentAndTruthful(t *testing.T) {
 			if !got.Metadata.LatestUserPromptAt.IsZero() {
 				t.Fatal("steer altered human-only prompt facts")
 			}
+			if tc.human != got.Metadata.EngagedAt.Equal(at) {
+				t.Fatalf("engaged=%v", got.Metadata.EngagedAt)
+			}
 		})
 	}
 }
@@ -202,7 +205,7 @@ func TestTransitionOutboxRecordsOrchestratorInteractionAtAcceptance(t *testing.T
 				t.Fatal(err)
 			}
 			at := histClock.Add(time.Hour)
-			if err := st.EnqueueSessionInterfaceTransitionMessage(ctx, transition.ID, "direction-1", "do the next step", at, ports.MessageDeliveryOptions{SenderSessionID: string(sender.ID)}); err != nil {
+			if err := st.EnqueueSessionInterfaceTransitionMessage(ctx, transition.ID, "direction-1", "do the next step", at, ports.MessageDeliveryOptions{SenderSessionID: string(sender.ID), SenderName: "Nightly triage"}); err != nil {
 				t.Fatal(err)
 			}
 			got, _, _ := st.GetSession(ctx, id)
@@ -213,7 +216,7 @@ func TestTransitionOutboxRecordsOrchestratorInteractionAtAcceptance(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(messages) != 1 || messages[0].SenderSessionID != string(sender.ID) || messages[0].AuthoredByUser || !messages[0].CreatedAt.Equal(at) {
+			if len(messages) != 1 || messages[0].SenderSessionID != string(sender.ID) || messages[0].SenderName != "Nightly triage" || messages[0].AuthoredByUser || !messages[0].CreatedAt.Equal(at) {
 				t.Fatalf("queue=%+v", messages)
 			}
 			if err := st.MarkSessionInterfaceTransitionMessageDelivered(ctx, messages[0].ID, at.Add(time.Hour)); err != nil {

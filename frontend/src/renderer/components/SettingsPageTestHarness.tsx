@@ -7,7 +7,7 @@ import { SidebarProvider } from "./ui/sidebar";
 import { TooltipProvider } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
 
-function Nav() {
+function Nav({ onHome }: { onHome?: () => void }) {
 	const { t } = useTranslation();
 	const layer = useSettingsPage();
 	if (!layer) return null;
@@ -15,7 +15,8 @@ function Nav() {
 		<>
 			<SettingsSidebarNav layer={layer} />
 			{/* Mirrors the sidebar footer's Back row. */}
-			<Pressable disabled={layer.cueBusy} onClick={layer.close}>{t("settings.back")}</Pressable>
+			{onHome && <Pressable onClick={() => layer.closeForHome(onHome)}>{t("shell.goHome")}</Pressable>}
+			<Pressable onClick={layer.close}>{t("settings.back")}</Pressable>
 		</>
 	);
 }
@@ -27,12 +28,12 @@ function CenterPane() {
 }
 
 /** Test-only stand-in for the shell: settings sidebar section beside the settings pane. */
-export function SettingsDialog({ routedProjectIsCloud }: { routedProjectIsCloud?: boolean } = {}) {
+export function SettingsDialog({ routedProjectIsCloud, onHome }: { routedProjectIsCloud?: boolean; onHome?: () => void } = {}) {
 	return (
 		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
 			<TooltipProvider>
 				<SidebarProvider>
-					<Nav />
+					<Nav onHome={onHome} />
 					<CenterPane />
 				</SidebarProvider>
 			</TooltipProvider>

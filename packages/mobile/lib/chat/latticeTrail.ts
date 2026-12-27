@@ -31,7 +31,7 @@ export const LATTICE_INNER_OPACITY = 0.1;
 /** Opacity the trail dots hold when Reduce Motion stops the lap. */
 export const LATTICE_STILL_OPACITY = 0.45;
 
-/** The desktop's `chat-lattice-trail` keyframes: [offset, opacity]. */
+/** The desktop's lattice beat (`chat-lattice-trail-0` keyframes): [offset, opacity]. */
 const KEYFRAMES: readonly (readonly [number, number])[] = [
 	[0, 0.2],
 	[0.12, 1],

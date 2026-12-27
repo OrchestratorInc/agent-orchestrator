@@ -318,8 +318,6 @@ func (f *fakeProjectRootLocator) ProjectEnv(_ context.Context, id domain.Project
 type fakeSessionWorkspace struct {
 	workspacePath string
 	projectID     domain.ProjectID
-	activity      domain.ActivityState
-	terminated    bool
 }
 
 type fakeSessionWorkspaceLocator struct {
@@ -336,17 +334,6 @@ func (f *fakeSessionWorkspaceLocator) SessionWorkspace(_ context.Context, id dom
 		return "", "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	return ws.workspacePath, ws.projectID, nil
-}
-
-func (f *fakeSessionWorkspaceLocator) CueCommandSessionTarget(_ context.Context, id domain.SessionID) (CueCommandSessionTarget, error) {
-	if f.err != nil {
-		return CueCommandSessionTarget{}, f.err
-	}
-	ws, ok := f.sessions[id]
-	if !ok {
-		return CueCommandSessionTarget{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
-	}
-	return CueCommandSessionTarget{ProjectID: ws.projectID, WorkspacePath: ws.workspacePath, Activity: ws.activity, IsTerminated: ws.terminated}, nil
 }
 
 // newTestService wires a service with deterministic ids so assertions can name
@@ -1232,9 +1219,6 @@ func TestOpenCommandTerminalUsesTrustedProcessConfiguration(t *testing.T) {
 	if created.WorkspacePath != "/data/codex-accounts/work/home" {
 		t.Errorf("workspace path = %q, want the selected account home", created.WorkspacePath)
 	}
-	if !created.ExitOnCommandCompletion {
-		t.Error("backend-owned command terminal must exit when its command completes")
-	}
 	if term.Title != "Codex login - Work" || term.WorkingDir != "/data/codex-accounts/work/home" {
 		t.Errorf("terminal = %+v, want trusted title and working directory", term)
 	}
@@ -1551,7 +1535,7 @@ func TestBeginSessionTeardownDestroysRuntimeAndDeletesRows(t *testing.T) {
 // must still be cleaned up rather than left stranded.
 func TestBeginSessionTeardownContinuesPastDestroyFailureWhenConfirmedDead(t *testing.T) {
 	rt := newFakeShellRuntime()
-	rt.destroyErr = errors.New("tmux: no such session")
+	rt.destroyErr = errors.New("no such session")
 	st := &fakeShellTerminalStore{records: []ShellTerminalRecord{
 		{HandleID: "shellterm-1", SessionID: "portfolio-3"},
 		{HandleID: "shellterm-2", SessionID: "portfolio-3"},
@@ -1577,7 +1561,7 @@ func TestBeginSessionTeardownContinuesPastDestroyFailureWhenConfirmedDead(t *tes
 // knows not to remove the worktree out from under it.
 func TestBeginSessionTeardownReturnsErrorAndKeepsRowWhenRuntimeStaysAlive(t *testing.T) {
 	rt := newFakeShellRuntime()
-	rt.destroyErr = errors.New("tmux: kill-session refused")
+	rt.destroyErr = errors.New("destroy refused")
 	st := &fakeShellTerminalStore{records: []ShellTerminalRecord{
 		{HandleID: "shellterm-1", SessionID: "portfolio-3"},
 	}}
@@ -2069,7 +2053,7 @@ func TestCloseShellTerminalKeepsRowWhenRuntimeStaysAlive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenShellTerminal: %v", err)
 	}
-	rt.destroyErr = errors.New("tmux: kill-session refused")
+	rt.destroyErr = errors.New("destroy refused")
 	// aliveByHandle already has term.HandleID from the open above: still alive
 	// despite the destroy error.
 
@@ -2133,7 +2117,7 @@ func TestCloseShellTerminalForgetsInputTimestampWhenDestroyErrorsButRuntimeIsGon
 	if err != nil {
 		t.Fatalf("OpenShellTerminal: %v", err)
 	}
-	rt.destroyErr = errors.New("tmux: no such session")
+	rt.destroyErr = errors.New("no such session")
 	delete(rt.aliveByHandle, term.HandleID)
 
 	if err := svc.CloseShellTerminal(context.Background(), term.HandleID); err != nil {
@@ -2181,7 +2165,7 @@ func TestCloseShellTerminalKeepsInputTimestampWhenRuntimeStaysAlive(t *testing.T
 	if err != nil {
 		t.Fatalf("OpenShellTerminal: %v", err)
 	}
-	rt.destroyErr = errors.New("tmux: kill-session refused")
+	rt.destroyErr = errors.New("destroy refused")
 
 	if err := svc.CloseShellTerminal(context.Background(), term.HandleID); err == nil {
 		t.Fatal("CloseShellTerminal succeeded, want a conflict for a live runtime")
@@ -2374,7 +2358,7 @@ func TestListShellTerminalsForCurrentAppRunKeepsTerminalWhenLivenessProbeErrors(
 	if _, err := svc.OpenShellTerminal(context.Background(), OpenShellTerminalInput{}); err != nil {
 		t.Fatalf("OpenShellTerminal: %v", err)
 	}
-	rt.aliveErr = errors.New("tmux server unreachable")
+	rt.aliveErr = errors.New("host unreachable")
 
 	got, err := svc.ListShellTerminalsForCurrentAppRun(context.Background())
 	if err != nil {
@@ -2418,7 +2402,7 @@ func TestReapShellTerminalsFromPreviousAppRunsDestroysOrphansOnly(t *testing.T) 
 // or every future boot would retry the same failure forever.
 func TestReapShellTerminalsFromPreviousAppRunsClearsRowsWhenDestroyFails(t *testing.T) {
 	rt := newFakeShellRuntime()
-	rt.destroyErr = errors.New("tmux: no such session")
+	rt.destroyErr = errors.New("no such session")
 	st := &fakeShellTerminalStore{records: []ShellTerminalRecord{
 		{HandleID: "shellterm-orphan", AppRunID: "app-run-crashed", Transient: true, WorkingDir: "/a"},
 	}}
@@ -2439,7 +2423,7 @@ func TestReapShellTerminalsFromPreviousAppRunsClearsRowsWhenDestroyFails(t *test
 // TestReapShellTerminalsFromPreviousAppRunsKeepsRowForConfirmedLiveOrphan is
 // the boot-order regression: the old Reap bulk-deleted every orphan row after
 // best-effort destroys, regardless of whether each one actually died. A shell
-// that survived a crash independently of the daemon (its OS-level tmux/conpty
+// that survived a crash independently of the daemon (its OS-level conpty
 // session outlives the process) would then have its row wiped anyway —
 // invisible to a later BeginSessionTeardown for the session it's scoped to,
 // which would find nothing to drain and let that session's worktree be
@@ -2447,7 +2431,7 @@ func TestReapShellTerminalsFromPreviousAppRunsClearsRowsWhenDestroyFails(t *test
 // that row instead, so the later teardown still sees it.
 func TestReapShellTerminalsFromPreviousAppRunsKeepsRowForConfirmedLiveOrphan(t *testing.T) {
 	rt := newFakeShellRuntime()
-	rt.destroyErr = errors.New("tmux: kill-session refused")
+	rt.destroyErr = errors.New("destroy refused")
 	rt.aliveByHandle["shellterm-orphan-alive"] = true // survives the crash, still alive
 	st := &fakeShellTerminalStore{records: []ShellTerminalRecord{
 		{HandleID: "shellterm-orphan-alive", SessionID: "mer-1", AppRunID: "app-run-crashed", Transient: true, WorkingDir: "/a"},
@@ -2493,7 +2477,6 @@ func TestDesktopRelaunchPreservesUserShells(t *testing.T) {
 		{name: "daemon restart", nextRun: testAppRunID},
 		{name: "desktop relaunch", nextRun: "next-launch"},
 		{name: "unknown runtime", nextRun: "next-launch", probeErr: ports.ErrRuntimeProbeInconclusive},
-		{name: "unavailable runtime", nextRun: "next-launch", probeErr: ports.ErrRuntimeUnavailable},
 		{name: "failed probe", nextRun: "next-launch", probeErr: errors.New("temporarily unavailable")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2651,7 +2634,6 @@ func TestShellReconciliationPreservesUncertainChildOrHost(t *testing.T) {
 		hostProbeErr  error
 	}{
 		{name: "unknown child", childProbeErr: ports.ErrRuntimeProbeInconclusive},
-		{name: "child probe unavailable", childProbeErr: ports.ErrRuntimeUnavailable},
 		{name: "child probe error", childProbeErr: errors.New("status failed")},
 		{name: "host survives teardown", destroyErr: errors.New("kill failed")},
 		{name: "host teardown unknown", destroyErr: errors.New("kill failed"), hostProbeErr: ports.ErrRuntimeProbeInconclusive},

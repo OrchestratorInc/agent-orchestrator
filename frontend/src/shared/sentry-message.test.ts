@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { AoError, sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
 import { sentryMessageIdentity } from "../../../packages/shared/telemetry/sentry-message";

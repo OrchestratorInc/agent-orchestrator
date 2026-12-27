@@ -1,6 +1,8 @@
+// @vitest-environment node
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { contrastRatio } from "./theme-color";
 import { THEMES } from "./theme-palettes";
 import { buildThemeStylesheet, deriveThemeTokens } from "./theme-tokens";
 
@@ -20,6 +22,27 @@ describe("theme tokens", () => {
 			expect(tokens["--primary-foreground"]).toBe(label);
 			expect(tokens["--color-brand-logo-foreground"]).toBe(label);
 		}
+	});
+
+	it("gives each theme its own user bubble, readable in both modes", () => {
+		const css = buildThemeStylesheet();
+		const bubble = (selector: string) => {
+			const block = css.slice(css.indexOf(`${selector} {`));
+			return [/--color-chat-user-bubble: (#\w+);/, /--color-chat-user-bubble-foreground: (#\w+);/].map((line) => block.match(line)![1]);
+		};
+		for (const theme of THEMES.slice(1)) {
+			for (const selector of [`:root[data-style-theme="${theme.id}"]`, `:root[data-style-theme="${theme.id}"][data-theme="light"]`]) {
+				const [fill, text] = bubble(selector);
+				expect(contrastRatio(fill, text), selector).toBeGreaterThanOrEqual(4.5);
+			}
+		}
+		// Dark themes take their accent, but for the two picked as inverted text.
+		expect(bubble(':root[data-style-theme="one"]')[0]).toBe(THEMES[3].dark.accent);
+		// GitHub dark alone also moves the agent's bubble onto its card colour.
+		expect(css.match(/--color-chat-reply-bubble: #/g)).toHaveLength(1);
+		expect(css.slice(css.indexOf(':root[data-style-theme="github"] {'))).toContain(`--color-chat-reply-bubble: ${THEMES[2].dark.panel};`);
+		expect(bubble(':root[data-style-theme="vercel"]')[1]).toBe(THEMES[1].dark.bg);
+		expect(bubble(':root[data-style-theme="catppuccin"][data-theme="light"]')[1]).toBe(THEMES[4].light.text);
 	});
 
 	it("only derives tokens that tokens.css defines", () => {

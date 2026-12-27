@@ -2,6 +2,7 @@ package kimchiacp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -34,6 +36,50 @@ func TestConfigurePassesModel(t *testing.T) {
 	want := []string{"--mode", "acp", "--model", "glm-5.2"}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %#v, want %#v", args, want)
+	}
+}
+
+func TestBackgroundTaskKeepsKimchiSettingsPrivate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("KIMCHI_CODING_AGENT_DIR", "")
+	config := filepath.Join(home, ".config", "kimchi")
+	if err := os.MkdirAll(filepath.Join(config, "harness"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(config, "harness", "settings.json")
+	const defaults = `{"defaultProvider":"provider-a","defaultModel":"model-a"}`
+	if err := os.WriteFile(settings, []byte(defaults), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const login = `{"apiKey":"test"}`
+	if err := os.WriteFile(filepath.Join(config, "config.json"), []byte(login), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, env, err := configure(t.Context(), acpdriver.LaunchConfig{
+		WorkspacePath: t.TempDir(), Model: "provider-b/model-b", Ephemeral: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childHome := env["HOME"]
+	if childHome == "" || childHome == home || env["USERPROFILE"] != childHome {
+		t.Fatalf("Kimchi did not get a private home: %q", childHome)
+	}
+	childConfig := filepath.Join(childHome, ".config", "kimchi")
+	if got, err := os.ReadFile(filepath.Join(childConfig, "config.json")); err != nil || string(got) != login {
+		t.Fatalf("helper did not inherit Kimchi login: %v", err)
+	}
+	dir := filepath.Join(childConfig, "harness")
+	if env["KIMCHI_CODING_AGENT_DIR"] != dir || env["PI_CODING_AGENT_DIR"] != dir {
+		t.Fatalf("Kimchi and Pi agent directories must both use %q", dir)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultModel":"model-b"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(settings); err != nil || string(got) != defaults {
+		t.Fatalf("helper changed global Kimchi settings: %s, %v", got, err)
 	}
 }
 
@@ -189,4 +235,33 @@ func TestConfigureAcceptsNativeRootAndEquivalentAlias(t *testing.T) {
 			t.Fatalf("native root rejected or home overridden: %v, %v", overrides, err)
 		}
 	}
+}
+
+func TestSubagentLaunchIsKimchisAgentCall(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input map[string]any
+		want  acpdriver.AnnouncedLaunch
+		ok    bool
+	}{
+		{"foreground by default", map[string]any{"prompt": "Read the docs", "description": " Docs ", "subagent_type": "general-purpose"},
+			acpdriver.AnnouncedLaunch{ToolName: "Task", Title: "Docs", Prompt: "Read the docs", Foreground: true}, true},
+		{"background with its type", map[string]any{"prompt": "Review", "description": "Review", "subagent_type": "reviewer", "run_in_background": true},
+			acpdriver.AnnouncedLaunch{ToolName: "Task", Title: "Review", Prompt: "Review", AgentType: "reviewer"}, true},
+		{"no agent type", map[string]any{"prompt": "Continue", "description": "Continue"}, acpdriver.AnnouncedLaunch{}, false},
+		{"a shell command", map[string]any{"command": "ls"}, acpdriver.AnnouncedLaunch{}, false},
+	} {
+		got, ok := subagentLaunch(acpdriver.AnnouncedCall{Title: "Docs", RawInput: test.input})
+		if ok != test.ok || got != test.want {
+			t.Errorf("%s: launch = %+v, %v; want %+v, %v", test.name, got, ok, test.want, test.ok)
+		}
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := versionProbe(t.Context(), filepath.Join(t.TempDir(), "missing-kimchi"))
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/kimchiacp")
 }

@@ -2,8 +2,9 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -36,7 +37,7 @@ func (s *Service) WaitForWake(ctx context.Context, id domain.SessionID) error {
 	defer ticker.Stop()
 	for {
 		s.wakeMu.Lock()
-		waking := s.backgroundWakes[id] || s.wakeRuns[id] != nil
+		waking := s.backgroundWakes[id] != nil || s.wakeRuns[id] != nil
 		s.wakeMu.Unlock()
 		if !waking {
 			return nil

@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewTarget, WorkspaceFileSummary } from "../../hooks/useSessionWorkspaceFiles";
 import { subscribeChatComposerText } from "../../lib/chat-context-bus";
 import { resetDiffViewOptionsForTests, setDiffViewOption } from "../../lib/diff-view-options";
-import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
@@ -82,11 +81,10 @@ function show(props: Partial<Parameters<typeof WorkspaceReviewPane>[0]> = {}) {
 }
 const posts = (path: string) => postMock.mock.calls.filter(([called]) => called === path).map(([, options]) => options);
 
-describe("WorkspaceReviewPane with the PR view on", () => {
+describe("WorkspaceReviewPane PR threads and view options", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		resetDiffViewOptionsForTests();
-		useUiStore.setState({ developerMode: true, prView: true });
 		headSha = "head";
 		patch = "diff --git a/main.go b/main.go\n";
 		scrollToMock.mockReset();
@@ -106,6 +104,22 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		expect(screen.queryByText("Already settled")).toBeNull();
 		act(() => setDiffViewOption("resolvedComments", true));
 		expect(await screen.findByText("Already settled")).toBeInTheDocument();
+	});
+
+	it("shows only its own PR's threads when it reviews one PR that shares its head with another", async () => {
+		const other = "https://github.com/o/r/pull/2";
+		const pr = (url: string, number: number, threads: unknown[]) => ({ url, number, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads });
+		getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
+			? { data: { sessionId: "sess-1", prs: [pr(PR_URL, 1, THREADS), pr(other, 2, [{ id: "OTHER", path: "main.go", line: 15, resolved: false, comments: [comment("9", "From the other PR")] }])] } }
+			: { data: {} });
+		const view = show({ prUrl: PR_URL });
+		expect(within(await screen.findByTestId("line-additions-13")).getByText("Trim this first")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "3 open comments" })).toBeInTheDocument();
+		expect(screen.queryByText("From the other PR")).toBeNull();
+		// The Files panel's review still shows every session PR's threads.
+		view.again({ prUrl: undefined });
+		expect(await screen.findByRole("button", { name: "4 open comments" })).toBeInTheDocument();
+		expect(within(screen.getByTestId("line-additions-15")).getByText("From the other PR")).toBeInTheDocument();
 	});
 
 	it("draws none while the PR's head is another commit, but still lists them", async () => {
@@ -184,23 +198,34 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		}
 	});
 
-	it("hands every View in diff request back with the PR view off", async () => {
-		useUiStore.setState({ developerMode: true, prView: false });
-		const onThreadRequestMissed = vi.fn();
-		show({ onThreadRequestMissed, threadRequest: { threadId: "NEW", key: 7 } });
-		await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(7));
-		expect(scrollToMock).not.toHaveBeenCalledWith(expect.objectContaining({ type: "line", lineNumber: 13 }));
-	});
-
-	it("replies in place, keeping the draft, and closes once posted", async () => {
-		show();
+	it("keeps an in-flight reply disabled across filtering, then allows a failed reply to be retried", async () => {
+		const view = show();
 		const card = within(await screen.findByTestId("line-additions-13"));
 		await userEvent.click(card.getByRole("button", { name: /^Show comment from sample-reviewer-a/ }));
 		await userEvent.click(card.getByRole("button", { name: "Reply" }));
 		await userEvent.type(card.getByRole("textbox"), "On it");
+		const first = Promise.withResolvers<{ error: Error }>();
+		postMock.mockImplementationOnce(() => first.promise);
 		await userEvent.click(card.getByRole("button", { name: "Reply" }));
-		await waitFor(() => expect(posts("/api/v1/prs/{id}/comments")).toEqual([expect.objectContaining({ body: { prUrl: PR_URL, body: "On it", threadId: "NEW" } })]));
-		await waitFor(() => expect(card.queryByRole("textbox")).toBeNull());
+		const submitted = expect.objectContaining({ body: { prUrl: PR_URL, body: "On it", threadId: "NEW" } });
+		await waitFor(() => expect(posts("/api/v1/prs/{id}/comments")).toEqual([submitted]));
+
+		view.again({ filter: "notes.txt" });
+		expect(screen.queryByTestId("line-additions-13")).toBeNull();
+		view.again({ filter: "" });
+		const reopened = within(await screen.findByTestId("line-additions-13"));
+		const sending = reopened.getByRole("button", { name: "Sending" });
+		expect(reopened.getByRole("textbox")).toHaveValue("On it");
+		expect(sending).toBeDisabled();
+		await userEvent.click(sending);
+		expect(posts("/api/v1/prs/{id}/comments")).toEqual([submitted]);
+
+		first.resolve({ error: new Error("Post failed") });
+		await waitFor(() => expect(reopened.getByRole("button", { name: "Reply" })).toBeEnabled());
+		expect(reopened.getByRole("textbox")).toHaveValue("On it");
+		await userEvent.click(reopened.getByRole("button", { name: "Reply" }));
+		await waitFor(() => expect(posts("/api/v1/prs/{id}/comments")).toEqual([submitted, submitted]));
+		await waitFor(() => expect(reopened.queryByRole("textbox")).toBeNull());
 	});
 
 	it("resolves in place, folding the card to a resolved row and dropping the count", async () => {
@@ -284,17 +309,5 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		show({ onOpenFile });
 		await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Edit file", "Open full file", "Open diff in center", "Add feedback"]);
-	});
-
-	it("is the classic review with the PR view off", async () => {
-		useUiStore.setState({ prView: false });
-		act(() => { setDiffViewOption("ignoreWhitespace", true); setDiffViewOption("words", false); });
-		show();
-		const view = await screen.findByTestId("code-view");
-		expect([view.dataset.indicators, view.dataset.overflow, view.dataset.words]).toEqual(["classic", "wrap", "word-alt"]);
-		expect(posts("/api/v1/sessions/{sessionId}/workspace/diffs")[0].body.ignoreWhitespace).toBe(false);
-		expect(screen.queryByTestId("review-summary")).toBeNull();
-		expect(screen.queryByTestId("diff-thread")).toBeNull();
-		expect(getMock.mock.calls.some(([path]) => String(path).endsWith("/pr"))).toBe(false);
 	});
 });

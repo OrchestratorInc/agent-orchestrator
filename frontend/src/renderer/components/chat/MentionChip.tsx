@@ -1,6 +1,7 @@
 import { createContext, Fragment, useContext, type ComponentProps, type ReactNode } from "react";
 import { splitByMentions } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
+import { BotMascot } from "../bots/BotMascot";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 
 /**
@@ -20,20 +21,22 @@ export const MentionTintContext = createContext<MentionTint>({});
  * the same way, so a mention reads the same before and after sending. A chip
  * naming the reader (or a team that reached them) is tinted.
  */
-export function MentionChip({ kind, name, tinted, className, ...props }: { kind: "person" | "team"; name: string; tinted?: boolean } & ComponentProps<"span">) {
+export function MentionChip({ kind, name, look, tinted, className, ...props }: { kind: "person" | "team" | "bot"; name: string; look?: string; tinted?: boolean } & ComponentProps<"span">) {
 	return (
 		<span
 			className={cn(
-				"mx-0.5 inline-flex items-center gap-1 rounded-md py-0.5 pr-1.5 pl-0.5 align-middle text-[0.9em] leading-none text-foreground",
-				tinted ? "bg-accent-weak" : "bg-interactive-hover",
+				"mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded pr-1.5 pl-0.5 text-control font-medium leading-5 whitespace-nowrap text-foreground",
+				tinted ? "bg-accent-weak" : "bg-interactive-active",
 				className,
 			)}
 			data-mention-chip={kind}
 			data-mention-self={tinted ? "" : undefined}
 			{...props}
 		>
-			{kind === "person" ? <PersonAvatar name={name} size="xs" /> : <TeamTile name={name} size="xs" />}
-			{name}
+			{kind === "bot" ? <BotMascot color={look ?? ""} size="xs" className="self-center" />
+				: kind === "person" ? <PersonAvatar name={name} size="xs" className="self-center" />
+				: <TeamTile name={name} size="xs" className="self-center" />}
+			<span className="min-w-0 overflow-clip text-ellipsis">{name}</span>
 		</span>
 	);
 }

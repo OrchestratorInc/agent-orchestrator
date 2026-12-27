@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captureFileReference, FILE_REFERENCE_RESOLVE_UNSUPPORTED } from "../../../shared/chat-file-reference";
 import { FileAnnotationContext } from "./FileAnnotationPreview";
-import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
+import { ChatAnnotationSummary, SentAnnotations } from "./ChatAnnotationSummary";
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: () => ({ POST: request }) }));
@@ -40,6 +40,24 @@ describe("captured file source state", () => {
 		await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Source unavailable"));
 		expect(ref.lines[0].text).toBe("captured();");
 	});
+});
+
+it("checks a sent annotation's source only when it is opened", async () => {
+	request.mockResolvedValue({ data: { state: "changed" } });
+	const open = vi.fn();
+	render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<FileAnnotationContext.Provider value={{ sessionId: "session", hostId: "remote-one", onOpen: open }}>
+				<SentAnnotations annotations={[{ id: ref.id, text: ref.path, fileReference: ref }]} />
+			</FileAnnotationContext.Provider>
+		</QueryClientProvider>,
+	);
+	expect(screen.getByText("captured();")).toBeInTheDocument();
+	expect(screen.queryByRole("status")).not.toBeInTheDocument();
+	expect(request).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: /^Open file: src\/a.ts/ }));
+	await waitFor(() => expect(open).toHaveBeenCalledWith(ref, { state: "changed" }));
+	expect(request).toHaveBeenCalledOnce();
 });
 
 it("rechecks before opening and cancels an older click", async () => {

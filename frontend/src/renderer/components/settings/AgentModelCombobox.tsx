@@ -7,6 +7,7 @@ import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useSuppressStrayFocusRing } from "../../hooks/useSuppressStrayFocusRing";
 import { isConcreteModelID, modelChoiceLabel, splitClaudeModels } from "../../lib/agent-model-choices";
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
+import { normalizeModelSearch } from "../../lib/model-search";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant, type ModelVariant } from "../../lib/model-variants";
 import { cn } from "../../lib/utils";
 import { ToggleRow } from "../chat/AgentSwitchPicker";
@@ -30,7 +31,7 @@ const RECENT_MODELS_STORAGE_KEY = "ao.recentModels.v1";
 const ignoreEffortChange = () => {};
 
 export type ModelEffortSelection = Pick<ModelTuningControlsProps,
-	"effort" | "effortsWithoutModel" | "onEffortChange" | "onEffortReset" | "onValidityChange" | "roleLabel"
+	"effort" | "effortsWithoutModel" | "defaultEffortWithoutModel" | "onEffortChange" | "onEffortReset" | "onValidityChange" | "roleLabel"
 >;
 
 // note is a quiet line under the name, such as why a kept model is not listed.
@@ -168,6 +169,7 @@ export function AgentModelCombobox({
 		model: explicitModel,
 		effort: tuning?.effort ?? "",
 		effortsWithoutModel: tuning?.effortsWithoutModel,
+		defaultEffortWithoutModel: tuning?.defaultEffortWithoutModel,
 		onEffortChange: tuning?.onEffortChange ?? ignoreEffortChange,
 		onEffortReset: tuning?.onEffortReset,
 		onValidityChange: tuning?.onValidityChange,
@@ -203,7 +205,7 @@ export function AgentModelCombobox({
 	const recentKey = recentScope ?? "";
 	const storedRecentModels = useMemo(() => readRecentModels(recentScope), [recentScope]);
 	const recentModelIDs = recentScope ? (sessionRecentModels[recentKey] ?? storedRecentModels) : [];
-	const normalizedSearch = normalizeSearch(search);
+	const normalizedSearch = normalizeModelSearch(search);
 	const searchIndex = useMemo(() => buildModelSearchIndex(listedModels), [listedModels]);
 	const defaultModel = concreteModels.find((model) => model.isDefault)?.id || "";
 	const effectiveModel = explicitModel || defaultModel;
@@ -213,7 +215,7 @@ export function AgentModelCombobox({
 	// Cursor's effort is part of its model variant, so it stays in the model menu.
 	const effortChip = effortPlacement === "chip" && !variant;
 	const effortInMenu = showEffort && !effortChip;
-	const selected = searchIndex.byID.get(normalizeSearch(shownModel));
+	const selected = searchIndex.byID.get(modelIDKey(shownModel));
 	const hasMultipleProviders = useMemo(
 		() =>
 			new Set(
@@ -245,8 +247,8 @@ export function AgentModelCombobox({
 			// shouldn't reorder it to the top on the next open.
 			return compact ? base : rankInitialModels(base, shownModel, recentModelIDs);
 		}
-		return searchModelIndex(searchIndex, normalizedSearch).models;
-	}, [claude, compact, shownModel, normalizedSearch, recentModelIDs, searchIndex, showOther]);
+		return searchModelIndex(searchIndex, search).models;
+	}, [claude, compact, shownModel, normalizedSearch, recentModelIDs, search, searchIndex, showOther]);
 
 	const visibleModels = rankedModels.slice(0, MAX_VISIBLE_MODELS);
 	const groups = useMemo(
@@ -327,7 +329,7 @@ export function AgentModelCombobox({
 				<Pressable
 					className={cn(
 						"group/agent-model-trigger settings-option-trigger max-w-full min-w-0 hover:text-settings-label",
-						disabled && "cursor-not-allowed opacity-50",
+						disabled && "opacity-50",
 						triggerClassName,
 					)}
 					aria-label={ariaLabel}
@@ -341,7 +343,7 @@ export function AgentModelCombobox({
 					{effortInMenu && showEffortInTrigger && <span className="shrink-0 text-settings-muted"> · {currentEffortLabel}</span>}
 					{variant?.variant.effort && tuning && showEffortInTrigger && <span className="shrink-0 text-settings-muted"> · {formatEffortLabel(variant.variant.effort, t)}</span>}
 					<ChevronDown
-						className="size-icon-sm shrink-0 opacity-70 transition-transform duration-slow ease-out group-data-[state=open]/agent-model-trigger:rotate-180"
+						className="size-icon-sm shrink-0 text-muted-foreground transition-transform duration-slow ease-out group-data-[state=open]/agent-model-trigger:rotate-180"
 						aria-hidden="true"
 					/>
 				</Pressable>
@@ -407,7 +409,7 @@ export function AgentModelCombobox({
 						)}
 						{showManualRefresh && (
 							<DropdownMenuItem
-								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:cursor-not-allowed disabled:opacity-50"
+								className="flex size-8 shrink-0 items-center justify-center rounded-md text-settings-muted hover:bg-settings-menu-selected hover:text-settings-label disabled:opacity-50"
 								aria-label={refreshBusy ? t("settings.models.refreshing") : t("settings.models.refresh")}
 								disabled={refreshBusy}
 								onSelect={(event) => {
@@ -540,7 +542,7 @@ export function AgentModelCombobox({
 								aria-expanded={otherOpen}
 							>
 								<span className="truncate text-settings-muted">{t("settings.models.otherModels")}</span>
-								<ChevronDown className={cn("ml-auto opacity-70 transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
+								<ChevronDown className={cn("ml-auto text-muted-foreground transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
 							</DropdownMenuItem>
 						) : null}
 
@@ -566,7 +568,7 @@ export function AgentModelCombobox({
 									</p>
 									{onRefresh && !refreshError && !showManualRefresh && (
 										<DropdownMenuItem
-											className="text-settings-label underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+											className="text-settings-label underline underline-offset-2 disabled:opacity-50"
 											onSelect={(event) => {
 												event.preventDefault();
 												runRefresh();
@@ -667,7 +669,7 @@ export function AgentModelCombobox({
 						value={effectiveEffort}
 						choices={effortOptions.map((effort) => ({ value: effort }))}
 						defaultEffort={defaultEffort || undefined}
-						keepDefaultPick={preserveDefaultSelection}
+						keepDefaultPick={preserveDefaultSelection || tuning.defaultEffortWithoutModel !== undefined}
 						availability={effortAvailability}
 						disabled={disabled}
 						triggerClassName="w-fit"
@@ -682,7 +684,7 @@ export function AgentModelCombobox({
 	);
 }
 
-function normalizeSearch(value: string): string {
+function modelIDKey(value: string): string {
 	return value.trim().toLocaleLowerCase();
 }
 
@@ -736,13 +738,13 @@ function rememberRecentModel(scope: string, modelID: string): string[] {
 function shouldShowModelID(item: IndexedModel, siblings: IndexedModel[], search: string): boolean {
 	if (item.id === item.label) return false;
 
-	const label = normalizeSearch(item.label);
+	const label = item.normalizedLabel;
 	const duplicateLabel = siblings.some(
-		(candidate) => candidate.id !== item.id && normalizeSearch(candidate.label) === label,
+		(candidate) => candidate.id !== item.id && candidate.normalizedLabel === label,
 	);
 	if (duplicateLabel) return true;
 
-	return search !== "" && normalizeSearch(item.id).includes(search) && !label.includes(search);
+	return search !== "" && item.normalizedID.includes(search) && !label.includes(search);
 }
 
 /**
@@ -780,20 +782,20 @@ export function buildModelSearchIndex(models: AgentModel[]): ModelSearchIndex {
 			id: model.id,
 			label,
 			provider,
-			normalizedID: normalizeSearch(model.id),
-			normalizedLabel: normalizeSearch(label),
-			normalizedProvider: normalizeSearch(provider),
+			normalizedID: normalizeModelSearch(model.id),
+			normalizedLabel: normalizeModelSearch(label),
+			normalizedProvider: normalizeModelSearch(provider),
 			index,
 		};
 	});
-	const byID = new Map(indexedModels.map((item) => [item.normalizedID, item]));
+	const byID = new Map(indexedModels.map((item) => [modelIDKey(item.id), item]));
 	const providerBuckets = new Map<string, { models: IndexedModel[]; indexes: Set<number> }>();
 	const trigramPostings = new Map<string, Set<number>>();
 
 	for (const item of indexedModels) {
 		const providerKeys = new Set([
 			item.normalizedProvider,
-			normalizeSearch(providerFromModelID(item.id)),
+			normalizeModelSearch(providerFromModelID(item.id)),
 		]);
 		for (const providerKey of providerKeys) {
 			if (!providerKey) continue;
@@ -819,12 +821,12 @@ export function buildModelSearchIndex(models: AgentModel[]): ModelSearchIndex {
 }
 
 export function searchModelIndex(index: ModelSearchIndex, query: string): ModelSearchResult {
-	const normalizedQuery = normalizeSearch(query);
-	const directMatch = index.byID.get(normalizedQuery);
+	const directMatch = index.byID.get(modelIDKey(query));
 	if (directMatch) {
 		return { models: [directMatch], candidateCount: 1, strategy: "direct" };
 	}
 
+	const normalizedQuery = normalizeModelSearch(query);
 	const provider = providerQualifier(normalizedQuery);
 	const providerBucket = provider ? index.providerBuckets.get(provider) : undefined;
 	const universe = providerBucket?.models ?? index.models;
@@ -845,7 +847,7 @@ export function searchModelIndex(index: ModelSearchIndex, query: string): ModelS
 }
 
 function rankInitialModels(models: IndexedModel[], selectedID: string, recentIDs: string[]): IndexedModel[] {
-	const byID = new Map(models.map((item) => [normalizeSearch(item.id), item]));
+	const byID = new Map(models.map((item) => [modelIDKey(item.id), item]));
 	const result: IndexedModel[] = [];
 	const added = new Set<string>();
 	const append = (item: IndexedModel | undefined) => {
@@ -854,12 +856,12 @@ function rankInitialModels(models: IndexedModel[], selectedID: string, recentIDs
 		result.push(item);
 	};
 
-	append(byID.get(normalizeSearch(selectedID)));
+	append(byID.get(modelIDKey(selectedID)));
 	for (const item of models) {
 		if (item.model.isDefault) append(item);
 	}
 	for (const recentID of recentIDs) {
-		append(byID.get(normalizeSearch(recentID)));
+		append(byID.get(modelIDKey(recentID)));
 	}
 	for (const item of models) append(item);
 	return result;
@@ -974,7 +976,7 @@ function groupModels(
 
 function modelItemClass(selected: boolean): string {
 	return cn(
-		"settings-menu-item min-w-0 cursor-default outline-none",
+		"settings-menu-item min-w-0 outline-none",
 		"focus:bg-interactive-hover focus:text-foreground",
 		"data-highlighted:bg-interactive-hover data-highlighted:text-foreground",
 		selected && "bg-interactive-active text-foreground",

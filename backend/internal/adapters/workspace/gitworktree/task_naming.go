@@ -2,11 +2,12 @@ package gitworktree
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -24,19 +25,31 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 	if err := w.validateBranch(ctx, repos[0].RepoPath, branch); err != nil {
 		return info, err
 	}
+	var walledProject string
 	refsByRepo := make([][]string, len(repos))
 	for i, repo := range repos {
-		out, err := w.run(ctx, w.binary, "-C", repo.RepoPath, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+		out, err := w.run(ctx, w.binary, "-C", repo.RepoPath, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", walledBranchPrefix)
 		if err != nil {
 			return info, err
+		}
+		if box.Root(repo.Path) != "" {
+			walledProject, err = w.repoPath(info.Root.ProjectID)
+			if err != nil {
+				return info, err
+			}
+			shared, err := w.run(ctx, w.binary, "-C", walledProject, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", walledBranchPrefix)
+			if err != nil {
+				return info, err
+			}
+			out = append(out, shared...)
 		}
 		for _, ref := range strings.Fields(string(out)) {
 			if remote, pushed := strings.CutPrefix(ref, "refs/remotes/"); pushed {
 				if _, ref, _ = strings.Cut(remote, "/"); ref == repo.Branch {
-					return info, fmt.Errorf("gitworktree: temporary task branch %s is already pushed", ref)
+					return info, errors.Errorf("gitworktree: temporary task branch %s is already pushed", ref)
 				}
 			} else {
-				ref = strings.TrimPrefix(ref, "refs/heads/")
+				ref = strings.TrimPrefix(strings.TrimPrefix(ref, "refs/heads/"), walledBranchPrefix)
 			}
 			refsByRepo[i] = append(refsByRepo[i], ref)
 		}
@@ -61,13 +74,26 @@ candidates:
 				}
 			}
 		}
+		claim := walledBranchPrefix + candidate + root
+		if walledProject != "" {
+			pin := fmt.Sprintf("%s%s/0", walledPinPrefix, info.Root.SessionID)
+			if _, err := w.run(ctx, w.binary, "-C", walledProject, "update-ref", claim, pin, ""); err != nil {
+				if claimed, _ := w.refExists(ctx, walledProject, claim); claimed {
+					continue
+				}
+				return info, err
+			}
+		}
 		renamed, retry, err := w.renameTaskCandidate(ctx, info, repos, candidate+root)
+		if walledProject != "" && renamed.Root.Branch != candidate+root {
+			_, _ = w.run(ctx, w.binary, "-C", walledProject, "update-ref", "-d", claim)
+		}
 		if retry {
 			continue
 		}
 		return renamed, err
 	}
-	return info, fmt.Errorf("gitworktree: no unused task branch for %q", branch)
+	return info, errors.Errorf("gitworktree: no unused task branch for %q", branch)
 }
 
 // RevertTaskBranch puts back the branches original held before a rename the
@@ -150,7 +176,11 @@ func (w *Workspace) moveBranches(ctx context.Context, moves []branchMove) (int, 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	for i, mv := range moves {
-		if _, err := w.run(ctx, w.binary, "-C", mv.path, "branch", "-m", "--", mv.from, mv.to); err != nil {
+		dir := mv.path
+		if root := box.Root(dir); root != "" {
+			dir = box.Repo(root)
+		}
+		if _, err := w.run(ctx, w.binary, "-C", dir, "branch", "-m", "--", mv.from, mv.to); err != nil {
 			return i, err
 		}
 	}

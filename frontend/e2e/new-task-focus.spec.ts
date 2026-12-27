@@ -144,7 +144,8 @@ for (const animated of [false, true]) {
 	}) => {
 		await setup(page, { animated });
 		await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
-		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
+		// A cold renderer on CI can take several seconds to show the chat, as in chat-turn-settle.
+		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible({ timeout: 15_000 });
 		await openProjectMenu(page);
 		await page.getByRole("menuitem", { name: /New task/ }).click();
 		await expectPromptTakesTyping(page);
@@ -172,31 +173,6 @@ test("renderer: New task from the command palette focuses the composer prompt @T
 	await page.keyboard.type("new task");
 	await page.getByRole("option", { name: /New task/ }).first().click();
 	await expectPromptTakesTyping(page);
-});
-
-test("renderer: switching project with a draft never flashes the sample requests @T0", async ({ page }) => {
-	await setup(page, { animated: true });
-	await page.goto(`/#/new?project=${projectId}`);
-	const prompt = page.getByRole("combobox", { name: "Message the agent" });
-	await expect(page.getByRole("list", { name: "Sample requests" })).toBeVisible();
-	await prompt.click();
-	await page.keyboard.type("keep this");
-	await expect(page.getByRole("list", { name: "Sample requests" })).toHaveCount(0);
-	// Any frame that draws them counts, so watch the DOM rather than poll.
-	await page.evaluate(() => {
-		const seen = { flashed: false };
-		(window as unknown as { __samples: typeof seen }).__samples = seen;
-		new MutationObserver(() => {
-			if (document.querySelector('ul[aria-label="Sample requests"]')) seen.flashed = true;
-		}).observe(document.body, { childList: true, subtree: true });
-	});
-
-	const projectPicker = page.getByTestId("chat-conversation-panel").getByRole("button", { name: /^Project: / });
-	await projectPicker.click();
-	await page.getByRole("menuitem", { name: "Session" }).click();
-	await expect(projectPicker).toHaveText("Session");
-	await expect(prompt).toHaveText("keep this");
-	expect(await page.evaluate(() => (window as unknown as { __samples: { flashed: boolean } }).__samples.flashed)).toBe(false);
 });
 
 test("renderer: opening another session focuses its chat composer @T0", async ({ page }) => {
@@ -235,4 +211,16 @@ test("renderer: hovering a Chat session fetches its conversation once, and openi
 	await viewRegistered;
 	await page.waitForTimeout(500);
 	expect(requests).toBe(1);
+});
+
+test("@P0 Settings takes focus to its heading and hands it back to the Settings button", async ({ page }) => {
+	await page.goto("/");
+	const settings = page.getByRole("button", { name: "Settings", exact: true });
+	await settings.focus();
+	await page.keyboard.press("Enter");
+	const heading = page.getByTestId("settings-page").getByRole("heading", { level: 1 });
+	await expect(heading).toBeFocused();
+	await page.keyboard.press("Escape");
+	await expect(heading).toHaveCount(0);
+	await expect(settings).toBeFocused();
 });

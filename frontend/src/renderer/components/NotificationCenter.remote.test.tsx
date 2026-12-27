@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import type { NotificationDTO, NotificationListStatus, NotificationsPage } from "../lib/notifications";
+import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
 import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -61,6 +62,8 @@ const query = (item: NotificationDTO) => ({
 	isLoading: false,
 });
 
+// Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
+vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate, useParams: () => ({}) }));
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useNotificationsQuery: (_status: NotificationListStatus) => query(local),
@@ -95,6 +98,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		loadedSessionHostIds: remoteSessionsReady ? ["host-a", "host-b"] : ["host-b"], refetch: vi.fn(),
 	}),
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	cloudSessionsQueryKey: ["cloud-sessions"],
+	cachedRemoteWorkspaces: () => undefined,
 }));
 vi.mock("../hooks/useCloudNotifications", () => ({
 	useCloudNotifications: () => ({ data: { items: [], unreadCount: 0 }, unreadCount: 0, isLoading: false, markAllRead: vi.fn() }),
@@ -113,6 +119,7 @@ beforeEach(() => {
 	remoteWorkspaceFailed = false;
 	remoteTerminatedA = false;
 	remoteErrorB = false;
+	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	mocks.markLocal.mockResolvedValue(1);
 	mocks.markRemote.mockResolvedValue({ data: { updatedCount: 1 } });
 	mocks.clearRemote.mockResolvedValue({ data: { notification: hostB }, response: { status: 200 } });
@@ -145,6 +152,7 @@ it("combines unread counts while keeping equal notification and session IDs tied
 	expect(mocks.navigate).toHaveBeenCalledWith({
 		to: "/host/$hostId/project/$projectId/session/$sessionId",
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "same-session" },
+		state: { inputNotification: { sessionId: "remote:host-b:same-session", nonce: expect.any(String) } },
 	});
 
 	await user.click(screen.getByRole("button", { name: "3 unread notifications" }));
@@ -256,6 +264,20 @@ it("loads and acknowledges older notifications from the correct host", async () 
 	await waitFor(() => expect(screen.queryByText("Older A ping")).not.toBeInTheDocument());
 });
 
+it("still offers older notifications from a host when every loaded row is hidden", async () => {
+	nextCursorA = "older-a";
+	useNotificationPreferencesStore.setState({ filters: { mutedKinds: ["needs_input"], mutedSources: [] } });
+	render(
+		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<TooltipProvider><NotificationCenter /></TooltipProvider>
+		</QueryClientProvider>,
+	);
+	await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
+
+	expect(await screen.findByRole("button", { name: "Load earlier from Host A" })).toBeInTheDocument();
+	expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
+});
+
 it("drops older pages when polling moves the first-page cursor", async () => {
 	nextCursorA = "older-a";
 	const older = { ...notification("Older A ping"), id: "older-notification" };
@@ -339,6 +361,7 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 	expect(mocks.navigate).toHaveBeenCalledWith({
 		to: "/host/$hostId/project/$projectId/session/$sessionId",
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "new-session" },
+		state: { inputNotification: { sessionId: "remote:host-b:new-session", nonce: expect.any(String) } },
 	});
 });
 

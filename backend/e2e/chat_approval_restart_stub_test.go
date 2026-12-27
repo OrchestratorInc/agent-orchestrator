@@ -95,7 +95,10 @@ func TestFakeApprovalACP(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
+// useFakeApprovalAgent puts an opencode shim running TestFakeApprovalACP first on PATH and
+// returns the log of the provider calls it gets.
+func useFakeApprovalAgent(t *testing.T) string {
+	t.Helper()
 	binDir := t.TempDir()
 	testBinary, err := os.Executable()
 	if err != nil {
@@ -112,6 +115,11 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	t.Setenv("AO_E2E_FAKE_APPROVAL_ACP", "1")
 	callsPath := filepath.Join(t.TempDir(), "provider-calls.log")
 	t.Setenv("AO_E2E_ACP_CALLS", callsPath)
+	return callsPath
+}
+
+func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
+	callsPath := useFakeApprovalAgent(t)
 
 	dataDir := t.TempDir()
 	d := startDaemon(t, dataDir)
@@ -129,15 +137,7 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 	if approval.RequestID == "" || len(approval.decisions()) != 2 || len(before.Turns) != 1 || len(providerActivities(before)) != 1 {
 		t.Fatalf("invalid pending approval before restart:\n%s", describe(before))
 	}
-	var read struct {
-		Session struct {
-			Status string `json:"status"`
-		} `json:"session"`
-	}
-	d.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &read)
-	if read.Session.Status != "needs_input" {
-		t.Fatalf("status before restart = %q, want needs_input", read.Session.Status)
-	}
+	d.awaitSessionStatus(session, "needs_input", 10*time.Second)
 	hostPID := persistentHostPID(t, dataDir, session)
 	d.kill()
 	if !processAlive(hostPID) {
@@ -151,10 +151,7 @@ func TestPendingACPApprovalSurvivesDaemonSIGKILL(t *testing.T) {
 		after.Turns[0].ID != before.Turns[0].ID || terminal(after.Turns[0].State) {
 		t.Fatalf("pending approval changed across restart:\n%s", describe(after))
 	}
-	restarted.mustCall("GET", "/sessions/"+session, http.StatusOK, nil, &read)
-	if read.Session.Status != "needs_input" {
-		t.Fatalf("status after restart = %q, want needs_input", read.Session.Status)
-	}
+	restarted.awaitSessionStatus(session, "needs_input", 10*time.Second)
 	restarted.mustCall("POST", "/sessions/"+session+"/conversation/approvals/"+replayed.RequestID+"/resolve",
 		http.StatusNoContent, map[string]any{"decisionId": "allow"}, nil)
 	finished := restarted.awaitConversation(session, 30*time.Second, "approved turn to finish", func(s snapshot) bool {

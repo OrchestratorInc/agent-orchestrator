@@ -26,10 +26,11 @@ export type FileAnnotationContextValue = {
 
 export const FileAnnotationContext = createContext<FileAnnotationContextValue | undefined>(undefined);
 
-export function FileAnnotationPreview({ reference, index, onNavigate }: { reference: ChatFileReference; index?: number; onNavigate?: () => void }) {
+/** `lazy` shows the capture alone and checks the source only when it is opened. */
+export function FileAnnotationPreview({ reference, index, onNavigate, lazy = false }: { reference: ChatFileReference; index?: number; onNavigate?: () => void; lazy?: boolean }) {
 	const context = useContext(FileAnnotationContext);
 	const queryClient = useContext(QueryClientContext);
-	if (context && queryClient) return <ResolvedPreview reference={reference} index={index} context={context} onNavigate={onNavigate} />;
+	if (context && queryClient) return <ResolvedPreview reference={reference} index={index} context={context} onNavigate={onNavigate} lazy={lazy} />;
 	return <CapturedPreview reference={reference} index={index} />;
 }
 type FileAnnotationStatus =
@@ -58,11 +59,13 @@ function ResolvedPreview({
 	index,
 	context,
 	onNavigate,
+	lazy,
 }: {
 	reference: ChatFileReference;
 	index?: number;
 	context: NonNullable<React.ContextType<typeof FileAnnotationContext>>;
 	onNavigate?: () => void;
+	lazy: boolean;
 }) {
 	const { t } = useTranslation();
 	const mounted = useRef(true);
@@ -91,21 +94,24 @@ function ResolvedPreview({
 			if (error || !data) throw new Error(error?.code ?? "FILE_REFERENCE_CHECK_FAILED");
 			return data;
 		},
+		enabled: !lazy,
 		retry: false,
 		staleTime: 0,
 		refetchOnWindowFocus: false,
 	});
-	useEffect(() => (resolver ? undefined : subscribeWorkspaceFileChanges(context.sessionId, queryClient, context.hostId)), [context.sessionId, context.hostId, queryClient, resolver]);
+	useEffect(() => (resolver || lazy ? undefined : subscribeWorkspaceFileChanges(context.sessionId, queryClient, context.hostId)), [context.sessionId, context.hostId, queryClient, resolver, lazy]);
 	if (query.error?.message === FILE_REFERENCE_RESOLVE_UNSUPPORTED) return <CapturedPreview reference={reference} index={index} />;
 	const invalid = query.error?.message === "CHAT_FILE_REFERENCE_INVALID";
 	const state = query.isError ? undefined : query.data?.state;
+	// Unchecked, a lazy preview offers to open; the check on click decides.
+	const openable = lazy && !query.data && !query.isError ? true : state === "unchanged" || state === "moved" || state === "changed";
 	return (
 		<>
 			<CapturedPreview
 				index={index}
 				reference={reference}
 				opening={opening}
-				onOpen={context.onOpen && !reference.truncated && (state === "unchanged" || state === "moved" || state === "changed") ? async () => {
+				onOpen={context.onOpen && !reference.truncated && openable ? async () => {
 						const generation = context.generation;
 						const token = generation ? ++generation.current : 0;
 						setOpening(true);

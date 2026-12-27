@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cloudAgentAccountLimitsQueryKey, cloudAgentAccountsQueryKey } from "../hooks/useCloudAgentAccounts";
 import { cloudChatEventsKey, cloudChatHistoryKey } from "../lib/cloud-chat-history";
 import { CloudOnboardingGate } from "./CloudOnboardingGate";
 
@@ -33,5 +34,17 @@ describe("CloudOnboardingGate", () => {
 		expect(queryClient.getQueryData(cloudChatEventsKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(cloudChatHistoryKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(stepsKey)).toBeUndefined();
+	});
+
+	it("drops the person's Cloud coding-agent accounts and their plan-usage readings on sign-out", () => {
+		const queryClient = new QueryClient();
+		queryClient.setQueryData(cloudAgentAccountsQueryKey, [{ id: "account-1" }]);
+		queryClient.setQueryData(cloudAgentAccountLimitsQueryKey("https://cloud.test", "user-1"), [{ accountId: "account-1" }]);
+		const view = render(<QueryClientProvider client={queryClient}><CloudOnboardingGate /></QueryClientProvider>);
+		expect(queryClient.getQueryData(cloudAgentAccountsQueryKey)).toBeDefined();
+		state.status = "unauthenticated";
+		view.rerender(<QueryClientProvider client={queryClient}><CloudOnboardingGate /></QueryClientProvider>);
+		expect(queryClient.getQueryData(cloudAgentAccountsQueryKey)).toBeUndefined();
+		expect(queryClient.getQueryData(cloudAgentAccountLimitsQueryKey("https://cloud.test", "user-1"))).toBeUndefined();
 	});
 });
