@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Camera, ChartBar, CircleAlert, GripVertical, Hand, LoaderCircle, Monitor, MoreHorizontal, MousePointer2, Play, RefreshCw, ScanSearch, Send, VolumeX, X } from "@/components/app-icons";
 import { aoBridge } from "../lib/bridge";
 import { useAddDesktopAnnotationToChat } from "../lib/chat-context-bus";
+import { DesktopKeys, desktopPoint, readDesktopFrame } from "../lib/desktop-stream";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -58,14 +59,12 @@ export type CloudDesktopPanelProps = {
 	ended?: boolean;
 };
 
-const FRAME_HEADER_BYTES = 20;
 /** A stream hidden this long (tab not shown, or window minimized) is closed. */
 export const HIDDEN_DISCONNECT_MS = 60_000;
 export const RETRY_BASE_MS = 1_000;
 export const RETRY_MAX_MS = 60_000;
 /** A stream with no message (frame, state or pong) for this long is dead. */
 export const DEAD_LINK_MS = 10_000;
-const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Fn"]);
 
 /** Whether a failed desktop request can succeed later on its own. */
 export function desktopFailureRetryable(status: number, code?: string): boolean {
@@ -186,7 +185,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	isActiveRef.current = shown;
 	// Keys and buttons the person has down in the desktop, lifted whenever
 	// they might otherwise stay down there.
-	const pressedKeysRef = useRef(new Map<string, string>());
+	const pressedKeysRef = useRef(new DesktopKeys());
 	const pressedButtonsRef = useRef(new Set<number>());
 	const closedWhileHiddenRef = useRef(false);
 	const retryRef = useRef({ attempt: 0, notBefore: 0 });
@@ -254,9 +253,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	}, []);
 
 	const releaseHeldInput = useCallback(() => {
-		for (const key of pressedKeysRef.current.values()) sendMessage({ type: "key", key, down: false });
+		pressedKeysRef.current.release(sendMessage);
 		for (const button of pressedButtonsRef.current) sendMessage({ type: "pointer", kind: "up_here", button });
-		pressedKeysRef.current.clear();
 		pressedButtonsRef.current.clear();
 	}, [sendMessage]);
 
@@ -332,21 +330,9 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 				return;
 			}
 
-			if (!(event.data instanceof ArrayBuffer) || event.data.byteLength < FRAME_HEADER_BYTES) return;
-			const buf = event.data;
-			const view = new DataView(buf);
-			const seq = view.getUint32(4, false);
-			const x = view.getUint16(8, false);
-			const y = view.getUint16(10, false);
-			const w = view.getUint16(12, false);
-			const h = view.getUint16(14, false);
-			const fullW = view.getUint16(16, false);
-			const fullH = view.getUint16(18, false);
-
-			const blob = new Blob([buf.slice(FRAME_HEADER_BYTES)], { type: "image/jpeg" });
-			const decode = fullW > 0 && fullH > 0 && typeof createImageBitmap === "function"
-				? createImageBitmap(blob).catch(() => null)
-				: Promise.resolve(null);
+			const frame = readDesktopFrame(event.data);
+			if (!frame) return;
+			const { seq, x, y, w, h, fullW, fullH, bitmap: decode } = frame;
 			drawChain = drawChain.then(async () => {
 				const bitmap = await decode;
 				if (wsRef.current !== ws) {
@@ -531,7 +517,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 	// Control taken away elsewhere: the host lifts what was held.
 	useEffect(() => {
 		if (holding) return;
-		pressedKeysRef.current.clear();
+		pressedKeysRef.current.forget();
 		pressedButtonsRef.current.clear();
 	}, [holding]);
 
@@ -615,7 +601,7 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		if (status !== "connected") return;
 		const timer = window.setInterval(() => {
 			if (Date.now() - lastMessageAtRef.current > DEAD_LINK_MS) {
-				pressedKeysRef.current.clear();
+				pressedKeysRef.current.forget();
 				pressedButtonsRef.current.clear();
 				closeSocket();
 				setHolding(false);
@@ -675,18 +661,8 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		return () => window.clearTimeout(timer);
 	}, [attachFeedback]);
 
-	const toDesktopCoords = (event: ReactPointerEvent<HTMLCanvasElement> | ReactWheelEvent<HTMLCanvasElement>) => {
-		const canvas = canvasRef.current;
-		if (!canvas) return { x: 0, y: 0 };
-		const rect = canvas.getBoundingClientRect();
-		if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
-		const x = Math.round(((event.clientX - rect.left) / rect.width) * dimensions.width);
-		const y = Math.round(((event.clientY - rect.top) / rect.height) * dimensions.height);
-		return {
-			x: Math.max(0, Math.min(dimensions.width - 1, x)),
-			y: Math.max(0, Math.min(dimensions.height - 1, y)),
-		};
-	};
+	const toDesktopCoords = (event: ReactPointerEvent<HTMLCanvasElement> | ReactWheelEvent<HTMLCanvasElement>) =>
+		desktopPoint(canvasRef.current, event, dimensions.width, dimensions.height);
 
 	const isPointerLocked = () => Boolean(canvasRef.current && document.pointerLockElement === canvasRef.current);
 
@@ -818,35 +794,13 @@ export function CloudDesktopPanel({ baseUrl, orgId, sessionId, isActive, detecte
 		}
 		if (!holding) return;
 		event.preventDefault();
-		if (event.repeat) return;
-		// macOS sends no key-up for a key pressed while Cmd is held, so it is tapped.
-		if (event.metaKey && !MODIFIER_KEYS.has(event.key)) {
-			sendMessage({ type: "key", key: event.key, down: true });
-			sendMessage({ type: "key", key: event.key, down: false });
-			return;
-		}
-		const code = event.code || event.key;
-		if (pressedKeysRef.current.has(code)) return;
-		pressedKeysRef.current.set(code, event.key);
-		sendMessage({ type: "key", key: event.key, down: true });
+		pressedKeysRef.current.down(event, sendMessage);
 	};
 
 	const handleKeyUp = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
 		if (selecting || !holding) return;
 		event.preventDefault();
-		const pressed = pressedKeysRef.current;
-		const code = event.code || event.key;
-		const key = pressed.get(code);
-		if (key === undefined) return;
-		pressed.delete(code);
-		sendMessage({ type: "key", key, down: false });
-		// macOS swallows the key-up of any key pressed while Cmd is held.
-		if (key !== "Meta") return;
-		for (const [heldCode, heldKey] of pressed) {
-			if (MODIFIER_KEYS.has(heldKey)) continue;
-			pressed.delete(heldCode);
-			sendMessage({ type: "key", key: heldKey, down: false });
-		}
+		pressedKeysRef.current.up(event, sendMessage);
 	};
 
 	const toggleSelectMode = () => {

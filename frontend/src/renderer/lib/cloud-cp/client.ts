@@ -108,6 +108,10 @@ import type { CloudCpCreditLedger,
 	CloudCpUpdateSecretRequest,
 	CloudCpProjectIntakeStatus,
 	CloudCpBrowserSignins,
+	CloudCpSavedSignInList,
+	CloudCpSessionSignIn,
+	CloudCpSessionSignInList,
+	CloudCpSignInStep,
 	CloudCpAutomation,
 	CloudCpAutomationList,
 	CloudCpAutomationRun,
@@ -354,6 +358,13 @@ export interface CloudCpClient {
 	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, options?: CloudCpRequestOptions): Promise<void>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	getBrowserSignins(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpBrowserSignins>;
+	/** Sign-ins on the Cloud Desktop (offered when offering.features lists saved-sign-ins): the caller's own, by name only. */
+	listSavedSignIns(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpSavedSignInList>;
+	/** Removes one, or all without signInId, and answers what is left. */
+	deleteSavedSignIns(orgId: string, projectId: string, signInId?: string, options?: CloudCpRequestOptions): Promise<CloudCpSavedSignInList>;
+	listSessionSignIns(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionSignInList>;
+	/** One step of the person's in a sign-in. */
+	stepSessionSignIn(orgId: string, sessionId: string, signInId: string, step: CloudCpSignInStep, options?: CloudCpRequestOptions): Promise<CloudCpSessionSignIn>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
 	/** Saves an automation that runs as the caller, with their coding-agent credential. */
@@ -1446,6 +1457,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
 		getBrowserSignins: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/browser-signins`, { signal: o?.signal }),
+		listSavedSignIns: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/sign-ins`, { signal: o?.signal }),
+		deleteSavedSignIns: (orgId, projectId, signInId, o) =>
+			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/sign-ins${signInId ? `/${seg(signInId)}` : ""}`, { signal: o?.signal }),
+		listSessionSignIns: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/sign-ins`, { signal: o?.signal }),
+		stepSessionSignIn: (orgId, sessionId, signInId, { action, ...body }, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/sign-ins/${seg(signInId)}/${action}`, { ...(Object.keys(body).length > 0 ? { body } : {}), signal: o?.signal }),
 		listAutomations: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations`, {
 				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },

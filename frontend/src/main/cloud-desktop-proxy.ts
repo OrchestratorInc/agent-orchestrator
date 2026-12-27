@@ -13,6 +13,8 @@ import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 export type CloudDesktopEndpoint = {
 	httpUrl: string;
 	wsUrl: string;
+	/** Prefix of the stream of a private sign-in window; the sign-in's id follows. */
+	signInWsUrl: string;
 };
 
 export type CloudDesktopProxyOptions = {
@@ -46,6 +48,7 @@ type RunningProxy = {
 };
 
 const ID = /^[\w-]{1,128}$/;
+const SIGN_IN_STREAM_TAIL = /^ws\/sign-ins\/([\w-]{1,128})$/;
 const ALLOWED_GET_TAILS = /^(?:stats|screenshot|v\/desktop)$/;
 const DEFAULT_ROUTE_TIMEOUTS_MS: Record<"stats" | "start" | "screenshot" | "v/desktop", number> = {
 	stats: 10_000,
@@ -58,7 +61,9 @@ const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie", "ac
 
 function cpDesktopUrl(target: SessionTarget, tail: string, search = ""): URL {
 	const basePath = target.base.pathname.replace(/\/+$/, "");
-	return new URL(`${target.base.origin}${basePath}/api/cloud/v1/orgs/${encodeURIComponent(target.orgId)}/sessions/${encodeURIComponent(target.sessionId)}/desktop/${tail}${search}`);
+	const signIn = SIGN_IN_STREAM_TAIL.exec(tail)?.[1];
+	const path = signIn ? `sign-ins/${signIn}/stream` : `desktop/${tail}`;
+	return new URL(`${target.base.origin}${basePath}/api/cloud/v1/orgs/${encodeURIComponent(target.orgId)}/sessions/${encodeURIComponent(target.sessionId)}/${path}${search}`);
 }
 
 function isTransmittableCloseCode(code: number): boolean {
@@ -228,7 +233,7 @@ export function createCloudDesktopProxy(
 
 		const handleUpgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
 			const found = parsePath(req.url);
-			if (!found || found.tail !== "ws/desktop") return void socket.destroy();
+			if (!found || (found.tail !== "ws/desktop" && !SIGN_IN_STREAM_TAIL.test(found.tail))) return void socket.destroy();
 			if (!originAllowed(req.headers.origin)) return void socket.destroy();
 			const token = await bearer();
 			if (!token || !(await targetIsConfigured(found.target.base)) || socket.destroyed) return void socket.destroy();
@@ -330,6 +335,7 @@ export function createCloudDesktopProxy(
 			return {
 				httpUrl: `http://127.0.0.1:${running.port}${prefix}`,
 				wsUrl: `ws://127.0.0.1:${running.port}${prefix}/ws/desktop`,
+				signInWsUrl: `ws://127.0.0.1:${running.port}${prefix}/ws/sign-ins/`,
 			};
 		},
 		close: async () => {
