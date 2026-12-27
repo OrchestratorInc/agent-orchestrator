@@ -207,6 +207,8 @@ function ToastCard({ item, muted, front, height, swipe }: {
 	const leave = useSwipeToDismiss(ref, item.onDismiss, swipe && !muted, { fade: false, direction: "left" });
 	const error = item.tone === "error";
 	const action = item.action;
+	const wrapError = error && !item.compact;
+	const titleClass = wrapError ? "wrap-anywhere" : "truncate";
 	// Compact, the action is the × itself: pressing it acknowledges the notice.
 	const actionAsClose = item.compact && action && !action.busy ? action : undefined;
 	return (
@@ -222,7 +224,7 @@ function ToastCard({ item, muted, front, height, swipe }: {
 			className="toast-card toast-enter group relative touch-pan-y select-none overflow-hidden border shadow-(--shadow-popover)"
 			style={height === undefined ? undefined : { height }}>
 			{/* Behind cards show only their edges, so their contents step back once the deck has closed. */}
-			<div className="toast-body flex items-center gap-2.5">
+			<div className={cn("toast-body items-center gap-x-2.5", wrapError && action ? "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1" : "flex")}>
 				<ToastArtView art={item.art ?? toneArt(item.tone ?? "info")} />
 				<div className="min-w-0 flex-1">
 					{item.onOpen ? (
@@ -230,11 +232,11 @@ function ToastCard({ item, muted, front, height, swipe }: {
 						// through to the card, so a click anywhere opens it and a drag that
 						// starts on the title still swipes.
 						<button type="button" onClick={item.onOpen} data-toast-open=""
-							className="pointer-events-none block w-full truncate text-left text-control leading-4 font-medium outline-none">
+							className={cn("pointer-events-none block w-full text-left text-control leading-4 font-medium outline-none", titleClass)}>
 							{item.title}
 						</button>
 					) : (
-						<p className="truncate text-control leading-4 font-medium">{item.title}</p>
+						<p className={cn("text-control leading-4 font-medium", titleClass)}>{item.title}</p>
 					)}
 					{item.help && item.compact ? (
 						<div data-toast-body="" className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-normal group-focus-within:grid-rows-[1fr] group-hover:grid-rows-[1fr] motion-reduce:transition-none">
@@ -248,7 +250,7 @@ function ToastCard({ item, muted, front, height, swipe }: {
 					) : null}
 				</div>
 				{action && !actionAsClose ? (
-					<Button size="xs" variant="secondary" className="relative z-10" aria-busy={action.busy || undefined} disabled={action.busy}
+					<Button size="xs" variant="secondary" className={cn("relative z-10", wrapError && "col-start-2 row-start-2 justify-self-start")} aria-busy={action.busy || undefined} disabled={action.busy}
 						onClick={action.busy ? undefined : action.run} data-toast-action="" data-telemetry-id="toast.action">
 						{action.busy ? <LoaderCircle className="size-icon-xs animate-spin" aria-hidden="true" /> : null}
 						{action.label}

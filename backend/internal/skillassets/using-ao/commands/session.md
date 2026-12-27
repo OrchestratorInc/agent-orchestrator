@@ -357,6 +357,7 @@ ao session rename mer-3 "fix-auth-bug"
 ### ao session restore
 
 Restore a terminated session, resume an exited agent, or retry a session that failed to start.
+If the session moved to Orchestrator Cloud, the daemon refuses the local restore with `SESSION_MOVED` and names the Cloud session ID.
 
 **Syntax:**
 ```

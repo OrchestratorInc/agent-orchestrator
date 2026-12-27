@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // UsageLimitAdvisor reads what a usage-limited session's account reports, so
@@ -32,6 +33,14 @@ const usageLimitRefreshBudget = 3 * time.Second
 // relaunchAPIError maps a failed restore (terminated) or resume, naming the
 // model a usage limit is for.
 func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err error, terminated bool) error {
+	if errors.Is(err, sessionmanager.ErrSessionMoved) {
+		if moved := s.lookupActionSession(ctx, id).MovedTo; moved != nil && moved.SessionID != "" {
+			original := ownership.Own(err, ownership.OwnerHTTP)
+			mapped := apierr.Conflict("SESSION_MOVED", fmt.Sprintf("This session continues in Orchestrator Cloud as session %s.", moved.SessionID),
+				map[string]any{"orgId": moved.OrgID, "sessionId": moved.SessionID})
+			return ownership.Preserve(original, withAPICause(mapped, original))
+		}
+	}
 	if !errors.Is(err, ports.ErrChatUsageLimited) {
 		return toAPIError(err)
 	}

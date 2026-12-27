@@ -48,35 +48,33 @@ export function aoActionName(activity: ConversationActivity): string {
 	return typeof action === "string" ? action : "";
 }
 
+function actionLabelKey(activity: ConversationActivity) {
+	const action = aoActionName(activity);
+	if (action === "session.restored" && activity.status !== "completed") return "chat.action.session.restoreAttempt";
+	return isAOActionName(action) ? ACTION_LABELS[action] : "chat.action.unknown";
+}
+
 export function summarizeAOActions(activities: ConversationActivity[]): string {
-	const names = activities.map(aoActionName);
-	const action = names[0] ?? "";
-	if (isAOActionName(action) && names.every((name) => name === action)) {
-		if (names.length === 1) return appI18n.t(ACTION_LABELS[action]);
-		return appI18n.t(COUNT_KEYS[action], { count: names.length });
+	const groups = new Map<string, ConversationActivity[]>();
+	for (const activity of activities) {
+		const name = aoActionName(activity);
+		const group = groups.get(name);
+		if (group) group.push(activity);
+		else groups.set(name, [activity]);
 	}
-	const counts = new Map<string, number>();
-	for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-	const parts: string[] = [];
-	const seen = new Set<string>();
-	for (const name of names) {
-		if (seen.has(name)) continue;
-		seen.add(name);
-		const count = counts.get(name) ?? 1;
-		if (isAOActionName(name)) {
-			parts.push(count === 1 ? appI18n.t(ACTION_LABELS[name]) : appI18n.t(COUNT_KEYS[name], { count }));
-			continue;
+	return Array.from(groups, ([name, group]) => {
+		const count = group.length;
+		if (count === 1) return appI18n.t(actionLabelKey(group[0]!));
+		if (name === "session.restored" && group.some((item) => item.status !== "completed")) {
+			return appI18n.t("chat.action.session.restoreAttempts", { total: count });
 		}
-		parts.push(count === 1 ? appI18n.t("chat.action.unknown") : appI18n.t("chat.action.performed", { count }));
-	}
-	return parts.join(" · ");
+		return appI18n.t(isAOActionName(name) ? COUNT_KEYS[name] : "chat.action.performed", { count });
+	}).join(" · ");
 }
 
 export function describeConversationActivity(activity: ConversationActivity): ActivityDisplayDescriptor | undefined {
 	if (activity.activityKind !== "ao_action") return undefined;
-	const action = aoActionName(activity);
-	const known = isAOActionName(action);
-	const labelKey = known ? ACTION_LABELS[action] : "chat.action.unknown";
+	const labelKey = actionLabelKey(activity);
 	const label = appI18n.t(labelKey);
 	const rawHref = safeActionHref(activity.detail?.href);
 	const sourceSessionId = text(activity.detail?.sourceSessionId);
@@ -113,6 +111,14 @@ export function isStandaloneSessionRename(item: ConversationItem): boolean {
 	const targetSessionId = text(item.detail?.targetSessionId);
 	const href = safeActionHref(item.detail?.href);
 	return Boolean(sourceSessionId) && sourceSessionId === targetSessionId && Boolean(href && isSessionLink(href));
+}
+
+export function isHiddenSessionAction(item: ConversationItem): boolean {
+	if (isStandaloneSessionRename(item)) return true;
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "failed" || aoActionName(item) !== "session.restored") return false;
+	const error = text(item.detail?.error);
+	return error === "This session moved to the cloud. Open it there." ||
+		/^restore .+: session: moved to another computer: continues on .+ as .+$/.test(error);
 }
 
 export function isOrdinaryActivity(item: ConversationItem): boolean {

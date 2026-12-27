@@ -109,7 +109,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 		return (
 			<section
 				aria-live={isError ? "assertive" : "polite"}
-				className={`${exiting ? "toast-exit" : "toast-enter"} group pointer-events-auto flex items-start gap-2.5 rounded-welcome-panel border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] py-2.5 pr-2 pl-3 text-xs shadow-[var(--shadow-import-modal)]`}
+				className={`${exiting ? "toast-exit" : "toast-enter"} group pointer-events-auto flex items-center gap-2.5 rounded-welcome-panel border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] py-2.5 pr-2 pl-3 text-xs shadow-[var(--shadow-import-modal)]`}
 				role={isError ? "alert" : "status"}
 				data-global-toast=""
 				data-compact=""
@@ -118,7 +118,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 				onFocus={() => setPaused(true)}
 				onBlur={() => setPaused(false)}
 			>
-				{isError ? <AlertTriangle aria-hidden="true" className="mt-0.5 size-icon-md shrink-0 text-error" /> : null}
+				{isError ? <AlertTriangle aria-hidden="true" className="size-icon-md shrink-0 text-error" /> : null}
 				<div className="min-w-0 flex-1 py-0.5">
 					<p className="truncate font-medium text-(--color-text-import-title) group-focus-within:whitespace-normal group-hover:whitespace-normal">{toast.title}</p>
 					{toast.body ? (
@@ -141,8 +141,8 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 	return (
 		<section
 			aria-live={isError ? "assertive" : "polite"}
-			className={`${exiting ? "toast-exit" : "toast-enter"} pointer-events-auto flex rounded-welcome-panel ${isSuccess ? "items-center gap-2 px-3 py-2" : "items-start gap-3 px-3.5 py-3"} text-xs shadow-[var(--shadow-import-modal)] ${
-				isError ? "border border-destructive/40 bg-destructive/10" : "border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)]"
+			className={`${exiting ? "toast-exit" : "toast-enter"} pointer-events-auto flex rounded-welcome-panel ${isSuccess ? "items-center gap-2 px-3 py-2" : isError ? "items-center gap-2.5 py-2.5 pr-2 pl-3" : "items-start gap-3 px-3.5 py-3"} text-xs shadow-[var(--shadow-import-modal)] ${
+				isError ? "border border-(--color-border-overlay) bg-(--popover) text-(--popover-foreground)" : "border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)]"
 			}`}
 			role={isError ? "alert" : "status"}
 			data-global-toast=""
@@ -152,9 +152,10 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			onFocus={() => setPaused(true)}
 			onBlur={() => setPaused(false)}
 		>
+			{isError && <AlertTriangle aria-hidden="true" className="size-icon-md shrink-0 text-error" />}
 			{isSuccess && <Check aria-hidden="true" className="size-icon-md shrink-0 text-success" />}
 			<div className="min-w-0 flex-1">
-				<p className={`wrap-break-word font-medium ${isError ? "text-destructive" : "text-(--color-text-import-title)"}`}>{toast.title}</p>
+				<p className={`wrap-break-word font-medium ${isError ? "text-control leading-4" : "text-(--color-text-import-title)"}`}>{toast.title}</p>
 				{toast.body ? <p className="mt-0.5 wrap-break-word text-pretty text-[var(--color-text-import-muted)]">{toast.body}</p> : null}
 			</div>
 			{toast.action ? (
@@ -163,7 +164,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 					variant="ghost"
 					size="xs"
 					onClick={runAction}
-					className="-my-1 font-medium"
+					className={isError ? undefined : "-my-1 font-medium"}
 					data-telemetry-id="toast.action"
 					data-toast-action=""
 				>

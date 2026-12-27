@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
@@ -28,6 +30,32 @@ func actionFixture(t *testing.T) (*Service, *fakeStore, *fakeCommander) {
 	}
 	fc := &fakeCommander{}
 	return NewWithDeps(Deps{Manager: fc, Store: st}), st, fc
+}
+
+func TestRefusedRestoreOfMovedSessionDoesNotWriteToChat(t *testing.T) {
+	svc, st, fc := actionFixture(t)
+	ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "restore-click")
+	rec := st.sessions["mer-1"]
+	rec.MovedTo = &domain.SessionMove{OrgID: "org-1", SessionID: "cloud-9"}
+	st.sessions[rec.ID] = rec
+	for _, cause := range []error{sessionmanager.ErrSessionMoved, sessionmanager.ErrSessionMovedToHost} {
+		fc.restoreErr = cause
+		_, err := svc.Restore(ctx, rec.ID)
+		var api *apierr.Error
+		if !errors.As(err, &api) || api.Code != "SESSION_MOVED" || !errors.Is(err, cause) {
+			t.Fatalf("restore error = %v", err)
+		}
+		if len(st.activities) != 0 {
+			t.Fatalf("refusal recorded %d activities", len(st.activities))
+		}
+		if cause == sessionmanager.ErrSessionMoved && !strings.Contains(api.Message, "cloud-9") {
+			t.Fatalf("no Cloud session ID in %q", api.Message)
+		}
+	}
+	fc.restoreErr = sessionmanager.ErrNotRestorable
+	if _, err := svc.Restore(ctx, rec.ID); err == nil || len(st.activities) != 1 || st.activities[0].Status != domain.ActivityStatusFailed {
+		t.Fatalf("restore error = %v, activities = %+v", err, st.activities)
+	}
 }
 
 func TestSpawnRecordsOneParentActionAndDedupsReplay(t *testing.T) {
