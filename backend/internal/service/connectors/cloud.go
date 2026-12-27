@@ -227,6 +227,11 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 	if source == nil {
 		return nil, nil, nil
 	}
+	if renew {
+		if err := source.awaitCloudRenewal(ctx); err != nil {
+			return nil, source, err
+		}
+	}
 	current, renewal := s.startCloudRenewal(ctx, rec, source, renew)
 	if renewal == nil {
 		if current == nil {
@@ -242,6 +247,23 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 			return current, source, nil
 		}
 		return nil, source, ctx.Err()
+	}
+}
+
+// awaitCloudRenewal joins a renewal an earlier export left open, unless the token still works.
+func (t *savingSource) awaitCloudRenewal(ctx context.Context) error {
+	t.mu.Lock()
+	open := t.cloudRefresh
+	valid := t.token.Valid()
+	t.mu.Unlock()
+	if open == nil || valid {
+		return nil
+	}
+	select {
+	case <-open:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

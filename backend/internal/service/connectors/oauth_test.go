@@ -958,6 +958,12 @@ func TestACloudRenewalOutlivesItsExport(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				if cause == "disconnect" {
+					got, err := svc.CloudExport(t.Context(), true)
+					if err != nil || len(got) != 1 || got[0].Headers["Authorization"] != "Bearer renewed" {
+						t.Errorf("a new export did not wait for the open renewal: %+v, %v", got, err)
+					}
+				}
 				if err := svc.CloseCloudRenewals(t.Context()); err != nil {
 					t.Fatal(err)
 				}
