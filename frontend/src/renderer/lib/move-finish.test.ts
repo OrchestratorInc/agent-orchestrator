@@ -122,6 +122,15 @@ describe("finishCancel", () => {
 		useUnsettledMoveStore.setState({ moves: {} });
 	});
 
+	it("keeps a cancelled move where an older app, which would delete its Cloud session, does not look", async () => {
+		useUnfinishedMoveStore.getState().add(complete);
+		useUnfinishedMoveStore.getState().add(toHere);
+		expect(JSON.parse(window.localStorage.getItem("ao.move.unfinished") ?? "null")).toMatchObject([{ kind: "complete", moveId: "m-1" }]);
+		vi.resetModules();
+		const reopened = await import("./move-finish");
+		expect(reopened.useUnfinishedMoveStore.getState().moves).toMatchObject([{ kind: "complete", moveId: "m-1" }, { kind: "cancel-here", moveId: "m-2" }]);
+	});
+
 	it("starts the agent here again only once the Cloud session the move made is gone", async () => {
 		const made = sides();
 		expect(await finishCancel({ ...toCloud, cloudSessionId: "cloud-9" }, made.deps)).toEqual({ agentStopped: false });

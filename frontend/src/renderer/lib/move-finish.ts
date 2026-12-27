@@ -81,6 +81,8 @@ export type CancelledMove = (
 };
 
 const STORAGE_KEY = "ao.move.unfinished";
+/** Apart from the others: an app from before Cancel would take one for a Cloud session to delete. */
+const CANCELLED_KEY = "ao.move.cancelled";
 const RETRY_MS = 30_000;
 /** Retries stop after a day, or after this many tries, whichever comes first. */
 export const MAX_FINISH_AGE_MS = 24 * 60 * 60 * 1000;
@@ -110,6 +112,15 @@ function save(storageKey: string, value: unknown) {
 	} catch {}
 }
 
+function isCancelled(move: UnfinishedMove | CancelledMove): move is CancelledMove {
+	return move.kind === "cancel" || move.kind === "cancel-here";
+}
+
+function saveMoves(moves: (UnfinishedMove | CancelledMove)[]) {
+	save(STORAGE_KEY, moves.filter((move) => !isCancelled(move)));
+	save(CANCELLED_KEY, moves.filter(isCancelled));
+}
+
 type UnfinishedMoveStore = {
 	moves: (UnfinishedMove | CancelledMove)[];
 	add: (move: UnfinishedMove | CancelledMove) => void;
@@ -119,20 +130,20 @@ type UnfinishedMoveStore = {
 };
 
 export const useUnfinishedMoveStore = create<UnfinishedMoveStore>((set, get) => ({
-	moves: load<(UnfinishedMove | CancelledMove)[]>(STORAGE_KEY, []),
+	moves: [...load<UnfinishedMove[]>(STORAGE_KEY, []), ...load<CancelledMove[]>(CANCELLED_KEY, [])],
 	add: (move) => {
 		const moves = [...get().moves.filter((m) => key(m) !== key(move)), { ...move, addedAt: move.addedAt ?? Date.now(), attempts: move.attempts ?? 0 }];
-		save(STORAGE_KEY, moves);
+		saveMoves(moves);
 		set({ moves });
 	},
 	remove: (move) => {
 		const moves = get().moves.filter((m) => key(m) !== key(move));
-		save(STORAGE_KEY, moves);
+		saveMoves(moves);
 		set({ moves });
 	},
 	tried: (move) => {
 		const moves = get().moves.map((m) => (key(m) === key(move) ? { ...m, attempts: (m.attempts ?? 0) + 1 } : m));
-		save(STORAGE_KEY, moves);
+		saveMoves(moves);
 		set({ moves });
 	},
 }));
@@ -218,7 +229,7 @@ const cancelledMoves = new Set<string>();
 
 /** Whether the move is cancelled, which a session list read before that does not know: its id is refused from then on. */
 export function wasCancelled(moveId: string | undefined): boolean {
-	return moveId !== undefined && (cancelledMoves.has(moveId) || useUnfinishedMoveStore.getState().moves.some((move) => (move.kind === "cancel" || move.kind === "cancel-here") && move.moveId === moveId));
+	return moveId !== undefined && (cancelledMoves.has(moveId) || useUnfinishedMoveStore.getState().moves.some((move) => isCancelled(move) && move.moveId === moveId));
 }
 
 /** Asks the computer the move runs on to cancel it, which alone decides whether it still can be. */
@@ -416,7 +427,7 @@ export function useFinishUnfinishedMoves() {
 				const store = useUnfinishedMoveStore.getState;
 				const deps = { daemon: clientForSessionHost, cloud: client, accountId: client ? userId : "" };
 				for (const move of store().moves) {
-					if (move.kind === "cancel" || move.kind === "cancel-here") {
+					if (isCancelled(move)) {
 						await finishCancelLater(move, deps);
 						continue;
 					}
