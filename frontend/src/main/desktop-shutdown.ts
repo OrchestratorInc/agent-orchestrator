@@ -1,3 +1,4 @@
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import type { QuitRisk } from "../shared/quit-risk";
 import type { RunFileInfo } from "../shared/daemon-discovery";
 import type { DaemonStatus } from "../shared/daemon-status";
@@ -31,9 +32,9 @@ export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch
 		headers: { "X-AO-Quit-Check": "1" },
 		signal: AbortSignal.timeout(1500),
 	});
-	if (!response.ok) throw new Error(`HTTP ${response.status}`);
+	if (!response.ok) throw new AoError("QUIT_CHECK_FAILED", `HTTP ${response.status}`);
 	const check = await response.json() as QuitCheck;
-	if (!check.version || !Array.isArray(check.sessions)) throw new Error("Missing desktop quit check");
+	if (!check.version || !Array.isArray(check.sessions)) throw new AoError("QUIT_CHECK_INVALID", "Missing desktop quit check");
 	return check;
 }
 
