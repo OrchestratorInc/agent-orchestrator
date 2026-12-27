@@ -224,7 +224,7 @@ func TestTerminateNativeSessionFallsBackToTheDefaultDaemonSocket(t *testing.T) {
 }
 
 func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
-	for _, name := range primeAPIKeyEnvVars {
+	for _, name := range DaemonCredentialEnvVars {
 		t.Setenv(name, "")
 	}
 	dataDir := t.TempDir()

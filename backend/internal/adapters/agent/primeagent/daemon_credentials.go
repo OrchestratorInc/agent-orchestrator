@@ -21,6 +21,15 @@ import (
 // Prime daemon started with, or nothing when they are uncertain.
 const daemonKeysFileName = "ao-daemon-keys"
 
+// DaemonCredentialEnvVars names the provider credentials a Prime daemon can pass on.
+var DaemonCredentialEnvVars = append(slices.Clone(primeAPIKeyEnvVars),
+	"MOONSHOT_API_KEY", "COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
+	"AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+	"AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE",
+	"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+	"GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
+)
+
 // daemonGate is a lock that a canceled launch can stop waiting for. It is
 // package-wide because Chat and terminal launches use separate Plugins.
 var daemonGate = make(chan struct{}, 1)
@@ -100,7 +109,7 @@ func (s primeSessionSummary) inUse() bool {
 // launchCredentials lists the provider credentials a daemon started by this launch inherits.
 func launchCredentials(env map[string]string) []byte {
 	var credentials []byte
-	for _, name := range append(slices.Clone(primeAPIKeyEnvVars), "AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY") {
+	for _, name := range DaemonCredentialEnvVars {
 		value, ok := env[name]
 		if !ok {
 			value = os.Getenv(name)

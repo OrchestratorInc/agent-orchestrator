@@ -3,8 +3,27 @@ package modelcatalog
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 )
+
+var primeAgentCloudEnv = []string{"AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_BEARER_TOKEN_BEDROCK",
+	"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_WEB_IDENTITY_TOKEN_FILE",
+	"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_APPLICATION_CREDENTIALS"}
+
+func TestPrimeAgentDaemonTracksEveryProviderCredential(t *testing.T) {
+	names := slices.Clone(primeAgentCloudEnv)
+	for _, keys := range primeAgentKeyEnv {
+		names = append(names, keys...)
+	}
+	for _, name := range names {
+		if !slices.Contains(primeagent.DaemonCredentialEnvVars, name) {
+			t.Errorf("a Prime daemon started with %s would keep it after it is removed", name)
+		}
+	}
+}
 
 func TestPrimeAgentConfiguredProvidersReadsAuthStoreAndEnvironment(t *testing.T) {
 	home := t.TempDir()
@@ -14,9 +33,7 @@ func TestPrimeAgentConfiguredProvidersReadsAuthStoreAndEnvironment(t *testing.T)
 			env[name] = ""
 		}
 	}
-	for _, name := range []string{"AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_BEARER_TOKEN_BEDROCK",
-		"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_WEB_IDENTITY_TOKEN_FILE",
-		"GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_APPLICATION_CREDENTIALS"} {
+	for _, name := range primeAgentCloudEnv {
 		env[name] = ""
 	}
 	dir := filepath.Join(home, ".prime", "agent")
