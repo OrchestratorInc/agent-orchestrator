@@ -115,6 +115,43 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenCalledWith("src/app.ts");
 	});
 
+	it("opens a case-only file link on a Windows workspace, with its line", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["packages/server/src/cloud/http.ts"]} filePathsCaseInsensitive>
+				<ChatMarkdown text="See [Cloud/HTTP.ts](Cloud/HTTP.ts#L12)." />
+			</ChatLinkProvider>,
+		);
+		await userEvent.click(screen.getByRole("link", { name: "Cloud/HTTP.ts" }));
+		expect(onFileOpen).toHaveBeenCalledWith("packages/server/src/cloud/http.ts", 12);
+	});
+
+	it("keeps bare inline words as code while case-insensitive file references still open", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["LICENSE", "docs/VERSION", "README.md", "docs/README.md"]} filePathsCaseInsensitive>
+				<ChatMarkdown text={'Set the `license` and `version` fields. Read [the license](license), `./license` or [the docs](Docs/README.md#L12).'} />
+			</ChatLinkProvider>,
+		);
+		expect(screen.getByText("license", { selector: "code" }).closest("button")).toBeNull();
+		expect(screen.getByText("version", { selector: "code" }).closest("button")).toBeNull();
+		await userEvent.click(screen.getByRole("link", { name: "the license" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open LICENSE in Files" }));
+		await userEvent.click(screen.getByRole("link", { name: "the docs" }));
+		expect(onFileOpen.mock.calls).toEqual([["LICENSE"], ["LICENSE"], ["docs/README.md", 12]]);
+	});
+
+	it("keeps a case-only file link exact on a case-sensitive workspace", async () => {
+		const onFileOpen = vi.fn();
+		render(
+			<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["packages/server/src/cloud/http.ts"]} filePathsCaseInsensitive={false}>
+				<ChatMarkdown text="See [Cloud/HTTP.ts](Cloud/HTTP.ts)." />
+			</ChatLinkProvider>,
+		);
+		await userEvent.click(screen.getByRole("link", { name: "Cloud/HTTP.ts" }));
+		expect(onFileOpen).toHaveBeenCalledWith("Cloud/HTTP.ts");
+	});
+
 	it("draws inline code in a file chip on the chip's own surface", () => {
 		renderWithLinkHandler("See [`cart.ts`](src/cart.ts).", vi.fn(), ["src/cart.ts"], vi.fn());
 		const code = screen.getByRole("link", { name: "cart.ts" }).querySelector("code")!;
