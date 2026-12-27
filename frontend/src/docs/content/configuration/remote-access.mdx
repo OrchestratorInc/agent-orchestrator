@@ -3,32 +3,53 @@ title: Connect mobile
 description: Pair your phone with Orchestrator and connect from home or through a secure remote connection.
 ---
 
-Use **Connect mobile** to pair the native phone app with your desktop.
+One QR code can include several routes. Your phone tries them automatically.
 
-<Diagram label="The phone reaches the computer's Orchestrator over the home network or, away from home, through a tunnel" caption="Both routes end at an authenticated listener separate from the desktop's own local API.">
-	<DiagramColumn title="Phone">
-		<DiagramNode icon="smartphone" title="Orchestrator Mobile" detail="Paired with a code or QR" />
-	</DiagramColumn>
-	<DiagramColumn title="Route">
-		<DiagramNode icon="globe" title="Same network" detail="LAN or Tailscale address" />
-		<DiagramNode icon="globe" title="Away from home" detail="cloudflared tunnel" />
-	</DiagramColumn>
-	<DiagramColumn title="Your computer">
-		<DiagramNode icon="server" title="Orchestrator" detail="Mobile listener, port 3011 by default" primary />
-	</DiagramColumn>
-</Diagram>
+| Route | When to use it |
+| --- | --- |
+| LAN | On the same trusted network. Uses plain HTTP. |
+| [Managed remote access](#managed-remote-access) | Away from home over HTTPS. Look for **Remote access on**. |
+| [Tailscale](#tailscale) | On the same tailnet. Look for **Through Tailscale** and a `ts.net` HTTPS address. |
+
+Turning on Connect mobile in **Settings → Mobile** starts a managed tunnel by default. **Cloudflare terminates TLS and can read tunneled traffic**. To keep remote access on your tailnet, select **Use Tailscale** under **Settings → Mobile → Advanced** before pairing.
 
 ## Pair on the same network
 
-1. Install [Orchestrator Mobile from the App Store](https://apps.apple.com/app/ao-mobile/id6792552173) or [Google Play](https://play.google.com/store/apps/details?id=aoagents.dev). Open the desktop app and go to **Settings → Mobile**.
-2. Put both devices on the same trusted network. In Connect mobile, choose **Generate** to turn on the separate mobile connection. The app shows an address, a pairing code, and a QR when a reachable endpoint is ready; a blurred or preparing QR cannot pair a phone. The QR and the code pair one device and expire after 10 minutes; the app replaces them as they are used or expire.
-3. In the mobile app, tap **Connect** during onboarding, or **Scan pairing code** on an unpaired screen. The **Pair a machine** screen opens the scanner. Scan the desktop QR. The phone gets its own access, which you can remove later without affecting other devices.
-4. If scanning fails or camera access is unavailable, tap **Enter details manually** on the pairing screen and enter the address, port, and pairing code shown on the desktop. A phone app from before pairing codes needs the password instead: choose **Show password** on the desktop. The listener normally starts at port `3011` but can choose another free port. Use the displayed address, not `127.0.0.1`, which means the phone itself when entered there. A failed scan offers **Try again**.
-5. Open the paired computer in the mobile app, choose a project and worker, then open its Chat or Terminal UI. An approval request needs your response in the session. Pull request and review screens show repository and reviewer state. If a control is absent, check the session interface and harness capability rather than assuming the phone created a second session.
+1. **On your phone**, install Orchestrator Mobile from the [App Store](https://apps.apple.com/app/ao-mobile/id6792552173) or [Google Play](https://play.google.com/store/apps/details?id=aoagents.dev). Join your computer's trusted network. For Tailscale, join the same tailnet even on Wi-Fi.
+2. **On your computer**, open **Settings → Mobile** and choose **Generate**. Wait for the QR code to come into focus. It may only include a LAN address at first. For remote access, look for **Remote access on** or **Through Tailscale** below the code.
+3. **On your phone**, tap **Connect** during setup or **Scan pairing code** on the unpaired screen. In **Pair a machine**, scan the QR code and confirm the computer's name when prompted.
+4. Open the computer, choose a project and worker, and open Chat or Terminal UI. You should see the same session as on the desktop.
 
-Turning mobile access off closes the authenticated listener. **Revoke all devices** removes every paired device and changes the password, so each device pairs again. If the phone reports an incompatible pairing or identity contract, update both apps; current desktop pairing does not generate a legacy v1 fallback.
+Each pairing code works once for one device and expires after 10 minutes. The same limits apply to its QR code and link. Orchestrator replaces used or expired codes. Never share pairing details or passwords, even in screenshots.
 
-Signed out, Connect mobile reaches the computer away from home through a quick tunnel whose address changes when the computer restarts, so a paired phone then needs a new code. Signed in, Connect mobile links the computer to your account and gives it a fixed `https://h-….useao.dev` address instead. Signing in while Connect mobile is already on links it too, with nothing else to turn on; scan the refreshed code once. A computer an Orchestrator account already holds is left alone: signing in to another account does not move it there, and one removed from its account on another device is not listed again unless you sign out and back in on it with Connect mobile on and **Use Tailscale** off. The exception is a computer your account still lists after another account took it, for example when you signed in to a second account, linked the computer there, and signed back in: signing in to your account takes it back, so your other devices stop seeing it offline. **Allow access from your devices** in **Settings → Remote hosts** links it to the account you are signed in to. The address stays the same after restarts and sleep, so a paired phone keeps working without a new code. When Orchestrator Cloud cannot give the computer a fixed address, it uses a quick tunnel, as when signed out, until it can. Linking the computer to another Orchestrator account gives it a new address in that account. Signing out of the app unlinks the computer, unless a different account holds it; that link and its address stay. Once unlinked, devices on your account and Cloud agents can no longer open it, and your account shows it as offline until you sign in again. Devices paired with a code or link stay paired. The fixed address stops too, so a phone that uses it must join the computer's network once to learn the new one. `ao logout` does not unlink the computer. After the computer has been asleep or offline for more than 5 minutes, it takes about a minute to be reachable again. Orchestrator runs the remote-access connector with `cloudflared`. If it is missing, Orchestrator downloads a pinned copy into `~/.ao/data/bin` and checks its SHA-256: by itself on a computer linked to your account, otherwise when you click **Install cloudflared**. Connect mobile offers **Install with your package manager** only when that download fails. A LAN code can be ready first; scan the refreshed QR after the remote endpoint appears. Test once with the phone off the home Wi-Fi. A successful home-network connection alone does not prove away-from-home access.
+**Can't scan?** Tap **Try again** or **Enter details manually**. Enter the displayed address, port and pairing code only for a computer you trust. The port defaults to `3011` but can change. On the phone, `127.0.0.1` means the phone itself. Update older apps that still require a password.
+
+## Test your iPhone off Wi-Fi
+
+1. Leave the computer awake, online and running Orchestrator. On the iPhone, turn off Wi-Fi and check that Orchestrator can use [cellular data](https://support.apple.com/guide/iphone/view-or-change-cellular-data-settings-iph3dd5f213/ios). If you use Tailscale, stay connected to your tailnet.
+2. In Orchestrator Mobile, open **Settings**, tap the computer under **Machines**, then tap **Test connection**.
+3. Look for a message like “My Mac is connected.” Open the same worker to check that its session loads. With only a LAN address, the test should fail on cellular.
+
+**If remote access fails**, check your route. For [managed access](#managed-remote-access), rejoin the trusted Wi-Fi and check the tunnel. For [Tailscale](#tailscale), check that both devices are on the same tailnet. If you scanned too early or the address changed, wait for the remote status below the QR code. Then tap **Reconnect** on the machine's settings page, scan the refreshed code and repeat the test.
+
+## Managed remote access
+
+- When you're **signed out** and the computer is unlinked, Orchestrator uses a temporary [quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). Its address changes whenever the connector restarts. If the phone can't learn the new address over the LAN, reconnect with a fresh code.
+- When you're **signed in**, turning on Connect mobile links the computer to your account. Signing in later also links an unclaimed computer with the managed tunnel on. Scan the refreshed QR code once. The fixed `https://h-….useao.dev` address survives sleep and restarts. If Orchestrator Cloud can't assign one, Orchestrator uses a quick tunnel until a fixed address is available.
+
+**Missing connector?** Orchestrator downloads `cloudflared` automatically on linked computers. Otherwise, choose **Install cloudflared** if prompted. Orchestrator verifies the pinned download's SHA-256 and installs it in `~/.ao/data/bin`. **Install with your package manager** appears only if the download fails.
+
+### Switching accounts
+
+Signing in to another account doesn't move a computer still linked to the first one. To move it or restore a listing, check which account you're signed in to, then open **Settings → Remote hosts → Allow access from your devices**. Linking to a different account gives the computer a new managed address.
+
+If the first account still lists the computer after you link it to a second account, signing back in to the first account [takes it back](https://github.com/OrchestratorInc/agent-orchestrator/pull/11675) in **v0.16.3** and later. In **v0.16.2**, it stays linked to the second account.
+
+In [desktop builds with sign-out unlinking](https://github.com/OrchestratorInc/agent-orchestrator/pull/13958) after v0.16.3, signing out of the app unlinks the computer from your account. A link to a different account and its address stay intact. `ao logout` doesn't unlink the computer.
+
+- Once unlinked, the computer appears offline to your account. Your account's devices and Cloud agents lose access until you sign back in.
+- Devices paired by code or link stay paired. The fixed address stops working, so a phone that used it must rejoin the computer's network once to learn the new address.
+- If you removed the listing on another device, signing out and back in on this computer restores it only with Connect mobile on and **Use Tailscale** off.
 
 ## Use this desktop from another machine
 
@@ -76,11 +97,19 @@ On macOS, **Quit / Cmd+Q** closes the desktop window and removes Orchestrator fr
 
 ## Tailscale
 
-By default phones and other computers reach this computer through Orchestrator's tunnel. To keep them on your tailnet instead, turn on **Use Tailscale** under **Settings → Mobile → Advanced** or **Settings → Remote hosts → This computer**; both show the same switch. Signed out, the one under Remote hosts appears once access is on, only on a computer with Tailscale, and starts on. Orchestrator checks that Tailscale is installed and signed in on this computer, that MagicDNS and HTTPS certificates are on for your tailnet, and that no other app serves Tailscale's HTTPS port. It then points `tailscale serve` at the authenticated mobile listener, confirms `https://<computer>.<tailnet>.ts.net` reaches it, and only then stops the tunnel. The pairing code carries that HTTPS address, which iPhones accept. Install Tailscale on the phone and sign in to the same tailnet. While the switch is on, this computer answers only through Tailscale: its port on the local network is closed, so a device on the same Wi-Fi needs Tailscale too. If you turned the switch on in an older version, the local port stays open until you turn the switch off and on again. Turning the switch off brings the tunnel and the local network address back.
+1. Install Tailscale on the computer and phone and sign in to the same tailnet. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) needs MagicDNS and HTTPS certificates.
+2. On the computer, turn on **Use Tailscale** in **Settings → Mobile → Advanced** or **Settings → Remote hosts → This computer**. Both show the same switch. When you're signed out, **Remote hosts** shows it only after you enable access on a computer with Tailscale installed. In that case it starts on.
+3. With Connect mobile on, wait for **Through Tailscale** before scanning. Orchestrator verifies that `https://<computer>.<tailnet>.ts.net` reaches the authenticated mobile listener before stopping an existing tunnel. The QR code includes that HTTPS address for iPhone.
+
+In [builds with Tailscale-only access](https://github.com/OrchestratorInc/agent-orchestrator/pull/13940) after v0.16.3, enabling **Use Tailscale** closes the LAN port. Devices need Tailscale even on the same Wi-Fi. If you enabled it in an older version, the LAN port stays open after upgrading until the next time you turn the switch off and back on.
 
 To connect two computers over Tailscale without an account, open **Settings → Remote hosts → This computer** on the first one, choose **Full access** or **View only** and copy the pairing link. It uses Tailscale without asking. If Tailscale is not ready, the page says what to fix, and nothing goes over the internet unless you choose **Use the internet instead** or turn off **Use Tailscale**. On the other one, which also needs Tailscale running, paste the link under **Settings → Remote hosts → Add host**. If you later sign in to an account that lists the first computer, the host moves to the address the account lists, which is Orchestrator's tunnel unless **Use Tailscale** is on there.
 
-If a check fails, the switch stays off and names what to fix. Orchestrator never replaces another app's `tailscale serve` route on port 443. On Linux, `tailscale serve` may first need `sudo tailscale set --operator=$USER`. If Tailscale stops later, the phone cannot connect until it runs again; Orchestrator does not fall back to the tunnel. With **Allow access from your devices** on, your account lists this computer at its Tailscale address instead of the tunnel, so your signed-in devices on the same tailnet open it without a password; devices off the tailnet cannot reach it. Turning Use Tailscale on or off moves that listing within about a minute.
+If setup fails when you turn on the switch, it stays off and tells you what to fix. Orchestrator never replaces another app's `tailscale serve` route on port 443. On Linux, `tailscale serve` may first need `sudo tailscale set --operator=$USER`.
+
+If Tailscale stops later, check that it's running on both devices. Orchestrator does not fall back to the managed tunnel. Turning **Use Tailscale** off restores the managed tunnel and the LAN address.
+
+With **Allow access from your devices** on, your account lists this computer at its Tailscale address instead of the tunnel, so your signed-in devices on the same tailnet open it without a password; devices off the tailnet cannot reach it. Turning Use Tailscale on or off moves that listing within about a minute.
 
 A direct plaintext LAN or `100.x` Tailscale address remains suitable only for a trusted network, and iOS blocks cleartext requests to `100.64.0.0/10`. The phone races only the endpoints in the offer, and uses TLS only when an endpoint is marked `secure: true`.
 
@@ -96,7 +125,11 @@ Do not point `tailscale serve`, a public proxy, or port forwarding at the unauth
 - Shutdown, telemetry, mobile-control, browser-control, desktop computer-use, and agent-token management routes remain loopback-only. Your other computers reach computer use only through the authenticated remote computer-use routes, which refuse every call until that computer is turned on in **Settings → Computer use agents → Other computers**.
 - Mobile settings live at `AO_DATA_DIR/mobile/config.json` (normally `~/.ao/data/mobile/config.json`). The file stores the rotating password so the desktop can redisplay it and is written with mode `0600`; authentication comparisons use an in-memory hash. It is not a persisted password-hash-only store.
 
-A pairing QR, link or code works once and expires after 10 minutes; the connection password does not expire, so keep it hidden. Turn push notifications on or off on the phone itself. If a phone is lost, remove it under **Connected devices**. If the connection password was exposed, choose **Revoke all devices**, or run `ao remote devices revoke --all` on that computer, and pair trusted devices again. Made while the desktop is signed in to Orchestrator, a new password also gives the computer a new tunnel at the same address; the address can take about a minute to answer again. Once the account lists the computer with its own key, which a link from this version adds when both the computer and Orchestrator Cloud support it, a device that holds only the computer's old credentials cannot serve its address or move it, because Orchestrator Cloud also needs a signature from that key. A computer linked by an older version has no key yet: make the new password while signed in, or sign in and remove the computer from the account too. A lost device that is still signed in to your Orchestrator account can still change that account's computers. Keep direct plaintext traffic off untrusted networks. The historical LAN-only design describes the listener itself; current managed secure endpoints do not change the primary listener boundary.
+Turning mobile access off closes the authenticated listener. The connection password used by older apps does not expire, so keep it hidden. Turn push notifications on or off on the phone itself. If a phone is lost, remove it under **Connected devices**.
+
+If the connection password was exposed, choose **Revoke all devices** or run `ao remote devices revoke --all` on that computer. This removes every paired device and rotates the password. Pair trusted devices again.
+
+Made while the desktop is signed in to Orchestrator, a new password also gives the computer a new tunnel at the same address; the address can take about a minute to answer again. Once the account lists the computer with its own key, which a link from this version adds when both the computer and Orchestrator Cloud support it, a device that holds only the computer's old credentials cannot serve its address or move it, because Orchestrator Cloud also needs a signature from that key. A computer linked by an older version has no key yet: make the new password while signed in, or sign in and remove the computer from the account too. A lost device that is still signed in to your Orchestrator account can still change that account's computers. Keep direct plaintext traffic off untrusted networks. The historical LAN-only design describes the listener itself; current managed secure endpoints do not change the primary listener boundary.
 
 ## What mobile supports
 
@@ -104,23 +137,25 @@ The Expo/React Native app is a native control surface over the same daemon resou
 
 Mobile supports structured Chat, Terminal UI, session creation, the same capability-gated Chat/TUI handoff, approvals and structured input, model and agent controls, compaction and rollback when the session advertises those capabilities, voice dictation, attachments, a workspace shell, and generated previews.
 
-Mobile also exposes pull request, workspace review, and reviewer-run views. Push notifications need mobile permission, a paired device, and a running daemon with network access to its push service. Pairing alone does not guarantee push delivery. Supported macOS hosts can enable keep-awake in Connect mobile; the host must remain awake and reachable for interactive access.
+Respond to approval requests in the session. Pull request, workspace review and reviewer-run views show repository and reviewer state. If a control is missing, check the session interface and harness capabilities.
+
+Push notifications need mobile permission, a paired device, and a running daemon with network access to its push service. Pairing alone does not guarantee push delivery. Supported macOS hosts can enable keep-awake in Connect mobile; the host must remain awake and reachable for interactive access.
 
 ## If the phone cannot connect
 
 | Symptom | Check |
 | --- | --- |
-| QR stays in preparation | Wait for an advertised endpoint. If there is no LAN address, reconnect the desktop to a network and reopen Connect mobile. |
-| Works on Wi-Fi but not elsewhere | Confirm a managed HTTPS endpoint is ready, rescan the refreshed QR, and test off Wi-Fi. A plain LAN or raw Tailscale address is not an iOS remote endpoint. |
-| Wrong computer or contract-version error | Check the computer name shown by the phone and update both apps. QR pairing checks the offered host identity before sending the password. |
-| Access rejected | The device was removed, every device was revoked, or the pairing code was already used or expired. Scan a new QR or enter a new pairing code. Repeated wrong attempts can trigger a temporary lockout. |
-| Connection drops after sleep or full app exit | Wake the desktop and reopen Orchestrator. On supported Macs, enable keep-awake if appropriate; ordinary Quit/Cmd+Q leaves the server running, but **Quit Orchestrator Completely** stops it unless `ao serve` or `ao service` was already running when the app opened. Reopen the session after the network returns. |
+| QR stays in preparation | Wait for an advertised endpoint. For Tailscale, check the [tailnet setup](#tailscale). For LAN, check the desktop's network connection and reopen Connect mobile. |
+| Works on Wi-Fi but not elsewhere | Follow the [iPhone cellular check and recovery steps](#test-your-iphone-off-wi-fi). Success on the LAN alone does not confirm remote access. |
+| Wrong computer or contract-version error | Stop and verify the computer before trying again. Update both apps for a version mismatch. Current desktops do not issue legacy v1 QR codes. |
+| Access rejected | The device was removed, every device was revoked, or the pairing code was already used or expired. Wait out any temporary lockout before using a fresh code. Repeated failures can trigger another lockout. |
+| Connection drops after sleep or full app exit | Wake the computer and reopen Orchestrator. After more than 5 minutes offline, allow about a minute for the fixed address to respond. On supported Macs, enable keep-awake if appropriate; ordinary Quit/Cmd+Q leaves the server running, but **Quit Orchestrator Completely** stops it unless `ao serve` or `ao service` was already running when the app opened. Reopen the session after the network returns. |
 | No push alerts | Allow notifications on the phone, check that it is still listed under Connected devices, and confirm the daemon can reach its push service. Open the app directly for interactive work. |
 
 <details>
 <summary>Verification scope</summary>
 
-This walkthrough was checked against the desktop pairing UI, daemon mobile bridge, and the mobile app source at the v0.13.3 desktop baseline on 3 October 2026. Its CLI commands, defaults, paths, and listener boundaries were rechecked against the source after v0.16.1 in December 2026. Tailscale secure pairing, a physical iPhone or Android device, an authenticated production account, and a remote connector were not exercised. The final test for your network is a real phone pairing and an off-Wi-Fi reconnect; do not share a QR screenshot to troubleshoot it.
+Pairing, account linking and the iPhone connection test were checked against the [v0.16.3 source](https://github.com/OrchestratorInc/agent-orchestrator/tree/v0.16.3). [View only](https://github.com/OrchestratorInc/agent-orchestrator/pull/12738), [desktop pairing links](https://github.com/OrchestratorInc/agent-orchestrator/pull/13760) and sign-out unlinking came later. The CLI commands, defaults, paths and listener boundaries were previously checked against source after v0.16.1 in December 2026. These steps were not tested on a physical iPhone or Android device, with a live account, or over cellular, a managed tunnel or Tailscale.
 
 </details>
 
