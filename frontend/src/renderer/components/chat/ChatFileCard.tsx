@@ -20,6 +20,9 @@ import { useDiffHighlight } from "../../hooks/useDiffHighlight";
 import { ChangeCounts, WorkspacePathSegments } from "../ChangedFilesList";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { ChatFileIcon } from "./ChatFileIcon";
+import { ChatImage } from "./ChatImage";
+import { useChatArtifactFiles, useChatRemoteHost, useChatWorkspaceFileImageSrc, useCloudWorkspaceImageSrc, useLocalFileImageSrc } from "./chat-image-source";
+import { formatAttachmentSize } from "./messageAttachments";
 import "./code-theme.css";
 import { Pressable } from "../ui/pressable";
 
@@ -197,6 +200,58 @@ function renderTokens(tokens: LineToken[]): ReactNode {
 	if (tokens.length === 0) return " ";
 	return tokens.map((token, index) =>
 		token.className ? <span key={index} className={token.className}>{token.text}</span> : token.text,
+	);
+}
+
+type ImageReadCardProps = {
+	path: string;
+	label: string;
+	name: string;
+	workspacePath?: string;
+	bytes?: number;
+};
+
+/** An image file the agent read, drawn inside the same card frame as a text read. */
+export function ImageReadCard(props: ImageReadCardProps) {
+	if (useChatArtifactFiles()?.cloud) {
+		return props.workspacePath
+			? <CloudImageReadCard {...props} workspacePath={props.workspacePath} />
+			: <ImageReadCardView {...props} src={undefined} pending={false} />;
+	}
+	return <LocalImageReadCard {...props} />;
+}
+
+function LocalImageReadCard(props: ImageReadCardProps) {
+	const workspaceSrc = useChatWorkspaceFileImageSrc(props.workspacePath);
+	const local = useLocalFileImageSrc(props.workspacePath ? undefined : props.path);
+	return <ImageReadCardView {...props} src={workspaceSrc ?? local.src} pending={props.workspacePath ? false : local.pending} />;
+}
+
+function CloudImageReadCard(props: ImageReadCardProps & { workspacePath: string }) {
+	return <ImageReadCardView {...props} src={useCloudWorkspaceImageSrc(props.workspacePath)} pending={false} />;
+}
+
+function ImageReadCardView({ path, label, name, src, pending, bytes }: ImageReadCardProps & { src: string | undefined; pending: boolean }) {
+	const { t } = useTranslation();
+	const remote = useChatRemoteHost();
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+	const details = bytes && bytes > 0 ? formatAttachmentSize(bytes) : undefined;
+	return (
+		<div data-chat-file-card="read" data-chat-image-read="" className={CHAT_BOX_CLASS}>
+			<ChatBoxHeader
+				icon={<ChatFileIcon path={path} className="size-icon-md" />}
+				label={<span data-chat-file-card-name="" className="flex min-w-0"><WorkspacePathSegments path={label} nameClassName="text-foreground" /></span>}
+				title={path}
+				extra={details ? <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{details}</span> : null}
+			/>
+			<div className="px-3 pt-1 pb-3">
+				{src && failedSrc !== src ? (
+					<ChatImage src={src} alt={name} onError={() => setFailedSrc(src)} />
+				) : pending ? null : (
+					<p className="text-xs text-muted-foreground">{remote && !src ? t("chat.media.remoteHost") : t("chat.media.loadError")}</p>
+				)}
+			</div>
+		</div>
 	);
 }
 

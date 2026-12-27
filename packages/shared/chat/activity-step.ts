@@ -261,8 +261,9 @@ export function activityToolStep(activity: StepActivity): CommandStep | undefine
 		return typeof value === "string" && value.trim() ? value.trim() : undefined;
 	};
 	switch (detail.providerToolName) {
-		case "Read": {
-			const file = input("file_path") ?? input("path");
+		case "Read":
+		case "imageView": {
+			const file = input("file_path") ?? input("path") ?? input("Path");
 			return readStep(file ? [file] : []);
 		}
 		case "Grep":
