@@ -41,6 +41,12 @@ function pageOf(href: string): string {
 	return [path, project, hostOf(href) ?? ""].join("?");
 }
 
+/** What a page looks up: a local session is the same one under any project, anything else is its whole address. */
+function subjectOf(href: string): string {
+	const session = hostOf(href) ? undefined : sessionKeyOf(href);
+	return session ?? `${pageOf(href)}?${new URLSearchParams(href.split("?")[1]).get("cloud") ?? ""}`;
+}
+
 function isAbout(href: string, id: string): boolean {
 	return href.split(/[/?&=]/).includes(encodeURIComponent(id));
 }
@@ -141,7 +147,7 @@ export function trackRecentPlaces(history: RouterHistory): () => void {
 		current = next;
 		save();
 		// The next place can be the same missing page under another address, which mounts nothing new to notice it.
-		if (left && onRestoredPlace(left.id) && hostOf(from) === hostOf(location.href)) queueMicrotask(() => leaveMissingPlace(left.id, left.keep));
+		if (left && onRestoredPlace(left.id) && subjectOf(from) === subjectOf(location.href)) queueMicrotask(() => leaveMissingPlace(left.id, left.keep));
 		for (const listener of placeListeners) listener();
 	});
 	const stopPanel = useUiStore.subscribe((now, before) => {

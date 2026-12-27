@@ -130,6 +130,13 @@ it("skips the same missing page under several addresses, and keeps an unreachabl
 	await travel(() => leaveMissingPlace("gone"));
 	await vi.waitFor(() => expect(history.location.href).toBe(ONE));
 
+	const elsewhere = "/host/h1/project/other/session/three";
+	await visit(REMOTE, elsewhere);
+	await relaunch();
+	expect(await travel(() => leaveMissingPlace("three"))).toBe(REMOTE);
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(history.location.href).toBe(REMOTE);
+
 	writeRecentPlaces(dir, { at: 0, places: [{ at: 0, href: REMOTE }] });
 	await relaunch();
 	expect(leaveMissingPlace("three", true)).toBe(true);

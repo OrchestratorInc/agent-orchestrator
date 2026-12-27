@@ -4451,7 +4451,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	const remoteListSettled = !remoteSessionQuery.isFetching || remoteSessionQuery.isFetchedAfterMount;
 	const sessionMissing = !session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving);
 	const leaving = useLeaveMissingPlace(sessionMissing && (Boolean(hostId) || workspaceQuery.isSuccess), sessionId, hostId,
-		!session && !sessionMissing && (Boolean(hostId) || (cloudSessionResolving && workspaceQuery.isSuccess)));
+		!session && !sessionMissing && (Boolean(hostId) || (cloudSessionResolving && workspaceQuery.isSuccess)), projectId);
 	if (sessionMissing) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"

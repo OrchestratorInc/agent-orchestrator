@@ -333,7 +333,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const listedWorkspaces = useWorkspaceQuery({ enabled: !hostId }).data;
 	// A remote host's projects live under its own cache key; the local list above
 	// says nothing about that machine's paths.
-	const { data: hostWorkspaces, isPending: hostPending, isFetching: hostFetching } = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId), subscribed: Boolean(hostId) });
+	const { data: hostWorkspaces, isSuccess: hostListed, isFetching: hostFetching } = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId), subscribed: Boolean(hostId) });
 	const workspaceRootPath = (hostId ? hostWorkspaces : listedWorkspaces)?.find((workspace) => workspace.id === projectId)?.path;
 	const caseInsensitiveFilePaths = !task.isCloudProject && (isWindowsWorkspacePath(workspaceRootPath) || (!hostId && isWindowsPlatform()));
 	const agentWorkspace = hostId ? undefined : listedWorkspaces?.find((workspace) => workspace.id === projectId && workspace.standaloneAgent);
@@ -347,11 +347,11 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	}, [agentWorkspace, navigate, pagePath, pendingLaunch, report]);
 	const projectUnlisted = projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID
 		&& !(hostId ? hostWorkspaces : listedWorkspaces)?.some((workspace) => workspace.id === projectId);
-	const hostReading = projectUnlisted && Boolean(hostId) && (hostPending || hostFetching);
-	const projectMissing = projectUnlisted && (hostId ? !hostReading : listedWorkspaces !== undefined);
-	const { pending: projectLookupPending, gaveUp: projectLookupGaveUp } = usePlaceLookup(projectMissing, projectId, hostId, hostReading);
+	const projectMissing = projectUnlisted && (hostId ? hostListed && !hostFetching : listedWorkspaces !== undefined);
+	// Only a list that answered clears the choice: the draft belongs to this host and project.
+	const { pending: projectLookupPending, gaveUp: projectLookupGaveUp } = usePlaceLookup(projectMissing, projectId, hostId);
 	useEffect(() => {
-		if (!(projectMissing || projectLookupGaveUp) || projectLookupPending || pendingLaunch || !onRestoredPlace(projectId)) return;
+		if (!projectMissing || projectLookupPending || projectLookupGaveUp || pendingLaunch || !onRestoredPlace(projectId)) return;
 		void navigate({ to: pagePath, search: {}, replace: true });
 	}, [navigate, pagePath, pendingLaunch, projectId, projectLookupGaveUp, projectLookupPending, projectMissing]);
 	const resolveLaunch = (clientMessageId: string) => {

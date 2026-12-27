@@ -118,6 +118,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		projectId ?? "",
 		hostId,
 		projectUnlisted && hostReading,
+		cloudScope,
 	);
 	const workerLabels = Boolean(workspace && isProjectBotWorkspace(workspace));
 	// A Freestyle or boat cloud project's orchestrator starts in place (see

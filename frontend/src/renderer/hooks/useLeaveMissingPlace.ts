@@ -32,8 +32,9 @@ export function usePlaceLookup(missing: boolean, id: string, hostId?: string, lo
 /**
  * Leaves a page restored from the last run once it is known to be gone, or its lookup (`lookingUp`)
  * never answers. True while that page should show nothing; a page opened in this run keeps its error.
+ * `scope` is whatever else the lookup depends on: a new one is judged again.
  */
-export function useLeaveMissingPlace(missing: boolean, id: string, hostId?: string, lookingUp = false): boolean {
+export function useLeaveMissingPlace(missing: boolean, id: string, hostId?: string, lookingUp = false, scope?: string | boolean): boolean {
 	const { pending, gaveUp } = usePlaceLookup(missing, id, hostId, lookingUp);
 	const place = useSyncExternalStore(subscribeToPlace, () => placeOf(id));
 	const [left, setLeft] = useState<string>();
@@ -42,6 +43,6 @@ export function useLeaveMissingPlace(missing: boolean, id: string, hostId?: stri
 	useLayoutEffect(() => {
 		if (!leave || place === "elsewhere") return;
 		setLeft(leaveMissingPlace(id, keep) ? id : undefined);
-	}, [id, keep, leave, place]);
+	}, [id, keep, leave, place, scope]);
 	return missing && (place === "restored" || (place === "elsewhere" && left === id));
 }
