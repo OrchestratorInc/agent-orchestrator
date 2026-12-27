@@ -67,15 +67,14 @@ type browserOutputImage struct {
 
 const browserRunToolDescription = `Run async JavaScript in this session's persistent, sandboxed QuickJS REPL for Orchestrator's visible desktop Browser panel. Give a concise, active-form title like "Checking availability". Top-level bindings persist until reset: true or session end and can be safely redeclared. Use console.log() for output and display() sparingly for visuals.
 
-How to work: look, act on a ref, look again.
-- If the next step depends on the page an action leads to, end the call with a snapshot of it and act on its refs in the next call. Do not write clicks for a page you have not seen.
-- Put steps together only when you already know them all: dismiss a cookie banner, fill the form, submit, then snapshot.
-- Printed text is re-read in every later call, so print only what you need.
-- When the target URL is known and no task page is open yet, open and read it in the first call: page = await openTab(url); console.log(await snapshot(page, { interactive: true }));
+Every call re-reads the whole chat, so extra calls and extra printed text cost time and tokens.
+
+Fewer calls:
+- Put every step you can predict in one call: dismiss a cookie banner, fill the form, search, then read the result.
+- When the target URL is known and no task page is open yet, open and read it in the first call: page = await openTab(url); console.log(await snapshot(page));
 - Once a flow works for one item, do the rest in one call. Write a helper once and reuse it.
 - Carry on from the page you have open. Do not go back to the start for each item.
 - Close tabs in the call that finishes with them.
-- Never guess the address of a page inside a site. Follow a link or search for it.
 
 Several lookups at once (comparing items, reading several pages):
 - Give each its own tab. Open them and look at them in one call, then act on each tab's own ref in the next. Use that tab (p), never page:

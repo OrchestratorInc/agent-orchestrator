@@ -73,8 +73,7 @@ Follow this workflow discipline inside `browser_run`:
 1. **Reading escalation:** When the target URL is known and no task page is open
    yet, open and read it in Call 1 (`page = await openTab(url); console.log(await snapshot(page, { interactive: true }));`)
    instead of snapping `about:blank` first — never open a page and answer
-   without reading it. Never guess the address of a page inside a site: follow a
-   link or search for it. To act on a page, start with
+   without reading it. To act on a page, start with
    `snapshot(page, { interactive: true })` (controls, plus dialogs, headings,
    landmarks, canvas, and contextual text); to read its text, use
    `snapshot(page)`. Both return `{ tree, diff, refs }`, plus `scroll`,
