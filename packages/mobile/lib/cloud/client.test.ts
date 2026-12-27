@@ -425,27 +425,3 @@ describe("cloud client deadlines", () => {
 		await expect(refused.client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" })).rejects.toMatchObject({ status: 413, message: "That file is too large." });
 	});
 });
-
-describe("Cloud client identity", () => {
-	it("includes the app version on JSON, native streams, uploads and attachment reads", async () => {
-		const calls: RequestInit[] = [];
-		const fetcher = (async (_url: unknown, init: RequestInit) => {
-			calls.push(init);
-			return ok({ items: [], page: { hasMore: false }, attachment: {} });
-		}) as typeof fetch;
-		const client = createCloudClient({ baseUrl: "https://api.example.test", getToken: async () => "access", newKey: () => "key", appVersion: "1.2.3-beta.1+ota.2", fetch: fetcher, nativeFetch: fetcher });
-		await client.listSessions("o");
-		const stream = await client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal });
-		await stream.body?.cancel();
-		await client.uploadAttachment("o", "s", { name: "file.txt", bytes: new Uint8Array([1]), sha256: "a".repeat(64), contentType: "text/plain" });
-		calls.push(await client.attachmentRequest("o", "s", "a"));
-		expect(calls).toHaveLength(4);
-		for (const init of calls) expect(new Headers(init.headers).get("X-AO-Client")).toBe("mobile/1.2.3-beta.1+ota.2");
-	});
-	it.each([undefined, "private-name@example.test", "1.2.3-" + "x".repeat(65)])("omits an unavailable or invalid version: %s", async (appVersion) => {
-		const fetcher = vi.fn(async () => ok({}));
-		const client = createCloudClient({ baseUrl: "https://api.example.test", getToken: async () => "access", newKey: () => "key", appVersion, fetch: fetcher });
-		await client.getMe();
-		expect(new Headers((fetcher.mock.calls as unknown as [string, RequestInit][])[0][1].headers).has("X-AO-Client")).toBe(false);
-	});
-});

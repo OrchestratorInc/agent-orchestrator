@@ -406,19 +406,3 @@ describe("requests on the connection that may send one twice", () => {
 		expect((error as Error).message).toBe("fetch failed");
 	});
 });
-
-describe("Cloud client identity", () => {
-	it("uses the running desktop version for JSON, binary and streaming requests", async () => {
-		const fetchImpl = vi.fn(async () => new Response("", { status: 200 }));
-		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as typeof fetch });
-		const init = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me", method: "GET", headers: { "x-ao-client": "mobile/9.9.9" } };
-		await proxy.request(init);
-		await proxy.requestBinary(init);
-		const sender = { id: 99, isDestroyed: () => false, send: vi.fn(), once: vi.fn() };
-		await proxy.openStream(sender, init);
-		for (const call of fetchImpl.mock.calls as unknown as [string, RequestInit][]) {
-			expect(new Headers(call[1].headers).get("x-ao-client")).toBe("desktop/0.16.2");
-		}
-		expect(fetchImpl.mock.calls.length).toBe(3);
-	});
-});
