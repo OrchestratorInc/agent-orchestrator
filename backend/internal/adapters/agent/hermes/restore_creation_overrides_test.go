@@ -122,7 +122,7 @@ func TestPreGatewayHomebrewLaunchWithModelKeepsTitle(t *testing.T) {
 	if err := os.Remove(fakeNativeBinary(t)); err != nil {
 		t.Fatal(err)
 	}
-	for _, version := range []string{"0.21.6", "0.22.0", "0.22.2"} {
+	for _, version := range []string{"0.21.6", "0.22.0", "0.22.1", "0.22.2"} {
 		launcher := writeHomebrewKeg(t, "hermes-agent", version, version, "Hermes Agent vunknown (2026.9.24)")
 		systemLaunchers = []string{launcher}
 		launch, err := New().GetLaunchCommand(t.Context(), ports.LaunchConfig{DataDir: t.TempDir(), SessionID: "ao-1", WorkspacePath: "/workspace", Config: ports.AgentConfig{Model: "m"}})

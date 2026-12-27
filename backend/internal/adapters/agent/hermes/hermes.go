@@ -471,8 +471,8 @@ func rememberIdentity(path string) {
 // launcherReleases holds the release each launcher was last qualified as.
 var launcherReleases sync.Map
 
-// titledLaunchTakesOverrides reports a release from before Hermes created sessions in its gateway
-// (0.22.1, reverted in 0.22.2, final from 0.22.3), where a new titled session kept the overrides.
+// titledLaunchTakesOverrides reports a release from before 0.22.3, where Hermes began refusing overrides
+// on a new titled session and storing the launch marker.
 func titledLaunchTakesOverrides(launcher string) bool {
 	release, _ := launcherReleases.Load(launcher)
 	line, _ := release.(string)
@@ -481,7 +481,7 @@ func titledLaunchTakesOverrides(launcher string) bool {
 		return false
 	}
 	version := strings.Join(m[1:4], ".")
-	return strings.HasPrefix(version, "0.21.") || version == "0.22.0" || version == "0.22.2"
+	return strings.HasPrefix(version, "0.21.") || version == "0.22.0" || version == "0.22.1" || version == "0.22.2"
 }
 
 func forgetIdentity(path string) { confirmedIdentities.Delete(path) }
