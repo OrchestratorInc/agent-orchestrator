@@ -691,6 +691,55 @@ func TestReadinessCoordinatorVerifiesAnAssumedInstallOnce(t *testing.T) {
 	}
 }
 
+func TestReadinessCoordinatorPresencePassKeepsAnUnsupportedVersion(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	var updated atomic.Bool
+	testAgent := &unsupportedVersionAgent{readinessTestAgent{
+		resolve: func(context.Context) (string, error) {
+			if updated.Load() {
+				return "/usr/local/bin/gemini", nil
+			}
+			return "", &ports.AgentVersionUnsupportedError{Harness: domain.HarnessGemini, Installed: "0.59.0", Minimum: "0.60.0"}
+		},
+		auth: func(context.Context) (ports.AgentAuthStatus, error) { return ports.AgentAuthStatusAuthorized, nil },
+	}}
+	coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+		Agents: []agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini CLI", testAgent)},
+		Now:    func() time.Time { return now },
+	})
+	if _, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		now = now.Add(31 * time.Second)
+		if found, search := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch); search != PresenceUnconfirmed {
+			t.Fatalf("FindInstalled() = (%#v, %v), want an outdated CLI left unconfirmed", found, search)
+		}
+		install := coordinator.Snapshot()[0].Installation
+		if install.State != domain.AgentInstallationNotInstalled ||
+			install.Reason != "Gemini CLI 0.59.0 is too old. Orchestrator needs version 0.60.0 or newer." {
+			t.Fatalf("installation after a presence pass = %#v, want the verified result kept", install)
+		}
+	}
+	if got := testAgent.resolveCalls.Load(); got != 1 {
+		t.Fatalf("full installation checks = %d, want 1", got)
+	}
+
+	updated.Store(true)
+	items, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := items[0].Installation.State; got != domain.AgentInstallationInstalled {
+		t.Fatalf("installation after an update = %#v, want installed", items[0].Installation)
+	}
+	now = now.Add(31 * time.Second)
+	if _, search := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch); search != PresenceFound {
+		t.Fatalf("FindInstalled() after an update = %v, want found", search)
+	}
+}
+
 func TestReadinessCoordinatorDoesNotSurfaceSeparateOpenCodeVersionAsMismatch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
