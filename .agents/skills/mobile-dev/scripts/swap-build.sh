@@ -43,7 +43,7 @@ sdk_tool() {
 logged() {
 	local log=$1
 	shift
-	"$@" >>"$log" 2>&1 9>&- && return
+	"$@" >>"$log" 2>&1 8>&- 9>&- && return
 	{ grep -E 'error:|FAILED|What went wrong|^> ' "$log" | tail -20; echo "Full log: $log"; } >&2
 	return 1
 }
@@ -51,10 +51,13 @@ logged() {
 android_abis() { case $(uname -m) in arm64 | aarch64) echo arm64-v8a ;; *) echo arm64-v8a,x86_64 ;; esac; }
 
 lock() {
+	local fd=${2:-9}
 	mkdir -p "$(dirname "$1")"
-	exec 9>"$1.lock"
-	perl -e 'open(my $f, ">&=", 9) or die $!; flock($f, 6) or do { print STDERR "Waiting for another run to finish\n"; flock($f, 2) or die $! }'
+	eval "exec $fd>\"\$1.lock\""
+	perl -e 'open(my $f, ">&=", $ARGV[0]) or die $!; flock($f, 6) or do { print STDERR "Waiting for another run to finish\n"; flock($f, 2) or die $! }' "$fd"
 }
+lock_checkout() { lock "$mobile/.expo/native-build" 8; }
+unlock() { exec 9>&-; }
 
 keep() {
 	rm -rf "$2.partial"
@@ -72,6 +75,7 @@ native() {
 	if [ -n "$given" ]; then
 		keep "$given" "$out"
 	elif [ ! -e "$out" ]; then
+		lock_checkout
 		cd "$mobile"
 		log="$cache/native-$platform.log"
 		: >"$log"
@@ -105,6 +109,7 @@ native() {
 debug() {
 	local platform=$1 log="$cache/debug-$1.log" built out="$mobile/$1/debug-app.$(extension "$1")"
 	mkdir -p "$cache"
+	lock_checkout
 	cd "$mobile"
 	: >"$log"
 	echo "Building $platform. Log: $log" >&2
@@ -154,11 +159,13 @@ js() {
 	case $out in /*) ;; *) out="$PWD/$out" ;; esac
 	tree=$(source_tree "$ref")
 	base="$cache/$platform-$(fingerprint "$tree" "$platform").$(extension "$platform")"
+	lock "$base"
 	if [ ! -e "$base" ]; then
 		echo "No $platform build for this native code. Run: swap-build.sh native $platform" >&2
 		echo "If only one side is missing, the change is native: build each side natively." >&2
 		exit 1
 	fi
+	unlock
 	work=$(mktemp -d)
 	trap "rm -rf '$work'" EXIT
 	mkdir -p "$work/assets"
@@ -168,8 +175,10 @@ js() {
 	hermesc="$tree/node_modules/hermes-compiler/hermesc/$([ "$(uname)" = Darwin ] && echo osx-bin || echo linux64-bin)/hermesc"
 	"$hermesc" -emit-binary -O -w -out "$work/main.hbc" "$work/main.js"
 	rm -rf "$out"
+	lock "$base"
 	if [ "$platform" = ios ]; then
 		cp -Rc "$base" "$out" 2>/dev/null || cp -R "$base" "$out"
+		unlock
 		cp "$work/main.hbc" "$out/main.jsbundle"
 		if [ -d "$work/assets/assets" ]; then cp -R "$work/assets/assets/." "$out/assets/"; fi
 		/usr/libexec/PlistBuddy -c "Set :EXUpdatesEnabled false" "$out/Expo.plist"
@@ -177,6 +186,7 @@ js() {
 	else
 		mkdir -p "$work/apk/assets"
 		cp "$base" "$work/unsigned.apk"
+		unlock
 		cp "$work/main.hbc" "$work/apk/assets/index.android.bundle"
 		(cd "$work/apk" && zip -q -0 ../unsigned.apk assets/index.android.bundle)
 		zip -q -d "$work/unsigned.apk" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/MANIFEST.MF' >/dev/null 2>&1 || true
