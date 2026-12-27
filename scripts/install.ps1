@@ -16,7 +16,7 @@
   Then run `ao setup` in your repository.
 
 .EXAMPLE
-  irm https://orchestrator.inc/cli/install.ps1 | iex
+  irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
 
 .EXAMPLE
   .\install.ps1 -Bundle .\ao-host-windows-x64.zip -Sha256 <hex>

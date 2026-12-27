@@ -613,8 +613,6 @@ func (c *commandContext) scheduledTaskState(ctx context.Context, spec serviceSpe
 	if out, err := c.deps.CommandOutput(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script); err == nil {
 		switch strings.TrimSpace(scheduledTaskText(out)) {
 		case "Running", "Queued":
-			// Queued is the state between logon and the first start: the task is
-			// enabled and about to run, so a reinstall must treat it as ours.
 			return true, true, nil
 		case "Ready":
 			return false, true, nil
