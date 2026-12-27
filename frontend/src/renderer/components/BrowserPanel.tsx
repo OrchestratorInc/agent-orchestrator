@@ -83,7 +83,7 @@ import { useLendHosts } from "../hooks/useLendHosts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
-import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
+import { formatBrowserAnnotationMessages, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
@@ -225,6 +225,7 @@ export function useBrowserAnnotationQueue({
 	});
 	const annotationQueueRef = useRef<BrowserAnnotationSubmitPayload[]>([]);
 	const stagedScreenshotPathsRef = useRef(new Map<BrowserAnnotationSubmitPayload, string[]>());
+	const unsentMessagesRef = useRef(new WeakMap<BrowserAnnotationSubmitPayload, string[]>());
 	const annotationSendingRef = useRef(false);
 	const sessionIdRef = useRef(sessionId ?? "");
 	const hostIdRef = useRef(hostId);
@@ -290,14 +291,19 @@ export function useBrowserAnnotationQueue({
 					} catch { /* A disconnected host cannot resolve a preview capability. */ }
 					sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
 				}
-				const message = formatBrowserAnnotationMessage(sendPayload, { screenshotPaths });
-				const { error } = await client.POST("/api/v1/sessions/{sessionId}/send", {
-					params: { path: { sessionId: sendSessionId } },
-					body: { message, userAuthored: true },
-				});
-				if (error) {
-					failureMessage = apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
-					return;
+				// A retry sends only the messages that have not arrived.
+				let messages = unsentMessagesRef.current.get(payload) ?? formatBrowserAnnotationMessages(sendPayload, { screenshotPaths });
+				while (messages.length > 0) {
+					const { error } = await client.POST("/api/v1/sessions/{sessionId}/send", {
+						params: { path: { sessionId: sendSessionId } },
+						body: { message: messages[0]!, userAuthored: true },
+					});
+					if (error) {
+						failureMessage = apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
+						return;
+					}
+					messages = messages.slice(1);
+					unsentMessagesRef.current.set(payload, messages);
 				}
 				sent = true;
 				stagedScreenshotPathsRef.current.delete(payload);
@@ -513,7 +519,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		annotationQueue;
 	const hasNativeBrowser = Boolean(window.ao?.browser);
 	const showStaticPreview = !hasNativeBrowser && navState.url !== "";
-	// Not on an agent tab: its page is its viewer's picture of the agent's page.
 	const activeRemote = tabs.find((tab) => tab.active)?.remote;
 	const onAgentTab = Boolean(activeRemote);
 	// An agent tab annotates through its viewer, when the viewer supports it.

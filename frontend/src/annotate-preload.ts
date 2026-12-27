@@ -198,7 +198,10 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 	heldPageUrl = mainPage;
 	// Clear any in-progress composer before applying the stored session when
 	// leaving mode, so a stale draft from main cannot reopen the input.
-	if (!nextEnabled) clearOpenDraft();
+	if (!nextEnabled) {
+		if (input?.saveDraft) keepDraft();
+		clearOpenDraft();
+	}
 	heldSession = nextEnabled && remote && remotePage.url === "" ? (input?.session ?? null) : null;
 	if (input?.session && samePage(input.session.page.url, pageUrl())) session = input.session;
 	else if (!samePage(session.page.url, pageUrl())) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
@@ -241,7 +244,11 @@ function setEnabled(next: boolean, reason: BrowserAnnotationCancelReason): void 
 	// Leaving mode drops any open composer/selection. Saved batch annotations
 	// stay on the session. Main also strips draft on disable so re-entry does
 	// not restore a selection; reload-while-enabled can still rehydrate draft.
-	if (!next) clearOpenDraft();
+	if (!next) {
+		// The agent moved the page, not the person: keep what they were writing.
+		if (remote && reason === "navigation") keepDraft();
+		clearOpenDraft();
+	}
 	enabled = next;
 	hoveredElement = null;
 	selectedElement = null;
@@ -327,6 +334,10 @@ function handleClick(event: MouseEvent): void {
 
 function handleKeyDown(event: KeyboardEvent): void {
 	if (!enabled || isOverlayEvent(event)) return;
+	if (remote) {
+		event.stopImmediatePropagation();
+		if (!event.metaKey && !event.ctrlKey) event.preventDefault();
+	}
 	if (event.key === "Escape") {
 		event.preventDefault();
 		// Escape belongs to dictation while it runs, as in the chat composer.
@@ -404,6 +415,10 @@ function saveDraft(): boolean {
 	emitState();
 	renderAll();
 	return true;
+}
+
+function keepDraft(): void {
+	if (session.draft && (session.draft.body.trim() || session.draft.adjustments.length > 0)) saveDraft();
 }
 
 async function submitBatch(): Promise<void> {
@@ -1955,7 +1970,8 @@ function isOverlayEvent(event: Event): boolean { return Boolean(host && event.co
 function waitForPaint(): Promise<void> { return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))); }
 function nextAnnotationNumber(): number { return session.annotations.reduce((max, item) => Math.max(max, item.number), 0) + 1; }
 function localId(prefix: string): string { nextLocalId += 1; return `${prefix}-${Date.now().toString(36)}-${nextLocalId.toString(36)}`; }
-function samePage(left: string, right: string): boolean { try { const a = new URL(left); const b = new URL(right); a.hash = ""; b.hash = ""; return a.href === b.href; } catch { return left.split("#")[0] === right.split("#")[0]; } }
+// The agent's page may route by its hash; a page here is seen changing.
+function samePage(left: string, right: string): boolean { try { const a = new URL(left); const b = new URL(right); if (!remote) { a.hash = ""; b.hash = ""; } return a.href === b.href; } catch { return remote ? left === right : left.split("#")[0] === right.split("#")[0]; } }
 function kebabCase(value: string): string { return value.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`); }
 function cssEscape(value: string): string { return globalThis.CSS?.escape ? globalThis.CSS.escape(value) : value.replace(/[^a-zA-Z0-9_-]/g, "\\$&"); }
 function elementCaption(element: Element): { kind: string; text: string } {
@@ -1988,10 +2004,13 @@ const remoteContexts = new WeakMap<Element, BrowserAnnotationContext>();
 /** Stand-ins of annotated elements, by selector, kept on them as the page moves. */
 const remoteLocated = new Map<string, HTMLElement>();
 const standInRects = new WeakMap<Element, RemoteRect>();
-const remoteReplies = new Map<string, (data: Record<string, unknown>) => void>();
+const remoteReplies = new Map<string, (data: Record<string, unknown> | null) => void>();
 let remoteSeq = 0;
 /** Grows as annotating starts and stops: a reply asked for in an earlier run is dropped. */
 let remoteRun = 0;
+/** Position lookups overlap: a reply older than the last one used is dropped. */
+let relocateAsked = 0;
+let relocateUsed = 0;
 /** The stored session after a viewer reload, until the viewer reports its page. */
 let heldSession: BrowserAnnotationSession | null = null;
 /** The batch last discarded, so a send still waiting for paint drops it. */
@@ -2005,6 +2024,8 @@ let hoverNext: { x: number; y: number } | null = null;
 let relocateTimer: ReturnType<typeof setInterval> | null = null;
 let relocateSoon: ReturnType<typeof setTimeout> | null = null;
 const REMOTE_PRESS_EVENTS = ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "auxclick", "contextmenu"] as const;
+const REMOTE_TYPING_EVENTS = ["keypress", "keyup", "beforeinput", "input", "compositionstart", "compositionupdate", "compositionend", "paste", "cut", "dragover", "drop"] as const;
+const REMOTE_BLOCKED_EVENTS = [...REMOTE_PRESS_EVENTS, ...REMOTE_TYPING_EVENTS];
 
 function adjustAllowed(): boolean {
 	return ADJUST_MODE_ENABLED && !remote;
@@ -2058,7 +2079,10 @@ function notePage(value: unknown): void {
 function startRemotePage(): void {
 	const held = heldSession;
 	heldSession = null;
-	if (heldPageUrl !== null && !samePage(heldPageUrl, remotePage.url)) return setEnabled(false, "navigation");
+	if (heldPageUrl !== null && !samePage(heldPageUrl, remotePage.url)) {
+		if (held) session = held;
+		return setEnabled(false, "navigation");
+	}
 	if (held && samePage(held.page.url, remotePage.url)) session = held;
 	else if (!samePage(session.page.url, remotePage.url)) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	sanitizeSessionAdjustments();
@@ -2079,7 +2103,7 @@ function sameRect(left: RemoteRect | undefined, right: RemoteRect): boolean {
 function remoteContext(value: unknown): BrowserAnnotationContext | null {
 	const c = value as BrowserAnnotationContext | null;
 	if (!c || typeof c !== "object" || typeof c.tag !== "string" || typeof c.selector !== "string" || typeof c.url !== "string") return null;
-	if (!Array.isArray(c.classes) || !c.size || !remoteRect(c.rect)) return null;
+	if (!Array.isArray(c.classes) || !Number.isFinite(c.size?.width) || !Number.isFinite(c.size?.height) || !remoteRect(c.rect)) return null;
 	const context = { ...c, computedStyle: c.computedStyle && typeof c.computedStyle === "object" ? c.computedStyle : {} };
 	for (const key of ["title", "id", "testId", "role", "visibleText", "selectedText", "ariaLabel"] as const)
 		if (typeof context[key] !== "string") delete context[key];
@@ -2154,9 +2178,11 @@ async function relocate(): Promise<void> {
 	const selectors = [...new Set([...session.annotations.map((item) => item.target.context.selector), ...(session.draft ? [session.draft.target.context.selector] : [])])];
 	if (selectors.length === 0) return;
 	const run = remoteRun;
+	const asked = ++relocateAsked;
 	const reply = await askViewer({ aoAnnotate: "locate", selectors });
 	const rects: unknown = reply?.rects;
-	if (run !== remoteRun || !enabled || !remote || !Array.isArray(rects)) return;
+	if (run !== remoteRun || asked < relocateUsed || !enabled || !remote || !Array.isArray(rects)) return;
+	relocateUsed = asked;
 	let changed = false;
 	selectors.forEach((selector, index) => {
 		const rect = remoteRect(rects[index]);
@@ -2184,9 +2210,9 @@ function scheduleRelocate(): void {
 	}, 120);
 }
 
-// A press on the canvas would reach the agent's page as a click: while
-// annotating, presses are picks. Wheels still scroll it.
-function blockRemotePress(event: Event): void {
+// While annotating, presses are picks and nothing typed or dropped reaches the
+// agent's page. Wheels still scroll it.
+function blockRemoteInput(event: Event): void {
 	if (!enabled || !remote || isOverlayEvent(event)) return;
 	event.preventDefault();
 	event.stopImmediatePropagation();
@@ -2194,6 +2220,7 @@ function blockRemotePress(event: Event): void {
 
 function dropRemoteWork(): void {
 	remoteRun++;
+	for (const done of remoteReplies.values()) done(null);
 	remoteReplies.clear();
 	hoverBusy = false;
 	hoverNext = null;
@@ -2201,7 +2228,7 @@ function dropRemoteWork(): void {
 
 function installRemoteListeners(): void {
 	remoteRun++;
-	for (const type of REMOTE_PRESS_EVENTS) document.addEventListener(type, blockRemotePress, true);
+	for (const type of REMOTE_BLOCKED_EVENTS) document.addEventListener(type, blockRemoteInput, true);
 	document.addEventListener("wheel", scheduleRelocate, { capture: true, passive: true });
 	window.addEventListener("resize", scheduleRelocate, true);
 	if (!relocateTimer) relocateTimer = setInterval(() => void relocate(), 800);
@@ -2210,7 +2237,7 @@ function installRemoteListeners(): void {
 
 function removeRemoteListeners(): void {
 	dropRemoteWork();
-	for (const type of REMOTE_PRESS_EVENTS) document.removeEventListener(type, blockRemotePress, true);
+	for (const type of REMOTE_BLOCKED_EVENTS) document.removeEventListener(type, blockRemoteInput, true);
 	document.removeEventListener("wheel", scheduleRelocate, true);
 	window.removeEventListener("resize", scheduleRelocate, true);
 	if (relocateTimer) clearInterval(relocateTimer);

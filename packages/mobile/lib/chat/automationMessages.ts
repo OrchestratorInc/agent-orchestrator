@@ -334,7 +334,7 @@ function quotedField(value: string): string {
 	}
 }
 
-/** The desktop browser's annotation handoff, as formatBrowserAnnotationMessage writes it. */
+/** The desktop browser's annotation handoff, as formatBrowserAnnotationMessages writes it. */
 export function parseBrowserFeedback(message: string): BrowserFeedback | null {
 	const match = BROWSER_ANNOTATIONS.exec(message.trim());
 	if (!match) return null;

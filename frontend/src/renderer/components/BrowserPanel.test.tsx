@@ -2273,6 +2273,28 @@ describe("BrowserPanel", () => {
 		expect(retryBody.message).toContain("button#save");
 	});
 
+	it("retries a batch too long for one message without sending its first part again", async () => {
+		postMock
+			.mockResolvedValueOnce({ data: {} })
+			.mockResolvedValueOnce({ error: { message: "Orchestrator daemon is not ready." } })
+			.mockResolvedValueOnce({ data: {} });
+		hookState.navState = { ...hookState.navState, url: "http://localhost:5173/" };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		const bodies = ["first", "second", "third"].map((name) => `${name} ${"word ".repeat(240)}`.trim());
+		const payload = annotationPayload(bodies[0]!);
+		for (const body of bodies.slice(1)) payload.session.annotations.push(...annotationPayload(body).session.annotations);
+
+		act(() => annotationSubmitListeners.forEach((listener) => listener(payload)));
+		expect(await screen.findByText("Orchestrator daemon is not ready.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: /retry annotation/i }));
+		expect(await screen.findByText("Sent")).toBeInTheDocument();
+
+		const messages = postMock.mock.calls.map(([, input]) => (input.body as { message: string }).message);
+		expect(messages).toHaveLength(3);
+		expect(messages[2]).toBe(messages[1]);
+		for (const body of bodies) expect(messages[0] + messages[1]).toContain(`Comment: ${body}`);
+	});
+
 	it("clears picking state when the page cancels annotation mode", async () => {
 		hookState.navState = { ...hookState.navState, url: "http://localhost:5173/" };
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);

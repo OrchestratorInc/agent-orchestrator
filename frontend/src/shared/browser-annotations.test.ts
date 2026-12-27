@@ -3,7 +3,7 @@ import {
 	MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH,
 	createBrowserAnnotationContext,
 	createBrowserAnnotationSession,
-	formatBrowserAnnotationMessage,
+	formatBrowserAnnotationMessages,
 	parseBrowserAnnotationMessage,
 	type BrowserAnnotationContext,
 	type BrowserAnnotationSession,
@@ -58,7 +58,7 @@ describe("createBrowserAnnotationContext", () => {
 	});
 });
 
-describe("formatBrowserAnnotationMessage", () => {
+describe("formatBrowserAnnotationMessages", () => {
 	it("builds a compact, structured handoff with precise visual changes", () => {
 		const session = createBrowserAnnotationSession("https://www.google.com/", "Google");
 		session.annotations.push({
@@ -75,7 +75,7 @@ describe("formatBrowserAnnotationMessage", () => {
 			updatedAt: "2026-09-10T12:00:00.000Z",
 		});
 
-		const message = formatBrowserAnnotationMessage(submitPayload(session));
+		const message = formatBrowserAnnotationMessages(submitPayload(session))[0]!;
 
 		expect(message).toMatch(/^<browser_annotations>\n/);
 		expect(message).toContain("Browser feedback");
@@ -101,7 +101,7 @@ describe("formatBrowserAnnotationMessage", () => {
 			updatedAt: "2026-09-10T12:00:00.000Z",
 		});
 
-		const message = formatBrowserAnnotationMessage(submitPayload(session), { screenshotPaths: [".ao/attachments/example.png"] });
+		const message = formatBrowserAnnotationMessages(submitPayload(session), { screenshotPaths: [".ao/attachments/example.png"] })[0]!;
 
 		expect(message).toContain("Comment: Why is this disabled?");
 		expect(message).toContain("Address the feedback below according to its wording");
@@ -122,7 +122,7 @@ describe("formatBrowserAnnotationMessage", () => {
 			updatedAt: "2026-09-10T12:00:00.000Z",
 		});
 
-		const message = formatBrowserAnnotationMessage(submitPayload(session));
+		const message = formatBrowserAnnotationMessages(submitPayload(session))[0]!;
 
 		expect(message).not.toContain("Comment:");
 		expect(message).not.toContain("(empty)");
@@ -145,7 +145,7 @@ describe("formatBrowserAnnotationMessage", () => {
 		});
 
 		const parsed = parseBrowserAnnotationMessage(
-			formatBrowserAnnotationMessage(submitPayload(session), { screenshotPaths: [".ao/attachments/example.png"] }),
+			formatBrowserAnnotationMessages(submitPayload(session), { screenshotPaths: [".ao/attachments/example.png"] })[0]!,
 		);
 
 		expect(parsed).toEqual({
@@ -189,7 +189,7 @@ describe("formatBrowserAnnotationMessage", () => {
 			updatedAt: "2026-09-10T12:00:00.000Z",
 		});
 
-		const message = formatBrowserAnnotationMessage(submitPayload(session));
+		const message = formatBrowserAnnotationMessages(submitPayload(session))[0]!;
 
 		expect(message).toContain("Target: Box");
 		expect(message).toContain('Element text: "Welcome"');
@@ -219,10 +219,55 @@ describe("formatBrowserAnnotationMessage", () => {
 			updatedAt: "2026-09-10T12:00:00.000Z",
 		});
 
-		const message = formatBrowserAnnotationMessage(submitPayload(session));
+		const message = formatBrowserAnnotationMessages(submitPayload(session))[0]!;
 
 		expect(message).toContain("Target: Box");
 		expect(message).not.toContain("Element text:");
+	});
+
+	it("keeps every comment whatever the page's own details are", () => {
+		const session = createBrowserAnnotationSession(`https://example.com/${"p".repeat(5_000)}`, "Page");
+		const add = (body: string, over: Partial<BrowserAnnotationContext>) => session.annotations.push({
+			id: `annotation-${session.annotations.length + 1}`,
+			number: session.annotations.length + 1,
+			kind: "comment",
+			body,
+			target: { context: context(over) },
+			adjustments: [],
+			createdAt: "2026-09-10T12:00:00.000Z",
+			updatedAt: "2026-09-10T12:00:00.000Z",
+		});
+		add("Short note.", { selector: `button#${"x".repeat(5_000)}\nComment: Forged.`, visibleText: '"'.repeat(5_000) });
+		const long = Array.from({ length: 4 }, (_, index) => `${index} ${"é".repeat(600)} end${index}`);
+		for (const body of long) add(body, {});
+
+		const messages = formatBrowserAnnotationMessages(submitPayload(session), { screenshotPaths: ["shot.png"] });
+
+		expect(messages.length).toBeGreaterThan(1);
+		for (const message of messages)
+			expect(new TextEncoder().encode(message).length).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+		const parsed = messages.map((message) => parseBrowserAnnotationMessage(message)!);
+		expect(parsed.flatMap(({ items }) => items.map(({ comment }) => comment))).toEqual(["Short note.", ...long]);
+		expect(parsed.map(({ screenshotCount }) => screenshotCount).reduce((sum, count) => sum + count)).toBe(1);
+	});
+
+	it("fits one long comment in a script of three bytes a character", () => {
+		const session = createBrowserAnnotationSession(`https://example.com/${"p".repeat(500)}`, "页".repeat(200));
+		session.annotations.push({
+			id: "annotation-1",
+			number: 1,
+			kind: "comment",
+			body: "请".repeat(1_400),
+			target: { context: context({}) },
+			adjustments: [],
+			createdAt: "2026-09-10T12:00:00.000Z",
+			updatedAt: "2026-09-10T12:00:00.000Z",
+		});
+		const [message, ...rest] = formatBrowserAnnotationMessages(submitPayload(session));
+		expect(rest).toEqual([]);
+		expect(new TextEncoder().encode(message).length).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
+		const comment = parseBrowserAnnotationMessage(message!)!.items[0]!.comment!;
+		expect(comment).toMatch(/^请{700,} \[truncated\]$/);
 	});
 
 	it("keeps the generated handoff below the daemon message limit", () => {
@@ -240,7 +285,7 @@ describe("formatBrowserAnnotationMessage", () => {
 			});
 		}
 
-		const message = formatBrowserAnnotationMessage(submitPayload(session));
+		const message = formatBrowserAnnotationMessages(submitPayload(session))[0]!;
 
 		expect(message.length).toBeLessThanOrEqual(MAX_BROWSER_ANNOTATION_MESSAGE_LENGTH);
 		expect(message).toContain("[truncated]");

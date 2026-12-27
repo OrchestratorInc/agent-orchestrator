@@ -1148,7 +1148,7 @@ describe("annotation on an agent tab's viewer", () => {
 		await vi.waitFor(() => expect(overlayRoot().querySelector(".marker")).toBeNull());
 	});
 
-	it.each(["https://agent.example/b", "about:blank"])("ends annotating when the agent's page moves to %s", (url) => {
+	it.each(["https://agent.example/b", "https://agent.example/a#/billing", "about:blank"])("ends annotating when the agent's page moves to %s", (url) => {
 		fromViewer({ aoAnnotatePage: { url, title: "B" } });
 		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "navigation" });
 	});
@@ -1168,6 +1168,73 @@ describe("annotation on an agent tab's viewer", () => {
 		await vi.waitFor(() => expect(requests.length).toBeGreaterThan(asked));
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(overlayRoot().querySelector(".marker")).toBe(marker);
+	});
+
+	it("saves the comment being written when its tab is left", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Half a thought";
+		note.dispatchEvent(new Event("input"));
+		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: false, saveDraft: true });
+		expect(latestSession().annotations.at(-1)?.body).toBe("Half a thought");
+		expect(latestSession().draft).toBeUndefined();
+		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
+	});
+
+	it("saves the comment being written when the agent moves the page", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Cut off by the agent";
+		note.dispatchEvent(new Event("input"));
+		fromViewer({ aoAnnotatePage: { url: "https://agent.example/b", title: "Next" } });
+		expect(latestSession().page.url).toBe(page.url);
+		expect(latestSession().annotations.at(-1)?.body).toBe("Cut off by the agent");
+		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
+	});
+
+	it("keeps typing, pastes and drops from reaching the agent's page while annotating", () => {
+		const ime = document.body.appendChild(document.createElement("textarea"));
+		const reached = vi.fn();
+		const types = ["keydown", "keyup", "beforeinput", "input", "paste", "drop"];
+		for (const type of types) ime.addEventListener(type, reached);
+		const type = (name: string, init: KeyboardEventInit = {}) =>
+			ime.dispatchEvent(name.startsWith("key") ? new KeyboardEvent(name, { bubbles: true, cancelable: true, key: "a", ...init }) : new Event(name, { bubbles: true, cancelable: true }));
+		for (const name of types) type(name);
+		type("keydown", { key: "Enter", ctrlKey: true });
+		type("keydown", { key: "Escape" });
+		expect(reached).not.toHaveBeenCalled();
+		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
+		type("keydown");
+		expect(reached).toHaveBeenCalledTimes(1);
+	});
+
+	it("ignores a position reply older than the one in use", async () => {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Make this primary";
+		note.dispatchEvent(new Event("input"));
+		overlayRoot().querySelector<HTMLButtonElement>('[data-action="add"]')!.click();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		const held: Array<Record<string, unknown>> = [];
+		vi.mocked(window.postMessage).mockImplementation(((data: unknown) => void held.push(data as Record<string, unknown>)) as typeof window.postMessage);
+		const ask = async () => {
+			const count = held.length;
+			document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+			await vi.waitFor(() => expect(held.length).toBeGreaterThan(count));
+			return held.at(-1)!;
+		};
+		const answer = (request: Record<string, unknown>, y: number) =>
+			fromViewer({ aoAnnotateReply: request.id, page, rects: [{ x: 110, y, width: 80, height: 30 }] });
+		const older = await ask();
+		const newer = await ask();
+		answer(newer, 320);
+		await vi.waitFor(() => expect(overlayRoot().querySelector<HTMLElement>(".marker")?.style.top).toBe(`${320 - 9}px`));
+		answer(older, 220);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(overlayRoot().querySelector<HTMLElement>(".marker")?.style.top).toBe(`${320 - 9}px`);
 	});
 
 	it("keeps the stored annotations when a reloaded viewer reports its page after annotating resumes", async () => {

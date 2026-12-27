@@ -6475,31 +6475,67 @@ describe("agent browser runtime", () => {
 			expect(views[0].webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", expect.not.objectContaining({ remote: true }));
 		});
 
-		it.each([
-			["moved away and back", ["https://other.example/", "https://example.com/"], false],
-			["stayed", [], true],
-		])("sends an annotation snapshot only of the page it is about: the page %s", async (_name, moves, kept) => {
+		it("sends an agent tab's annotations without a picture, which could show another page", async () => {
 			const { invoke, invokeFromTab, agent, viewId, sent } = await openAgent();
 			await invoke("browser:selectTab", { viewId, tabId: "a1" });
 			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://example.com/" }));
-			await settle();
-			let release!: (image: unknown) => void;
-			const capturePage = vi.fn(() => new Promise((resolve) => { release = resolve; }));
+			const capturePage = vi.fn();
 			Object.assign(agent, { capturePage });
-			const submit = invokeFromTab("browser:annotation:submit", agent.id, { session: submittedAnnotationSession("https://example.com/") });
-			await vi.waitFor(() => expect(capturePage).toHaveBeenCalled());
-			for (const url of moves) agent.emitConsoleMessage(0, report({ annotate: true, url }));
-			release({
-				isEmpty: () => false,
-				toJPEG: () => Buffer.from("snapshot"),
-				toPNG: () => Buffer.from("png-snapshot"),
-				getSize: () => ({ width: 640, height: 480 }),
-				resize: vi.fn(),
-			});
-			await submit;
+			await invokeFromTab("browser:annotation:submit", agent.id, { session: submittedAnnotationSession("https://example.com/") });
 			const submitted = sent.find(({ channel }) => channel === "browser:annotation:submitted");
-			expect(submitted).toBeDefined();
-			expect("snapshot" in (submitted!.payload as object)).toBe(kept);
+			expect(submitted?.payload).not.toHaveProperty("snapshot");
+			expect(capturePage).not.toHaveBeenCalled();
+		});
+
+		it.each(["t1", "a2"])("stops annotating an agent tab, keeping its comment, when %s comes to the front", async (tabId) => {
+			const { invoke, agent, viewId, sent, sendFromTab } = await openAgent();
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://example.com/", tabs: both }));
+			await settle();
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			sent.length = 0;
+			await invoke("browser:selectTab", { viewId, tabId });
+			expect(agent.send).toHaveBeenLastCalledWith("browser:annotation:setMode", { enabled: false, saveDraft: true });
+			expect(sent).toContainEqual({ channel: "browser:annotation:canceled", payload: { viewId, reason: "navigation" } });
+			// The comment it saves is that tab's: the count shown is the tab's in front.
+			sendFromTab("browser:annotation:state", agent.id, submittedAnnotationSession("https://example.com/"));
+			const counts = () => sent.filter(({ channel }) => channel === "browser:annotation:state").map(({ payload }) => (payload as { count: number }).count);
+			expect(counts()).toEqual([0]);
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			expect(counts()).toEqual([0, 1]);
+		});
+
+		it("stops annotating a person's tab when opening the agent's browser puts it in front", async () => {
+			const { invoke, views, sent } = setupTabHost();
+			const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			void Promise.resolve(invoke("browser:openTab", { viewId, url: viewer, show: true })).catch(() => undefined);
+			await vi.waitFor(() => expect(views).toHaveLength(2));
+			expect(views[0].webContents.send).toHaveBeenLastCalledWith("browser:annotation:setMode", { enabled: false, saveDraft: true });
+			expect(sent).toContainEqual({ channel: "browser:annotation:canceled", payload: { viewId, reason: "navigation" } });
+		});
+
+		it("stops annotating a person's tab when an agent tab comes to the front", async () => {
+			const { invoke, views, viewId, sent } = await openAgent();
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			expect(views[0].webContents.send).toHaveBeenLastCalledWith("browser:annotation:setMode", { enabled: false, saveDraft: true });
+			expect(sent).toContainEqual({ channel: "browser:annotation:canceled", payload: { viewId, reason: "navigation" } });
+		});
+
+		it("keeps the annotations of an agent page's hash routes apart", async () => {
+			const { invoke, agent, viewId, sent, sendFromTab } = await openAgent();
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			const show = (url: string) => agent.emitConsoleMessage(0, report({ annotate: true, url }));
+			const count = () => (sent.filter(({ channel }) => channel === "browser:annotation:state").at(-1)?.payload as { count: number }).count;
+			show("https://app.example/#/orders");
+			sendFromTab("browser:annotation:state", agent.id, submittedAnnotationSession("https://app.example/#/orders"));
+			expect(count()).toBe(1);
+			show("https://app.example/#/billing");
+			expect(count()).toBe(0);
+			show("https://app.example/#/orders");
+			expect(count()).toBe(1);
 		});
 
 		// How many viewers each view has loaded (a tab starts on about:blank).

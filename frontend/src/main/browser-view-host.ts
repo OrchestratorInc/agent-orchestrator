@@ -142,7 +142,6 @@ import {
 } from "./browser-host/utils";
 import {
   annotationPageKey,
-  annotationPageUrl,
   annotationSessionFor,
   cancelAnnotation,
   isSameAnnotationPage,
@@ -911,12 +910,11 @@ export function createBrowserViewHost(
         });
         if (kind) shellWebContents.send("browser:usage", kind);
       }
-      const annotatedPage = annotationPageKey(annotationPageUrl(entry));
+      const annotatedPage = annotationPageKey(entry);
       entry.remote = report;
       entry.agentTab ||= report.tabId;
-      if (annotationPageKey(annotationPageUrl(entry)) !== annotatedPage) {
-        entry.remotePageMoves = (entry.remotePageMoves ?? 0) + 1;
-        if (session.activeTabId === entry.tabId) pushAnnotationState(options, entry);
+      if (session.activeTabId === entry.tabId && annotationPageKey(entry) !== annotatedPage) {
+        pushAnnotationState(options, entry);
       }
       if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
         const pending = entry.pendingRemoteURL;
@@ -1695,9 +1693,10 @@ export function createBrowserViewHost(
       // With no tab in use (the person closed them all), the agent's tab is
       // the one in front: a panel with tabs always has an active one.
       activate ||= !session.tabs.has(session.activeTabId);
-      const entry = createTab(session, activate, false, id);
+      const entry = createTab(session, false, false, id);
       entry.agentTab = agentTab;
       entry.listed = listed;
+      if (activate) activateTab(session, id, false);
       // A viewer holds a socket and a CDP session on the agent's host, and
       // every session showing the agent's browser has its own: a page not
       // brought to the front gets its viewer when first shown (loadViewer).
@@ -2050,9 +2049,16 @@ export function createBrowserViewHost(
     if (previous && previous !== next) {
       previous.driver().show(false);
       // A hidden tab's composer cannot be seen, so its dictation finishes, as
-      // leaving the app does; the final wording still reaches the page.
+      // leaving the app does; the final wording still reaches the page, unless
+      // an agent tab is involved (below): then the words so far are kept.
       if (previous.annotationEnabled && previous.annotationDictation)
         previous.view.webContents.send("browser:annotation:stopDictation");
+      // Annotating is on in one tab only: in front of another, a pick would
+      // click the agent's page.
+      if (previous.agentTab !== undefined || next.agentTab !== undefined) {
+        cancelAnnotation(options, previous, "navigation", true);
+        pushAnnotationState(options, next);
+      }
     }
     next.driver().show(true);
     if (session.devtools && isBlankBrowserEntry(next)) destroyDevTools(session);
@@ -3606,14 +3612,17 @@ export function createBrowserViewHost(
     const entry = tabsByWebContentsId.get(event.sender.id);
     if (!entry || !isValidAnnotationSession(annotationSession)) return;
     storeAnnotationSession(entry, annotationSession);
-    if (onAnnotatedPage(entry, annotationPageKey(annotationSession.page.url)))
+    if (
+      entries.get(entry.state.viewId)?.activeTabId === entry.tabId &&
+      onAnnotatedPage(entry, annotationPageKey(entry, annotationSession.page.url))
+    )
       pushAnnotationState(options, entry, annotationSession);
   };
 
   // An agent tab's viewer outlives the agent's pages, so a message about one
   // page can arrive when the tab already shows another.
   const onAnnotatedPage = (entry: BrowserEntry, pageKey: string): boolean =>
-    entry.agentTab === undefined || annotationPageKey(annotationPageUrl(entry)) === pageKey;
+    entry.agentTab === undefined || annotationPageKey(entry) === pageKey;
 
   const forwardAnnotationSubmit = async (
     event: IpcMainInvokeEvent,
@@ -3645,8 +3654,9 @@ export function createBrowserViewHost(
       // highlight overlay after this handler resolves, so the frame we grab
       // here still has the selection ring(s) on it and not the prompt box
       // (the preload hides that synchronously before invoking).
-      const moves = entry.remotePageMoves;
-      const snapshot = await captureAnnotationSnapshot(entry);
+      // Nothing says which of the agent's pages an agent tab's viewer last
+      // painted, so its picture is left out.
+      const snapshot = entry.agentTab === undefined ? await captureAnnotationSnapshot(entry) : undefined;
       if (
         entries.get(viewId) !== browserSession ||
         browserSession.tabs.get(entry.tabId) !== entry ||
@@ -3660,7 +3670,7 @@ export function createBrowserViewHost(
         pageKey,
         sessionToken,
         session: payload.session,
-        ...(snapshot && moves === entry.remotePageMoves && onAnnotatedPage(entry, pageKey) ? { snapshot } : {}),
+        ...(snapshot ? { snapshot } : {}),
       };
       shellWebContents.send("browser:annotation:submitted", forwarded);
     });
@@ -3697,7 +3707,7 @@ export function createBrowserViewHost(
   };
 
   const discardAnnotationSession = (entry: BrowserEntry): void => {
-    entry.annotationSessions.delete(annotationPageKey(annotationPageUrl(entry)));
+    entry.annotationSessions.delete(annotationPageKey(entry));
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
@@ -3712,8 +3722,8 @@ export function createBrowserViewHost(
     if (!entry) return;
     if (entry.agentTab === undefined || typeof input?.pageUrl !== "string") return discardAnnotationSession(entry);
     // Only the page discarded there: this tab may show another by now, or its viewer know none yet.
-    if (input.pageUrl && onAnnotatedPage(entry, annotationPageKey(input.pageUrl))) return discardAnnotationSession(entry);
-    entry.annotationSessions.delete(annotationPageKey(input.pageUrl));
+    if (input.pageUrl && onAnnotatedPage(entry, annotationPageKey(entry, input.pageUrl))) return discardAnnotationSession(entry);
+    entry.annotationSessions.delete(annotationPageKey(entry, input.pageUrl));
     pushAnnotationState(options, entry);
   };
 
