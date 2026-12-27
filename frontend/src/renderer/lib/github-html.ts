@@ -29,11 +29,15 @@ export function isGitHubImage(src: unknown): src is string {
 
 const GITHUB_ASSET = /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/i;
 
-/** The player for an attachment link alone in its paragraph or table cell, where GitHub plays it. The link's text stays for when it cannot. */
+function plainText(node: ElementContent): string {
+	return node.type === "text" ? node.value : node.type === "element" ? node.children.map(plainText).join("") : "";
+}
+
+/** The player for an attachment link alone in its paragraph or table cell, where GitHub plays it. Only the link's text stays for when it cannot: its other content is not prepared yet. */
 function assetPlayer({ children: [link, ...rest] }: Element): Element | undefined {
 	if (rest.length || link?.type !== "element" || link.tagName !== "a") return undefined;
 	const src = link.properties.href;
-	return typeof src === "string" && GITHUB_ASSET.test(src) ? { type: "element", tagName: "video", properties: { src }, children: link.children } : undefined;
+	return typeof src === "string" && GITHUB_ASSET.test(src) ? { type: "element", tagName: "video", properties: { src }, children: [{ type: "text", value: plainText(link) }] } : undefined;
 }
 
 function prepareComment(theme: string) {

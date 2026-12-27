@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -70,10 +70,17 @@ function ReviewAsset({ src, alt, width, height }: ComponentProps<"img">) {
 	);
 }
 
+/** GitHub publishes a new attachment minutes after it is posted, so each time its tab is shown again it gets another try. */
+function useLoadFailed() {
+	const [failed, setFailed] = useState(false);
+	useEffect(() => setFailed(false), []);
+	return [failed, setFailed] as const;
+}
+
 /** A picture on GitHub, at the size its author gave it. It opens the gallery; one that cannot load becomes a link to it. */
 function GitHubImage({ alt, src, width, height, onOpen }: { alt?: string; src: string; width?: number | string; height?: number | string; onOpen: (event: MouseEvent<HTMLButtonElement>) => void }) {
 	const { t } = useTranslation();
-	const [failed, setFailed] = useState(false);
+	const [failed, setFailed] = useLoadFailed();
 	const name = alt?.trim() || t("pr.description.image");
 	if (failed) return <AppLink href={src} rel="noopener noreferrer" target="_blank"><Image aria-hidden="true" className="mr-1 inline size-icon-xs align-middle" />{name}</AppLink>;
 	return (
@@ -85,7 +92,7 @@ function GitHubImage({ alt, src, width, height, onOpen }: { alt?: string; src: s
 
 /** A video attached on GitHub; one that cannot load becomes a link to it. */
 function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
-	const [failed, setFailed] = useState(false);
+	const [failed, setFailed] = useLoadFailed();
 	if (failed) return <AppLink href={src} rel="noopener noreferrer" target="_blank">{children || src}</AppLink>;
 	return (
 		<div className="my-2 w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60">
