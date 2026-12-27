@@ -9,6 +9,7 @@ inside the session worktree. Qualified against 2026.12.23 on Linux x86_64.
 
 AO's installer runs Perplexity's own script: `https://releases.perplexity.ai/install.sh`
 on macOS and Linux, `install.ps1` on Windows. Update uses `perplexity update`.
+AO reads the latest version from the download URL in `install.sh`.
 AO resolves `perplexity` from `PATH` first, then `/usr/local/bin/perplexity` and
 `/opt/homebrew/bin/perplexity` on macOS and Linux, then the installer's home
 locations — `~/.local/bin` and `~/.local/share/perplexity/cli/current/perplexity`
