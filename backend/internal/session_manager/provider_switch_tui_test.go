@@ -232,6 +232,15 @@ func TestForcedTUISwitchInterruptsAWorkingAgent(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalBusy {
 		t.Fatalf("plain switch = %v, want a busy refusal", err)
 	}
+	project := st.projects["mer"]
+	project.Config.AgentConfig.Permissions = domain.PermissionModeDefault
+	st.projects["mer"] = project
+	err = m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessJCode, Force: true})
+	if !errors.As(err, &refusal) || !errors.Is(err, ErrSpawnPermissionExceedsPolicy) || len(runtime.interrupts) != 0 || st.sessions[rec.ID].Harness != domain.HarnessClaudeCode {
+		t.Fatalf("switch to JCode where the project asks = %v, interrupts = %v; want a refusal before anything stops", err, runtime.interrupts)
+	}
+	project.Config.AgentConfig.Permissions = ""
+	st.projects["mer"] = project
 	err = m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
 	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalAlreadyActive || !errors.Is(err, domain.ErrProviderAlreadyActive) {
 		t.Fatalf("switch to the running agent = %v, want already_active", err)

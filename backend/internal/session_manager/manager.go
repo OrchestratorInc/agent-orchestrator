@@ -1555,6 +1555,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// project may request a stricter mode, but cannot exceed the project ceiling.
 	resolvedHarness := effectiveHarness(cfg.Harness, cfg.Kind, project.Config)
 	NoteSpawnHarness(ctx, resolvedHarness)
+	if err := m.checkJCodeWorkerApproval(ctx, resolvedHarness, cfg.Kind, cfg.ParentSessionID, project.Config); err != nil {
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+	}
 	// Only saved project/role permissions form a ceiling. Harness defaults such
 	// as Mastra Code's native "default" mode are applied later at launch.
 	projectPermission := project.Config.AgentConfig.Permissions

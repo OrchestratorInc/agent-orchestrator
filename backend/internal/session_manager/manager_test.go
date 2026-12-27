@@ -2305,6 +2305,57 @@ func TestSpawn_MastraDefaultDoesNotBecomeProjectPermissionCeiling(t *testing.T) 
 	}
 }
 
+func TestSpawn_JCodeWorkerIsRefusedWhereApprovalIsRequired(t *testing.T) {
+	const ask, edits, auto, bypass = domain.PermissionModeDefault, domain.PermissionModeAcceptEdits, domain.PermissionModeAuto, domain.PermissionModeBypassPermissions
+	for _, tc := range []struct {
+		name          string
+		harness       domain.AgentHarness
+		project, role domain.PermissionMode
+		parentKind    domain.SessionKind
+		parentHarness domain.AgentHarness
+		parent        domain.PermissionMode
+		requested     domain.PermissionMode
+		refused       bool
+	}{
+		{name: "nothing set", harness: domain.HarnessJCode},
+		{name: "project auto", harness: domain.HarnessJCode, project: auto},
+		{name: "project asks", harness: domain.HarnessJCode, project: ask, refused: true},
+		{name: "project asks, bypass requested", harness: domain.HarnessJCode, project: ask, requested: bypass, refused: true},
+		{name: "worker role asks for commands", harness: domain.HarnessJCode, project: auto, role: edits, refused: true},
+		{name: "worker role relaxes the project", harness: domain.HarnessJCode, project: ask, role: auto},
+		{name: "orchestrator asks", harness: domain.HarnessJCode, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessClaudeCode, parent: ask, refused: true},
+		{name: "orchestrator asks, project auto", harness: domain.HarnessJCode, project: auto, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessClaudeCode, parent: ask, refused: true},
+		{name: "worker parent asks", harness: domain.HarnessJCode, parentKind: domain.KindWorker, parentHarness: domain.HarnessClaudeCode, parent: ask, refused: true},
+		{name: "orchestrator auto", harness: domain.HarnessJCode, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessClaudeCode, parent: auto},
+		{name: "Codex's default is full access", harness: domain.HarnessJCode, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessCodex, parent: ask},
+		{name: "another agent", harness: domain.HarnessClaudeCode, project: ask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			project := st.projects["mer"]
+			project.Config.AgentConfig.Permissions = tc.project
+			project.Config.Worker.AgentConfig.Permissions = tc.role
+			st.projects["mer"] = project
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, AgentConfig: ports.AgentConfig{Permissions: tc.requested}}
+			if tc.parentKind != "" {
+				st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: tc.parentKind, Harness: tc.parentHarness, Metadata: domain.SessionMetadata{Permissions: tc.parent}}
+				cfg.ParentSessionID = "mer-0"
+			}
+			before := len(st.sessions)
+			_, _, _, err := m.Spawn(ctx, cfg)
+			if tc.refused {
+				if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) || rt.created != 0 || len(st.sessions) != before {
+					t.Fatalf("spawn error = %v, runtimes = %d, sessions = %d; want a refusal that starts nothing", err, rt.created, len(st.sessions))
+				}
+				return
+			}
+			if err != nil || rt.created != 1 {
+				t.Fatalf("spawn error = %v, runtimes = %d; want it started", err, rt.created)
+			}
+		})
+	}
+}
+
 func TestSpawn_WorkerParentCannotExceedProjectPermission(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

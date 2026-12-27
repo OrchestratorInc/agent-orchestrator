@@ -74,6 +74,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if err != nil {
 		return err
 	}
+	if !sameAgent {
+		if err := m.checkJCodeWorkerApproval(ctx, target, rec.Kind, rec.ParentSessionID, project.Config); err != nil {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: err.Error(), Cause: err}
+		}
+	}
 	ws := workspaceInfo(rec)
 	if err := preflightTUISwitchTarget(ctx, target, targetAgent, m.dataDir); err != nil {
 		return err

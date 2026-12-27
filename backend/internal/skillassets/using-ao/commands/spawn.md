@@ -57,7 +57,7 @@ Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`,
 
 `fx` is experimental.
 
-`jcode` is Terminal UI only.
+`jcode` is Terminal UI only. It never asks before running tools, so a `jcode` worker is refused when the approval mode of the project or the parent session is `default` or `accept-edits`.
 
 `freebuff` is Terminal UI only, and its sessions cannot start yet: Freebuff has no private channel for standing instructions, so spawn and restore fail with `STANDING_INSTRUCTIONS_UNSUPPORTED`.
 

@@ -93,6 +93,12 @@ jcode runs tools without asking for approval and has no approval modes, so AO
 passes no permission flag in any mode (as for Pi and Amp). AO tool allow/deny
 lists and reasoning effort are rejected rather than silently ignored.
 
+AO refuses to start a jcode worker, or to switch a worker to jcode, when the
+project's approval mode or the parent session's is `default` or `accept-edits`,
+since jcode would not ask. `auto`, the usual mode, and `bypass-permissions` start
+it. A jcode worker already running when the mode is tightened is not stopped, and
+can still be restored.
+
 ## Limits
 
 - **First run.** A new jcode install shows an onboarding page before its input
@@ -139,7 +145,8 @@ lists and reasoning effort are rejected rather than silently ignored.
 - **Changing `JCODE_HOME` mid-session.** AO finds a session's saved files through
   the project's current `JCODE_HOME`. If you change it while a session runs, AO
   stops counting that session's tokens, and Restore cannot find its conversation,
-  until you change it back.
+  until you change it back. A Restore in between can start a new conversation and
+  send the original task again.
 - **Chat.** `jcode acp` was tested live with a signed-in provider. A project
   `.jcode/prompt-overlay.md` does reach the model (an ACP session answered
   with an instruction only the overlay contained), and `session/load` replays
