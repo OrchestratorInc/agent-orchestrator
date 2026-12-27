@@ -9,7 +9,9 @@ export const DRAFT_PUBLISH_MS = 300;
 export const TYPING_IDLE_MS = 5_000;
 /** How often an open draft is shared again; the server drops one after a minute. */
 export const DRAFT_KEEP_MS = 20_000;
-const READ_RETRY_MS = 2_000;
+const RETRY_MS = 2_000;
+/** The server drops a draft this long after it was last shared. */
+const DRAFT_EXPIRES_MS = 60_000;
 /** Typing starts with one character: a longer text this window has not seen written was restored, and may hold a paste. */
 const UNSEEN_DRAFT_CHARS = 1;
 const HIDDEN_KEY = "ao.shared-draft.hidden";
@@ -22,6 +24,7 @@ const keptDrafts = new Map<string, SharedDraft>();
 /** What this window has shared in a session. `shared` stays set until the server confirms the draft is gone. */
 interface Publication {
 	shared: boolean;
+	sharedAt: number;
 	busy: boolean;
 	again?: () => void;
 	/** How many composers have the session open. */
@@ -30,7 +33,7 @@ interface Publication {
 const publications = new Map<string, Publication>();
 
 function publicationOf(sessionId: string): Publication {
-	const known = publications.get(sessionId) ?? { shared: false, busy: false, open: 0 };
+	const known = publications.get(sessionId) ?? { shared: false, sharedAt: 0, busy: false, open: 0 };
 	publications.set(sessionId, known);
 	return known;
 }
@@ -99,7 +102,10 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 		const has = !left && text.trim() !== "" && now.current.active;
 		if (!has && !publication.shared) return;
 		publication.busy = true;
-		if (has) publication.shared = true;
+		if (has) {
+			publication.shared = true;
+			publication.sharedAt = Date.now();
+		}
 		try {
 			await client.publishSessionDraft(orgId, sessionId, has
 				? {
@@ -110,6 +116,10 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 			publication.shared = has;
 		} catch {
 			// Shared or removed again by the next keepalive; the draft itself is safe in the composer.
+			// A closed chat has no keepalive, so its removal is tried until the server has dropped the draft anyway.
+			if (publication.open === 0 && Date.now() - publication.sharedAt < DRAFT_EXPIRES_MS) {
+				window.setTimeout(() => { if (publication.open === 0) void publish(); }, RETRY_MS);
+			}
 		} finally {
 			publication.busy = false;
 			const next = publication.again;
@@ -199,8 +209,11 @@ export function useReadDraft({ client, orgId, sessionId, userId }: {
 					revision = answer.draft.revision;
 					setDraft(answer.draft);
 				} catch (error) {
-					if (stop.signal.aborted || (error instanceof CloudCpError && (error.status === 403 || error.status === 404))) return;
-					await new Promise((resolve) => setTimeout(resolve, READ_RETRY_MS));
+					if (stop.signal.aborted || (error instanceof CloudCpError && (error.status === 403 || error.status === 404))) {
+						if (!stop.signal.aborted) setDraft(undefined);
+						return;
+					}
+					await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
 				}
 			}
 		})();

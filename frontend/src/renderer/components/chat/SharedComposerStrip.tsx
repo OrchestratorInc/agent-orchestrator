@@ -185,7 +185,8 @@ export function SharedDraftReader({ person, draft, onBack }: { person: SharedPer
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, []);
-	const empty = !draft?.text;
+	const keptPrivate = draft?.hidden || person.draft === "hidden";
+	const empty = keptPrivate || !draft?.text;
 	return (
 		<div className="cursor-chat-composer relative flex flex-col gap-2 p-3" data-shared-draft={person.userId}>
 			<div
@@ -196,7 +197,7 @@ export function SharedDraftReader({ person, draft, onBack }: { person: SharedPer
 			>
 				{empty ? (
 					<p className="text-muted-foreground">
-						{draft ? t(draft.hidden || person.draft === "hidden" ? "chat.together.keptPrivate" : "chat.together.notWriting", { name: person.name }) : null}
+						{draft ? t(keptPrivate ? "chat.together.keptPrivate" : "chat.together.notWriting", { name: person.name }) : null}
 					</p>
 				) : <DraftText text={draft.text} cursor={draft.cursor} color={person.color} />}
 			</div>

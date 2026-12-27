@@ -3512,9 +3512,9 @@ export function CloudSessionChatSurface({
 	const directsRequest = useCallback((request: ConversationActivity) => directsTurn(request.turnId ?? request.detail?.askedInTurnId), [directsTurn]);
 	const waitingInChat = Boolean(collaboration) && (together.metOthers || snapshot.turns.some((turn) => turn.state === "queued" && !ownTurns.has(turn.id)));
 	const request = collaboration && activeTurn
-		? snapshot.items.findLast((item) => item.kind === "activity" && (item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending" && item.turnId === activeTurn.id)
+		? snapshot.items.findLast((item): item is ConversationActivity => item.kind === "activity" && (item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending" && (item.turnId ?? item.detail?.askedInTurnId) === activeTurn.id)
 		: undefined;
-	const waitingFor = request && !directsTurn(request.turnId) ? answererNames(snapshot.items, request.turnId, together.people, cloud?.createdByUserId) : undefined;
+	const waitingFor = request && !directsRequest(request) ? answererNames(snapshot.items, activeTurn?.id, together.people, cloud?.createdByUserId) : undefined;
 	const sharedStrip = collaboration ? { people: together.people, collaboration, canWrite: !readOnly, waitingFor } : undefined;
 	const sharedNotice = sharedStrip
 		? sharedComposerStripShows(sharedStrip) && myRole !== undefined && session.isTerminated !== true ? (

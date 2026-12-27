@@ -1,15 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CloudCpClientEvent, CloudCpSessionLive, CloudCpSessionViewer } from "../../lib/cloud-cp";
+import { CloudCpError, type CloudCpClientEvent, type CloudCpSessionLive, type CloudCpSessionViewer } from "../../lib/cloud-cp";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
-import { DRAFT_KEEP_MS, DRAFT_PUBLISH_MS, useSharedDraft } from "../../hooks/useSharedDraft";
+import { DRAFT_KEEP_MS, DRAFT_PUBLISH_MS, useReadDraft, useSharedDraft } from "../../hooks/useSharedDraft";
 import { PASTED_MARK } from "../../lib/shared-draft";
 import type { ConversationActivity, ConversationItem } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CLOUD_SETTINGS_SHARE_RETRY_MS, CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
 import { RemoteDraft, SharedComposerNotice } from "./SharedComposerNotice";
+import { SharedDraftReader } from "./SharedComposerStrip";
 
 const mocks = vi.hoisted(() => ({
 	live: undefined as CloudCpSessionLive | undefined,
@@ -432,9 +433,28 @@ describe("useSharedDraft", () => {
 		const { result, unmount } = open("draft-restored");
 		await act(async () => { result.current.noteDraft("481-905"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		await act(async () => { result.current.noteDraft("481-905 ok"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		publishSessionDraft.mockRejectedValueOnce(new Error("offline"));
 		unmount();
-		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		expect(sent().map(([, text]) => text)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`, ""]);
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		expect(sent().slice(3).map(([, text]) => text)).toEqual([""]);
+	});
+
+	it("stops showing a draft its writer withdrew, or that may no longer be read, though the last read text is still here", async () => {
+		const readSessionDraft = vi.fn().mockResolvedValueOnce({ draft: { userId: "user-alice", text: "salary list", cursor: 0, revision: 1 } }).mockRejectedValueOnce(new Error("offline")).mockRejectedValue(new CloudCpError("no", { status: 403 }));
+		const reader = { readSessionDraft } as unknown as Parameters<typeof useReadDraft>[0]["client"];
+		const { result } = renderHook(() => useReadDraft({ client: reader, orgId: "org-1", sessionId: "s", userId: "user-alice" }));
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		const read = result.current;
+		expect(read?.text).toBe("salary list");
+		const person = { userId: "user-alice", name: "Alice", color: "teal", canWrite: true, typing: true };
+		const view = render(<SharedDraftReader person={{ ...person, draft: "visible" }} draft={read} onBack={() => undefined} />);
+		expect(view.container.textContent).toContain("salary list");
+		view.rerender(<SharedDraftReader person={{ ...person, draft: "hidden" }} draft={read} onBack={() => undefined} />);
+		expect(view.container.textContent).not.toContain("salary list");
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		expect(result.current).toBeUndefined();
 	});
 
 	it.each([["removes it", false, ""], ["leaves it to the chat opened since", true, "typed more"]])("shares nothing more of a draft closed while an update was on its way: %s", async (name, reopened, last) => {
