@@ -164,6 +164,27 @@ it("leaves the photo retryable if the replacement cannot be saved", async () => 
 	expect(JSON.parse(posts("/messages")[0][2].body)).toMatchObject({ clientMessageId: "photo", text: stagedText });
 });
 
+it("sends a replacement without storage when only memory held the missing photo", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	storage.setItem.mockRejectedValueOnce(new Error("storage full"));
+	request.mockImplementationOnce(async () => ({ json: async () => ({ paths: [".ao/attachments/old.png"] }) }))
+		.mockRejectedValueOnce(new Error("Connection lost."));
+	await act(async () => { await expect(conversation.send("Look at this", images)).rejects.toMatchObject({ deliveryUncertain: true }); });
+	expect(stored.has(key)).toBe(false);
+	const [photo] = conversation.pendingSends;
+	expect(photo).toMatchObject({ state: "failed", hasAttachments: true });
+	storage.setItem.mockRejectedValueOnce(new Error("storage full"));
+	request.mockClear();
+	await act(async () => { await conversation.send("Look at this"); });
+	const sent = posts("/messages");
+	expect(sent).toHaveLength(1);
+	const message = JSON.parse(sent[0][2].body);
+	expect(message.text).toBe("Look at this");
+	expect(message.clientMessageId).toBeTruthy();
+	expect(message.clientMessageId).not.toBe(photo.id);
+	expect(conversation.pendingSends).toEqual([]);
+});
+
 it.each(["send", "retry"] as const)("allows only the first of Send and Retry while checking a failed photo (%s first)", async (first) => {
 	await mountWithFailedSend({ id: "race", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
 	let finish!: () => void;
@@ -230,6 +251,13 @@ it("does not send the same message twice when the machine already has it", async
 	expect(request.mock.calls.some(([, path]) => path.includes("/qa-session/conversation?"))).toBe(true);
 	expect(posts("/attachments")).toEqual([]);
 	expect(posts("/messages")).toEqual([]);
+	expect(JSON.parse(stored.get(key)!)).toMatchObject({ id });
+	await act(async () => renderer!.unmount());
+	await act(async () => { renderer = create(<Harness />); });
+	await act(async () => { expect(await conversation.send("Look at this", images)).toBe(id); });
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
+	await act(async () => { await conversation.acknowledgeSend(id); });
 	expect(stored.has(key)).toBe(false);
 	expect(conversation.pendingSends).toEqual([]);
 });

@@ -123,8 +123,8 @@ export function pendingSendConflict(
 
 export async function reservePendingSend(key: string, candidate: PendingSendRecord, replace?: { id: string; stillHere(): void }): Promise<PendingSendRecord> {
 	const existing = await readPendingSend(key);
-	if (replace) {
-		if (existing && existing.id !== replace.id) throw new Error("Resolve the previous message before sending another one.");
+	if (replace && existing) {
+		if (existing.id !== replace.id) throw new Error("Resolve the previous message before sending another one.");
 		await afterDraftWrites(key, () => {
 			replace.stillHere();
 			return AsyncStorage.setItem(key, JSON.stringify(candidate));
@@ -136,6 +136,7 @@ export async function reservePendingSend(key: string, candidate: PendingSendReco
 		if (conflict) throw new Error(conflict);
 		return existing;
 	}
+	replace?.stillHere();
 	// The record lets a send cut short by the app closing be retried under the
 	// same id after it reopens. A phone whose storage is full or failing cannot
 	// keep it, and that must not stop the message: it still goes, and this

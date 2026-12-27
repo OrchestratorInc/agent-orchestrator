@@ -1056,9 +1056,10 @@ export function useMobileConversation(
 		stillHere();
 		if (status === "unknown") throw new Error(conflict ?? "Resolve the previous message before sending without its attachments.");
 		if (status === "missing") return { replace: failed.id };
-		if (conflict) await clearPendingSend(pendingKey, failed.id);
+		const delivered = !conflict || receivedAsSameMessage(failed, candidate);
+		if (!delivered) await clearPendingSend(pendingKey, failed.id);
 		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== failed.id));
-		if (!conflict || receivedAsSameMessage(failed, candidate)) {
+		if (delivered) {
 			await refresh();
 			return { delivered: failed.id };
 		}
