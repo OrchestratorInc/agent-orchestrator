@@ -46,6 +46,12 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 	if err := saveProvider(ctx, cfg); err != nil {
 		return nil, nil, err
 	}
+	// Startup applies the bare model, so a new chat on the wrong provider must stop here.
+	if cfg.ProviderConversationID == "" {
+		if err := validateModel(ctx, cfg, cfg.Model); err != nil {
+			return nil, nil, errors.Errorf("%w: %w", ports.ErrChatConfigOptionInvalid, err)
+		}
+	}
 	return []string{"acp", "-c", "check_for_update_on_startup=false"}, nil, nil
 }
 
