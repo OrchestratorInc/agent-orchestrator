@@ -185,18 +185,26 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 	source.mu.Lock()
 	defer source.mu.Unlock()
 	current := source.token
-	if !renew || source.cloudRefresh != nil || current.RefreshToken == "" ||
-		(current.Valid() && (current.Expiry.IsZero() || !current.Expiry.Before(s.now().Add(cloudTokenFreshness)))) {
+	if !renew || source.cloudRefresh != nil {
 		return &current, source, nil
 	}
 
-	// DNS and waiting for a local token request can outlive an edit. Check
-	// eligibility after acquiring the source, then again before any write.
+	// DNS and waiting for a local token request can outlive an edit.
 	s.mu.Lock()
-	eligible := s.cloudEligibleLocked(rec, source)
-	s.mu.Unlock()
-	if !eligible {
+	if !s.cloudEligibleLocked(rec, source) {
+		s.mu.Unlock()
 		return nil, nil, nil
+	}
+	// Cloud may be the only consumer. Retry a failed save even when the
+	// access token is fresh enough to skip another provider request.
+	if source.unsaved {
+		source.unsaved = s.keepTokenLocked(source, &current) != nil
+		rec.OAuth = s.records[s.index(rec.ID)].OAuth
+	}
+	s.mu.Unlock()
+	if current.RefreshToken == "" ||
+		(current.Valid() && (current.Expiry.IsZero() || !current.Expiry.Before(s.now().Add(cloudTokenFreshness)))) {
+		return &current, source, nil
 	}
 	source.cloudRefresh = make(chan struct{})
 	source.mu.Unlock()
@@ -207,10 +215,11 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.cloudEligibleLocked(rec, source) {
-		return nil, nil, nil
-	}
+	eligible := s.cloudEligibleLocked(rec, source)
 	if err != nil {
+		if !eligible {
+			return nil, nil, nil
+		}
 		if source.token.Valid() {
 			current = source.token
 			return &current, source, nil
@@ -221,10 +230,19 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 		}
 		return nil, source, err
 	}
+	// A rotating provider has spent the old grant. Keep its replacement
+	// for the same local sign-in even if an edit invalidated this export.
+	rotated := next.RefreshToken != "" && next.RefreshToken != current.RefreshToken
+	if !eligible && (!rotated || s.sources[rec.ID] != source) {
+		return nil, nil, nil
+	}
 	if next.RefreshToken == "" {
 		next.RefreshToken = current.RefreshToken
 	}
 	source.token = *next
 	source.unsaved = s.keepTokenLocked(source, next) != nil
+	if !eligible {
+		return nil, nil, nil
+	}
 	return next, source, nil
 }
