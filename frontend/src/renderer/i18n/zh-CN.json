@@ -1,4 +1,9 @@
 {
+	"wrapped.title": "Wrapped 2026",
+	"wrapped.empty": "暂无可回顾的内容",
+	"wrapped.start": "在本机安装的 Orchestrator 应用中启动会话，然后回到这里。",
+	"wrapped.error": "无法读取你的会话",
+	"wrapped.check": "请确认你已打开过这台电脑上安装的 Orchestrator 应用。",
 	"issueArtifact.add": "添加到 GitHub 议题",
 	"issueArtifact.addLatest": "将最新版本添加到 GitHub 议题",
 	"issueArtifact.unconfirmed": "上传结果未确认",
