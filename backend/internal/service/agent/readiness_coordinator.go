@@ -102,6 +102,8 @@ type readinessEntry struct {
 	authFailures    int
 	nextRetryAt     time.Time
 	retryGeneration uint64
+	// installAssumed marks an installed result from a presence pass, which never ran the binary.
+	installAssumed bool
 }
 
 type readinessCall struct {
@@ -593,6 +595,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	install := domain.AgentInstallationObservation{}
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
+	installAssumed := false
 	authFailed := false
 	if !ok {
 		now := c.now()
@@ -601,6 +604,8 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
 			install, installFailed = c.checkInstallation(item, presenceOnly)
+			_, resolvesPresence := item.Agent.(ports.AgentBinaryPresenceResolver)
+			installAssumed = presenceOnly && resolvesPresence
 			if installFailed && c.ctx.Err() == nil {
 				failuretelemetry.Check(item.Harness, "install", install.ReasonCode)
 			}
@@ -610,17 +615,20 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			if needed&readinessInvalidateInstallation == 0 {
 				c.mu.Lock()
 				state = c.entries[id].snapshot.Installation.State
+				installAssumed = c.entries[id].installAssumed
 				c.mu.Unlock()
 			}
 			switch state {
 			case domain.AgentInstallationInstalled:
 				if needed&readinessInvalidateAuthentication != 0 {
 					auth, authFailed = c.checkAuthentication(item, purpose)
-					if auth.ReasonCode == domain.AgentReadinessReasonAuthCheckFailed && needed&readinessInvalidateInstallation == 0 {
-						// Startup checks only that the binary exists, so it may still be unusable.
-						if verified, failed := c.checkInstallation(item, false); !failed && verified.State == domain.AgentInstallationNotInstalled {
-							install, auth, authFailed = verified, skippedAuthentication(c.now()), false
+					if auth.ReasonCode == domain.AgentReadinessReasonAuthCheckFailed && installAssumed {
+						if verified, failed := c.checkInstallation(item, false); !failed {
+							install, installAssumed = verified, false
 							needed |= readinessInvalidateInstallation
+							if verified.State == domain.AgentInstallationNotInstalled {
+								auth, authFailed = skippedAuthentication(c.now()), false
+							}
 						}
 					}
 					if c.ctx.Err() == nil {
@@ -643,6 +651,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			preserveInstallationFailure(&entry.snapshot.Installation, install)
 		} else {
 			entry.snapshot.Installation = install
+			entry.installAssumed = installAssumed
 			if entry.installVersion == call.installVersion &&
 				(!presenceOnly || install.ReasonCode != domain.AgentReadinessReasonInstallIdentityPending) {
 				entry.invalidated &^= readinessInvalidateInstallation
