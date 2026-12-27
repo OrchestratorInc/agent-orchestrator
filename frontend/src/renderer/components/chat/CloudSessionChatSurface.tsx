@@ -2608,26 +2608,27 @@ export function CloudSessionChatSurface({
 	// The settings Cloud took from this window, until the live state is read again.
 	const [taken, setTaken] = useState<{ live: typeof live; settings: CloudCpSessionChatSettings }>();
 	const cloudSettings = taken && taken.live === live ? taken.settings : live?.chatSettings;
-	// The session whose picked model or effort Cloud has not taken yet.
-	const modelUnsavedRef = useRef("");
-	const agentRef = useRef({ sessionId: session.id, provider: session.provider });
-	agentRef.current = { sessionId: session.id, provider: session.provider };
+	// The newest picked model or effort Cloud has not taken yet.
+	const modelUnsavedRef = useRef<{ key: string }>(undefined);
+	const agentsRef = useRef(new Map<string, string>());
+	agentsRef.current.set(session.id, session.provider);
 	const sharingRef = useRef<Promise<unknown>>(Promise.resolve());
 	const liveStateRef = useRef({ live, settings: cloudSettings });
 	liveStateRef.current = { live, settings: cloudSettings };
 	const shareSettings = useMutation({
 		// `approvalOnly` leaves the model and effort another device saved as they are.
 		mutationFn: ({ approvalOnly, ...picked }: CloudTurnSettings & { approvalOnly?: boolean }) => {
-			if (!approvalOnly) modelUnsavedRef.current = settingsKey;
+			if (!approvalOnly) modelUnsavedRef.current = { key: settingsKey };
+			const modelUnsaved = modelUnsavedRef.current;
 			const share = async () => {
 				if (!cloud) return;
 				// A pick for the agent before a switch is not the new one's.
-				if (agentRef.current.sessionId === session.id && agentRef.current.provider !== session.provider) return;
+				if (agentsRef.current.get(session.id) !== session.provider) return;
 				// The mode as it stands now: another device may have changed it since the pick.
 				const shown = settingsRef.current.key === settingsKey;
 				const next = shown ? { ...picked, approvalMode: settingsRef.current.settings.approvalMode } : picked;
 				const held = shown ? liveStateRef.current : undefined;
-				const saved = approvalOnly && modelUnsavedRef.current !== settingsKey && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
+				const saved = approvalOnly && modelUnsavedRef.current?.key !== settingsKey && held?.settings && Object.keys(held.settings).length > 0 ? held.settings : undefined;
 				const { models: listed, pendingModel: pending } = listedModelsRef.current;
 				const model = cloudCatalogModel(listed, next.model ?? pending) ?? listed.find((item) => item.default);
 				const leftOut = !saved && next.fastMode && !model?.supportsFast;
@@ -2637,7 +2638,7 @@ export function CloudSessionChatSurface({
 					: toSessionChatSettings(model?.supportsFast ? next : { ...next, fastMode: undefined });
 				await client.setSessionChatSettings(cloud.orgId, session.id, shared);
 				if (!saved && !leftOut) setFastLeftOut(undefined);
-				if (!saved && modelUnsavedRef.current === settingsKey) modelUnsavedRef.current = "";
+				if (!saved && modelUnsavedRef.current === modelUnsaved) modelUnsavedRef.current = undefined;
 				if (!held?.live || settingsRef.current.key !== settingsKey) return;
 				setTaken({ live: held.live, settings: shared });
 				liveStateRef.current = liveStateRef.current.live === held.live ? { live: held.live, settings: shared } : liveStateRef.current;

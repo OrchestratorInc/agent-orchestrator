@@ -4407,16 +4407,16 @@ describe("CloudSessionChatSurface", () => {
 		async function open(first?: CloudCpSessionLive) {
 			cloudLive.current = first;
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-			const draw = (provider = "claude-code") => <QueryClientProvider client={queryClient}>
-				<CloudSessionChatSurface session={{ ...session, provider: provider as "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			const draw = (provider = "claude-code", id = session.id) => <QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, id, provider: provider as "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
 			</QueryClientProvider>;
 			const view = render(draw());
 			await waitFor(() => expect(chat()?.onSend).toBeTypeOf("function"));
 			await waitFor(() => expect(cloudMocks.listChatEvents).toHaveBeenCalled());
 			await waitFor(() => expect(queryClient.isFetching({ queryKey: ["cloud-chat-events"] })).toBe(0));
-			return { ...view, queryClient, show: async (next: CloudCpSessionLive | undefined, provider?: string) => {
+			return { ...view, queryClient, show: async (next: CloudCpSessionLive | undefined, provider?: string, id?: string) => {
 				cloudLive.current = next;
-				await act(async () => { view.rerender(draw(provider)); });
+				await act(async () => { view.rerender(draw(provider, id)); });
 			} };
 		}
 
@@ -4567,7 +4567,22 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "sonnet", approvalMode: "auto" });
 		});
 
-		it("drops a save still waiting when the agent is switched", async () => {
+		it("keeps the newest model for the next mode save when its own save failed after an older one worked", async () => {
+			const answers: ((worked: boolean) => void)[] = [];
+			cloudMocks.setSessionChatSettings.mockReset().mockImplementation(() => new Promise<object>((resolve, reject) => { answers.push((worked) => worked ? resolve({}) : reject(new Error("offline"))); }));
+			await open(live({ model: "opus", approvalMode: "default" }));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "sonnet" }, "model"));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "haiku" }, "model"));
+			await waitFor(() => expect(answers).toHaveLength(1));
+			await act(async () => { answers[0]?.(true); });
+			await waitFor(() => expect(answers).toHaveLength(2));
+			await act(async () => { answers[1]?.(false); });
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, approvalMode: "auto" }, "approvalMode"));
+			await waitFor(() => expect(answers).toHaveLength(3));
+			expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "haiku", approvalMode: "auto" });
+		});
+
+		it("drops a save still waiting when the agent is switched, also once another chat is open", async () => {
 			const answers: (() => void)[] = [];
 			cloudMocks.setSessionChatSettings.mockReset().mockImplementation(() => new Promise<object>((resolve) => { answers.push(() => resolve({})); }));
 			const view = await open(live({ approvalMode: "default" }));
@@ -4575,6 +4590,7 @@ describe("CloudSessionChatSurface", () => {
 			pick("bypass-permissions");
 			await waitFor(() => expect(answers).toHaveLength(1));
 			await view.show(live({}), "codex");
+			await view.show(live({}), "codex", "session-2");
 			await act(async () => { answers[0]?.(); });
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 			expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(1);
