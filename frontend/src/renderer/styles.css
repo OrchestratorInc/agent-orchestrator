@@ -3803,7 +3803,7 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	}
 
 	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"])[data-keyboard-focus]:focus-visible {
-		outline-color: CanvasText !important;
+		outline-color: HighlightText !important;
 	}
 
 	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) * {
