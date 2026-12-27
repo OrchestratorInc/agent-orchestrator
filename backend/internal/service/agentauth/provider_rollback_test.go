@@ -9,8 +9,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
-// A Continue save whose provider-key step fails must leave the earlier .env
-// and config.yaml in place.
+// A Continue save whose provider-key step fails must leave Continue's files
+// as they were.
 func TestContinueProviderUndoRestoresBothNativeFiles(t *testing.T) {
 	global := t.TempDir()
 	t.Setenv("CONTINUE_GLOBAL_DIR", global)
@@ -36,6 +36,9 @@ func TestContinueProviderUndoRestoresBothNativeFiles(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(configPath); string(got) != string(configBefore) {
 		t.Fatalf("config.yaml = %q, want %q", got, configBefore)
+	}
+	if _, err := os.Stat(filepath.Join(global, ".onboarding_complete")); !os.IsNotExist(err) {
+		t.Fatalf("Continue's first run stayed marked as done: %v", err)
 	}
 }
 
