@@ -90,7 +90,7 @@ export const revealedSecretsCheck = (ignore: string[]) => `/*ao-vault:revealed $
   const ignore = ${JSON.stringify(ignore)};
   for (const el of document.querySelectorAll("input, textarea")) {
     const kind = el.__aoVaultFilled;
-    if (!kind || ignore.includes(kind) || !el.isConnected) continue;
+    if (!kind || !el.value || ignore.includes(kind) || !el.isConnected) continue;
     if (el.tagName === "INPUT" && el.type === "password") continue;
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
@@ -318,11 +318,8 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       throw new FillRefused("The verified field changed before typing; nothing was typed", "field changed");
     }
     ensureLive();
-    await target.cdp.sendCommand("Input.insertText", { text: secret });
-    if (!(await evaluate<boolean>(target.cdp, frame.id, afterInsert(token)))) {
-      throw new FillRefused("Focus moved while the secret went in; that field was cleared", "focus moved");
-    }
-    if (field !== "username") {
+    const markFilled = () => {
+      if (field === "username") return;
       const documents = filledDocuments.get(target.sessionId) ?? new Map<string, FilledDocument>();
       const key = target.documentKey();
       const filled = documents.get(key) ?? { frames: new Set<string>(), hasPassword: false };
@@ -331,6 +328,16 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       else filled.codeUntil = now() + CODE_ON_SCREEN_MS;
       documents.set(key, filled);
       filledDocuments.set(target.sessionId, documents);
+    };
+    markFilled();
+    try {
+      await target.cdp.sendCommand("Input.insertText", { text: secret });
+    } finally {
+      // Again: typing can replace the document, and a code's expiry starts once it is typed.
+      markFilled();
+    }
+    if (!(await evaluate<boolean>(target.cdp, frame.id, afterInsert(token)))) {
+      throw new FillRefused("Focus moved while the secret went in; that field was cleared", "focus moved");
     }
     return origin;
   };
