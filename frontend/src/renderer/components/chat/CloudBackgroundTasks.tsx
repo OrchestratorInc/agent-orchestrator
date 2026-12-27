@@ -7,8 +7,22 @@ import { ComposerBackgroundTasks, isLive } from "../BackgroundTasks";
 
 const LIVE_SETTLE_MS = 2_000;
 
-const leavesAt = (task: CloudCpBackgroundTask) =>
-	isLive(task) ? Infinity : task.endedAt ? Date.parse(task.endedAt) + finishedTaskShownMs : -Infinity;
+/** When each finished task that reports no end time first arrived; outlives the chat view, so reopening it doesn't start over. */
+const undatedSince = new Map<string, number>();
+
+function leavesAt(sessionId: string, task: CloudCpBackgroundTask): number {
+	const key = `${sessionId}\n${task.id}\n${task.runId ?? ""}`;
+	if (isLive(task)) {
+		undatedSince.delete(key);
+		return Infinity;
+	}
+	let ended = Date.parse(task.endedAt ?? "");
+	if (Number.isNaN(ended)) {
+		ended = undatedSince.get(key) ?? Date.now();
+		undatedSince.set(key, ended);
+	}
+	return ended + finishedTaskShownMs;
+}
 
 /** The local chat's background-task tab, fed by the session's live stream instead of the daemon. */
 export function CloudBackgroundTasks({ client, orgId, sessionId, live }: {
@@ -21,16 +35,16 @@ export function CloudBackgroundTasks({ client, orgId, sessionId, live }: {
 	const [expiry, expire] = useReducer((count: number) => count + 1, 0);
 	// The stream sends no frame when a finished task's time is up, and repeats the last one on reconnect.
 	const tasks = useMemo(
-		() => (Array.isArray(reported) ? reported.filter((task) => leavesAt(task) > Date.now()) : undefined),
+		() => (Array.isArray(reported) ? reported.filter((task) => leavesAt(sessionId, task) > Date.now()) : undefined),
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[reported, expiry],
+		[sessionId, reported, expiry],
 	);
 	useEffect(() => {
-		const next = Math.min(...(tasks ?? []).map(leavesAt));
+		const next = Math.min(...(tasks ?? []).map((task) => leavesAt(sessionId, task)));
 		if (!Number.isFinite(next)) return;
 		const timer = window.setTimeout(expire, Math.min(next - Date.now(), finishedTaskShownMs));
 		return () => window.clearTimeout(timer);
-	}, [tasks]);
+	}, [sessionId, tasks]);
 	const reading = useMemo<BackgroundTaskReading | undefined>(
 		() => (tasks ? { sessionId, controllerGeneration: "", availability: "ready", tasks } : undefined),
 		[sessionId, tasks],

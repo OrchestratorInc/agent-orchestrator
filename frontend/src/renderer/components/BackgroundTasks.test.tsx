@@ -511,6 +511,19 @@ describe("a Cloud chat", () => {
 		} finally { vi.useRealTimers(); }
 	});
 
+	it("shows a failure without an end time for 30 seconds from when it first arrived", () => {
+		vi.useFakeTimers();
+		try {
+			const tasks = () => [cloudTask("undated", "Server", { state: "failed", stoppable: false })];
+			const { container, unmount } = render(bar(tasks()));
+			expect(screen.getByText("Server")).toBeVisible();
+			act(() => vi.advanceTimersByTime(30_000));
+			expect(container).toBeEmptyDOMElement();
+			unmount();
+			expect(render(bar(tasks())).container).toBeEmptyDOMElement();
+		} finally { vi.useRealTimers(); }
+	});
+
 	it("stops through the control plane, never the local daemon", async () => {
 		render(bar([cloudTask("a", "Watcher")]));
 		await userEvent.click(screen.getByRole("button", { name: "Stop Watcher" }));

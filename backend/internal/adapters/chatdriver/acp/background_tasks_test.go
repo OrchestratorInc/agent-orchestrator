@@ -464,6 +464,18 @@ func TestBackgroundTasksAsyncReplayDoesNotReportOldOutcomes(t *testing.T) {
 	if len(live) != 1 || len(after) != 1 || after[0].State != "failed" || !after[0].EndedAt.Equal(*live[0].EndedAt) {
 		t.Fatalf("a history refresh changed a failure just seen live: %+v, then %+v", live, after)
 	}
+
+	conv = replayConversation()
+	conv.observeAsyncTaskNotification(spawn)
+	conv.beginHistoryReplay("session-1")
+	conv.observeAsyncTaskNotification(spawn)
+	conv.observeAsyncTaskNotification(failed)
+	if err := conv.drainAndFinishReplay(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 1 || tasks[0].State != "failed" {
+		t.Fatalf("a running task that failed during a history refresh = %+v, want its failure listed", tasks)
+	}
 }
 
 func TestBackgroundTasksACPRestoresStartTimeAcrossRestartAndReconnect(t *testing.T) {
