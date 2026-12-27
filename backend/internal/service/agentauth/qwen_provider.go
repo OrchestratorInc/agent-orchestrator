@@ -103,11 +103,13 @@ func saveQwenProviderUndoable(ctx context.Context, envName, modelID string) (fun
 		_ = json.Unmarshal(existing["id"], &id)
 		_ = json.Unmarshal(existing["envKey"], &key)
 		_ = json.Unmarshal(existing["baseUrl"], &baseURL)
+		if key == "ANTHROPIC_API_KEY" && envName == key && baseURL == oldQwenAnthropicBaseURL {
+			baseURL = route.baseURL
+			existing["baseUrl"], _ = json.Marshal(baseURL)
+			changed = true
+		}
 		if id != modelID {
 			continue
-		}
-		if envName == "ANTHROPIC_API_KEY" && key == envName && baseURL == oldQwenAnthropicBaseURL {
-			baseURL = ""
 		}
 		if key != envName || (baseURL != "" && baseURL != route.baseURL) {
 			return nil, apierr.Invalid("AGENT_AUTH_MODEL_CONFLICT", "Qwen already uses this model ID with another credential. Choose another model ID or use native setup.", nil)
