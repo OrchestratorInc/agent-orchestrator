@@ -22,7 +22,7 @@ import {
 	reviewSessionRunAction,
 	type PRReviewState,
 } from "./session-reviews";
-import { canonicalPRUrl, newerPRState, prRepositoryFromUrl, prRepositoryLabels } from "./pr-display";
+import { canonicalPRUrl, newerPRState, prRepositoryFromUrl, prRepositoryLabels, samePRUrl } from "./pr-display";
 import { matchPullRequest, parsePullRequestQuery, pullRequestMentionRank, type PullRequestIdentity } from "./pull-request-query";
 import { foldSearchText, foldWithOffsets, NON_ASCII } from "./search-text";
 import { parseArtifactLink, parseSessionLink } from "./session-links";
@@ -924,10 +924,17 @@ function pullRequestEntries(workspaces: readonly WorkspaceSummary[]): PullReques
 export function unpolledPullRequestUrls(workspaces: readonly WorkspaceSummary[], query: string): string[] {
 	const named = parsePullRequestQuery(query);
 	if (!named) return [];
+	const wordsFound = (entry: PullRequestEntry) => Math.max(...entry.owners.map(({ workspace, session }) => {
+		const text = foldSearchText([entry.pr.url, session.title, sessionBranchPresentation(session).branch, workspacePlace(workspace, appI18n.t)].join(" "));
+		return named.words.filter((word) => wordStartIndex(text, word) >= 0).length;
+	}));
 	return pullRequestEntries(workspaces)
 		// The daemon reads github.com only.
 		.filter((entry) => entry.unpolled && entry.url.startsWith("https://github.com/") && matchPullRequest(named, entry) === "named")
-		.map((entry) => entry.url)
+		.map((entry) => ({ url: entry.url, found: named.words.length > 0 ? wordsFound(entry) : 0 }))
+		// Ranked, not dropped: a typed "merged" matches only once the state is read.
+		.sort((a, b) => b.found - a.found)
+		.map(({ url }) => url)
 		.slice(0, MAX_PULL_REQUEST_READS);
 }
 
@@ -1044,7 +1051,7 @@ function prReviewCommand(
 	keywords: string[],
 	t: TFunction,
 ): CommandItem {
-	const prReviewState = openReviewStates?.find((reviewState) => reviewState.prUrl === pr.url);
+	const prReviewState = openReviewStates?.find((reviewState) => samePRUrl(reviewState.prUrl, pr.url));
 	const ineligible = openReviewStates !== undefined && (!prReviewState || prReviewState.status === "ineligible");
 	const disabled = sessionReviewRunning || ineligible;
 	const disabledReason = sessionReviewRunning

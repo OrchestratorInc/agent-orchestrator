@@ -392,6 +392,19 @@ describe("buildCommands pull requests", () => {
 		expect(unpolledPullRequestUrls(list, "#5")).toEqual(["https://github.com/acme/web/pull/5"]);
 	});
 
+	it("reads the PRs the other typed words point at first, and still reads one named with its state", () => {
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: Array.from({ length: 8 }, (_, index) => session({
+				id: `w-${index}`, title: index === 7 ? "paint thumbnails" : `task ${index}`, isTerminated: true,
+				prs: [pr(5, `https://github.com/acme/repo-${index}/pull/5`)],
+			})),
+		}];
+		expect(unpolledPullRequestUrls(list, "#5 thumbnails")[0]).toBe("https://github.com/acme/repo-7/pull/5");
+		expect(unpolledPullRequestUrls(list, "merged #5 thumbnails")[0]).toBe("https://github.com/acme/repo-7/pull/5");
+		expect(unpolledPullRequestUrls(list, "merged #5")).toHaveLength(5);
+	});
+
 	it.each([
 		["https://www.github.com/Acme/Web/pull/5", "https://github.com/acme/web/pull/5"],
 		["https://github.com/Acme/Web/pull/5", "www.github.com/acme/web/pull/5"],
@@ -576,6 +589,18 @@ describe("buildCommands PR actions", () => {
 		const item = byId(upToDate).get("pr-review:w-pr:42");
 		expect(item?.title).toBe("Re-run review #42");
 		expect(item?.disabled).toBeFalsy();
+	});
+
+	it("keeps each worker's review when two workers recorded one PR with different links", () => {
+		const urls = ["https://github.com/o/r/pull/42", "https://www.github.com/O/R/pull/42"];
+		const list = workspaces();
+		const owner = list.flatMap((workspace) => workspace.sessions).find(({ id }) => id === "w-pr")!;
+		list[0].sessions = urls.map((url, index) => ({ ...owner, id: `w-${index}`, prs: [{ ...owner.prs[0]!, url }] }));
+		const items = byId(buildCommands({
+			workspaces: list,
+			reviewStatesBySessionId: Object.fromEntries(urls.map((prUrl, index) => [`w-${index}`, [reviewState(42, "changes_requested", { prUrl })]])),
+		}));
+		expect(urls.map((_, index) => items.get(`pr-review:w-${index}:42`)?.disabled)).toEqual([false, false]);
 	});
 
 	it("disables the review item with Review already running when a session review is running", () => {
