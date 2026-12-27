@@ -288,4 +288,16 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
 	}
 	launch("", 4)
 	launch("", 4)
+
+	// A killed daemon leaves its socket behind, so a new one replaces it unseen.
+	live = "not running"
+	launch("key-after-crash", 4)
+	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
+	launch("", 5)
+
+	// A launch joins a busy daemon with its own key and leaves that key behind.
+	live = `{"sessions":[{"activity":"idle","attachedClients":1}]}`
+	launch("joined-key", 5)
+	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
+	launch("", 6)
 }

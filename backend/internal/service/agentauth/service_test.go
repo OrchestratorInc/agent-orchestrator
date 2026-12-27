@@ -34,6 +34,10 @@ func TestStartPrimeAgentLoginUsesTheSessionProfile(t *testing.T) {
 	if !reflect.DeepEqual(opener.input.Env, session) {
 		t.Fatalf("login env = %#v, want the session env %#v", opener.input.Env, session)
 	}
+	// Sign-in can start the daemon sessions share, so it must record its keys.
+	if _, err := os.Stat(filepath.Join(dataDir, "agent-runtime", "prime-agent", "ao-daemon-keys")); err != nil {
+		t.Fatalf("login did not record the daemon's keys: %v", err)
+	}
 }
 
 func TestStartRejectsUnstartablePlans(t *testing.T) {

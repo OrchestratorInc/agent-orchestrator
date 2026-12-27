@@ -2,6 +2,8 @@ package primeagent
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,8 +17,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// daemonKeysFileName holds a digest of the provider keys AO's Prime daemon
-// started with, or nothing when they are uncertain.
+// daemonKeysFileName holds a salted digest of the provider credentials AO's
+// Prime daemon started with, or nothing when they are uncertain.
 const daemonKeysFileName = "ao-daemon-keys"
 
 // daemonGate is a lock that a canceled launch can stop waiting for. It is
@@ -41,16 +43,16 @@ func (p *Plugin) RetireStaleDaemon(ctx context.Context, dataDir string, env map[
 		return
 	}
 	record := filepath.Join(dir, daemonKeysFileName)
-	if err := p.retireStaleDaemon(ctx, dataDir, dir, record, launchKeysDigest(env)); err != nil {
+	if err := p.retireStaleDaemon(ctx, dataDir, dir, record, launchCredentials(env)); err != nil {
 		// Without the record the next launch checks the daemon again.
 		_ = os.Remove(record)
 		slog.Warn("prime-agent: could not retire the background service", "error", err)
 	}
 }
 
-func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record, current string) error {
+func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record string, current []byte) error {
 	started, readErr := os.ReadFile(record) //nolint:gosec // stable AO-owned path under DataDir
-	if readErr == nil && string(started) == current {
+	if salt, _, ok := strings.Cut(string(started), ":"); ok && string(started) == credentialsDigest(salt, current) {
 		return nil
 	}
 	if _, err := os.Stat(primeDaemonSocket(dir)); err != nil {
@@ -59,9 +61,9 @@ func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record, cu
 		}
 		if readErr == nil {
 			// Another launch may be starting the daemon with its own keys right now.
-			current = ""
+			return writeDaemonKeys(record, "")
 		}
-		return writeDaemonKeys(record, current)
+		return writeDaemonKeys(record, credentialsDigest(rand.Text(), current))
 	}
 	output, err := p.executePrimeCommand(ctx, dataDir, "list", "--json")
 	if err != nil {
@@ -72,12 +74,13 @@ func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record, cu
 		return errors.Errorf("decode session list: %w", err)
 	}
 	if slices.ContainsFunc(live.Sessions, primeSessionSummary.inUse) {
-		return nil
+		// This launch adds an agent with its own keys to the running daemon.
+		return writeDaemonKeys(record, "")
 	}
 	if output, err := p.executePrimeCommand(ctx, dataDir, "shutdown", "--force", "--json"); err != nil {
 		return errors.Errorf("stop idle daemon: %w: %s", err, boundedPrimeOutput(output))
 	}
-	return writeDaemonKeys(record, current)
+	return writeDaemonKeys(record, credentialsDigest(rand.Text(), current))
 }
 
 func writeDaemonKeys(record, digest string) error {
@@ -94,17 +97,23 @@ func (s primeSessionSummary) inUse() bool {
 		s.IsSessionActive || s.HasRegisteredCronJob || s.HasBackgroundWakeWork
 }
 
-// launchKeysDigest identifies the provider keys a daemon started by this launch inherits.
-func launchKeysDigest(env map[string]string) string {
-	digest := sha256.New()
-	for _, name := range primeAPIKeyEnvVars {
+// launchCredentials lists the provider credentials a daemon started by this launch inherits.
+func launchCredentials(env map[string]string) []byte {
+	var credentials []byte
+	for _, name := range append(slices.Clone(primeAPIKeyEnvVars), "AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY") {
 		value, ok := env[name]
 		if !ok {
 			value = os.Getenv(name)
 		}
 		if value = strings.TrimSpace(value); value != "" {
-			digest.Write([]byte(name + "=" + value + "\x00"))
+			credentials = append(credentials, name+"="+value+"\x00"...)
 		}
 	}
-	return hex.EncodeToString(digest.Sum(nil))
+	return credentials
+}
+
+func credentialsDigest(salt string, credentials []byte) string {
+	mac := hmac.New(sha256.New, []byte(salt))
+	mac.Write(credentials)
+	return salt + ":" + hex.EncodeToString(mac.Sum(nil))
 }

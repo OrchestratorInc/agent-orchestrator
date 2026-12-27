@@ -87,6 +87,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 	if err != nil {
 		return empty, err
 	}
+	p.RetireStaleDaemon(ctx, r.DataDir, env)
 	env[primeAgentCodingAgentDirEnv] = profile
 	env["PRIME_AGENT_DAEMON_SOCKET"] = filepath.Join(profile, "daemon.sock")
 	// The provider writes only to this preparation's private output directory.
