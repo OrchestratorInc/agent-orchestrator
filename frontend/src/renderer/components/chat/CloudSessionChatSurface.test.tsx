@@ -706,6 +706,7 @@ describe("CloudSessionChatSurface", () => {
 			act(() => pending.onPrepareSend("switch", { text, files: [] }));
 			const rows = () => chat().snapshot.items.map((item: { kind: string; status: string }) => item.kind === "message" ? item.kind : item.status);
 			await waitFor(() => expect(rows()).toEqual(["running", "message"]));
+			cloudMocks.sendSessionMessage.mockResolvedValueOnce({ event: { sequence: 4, type: "chat.user_message", payload: { text, turnId: "late" } } });
 			const started = Promise.withResolvers<{ transition: typeof transition }>();
 			cloudMocks.startInterfaceTransition.mockReturnValueOnce(started.promise);
 			let delivered: Promise<unknown>;
@@ -5040,6 +5041,23 @@ describe("CloudSessionChatSurface", () => {
 			expect(runningTurn()).toBeUndefined();
 			expect(props().commandError).toBeUndefined();
 			expect(cloudMocks.listChatEvents.mock.calls.length).toBeGreaterThan(reads);
+		});
+
+		it("keeps text guidance on the running turn when the next model is unavailable", async () => {
+			cloudSetup.features = ["queued-steer", "queued-steer-attachments"];
+			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model: "unavailable" }));
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [{ id: "gpt-5", displayName: "GPT-5" }] });
+			cloudMocks.steerTurn.mockReset().mockResolvedValue({ event: { sequence: 4 } });
+			cloudMocks.sendSessionMessage.mockClear();
+			await mount();
+			await waitFor(() => expect(props().commandError).toContain("unavailable"));
+			expect(props().sendBlockedReason).toBeUndefined();
+			await act(async () => { await props().onSteer("Check tests", undefined, "guide"); });
+			expect(cloudMocks.steerTurn).toHaveBeenCalledWith("org-1", session.id, "turn-1", { text: "Check tests" }, { idempotencyKey: "guide" });
+			await expect(props().onSend("Next")).rejects.toThrow("unavailable");
+			const file = cloudAttachmentReference({ id: "file-1", fileName: "shot.png" });
+			await expect(props().onSteer(`look\n\nAttached files (read these files in the workspace):\n- ${file}`, undefined, "guide-file")).resolves.toMatchObject({ status: "not-accepted" });
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 		});
 
 		it("hands a steer answered TURN_FINISHED back to be sent as a new message, and the turn reads ended", async () => {

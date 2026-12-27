@@ -2836,8 +2836,8 @@ export function CloudSessionChatSurface({
 	useEffect(() => {
 		if (!cloud || !recentSwitch || !progress?.awaitingProvider) return;
 		if (session.provider !== progress.pick.harness) {
-			const confirmedAt = recentSwitch.sequence ?? eventsQuery.data?.find((event) => event.type === "chat.agent_switched" &&
-				progress.transitionId && eventPayload(event).transitionId === progress.transitionId)?.sequence;
+			const confirmedAt = eventsQuery.data?.find((event) => event.type === "chat.agent_switched" &&
+				progress.transitionId && eventPayload(event).transitionId === progress.transitionId)?.sequence ?? recentSwitch.sequence;
 			if (confirmedAt === undefined || !lastSwitchEvent || lastSwitchEvent.sequence <= confirmedAt || lastSwitch?.targetHarness !== session.provider) return;
 		}
 		settleCloudSend(queryClient, cloud.orgId, session.id, recentSwitch.clientMessageId, { agentSwitch: { ...progress, awaitingProvider: false } });
@@ -3566,6 +3566,7 @@ export function CloudSessionChatSurface({
 	// message shown as running that no worker has taken yet (unclaimed) is still
 	// queued on the control plane, and cancelling it would withdraw it.
 	const workerTurn = activeTurn && !activeTurn.unclaimed ? activeTurn : undefined;
+	const canSteer = workerTurn && !chosenSwitch && !switchingSend && !agentUnsettled && snapshot.capabilities?.includes("steer");
 	// A palette chat hit opens here scrolled to its message. A reply hit names
 	// the reply by its first event, which is the reply's own sequence.
 	const snapshotRef = useRef(snapshot);
@@ -4377,7 +4378,7 @@ export function CloudSessionChatSurface({
 			}}
 			// A turn held at the agent's own usage limit resumes; any other failed turn retries.
 			retryControl={heldLimitControl ?? chatControls.retryControl}
-			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : sendProblem}
+			sendBlockedReason={botPlanHeld ? appI18n.t("projectBots.chat.limitComposer") : canSteer ? undefined : sendProblem}
 			onEditMessage={chatControls.onEditMessage}
 			editMessagePending={chatControls.editMessagePending}
 			editMessageError={chatControls.editMessageError}
@@ -4515,9 +4516,11 @@ export function CloudSessionChatSurface({
 					return sent;
 				});
 			} : undefined}
-			onSteer={workerTurn && !chosenSwitch && !sendProblem && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
+			onSteer={canSteer ? (text, attachments, clientMessageId, _recoverOnly, mentions) => {
 				const files = splitCloudAttachmentReferences(text);
 				if (files.attachmentIds.length && queuedSteerOffered && offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE)) {
+					const problem = deliveryGuard.current.deliveryProblem;
+					if (problem) return Promise.resolve({ status: "not-accepted" as const, reason: problem });
 					// Sent as a message, which carries its files, then steered in from the queue: a steer
 					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
 					const composerEpoch = leaseRef.current.epoch;
