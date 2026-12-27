@@ -82,6 +82,9 @@ type CloudUsageHour struct {
 	Requests                 int64
 	InputTokens              int64
 	CacheCreationInputTokens int64
-	CacheReadInputTokens     int64
-	OutputTokens             int64
+	// CacheCreation1hInputTokens is the part of CacheCreationInputTokens
+	// written with a one-hour lifetime.
+	CacheCreation1hInputTokens int64
+	CacheReadInputTokens       int64
+	OutputTokens               int64
 }

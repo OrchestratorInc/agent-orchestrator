@@ -31462,6 +31462,12 @@ components:
       type: object
     ControllersUsageCloudHour:
       properties:
+        cacheCreation1hInputTokens:
+          description: The part of cacheCreationInputTokens written with a one-hour
+            lifetime.
+          format: int64
+          minimum: 0
+          type: integer
         cacheCreationInputTokens:
           format: int64
           minimum: 0

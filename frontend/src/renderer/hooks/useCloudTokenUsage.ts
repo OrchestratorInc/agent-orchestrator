@@ -66,6 +66,7 @@ export function cloudReportHours(hours: readonly CloudCpTokenUsageHour[]) {
 		requests: hour.requests,
 		inputTokens: hour.inputTokens,
 		cacheCreationInputTokens: hour.cacheCreationInputTokens,
+		cacheCreation1hInputTokens: hour.cacheCreation1hInputTokens,
 		cacheReadInputTokens: hour.cacheReadInputTokens,
 		outputTokens: hour.outputTokens,
 	}));

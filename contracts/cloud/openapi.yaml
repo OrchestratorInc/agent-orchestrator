@@ -14589,6 +14589,13 @@ components:
           type: integer
           minimum: 0
           description: Input tokens written to the prompt cache (Anthropic models).
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            The part of cacheCreationInputTokens written with a one-hour
+            lifetime, which costs more than the five-minute one. A control
+            plane that does not count it leaves it out.
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -14627,6 +14634,9 @@ components:
           type: integer
           minimum: 0
         cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheCreation1hInputTokens:
           type: integer
           minimum: 0
         cacheReadInputTokens:
@@ -14730,6 +14740,9 @@ components:
           type: integer
           minimum: 0
         cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheCreation1hInputTokens:
           type: integer
           minimum: 0
         cacheReadInputTokens:

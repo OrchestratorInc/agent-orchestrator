@@ -72,6 +72,34 @@ func TestCloudReportPricesAndBucketsCloudHours(t *testing.T) {
 	}
 }
 
+func TestCloudReportPricesOneHourCacheWritesAtTheirRate(t *testing.T) {
+	now := time.Date(2026, 12, 3, 15, 40, 0, 0, time.UTC)
+	reader := NewReportReader(nil, snapshotStub{testCatalog(t)})
+	reader.now = func() time.Time { return now }
+	for _, tc := range []struct {
+		name                           string
+		write, write1h, want5m, want1h int64
+	}{
+		{"split", 1000, 800, 200, 800},
+		{"a control plane that does not count them", 1000, 0, 1000, 0},
+		{"no more than every write", 100, 800, 0, 100},
+	} {
+		report, err := reader.CloudReport(1, 0, "UTC", []domain.CloudUsageHour{{
+			Hour: time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), SessionID: "s-1", Harness: "claude-code",
+			Upstream: "anthropic", Model: "claude-opus-5-5", Requests: 1,
+			CacheCreationInputTokens: tc.write, CacheCreation1hInputTokens: tc.write1h, OutputTokens: 100,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cost := tc.want5m*6250 + tc.want1h*10_000
+		if len(report.Rows) != 1 || report.Rows[0].CacheWriteTokens != tc.write || report.Rows[0].CacheWriteCostNanos != cost ||
+			report.Rows[0].CostNanos != cost+100*25_000 {
+			t.Fatalf("%s: rows = %+v, want cache writes at %d nanos", tc.name, report.Rows, cost)
+		}
+	}
+}
+
 func TestCloudReportPricesAgyGoogleHoursFromTheGeminiCatalog(t *testing.T) {
 	// The required providers plus one Gemini model that Vertex lists too.
 	table := strings.TrimSuffix(strings.TrimSpace(reportPriceTable), "}") + `,

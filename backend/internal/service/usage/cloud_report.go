@@ -17,9 +17,9 @@ import (
 // offset is not whole hours (+05:30) an hour that crosses a local midnight
 // counts in full on the day it started. An hour that carries no counted
 // request and no tokens (every response in it went without usage) adds
-// nothing and is left out. The control plane keeps no service tier or one-hour
-// cache write split, so Cloud usage is priced at standard rates with every
-// cache write at the five-minute rate.
+// nothing and is left out. The control plane keeps no service tier, so Cloud
+// usage is priced at standard rates. A control plane that does not count
+// one-hour cache writes has every cache write priced at the five-minute rate.
 func (r *ReportReader) CloudReport(days, offset int, timeZone string, hours []domain.CloudUsageHour) (domain.UsageReport, error) {
 	report, periodOf, err := r.window(days, offset, timeZone)
 	if err != nil {
@@ -46,16 +46,16 @@ func (r *ReportReader) CloudReport(days, offset int, timeZone string, hours []do
 func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.UsageReportEvent {
 	provider, billing := cloudProvider(snapshot, hour.Upstream, hour.Model)
 	write := max(hour.CacheCreationInputTokens, 0)
+	write1h := min(max(hour.CacheCreation1hInputTokens, 0), write)
 	uncached := max(hour.InputTokens, 0) + write
 	cached := max(hour.CacheReadInputTokens, 0)
 	output := max(hour.OutputTokens, 0)
-	var zero int64
 	event := domain.UsageReportEvent{
 		CreatedAt: hour.Hour, ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model,
 		// InputTokens is left out: an hour's sum must not be read as one
 		// request's long context.
 		Tokens:           domain.UsageTokenMetrics{CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &output},
-		CacheWriteTokens: &write, CacheWrite1hTokens: &zero,
+		CacheWriteTokens: &write, CacheWrite1hTokens: &write1h,
 		Harness: hour.Harness, SessionID: hour.SessionID, ProjectID: hour.ProjectID, SessionTitle: hour.SessionTitle,
 		Requests: max(hour.Requests, 1),
 	}
@@ -64,7 +64,7 @@ func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.U
 	}
 	estimate, err := snapshot.Estimate(domain.ModelUsageEvent{
 		ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model, Tokens: event.Tokens,
-		ProviderUsageJSON: syntheticProviderUsage(write, 0),
+		ProviderUsageJSON: syntheticProviderUsage(write, write1h),
 	})
 	if err != nil || estimate.TotalNanos == nil {
 		return event

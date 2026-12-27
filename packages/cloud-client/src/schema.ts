@@ -6976,6 +6976,8 @@ export interface components {
             outputTokens: number;
             /** @description Input tokens written to the prompt cache (Anthropic models). */
             cacheCreationInputTokens: number;
+            /** @description The part of cacheCreationInputTokens written with a one-hour lifetime, which costs more than the five-minute one. A control plane that does not count it leaves it out. */
+            cacheCreation1hInputTokens?: number;
             /** @description Input tokens read from the prompt cache. */
             cacheReadInputTokens: number;
             /** @description The part of outputTokens spent reasoning, where the vendor reports it. */
@@ -6993,6 +6995,7 @@ export interface components {
             inputTokens: number;
             outputTokens: number;
             cacheCreationInputTokens: number;
+            cacheCreation1hInputTokens?: number;
             cacheReadInputTokens: number;
             reasoningTokens: number;
             totalTokens: number;
@@ -7040,6 +7043,7 @@ export interface components {
             inputTokens: number;
             outputTokens: number;
             cacheCreationInputTokens: number;
+            cacheCreation1hInputTokens?: number;
             cacheReadInputTokens: number;
             reasoningTokens: number;
             totalTokens: number;
