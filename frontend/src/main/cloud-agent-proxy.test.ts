@@ -26,7 +26,7 @@ vi.mock("./agent-viewer", async (importOriginal) => {
 	};
 });
 
-import { createCloudAgentProxy, retryAfterMs, type CloudAgentProxy } from "./cloud-agent-proxy";
+import { createCloudAgentProxy, retryAfterMs, stalledWriteMs, type CloudAgentProxy } from "./cloud-agent-proxy";
 
 type Seen = { method: string; url: string; auth?: string; cookie?: string; origin?: string; body: string };
 
@@ -353,7 +353,7 @@ describe("cloud agent proxy", () => {
 		const connected = new Promise<WebSocket>((resolve) => {
 			cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, resolve));
 		});
-		proxy = createCloudAgentProxy(() => dataDir);
+		proxy = createCloudAgentProxy(() => dataDir, undefined, action === "close" ? () => 1_000 : undefined);
 		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
 		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
 		await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
@@ -372,7 +372,7 @@ describe("cloud agent proxy", () => {
 		expect(sender.bufferedAmount).toBeGreaterThan(total * chunk.length / 2);
 		if (action === "close") {
 			sender.close();
-			await vi.waitFor(() => expect(sender.readyState).toBe(WebSocket.CLOSED), { timeout: 20_000 });
+			await vi.waitFor(() => expect(sender.readyState).toBe(WebSocket.CLOSED), { timeout: 5_000 });
 			expect(reader.isPaused).toBe(true);
 		} else {
 			reader.resume();
@@ -381,7 +381,44 @@ describe("cloud agent proxy", () => {
 		viewer.terminate();
 		upstream.terminate();
 		wss.close();
-	}, 25_000);
+	}, 15_000);
+
+	it("lets one large message finish on a slow link, within a bound", async () => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true });
+		const connected = new Promise<WebSocket>((resolve) => {
+			cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, resolve));
+		});
+		const base = 300;
+		proxy = createCloudAgentProxy(() => dataDir, undefined, (waiting) => base + waiting / 2_048);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+		await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
+		const upstream = await connected;
+		const closed = vi.fn();
+		viewer.once("close", closed);
+		let received = 0;
+		upstream.on("message", (data: Buffer) => (received = data.length));
+		upstream.pause();
+		const message = Buffer.alloc(32 * 1024 * 1024);
+		viewer.send(message);
+		for (const until = Date.now() + base * 5; Date.now() < until; ) {
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			upstream.resume();
+			await new Promise((resolve) => setImmediate(resolve));
+			upstream.pause();
+		}
+		expect(received).toBe(0);
+		expect(closed).not.toHaveBeenCalled();
+		upstream.resume();
+		await vi.waitFor(() => expect(received).toBe(message.length), { timeout: 5_000 });
+		viewer.terminate();
+		wss.close();
+		const mib = 1024 * 1024;
+		expect(stalledWriteMs(mib)).toBeLessThan(130_000);
+		expect(stalledWriteMs(64 * mib)).toBeGreaterThan((64 * mib * 8) / 1_000);
+		expect(stalledWriteMs(512 * mib)).toBeLessThan(11 * 60_000);
+	}, 15_000);
 
 	it("refuses a socket from another origin or for an unknown host", async () => {
 		const { baseUrl } = await startCp();

@@ -73,7 +73,13 @@ async function loadSecret(dataDir: string): Promise<Buffer> {
 	return secret;
 }
 
-function relay(from: WebSocket, to: WebSocket): void {
+// How long a paused side waits for a stuck write before both ends close. A write
+// reports nothing until all of it is out, so large ones get time for 1 Mbit/s.
+export function stalledWriteMs(waitingBytes: number): number {
+	return 120_000 + Math.min(waitingBytes, DEVTOOLS_MAX_CLIENT_MESSAGE) / 125;
+}
+
+function relay(from: WebSocket, to: WebSocket, stalledMs: typeof stalledWriteMs): void {
 	let stalled: ReturnType<typeof setTimeout> | undefined;
 	const clearStall = () => {
 		clearTimeout(stalled);
@@ -94,7 +100,7 @@ function relay(from: WebSocket, to: WebSocket): void {
 			stalled ??= setTimeout(() => {
 				from.terminate();
 				to.terminate();
-			}, 15_000);
+			}, stalledMs(to.bufferedAmount));
 			stalled.unref();
 		}
 	});
@@ -119,7 +125,7 @@ export function retryAfterMs(header: string | null): number {
  * controlPlaneUrl, when given, is the configured control plane: the bearer
  * goes only there, and a session named on any other gets no agent browser.
  */
-export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver): CloudAgentProxy {
+export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver, stalledMs = stalledWriteMs): CloudAgentProxy {
 	const disconnected = new Set<(viewer: string, page: string) => void>();
 	const bearer = async (): Promise<string | null> => (await getCloudAccessToken(getDataDir()).catch(() => null)) || null;
 	let secret: Promise<Buffer> | undefined;
@@ -250,8 +256,8 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 					client = accepted;
 					if (devtools) pageDisconnects.add(pageDisconnected);
 					accepted.on("error", () => undefined);
-					relay(accepted, upstream);
-					relay(upstream, accepted);
+					relay(accepted, upstream, stalledMs);
+					relay(upstream, accepted, stalledMs);
 					accepted.once("close", () => {
 						pageDisconnects.delete(pageDisconnected);
 						upstream.close();
