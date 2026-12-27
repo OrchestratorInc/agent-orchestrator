@@ -1,4 +1,5 @@
 import * as Crypto from "expo-crypto";
+import Constants from "expo-constants";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState } from "react-native";
 import { getAccountAccessToken, getAccountState, loadAccountState, onAccountChange, signInToAccount, signOutOfAccount, type Account } from "../account";
@@ -198,6 +199,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	};
 	const client = useMemo(() => createCloudClient({
 		baseUrl: CLOUD_API_BASE_URL,
+		appVersion: Constants.expoConfig?.version,
 		getToken: getAccountAccessToken,
 		// The session event stream reads its body as it arrives; uploads send raw bytes.
 		nativeFetch: expoFetch as unknown as typeof fetch,

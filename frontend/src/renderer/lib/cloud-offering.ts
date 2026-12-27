@@ -22,6 +22,12 @@ export const CODER_PROVIDER = "coder";
 export const FREESTYLE_PROVIDER = "freestyle";
 export const BOAT_PROVIDER = "boat";
 
+/**
+ * Offering feature the control plane sends when only a paid plan is missing for
+ * the org to connect its own Coder: the Coder settings page then says so.
+ */
+export const OWN_CODER_NEEDS_PLAN_FEATURE = "own-coder-needs-plan";
+
 export function startsInPlace(provider: string | undefined): boolean {
 	return provider === FREESTYLE_PROVIDER || provider === BOAT_PROVIDER;
 }
@@ -56,12 +62,7 @@ export const AUTOMATION_CALLS_FEATURE = "automations.call";
 export const SERVICE_KEYS_FEATURE = "service-keys";
 /** The control plane keeps write-only secrets for Cloud sessions (AO_CLOUD_SECRETS). */
 export const SECRETS_FEATURE = "secrets";
-/** Offering feature of a control plane that runs a command the agent wrote once a person confirms it (/command-runs). */
 export const COMMAND_RUNS_FEATURE = "session.commandRuns";
-/** Offering feature of a control plane that signs Cloud sessions in to command-line tools (/tool-connections). */
-export const TOOL_SIGN_INS_FEATURE = "toolSignIns";
-/** Offering feature of a control plane that refuses agents' pushes to a default branch unless the project allows them. */
-export const DEFAULT_BRANCH_PUSH_FEATURE = "project.defaultBranchPush";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a
@@ -137,10 +138,10 @@ export interface ResolvedCloudOffering {
 	 */
 	maxAttachmentBytes: number | undefined;
 	/**
-	 * The org may connect its own Coder deployment (it holds the coder
-	 * capability), which shows the Coder settings page. An older control plane
-	 * that does not send it offered Coder only to such orgs, so the provider
-	 * list stands in.
+	 * The org may connect its own Coder deployment (a paid plan or the coder
+	 * capability) or still has one connected, which shows the Coder settings
+	 * page. An older control plane that does not send it offered Coder only to
+	 * orgs with the capability, so the provider list stands in.
 	 */
 	customCoder: boolean;
 	/** Cloud sessions keep artifact files; false for a control plane that does not say. */

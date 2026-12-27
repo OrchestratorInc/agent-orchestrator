@@ -679,15 +679,13 @@ function planName(plan: string): string {
 function planFeatures(offer: Pick<CloudCpPlanOffer, "name" | "limits" | "includedCredits">, t: TFunction): { intro?: string; features: string[]; cloudLimits: string[] } {
 	const { limits } = offer;
 	const starter = offer.name === RECOMMENDED_PLAN;
-	const pro = offer.name === "pro";
 	const included = starter
 		? [
 			t("settings.billing.cloudAway"), t("settings.billing.cloudGithub"),
 			t("settings.billing.starterRelay"), t("settings.billing.starterDevices"),
+			t("settings.billing.starterCoder"),
 		]
-		: pro
-			? [t("settings.billing.proCoder")]
-			: [];
+		: [];
 	const intro = INTRO_KEYS[offer.name];
 	const cloudLimits = [
 		...(limits ? [

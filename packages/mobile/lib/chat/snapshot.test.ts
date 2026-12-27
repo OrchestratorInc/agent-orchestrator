@@ -296,6 +296,9 @@ describe("streaming text changes", () => {
 		expect(streamingTextChanges(before, page({ latestSequence: 2, items: [user, grown], turns: [{ ...turn, state: "completed" }] }))).toBeNull();
 		expect(streamingTextChanges(before, page({ latestSequence: 2, items: [user, grown], turns: [turn], controller: { state: "busy" } }))).toBeNull();
 		expect(streamingTextChanges(before, page({ latestSequence: 2, items: [user, { ...grown, senderLabel: "Codex" }], turns: [turn] }))).toBeNull();
+		// A blank streaming placeholder gaining its first visible text mounts the reply row.
+		const blank = page({ latestSequence: 2, items: [user, { ...reply, text: "   " }], turns: [turn] });
+		expect(streamingTextChanges(blank, page({ latestSequence: 2, items: [user, grown], turns: [turn] }))).toBeNull();
 		// Nothing changed at all is not a streaming change either.
 		expect(streamingTextChanges(before, before)).toBeNull();
 	});

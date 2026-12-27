@@ -1,4 +1,6 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
+import { Worker } from "node:worker_threads";
+import type { WrappedStats } from "./shared/wrapped";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
@@ -3812,13 +3814,31 @@ ipcMain.handle("editorHandoff:copyWorkspacePath", (event, sessionId: string) => 
 });
 ipcMain.handle("localFile:inspect", (event, input) => {
 	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
-	return localFileService.inspect(input && typeof input === "object" ? input : { sessionId: "", path: "" });
+	return localFileService.inspect(input && typeof input === "object" ? input : { sessionId: "", path: "" }).catch((error: unknown) => {
+		if (error instanceof AoError && error.code === "LOCAL_FILE_NOT_FOUND") throw new ExpectedIpcError(error.message, { cause: error });
+		throw error;
+	});
 });
 ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
+if (isDev) {
+	ipcMain.handle("wrapped:stats", (event) => {
+		if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
+		return new Promise<WrappedStats | null>((resolve, reject) => {
+			const worker = new Worker(path.join(__dirname, "wrapped-worker.js"));
+			const onExit = (code: number) => reject(new AoError("WRAPPED_WORKER_EXITED", `Wrapped worker exited without a result (${code}).`));
+			worker.once("exit", onExit);
+			worker.once("error", reject);
+			worker.once("message", (stats: WrappedStats | null) => {
+				worker.off("exit", onExit);
+				resolve(stats);
+			});
+		});
+	});
+}
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"
@@ -4530,11 +4550,11 @@ const remotesIpc = registerRemotesIpc(ipcMain, {
 		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts.");
 	},
 	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? "",
-	cloudRequest: async (method, path, { body, signal } = {}) => {
+	cloudRequest: async (method, path, { body, signal, account } = {}) => {
 		const baseUrl = await cloudControlPlaneUrl();
 		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
 		return cloudCpProxy.request({
-			baseUrl, path, method,
+			baseUrl, path, method, account,
 			...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
 		}, { hostTokens: true, signal });
 	},

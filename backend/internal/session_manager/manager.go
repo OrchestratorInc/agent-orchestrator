@@ -5050,6 +5050,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	open := ok && mover.HasChatView(id)
 	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
 	if err == nil {
+		m.returnMovedQueue(id)
 		m.moveTerminalOrchestratorToChat(ctx, result.Session)
 	}
 	if !open || !errors.Is(err, ports.ErrChatUsageLimited) || !mover.MoveUsageLimitedSession(ctx, id) {
@@ -5064,6 +5065,7 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	if !m.chat.HasLiveChatController(id) {
 		return result, err
 	}
+	m.returnMovedQueue(id)
 	rec, err := m.getRecord(context.WithoutCancel(ctx), id)
 	return RestoreResult{Session: rec, Mode: RestoreModeNative}, err
 }
@@ -6269,6 +6271,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.logger.Error("reconcile: transition-message delivery deferred for retry", "error", err)
 	}
 	m.wakeTransitionMessageDispatcher()
+	m.returnMovedQueues()
 	return nil
 }
 
@@ -8935,6 +8938,7 @@ const artifactOutputPrompt = "## Artifact Output\n\n" +
 const routineWorkerPrompt = "## Routine Run\n\n" +
 	"You run one scheduled routine for this project's orchestrator. Nobody watches this session: the user does not see it, and it is removed about an hour after your result is delivered. " +
 	"Your workspace is a fresh checkout of the project's repositories on a throwaway branch. " +
+	"If this routine owns a PR/MR, its task requires CI to pass on the latest push before reporting done, because that report starts session cleanup. " +
 	"Do the routine's task, then run `ao report --done --note \"<result>\"` once. The note is your whole result: the user reads it as you wrote it, so put everything in it, up to 4000 characters, with what needs attention first. " +
 	"Write a file or open a PR only when the routine's task asks for one. Then register the file with `ao artifact add <path>` and add `--artifact <path>`, or add `--pr-created <url>`, to the same report. " +
 	"The orchestrator can read this conversation for more detail until the session is removed. " +

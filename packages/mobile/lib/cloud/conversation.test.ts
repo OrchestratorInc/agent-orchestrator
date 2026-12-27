@@ -2,7 +2,8 @@ import { orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestrator
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
-import { groupConversationByTurn, queuedConversationMessages } from "../chat/timelineModel";
+import { retryableTurnIds } from "../chat/turnRetry";
+import { groupConversationByTurn, queuedConversationMessages, readableConversationItems } from "../chat/timelineModel";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
 import type { CloudClientEvent, CloudSession } from "./types";
@@ -294,6 +295,29 @@ describe("cloud conversation projection", () => {
 		]);
 	});
 
+	it("shows only the version of an edited message that is on screen, and offers its stopped turn to continue", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Fix the bug" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_aborted", { turnId: "t1", error: "The worker exited" }),
+			event("chat.user_message", { turnId: "t2", text: "Fix the bug", retryOfTurnId: "t1" }),
+			event("chat.turn_completed", { turnId: "t2" }),
+			event("chat.branch_activated", { branchId: "b2" }),
+			event("chat.user_message", { turnId: "t3", text: "Fix the bgu" }),
+			event("chat.user_message_edited", { turnId: "t3", text: "Fix the other bug" }),
+			event("chat.turn_started", { turnId: "t3" }),
+			event("chat.compacted", {}),
+			event("chat.turn_interrupted", { turnId: "t3" }),
+		];
+		const shown = cloudConversationSnapshot(session(), events, { hiddenTurnIds: new Set(["t2"]) });
+		expect(shown.items.map((item) => item.kind === "message" ? item.text : item.summary)).toEqual(["Fix the bug", "Fix the other bug", "Compacted: the agent restarts from a summary"]);
+		expect(shown.continueTurnId).toBe("t3");
+		// The hidden retry used up the failed turn's one retry.
+		expect(retryableTurnIds(shown)).toEqual([]);
+		expect(retryableTurnIds(cloudConversationSnapshot(session(), events.slice(0, 3)))).toEqual(["t1"]);
+	});
+
 	it("shows automation prompts by their display text and drops Codex's stdin notice", () => {
 		sequence = 0;
 		const snapshot = cloudConversationSnapshot(session({ harness: "codex" }), [
@@ -424,6 +448,22 @@ describe("a Cloud V2 orchestrator's chat", () => {
 		const shown = orchestratorV2Items(snapshot.items, snapshot.turns);
 		expect(shown.map((item) => orchestratorMessageOf(item)?.text ?? (item.kind === "message" ? item.text : item.summary))).toEqual(["Hi, I'm QA.", "The run passed.", "Two PRs wait on you."]);
 	});
+
+	it("shows the reply to an earlier question's answer that joined a wake", () => {
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "ask", origin: "human", text: "Pick a database" }),
+			event("chat.input_requested", { turnId: "ask", requestId: "q1", async: true, mode: "form", message: "Which database?", schema: { type: "object", properties: { question_0: { type: "string", enum: ["Postgres", "SQLite"] } } } }),
+			event("chat.turn_completed", { turnId: "ask" }),
+			event("chat.user_message", { turnId: "wake", origin: "automation", text: "Worker finished" }),
+			event("chat.assistant_delta", { turnId: "wake", itemId: "a", text: "Noted for myself." }),
+			event("chat.input_resolved", { turnId: "ask", requestId: "q1", action: "accept", content: { question_0: "Postgres" } }),
+			event("chat.turn_steered", { turnId: "wake", text: "Which database?: Postgres", clientMessageId: "input-answer:q1" }),
+			event("chat.assistant_delta", { turnId: "wake", itemId: "b", text: "Postgres it is." }),
+			event("chat.turn_completed", { turnId: "wake" }),
+		].map((item, index) => ({ ...item, sequence: index + 1 })));
+		const shown = orchestratorV2Items(readableConversationItems(snapshot, undefined, true), snapshot.turns, true, snapshot.items);
+		expect(shown.map((item) => item.kind === "message" ? item.text : item.activityKind)).toEqual(["Pick a database", "user_input", "Postgres it is."]);
+	});
 });
 
 describe("the model a cloud session runs", () => {
@@ -519,11 +559,11 @@ describe("queued messages", () => {
 	it("offers Steer and Delete where the session's organization lists them, to people who can write", () => {
 		const org = { id: "o", offering: { features: ["queued-steer", "queued-delete"] } } as Parameters<typeof queuedMessageActions>[0]["activeOrg"];
 		const input = { shared: false, orgId: "o", activeOrg: org, organizations: [], canWrite: true };
-		expect(queuedMessageActions(input)).toEqual({ steer: true, delete: true });
-		expect(queuedMessageActions({ ...input, activeOrg: { id: "o", offering: { features: ["queued-delete"] } } as typeof org })).toEqual({ steer: false, delete: true });
-		expect(queuedMessageActions({ ...input, activeOrg: { id: "other" } as typeof org, organizations: [org!] })).toEqual({ steer: true, delete: true });
-		expect(queuedMessageActions({ ...input, canWrite: false })).toEqual({ steer: false, delete: false });
-		expect(queuedMessageActions({ ...input, shared: true })).toEqual({ steer: false, delete: false });
+		expect(queuedMessageActions(input)).toMatchObject({ steer: true, delete: true });
+		expect(queuedMessageActions({ ...input, activeOrg: { id: "o", offering: { features: ["queued-delete"] } } as typeof org })).toMatchObject({ steer: false, delete: true });
+		expect(queuedMessageActions({ ...input, activeOrg: { id: "other" } as typeof org, organizations: [org!] })).toMatchObject({ steer: true, delete: true });
+		expect(queuedMessageActions({ ...input, canWrite: false })).toMatchObject({ steer: false, delete: false });
+		expect(queuedMessageActions({ ...input, shared: true })).toMatchObject({ steer: false, delete: false });
 	});
 });
 

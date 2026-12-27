@@ -1,5 +1,5 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, SquareTerminal, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Database, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -25,8 +25,8 @@ import { NotificationsSection } from "./NotificationsSection";
 import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { PersonalSecretsSection } from "./PersonalSecretsSection";
-import { PersonalToolSignInsSection } from "./ToolSignInsSection";
 import { SettingsSection } from "./SettingsSection";
+import { StorageSection } from "./StorageSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
 
@@ -66,7 +66,7 @@ type CatalogContext = {
 	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
-	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
+	/** The org may connect its own Coder, or could on a paid plan: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
 	/**
 	 * The offering lists byo_compute and the person administers the org: gates
@@ -89,8 +89,6 @@ type CatalogContext = {
 	apiKeys?: boolean;
 	/** The control plane keeps write-only secrets for Cloud sessions (offering feature secrets). */
 	secrets?: boolean;
-	/** The control plane signs Cloud sessions in to command-line tools (offering feature toolSignIns). */
-	toolSignIns?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -165,13 +163,6 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		label: (t) => t("settings.secrets.title"),
 		visible: ({ cloudEnabled, secrets }) => cloudEnabled && secrets === true,
 		render: (_t, titleHidden) => <PersonalSecretsSection titleHidden={titleHidden} />,
-	},
-	{
-		id: "tools",
-		icon: SquareTerminal,
-		label: (t) => t("toolSignIn.title"),
-		visible: ({ cloudEnabled, toolSignIns }) => cloudEnabled && toolSignIns === true,
-		render: (_t, titleHidden) => <PersonalToolSignInsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "billing",
@@ -260,6 +251,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<MemoryDiagnostics />
 			</SettingsSection>
 		),
+	},
+	{
+		id: "storage",
+		icon: Database,
+		label: (t) => t("settings.storage.title"),
+		pageOnly: true,
+		render: () => <StorageSection />,
 	},
 	{
 		id: "updates",

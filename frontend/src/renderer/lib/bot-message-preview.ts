@@ -44,14 +44,15 @@ export type BotMessagePreview = {
  * `shownWakeItems` does, so a reply the chat hides is neither the preview nor unread.
  */
 export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" | "turns">, hideWakes: boolean): PreviewableMessage[] {
-	const daemonTurns = hideWakes ? daemonTurnIds(snapshot.items) : new Set<string>();
+	const daemonTurns = hideWakes ? daemonTurnIds(snapshot) : new Set<string>();
 	const wakes = new Map<string, ConversationItem[]>();
 	for (const item of snapshot.items) {
 		if (item.turnId && daemonTurns.has(item.turnId)) wakes.set(item.turnId, [...(wakes.get(item.turnId) ?? []), item]);
 	}
 	const shownInWakes = new Map<string, ConversationItem>();
 	for (const [turnId, items] of wakes) {
-		for (const item of shownWakeItems(items, snapshot.turns.find((turn) => turn.id === turnId), daemonTurns)) shownInWakes.set(item.id, item);
+		const ended = snapshot.turns.find((turn) => turn.id === turnId && turn.state !== "running" && turn.state !== "queued");
+		for (const item of shownWakeItems(items, ended, daemonTurns)) shownInWakes.set(item.id, item);
 	}
 	const replaced = replacedBotNotices(snapshot.items);
 	const messages: PreviewableMessage[] = [];

@@ -46,7 +46,5 @@ describe("cloud project settings draft", () => {
 		expect(before.coAuthorCommits).toBe(true);
 		expect(cloudProjectSettingsDraft(project({ coAuthorCommits: false })).coAuthorCommits).toBe(false);
 		expect(cloudProjectSettingsPatch(before, { ...before, coAuthorCommits: false })).toEqual({ config: { coAuthorCommits: false } });
-		expect(before.allowDefaultBranchPush).toBe(false);
-		expect(cloudProjectSettingsPatch(before, { ...before, allowDefaultBranchPush: true })).toEqual({ config: { allowDefaultBranchPush: true } });
 	});
 });

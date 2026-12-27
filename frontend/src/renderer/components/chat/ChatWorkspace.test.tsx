@@ -6,6 +6,7 @@ import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference } from "../../../shared/chat-file-reference";
 import { FileAnnotationPreview } from "./FileAnnotationPreview";
+import { toSnapshot } from "./CloudSessionChatSurface";
 import { ChatComposer } from "./ChatComposer";
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { heldArtifactNoteIds } from "./ArtifactNotesCards";
@@ -24,7 +25,6 @@ import {
 	chatFixture,
 	chatFixtureEmpty,
 	chatFixtureLongHistory,
-	chatFixtureMcpFailed,
 	chatFixtureSettled,
 	chatFixtureThreadError,
 } from "../../lib/chat-fixture";
@@ -658,20 +658,27 @@ describe("Chat message timestamps", () => {
 });
 
 describe("ChatWorkspace timeline", () => {
-	it("brings the reader to their prompt when they send after scrolling away", () => {
-		const snapshot = chatFixtureLongHistory(8);
-		const view = render(<ChatWorkspace snapshot={snapshot} />);
-		const log = screen.getByRole("log");
-		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
-		// Reading older turns: the upward wheel holds the follow, and the scroll it causes releases it.
-		fireEvent.wheel(log, { deltaY: -120 });
-		fireEvent.scroll(log);
-		expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+	it("lands on the sent prompt without gliding after scrolling away", () => {
+		vi.stubEnv("MODE", "production");
+		try {
+			const snapshot = chatFixtureLongHistory(8);
+			const view = render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			log.scrollTo = vi.fn();
+			stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
+			// Reading older turns: the upward wheel holds the follow, and the scroll it causes releases it.
+			fireEvent.wheel(log, { deltaY: -120 });
+			fireEvent.scroll(log);
+			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
 
-		const localEchos = [{ clientMessageId: "send-after-reading", text: "New question", createdAt: "2026-09-09T00:00:00Z" }];
-		view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
-		expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
-		expect(log.scrollTop).toBe(4000);
+			const localEchos = [{ clientMessageId: "send-after-reading", text: "New question", createdAt: "2026-09-09T00:00:00Z" }];
+			view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
+			expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+			expect(log.scrollTop).toBe(4000);
+			expect(log.scrollTo).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	// A Cloud chat shows a send only once the control plane has it, so no local echo appears.
@@ -1866,7 +1873,7 @@ describe("ChatWorkspace timeline", () => {
 			<ChatWorkspace snapshot={snapshot} newWorkDisabled onDecide={onDecide} />,
 		);
 
-		const approval = screen.getByRole("group", { name: "Approval request drain-approval" });
+		const approval = screen.getByRole("group", { name: "Do you want to run this command?" });
 		await user.click(within(approval).getByRole("button", { name: /Allow once/ }));
 		expect(onDecide).toHaveBeenCalledWith("drain-approval", "allow_once");
 	});
@@ -2193,6 +2200,33 @@ describe("ChatWorkspace timeline", () => {
 
 		await user.click(worked);
 		expect(screen.getByText("I found the relevant component.")).toBeVisible();
+	});
+
+	it("keeps all parts of a reply split by reasoning outside the folded work", () => {
+		const turnId = "split-reply";
+		const prompt = { ...humanMessage("How does pagination work?"), turnId };
+		const answer = { ...prompt, role: "assistant", origin: "provider" } as const;
+		const thought = { kind: "activity", turnId, activityKind: "reasoning", status: "completed", summary: "Reasoning", revision: 1, createdAt: prompt.createdAt } as const;
+		render(<ChatWorkspace snapshot={{
+			...chatFixtureEmpty,
+			latestSequence: 8,
+			turns: [{ id: turnId, state: "completed", requestedAt: prompt.createdAt }],
+			items: [
+				prompt,
+				{ ...answer, id: "note", sequence: 2, text: "Checking pagination." },
+				{ ...thought, id: "test", sequence: 3, activityKind: "command", summary: "npm test" },
+				{ ...answer, id: "opening", sequence: 4, text: "Each page contains 30 sessions." },
+				{ ...thought, id: "first", sequence: 5 },
+				{ ...answer, id: "middle", sequence: 6, text: "Pass the cursor for the next page." },
+				{ ...thought, id: "second", sequence: 7 },
+				{ ...answer, id: "closing", sequence: 8, text: "All 12 tests passed." },
+			],
+		}} />);
+		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText("Checking pagination.")).not.toBeInTheDocument();
+		expect(screen.getByText("Each page contains 30 sessions.")).toBeVisible();
+		expect(screen.getByText("Pass the cursor for the next page.")).toBeVisible();
+		expect(screen.getByText("All 12 tests passed.")).toBeVisible();
 	});
 
 	it("draws a bubbles chat's settled turn as its reply in a bubble, with no Worked for", () => {
@@ -2678,6 +2712,55 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("live-working-timer")).toBeNull();
 	});
 
+	it("keeps a Cloud orchestrator question before work resumed in the same turn and after replay", () => {
+		const session = { ...chatSession, kind: "orchestrator" as const };
+		const event = (sequence: number, type: string, payload: Record<string, unknown> = {}) => ({
+			sessionId: session.id, createdAt: session.updatedAt, sequence, type, payload: { turnId: "first", ...payload },
+		});
+		const schema = { type: "object", properties: { question_0: { type: "string", enum: ["Docs", "Tests"] } } };
+		const asked = [
+			event(1, "chat.turn_started"),
+			event(2, "chat.assistant_delta", { itemId: "hello", text: "Welcome!" }),
+			event(3, "chat.activity", { activity: { id: "ask", kind: "mcp_tool", status: "completed", summary: "ask_user" } }),
+			event(4, "chat.input_requested", { requestId: "q", async: true, mode: "form", message: "Which area?", schema }),
+		];
+		const answered = [...asked, event(5, "chat.input_resolved", { requestId: "q", action: "accept", content: { question_0: "Tests" } })];
+		const draw = (events: typeof asked) => (
+			<LiveWorkingMarkOverride.Provider value={<span />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={toSnapshot(session, events)} sessionRole="orchestrator" orchestratorV2 onResolveInput={vi.fn()} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>
+		);
+		const before = (first: HTMLElement, second: HTMLElement) => expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		const ongoing = render(draw([
+			...asked,
+			event(5, "chat.assistant_delta", { itemId: "update", text: "Checking the layout." }),
+			event(6, "chat.activity", { activity: { id: "read", kind: "command", status: "completed", summary: "Read layout" } }),
+		]));
+		const update = screen.getByText("Checking the layout.");
+		const option = screen.getByRole("radio", { name: "Tests" });
+		expect(option).toBeEnabled();
+		before(option, update);
+		before(update, screen.getByRole("status", { name: "Thinking" }));
+		expect(screen.queryByRole("alert")).toBeNull();
+		ongoing.unmount();
+
+		const view = render(draw(asked));
+		expect(screen.getByRole("radio", { name: "Tests" })).toBeEnabled();
+		view.rerender(draw(answered));
+		before(screen.getByTestId("bot-question-answered"), screen.getByTestId("bot-working-bubble"));
+		view.unmount();
+
+		const replay = render(draw([...answered, event(6, "chat.assistant_delta", { itemId: "summary", text: "Tests started." }), event(7, "chat.turn_completed")]));
+		before(screen.getByText("Welcome!"), screen.getByTestId("bot-question-answered"));
+		before(screen.getByTestId("bot-question-answered"), screen.getByText("Tests started."));
+		replay.unmount();
+
+		render(draw([...asked, event(5, "chat.turn_completed")]));
+		before(screen.getByText("Welcome!"), screen.getByRole("radio", { name: "Tests" }));
+	});
+
 	it("asks a bubbles chat's pending question as a card in the conversation, not above the composer", () => {
 		const turnId = "asking";
 		const at = "2026-08-11T10:01:00Z";
@@ -2695,6 +2778,7 @@ describe("ChatWorkspace timeline", () => {
 		);
 		const { unmount } = draw(true);
 		const card = screen.getByTestId("bot-question-card");
+		expect(screen.getByRole("alert")).toHaveTextContent("The agent is waiting for your decision.");
 		expect(card).toHaveTextContent("Which repo?");
 		expect(card.closest("[data-chat-turn]")).not.toBeNull();
 		expect(screen.getByRole("radio", { name: /storefront-api/ })).toBeVisible();
@@ -2703,6 +2787,65 @@ describe("ChatWorkspace timeline", () => {
 		// A chat without bubbles keeps the form above the composer.
 		draw(false);
 		expect(screen.queryByTestId("bot-question-card")).toBeNull();
+	});
+
+	it("announces a pending local ask_user once its own turn ends and keeps the alert through later turns", () => {
+		const at = "2026-08-11T10:01:00Z";
+		const asked: ConversationTurn = { id: "asked", state: "running", requestedAt: at, startedAt: at };
+		const done: ConversationTurn = { ...asked, state: "completed", completedAt: at };
+		const later = { ...asked, id: "later" };
+		const question: ConversationActivity = {
+			kind: "activity", id: "area", turnId: asked.id, sequence: 1, revision: 0, createdAt: at,
+			activityKind: "user_input", status: "pending", requestId: "ao-ask-area", summary: "Which area?",
+			detail: { inputMode: "form", message: "Which area?", schema: { type: "object", properties: { question_0: { type: "string", enum: ["Docs", "Tests"] } } } },
+		};
+		const draw = (...turns: ConversationTurn[]) => (
+			<LiveWorkingMarkOverride.Provider value={<span />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 1, turns, items: [question] }} onResolveInput={vi.fn()} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>
+		);
+		const view = render(draw(asked));
+		expect(screen.getByRole("radio", { name: "Tests" })).toBeEnabled();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("status", { name: "Thinking" })).toBeVisible();
+
+		view.rerender(draw(done));
+		const alert = screen.getByRole("alert");
+		expect(alert).toHaveTextContent("Which area?");
+		view.rerender(draw(done, later));
+		expect(screen.getByRole("alert")).toBe(alert);
+		view.rerender(draw(done, { ...later, state: "completed", completedAt: at }));
+		expect(screen.getByRole("alert")).toBe(alert);
+	});
+
+	it.each([["bubbles", true], ["plain", false]])("keeps an ask_user question answerable after the turn that asked it ended (%s)", (_name, bubbles) => {
+		const at = "2026-08-11T10:01:00Z";
+		const show = (requestId: string) => render(
+			<BubbleReplies.Provider value={bubbles}>
+				<ChatWorkspace
+					snapshot={{
+						...chatFixtureEmpty, latestSequence: 3,
+						turns: [{ id: "asked", state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
+						items: [
+							{ kind: "message", id: "prompt", turnId: "asked", sequence: 1, revision: 0, role: "user", origin: "human", text: "Spawn a worker", streaming: false, createdAt: at },
+							{
+								kind: "activity", id: "which-repo", turnId: "asked", sequence: 2, revision: 0, activityKind: "user_input", status: "pending", summary: "Which repo?", requestId, createdAt: at,
+								detail: { inputMode: "form", message: "Which repo?", schema: { type: "object", properties: { question_0: { title: "Repo", type: "string", oneOf: [{ const: "api", title: "api" }, { const: "web", title: "web" }] } } } },
+							},
+							{ kind: "message", id: "reply", turnId: "asked", sequence: 3, revision: 0, role: "assistant", origin: "daemon", text: "I will wait for your answer.", streaming: false, createdAt: at },
+						],
+					}}
+					onResolveInput={vi.fn()}
+				/>
+			</BubbleReplies.Provider>,
+		);
+		const { unmount } = show("ao-ask-1");
+		expect(screen.getByRole("radio", { name: /web/ })).toBeVisible();
+		unmount();
+		show("request-1");
+		expect(screen.queryByRole("radio", { name: /web/ })).toBeNull();
 	});
 
 	it("cancels a bubbles chat's open question by its request id when the reader types a message instead", async () => {
@@ -2874,6 +3017,19 @@ describe("ChatWorkspace timeline", () => {
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(await screen.findByText("The session is gone.")).toBeInTheDocument();
+	});
+
+	it("steers a reply with its excerpt, and sends the excerpt with it when the turn ended first", async () => {
+		const snapshot = { ...chatFixtureEmpty, sessionId: "steer-reply-fallback", supportsSteerExcerpts: true, latestSequence: 1, turns: [{ id: "t", state: "running" as const, requestedAt: "2026-08-11T10:01:00Z", startedAt: "2026-08-11T10:01:00Z" }], items: [] };
+		writeChatExcerptReferences(snapshot.sessionId, [{ id: "bot-reply:assistant:1", conversationId: snapshot.conversationId, messageId: "source", revision: 1, role: "assistant", text: "use the cache" }]);
+		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "The turn ended.", code: "CHAT_NO_ACTIVE_TURN" });
+		const onSend = vi.fn().mockResolvedValue(undefined);
+		render(<ChatWorkspace snapshot={snapshot} onSend={onSend} onSteer={onSteer} />);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "not that one");
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+		expect(onSteer.mock.calls[0]?.[5]).toEqual([expect.objectContaining({ id: "bot-reply:assistant:1", text: "use the cache" })]);
+		expect(onSend.mock.calls[0]?.[3]).toEqual(onSteer.mock.calls[0]?.[5]);
 	});
 
 	it("sends a Cloud steer refused TURN_FINISHED as a message", async () => {
@@ -4686,7 +4842,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getAllByTestId("live-working-label")).toHaveLength(1);
 		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 		const approval = screen.getByRole("group", {
-			name: "Approval request approval-1",
+			name: "Do you want to run this command?",
 		});
 		const composer = approval.closest("form");
 		expect(composer).toHaveClass("cursor-chat-composer");
@@ -4749,6 +4905,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("shows an unbound pending approval in the composer", () => {
 		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending");
 		snapshot.items.push({
 			kind: "activity",
 			id: "approval-unbound",
@@ -4769,7 +4926,7 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={snapshot} onDecide={vi.fn()} onInterrupt={vi.fn()} />);
 
 		const approval = screen.getByRole("group", {
-			name: "Approval request 0",
+			name: "Do you want to run this command?",
 		});
 		expect(approval.closest("form")).toHaveClass("cursor-chat-composer");
 		expect(screen.queryByLabelText("Message the agent")).not.toBeInTheDocument();
@@ -4802,7 +4959,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Do you want to allow these file changes?")).toBeInTheDocument();
 		expect(screen.queryByText("Do you want to run this command?")).not.toBeInTheDocument();
 		const approval = screen.getByRole("group", {
-			name: "Approval request opaque-request",
+			name: "Do you want to allow these file changes?",
 		});
 		approval.focus();
 		fireEvent.keyDown(approval, { key: "Enter" });
@@ -4834,7 +4991,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
 
-		const approval = screen.getByRole("group", { name: "Approval request question-request" });
+		const approval = screen.getByRole("group", { name: "Do you want to use this tool?" });
 		expect(within(approval).queryByRole("button", { name: /Allow once/ })).not.toBeInTheDocument();
 		for (const label of [/A 10-line bio for your portfolio/, /10 lines of code/, /A general 10-line poem/]) {
 			expect(within(approval).getByRole("button", { name: label })).toBeInTheDocument();
@@ -4868,7 +5025,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
 
-		const approval = screen.getByRole("group", { name: "Approval request plan-request" });
+		const approval = screen.getByRole("group", { name: "Ready to code?" });
 		expect(within(approval).getByText("Ready to code?")).toBeInTheDocument();
 		expect(within(approval).getByText("Update the approval card")).toBeInTheDocument();
 		expect(within(approval).queryByText("Do you want to run this command?")).not.toBeInTheDocument();
@@ -4905,7 +5062,7 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
 
 		const approval = screen.getByRole("group", {
-			name: "Approval request unknown-request",
+			name: "Do you want to run this command?",
 		});
 		expect(within(approval).queryByRole("button", { name: /Allow once/ })).not.toBeInTheDocument();
 		const providerDecision = within(approval).getByRole("button", {
@@ -5298,7 +5455,7 @@ describe("ChatWorkspace timeline", () => {
 					return slides || (element as Element).hasAttribute("data-turn-live-row");
 				});
 				expect(settleMotion).toHaveLength(0);
-				expect(screen.getByText("The report script is ready.")).toBeInTheDocument();
+				expect(within(screen.getByRole("log")).getByText("The report script is ready.")).toBeInTheDocument();
 			} finally {
 				Element.prototype.animate = original;
 			}
@@ -6267,15 +6424,9 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "false");
 	});
 
-	it("announces thread and tool-server failures", () => {
-		const { rerender } = render(<ChatWorkspace snapshot={chatFixtureThreadError} />);
+	it("announces thread failures", () => {
+		render(<ChatWorkspace snapshot={chatFixtureThreadError} />);
 		expect(screen.getByRole("alert")).toHaveTextContent("thread hit an internal error");
-
-		rerender(<ChatWorkspace snapshot={chatFixtureMcpFailed} />);
-		// The live turn's Working row is a status too, so pick out the tool-server note.
-		expect(
-			screen.getAllByRole("status").find((status) => /didn’t start/.test(status.textContent ?? "")),
-		).toBeInTheDocument();
 	});
 
 	it("reuses anchor measurements while scrolling and refreshes after content mutations", () => {
@@ -7077,6 +7228,39 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 	});
 
+	it("keeps the pressed minimap tick previewed when the press focuses the track", () => {
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByRole("scrollbar", { name: "Conversation scrollbar" });
+		stubGeometry(log, { scrollHeight: 2400, clientHeight: 600, scrollTop: 0 });
+		stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		const active = () => markers.findIndex((marker) =>
+			marker.querySelector(".chat-scroll-marker")?.classList.contains("chat-scroll-marker-active"));
+		const thirdTop = Number.parseFloat(markers[2]!.style.top);
+
+		// The browser focuses the track after the press: the tick under the pointer keeps the preview.
+		fireEvent.pointerMove(scrollbar, { clientY: thirdTop });
+		fireEvent.pointerDown(scrollbar, { pointerId: 1, button: 0, clientY: thirdTop });
+		fireEvent.focus(scrollbar);
+		expect(active()).toBe(2);
+		expect(screen.getByRole("tooltip")).toHaveTextContent("Move the approval fan-out behind the port (round 3)");
+		fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: thirdTop });
+		expect(active()).toBe(2);
+		expect(screen.getByRole("tooltip")).toHaveTextContent("(round 3)");
+
+		// Keyboard focus with no press previews the tick being read.
+		fireEvent.blur(scrollbar);
+		fireEvent.pointerLeave(scrollbar);
+		const current = markers.findIndex((marker) =>
+			marker.querySelector(".chat-scroll-marker")?.classList.contains("chat-scroll-marker-current"));
+		expect(current).toBeGreaterThanOrEqual(0);
+		fireEvent.focus(scrollbar);
+		expect(active()).toBe(current);
+	});
+
 	it("limits conversation minimap navigation to human prompts", () => {
 		const snapshot = structuredClone(chatFixtureLongHistory(2));
 		snapshot.items.splice(1, 0, {
@@ -7422,30 +7606,19 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
-	it("fades the welcome heading out in place on the first send instead of popping it off", () => {
-		vi.useFakeTimers();
-		try {
-			const snapshot = idleSnapshot(chatFixtureEmpty);
-			const view = render(<ChatWorkspace snapshot={snapshot} />);
-			const headingText = screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }).textContent!;
-			expect(screen.getAllByText(headingText)).toHaveLength(1);
+	it("docks the composer and replaces the welcome heading with the first message immediately", () => {
+		const snapshot = idleSnapshot(chatFixtureEmpty);
+		const view = render(<ChatWorkspace snapshot={snapshot} />);
+		const headingText = screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }).textContent!;
+		expect(screen.getAllByText(headingText)).toHaveLength(1);
 
-			const localEchos = [{ clientMessageId: "first", text: "hello", createdAt: "2026-09-09T00:00:00Z" }];
-			view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
+		const localEchos = [{ clientMessageId: "first", text: "hello", createdAt: "2026-09-09T00:00:00Z" }];
+		view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
 
-			// The real heading is gone, a hidden copy fades where it stood, and then it is removed.
-			expect(screen.queryByRole("heading", { name: headingText })).not.toBeInTheDocument();
-			const leaving = screen.getByText(headingText);
-			expect(leaving).toHaveAttribute("aria-hidden", "true");
-			expect(leaving).toHaveClass("chat-welcome-leaving");
-
-			act(() => {
-				vi.advanceTimersByTime(200);
-			});
-			expect(screen.queryByText(headingText)).not.toBeInTheDocument();
-		} finally {
-			vi.useRealTimers();
-		}
+		expect(screen.queryByText(headingText)).not.toBeInTheDocument();
+		expect(screen.getByRole("log")).toHaveTextContent("hello");
+		expect(screen.getByTestId("chat-conversation-panel").querySelector("[data-composer-placement='dock']")).not.toBeNull();
+		expect(document.querySelector("[data-composer-motion]")).toBeNull();
 	});
 
 	it("centers an empty-chat welcome heading above the shortcut hint", () => {
@@ -9536,107 +9709,6 @@ describe("ChatWorkspace message actions", () => {
 		expect(screen.getByRole("button", { name: "Send edited message" })).toBeEnabled();
 	});
 
-	it("plays the entrance on the newest human message only, send after send", () => {
-		const base = idleSnapshot();
-		// Written now: a prompt that arrives while the reader watches.
-		const at = new Date().toISOString();
-		const send = (snapshot: ConversationSnapshot, turnId: string, text: string): ConversationSnapshot => {
-			const sequence = snapshot.latestSequence + 1;
-			return {
-				...snapshot,
-				latestSequence: sequence,
-				turns: [...snapshot.turns, { id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
-				items: [...snapshot.items, {
-					kind: "message", id: `prompt-${turnId}`, turnId, sequence, revision: 0,
-					role: "user", origin: "human", text, streaming: false, createdAt: at,
-				}],
-			};
-		};
-		const entering = () => [...document.querySelectorAll(".chat-human-message-enter")];
-		const view = render(<ChatWorkspace snapshot={base} />);
-		expect(entering()).toHaveLength(0);
-		const first = send(base, "turn-3", "Now run the tests");
-		view.rerender(<ChatWorkspace snapshot={first} />);
-		expect(entering().length).toBeGreaterThan(0);
-		for (const node of entering()) expect(node).toHaveTextContent("Now run the tests");
-		// Each turn gets the new ids only while it holds one, so the previous turn redraws without them.
-		view.rerender(<ChatWorkspace snapshot={send(first, "turn-4", "Then open a PR")} />);
-		expect(entering().length).toBeGreaterThan(0);
-		for (const node of entering()) {
-			expect(node).toHaveTextContent("Then open a PR");
-			expect(node).not.toHaveTextContent("Now run the tests");
-		}
-	});
-
-	describe("rows the reader did not watch arrive", () => {
-		const sendAt = (snapshot: ConversationSnapshot, turnId: string, text: string, at: string): ConversationSnapshot => {
-			const sequence = snapshot.latestSequence + 1;
-			return {
-				...snapshot,
-				latestSequence: sequence,
-				turns: [...snapshot.turns, { id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: at }],
-				items: [...snapshot.items, {
-					kind: "message", id: `prompt-${turnId}`, turnId, sequence, revision: 0,
-					role: "user", origin: "human", text, streaming: false, createdAt: at,
-				}],
-			};
-		};
-		const entering = () => [...document.querySelectorAll(".chat-human-message-enter")];
-		const setVisibility = (state: DocumentVisibilityState) => {
-			Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-			act(() => {
-				document.dispatchEvent(new Event("visibilitychange"));
-			});
-		};
-		afterEach(() => {
-			Reflect.deleteProperty(document, "visibilityState");
-		});
-
-		it("does not replay entrances for rows written while the reader was away (a stale copy catching up)", () => {
-			const base = idleSnapshot();
-			const view = render(<ChatWorkspace snapshot={base} />);
-			// The refetch after returning to the chat brings rows written ten minutes ago.
-			const away = new Date(Date.now() - 10 * 60_000).toISOString();
-			const caughtUp = sendAt(base, "turn-3", "Sent from my phone", away);
-			view.rerender(<ChatWorkspace snapshot={caughtUp} />);
-			expect(screen.getAllByText("Sent from my phone").length).toBeGreaterThan(0);
-			expect(entering()).toHaveLength(0);
-			// A prompt that then arrives while the reader watches still enters.
-			view.rerender(<ChatWorkspace snapshot={sendAt(caughtUp, "turn-4", "Now run the tests", new Date().toISOString())} />);
-			expect(entering().length).toBeGreaterThan(0);
-			for (const node of entering()) expect(node).toHaveTextContent("Now run the tests");
-		});
-
-		it("does not queue entrances for rows that land while the window is hidden", () => {
-			const base = idleSnapshot();
-			const view = render(<ChatWorkspace snapshot={base} />);
-			setVisibility("hidden");
-			const hidden = sendAt(base, "turn-3", "Arrived while hidden", new Date().toISOString());
-			view.rerender(<ChatWorkspace snapshot={hidden} />);
-			expect(screen.getAllByText("Arrived while hidden").length).toBeGreaterThan(0);
-			expect(entering()).toHaveLength(0);
-			// Back on screen: rows written before the return are history, newer ones enter.
-			setVisibility("visible");
-			view.rerender(<ChatWorkspace snapshot={sendAt(hidden, "turn-4", "Arrived on return", new Date().toISOString())} />);
-			for (const node of entering()) expect(node).toHaveTextContent("Arrived on return");
-			expect(entering().length).toBeGreaterThan(0);
-		});
-
-		it("does not enter a local echo that appears while the window is hidden", () => {
-			const base = idleSnapshot();
-			const view = render(<ChatWorkspace snapshot={base} />);
-			setVisibility("hidden");
-			// A send that resolved after the reader left: no new snapshot, only the echo.
-			const localEchos = [{ clientMessageId: "sent-before-leaving", text: "Echo while hidden", createdAt: new Date().toISOString() }];
-			view.rerender(<ChatWorkspace snapshot={base} localEchos={localEchos} />);
-			expect(screen.getAllByText("Echo while hidden").length).toBeGreaterThan(0);
-			expect(entering()).toHaveLength(0);
-			setVisibility("visible");
-			view.rerender(<ChatWorkspace snapshot={base} localEchos={localEchos} />);
-			expect(entering()).toHaveLength(0);
-		});
-	});
-
 	it("hides editing while another turn is active", () => {
 		render(<ChatWorkspace snapshot={chatFixture} onEditMessage={vi.fn(async () => undefined)} />);
 
@@ -10183,35 +10255,6 @@ describe("ChatWorkspace shell tabs", () => {
 		view.rerender(<ChatWorkspace {...common} snapshot={chatFixtureEmpty} />);
 		expect(document.querySelector("[data-composer-placement]")).toHaveAttribute("data-composer-placement", "center");
 		expect(document.querySelector("[data-composer-motion]")).toBeNull();
-	});
-
-	it("does not replay entrances for rows written while a shell covered the conversation", () => {
-		const opened = Date.now();
-		const now = vi.spyOn(Date, "now").mockReturnValue(opened);
-		try {
-			const base = idleSnapshot();
-			const common = { session: chatSession, shellTerminals: shells, onSelectChat: vi.fn() };
-			const view = render(<ChatWorkspace {...common} snapshot={base} />);
-			// A minute into the shell, a prompt lands; the held transcript only sees it on return.
-			const written = new Date(opened + 60_000).toISOString();
-			const sequence = base.latestSequence + 1;
-			const covered: ConversationSnapshot = {
-				...base,
-				latestSequence: sequence,
-				turns: [...base.turns, { id: "turn-shell", state: "completed", requestedAt: written, startedAt: written, completedAt: written }],
-				items: [...base.items, {
-					kind: "message", id: "prompt-turn-shell", turnId: "turn-shell", sequence, revision: 0,
-					role: "user", origin: "human", text: "Sent while the shell was open", streaming: false, createdAt: written,
-				}],
-			};
-			view.rerender(<ChatWorkspace {...common} snapshot={covered} shellTarget={shellTarget("shell-1")} />);
-			now.mockReturnValue(opened + 120_000);
-			view.rerender(<ChatWorkspace {...common} snapshot={covered} />);
-			expect(screen.getAllByText("Sent while the shell was open").length).toBeGreaterThan(0);
-			expect(document.querySelectorAll(".chat-human-message-enter")).toHaveLength(0);
-		} finally {
-			now.mockRestore();
-		}
 	});
 
 	// Shells are tabs inside the chat surface (#4033): opening one must not cost

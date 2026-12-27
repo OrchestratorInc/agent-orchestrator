@@ -341,6 +341,9 @@ type CurrentHeadReviewRun struct {
 // gets before auto review stops retrying it.
 const AutoReviewFailedRetryLimit = 3
 
+// ReviewerChatHandlePrefix identifies a chat controller handle in a stored review.
+const ReviewerChatHandlePrefix = "review-chat:"
+
 // ReviewerHandle names one live reviewer pane's runtime handle, independent
 // of whether the worker session that spawned it still exists. A reviewer has
 // no session row of its own — its identity is this review's id and
@@ -351,6 +354,7 @@ type ReviewerHandle struct {
 	SessionID SessionID
 	Harness   ReviewerHarness
 	HandleID  string
+	LaunchID  string
 }
 
 // reviewRunMarkerPrefix starts the hidden marker AO's reviewer appends to the

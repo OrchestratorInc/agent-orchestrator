@@ -18,7 +18,6 @@ tags:
   - name: Agents
   - name: Projects
   - name: Secrets
-  - name: Tool sign-ins
   - name: Sessions
   - name: GitHub
   - name: Pull Requests
@@ -2739,169 +2738,6 @@ paths:
                 $ref: "#/components/schemas/SecretUseList"
         default:
           $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/tool-connections:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-      - $ref: "#/components/parameters/ProjectId"
-    get:
-      operationId: listProjectToolConnections
-      tags: [Tool sign-ins]
-      description: >-
-        The command-line tools the project is signed in to, never their
-        tokens. A session's agent uses one with ao sign-in run, which gives
-        the tool its credential for one command. Sessions an issue, an
-        automation or an API key started, forks, and sessions someone outside
-        the organization may write in get none. Answers 404 not_found unless
-        offering.features lists toolSignIns.
-      responses:
-        "200":
-          description: The project's tool sign-ins.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ToolConnectionList"
-        default:
-          $ref: "#/components/responses/Error"
-    post:
-      operationId: createProjectToolConnection
-      tags: [Tool sign-ins]
-      description: >-
-        Sign the whole project in to a tool with a token, replacing the
-        project's sign-in to that tool. Organization owners and admins only.
-        The token is checked with the tool first (422 TOOL_TOKEN_REFUSED when
-        it does not take it), then sealed with the organization's content key
-        and never returned.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateToolConnectionInput"
-      responses:
-        "201":
-          description: The sign-in, without its token.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ToolConnection"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/tool-connections/{connectionId}:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-      - $ref: "#/components/parameters/ProjectId"
-      - $ref: "#/components/parameters/ToolConnectionId"
-    delete:
-      operationId: deleteProjectToolConnection
-      tags: [Tool sign-ins]
-      description: >-
-        Sign the project out of a tool. Organization owners and admins only.
-        No session gets its credential any more. A token a session already
-        used stays valid at the tool until it is revoked there.
-      responses:
-        "204":
-          description: Removed.
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/me/tool-connections:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-    get:
-      operationId: listMyToolConnections
-      tags: [Tool sign-ins]
-      description: >-
-        The tools the caller is signed in to in the organization. Only
-        sessions the caller started, and where nobody else has asked for
-        anything, use them; there they win over the project's.
-      responses:
-        "200":
-          description: The caller's tool sign-ins.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ToolConnectionList"
-        default:
-          $ref: "#/components/responses/Error"
-    post:
-      operationId: createMyToolConnection
-      tags: [Tool sign-ins]
-      description: >-
-        Sign the caller's own sessions in to a tool with a token, as
-        createProjectToolConnection does for a project. Service keys are
-        refused.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateToolConnectionInput"
-      responses:
-        "201":
-          description: The sign-in, without its token.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ToolConnection"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/me/tool-connections/{connectionId}:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-      - $ref: "#/components/parameters/ToolConnectionId"
-    delete:
-      operationId: deleteMyToolConnection
-      tags: [Tool sign-ins]
-      responses:
-        "204":
-          description: Removed.
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/me/tool-sign-ins:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-    post:
-      operationId: startMyToolSignIn
-      tags: [Tool sign-ins]
-      description: >-
-        Start signing the caller in to a tool on the tool's own page (AWS IAM
-        Identity Center). AO runs the sign-in and keeps it renewed; the
-        caller opens verificationUrl and checks that it shows userCode. The
-        caller's sessions then get keys that last as long as the AWS role's
-        session, never the sign-in itself.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/StartToolSignInInput"
-      responses:
-        "201":
-          description: The sign-in, waiting for the caller.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ToolSignIn"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/me/tool-sign-ins/{signInId}:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-      - $ref: "#/components/parameters/ToolSignInId"
-    get:
-      operationId: getMyToolSignIn
-      tags: [Tool sign-ins]
-      description: >-
-        Whether the caller finished signing in. Ask no more often than every
-        pollSeconds. Only the person who started a sign-in can read it.
-      responses:
-        "200":
-          description: The sign-in.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ToolSignIn"
-        default:
-          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/me/secrets:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -3654,7 +3490,8 @@ paths:
       description: >-
         The reminders and watches the project's Orchestrator V2 orchestrator
         set up: every open one, and those that fired into its chat in the last
-        30 days, oldest first. The orchestrator sets them itself when asked.
+        30 days, oldest first. The ones the orchestrator set for its own work
+        are left out.
         Only on a control plane whose offering lists orchestrator.follow-ups.
       responses:
         "200":
@@ -8534,40 +8371,6 @@ paths:
                 type: string
         default:
           $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/tool-sign-in-requests:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-      - $ref: "#/components/parameters/SessionId"
-    get:
-      operationId: listToolSignInRequests
-      tags: [Tool sign-ins]
-      description: >-
-        The tools the session's agent asked a person to sign in to and still
-        waits for. SessionLiveState.toolSignInRequestsVersion changes when one
-        is made or answered.
-      responses:
-        "200":
-          description: The open requests.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ToolSignInRequestList"
-        default:
-          $ref: "#/components/responses/Error"
-  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/tool-sign-in-requests/{requestId}/decline:
-    parameters:
-      - $ref: "#/components/parameters/OrgId"
-      - $ref: "#/components/parameters/SessionId"
-      - $ref: "#/components/parameters/ToolSignInRequestId"
-    post:
-      operationId: declineToolSignInRequest
-      tags: [Tool sign-ins]
-      description: Tell the agent the person will not sign in now.
-      responses:
-        "204":
-          description: Declined.
-        default:
-          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/command-runs:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -9030,8 +8833,8 @@ paths:
       description: >-
         Set the organization's default sandbox provider: the one sessions get
         when neither the request nor the project picks one (org admins). Only
-        an organization offered more than one provider may set it (409
-        no_provider_choice otherwise); a provider the deployment does not offer
+        an organization offered more than one provider, or with its own Coder
+        connected, may set it (409 no_provider_choice otherwise); a provider the deployment does not offer
         is 403 provider_forbidden. An empty defaultProvider clears the choice.
         With bring-your-own compute (byo_compute), {"defaultProvider": "byo",
         "computeConnectionId": "<id>"} makes one of the organization's compute
@@ -9207,9 +9010,14 @@ paths:
         Create or replace the organization's bring-your-own Coder connection
         (org admins). The token is required on first save and when baseUrl
         changes; otherwise an omitted token keeps the stored one. An omitted
-        owner is derived from the token. 422 coder_gateway_refused when a
-        gateway in front of the server, such as Cloudflare Access, answers in
-        its place: headers has to carry what it asks for.
+        owner is derived from the token. 402 PLAN_REQUIRED on the free plan
+        (offering.features lists own-coder-needs-plan), except for a save that
+        keeps the connected server and owner. 422 coder_gateway_refused
+        when a gateway in front of the server, such as Cloudflare Access, answers
+        in its place: headers has to carry what it asks for. 422
+        validation_error when the server refuses the token, or the token's
+        account cannot manage the saved owner's workspaces. 424
+        coder_unavailable when the server does not answer.
       requestBody:
         required: true
         content:
@@ -9266,7 +9074,8 @@ paths:
         The coder_parameter inputs the template's active version declares, read
         from the organization's own Coder connection (or the deployment's Coder
         when it has none). 403 provider_forbidden for organizations without
-        Coder; 404 coder_template_not_found for an unknown template; 422
+        Coder; 404 coder_template_not_found for an unknown template; 429
+        rate_limited while other reads of the organization's own Coder run; 422
         coder_token_rejected, 422 coder_gateway_refused or 424
         coder_unavailable when the organization's own Coder refuses the saved
         token, a gateway in front of it refuses the request, or it does not
@@ -11992,27 +11801,6 @@ components:
       schema:
         type: string
         format: uuid
-    ToolConnectionId:
-      name: connectionId
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
-    ToolSignInId:
-      name: signInId
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
-    ToolSignInRequestId:
-      name: requestId
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
     CommandRunId:
       name: runId
       in: path
@@ -14068,7 +13856,10 @@ components:
             organization with the coder capability, the Cloud VM (boat, or
             freestyle) for everyone else, then the deployment default when
             offered, then the first provider, then empty (no cloud sessions). A new project records
-            this provider, so changing it later moves no existing project.
+            this provider, so changing it later moves no existing project. An
+            organization that chose its own Coder keeps it here after its plan
+            ended, when providers lists it no longer: a session there answers
+            402 PLAN_REQUIRED with details.reason own_coder.
         defaultComputeConnectionId:
           type: [string, "null"]
           description: >-
@@ -14115,16 +13906,14 @@ components:
             API keys (createServiceKey), secrets when projects and people keep write-only
             secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns
             when a person can run a command the agent wrote on a session's
-            computer (runSessionCommand), toolSignIns when a project or a person
-            can be signed in to command-line tools (listProjectToolConnections,
-            listMyToolConnections), project.defaultBranchPush when agents'
-            pushes to a default branch are refused unless the project allows
-            them (ProjectAllowDefaultBranchPush), orchestrator-on-coder when a project
+            computer (runSessionCommand), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
             (customCoder), coder-request-headers when the organization's Coder
-            connection takes request headers (PutOrgCoderConfigInput.headers), session.branch, session.transcriptImport and
+            connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan
+            is missing for the organization to connect its own Coder, or to start sessions on the one it has,
+            session.branch, session.transcriptImport and
             session.artifactImport for sessions moving here from another
             machine, session.repositories when a session of several
             repositories can move both ways
@@ -14195,11 +13984,11 @@ components:
         customCoder:
           type: boolean
           description: >-
-            The organization may connect its own Coder deployment: it holds the
-            coder capability (WorkOS metadata capabilities=coder), or the
-            deployment offers coder without gating it. Also true while the
-            organization still has a stored connection, so it can inspect or
-            clear one. Absent from older control planes.
+            The organization may connect its own Coder deployment: it is on a
+            paid plan, or holds the coder capability (WorkOS metadata
+            capabilities=coder), and the deployment offers coder. Also true
+            while the organization still has a stored connection, so it can
+            inspect or clear one. Absent from older control planes.
         artifacts:
           type: boolean
           description: >-
@@ -15150,8 +14939,6 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
-        allowDefaultBranchPush:
-          $ref: "#/components/schemas/ProjectAllowDefaultBranchPush"
         paused:
           $ref: "#/components/schemas/ProjectOrchestratorPaused"
         digest:
@@ -15474,10 +15261,10 @@ components:
         editable:
           type: boolean
           description: >-
-            The organization may save a connection (it holds the coder
-            capability). False for an organization that may only read and clear
-            a stored connection. Absent from older control planes, which only
-            answer organizations that may save.
+            The organization may save a connection; one whose plan ended, only
+            for the server and owner it has. False for an organization that may
+            only read and clear a stored connection. Absent from older control
+            planes, which only answer organizations that may save.
         coderConfig:
           $ref: "#/components/schemas/OrgCoderConfig"
         validationState:
@@ -15640,8 +15427,6 @@ components:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
-        allowDefaultBranchPush:
-          $ref: "#/components/schemas/ProjectAllowDefaultBranchPush"
         paused:
           $ref: "#/components/schemas/ProjectOrchestratorPaused"
         digest:
@@ -15730,14 +15515,6 @@ components:
         Commits a session's agent makes carry a Co-authored-by trailer naming
         the AO GitHub App's bot account, so GitHub shows the App as a
         co-author beside the person the commit is authored as. Defaults to on.
-    ProjectAllowDefaultBranchPush:
-      type: boolean
-      description: >-
-        Lets the project's agents push straight to a repository's default
-        branch. Defaults to off: such a push is refused and the agent is told
-        to open a pull request. Organization owners and admins only. A
-        control plane whose offering.features does not list
-        project.defaultBranchPush does not refuse such a push.
     ProjectSandboxDocker:
       type: boolean
       description: >-
@@ -23597,166 +23374,6 @@ components:
           type: string
           enum: [member, editor, viewer]
           description: member is an organization member; editor and viewer are share-grant roles.
-    ToolName:
-      type: string
-      maxLength: 32
-      description: >-
-        aws, vercel, supabase, stripe, terraform or npm. A later version may
-        add more, so a client shows an unknown one by its name.
-    ToolConnection:
-      type: object
-      additionalProperties: false
-      required: [id, tool, kind, scope, status, createdAt]
-      properties:
-        id:
-          type: string
-          format: uuid
-        tool:
-          $ref: "#/components/schemas/ToolName"
-        kind:
-          type: string
-          enum: [token, sso]
-        scope:
-          type: string
-          enum: [project, personal]
-        status:
-          type: string
-          enum: [connected, sign_in_needed]
-          description: sign_in_needed once the token or the sign-in has ended.
-        account:
-          type: string
-          description: The account the tool says it is, when it says.
-        aws:
-          $ref: "#/components/schemas/AwsSignInTarget"
-        expiresAt:
-          type: string
-          format: date-time
-        createdBy:
-          type: string
-          description: The display name of who signed in, when known.
-        createdAt:
-          type: string
-          format: date-time
-        lastUsedAt:
-          type: string
-          format: date-time
-    ToolConnectionList:
-      type: object
-      additionalProperties: false
-      required: [connections, editable]
-      properties:
-        connections:
-          type: array
-          items:
-            $ref: "#/components/schemas/ToolConnection"
-        editable:
-          type: boolean
-          description: Whether the caller may sign in and out of tools here.
-    CreateToolConnectionInput:
-      type: object
-      additionalProperties: false
-      required: [tool, token]
-      properties:
-        tool:
-          $ref: "#/components/schemas/ToolName"
-        token:
-          type: string
-          minLength: 8
-          maxLength: 4096
-          writeOnly: true
-          description: A token made for AO at the tool. Stripe takes test-mode keys only.
-        expiresAt:
-          type: string
-          format: date-time
-          description: When the token ends, as the person set it at the tool.
-    AwsSignInTarget:
-      type: object
-      additionalProperties: false
-      required: [startUrl, region, accountId, roleName]
-      properties:
-        startUrl:
-          type: string
-          maxLength: 300
-          description: The AWS access portal's address, https://<name>.awsapps.com/start.
-        region:
-          type: string
-          maxLength: 32
-          description: The region IAM Identity Center is in.
-        accountId:
-          type: string
-          pattern: "^[0-9]{12}$"
-        roleName:
-          type: string
-          maxLength: 64
-          description: The permission set.
-    StartToolSignInInput:
-      type: object
-      additionalProperties: false
-      required: [tool, aws]
-      properties:
-        tool:
-          type: string
-          enum: [aws]
-        aws:
-          $ref: "#/components/schemas/AwsSignInTarget"
-    ToolSignIn:
-      type: object
-      additionalProperties: false
-      required: [id, tool, state, userCode, verificationUrl, pollSeconds, expiresAt]
-      properties:
-        id:
-          type: string
-          format: uuid
-        tool:
-          $ref: "#/components/schemas/ToolName"
-        state:
-          type: string
-          enum: [pending, connected, declined, expired]
-        userCode:
-          type: string
-        verificationUrl:
-          type: string
-          format: uri
-          description: The tool's own page, always on an address of the tool's.
-        pollSeconds:
-          type: integer
-        expiresAt:
-          type: string
-          format: date-time
-        connection:
-          $ref: "#/components/schemas/ToolConnection"
-    ToolSignInRequest:
-      type: object
-      additionalProperties: false
-      required: [id, tool, reason, canSignIn, canShareWithProject, createdAt]
-      properties:
-        id:
-          type: string
-          format: uuid
-        tool:
-          $ref: "#/components/schemas/ToolName"
-        reason:
-          type: string
-          maxLength: 300
-          description: What the agent says it needs the tool for. The agent's words, not checked.
-        canSignIn:
-          type: boolean
-          description: Whether this session would use the caller's own sign-in.
-        canShareWithProject:
-          type: boolean
-          description: Whether the caller may sign the whole project in.
-        createdAt:
-          type: string
-          format: date-time
-    ToolSignInRequestList:
-      type: object
-      additionalProperties: false
-      required: [requests]
-      properties:
-        requests:
-          type: array
-          items:
-            $ref: "#/components/schemas/ToolSignInRequest"
     SessionCommandRunState:
       type: string
       enum: [running, stopping, exited, stopped, failed]
@@ -23866,9 +23483,6 @@ components:
         repositoryRequestsVersion:
           type: string
           description: Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none.
-        toolSignInRequestsVersion:
-          type: string
-          description: Changes whenever the session's agent asks for a tool sign-in or one is answered (listToolSignInRequests). Absent while the session has none.
         you:
           type: string
           format: uuid

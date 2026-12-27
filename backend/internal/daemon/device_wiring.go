@@ -8,6 +8,7 @@ import (
 	"time"
 
 	localdevice "github.com/aoagents/agent-orchestrator/backend/internal/adapters/device/local"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/dirseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/devices"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -21,9 +22,15 @@ type deviceSessions interface {
 	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
 }
 
+// deviceProjects lists the projects that exist, so the device service can
+// delete a removed one's saved app builds.
+type deviceProjects interface {
+	ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+}
+
 // newDeviceService builds the simulator and emulator service with the local
 // provider. Nothing installs or starts until the user opts in.
-func newDeviceService(dataDir string, sessions deviceSessions, log *slog.Logger) *devices.Service {
+func newDeviceService(dataDir string, sessions deviceSessions, projects deviceProjects, log *slog.Logger) *devices.Service {
 	// The daemon is the ao binary: a lease's command runs it to start a device
 	// that was shut down for going unused.
 	aoCommand, err := os.Executable()
@@ -38,9 +45,21 @@ func newDeviceService(dataDir string, sessions deviceSessions, log *slog.Logger)
 			if err != nil {
 				return devices.SessionInfo{}, err
 			}
-			return devices.SessionInfo{WorkspacePath: sess.Metadata.WorkspacePath, Terminated: sess.IsTerminated}, nil
+			return devices.SessionInfo{WorkspacePath: sess.Metadata.WorkspacePath, ProjectID: sess.ProjectID, Terminated: sess.IsTerminated}, nil
 		},
-		Workspaces:     deviceWorkspaces(sessions),
+		Workspaces: deviceWorkspaces(sessions),
+		Projects: func(ctx context.Context) ([]domain.ProjectID, error) {
+			records, err := projects.ListProjects(ctx)
+			if err != nil {
+				return nil, err
+			}
+			ids := make([]domain.ProjectID, 0, len(records))
+			for _, r := range records {
+				ids = append(ids, domain.ProjectID(r.ID))
+			}
+			return ids, nil
+		},
+		CloneTree:      dirseed.CloneTree,
 		ReapStartDelay: 26 * time.Second,
 		Log:            log,
 	})

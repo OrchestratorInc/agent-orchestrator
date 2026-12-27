@@ -56,6 +56,8 @@ export const symbols = {
 	unpin: { ios: "pin.slash", android: "keep_off" },
 	rename: { ios: "pencil", android: "edit" },
 	copy: { ios: "doc.on.doc", android: "content_copy" },
+	reply: { ios: "arrowshape.turn.up.left", android: "reply" },
+	selectText: { ios: "character.cursor.ibeam", android: "text_select_start" },
 	share: { ios: "square.and.arrow.up", android: "share" },
 	openExternal: { ios: "arrow.up.right.square", android: "open_in_new" },
 	refresh: { ios: "arrow.clockwise", android: "refresh" },

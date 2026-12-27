@@ -6,6 +6,8 @@ import type { WorkspaceSession } from "../types/workspace";
 import { useOrchestratorReplyState, useOrchestratorReplyStore } from "./orchestrator-reply-store";
 
 const fetchRecentConversation = vi.hoisted(() => vi.fn());
+const mode = vi.hoisted(() => ({ current: "v1" }));
+vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => mode.current }));
 vi.mock("../hooks/useConversation", () => ({ fetchRecentConversation }));
 
 function orchestrator(state: "active" | "idle" | "waiting_input" | "exited", at: string, id = "orch-1", mode: "chat" | "tui" = "chat") {
@@ -458,6 +460,10 @@ describe("useOrchestratorReplyState", () => {
 		const hook = setup(sent("idle", "2026-11-08T10:00:30Z"));
 		hook.rerender({ orchestrator: sent("active", "2026-11-08T10:01:02Z"), viewing: false, projectId: "project-a" });
 		expect(hook.result.current).toBe("working");
+		mode.current = "v2";
+		hook.rerender({ orchestrator: { ...sent("active", "2026-11-08T10:01:03Z"), kind: "orchestrator" }, viewing: false, projectId: "project-a" });
+		expect(hook.result.current).toBeNull();
+		mode.current = "v1";
 	});
 
 	it("lights up when the settled turns cannot be read", async () => {
