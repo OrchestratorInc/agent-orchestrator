@@ -98,9 +98,21 @@ it("opens Settings on the next tap when permission is refused after starting", a
 	act(() => started[0].callbacks.onDenied());
 	expect(voice.current.state).toBe("denied");
 	expect(voice.current.error).toBe(DENIED_MESSAGE);
+	vi.mocked(provider.checkPermission).mockResolvedValue(false);
 	await act(async () => voice.current.toggleLatched());
 	expect(fixtures.openSettings).toHaveBeenCalledOnce();
 	expect(started).toHaveLength(1);
+
+	vi.mocked(provider.checkPermission).mockResolvedValue(true);
+	await act(async () => { voice.current.pressIn(); voice.current.pressOut(); });
+	expect(voice.current.state).toBe("idle");
+	expect(started).toHaveLength(1);
+
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[1].callbacks.onDenied());
+	await act(async () => voice.current.toggleLatched());
+	expect(started).toHaveLength(3);
+	expect(fixtures.openSettings).toHaveBeenCalledOnce();
 });
 
 // The key taps for every press, so the double tap that latches must not tap
@@ -204,14 +216,14 @@ describe("when microphone access is off", () => {
 		const voice = mount(provider);
 		await act(async () => voice.current.toggleLatched());
 
-		act(() => voice.current.toggleLatched());
+		await act(async () => voice.current.toggleLatched());
 		expect(fixtures.openSettings).toHaveBeenCalledOnce();
 		expect(provider.requestPermission).toHaveBeenCalledOnce();
 		// The notice is gone while the user is off in Settings.
 		expect(voice.current.error).toBeNull();
 
 		// The older hold gesture goes to Settings too, and its release changes nothing.
-		act(() => voice.current.pressIn());
+		await act(async () => voice.current.pressIn());
 		act(() => voice.current.pressOut());
 		expect(fixtures.openSettings).toHaveBeenCalledTimes(2);
 		expect(voice.current.state).toBe("denied");
@@ -222,7 +234,7 @@ describe("when microphone access is off", () => {
 		const { provider, started } = deniedProvider();
 		const voice = mount(provider);
 		await act(async () => voice.current.toggleLatched());
-		act(() => voice.current.toggleLatched());
+		await act(async () => voice.current.toggleLatched());
 
 		vi.mocked(provider.checkPermission).mockResolvedValue(true);
 		vi.mocked(provider.requestPermission).mockResolvedValue(true);
@@ -259,7 +271,7 @@ describe("when microphone access is off", () => {
 		expect(provider.checkPermission).toHaveBeenCalledOnce();
 		expect(voice.current.error).toBeNull();
 
-		act(() => voice.current.toggleLatched());
+		await act(async () => voice.current.toggleLatched());
 		await leaveAndReturn();
 		expect(voice.current.state).toBe("denied");
 		expect(voice.current.error).toBe(DENIED_MESSAGE);

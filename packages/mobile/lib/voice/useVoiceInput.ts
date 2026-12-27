@@ -38,14 +38,14 @@ export type UseVoiceInput = {
 	 * notice also clears itself after `DENIED_NOTICE_MS`.
 	 */
 	error: string | null;
-	/** Finger down on the mic key. While denied, opens Settings instead. */
+	/** Finger down on the mic key. While permission is still denied, opens Settings instead. */
 	pressIn(): void;
 	/** Finger up off the mic key. */
 	pressOut(): void;
 	/**
 	 * Starts hands-free dictation, or finishes it when it is already running:
 	 * what a tap on the mic does, and a screen reader's activation. While
-	 * permission is denied it opens the app's page in Settings instead.
+	 * permission is still denied it opens the app's page in Settings instead.
 	 */
 	toggleLatched(): void;
 	/**
@@ -75,6 +75,7 @@ export function useVoiceInput({
 	// handlers and timers that resolve far faster than React re-renders.
 	const modeRef = useRef<VoiceMode>("push");
 	const pressStartRef = useRef(0);
+	const pressedRef = useRef(false);
 	// Non-null while a tap is waiting to see if it becomes a double-tap.
 	const tapWindowRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const restartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -326,9 +327,28 @@ export function useVoiceInput({
 		device.stop();
 	}, [device, setPhase]);
 
+	const retryDenied = useCallback((start: () => void) => {
+		void device.checkPermission().then((granted) => {
+			if (!mountedRef.current || stateRef.current !== "denied") return;
+			if (!granted) {
+				openSettings();
+				return;
+			}
+			clearNotice();
+			setPhase("idle");
+			start();
+		});
+	}, [device, openSettings, clearNotice, setPhase]);
+
 	const pressIn = useCallback(() => {
+		pressedRef.current = true;
 		if (stateRef.current === "denied") {
-			openSettings();
+			retryDenied(() => {
+				if (!pressedRef.current) return;
+				startedLatchedRef.current = false;
+				pressStartRef.current = Date.now();
+				beginRecording("push");
+			});
 			return;
 		}
 		// While latched the key is a stop button — the finger is not holding
@@ -360,9 +380,10 @@ export function useVoiceInput({
 		startedLatchedRef.current = false;
 		pressStartRef.current = Date.now();
 		beginRecording("push");
-	}, [beginRecording, finish, openSettings]);
+	}, [beginRecording, finish, retryDenied]);
 
 	const pressOut = useCallback(() => {
+		pressedRef.current = false;
 		// The press went to Settings; there is no recording to end.
 		if (stateRef.current === "denied") return;
 		// The press that armed latched mode; releasing it must not stop anything.
@@ -387,7 +408,10 @@ export function useVoiceInput({
 
 	const toggleLatched = useCallback(() => {
 		if (stateRef.current === "denied") {
-			openSettings();
+			retryDenied(() => {
+				startedLatchedRef.current = false;
+				beginRecording("latched");
+			});
 			return;
 		}
 		if (modeRef.current === "latched" && stateRef.current !== "idle") {
@@ -400,7 +424,7 @@ export function useVoiceInput({
 		}
 		startedLatchedRef.current = false;
 		beginRecording("latched");
-	}, [beginRecording, finish, openSettings]);
+	}, [beginRecording, finish, retryDenied]);
 
 	return { state, mode, partial, error, pressIn, pressOut, toggleLatched, subscribeLevel };
 }
