@@ -118,7 +118,7 @@ export interface ActiveTurnModelInfo {
 export interface AgentSwitchProps {
 	projectId: string;
 	/** Choosing the inherited level pins it for a later move from local Chat. */
-	allowEffortReselection?: boolean;
+	trackEffortPicks?: boolean;
 	/**
 	 * A Cloud task's organization: the agents' models are Cloud's for the
 	 * account (the ones its sessions run), not this computer's.
@@ -640,7 +640,7 @@ export function AgentModelPicker({
 	const pickEffort = (value: string) => {
 		markModelPick();
 		if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, value);
-		if (value !== source.effort || (!pending && agentSwitch.allowEffortReselection)) source.onPickEffort?.(value);
+		if (value !== source.effort || (!pending && agentSwitch.trackEffortPicks)) source.onPickEffort?.(value);
 	};
 	const pickAccount = (id: string) => {
 		markModelPick();

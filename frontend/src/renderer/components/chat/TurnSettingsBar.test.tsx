@@ -136,7 +136,7 @@ describe.each(["native", "ACP submenu", "ACP standalone"] as const)("%s model se
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(1);
 		await user.click(screen.getByRole("menuitemradio", { name: "Model 99" }));
 		if (path === "native") {
-			expect(onChange).toHaveBeenCalledWith({ model: "provider-1/model-99", reasoningEffort: undefined, approvalMode: "accept-edits" }, "model");
+			expect(onChange).toHaveBeenCalledWith({ model: "provider-1/model-99", reasoningEffort: undefined, approvalMode: "accept-edits" });
 		} else {
 			expect(onChange).toHaveBeenCalledWith("model", { value: "provider-1/model-99" });
 		}
@@ -1407,7 +1407,7 @@ describe("native model selection", () => {
 		await user.keyboard("{ArrowLeft}{ArrowDown}{ArrowRight}");
 		expect(screen.queryByRole("menuitemradio", { name: "Default" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("menuitemradio", { name: "High" }));
-		expect(onChange).toHaveBeenCalledWith({ model: "default", reasoningEffort: "high" }, "reasoningEffort");
+		expect(onChange).toHaveBeenCalledWith({ model: "default", reasoningEffort: "high" });
 	});
 
 	it("lets a saved effort be cleared when the model offers no effort levels", async () => {
@@ -1420,7 +1420,7 @@ describe("native model selection", () => {
 		await user.keyboard("{ArrowDown}{ArrowDown}{ArrowRight}");
 		expect(screen.getByRole("menuitem", { name: "High (unavailable)" })).toHaveAttribute("aria-disabled", "true");
 		await user.click(screen.getByRole("menuitem", { name: "Clear effort" }));
-		expect(onChange).toHaveBeenCalledWith({ model: "plain", reasoningEffort: undefined }, "reasoningEffort");
+		expect(onChange).toHaveBeenCalledWith({ model: "plain", reasoningEffort: undefined });
 	});
 
 	it("keeps an explicit model visible when the catalog does not contain it", () => {
@@ -2244,7 +2244,15 @@ describe("effort default when the provider reports none", () => {
 		render(<TurnSettingsBar harness="claude-code" onChange={onChange} settings={{ model: "m1" }} autoSelectEffortOnOpen
 			models={[{ id: "m1", displayName: "Model", default: true, efforts: ["low", "medium", "high"] }]} />);
 		expect(onChange).toHaveBeenCalledTimes(1);
-		expect(onChange).toHaveBeenCalledWith({ model: "m1", reasoningEffort: "medium" }, "model");
+		expect(onChange).toHaveBeenCalledWith({ model: "m1", reasoningEffort: "medium" });
+	});
+
+	it("marks the automatic level as model-derived for a running local session", () => {
+		const onChange = vi.fn();
+		render(<TurnSettingsBar harness="codex" onChange={onChange} settings={{ model: "m1" }} autoSelectEffortOnOpen
+			agentSwitch={{ projectId: "p", trackEffortPicks: true, onPendingChange: vi.fn() }}
+			models={[{ id: "m1", displayName: "Model", default: true, efforts: ["low", "medium", "high"] }]} />);
+		expect(onChange).toHaveBeenCalledExactlyOnceWith({ model: "m1", reasoningEffort: "medium" }, "model");
 	});
 
 	it("keeps the native provider default when it is one of the levels", () => {

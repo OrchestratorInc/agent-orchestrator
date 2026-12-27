@@ -107,7 +107,7 @@ describe("AgentModelPicker", () => {
 				<AgentModelPicker currentHarness="codex"
 					current={{ models: [{ id: "m", label: "Model" }], modelId: "m", modelLabel: "Model",
 						efforts: [{ value: "high", label: "High" }, { value: "low", label: "Low" }], effort: "high", onPickEffort }}
-					agentSwitch={{ projectId: "p", harnessView, allowEffortReselection: harnessView === "local", onPendingChange: vi.fn() }}
+					agentSwitch={{ projectId: "p", harnessView, trackEffortPicks: harnessView === "local", onPendingChange: vi.fn() }}
 				/>
 			</QueryClientProvider>,
 		);
