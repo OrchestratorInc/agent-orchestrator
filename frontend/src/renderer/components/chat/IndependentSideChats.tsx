@@ -14,6 +14,7 @@ import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/c
 import type { ChatSkill } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel } from "../../types/conversation";
 import { apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { apiErrorException } from "../../lib/api-error-exception";
 import { ApprovalCard } from "./ChatTimelineItems";
 import { ElicitationDock, type InputAction } from "./ElicitationDock";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
@@ -1939,7 +1940,10 @@ export function useIndependentSideChats(
 	const interrupt = useCallback((sideId: string) => runSideMutation(sideId, "interrupt", () => backend.interrupt(sessionId, sideId)), [sessionId, runSideMutation, backend]);
 	const compact = useCallback((sideId: string) => runSideMutation(sideId, "compact", () => backend.compact(sessionId, sideId), () => updateDraft(sideId, "")), [sessionId, runSideMutation, updateDraft, backend]);
 	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => runSideMutation(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, runSideMutation, backend]);
-	const resolveInput = useCallback((sideId: string, requestId: string, action: InputAction, content: Record<string, unknown> = {}) => runSideMutation(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, content)), [sessionId, runSideMutation, backend]);
+	const resolveInput = useCallback(async (sideId: string, requestId: string, action: InputAction, content: Record<string, unknown> = {}) => {
+		const { error } = await backend.resolveInput(sessionId, sideId, requestId, action, content);
+		if (error) throw apiErrorException(error);
+	}, [sessionId, backend]);
 	const updateSettings = useCallback((sideId: string, model: string, effort: string) => {
 		const available = operationCurrent(sideId);
 		if (!available()) return;

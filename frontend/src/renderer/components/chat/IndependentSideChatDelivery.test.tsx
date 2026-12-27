@@ -21,6 +21,7 @@ const { get, post, put, remove, patch, closeProtocol } = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: get, POST: post, PUT: put, DELETE: remove, PATCH: patch },
+	apiErrorCode: (error?: { code?: string }) => error?.code,
 	apiErrorMessage: () => "Send failed",
 	getApiBaseUrl: () => "",
 	subscribeApiBaseUrl: () => () => {},
@@ -591,7 +592,7 @@ describe("side panel navigation and recovery", () => {
 			expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
 		}
 	});
-	it("sends the choice picked for an agent question, kept while another side chat is open", async () => {
+	it("sends the choice picked for an agent question, kept across side chats and a failed send", async () => {
 		const normalGet = get.getMockImplementation()!;
 		get.mockImplementation(async (path, options) => {
 			const response = await normalGet(path, options);
@@ -607,6 +608,14 @@ describe("side panel navigation and recovery", () => {
 		await waitFor(() => expect(screen.queryByRole("radio")).not.toBeInTheDocument());
 		await userEvent.click(screen.getByRole("tab", { name: "First question" }));
 		expect(await screen.findByRole("radio", { name: /Clipboard/ })).toBeChecked();
+		post.mockResolvedValueOnce({ error: { code: "CHAT_SIDE_CLOSED" } });
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await waitFor(() => expect(screen.getAllByText("Send failed")).toHaveLength(1));
+		await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+		await waitFor(() => expect(screen.queryByRole("radio")).not.toBeInTheDocument());
+		await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		expect(await screen.findByRole("radio", { name: /Clipboard/ })).toBeChecked();
+		post.mockClear();
 		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
 		await waitFor(() => expect(post.mock.calls.find(([path]) => path.endsWith("/inputs/{requestId}/resolve"))?.[1]).toEqual({
 			params: { path: { sessionId: "session", sideId: "side", requestId: "request" } },
