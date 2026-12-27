@@ -2789,6 +2789,37 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByTestId("bot-question-card")).toBeNull();
 	});
 
+	it("announces a pending local ask_user once its own turn ends and keeps the alert through later turns", () => {
+		const at = "2026-08-11T10:01:00Z";
+		const asked: ConversationTurn = { id: "asked", state: "running", requestedAt: at, startedAt: at };
+		const done: ConversationTurn = { ...asked, state: "completed", completedAt: at };
+		const later = { ...asked, id: "later" };
+		const question: ConversationActivity = {
+			kind: "activity", id: "area", turnId: asked.id, sequence: 1, revision: 0, createdAt: at,
+			activityKind: "user_input", status: "pending", requestId: "ao-ask-area", summary: "Which area?",
+			detail: { inputMode: "form", message: "Which area?", schema: { type: "object", properties: { question_0: { type: "string", enum: ["Docs", "Tests"] } } } },
+		};
+		const draw = (...turns: ConversationTurn[]) => (
+			<LiveWorkingMarkOverride.Provider value={<span />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={{ ...chatFixtureEmpty, latestSequence: 1, turns, items: [question] }} onResolveInput={vi.fn()} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>
+		);
+		const view = render(draw(asked));
+		expect(screen.getByRole("radio", { name: "Tests" })).toBeEnabled();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("status", { name: "Thinking" })).toBeVisible();
+
+		view.rerender(draw(done));
+		const alert = screen.getByRole("alert");
+		expect(alert).toHaveTextContent("Which area?");
+		view.rerender(draw(done, later));
+		expect(screen.getByRole("alert")).toBe(alert);
+		view.rerender(draw(done, { ...later, state: "completed", completedAt: at }));
+		expect(screen.getByRole("alert")).toBe(alert);
+	});
+
 	it.each([["bubbles", true], ["plain", false]])("keeps an ask_user question answerable after the turn that asked it ended (%s)", (_name, bubbles) => {
 		const at = "2026-08-11T10:01:00Z";
 		const show = (requestId: string) => render(

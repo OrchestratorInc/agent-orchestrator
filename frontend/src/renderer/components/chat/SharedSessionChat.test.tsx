@@ -17,6 +17,10 @@ const mocks = vi.hoisted(() => ({
 	features: [] as string[],
 	listChatModels: vi.fn(),
 	listUserAgentModels: vi.fn(),
+	me: vi.fn(),
+	listUserProviderConnections: async () => ({ providerConnections: [{
+		id: "login", provider: "claude-code", label: "default", validationState: "valid", updatedAt: session.updatedAt,
+	}] }),
 	resumeSession: vi.fn(),
 	acquireComposer: vi.fn(),
 	renewComposer: vi.fn(),
@@ -25,7 +29,6 @@ const mocks = vi.hoisted(() => ({
 	leaveComposerQueue: vi.fn(),
 	takeOverComposer: vi.fn(),
 	setSessionChatSettings: vi.fn(),
-	me: vi.fn(),
 	chatProps: vi.fn(),
 }));
 vi.mock("../../hooks/useCloudCp", () => ({
@@ -99,7 +102,7 @@ describe("shared session chat", () => {
 		mocks.listChatModels.mockResolvedValue({ models: [] });
 		mocks.resumeSession.mockResolvedValue(undefined);
 		mocks.sendSessionMessage.mockResolvedValue({ event: {} });
-		mocks.me.mockRejectedValue(new Error("offline"));
+		mocks.me.mockResolvedValue({ user: { id: "user-me" } });
 	});
 
 	it("names the author of another participant's prompt, never the viewer's own or an automation's", () => {
