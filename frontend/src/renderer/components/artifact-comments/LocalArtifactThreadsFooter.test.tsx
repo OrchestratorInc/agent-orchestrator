@@ -125,6 +125,49 @@ describe("LocalArtifactThreadsFooter", () => {
 		expect(onSent).toHaveBeenCalledOnce();
 	});
 
+	it("clears the toolbar after acceptance and sends only new or changed threads", async () => {
+		const store = useArtifactCommentsStore.getState();
+		const id = store.addThread(key, owner, { place: { kind: "file" }, body: "Fix the title" });
+		store.addThreadToChat(key, id);
+		const first = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+		const view = render(<Footer send={send} />);
+		const sendOne = () => screen.getByRole("button", { name: "Send 1 in chat" });
+		await userEvent.click(sendOne());
+		expect(sendOne()).toBeDisabled();
+		await act(async () => first.resolve());
+		expect(screen.getByRole("status")).toHaveTextContent("Sent");
+		expect(useArtifactCommentsStore.getState().pending[key]?.comments).toEqual([]);
+		view.unmount();
+		render(<Footer send={send} />);
+		expect(screen.queryByRole("button", { name: /Send .* in chat/ })).toBeNull();
+		expect(screen.getByRole("button", { name: "Review" })).toHaveTextContent("1 thread");
+		act(() => { store.addThread(key, owner, { place: { kind: "file" }, body: "Check the date" }); });
+		await userEvent.click(sendOne());
+		expect(send.mock.calls[1]![0]).toContain("Check the date");
+		expect(send.mock.calls[1]![0]).not.toContain("Fix the title");
+		act(() => { store.replyThread(key, id, "Use sentence case"); });
+		await userEvent.click(sendOne());
+		expect(send.mock.calls[2]![0]).toContain("Use sentence case");
+		expect(send.mock.calls[2]![0]).not.toContain("Check the date");
+	});
+
+	it("leaves a reply added during delivery available for the next toolbar send", async () => {
+		const store = useArtifactCommentsStore.getState();
+		const id = store.addThread(key, owner, { place: { kind: "file" }, body: "Title" });
+		const first = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+		render(<Footer send={send} />);
+		const sendOne = () => screen.getByRole("button", { name: "Send 1 in chat" });
+		await userEvent.click(sendOne());
+		act(() => { store.replyThread(key, id, "New reply"); });
+		await act(async () => first.resolve());
+		expect(sendOne()).toBeEnabled();
+		await userEvent.click(sendOne());
+		expect(send.mock.calls[0]![0]).not.toContain("New reply");
+		expect(send.mock.calls[1]![0]).toContain("New reply");
+	});
+
 	it("opens the list at a resolved thread a chat note asks for", async () => {
 		const store = useArtifactCommentsStore.getState();
 		const id = store.addThread(key, owner, { place: { kind: "file" }, body: "Done already" });
