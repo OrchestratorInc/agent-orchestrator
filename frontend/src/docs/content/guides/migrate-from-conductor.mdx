@@ -9,15 +9,15 @@ Orchestrator's desktop importer reads local history on your Mac. It can't fetch 
 
 ## Move a local repository
 
-Run these commands in the terminal of the local Conductor workspace you want to continue.
+Run these commands from the root of the local Conductor workspace you want to continue.
 
 ```sh
 git worktree list
-git status --short --branch
+git status --short --branch --ignored
 git log -1 --oneline
 ```
 
-The first entry in `git worktree list` is the main checkout. Your [Conductor workspace](https://www.conductor.build/docs/concepts/git-worktrees) may be a separate worktree. Note the workspace branch, changed files, and latest commit. Keep the workspace available until you've checked the imported session.
+The first entry in `git worktree list` is the main checkout. Your [Conductor workspace](https://www.conductor.build/docs/concepts/git-worktrees) may be a separate worktree. Note the workspace branch, changed files, and latest commit. Check entries marked `!!` for ignored files you need, such as `.env`. Keep the workspace available until you've checked the imported session.
 
 In the Orchestrator desktop app, choose **New project**, then **On this computer** if prompted. Choose **Open a local folder** and select the original repository checkout. If it's already a project, open that project.
 
@@ -27,7 +27,9 @@ Chat import leaves project settings alone. In [Conductor's repository settings](
 
 - Under **Scripts**, adapt the setup script as a **Setup** step and the archive script as a **Cleanup** step. Review commands before saving, since they run automatically.
 - Replace Conductor-specific variables in those steps. For example, use `$AO_WORKTREE_PATH` for `$CONDUCTOR_WORKSPACE_PATH` and `$AO_SOURCE_TREE_PATH` for `$CONDUCTOR_ROOT_PATH`.
-- Under **Environment**, add only the variables the project needs. Check which ignored files the repository's [`.worktreeinclude`](/configuration/projects#setup-and-rules) already copies into new worktrees.
+- Under **Environment**, add only the variables the project needs.
+
+If the project checkout already has the right `.env` for every session, list it in that checkout's [`.worktreeinclude`](/configuration/projects#setup-and-rules). Orchestrator copies regular files that Git ignores in both worktrees and skips existing files. If your Conductor workspace has its own version, check it separately after import.
 
 If you'd like an agent to help, ask it to propose the changes first.
 
@@ -41,8 +43,9 @@ Keep secret values out of the chat and wait for my approval before making change
 
 1. Install and sign in to the agent you want to continue with. Finish any active turn in Conductor.
 2. Open **Project settings → General → Earlier chats → Import chats**… and review the list. The project dialog selects all listed chats by default. Uncheck the ones you don't want and confirm the import.
-3. Open each imported session while the original workspace is still available. Orchestrator copies uncommitted changes from the source worktree on first open.
-4. Check the conversation and run `git status --short --branch` and `git log -1 --oneline` in the session terminal. The new branch can have a different name. Compare the commit and changed files with your notes before archiving the original workspace.
+3. Open each imported session while the original workspace is still available. On first open, Orchestrator copies tracked changes and untracked files from the workspace. It skips ignored files.
+4. Check the conversation and run `git status --short --branch --ignored` and `git log -1 --oneline` in the session terminal. The new branch can have a different name. Compare the commit and changed files with your notes.
+5. Before archiving the Conductor workspace, verify each required ignored file in the session. For example, run `git check-ignore -- .env` from the session root. If it prints `.env`, Git ignores that path. Only copy secrets to paths you've confirmed are ignored. Copy missing files from the original workspace, compare existing ones locally, and confirm the project runs with the expected settings.
 
 If a chat is missing, check that you opened the right repository on the Mac that holds the history. Orchestrator opens `~/Library/Application Support/com.conductor.app/conductor.db` read-only. What it can import depends on the database format and the history available.
 
