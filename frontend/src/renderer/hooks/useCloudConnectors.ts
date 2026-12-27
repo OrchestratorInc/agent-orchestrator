@@ -17,7 +17,7 @@ export type CloudUnavailableReason = NonNullable<CloudCpConnector["unavailableRe
 
 function privateIPv4(parts: number[]): boolean {
 	const [a, b] = parts;
-	return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+	return a === 0 || a === 10 || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 function ipv6Groups(host: string): number[] | null {
@@ -47,7 +47,7 @@ export function localAddress(raw: string | undefined): boolean {
 	}
 	if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
 	if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return privateIPv4(host.split(".").map(Number));
-	if (!host.includes(":")) return false;
+	if (!host.includes(":")) return !host.includes(".");
 	const groups = ipv6Groups(host);
 	if (!groups) return false;
 	if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
@@ -116,20 +116,26 @@ export function useCloudConnectors() {
 		mutationFn: (on: boolean) => on ? aoBridge.cloud.syncCloudConnectors(scope) : aoBridge.cloud.stopCloudConnectors(scope),
 		onSettled: refresh,
 	});
-	const replaced = query.data?.saved === true && query.data.syncId !== sending.data?.syncId;
-	const on = sending.data?.sending === true && !replaced;
+	const differentSync = query.isSuccess && !!query.data && query.data.syncId !== sending.data?.syncId;
+	const superseded = differentSync && query.data?.revision !== sending.data?.initialRevision;
+	const on = sending.data?.sending === true;
+	const uploadPending = on && differentSync && !superseded;
 	const removalPending = sending.data?.removalPending === true;
+	const recovered = sending.isSuccess && query.isSuccess && !!query.data && !removalPending &&
+		(change.variables ? on && !differentSync : !on);
+	const remoteLease = query.data?.saved === true && (!query.data.updatedAt || !(Date.parse(query.data.updatedAt) + 30 * 60_000 < Date.now()));
 	return {
 		visible: enabled,
 		workspace: org?.displayName,
 		ready: enabled && query.data != null && !query.isError && sending.isSuccess,
 		unsupported: query.data === null,
-		failed: query.isError || sending.isError || change.isError || sending.data?.failed,
-		revoked: query.data?.saved === false && !!query.data.updatedAt,
-		otherDesktop: replaced && !!query.data?.updatedAt && Date.parse(query.data.updatedAt) + 30 * 60_000 >= Date.now(),
+		failed: query.isError || sending.isError || (change.isError && !recovered) || sending.data?.failed,
+		revoked: (!on || superseded) && query.data?.saved === false && !!query.data.updatedAt,
+		otherDesktop: !removalPending && (!on || superseded) && remoteLease,
 		sending: on,
+		uploadPending,
 		removalPending,
-		connectors: query.data?.connectors,
+		connectors: differentSync ? undefined : query.data?.connectors,
 		change,
 		resync: () => { void aoBridge.cloud.resyncCloudConnectors().then(refresh, refresh); },
 	};

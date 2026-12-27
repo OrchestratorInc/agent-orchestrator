@@ -430,11 +430,11 @@ func (s *Service) tokenSource(id string) *savingSource {
 		ClientID: saved.ClientID, ClientSecret: saved.ClientSecret,
 		Endpoint: oauth2.Endpoint{TokenURL: saved.TokenURL, AuthStyle: oauth2.AuthStyle(saved.AuthStyle)},
 	}
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, s.http)
 	source := &savingSource{
 		service: s, id: id,
 		token: oauth2.Token{AccessToken: saved.AccessToken, TokenType: saved.TokenType, RefreshToken: saved.RefreshToken, Expiry: saved.Expiry},
-		refresh: func(refreshToken string) (*oauth2.Token, error) {
+		refresh: func(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+			ctx = context.WithValue(ctx, oauth2.HTTPClient, s.http)
 			return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
 		},
 	}
@@ -445,13 +445,17 @@ func (s *Service) tokenSource(id string) *savingSource {
 type savingSource struct {
 	service *Service
 	id      string
-	refresh func(refreshToken string) (*oauth2.Token, error)
+	refresh func(ctx context.Context, refreshToken string) (*oauth2.Token, error)
 	mu      sync.Mutex
 	token   oauth2.Token
 	unsaved bool
 }
 
 func (t *savingSource) Token() (*oauth2.Token, error) {
+	return t.tokenWithContext(context.Background())
+}
+
+func (t *savingSource) tokenWithContext(ctx context.Context) (*oauth2.Token, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.token.Valid() || t.token.RefreshToken == "" {
@@ -461,7 +465,7 @@ func (t *savingSource) Token() (*oauth2.Token, error) {
 		}
 		return &current, nil
 	}
-	next, err := t.refresh(t.token.RefreshToken)
+	next, err := t.refresh(ctx, t.token.RefreshToken)
 	if err != nil {
 		var refused *oauth2.RetrieveError
 		if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" && t.service.current(t) {

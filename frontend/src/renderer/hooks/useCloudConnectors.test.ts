@@ -5,6 +5,7 @@ import { cloudSessionConnectorsQueryKey, cloudSessionConnectorsQueryPrefix, clou
 describe("cloud connector availability", () => {
 	it("treats the same addresses as local as the control plane does", () => {
 		for (const url of [
+			"https://intranet/mcp", "https://100.64.0.1/mcp", "https://198.19.255.255/mcp", "https://[::ffff:100.64.0.1]/mcp",
 			"http://localhost:3000/mcp", "https://api.localhost/mcp", "https://printer.local/mcp", "https://db.corp.internal/mcp",
 			"http://127.0.0.1/mcp", "http://10.1.2.3/mcp", "http://172.20.0.1/mcp", "http://192.168.1.4/mcp", "http://169.254.169.254/mcp",
 			"http://0.0.0.0/mcp", "http://[::1]/mcp", "http://[::]/mcp", "http://[fd12:3456::1]/mcp", "http://[fe80::1]/mcp", "http://[::ffff:10.0.0.1]/mcp",

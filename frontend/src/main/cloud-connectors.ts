@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createDecipheriv, createHmac, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
@@ -19,10 +19,11 @@ export type ConnectorScope = { baseUrl: string; userId: string; orgId: string };
  * Whether this desktop sends its connectors to the signed-in account in an org, and whether a removal from
  * Cloud it asked for is not confirmed yet (retried in the background until it is).
  */
-export type CloudConnectorsSending = { sending: boolean; removalPending: boolean; syncId?: string; failed?: boolean };
+export type CloudConnectorsSending = { sending: boolean; removalPending: boolean; syncId?: string; initialRevision?: string; failed?: boolean };
 
 export type CloudConnectorsDeps = {
 	daemonUrl: () => string | null;
+	desktopToken: string;
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	getCredential: () => Promise<{ token: string; userId: string } | null>;
 	/** The signed-in Cloud user's id, read from the stored sign-in. */
@@ -44,10 +45,16 @@ function checkedBase(raw: unknown) {
 	return parseCloudBaseUrl(raw).href.replace(/\/+$/, "");
 }
 
+function expired(updatedAt?: string) {
+	return !!updatedAt && Date.parse(updatedAt) + 30 * 60_000 < Date.now();
+}
+
 export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	const fetchImpl = deps.fetch ?? fetch;
 	const failed = new Set<string>();
 	let generation = 0;
+	const changes = new Map<string, number>();
+	const exportKey = createHmac("sha256", deps.desktopToken).update("ao-desktop-connector-export-v1").digest();
 	let queue: Promise<unknown> = Promise.resolve();
 	let queuedResync: Promise<boolean> | null = null;
 
@@ -75,13 +82,16 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		await writeFile(temp, JSON.stringify(state), { mode: 0o600 });
 		await rename(temp, deps.stateFile);
 	};
-	const scope = async (input: unknown): Promise<Scope> => {
+	const scope = (input: unknown): Scope => {
 		const { baseUrl, userId, orgId } = (input ?? {}) as ConnectorScope;
-		const base = checkedBase(await deps.controlPlaneUrl());
-		if (!userId || userId !== await deps.accountId() || checkedBase(baseUrl) !== base || typeof orgId !== "string" || !ORG_ID.test(orgId)) {
+		const base = checkedBase(baseUrl);
+		if (typeof userId !== "string" || !userId || typeof orgId !== "string" || !ORG_ID.test(orgId)) {
 			throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account or workspace changed.");
 		}
 		return { base, userId, orgId, id: JSON.stringify([base, userId, orgId]) };
+	};
+	const checkAccount = async (target: Scope) => {
+		if (target.userId !== await deps.accountId()) throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account changed.");
 	};
 	const call = async (target: Scope, method: "GET" | "PUT" | "DELETE", revision?: string, body?: string) => {
 		const credential = await deps.getCredential();
@@ -105,21 +115,24 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		const current = await call(target, "GET");
 		if (optIn) {
 			if (current.saved && current.syncId !== state[target.id]?.syncId &&
-				(!current.updatedAt || !(Date.parse(current.updatedAt) + 30 * 60_000 < Date.now()))) {
+				!expired(current.updatedAt)) {
 				throw new AoError("CLOUD_CONNECTORS_BUSY", "Another desktop is syncing this workspace.");
 			}
-			if (started !== generation) return false;
+			if ((changes.get(target.id) ?? 0) > started) return false;
 			state[target.id] = { syncId: randomUUID(), initial: current.revision, removing: false };
 			await save(state);
 		}
 		const consent = state[target.id];
 		if (!consent) return false;
-		if (current.syncId !== consent.syncId && (current.revision !== consent.initial || (consent.removing && current.saved))) {
+		if (current.syncId !== consent.syncId && current.revision !== consent.initial) {
 			delete state[target.id];
 			await save(state);
 			return true;
 		}
 		if (consent.removing) {
+			if (current.saved && current.syncId !== consent.syncId && !expired(current.updatedAt)) {
+				throw new AoError("CLOUD_CONNECTORS_BUSY", "Another desktop is syncing this workspace.");
+			}
 			const result = await call(target, "DELETE", current.revision);
 			if (result.saved) throw new AoError("CLOUD_CONNECTORS_UNCONFIRMED", "Cloud did not confirm removal.");
 			delete state[target.id];
@@ -133,41 +146,60 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		if (!settings.ok || config.cloudEnabled !== true || checkedBase(config.cloudControlPlaneUrl) !== target.base) {
 			throw new AoError("CLOUD_NOT_CONFIGURED", "Cloud is unavailable.");
 		}
+		const challenge = randomUUID();
 		const response = await fetchImpl(`${daemon}/api/v1/desktop/connectors/cloud`, {
+			headers: { "X-AO-Connector-Challenge": challenge },
 			redirect: "error", cache: "no-store", signal: AbortSignal.timeout(60_000),
 		});
-		const exported = await response.json().catch(() => null) as { connectors?: unknown } | null;
-		if (!response.ok || !Array.isArray(exported?.connectors) || daemon !== deps.daemonUrl()) {
+		let connectors: unknown;
+		try {
+			const { sealed } = await response.json() as { sealed: string };
+			const envelope = Buffer.from(sealed, "base64");
+			const cipher = createDecipheriv("aes-256-gcm", exportKey, envelope.subarray(0, 12));
+			cipher.setAAD(Buffer.from(challenge));
+			cipher.setAuthTag(envelope.subarray(-16));
+			connectors = JSON.parse(Buffer.concat([cipher.update(envelope.subarray(12, -16)), cipher.final()]).toString());
+		} catch {
 			throw new AoError("CONNECTORS_EXPORT_FAILED", "Could not read connectors.");
 		}
-		if (started !== generation) return false;
-		const result = await call(target, "PUT", current.revision, JSON.stringify({ syncId: consent.syncId, connectors: exported.connectors }));
+		if (!response.ok || !Array.isArray(connectors) || daemon !== deps.daemonUrl()) {
+			throw new AoError("CONNECTORS_EXPORT_FAILED", "Could not read connectors.");
+		}
+		if ((changes.get(target.id) ?? 0) > started) return false;
+		const result = await call(target, "PUT", current.revision, JSON.stringify({ syncId: consent.syncId, connectors }));
 		if (result.syncId !== consent.syncId) throw new AoError("CLOUD_CONNECTORS_UNCONFIRMED", "Cloud did not confirm the upload.");
 		return true;
 	};
-	return {
-		async status(input: unknown): Promise<CloudConnectorsSending> {
-			const target = await scope(input);
-			const consent = (await read())[target.id];
-			return { sending: consent?.removing === false, removalPending: consent?.removing === true,
-				syncId: consent?.syncId, failed: failed.has(target.id) || undefined };
-		},
-		sync(input: unknown) {
-			const started = ++generation;
-			return serial(async () => { const target = await scope(input); await send(target, await read(), started, true); failed.delete(target.id); });
-		},
-		stop(input: unknown) {
-			const started = ++generation;
-			return serial(async () => {
-				const target = await scope(input);
+	const change = async (input: unknown, removing: boolean) => {
+		const target = scope(input);
+		const started = ++generation;
+		changes.set(target.id, started);
+		try {
+			await serial(async () => {
+				await checkAccount(target);
 				const state = await read();
-				if (!state[target.id]) return;
-				state[target.id].removing = true;
-				await save(state);
-				await send(target, state, started);
+				if (removing) {
+					if (!state[target.id]) return;
+					state[target.id].removing = true;
+					await save(state);
+				}
+				await send(target, state, started, !removing);
 				failed.delete(target.id);
 			});
+		} finally {
+			if (changes.get(target.id) === started) changes.delete(target.id);
+		}
+	};
+	return {
+		async status(input: unknown): Promise<CloudConnectorsSending> {
+			const target = scope(input);
+			await checkAccount(target);
+			const consent = (await read())[target.id];
+			return { sending: consent?.removing === false, removalPending: consent?.removing === true,
+				syncId: consent?.syncId, initialRevision: consent?.initial, failed: failed.has(target.id) || undefined };
 		},
+		sync: (input: unknown) => change(input, false),
+		stop: (input: unknown) => change(input, true),
 		resync(): Promise<boolean> {
 			if (queuedResync) return queuedResync;
 			const started = generation;
@@ -204,7 +236,7 @@ export function registerCloudConnectorsIpc(
 	ipcMain: { handle(channel: string, handler: (event: unknown, ...args: unknown[]) => unknown): void },
 	deps: CloudConnectorsDeps,
 	timers: { setInterval: typeof setInterval } = { setInterval },
-): ReturnType<typeof createCloudConnectors> {
+) {
 	const connectors = createCloudConnectors(deps);
 	const guard = <T>(run: (...args: unknown[]) => T) => (event: unknown, ...args: unknown[]): T => {
 		const { sender, senderFrame } = (event ?? {}) as { sender?: unknown; senderFrame?: { parent: unknown } | null };
@@ -217,9 +249,11 @@ export function registerCloudConnectorsIpc(
 	ipcMain.handle(CLOUD_CONNECTORS_SYNC_CHANNEL, guard((orgId) => connectors.sync(orgId)));
 	ipcMain.handle(CLOUD_CONNECTORS_STOP_CHANNEL, guard((orgId) => connectors.stop(orgId)));
 	ipcMain.handle(CLOUD_CONNECTORS_RESYNC_CHANNEL, guard(() => connectors.resync()));
-	const timer = timers.setInterval(() => {
-		void connectors.resync().catch(() => undefined);
-	}, CLOUD_CONNECTORS_RESYNC_MS);
+	const renew = () => {
+		if (deps.daemonUrl()) void connectors.resync().catch(() => undefined);
+	};
+	renew();
+	const timer = timers.setInterval(renew, CLOUD_CONNECTORS_RESYNC_MS);
 	(timer as { unref?: () => void }).unref?.();
-	return connectors;
+	return { ...connectors, renew };
 }

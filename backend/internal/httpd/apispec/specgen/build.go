@@ -855,7 +855,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersFinishConnectorSignInRequest":          "FinishConnectorSignInRequest",
 	"ControllersSessionConnectorResponse":              "SessionConnectorResponse",
 	"ControllersListSessionConnectorsResponse":         "ListSessionConnectorsResponse",
-	"ControllersCloudConnectorExport":                  "CloudConnectorExport",
 	"ControllersCloudConnectorsExportResponse":         "CloudConnectorsExportResponse",
 	"ControllersConnectorImportCandidateResponse":      "ConnectorImportCandidateResponse",
 	"ControllersListConnectorImportCandidatesResponse": "ListConnectorImportCandidatesResponse",
@@ -3553,7 +3552,7 @@ func connectorOperations() []operation {
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/desktop/connectors/cloud", id: "exportCloudConnectors", tag: "connectors",
-			summary: "Export the enabled connectors with their values for the loopback desktop supervisor to send to AO Cloud",
+			summary: "Export encrypted connectors for Electron main using its X-AO-Connector-Challenge UUID",
 			resps:   append([]respUnit{{http.StatusOK, controllers.CloudConnectorsExportResponse{}}}, failures()...),
 		},
 		{

@@ -12,6 +12,7 @@ import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { CloudChatConnectorsMenu } from "./CloudChatConnectorsMenu";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
@@ -78,7 +79,6 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
 import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
-import { CloudChatConnectorsMenu } from "./CloudChatConnectorsMenu";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { useSideChatSurface } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
@@ -4232,7 +4232,7 @@ export function CloudSessionChatSurface({
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
-			connectorsMenu={cloud ? (fullscreenSurface) => <CloudChatConnectorsMenu fullscreenSurface={fullscreenSurface} orgId={cloud.orgId} sessionId={session.id} owned={ownSession} /> : undefined}
+			connectorsMenu={cloud ? (fullscreenSurface) => <CloudChatConnectorsMenu fullscreenSurface={fullscreenSurface} orgId={cloud.orgId} sessionId={session.id} owned={!!me && cloud.createdByUserId === me && cloud.shared !== true} /> : undefined}
 			sendAwaitingTurn={sendAwaitingTurn}
 			openingStartedAt={opening?.createdAt}
 			onLinkOpen={openLinkInBrowser}

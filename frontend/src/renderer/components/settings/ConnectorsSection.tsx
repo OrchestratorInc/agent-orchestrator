@@ -209,7 +209,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 						<Switch
 							aria-label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })}
 							checked={cloud.change.isPending ? cloud.change.variables : cloud.sending || cloud.removalPending}
-							disabled={cloud.change.isPending || cloud.otherDesktop || (!cloud.ready && !cloud.sending && !cloud.removalPending)}
+							disabled={cloud.change.isPending || ((!cloud.ready || cloud.otherDesktop) && !cloud.sending && !cloud.removalPending)}
 							onCheckedChange={(on) => cloud.change.mutate(on)}
 						/>
 					</SettingsRow>
@@ -218,6 +218,9 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 						<div className="settings-row-bar text-caption text-settings-muted" role="status">
 							{t(cloud.otherDesktop ? "settings.connectors.cloud.otherDesktop" : cloud.unsupported ? "settings.connectors.cloud.unsupported" : cloud.revoked ? "settings.connectors.cloud.unavailable.revoked" : "common.loading")}
 						</div>
+					) : null}
+					{cloud.uploadPending && !cloud.change.isPending ? (
+						<div className="settings-row-bar text-caption text-warning" role="status">{t("settings.connectors.cloud.uploadPending")}</div>
 					) : null}
 					{cloud.removalPending && !cloud.change.isPending ? (
 						<div className="settings-row-bar text-caption text-warning" role="status" data-cloud-removal-pending>{t("settings.connectors.cloud.removalPending")}</div>

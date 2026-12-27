@@ -6,6 +6,8 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"net"
@@ -264,10 +266,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 
 	log, openLogFile := newDaemonLogger()
 	var browserRuntimeToken string
+	var connectorExportKey []byte
 	if os.Getenv(browserruntime.RuntimeTokenStdinEnv) == "1" {
 		browserRuntimeToken, err = browserruntime.ReadRuntimeToken(os.Stdin)
 		if err != nil {
 			return err
+		}
+		if browserRuntimeToken != "" {
+			mac := hmac.New(sha256.New, []byte(browserRuntimeToken))
+			mac.Write([]byte("ao-desktop-connector-export-v1"))
+			connectorExportKey = mac.Sum(nil)
 		}
 	}
 	if browserRuntimeToken == "" {
@@ -1754,6 +1762,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		PaneTerminals:      shellTermSvc,
 		RepoSetup:          reposetup.New(reposetup.Deps{}),
 		Connectors:         connectorSvc,
+		ConnectorExportKey: connectorExportKey,
 		AOMCP:              aoMCP,
 		AgentAuth:          agentAuthSvc,
 		CodexPlugins: codexplugins.New(codexappserver.NewPluginFactory(func(resolveCtx context.Context) (string, error) {

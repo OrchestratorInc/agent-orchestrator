@@ -1192,6 +1192,7 @@ app.once("will-quit", () => {
 // Runs each time the daemon becomes ready on a new process or port; set once
 // the remote hosts' IPC exists.
 let onDaemonReady: (() => void) | undefined;
+let renewCloudConnectors: (() => void) | undefined;
 
 function setDaemonStatus(nextStatus: DaemonStatus): void {
 	reportDaemonFailure(daemonStatus, nextStatus);
@@ -1208,7 +1209,10 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	if (nextStatus.state === "ready") void telemetryIdentity.flush();
 	else telemetryIdentity.invalidate();
 	getShellWebContents()?.send("daemon:status", daemonStatus);
-	if (becameReady) onDaemonReady?.();
+	if (becameReady) {
+		onDaemonReady?.();
+		renewCloudConnectors?.();
+	}
 	if (nextStatus.state === "ready") {
 		establishBrowserRuntimeLink();
 		establishBrowserStreamLink();
@@ -5345,6 +5349,7 @@ function notifyRenderersOfCloudSession(
 	signIn?: import("./shared/cloud-account").CloudSignInContext,
 ): void {
 	pendingCloudSignIn.note(account, signIn);
+	if (account) renewCloudConnectors?.();
 	// Share URLs belong to the account that made them: they go when it signs
 	// out or someone else signs in. The first notice of a run has no account
 	// to compare with; the store itself never shows another account's (its
@@ -5463,7 +5468,8 @@ registerCloudMoveArtifactsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
-registerCloudConnectorsIpc(ipcMain, {
+renewCloudConnectors = registerCloudConnectorsIpc(ipcMain, {
+	desktopToken: browserRuntimeToken,
 	daemonUrl: () => (daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null),
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getCredential: () => getCloudCredential(cloudDataDir()),
@@ -5473,7 +5479,7 @@ registerCloudConnectorsIpc(ipcMain, {
 		const contents = sender as WebContents;
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
-});
+}).renew;
 ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown) =>
 	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser));
 ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>
