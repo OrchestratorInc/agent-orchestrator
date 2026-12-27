@@ -21,7 +21,7 @@ import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
 import { panelTabId } from "../lib/dock-panels";
-import { openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
+import { openPR, openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { cloudPRSummaryToSessionPRSummary, sessionScmSummaryQueryKey, useSessionScmSummary } from "../hooks/useSessionScmSummary";
@@ -8666,6 +8666,27 @@ describe("SessionInspector branch summary", () => {
     expect(screen.queryByRole("button", { name: "Create PR" })).not.toBeInTheDocument();
   });
 
+  it("does not offer to push a local tip merged under another branch name, but still offers to ship new edits", async () => {
+    const merged = prSummary(7, "merged", { sourceBranch: "feature/search" });
+    const branchState = { branch: "ao/search", head: merged.headSha, base: "main", behind: 1, commits: 3, unpushed: 3 };
+    const worker = session([pr(7, "merged", { url: merged.url })], { branch: branchState.branch, branchState });
+    mockGitState({ prs: [merged], uncommitted: [changedFile("followup.ts", 1, 0)] });
+    renderWithQuery(<SessionInspector session={worker} />, undefined, (client) => {
+      seedPRSummaries(client, [merged]);
+      client.setQueryData(sessionWorkspaceFilesQueryKey(worker.id), {
+        sections: { committed: [changedFile("search.ts", 4, 1)], staged: [], unstaged: [], untracked: [] },
+      });
+    });
+
+    expect(screen.getByTestId("pr-card")).toHaveTextContent("PR #7");
+    expect(screen.queryByTestId("inspector-working-tree")).not.toBeInTheDocument();
+
+    const tree = within(await screen.findByTestId("inspector-working-tree"));
+    expect(tree.getByText("1 uncommitted file")).toBeInTheDocument();
+    expect(tree.getByRole("button", { name: /Commit & push/ })).toBeInTheDocument();
+    expect(tree.queryByText("not pushed")).not.toBeInTheDocument();
+  });
+
   it("brings Create PR back once new commits move the tip past the merged PR", async () => {
     mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [prSummary(7, "merged")] });
     renderWithQuery(
@@ -9555,6 +9576,34 @@ describe("SessionInspector modular sidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Close Reviews" }));
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens a PR from a closed V2 sidebar without a Files tab, and still opens on Files by itself", () => {
+    const key = sessionUiKey("sess-1");
+    const row = pr(7, "open");
+    function Host() {
+      const state = useUiStore((ui) => ui.inspectorSessions[key]);
+      return (
+        <SessionInspector
+          isInspectorVisible={state?.isOpen ?? false}
+          onViewChange={(view) => useUiStore.getState().setInspectorView(key, view)}
+          session={session([row], { outputType: "pr" })}
+          view={state?.view ?? "summary"}
+        />
+      );
+    }
+    const show = () => renderWithQuery(<Host />, undefined, (client) => client.setQueryData(settingsQueryKey, { orchestratorMode: "v2" }));
+    const openTabs = () => useUiStore.getState().inspectorSessions[key]?.openTabs ?? [];
+
+    const first = show();
+    act(() => openPR(key, row.url));
+    expect(openTabs()).toEqual([`pr:${row.url}`]);
+    first.unmount();
+
+    useUiStore.setState({ inspectorSessions: {} });
+    show();
+    act(() => useUiStore.getState().setInspectorOpen(key, true));
+    expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("files");
   });
 
   it("names an orchestrator's Summary after its bot, in the tab and the + menu, with the bot's details on top", async () => {

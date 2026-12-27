@@ -164,6 +164,11 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		useUiStore.getState().setFilesChangedOnly(uiKey, true);
 		openView("files");
 	}, [openView, uiKey]);
+	const toggleFiles = useCallback(() => {
+		const current = useUiStore.getState().inspectorSessions[uiKey];
+		if (panelOpen && current?.view === "files" && (current.filesChangedOnly ?? true)) panelOpenChange.current(false);
+		else openFiles();
+	}, [openFiles, panelOpen, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
@@ -199,6 +204,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		enabled: true as const,
 		openSessionInPanel,
 		revealFollowUps,
+		toggleFiles,
 		fullscreenArtifact,
 		// Beside the panel toggle while the rail is closed, as on a session's page.
 		trigger: panelOpen || setupActive || !cardHasRows ? null : (

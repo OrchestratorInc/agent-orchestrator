@@ -1887,7 +1887,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{shellReady ? (<>
 				<NotificationRuntime />
 				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
-				<TrayRuntime />
+				<TrayRuntime workspaces={workspaces} remoteWorkspaces={remoteWorkspaces} remoteHosts={remoteHosts} />
 				<SharedWithYouNotifier />
 				{/* Logged-in Cloud harnesses' model lists, ready before any picker or the Models tab asks. */}
 				<CloudModelCatalogWarmer />

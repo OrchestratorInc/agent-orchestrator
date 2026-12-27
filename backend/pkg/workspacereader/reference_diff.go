@@ -1,4 +1,4 @@
-package session
+package workspacereader
 
 import (
 	"regexp"
@@ -6,8 +6,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // Unchanged gaps occupy one segment regardless of how many rows the viewer expands.
@@ -19,7 +17,7 @@ type capturedDiffSegment struct {
 
 var capturedDiffHunk = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
-func capturedRevisionLines(revision WorkspaceFileRevision) []string {
+func capturedRevisionLines(revision Revision) []string {
 	if !revision.Exists || revision.Content == "" {
 		return nil
 	}
@@ -136,7 +134,8 @@ func capturedDiffSegments(patch string, oldCount, newCount int) ([]capturedDiffS
 	return segments, true
 }
 
-func resolveCapturedDiffInterval(ref ports.ChatFileReference, result FileReferenceResolution, patch string, before, after WorkspaceFileRevision) (FileReferenceResolution, bool) {
+// ResolveCapturedDiffInterval checks that captured rows form one continuous patch interval.
+func ResolveCapturedDiffInterval(ref Reference, result Resolution, patch string, before, after Revision) (Resolution, bool) {
 	if before.Binary || after.Binary || before.Truncated || after.Truncated || len(ref.Lines) == 0 {
 		return result, false
 	}
@@ -157,7 +156,7 @@ func resolveCapturedDiffInterval(ref ports.ChatFileReference, result FileReferen
 			bySide[1] = append(bySide[1], i)
 		}
 	}
-	oldSide := func(row ports.ChatFileReferenceLine) bool {
+	oldSide := func(row ReferenceLine) bool {
 		return row.Side == "old" || (row.Side != "new" && (row.Kind == "del" || (ref.Side == "old" && row.Kind != "add")))
 	}
 	offsets := [2]int{result.OldLineOffset, result.NewLineOffset}

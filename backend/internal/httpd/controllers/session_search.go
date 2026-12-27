@@ -131,21 +131,24 @@ type SessionSearchIndexStatusResponse struct {
 // SessionSearchResult is one ranked hit. Snippet is plain text; Highlights are
 // UTF-16 offsets into it, so the renderer never parses markup out of the index.
 type SessionSearchResult struct {
-	SessionID     string                   `json:"sessionId"`
-	ProjectID     string                   `json:"projectId"`
-	Harness       string                   `json:"harness"`
-	Kind          string                   `json:"kind" enum:"title,user,assistant,tool,command,path"`
-	MessageID     string                   `json:"messageId,omitempty"`
-	Seq           int64                    `json:"seq"`
-	Title         string                   `json:"title,omitempty"`
-	Snippet       string                   `json:"snippet"`
-	Highlights    []SessionSearchHighlight `json:"highlights,omitempty"`
-	Rank          float64                  `json:"rank"`
-	CreatedAt     time.Time                `json:"createdAt"`
-	SessionName   string                   `json:"sessionName,omitempty"`
-	ProjectName   string                   `json:"projectName,omitempty"`
-	SessionState  string                   `json:"sessionState,omitempty"`
-	ResumeCommand string                   `json:"resumeCommand,omitempty"`
+	SessionID  string                   `json:"sessionId"`
+	ProjectID  string                   `json:"projectId"`
+	Harness    string                   `json:"harness"`
+	Kind       string                   `json:"kind" enum:"title,user,assistant,tool,command,path"`
+	MessageID  string                   `json:"messageId,omitempty"`
+	Seq        int64                    `json:"seq"`
+	Title      string                   `json:"title,omitempty"`
+	Snippet    string                   `json:"snippet"`
+	Highlights []SessionSearchHighlight `json:"highlights,omitempty"`
+	Rank       float64                  `json:"rank"`
+	CreatedAt  time.Time                `json:"createdAt"`
+	// LastUsedAt orders a list of recent sessions (no words searched) and is
+	// set only there; CreatedAt is when such a session was created.
+	LastUsedAt    time.Time `json:"lastUsedAt,omitzero"`
+	SessionName   string    `json:"sessionName,omitempty"`
+	ProjectName   string    `json:"projectName,omitempty"`
+	SessionState  string    `json:"sessionState,omitempty"`
+	ResumeCommand string    `json:"resumeCommand,omitempty"`
 	// SessionMatches counts the session's matching messages when results are
 	// grouped by session, so a row can say "+N more in this session".
 	SessionMatches int `json:"sessionMatches,omitempty"`
@@ -301,6 +304,7 @@ func sessionSearchResults(results []domain.SessionSearchResult) []SessionSearchR
 			Highlights:     highlights,
 			Rank:           item.Rank,
 			CreatedAt:      item.CreatedAt,
+			LastUsedAt:     item.LastUsedAt,
 			SessionName:    item.SessionName,
 			ProjectName:    item.ProjectName,
 			SessionState:   item.SessionState,

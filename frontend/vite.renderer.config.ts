@@ -4,11 +4,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { defineConfig } from "vitest/config";
-import type { Plugin } from "vite";
+import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
-import babel from "@rolldown/plugin-babel";
-import react, { reactCompilerPreset } from "@vitejs/plugin-react";
+import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
 import { LOCAL_FILE_SCHEME } from "./src/shared/local-file";
@@ -323,6 +322,22 @@ const katexWoff2Only: Plugin = {
 // AO_REACT_COMPILER=0 disables the React 19 compiler for bisecting.
 const REACT_COMPILER_ENABLED = process.env.AO_REACT_COMPILER !== "0";
 
+// Run on production builds and Vitest; skip in Vite dev serve unless
+// AO_REACT_COMPILER=1 so dev:web / renderer-smoke cold starts stay fast.
+const compilesReact = (command: ConfigEnv["command"]) =>
+	REACT_COMPILER_ENABLED &&
+	(command === "build" || Boolean(process.env.VITEST) || process.env.AO_REACT_COMPILER === "1");
+
+function reactWhen(plugins: PluginOption[], active: (command: ConfigEnv["command"]) => boolean): PluginOption[] {
+	return (plugins as Plugin[]).map((plugin) => {
+		const { apply } = plugin;
+		return Object.assign(plugin, {
+			apply: (config: UserConfig, env: ConfigEnv) =>
+				active(env.command) && (typeof apply === "function" ? apply(config, env) : !apply || apply === env.command),
+		});
+	});
+}
+
 const sentry = sentrySourceMaps();
 const devApi = devApiProxy();
 
@@ -388,26 +403,16 @@ export default defineConfig({
 		stripGithubMarkdownHas,
 		pruneUnusedSyntaxThemes,
 		katexWoff2Only,
-		react(),
-		...(REACT_COMPILER_ENABLED
-			? [
-					Promise.resolve(
-						babel({
-							presets: [reactCompilerPreset({ target: "19" })],
-							// Keep node_modules excluded and skip unit/E2E test files so test
-							// harnesses mutating mock objects are not auto-memoized.
-							exclude: [/[\\/]node_modules[\\/]/, /\.(?:test|spec)\.[cm]?[jt]sx?(?:$|\?)/],
-						}),
-					).then((plugin) =>
-						Object.assign(plugin, {
-							// Run on production builds and Vitest; skip in Vite dev serve unless
-							// AO_REACT_COMPILER=1 so dev:web / renderer-smoke cold starts stay fast.
-							apply: (_config: unknown, env: { command: string }) =>
-								env.command === "build" || Boolean(process.env.VITEST) || process.env.AO_REACT_COMPILER === "1",
-						}),
-					),
-				]
-			: []),
+		...reactWhen(
+			react({
+				compiler: { target: "19" },
+				// Keep node_modules excluded and skip unit/E2E test files so test
+				// harnesses mutating mock objects are not auto-memoized.
+				exclude: [/[\\/]node_modules[\\/]/, /\.(?:test|spec)\.[cm]?[jt]sx?(?:$|\?)/],
+			}),
+			compilesReact,
+		),
+		...reactWhen(react(), (command) => !compilesReact(command)),
 		tailwindcss(),
 		injectCspMeta,
 		...devApi.plugins,

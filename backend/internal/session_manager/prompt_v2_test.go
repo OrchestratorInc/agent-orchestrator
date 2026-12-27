@@ -123,7 +123,7 @@ func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *t
 	if strings.Contains(v2, "to stop its monitors and background tasks") {
 		t.Error("V2 orchestrator is still told to message finished workers to stop their monitors")
 	}
-	for _, want := range []string{"A done worker stops its own monitors, so don't message it to.", "On a wake, only what you write after your last command reaches the user"} {
+	for _, want := range []string{"A done worker stops its own monitors, so don't message it to.", "End every wake with one reply after your last command."} {
 		if !strings.Contains(v2, want) {
 			t.Errorf("V2 prompt missing %q", want)
 		}
