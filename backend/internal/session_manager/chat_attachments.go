@@ -113,7 +113,13 @@ func (m *Manager) stageAttachments(
 					}
 					if len(released) > 0 {
 						if attempt > 0 {
-							return nil, errors.Errorf("attachment %d is still being reclaimed, retry later", i+1)
+							// A completed tombstone can outlast a crash between
+							// recreating the file and recording its new lease.
+							if err := m.reviveDeliveryFile(ctx, leases, rec, name); err != nil {
+								return nil, errors.Errorf("restore attachment %d: %w", i+1, err)
+							}
+							reused = true
+							break
 						}
 						if err := m.reclaimChatAttachments(ctx, id); err != nil {
 							return nil, errors.Errorf("reclaim attachment %d: %w", i+1, err)
@@ -171,6 +177,17 @@ func (m *Manager) stageAttachments(
 		}
 	}
 	return refs, nil
+}
+
+// Keep cleanup from removing the canonical copy between checking it
+// and resetting the tombstone. An active claim cannot be reset.
+func (m *Manager) reviveDeliveryFile(ctx context.Context, leases chatAttachmentLeaseStore, rec domain.SessionRecord, name string) error {
+	m.attachmentReclaimMu.Lock()
+	defer m.attachmentReclaimMu.Unlock()
+	if err := m.attachments.RestoreFile(ctx, rec.ID, rec.Metadata.WorkspacePath, name); err != nil {
+		return err
+	}
+	return leases.ReviveDeliveryAttachment(ctx, rec.ID, name, m.clock())
 }
 
 // attachmentSource is where an attachment's bytes come from: inline data, or

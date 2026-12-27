@@ -251,6 +251,19 @@ func TestAgentFileLeaseReclaimsOnlyUnacceptedCopies(t *testing.T) {
 	if !reflect.DeepEqual(retry, paths) {
 		t.Fatalf("retry changed paths: %v vs %v", retry, paths)
 	}
+	// Stop a retry after the canonical write, before the lease is reset.
+	release(retry)
+	name := filepath.Base(paths[0])
+	if err := f.manager().attachments.PutCanonicalSource(ctx, f.id, name, attachmentSource(files[0])); err != nil {
+		t.Fatal(err)
+	}
+	if restored := stage(); !reflect.DeepEqual(restored, paths) {
+		t.Fatalf("recreated retry changed paths: %v vs %v", restored, paths)
+	}
+	f.requirePresent(t, paths[0], true)
+	release(paths)
+	f.requirePresent(t, paths[0], false)
+	stage()
 	// Simulate a daemon stopping after release and before reclamation.
 	if err := f.store.ReleaseChatAttachmentLeases(ctx, f.id, []string{filepath.Base(paths[0])}, f.now); err != nil {
 		t.Fatal(err)
@@ -303,5 +316,36 @@ func TestAgentFileTerminalLeaseFollowsPaneAttempt(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.requirePresent(t, refs[0], outcome != "refused")
+	}
+}
+
+func TestAgentFileInlineRetryUsesOriginalReceipt(t *testing.T) {
+	f := newLeaseFixtureForMode(t, domain.SessionModeTUI)
+	msg := &fakeMessenger{}
+	send := func(data string) error {
+		m := New(Deps{
+			Store: f.store, Workspace: &fakeWorkspace{}, DataDir: f.dataDir,
+			Messenger: msg, Agents: singleAgent{fakeAgent{}}, Clock: func() time.Time { return f.now },
+		})
+		_, err := m.SendWithDeliveryState(t.Context(), f.id, "Read", &ports.SpawnAttachment{
+			Ext: ".txt", Data: []byte(data),
+		}, ports.MessageDeliveryOptions{ClientMessageID: "inline"})
+		return err
+	}
+	for range 2 {
+		if err := send("one"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := send("two"); !errors.Is(err, domain.ErrClientMessageConflict) {
+		t.Fatalf("changed file under the same ID: %v", err)
+	}
+	paths, err := filepath.Glob(filepath.Join(f.workspace, attachmentsDir, "*.txt"))
+	if err != nil || len(paths) != 1 || len(msg.msgs) != 1 {
+		t.Fatalf("files %q, writes %q, err %v", paths, msg.msgs, err)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil || string(data) != "one" {
+		t.Fatalf("file %q, err %v", data, err)
 	}
 }

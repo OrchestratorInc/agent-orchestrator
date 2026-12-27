@@ -5,6 +5,7 @@ package sessionmanager
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -7168,13 +7169,26 @@ func (m *Manager) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 // ports.MessageDeliveryState). It is empty only when the send failed.
 func (m *Manager) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
 	if attachment != nil {
-		// Reuses StageAttachments rather than a bespoke writer: it already owns the
-		// empty-workspace guard (refusing beats writing under the daemon's cwd),
-		// randomized naming safe for a session sent to repeatedly, directory
-		// creation, and the git-exclude step.
-		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{*attachment})
+		file := *attachment
+		if handle := options.ClientMessageID; handle != "" {
+			// A retried inline attachment must name the same file before
+			// fileDelivery compares the complete message with its receipt.
+			unlock, err := m.attachments.LockDelivery(ctx, id, handle)
+			if err != nil {
+				return "", err
+			}
+			defer unlock()
+			digest := sha256.Sum256([]byte(fmt.Sprintf("inline:%q:%q:%q:%q:%x", id, handle, file.Ext, file.Upload, sha256.Sum256(file.Data))))
+			file.Fingerprint = fmt.Sprintf("%x", digest[:16])
+		}
+		refs, err := m.StageAttachments(ctx, id, []ports.SpawnAttachment{file})
 		if err != nil {
 			return "", errors.Errorf("send %s: attachment: %w", id, err)
+		}
+		if options.ClientMessageID != "" {
+			defer func() {
+				_, _ = m.UpdateAttachmentLeases(context.WithoutCancel(ctx), id, refs, nil)
+			}()
 		}
 		message = appendAttachmentReferences(message, refs)
 	}

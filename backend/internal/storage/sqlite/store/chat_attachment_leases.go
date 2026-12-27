@@ -55,6 +55,26 @@ WHERE chat_attachment_leases.reclaimed_at_ms IS NOT NULL`
 	return nil
 }
 
+// ReviveDeliveryAttachment resets a completed tombstone after a retry
+// recreated the file but stopped before recording its lease. Do not insert:
+// a missing row can mean the file already belongs to accepted history.
+func (s *Store) ReviveDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	at := now.UnixMilli()
+	result, err := s.writeDB.ExecContext(ctx, `
+UPDATE chat_attachment_leases SET created_at_ms = ?, renewed_at_ms = ?,
+ released_at_ms = NULL, reclaiming_at_ms = NULL, reclaimed_at_ms = NULL
+WHERE session_id = ? AND name = ? AND reclaimed_at_ms IS NOT NULL`, at, at, string(id), name)
+	if err != nil {
+		return errors.Errorf("revive delivery attachment %s/%s: %w", id, name, err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return ErrChatAttachmentDiscarded
+	}
+	return nil
+}
+
 // HoldChatAttachmentLeases is the first step of the explicit commit for
 // messages accepted outside the conversation tables (side questions). It holds
 // the unclaimed leases of id whose names appear in any of texts, including one

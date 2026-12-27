@@ -40,6 +40,7 @@ type chatAttachmentLeaseStore interface {
 	HoldChatAttachmentLeases(ctx context.Context, id domain.SessionID, texts []string) ([]string, error)
 	SettleChatAttachmentHolds(ctx context.Context, id domain.SessionID, names []string, accepted bool) error
 	LeaseChatAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
+	ReviveDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
 	LeaseDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
 	ReleaseChatAttachmentLeases(ctx context.Context, id domain.SessionID, names []string, now time.Time) error
 	RenewChatAttachmentLeases(ctx context.Context, id domain.SessionID, names []string, now time.Time) ([]string, error)
