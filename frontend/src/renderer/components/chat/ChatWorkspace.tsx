@@ -8228,7 +8228,9 @@ const TurnGroup = memo(function TurnGroup({
 		() => {
 			// A worker the turn spawned draws under the turn as its own row, not as a step,
 			// until it has ended without answering and the row is gone.
-			const flowItems = turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item));
+			const flowItems = turnFlowItems(group).filter(
+				(item) => !isEmptyAssistantPlaceholder(item) && (endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)),
+			);
 			// A turn's later compactions leave its flow before it is cut into runs, so the
 			// steps between them still read as one run.
 			return runsOf(group.turnId ? flowItems.filter((item) => !(item.kind === "activity" && isCompaction(item)) || item.id === firstCompactionId) : flowItems);
@@ -8367,7 +8369,7 @@ const TurnGroup = memo(function TurnGroup({
 	const liveTask = liveStep ?? currentTask;
 	const botCall = useBotCall(group.items, bubbleReplies ? liveTask : undefined);
 	const turnFollowUps = useTurnFollowUps(group.turnId);
-	const renderRun = (run: TimelineRun) => {
+	const renderRun = (run: TimelineRun, steerCluster?: { joinedAbove?: boolean; hideFooter?: boolean }) => {
 		if (run.kind === "subagents") {
 			// A bubbles chat: the bot says what it started. With a Subagents panel, a name opens it there.
 			if (bubbleReplies) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
@@ -8390,7 +8392,7 @@ const TurnGroup = memo(function TurnGroup({
 			return shownCompaction ? renderSingleRun({ ...run, items: [shownCompaction] }) : null;
 		}
 		if (run.kind === "single" && liveCompaction && run.items[0]?.id === liveCompaction.id) return null;
-		if (run.kind !== "activities") return renderSingleRun(run);
+		if (run.kind !== "activities") return renderSingleRun(run, undefined, steerCluster);
 		const activities = run.items.filter(
 			(item): item is ConversationActivity => item.kind === "activity" && item.id !== liveStep?.id && !waitingSteps.has(item.id),
 		);
@@ -8408,7 +8410,11 @@ const TurnGroup = memo(function TurnGroup({
 	const handleTurnRollback = useCallback(() => {
 		if (group.turnId) onRollback(group.turnId);
 	}, [onRollback, group.turnId]);
-	const renderSingleRun = (run: TimelineRun, beforeActions?: ReactNode) => (
+	const renderSingleRun = (
+		run: TimelineRun,
+		beforeActions?: ReactNode,
+		steerCluster?: { joinedAbove?: boolean; hideFooter?: boolean },
+	) => (
 		<TimelineItem
 			key={run.key}
 			item={run.items[0]!}
@@ -8452,6 +8458,8 @@ const TurnGroup = memo(function TurnGroup({
 				? <LoginStatusNote status={login.status} {...(login.ownRetry && retry ? { retry } : {})} />
 				: undefined}
 			beforeActions={beforeActions}
+			steerJoinedAbove={steerCluster?.joinedAbove}
+			steerHideFooter={steerCluster?.hideFooter}
 			disclosureKey={`${group.key}:sent:${run.key}`}
 			disclosureOpen={Boolean(activityDisclosureOverrides[`${group.key}:sent:${run.key}`])}
 			onDisclosureChange={onActivityDisclosureChange}
@@ -8471,11 +8479,11 @@ const TurnGroup = memo(function TurnGroup({
 			onOpenChange={(open) => onActivityDisclosureChange(key, open)}
 		/>
 	);
-	const renderWorkerRun = (run: TimelineRun): ReactNode | ReactNode[] => {
+	const renderWorkerRun = (run: TimelineRun, steerCluster?: { joinedAbove?: boolean; hideFooter?: boolean }): ReactNode | ReactNode[] => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
 		const updates = item ? workerUpdatesOf(item) : [];
 		// Any chat draws its subagents' results as that line.
-		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run);
+		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run, steerCluster);
 		// Orchestrator V2 shows worker traffic only where a worker needs the user.
 		if (hideWakeTurns && updates.length > 0) {
 			const needed = updates.filter((update) => needsYouNow(updateIndex, update));
@@ -8497,8 +8505,23 @@ const TurnGroup = memo(function TurnGroup({
 			? [...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].filter((update) => needsYouNow(updateIndex, update))
 			: [];
 		if (botReactionOf(item)) return waiting.length ? reportsLine(`${run.key}:waiting`, waiting) : [];
-		if (waiting.length === 0) return renderRun(run);
-		return [renderRun(run), reportsLine(`${run.key}:waiting`, waiting)];
+		if (waiting.length === 0) return renderRun(run, steerCluster);
+		return [renderRun(run, steerCluster), reportsLine(`${run.key}:waiting`, waiting)];
+	};
+	const isClubbableSteerRun = (run: TimelineRun | undefined): boolean => {
+		const item = run?.kind === "single" ? run.items[0] : undefined;
+		if (!isClubbableHumanSteer(item)) return false;
+		if (workerUpdates && (workerUpdatesOf(item).length > 0 || Boolean(botReactionOf(item)))) return false;
+		return true;
+	};
+	const hasWaitingReportsUnder = (run: TimelineRun): boolean => {
+		const item = run.items[0];
+		return Boolean(
+			workerUpdates &&
+			item &&
+			isSteer(item) &&
+			[...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].some((update) => needsYouNow(updateIndex, update)),
+		);
 	};
 	const sentUpdates = (run: TimelineRun) => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
@@ -8511,7 +8534,16 @@ const TurnGroup = memo(function TurnGroup({
 			let end = start;
 			while (end < list.length && sentUpdates(list[end]!)) end += 1;
 			if (end - start < 2) {
-				out.push(...[renderWorkerRun(list[start]!)].flat());
+				const current = list[start]!;
+				const prev = start > 0 ? list[start - 1] : undefined;
+				const next = list[start + 1];
+				const steerCluster = isClubbableSteerRun(current)
+					? {
+							joinedAbove: Boolean(prev && isClubbableSteerRun(prev) && !hasWaitingReportsUnder(prev)),
+							hideFooter: Boolean(next && !hasWaitingReportsUnder(current) && isClubbableSteerRun(next)),
+						}
+					: undefined;
+				out.push(...[renderWorkerRun(current, steerCluster)].flat());
 				start += 1;
 				continue;
 			}
@@ -8625,10 +8657,11 @@ const TurnGroup = memo(function TurnGroup({
 	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
+	const emptyEarlierSegment = Boolean(group.earlierSegment && !hasFoldedWork && noticeRuns.length === 0 && !finalRun);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
 		// A bubbles chat never has one: it shows what the bot says, never its steps.
-		outcome && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
+		outcome && !emptyEarlierSegment && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
@@ -8801,6 +8834,8 @@ const TimelineItem = memo(function TimelineItem({
 	onSelectAnnotation,
 	status,
 	beforeActions,
+	steerJoinedAbove,
+	steerHideFooter,
 	pullRequestBurst,
 	disclosureKey,
 	disclosureOpen = false,
@@ -8850,6 +8885,8 @@ const TimelineItem = memo(function TimelineItem({
 	status?: ReactNode;
 	/** What an answer introduced, between its prose and its action row. */
 	beforeActions?: ReactNode;
+	steerJoinedAbove?: boolean;
+	steerHideFooter?: boolean;
 	/** This message's PR feedback burst (see `pullRequestBursts`): the messages it draws for, or null when another draws it. */
 	pullRequestBurst?: readonly ConversationMessage[] | null;
 	/** Where this row's open state is kept, so Find can open an opening brief that holds a match. */
@@ -8985,7 +9022,7 @@ const TimelineItem = memo(function TimelineItem({
 					<SteeredPullRequestEvent activity={item} />
 				) : (
 					<CommentTarget asideId={item.detail?.asideId} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
-						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} />
+						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} joinedAbove={steerJoinedAbove} hideFooter={steerHideFooter} />
 					</CommentTarget>
 				)}
 			</FromAgent>
@@ -9236,6 +9273,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.responseSwitch, b.responseSwitch) &&
 		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
+		Boolean(a.earlierSegment) === Boolean(b.earlierSegment) &&
 		Boolean(a.splitBySteer) === Boolean(b.splitBySteer) &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
@@ -10347,7 +10385,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
 	const beside = turnsBeside(groups, byTurn);
-	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? []));
+	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds));
 	if (!conversation) return inDrawOrder(split, groups, byTurn);
 	const segments = split.map((segment) => withSubagentSteps(segment, conversation));
 	const childChanges = childTurnChanges(segments, conversation);
@@ -10568,26 +10606,61 @@ function withSubagentSteps(segment: TimelineGroup, conversation: ConversationSub
 	return { ...segment, subagents: { steps, stepIds, live, stopped: conversation.stopped } };
 }
 
+function isClubbableHumanSteer(item: ConversationItem | undefined): item is ConversationActivity {
+	if (!item || item.kind !== "activity" || !isSteer(item)) return false;
+	if (item.detail?.senderSessionId?.trim()) return false;
+	if (item.detail?.origin === "automation" || relayedVia(item)) return false;
+	if (item.detail?.pending || item.detail?.deliveredBeforeDelete) return false;
+	if (item.detail?.pullRequestEvent || steeredBrowserFeedback(item)) return false;
+	return true;
+}
+
+function isEmptyAssistantPlaceholder(item: ConversationItem | undefined): boolean {
+	return item?.kind === "message" && item.role === "assistant" && item.text.trim() === "";
+}
+
+function hasVisibleWorkItem(item: ConversationItem, hiddenStepIds?: ReadonlySet<string>): boolean {
+	if (hiddenStepIds?.has(item.id)) return false;
+	if (isHumanRun(item)) return false;
+	if (isEmptyAssistantPlaceholder(item)) return false;
+	return true;
+}
+
 /**
  * A steer is the user speaking, so it opens a new visual turn even though the
  * provider keeps running the same one: everything before it settles into its own
- * "Worked for" row, and the steer starts a fresh Working row and reply. A turn that
+ * "Worked for" row, and the steer starts a fresh Working row and reply. Back-to-back
+ * steers with no agent work in between stay clubbed in one segment. A turn that
  * starts beside this one cuts it the same way, so this turn's later rows draw below it,
  * and so does a live turn's Working row before it has any. Only the last segment carries
  * the live state, outcome, diff and plan of the real turn.
  */
-function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): TimelineGroup[] {
+function splitTurn(
+	group: TimelineGroup,
+	beside: readonly TimelineGroup[],
+	hiddenStepIds?: ReadonlySet<string>,
+): TimelineGroup[] {
 	const startedBetween = (from: number, to: number) => beside.findLast((turn) => turn.anchor > from && turn.anchor < to);
 	const cutAt = (index: number, turn: TimelineGroup) =>
 		({ index, key: `beside:${turn.turnId}`, startedAt: turn.liveStartedAt ?? "", anchor: turn.anchor + 0.0005 });
-	const cuts = group.items.flatMap((item, index) => {
-		if (index === 0) return [];
-		if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId) {
-			return [{ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence }];
+	const cuts: Array<{ index: number; key: string; startedAt: string; anchor: number }> = [];
+	let segmentHasWork = false;
+	for (let index = 0; index < group.items.length; index += 1) {
+		const item = group.items[index]!;
+		if (index > 0) {
+			if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && segmentHasWork) {
+				cuts.push({ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence });
+				segmentHasWork = false;
+				continue;
+			}
+			const turn = startedBetween(group.items[index - 1]!.sequence, item.sequence);
+			if (turn) {
+				cuts.push({ ...cutAt(index, turn), anchor: item.sequence });
+				segmentHasWork = false;
+			}
 		}
-		const turn = startedBetween(group.items[index - 1]!.sequence, item.sequence);
-		return turn ? [{ ...cutAt(index, turn), anchor: item.sequence }] : [];
-	});
+		if (hasVisibleWorkItem(item, hiddenStepIds)) segmentHasWork = true;
+	}
 	const waitingOn = group.live ? startedBetween(group.items.at(-1)!.sequence, Infinity) : undefined;
 	if (waitingOn) cuts.push(cutAt(group.items.length, waitingOn));
 	if (cuts.length === 0) return [group];
