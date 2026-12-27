@@ -35,7 +35,9 @@ If a local project can’t resolve its default branch, open **Project settings**
 <span id="create-a-worker" />
 ### Send the first prompt
 
-If the project opens in its orchestrator chat, send the prompt there. The orchestrator can delegate work to workers. To ask one worker directly, choose **New task** from the project menu and check the project and agent below the message box. Send the prompt **once**, in the chat you chose.
+For one worker, choose **New task** from the project menu. Check the project and agent below the message box. The worker gets its own branch and Git worktree.
+
+If you’re already in the project’s orchestrator chat, you can send the prompt there instead. The orchestrator decides whether to delegate. Send the prompt once, in the chat you chose.
 
 ```text title="Prompt"
 Quote the first heading in README.md. Do not edit files, commit, push or open a PR.
@@ -68,10 +70,29 @@ Which file path and branch did you read? Please include the line number.
 </Step>
 <Step>
 
+### Review a local edit
+
+The matching heading completes the read-only task. To try a small edit, continue in the worker’s session. If the orchestrator answered directly, use **New task** to start a worker for the edit.
+
+```text title="Prompt"
+Add one sentence below the first heading in README.md explaining what the project does.
+Use only facts you can verify in the repository. Change no other files.
+Show me the diff and stop. Do not commit, push or open a PR.
+```
+
+Open **Files → Changes** in the worker’s session and select **Uncommitted**. Check that the diff adds one accurate sentence under the heading and only touches `README.md`. Ask for corrections in the same session if needed. You can stop here and keep the change local.
+
+</Step>
+<Step>
+
 <span id="review-the-pull-request" />
 ### Optional pull request review
 
-For a later task that changes code, specify the scope and tests, and say whether to open a pull request. Once the worker opens or claims one, [review its checks and comments](/dashboard#pull-requests-and-reviews) before merging.
+Only publish if you want to share the edit and have permission to push to the repository. For GitHub, [check your sign-in](/installation#authenticate-github) first.
+
+In the same worker session, check the target branch and remote. If the branch controls are available, **Commit & push** asks the agent to commit all uncommitted changes and publish the branch. For changes already committed, use **Push**. Once the branch is pushed, choose **Create PR**. You can also ask that worker to publish the reviewed change and open a PR in chat.
+
+[Review the checks and comments](/dashboard#pull-requests-and-reviews) on the linked PR before deciding whether to merge.
 
 <Annotated src="/docs/images/desktop/session-summary.jpg" alt="The inspector's Summary tab: the pull request with checks passing, changes requested and not mergeable yet" width={2160} height={1350} />
 
@@ -98,14 +119,16 @@ If offered, **Finish work, then switch** waits for accepted work. **Stop now and
 
 ## Optional CLI
 
-[Find the bundled CLI](/installation#where-the-ao-command-is) or [install it without the desktop app](/installation#install-the-cli-only). With the daemon running, inspect its state and list sessions, including orchestrators.
+[Find the bundled CLI](/installation#where-the-ao-command-is) or [install it without the desktop app](/installation#install-the-cli-only). For a new task, the [CLI walkthrough](/agent-setup#start-here) uses `ao task start` with `--worker` to match **New task**. Without `--worker`, the project’s orchestrator receives the brief. The `--wait` flag confirms startup on either route.
+
+If you already sent the prompt in the app, inspect the existing sessions, including orchestrators.
 
 ```bash
 ao status --json
 ao session ls --all --json
 ```
 
-For a new task, follow the [CLI walkthrough](/agent-setup#start-here). `ao task start --wait` confirms startup. For Chat, `ao task wait TASK_ID --until done --json` returns the result. For Terminal UI, check `ao task status TASK_ID --json` and the terminal. Replace `TASK_ID` with the returned `taskId`.
+For a task you started with the CLI, replace `TASK_ID` with the returned `taskId`. For Chat, `ao task wait TASK_ID --until done --json` returns the result. For Terminal UI, check `ao task status TASK_ID --json` and the terminal.
 
 <span id="next" />
 

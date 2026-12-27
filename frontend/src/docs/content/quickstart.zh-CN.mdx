@@ -1,7 +1,7 @@
 ---
 title: 快速开始
 description: 在桌面应用中向编程代理询问本地仓库的内容，并核对回答。
-translatedFrom: aa4eadd6cfac
+translatedFrom: c3932bc48627
 ---
 
 先[安装桌面应用](/installation)并[登录编程代理](/installation#install-and-sign-in-to-an-external-agent)。本练习无需使用 `ao` 命令或创建拉取请求。
@@ -38,7 +38,9 @@ translatedFrom: aa4eadd6cfac
 <span id="send-the-first-prompt" />
 ### 发送第一条提示词
 
-如果打开的是项目编排器的对话，可以直接在这里提问。编排器可以把任务交给 worker。要直接交给一个 worker，请在项目菜单中选择 **New task**，核对输入框下方的项目和代理。在选定的对话中只发送一次提示词。
+要直接交给一个 worker，请从项目菜单选择 **New task**，核对输入框下方的项目和代理。这个 worker 会获得独立的分支和 Git 工作树。
+
+如果项目编排器的对话已经打开，也可以直接在那里提问。编排器会决定是否委派给 worker。在选定的对话中只发送一次提示词。
 
 ```text title="Prompt"
 请原样引用 README.md 中的第一个标题。不要编辑文件、提交、推送或创建 PR。
@@ -73,11 +75,31 @@ translatedFrom: aa4eadd6cfac
 </Step>
 <Step>
 
+<span id="review-a-local-edit" />
+### 检查本地修改
+
+标题一致就表示只读任务已完成。要试着做一次小修改，请在该 worker 的会话中继续。如果是编排器直接回答的，请用 **New task** 启动一个 worker 来修改文件。
+
+```text title="Prompt"
+在 README.md 的第一个标题下添加一句话，说明项目的用途。
+只使用能在仓库中核实的事实。不要修改其他文件。
+显示差异后就停下。不要提交、推送或创建 PR。
+```
+
+在 worker 会话中打开 **Files → Changes**，选择 **Uncommitted**。查看差异，确认只修改了 `README.md`，并且标题下仅新增了一句准确的说明。如需调整，在同一会话中提出。你可以到此为止，将更改保留在本地。
+
+</Step>
+<Step>
+
 <span id="review-the-pull-request" />
 <span id="optional-pull-request-review" />
 ### 可选的拉取请求审查
 
-以后需要修改代码时，请指明范围、测试以及是否创建拉取请求。worker 创建或认领拉取请求后，请在合并前[查看检查结果和评论](/dashboard#pull-requests-and-reviews)。
+只有想分享修改并且有仓库推送权限时才发布。使用 GitHub 时，请先[确认登录状态](/installation#authenticate-github)。
+
+在同一 worker 会话中核对目标分支和远程仓库。如果有分支操作按钮，选择 **Commit & push** 会要求代理提交所有未提交的更改并推送分支。已经提交的更改用 **Push** 即可。分支推送完成后，选择 **Create PR**。也可以在对话中请同一个 worker 发布已检查的修改并创建 PR。
+
+在关联的 PR 中[查看检查结果和评论](/dashboard#pull-requests-and-reviews)，再决定是否合并。
 
 <Annotated src="/docs/images/desktop/session-summary.jpg" alt="检查器的 Summary 标签页：检查通过、要求修改、暂不可合并的拉取请求" width={2160} height={1350} />
 
@@ -107,14 +129,16 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 可选的 CLI
 
-[找到应用自带的 CLI](/installation#where-the-ao-command-is)，或[单独安装 CLI](/installation#install-the-cli-only)。守护进程启动后，查看其状态和包含编排器在内的会话列表。
+[找到应用自带的 CLI](/installation#where-the-ao-command-is)，或[单独安装 CLI](/installation#install-the-cli-only)。[CLI 操作步骤](/agent-setup#start-here)在 `ao task start` 中加上 `--worker`，与 **New task** 一样直接交给一个 worker。省略 `--worker` 时，任务会发给项目编排器。两种方式都可以用 `--wait` 确认启动。
+
+如果已在应用中发送提示词，请查看现有会话，列表中也会包含编排器。
 
 ```bash
 ao status --json
 ao session ls --all --json
 ```
 
-要启动新任务，请参阅 [CLI 操作步骤](/agent-setup#start-here)。`ao task start --wait` 确认启动。对于 Chat，用 `ao task wait TASK_ID --until done --json` 获取结果。对于 Terminal UI，请查看 `ao task status TASK_ID --json` 和终端。将 `TASK_ID` 替换为返回的 `taskId`。
+对于通过 CLI 启动的任务，请将 `TASK_ID` 替换为返回的 `taskId`。对于 Chat，用 `ao task wait TASK_ID --until done --json` 获取结果。对于 Terminal UI，请查看 `ao task status TASK_ID --json` 和终端。
 
 <span id="next" />
 

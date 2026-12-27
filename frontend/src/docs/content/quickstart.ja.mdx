@@ -1,7 +1,7 @@
 ---
 title: クイックスタート
 description: デスクトップアプリでローカルリポジトリについてエージェントに質問し、回答を確認します。
-translatedFrom: aa4eadd6cfac
+translatedFrom: c3932bc48627
 ---
 
 まず[デスクトップアプリをインストール](/installation)し、[コーディングエージェントにサインイン](/installation#install-and-sign-in-to-an-external-agent)します。この練習に `ao` コマンドやプルリクエストは不要です。
@@ -38,7 +38,9 @@ translatedFrom: aa4eadd6cfac
 <span id="send-the-first-prompt" />
 ### 最初のプロンプトを送る
 
-プロジェクトのオーケストレーターのチャットが開いたら、そこで依頼できます。オーケストレーターはワーカーに作業を任せられます。ワーカー 1 つに直接依頼する場合は、プロジェクトのメニューから **New task** を選び、入力欄の下でプロジェクトとエージェントを確認します。選んだチャットで次の依頼を **1 回だけ** 送ります。
+ワーカー 1 つに直接依頼するには、プロジェクトのメニューから **New task** を選びます。入力欄の下でプロジェクトとエージェントを確認します。ワーカーには専用のブランチと Git ワークツリーが用意されます。
+
+プロジェクトのオーケストレーターのチャットが開いていれば、そこで依頼することもできます。ワーカーに任せるかどうかはオーケストレーターが判断します。選んだチャットで次の依頼を 1 回だけ送ります。
 
 ```text title="Prompt"
 README.md の最初の見出しをそのまま引用してください。ファイルの編集、コミット、プッシュ、PR の作成はしないでください。
@@ -73,11 +75,31 @@ README.md の最初の見出しをそのまま引用してください。ファ�
 </Step>
 <Step>
 
+<span id="review-a-local-edit" />
+### ローカルの変更を確認する
+
+見出しが一致したら、読み取りだけのタスクは完了です。小さな編集も試すには、ワーカーのセッションで続けます。オーケストレーターが直接回答した場合は、**New task** で編集用のワーカーを起動します。
+
+```text title="Prompt"
+README.md の最初の見出しの下に、プロジェクトの用途を説明する文を 1 文追加してください。
+リポジトリで確認できる事実だけを使い、他のファイルは変更しないでください。
+差分を見せたらそこで止めてください。コミット、プッシュ、PR の作成はしないでください。
+```
+
+ワーカーのセッションで **Files → Changes** を開き、**Uncommitted** を選びます。差分を見て、見出しの下に正確な説明が 1 文追加され、変更が `README.md` だけに限られていることを確認します。必要なら同じセッションで修正を依頼します。ここで終了して変更をローカルに残すこともできます。
+
+</Step>
+<Step>
+
 <span id="review-the-pull-request" />
 <span id="optional-pull-request-review" />
 ### 任意でプルリクエストをレビューする
 
-次にコードの変更を依頼するときは、作業範囲、テスト、プルリクエストを作成するかどうかを指定します。ワーカーがプルリクエストを作成または担当したら、マージする前に[チェックとコメントを確認](/dashboard#pull-requests-and-reviews)します。
+変更を共有したい場合に、リポジトリへのプッシュ権限があることを確認してから公開します。GitHub を使う場合は先に[サインインを確認](/installation#authenticate-github)します。
+
+同じワーカーのセッションで対象ブランチとリモートを確認します。ブランチの操作が表示されていれば、**Commit & push** でエージェントに未コミットの変更すべてのコミットとブランチのプッシュを依頼できます。コミット済みなら **Push** を使います。プッシュが完了したら **Create PR** を選びます。チャットで同じワーカーに、確認済みの変更の公開と PR の作成を依頼することもできます。
+
+リンクされた PR の[チェックとコメントを確認](/dashboard#pull-requests-and-reviews)してから、マージするか判断します。
 
 <Annotated src="/docs/images/desktop/session-summary.jpg" alt="インスペクターの Summary タブ：チェックは成功、変更が求められ、まだマージできないプルリクエスト" width={2160} height={1350} />
 
@@ -107,14 +129,16 @@ ao preview http://127.0.0.1:5173
 <span id="optional-cli" />
 ## 任意の CLI
 
-[同梱の CLI を探す](/installation#where-the-ao-command-is)か、[デスクトップアプリなしでインストール](/installation#install-the-cli-only)します。デーモンの起動後、状態とオーケストレーターを含むセッション一覧を確認します。
+[同梱の CLI を探す](/installation#where-the-ao-command-is)か、[デスクトップアプリなしでインストール](/installation#install-the-cli-only)します。[CLI の手順](/agent-setup#start-here)では **New task** と同じように `ao task start` に `--worker` を付けてワーカーに直接依頼します。`--worker` を省略するとプロジェクトのオーケストレーターに届きます。どちらも `--wait` で開始を確認できます。
+
+アプリですでに送信した場合は、オーケストレーターを含む既存のセッションを確認します。
 
 ```bash
 ao status --json
 ao session ls --all --json
 ```
 
-新しいタスクには [CLI の手順](/agent-setup#start-here)を使います。`ao task start --wait` は開始を確認します。Chat では `ao task wait TASK_ID --until done --json` で結果を取得します。Terminal UI では `ao task status TASK_ID --json` とターミナルを確認します。`TASK_ID` は返された `taskId` に置き換えてください。
+CLI で開始したタスクでは、`TASK_ID` を返された `taskId` に置き換えます。Chat では `ao task wait TASK_ID --until done --json` で結果を取得します。Terminal UI では `ao task status TASK_ID --json` とターミナルを確認します。
 
 <span id="next" />
 
