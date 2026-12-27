@@ -122,7 +122,7 @@
 	"session.namingBranch": "正在命名分支",
 	"settings.harness.health.detectedCredential": "检测到的凭据",
 	"settings.connectors": "连接器",
-	"settings.connectors.note": "连接器是每个新会话都会获得的 MCP 服务器。已打开的会话继续使用启动时的连接器。",
+	"settings.connectors.note": "连接器是 MCP 服务器。新建的本地会话会获得适用于其项目的已启用连接器。已打开的本地会话会保留原来的列表。",
 	"settings.connectors.add": "添加连接器",
 	"settings.connectors.loading": "正在加载连接器…",
 	"settings.connectors.empty": "还没有连接器",

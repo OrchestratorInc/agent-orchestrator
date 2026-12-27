@@ -11,6 +11,19 @@ import {
 } from "../src/index.js";
 
 describe("CloudClient", () => {
+  it("binds connector writes and removal to the last observed revision and refuses redirects", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ connectors: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.putMyConnectors("org", "first", { syncId: "11111111-1111-4111-8111-111111111111", connectors: [] });
+    await client.deleteMyConnectors("org", "next");
+    expect(fetchMock.mock.calls.map(([url, init]) => [
+      String(url), init?.method, new Headers(init?.headers).get("If-Match"), init?.redirect,
+    ])).toEqual([
+      ["https://cloud.test/api/cloud/v1/orgs/org/me/connectors", "PUT", '"first"', "error"],
+      ["https://cloud.test/api/cloud/v1/orgs/org/me/connectors", "DELETE", '"next"', "error"],
+    ]);
+  });
+
   it("redeems a workspace ticket with the same pane request ID", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ ticket: "issued" }));
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });

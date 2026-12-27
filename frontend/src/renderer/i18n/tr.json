@@ -83,7 +83,7 @@
 	"session.namingBranch": "Dal adlandırılıyor",
 	"settings.harness.health.detectedCredential": "Algılanan kimlik bilgisi",
 	"settings.connectors": "Bağlayıcılar",
-	"settings.connectors.note": "Bağlayıcı, her yeni oturumun aldığı bir MCP sunucusudur. Açık oturumlar başladıkları bağlayıcıları kullanmaya devam eder.",
+	"settings.connectors.note": "Bağlayıcılar MCP sunucularıdır. Yeni yerel oturumlar projeleri için etkinleştirilmiş bağlayıcıları alır. Açık yerel oturumlar ilk listelerini korur.",
 	"settings.connectors.add": "Bağlayıcı ekle",
 	"settings.connectors.loading": "Bağlayıcılar yükleniyor…",
 	"settings.connectors.empty": "Henüz bağlayıcı yok",

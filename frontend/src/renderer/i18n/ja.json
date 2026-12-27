@@ -122,7 +122,7 @@
 	"session.namingBranch": "ブランチ名を生成中",
 	"settings.harness.health.detectedCredential": "検出された認証情報",
 	"settings.connectors": "コネクタ",
-	"settings.connectors.note": "コネクタは、新しいセッションすべてに渡される MCP サーバーです。開いているセッションは、開始時のコネクタを使い続けます。",
+	"settings.connectors.note": "コネクタは MCP サーバーです。新しいローカルセッションでは、対象のプロジェクトで有効なコネクタを使用できます。既存のローカルセッションでは、開始時の一覧が維持されます。",
 	"settings.connectors.add": "コネクタを追加",
 	"settings.connectors.loading": "コネクタを読み込み中…",
 	"settings.connectors.empty": "コネクタはまだありません",
