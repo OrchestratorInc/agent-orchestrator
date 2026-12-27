@@ -16,7 +16,7 @@ let server: CloudCpSessionSignIn;
 /** What the control plane moves to after each step of the person's. */
 function renderSignIns(first: Partial<CloudCpSessionSignIn>, after: Partial<Record<string, Partial<CloudCpSessionSignIn>>> = {}) {
 	server = {
-		id: "in-1", kind: "website", name: "acme.test", reason: "I need to read the invoices", state: "asked",
+		id: "in-1", kind: "website", name: "acme.test", reason: "I need to read the invoices", state: "asked", windowId: "window-1",
 		warnings: [], saved: false, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...first,
 	};
 	cloud.listSessionSignIns.mockImplementation(async () => ({ signIns: [server] }));
@@ -51,7 +51,7 @@ describe("SessionSignIns", () => {
 		expect(screen.getByRole("dialog")).toHaveTextContent("the agent can use acme.test as you");
 		expect(screen.getByRole("checkbox", { name: "Save for next time" })).not.toBeChecked();
 		await userEvent.click(screen.getByRole("button", { name: "Done" }));
-		await waitFor(() => expect(steps()).toEqual([{ action: "open" }, { action: "finish", save: false }]));
+		await waitFor(() => expect(steps()).toEqual([{ action: "open" }, { action: "finish", windowId: "window-1", save: false }]));
 	});
 
 	it("says why the window is still open after Done", async () => {
@@ -70,7 +70,7 @@ describe("SessionSignIns", () => {
 		expect(await screen.findByRole("dialog")).toHaveTextContent("where the agent could read it");
 		expect(screen.queryByTestId("sign-in-screen")).toBeNull();
 		await answer();
-		await waitFor(() => expect(steps()).toEqual([{ action }]));
+		await waitFor(() => expect(steps()).toEqual([expect.objectContaining({ action })]));
 	});
 
 	it("says at once that a sign-in can't be saved", async () => {
@@ -80,7 +80,7 @@ describe("SessionSignIns", () => {
 		expect(await screen.findByRole("dialog", { name: "This one can't be saved" })).toBeVisible();
 		await userEvent.click(screen.getByRole("button", { name: "OK" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(steps()).toEqual([{ action: "check", signedIn: false }]);
+		expect(steps()).toEqual([{ action: "check", windowId: "window-1", signedIn: false }]);
 	});
 });
 

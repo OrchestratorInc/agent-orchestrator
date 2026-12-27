@@ -648,9 +648,10 @@ export type CloudCpSessionSignIn = SessionSignIn;
 export type CloudCpSessionSignInList = SessionSignInList;
 /** What the person does with a sign-in of their session (POST …/sign-ins/{signInId}/{action}). */
 export type CloudCpSignInStep =
-	| { action: "open" | "allow" | "close" | "decline" }
-	| { action: "finish"; save: boolean }
-	| { action: "check"; signedIn: boolean };
+	| { action: "open" | "close" | "decline" }
+	| { action: "allow"; windowId: string }
+	| { action: "finish"; windowId: string; save: boolean }
+	| { action: "check"; windowId: string; signedIn: boolean };
 /** A project's issue intake rule (config.trackerIntake). */
 export type CloudCpProjectTrackerIntake = ProjectTrackerIntake;
 /** A scheduled prompt a project's worker runs in AO Cloud (`automation_handlers.go`). */

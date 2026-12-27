@@ -219,6 +219,7 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 	const [page, setPage] = useState("");
 	const live = view === "window" || view === "check";
 	const name = shortName(signIn);
+	const windowId = signIn.windowId ?? "";
 	const giveUp = () => {
 		if (view !== "notSaved" && view !== "problem") onStep({ action: "close" });
 		onHide();
@@ -288,9 +289,9 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 				) : null}
 				<div className={settingsDialogFooterClass}>
 					{view === "waiting" ? button(t("confirm.cancel"), "secondary", giveUp) : null}
-					{view === "window" ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", save }))}</> : null}
-					{view === "check" ? <>{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", signedIn: true }))}</> : null}
-					{view === "keepsPassword" ? <>{button(t("signIns.keepsPassword.no"), "secondary", giveUp)}{button(t("signIns.keepsPassword.yes"), "accent", () => onStep({ action: "allow" }))}</> : null}
+					{view === "window" ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", windowId, save }))}</> : null}
+					{view === "check" ? <>{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", windowId, signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", windowId, signedIn: true }))}</> : null}
+					{view === "keepsPassword" ? <>{button(t("signIns.keepsPassword.no"), "secondary", giveUp)}{button(t("signIns.keepsPassword.yes"), "accent", () => onStep({ action: "allow", windowId }))}</> : null}
 					{view === "notSaved" ? button(t("signIns.notSaved.ok"), "accent", onHide) : null}
 					{view === "problem" ? <>{button(t("common.close"), "secondary", onHide)}{canSignIn(signIn) ? button(t("signIns.problem.again"), "accent", onAgain) : null}</> : null}
 				</div>
