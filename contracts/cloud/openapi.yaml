@@ -3559,7 +3559,9 @@ paths:
         repository a project without one gains becomes its main repository
         (the project is laid out as a workspace from then on); later ones are
         additional repositories, except that a granted repository takes the
-        place of a main one the App does not grant. A repository may be
+        place of a main one the App does not grant, which becomes the first
+        additional repository on its branch (422 validation_error naming the step while
+        Setup or Cleanup steps run in the main repository). A repository may be
         granted through any of the GitHub App's installations, not only the
         main one's. Repositories
         decide what every session checks out, so only the owner of a private orchestrator or an
