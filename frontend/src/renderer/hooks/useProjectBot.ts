@@ -307,8 +307,11 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 		if (!paths.length && !addedRepositories.current.size) return;
 		if (!cloudOrgId) throw new AoError("CLOUD_ORCHESTRATOR_SIGNED_OUT", "Sign in to Orchestrator Cloud first.");
 		// A folder uploaded a moment ago is not in the list this render holds, so read it again.
-		const grants = (await granted.refetch()).data ?? [];
+		const refreshed = await granted.refetch();
+		const grants = refreshed.data ?? [];
 		let { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
+		// Which repository becomes main depends on which ones the App can access: unknown, nothing is added.
+		if (!refreshed.data && !attached.length && paths.length > 1) throw refreshed.error ?? new AoError("CLOUD_GRANTS_UNKNOWN", "Couldn't read which repositories the Orchestrator GitHub App can access. Try again.");
 		for (const repo of attached) {
 			const mine = [...addedRepositories.current].find((url) => sameRepository(repo.url, url));
 			if (!mine || paths.some((url) => sameRepository(repo.url, url))) continue;
