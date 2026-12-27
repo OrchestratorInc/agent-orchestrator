@@ -1907,7 +1907,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					continue;
 				}
 				const activity: ConversationActivity = {
-					kind: "activity", id: `cloud-activity-${key}${activities.has(key) ? `:${event.sequence}` : ""}`, turnId: turnID, sequence: event.sequence, revision: 1,
+					kind: "activity", id: `cloud-activity-${key}:${event.sequence}`, turnId: turnID, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: value.status === "completed" ? "completed" : "running", summary: value.summary,
 					detail: { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined }, createdAt: event.createdAt,
 				};

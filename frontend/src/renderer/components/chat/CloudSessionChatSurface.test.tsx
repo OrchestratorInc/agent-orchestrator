@@ -5737,6 +5737,7 @@ AssertionError: expected refusal telemetry to match
 			expect.objectContaining({ status: "failed", summary: "Reconnecting... 3/5", sequence: 5 }),
 		]);
 		expect(new Set(rows(secondFailure).map((item) => item.id)).size).toBe(2);
+		expect(rows(secondFailure.slice(resumed.length))[0]?.id).toBe(rows(secondFailure)[1]?.id);
 		// Only a provider's retry is kept from the worker's system rows.
 		const other = [...events, base(4, "chat.activity", { turnId: "turn-1", activity: { id: "x", kind: "system", status: "completed", summary: "open ao://x", detail: { event: "other" } } })] as CloudCpClientEvent[];
 		expect(toSnapshot(session, other).items.some((item) => item.kind === "activity" && item.summary === "open ao://x")).toBe(false);
