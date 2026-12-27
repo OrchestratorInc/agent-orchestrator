@@ -6686,6 +6686,7 @@
 	"bots.question.send": "Отправить ответ",
 	"bots.question.pager": "{{current}} из {{total}}",
 	"bots.question.picked": "Выбрано",
+	"bots.question.answered": "Отвечено",
 	"bots.question.skipped": "Пропущено",
 	"bots.question.sendFailed": "Не удалось отправить ответ.",
 	"bots.question.unanswered": "На этот вопрос не ответили.",

@@ -6566,6 +6566,7 @@
 	"bots.question.send": "Enviar resposta",
 	"bots.question.pager": "{{current}} de {{total}}",
 	"bots.question.picked": "Selecionada",
+	"bots.question.answered": "Respondida",
 	"bots.question.skipped": "Ignorada",
 	"bots.question.sendFailed": "Não foi possível enviar a resposta.",
 	"bots.question.unanswered": "Esta pergunta não foi respondida.",

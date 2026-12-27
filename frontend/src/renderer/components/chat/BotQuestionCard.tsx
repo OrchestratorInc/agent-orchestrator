@@ -470,21 +470,31 @@ export function AnsweredQuestions({ activity, harness, content, ending, open = f
 	const shown = content ? questions : questions.slice(0, 1);
 	const question = shown[Math.min(at, shown.length - 1)]!;
 	const stepping = shown.length > 1;
+	const picks = cardPicks(question, content);
+	const answered = !open && picks.picked.length + picks.written.length > 0;
 	return (
 		<section aria-label={t("bots.question.history")} className="flex min-w-0 flex-col gap-1" data-answered-questions="">
 			<AnsweredCard
 				key={question.name}
 				prompt={question.prompt}
 				options={question.options}
-				picks={cardPicks(question, content)}
+				picks={picks}
 				ending={content ? (open ? undefined : t("bots.question.skipped")) : ending}
 				createdAt={activity.createdAt}
 				multi={question.multi}
 				// One card is one message: Copy takes every question in it.
 				copy={stepping ? shown.map((entry) => questionAsChecklist(entry.prompt, entry.options, cardPicks(entry, content), open ? undefined : t("bots.question.skipped"))).join("\n\n") : undefined}
-				footer={stepping || action ? (
+				footer={stepping || action || answered ? (
 					<div className="flex items-center justify-between gap-3 pt-2">
-						<span className="pl-1.5">{stepping ? <PagerDots total={shown.length} at={at} /> : null}</span>
+						<span className="flex items-center gap-2.5 pl-1.5">
+							{stepping ? <PagerDots total={shown.length} at={at} /> : null}
+							{answered ? (
+								<span className="flex h-7 items-center gap-1 text-xs text-muted-foreground">
+									<Check aria-hidden="true" className="size-icon-xs" />
+									{t("bots.question.answered")}
+								</span>
+							) : null}
+						</span>
 						<div className="flex items-center gap-1.5">
 							{action}
 							{stepping ? (
@@ -492,9 +502,11 @@ export function AnsweredQuestions({ activity, harness, content, ending, open = f
 									<Button type="button" variant="secondary" size="sm" className="rounded-md" disabled={at === 0} onClick={() => setAt(at - 1)}>
 										{t("bots.question.back")}
 									</Button>
-									<Button type="button" variant="primary" size="sm" className="rounded-md" disabled={at >= shown.length - 1} onClick={() => setAt(at + 1)}>
-										{t("bots.question.next")}
-									</Button>
+									{at < shown.length - 1 ? (
+										<Button type="button" variant="secondary" size="sm" className="rounded-md" onClick={() => setAt(at + 1)}>
+											{t("bots.question.next")}
+										</Button>
+									) : null}
 								</>
 							) : null}
 						</div>

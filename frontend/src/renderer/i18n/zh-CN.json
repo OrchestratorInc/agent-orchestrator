@@ -6337,6 +6337,7 @@
 	"bots.question.send": "发送回答",
 	"bots.question.pager": "第 {{current}} 个，共 {{total}} 个",
 	"bots.question.picked": "已选择",
+	"bots.question.answered": "已回答",
 	"bots.question.skipped": "已跳过",
 	"bots.question.sendFailed": "无法发送回答。",
 	"bots.question.unanswered": "此问题未得到回答。",

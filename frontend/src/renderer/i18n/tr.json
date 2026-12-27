@@ -7114,6 +7114,7 @@
 	"bots.question.send": "Yanıtı gönder",
 	"bots.question.pager": "{{current}} / {{total}}",
 	"bots.question.picked": "Seçildi",
+	"bots.question.answered": "Yanıtlandı",
 	"bots.question.skipped": "Atlandı",
 	"bots.question.sendFailed": "Yanıt gönderilemedi.",
 	"bots.question.unanswered": "Bu soru yanıtlanmadı.",

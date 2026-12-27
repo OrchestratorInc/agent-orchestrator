@@ -300,7 +300,8 @@ describe("AnsweredQuestions", () => {
 		expect(screen.getByText("And then?")).toBeInTheDocument();
 		expect(screen.getByText("ao-landing").closest("[data-checked]")).not.toBeNull();
 		expect(screen.getByText("alpha")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+		expect(screen.getByText("Answered")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Back" }));
 		expect(screen.getByText("Which repo first?")).toBeInTheDocument();
 	});

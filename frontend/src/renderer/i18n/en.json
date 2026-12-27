@@ -6428,6 +6428,7 @@
 	"bots.question.send": "Send answer",
 	"bots.question.pager": "{{current}} of {{total}}",
 	"bots.question.picked": "Picked",
+	"bots.question.answered": "Answered",
 	"bots.question.skipped": "Skipped",
 	"bots.question.sendFailed": "The answer could not be sent.",
 	"bots.question.unanswered": "This question was not answered.",

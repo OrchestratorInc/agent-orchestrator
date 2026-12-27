@@ -6355,6 +6355,7 @@
 	"bots.question.send": "답변 보내기",
 	"bots.question.pager": "{{current}} / {{total}}",
 	"bots.question.picked": "선택됨",
+	"bots.question.answered": "답변함",
 	"bots.question.skipped": "건너뜀",
 	"bots.question.sendFailed": "답변을 보내지 못했습니다.",
 	"bots.question.unanswered": "이 질문에는 답변하지 않았습니다.",

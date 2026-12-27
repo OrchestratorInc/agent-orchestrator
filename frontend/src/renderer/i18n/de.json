@@ -6355,6 +6355,7 @@
 	"bots.question.send": "Antwort senden",
 	"bots.question.pager": "{{current}} von {{total}}",
 	"bots.question.picked": "Ausgewählt",
+	"bots.question.answered": "Beantwortet",
 	"bots.question.skipped": "Übersprungen",
 	"bots.question.sendFailed": "Die Antwort konnte nicht gesendet werden.",
 	"bots.question.unanswered": "Diese Frage wurde nicht beantwortet.",
