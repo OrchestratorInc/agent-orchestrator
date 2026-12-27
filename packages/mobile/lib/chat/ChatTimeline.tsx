@@ -56,7 +56,7 @@ import { type Join, type Joins, joinsBetween, joinsWithin } from "./bubbleRuns";
 import { NewMessagesLine } from "./NewMessagesLine";
 import { firstNewReplyId, type ReadingVisit } from "./newMessages";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
+import { accountFailure, isBareOrchestratorTurn, isLongAnswer, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
 import { RenderFrame } from "./RenderFrame";
 import { useCloudChat } from "./cloudRenderSource";
@@ -1584,7 +1584,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	onRoomBlank?(blank: number): void;
 }) {
 	const styles = useThemedStyles(makeStyles);
-	const { on: orchestratorOn } = useOrchestratorChat();
+	const { on: orchestratorOn, orchestrator: orchestratorChat } = useOrchestratorChat();
 	// Where the sent message sits in the turn, measured, so the room starts at it.
 	const [placed, setPlaced] = useState<{ send: number; y: number } | undefined>(undefined);
 	// Laid out with the turn, so what fills it in moves nothing below or above.
@@ -1667,7 +1667,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const told = bubbles && !joinBelow ? orchestratorMessageOf(last) : undefined;
 		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
-	const partition = partitionTurnItems(items, group.turn, group.replyStart);
+	const partition = partitionTurnItems(items, group.turn, group.replyStart, orchestratorChat ? isLongAnswer : undefined);
 	if (bubbles) {
 		const said = items.filter((item) => saidInOrchestratorChat(item) && !startedWorkerOf(item));
 		const workers = items.flatMap((item) => startedWorkerOf(item) ?? []);

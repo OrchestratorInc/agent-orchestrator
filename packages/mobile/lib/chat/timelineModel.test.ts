@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isLongAnswer } from "./orchestratorChat";
 import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, carriedTurns, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, nextPageSeams, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
@@ -348,6 +349,15 @@ describe("partitionTurnItems", () => {
 		const parts = groupConversationByTurn(value).map((group) => partitionTurnItems(group.items, group.turn, group.replyStart)!);
 		expect(parts.map((part) => ids(part.final))).toEqual([["start", "end"], ["second-start", "second-end"]]);
 		expect(parts.map((part) => ids(part.work))).toEqual([["note", "tool"], []]);
+	});
+
+	it("keeps an orchestrator's long answer beside the short line that closes the turn", () => {
+		const answer = "Two of the nine exports stopped after the schema change, because the mapping still named the old column. ".repeat(3);
+		const items = [message("u", 1, "user", "go"), message("note", 2, "assistant", "Looking"), message("answer", 3, "assistant", answer), activity("post", 4), message("done", 5, "assistant", "Posted.")];
+		const part = partitionTurnItems(items, turn("completed"), undefined, isLongAnswer)!;
+		expect(ids(part.work)).toEqual(["note", "post"]);
+		expect(ids(part.final)).toEqual(["answer", "done"]);
+		expect(ids(partitionTurnItems(items, turn("completed"))!.final)).toEqual(["done"]);
 	});
 
 	it("keeps a running turn's work inline with no final reply", () => {

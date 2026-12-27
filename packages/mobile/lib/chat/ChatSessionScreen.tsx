@@ -937,6 +937,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const orchestratorChat = useMemo(() => ({
 		on: orchestratorOn,
 		v2: Boolean(orchestratorLink) && orchestratorV2,
+		orchestrator: Boolean(orchestratorLink),
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		hadOrchestrator: orchestratorOn && !orchestratorV2 && Boolean(orchestratorLink?.identity),

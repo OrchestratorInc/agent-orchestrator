@@ -323,10 +323,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const orchestratorChat = useMemo(() => ({
 		on: orchestratorOn,
 		v2: faceName !== undefined,
+		orchestrator: session?.kind === "orchestrator",
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		settingUp,
-	}), [faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
+	}), [faceCharacter, faceLook, faceName, orchestratorOn, scheme, session?.kind, settingUp]);
 	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
 	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;

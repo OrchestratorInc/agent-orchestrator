@@ -545,7 +545,7 @@ function settledActivityStatus(state: ConversationTurn["state"]): ConversationAc
  * settles the work folds behind "Worked for", leaving the final reply and any
  * notices visible. Queued turns (and turns with no daemon record) stay flat.
  */
-export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined, replyStart?: number): TurnItemPartition | undefined {
+export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined, replyStart?: number, keepsReply: (item: ConversationItem) => boolean = () => false): TurnItemPartition | undefined {
 	if (!turn || turn.state === "queued") return undefined;
 	const settled = turn.state !== "running";
 	const visible = items.filter((item) => !isEmptyAssistantPlaceholder(item));
@@ -564,9 +564,10 @@ export function partitionTurnItems(items: ConversationItem[], turn: Conversation
 			break;
 		}
 	}
+	const answers = rest.filter(keepsReply);
 	const notices = rest.filter(isNoticeItem);
-	const work = rest.filter((item) => !isNoticeItem(item) && !rendersNothing(item));
-	return { settled, prompt, work, notices, final };
+	const work = rest.filter((item) => !isNoticeItem(item) && !rendersNothing(item) && !answers.includes(item));
+	return { settled, prompt, work, notices, final: [...answers, ...final] };
 }
 
 /**

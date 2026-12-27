@@ -13,6 +13,7 @@ import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../sha
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
+import { isLongReply } from "../../../shared/chat/long-reply";
 import { answeredQuestionRequestId, isHumanSteer } from "./timelineModel";
 import type { ControllerState, ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
@@ -118,6 +119,8 @@ function withoutTag(item: ConversationItem): ConversationItem {
 	untagged.set(item, shown);
 	return shown;
 }
+
+export const isLongAnswer = (item: ConversationItem) => isLongReply(item) && !isDigestReply(item);
 
 /** A pull request event, or another action AO sends as itself: it reads as what it is, never as a wake. */
 function isSentAutomation(item: ConversationItem): boolean {
