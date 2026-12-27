@@ -193,6 +193,7 @@ describe("SubagentPanel", () => {
 			models: [
 				{ id: "claude-opus-5-6", displayName: "Claude Opus 5.6", default: true },
 				{ id: "claude-sonnet-5-6", displayName: "Claude Sonnet 5.6", default: false },
+				{ id: "sonnet", displayName: "Sonnet 4.6", default: false },
 			],
 		});
 		const composer = within(screen.getByTestId("subagent-read-only-composer"));

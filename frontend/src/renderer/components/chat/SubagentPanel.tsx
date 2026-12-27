@@ -352,10 +352,15 @@ function SubagentConversation({
 	const ranModelLabel = useMemo(() => {
 		if (!ranModel) return undefined;
 		const catalog = childHarness === modelsHarness ? models : NO_MODELS;
-		const listed = catalog.find((model) => (ranModel === "default" ? model.default : model.id === ranModel));
-		// A family alias such as "haiku" can run an older model, so it is never given a version.
-		return agentModelDisplayLabel(childHarness, listed?.displayName ?? readableModelLabel(ranModel));
-	}, [childHarness, modelsHarness, models, ranModel]);
+		if (ranModel === "default") {
+			const listed = catalog.find((model) => model.default)?.displayName;
+			return listed ? agentModelDisplayLabel(childHarness, listed) : t("agentSwitch.defaultModel");
+		}
+		// A family alias such as "haiku" can run an older model than today's list names, so it gets no version.
+		const alias = !/\d/.test(ranModel.replace(/\[.*$/, ""));
+		const listed = alias ? undefined : catalog.find((model) => model.id === ranModel)?.displayName;
+		return agentModelDisplayLabel(childHarness, listed ?? readableModelLabel(ranModel));
+	}, [childHarness, modelsHarness, models, ranModel, t]);
 	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
