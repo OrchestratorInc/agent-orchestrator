@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +27,132 @@ function renderCombobox(
 
 describe("AgentModelCombobox", () => {
 	beforeEach(() => window.localStorage.clear());
+
+	describe.each(["local", "cloud"])("%s model search", (scope) => {
+		const cloud = scope === "cloud";
+		const models = [
+			{ id: "alpha-old", label: "Alpha Old", unavailableReason: "Unavailable", requiresVersion: cloud ? undefined : "2.1.280" },
+			{ id: "alpha-new", label: "Alpha New" },
+			{ id: "alpha-last", label: "Alpha Last" },
+			{ id: "beta", label: "Beta" },
+			{ id: "gamma", label: "Gamma" },
+		];
+		const props = {
+			"aria-label": "Worker model",
+			value: "",
+			agentId: "claude-code",
+			hostId: cloud ? undefined : "device",
+			models,
+			compact: cloud,
+			allowCustom: cloud,
+		};
+
+		it("skips unavailable matches and adjacent actions for arrows and Enter", async () => {
+			const user = userEvent.setup();
+			const { onChange } = renderCombobox(models, props);
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "alpha");
+			expect(screen.getByRole("menuitem", { name: /Alpha Old/ })).toHaveAttribute("aria-disabled", "true");
+			await user.keyboard("{ArrowDown}");
+			expect(screen.getByRole("menuitem", { name: "Alpha New" })).toHaveFocus();
+			await user.keyboard("{ArrowUp}");
+			expect(search).toHaveFocus();
+			await user.keyboard("{ArrowUp}");
+			expect(screen.getByRole("menuitem", { name: "Alpha Last" })).toHaveFocus();
+			await user.tab({ shift: true });
+			expect(search).toHaveFocus();
+			fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+			expect(onChange).not.toHaveBeenCalled();
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("alpha-new");
+		});
+
+		it("keeps all-disabled results inert and recovers after filtering and a catalog change", async () => {
+			const user = userEvent.setup();
+			const { onChange, onCustom, rerender } = renderCombobox(models, props);
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "alpha-old");
+			await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+			expect(search).toHaveFocus();
+			expect(onChange).not.toHaveBeenCalled();
+			expect(onCustom).not.toHaveBeenCalled();
+			await user.clear(search);
+			await user.type(search, "alpha");
+			await user.keyboard("{ArrowDown}");
+			const disabled = [models[0], { ...models[1], unavailableReason: "Offline" }];
+			rerender(<AgentModelCombobox {...props} models={disabled} onChange={onChange} onCustom={onCustom} />);
+			expect(search).toHaveFocus();
+			expect(search).toHaveValue("alpha");
+			fireEvent.pointerOut(screen.getByRole("menuitem", { name: /Alpha Old/ }), {
+				pointerType: "mouse",
+				relatedTarget: screen.getByRole("menu"),
+			});
+			expect(search).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(onChange).not.toHaveBeenCalled();
+			rerender(<AgentModelCombobox {...props} models={[models[2]]} onChange={onChange} onCustom={onCustom} />);
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("alpha-last");
+		});
+
+		it("keeps refresh separate from Enter and retries after a synchronous failure", async () => {
+			const user = userEvent.setup();
+			const onRefresh = vi.fn().mockImplementationOnce(() => { throw new Error("Offline"); });
+			const { onChange, onCustom } = renderCombobox(models, { ...props, onRefresh });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "missing");
+			await user.tab();
+			expect(screen.getByRole("menuitem", { name: "Refresh models" })).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(screen.getByRole("menuitem", { name: "Retry refresh" })).toBeVisible();
+			await user.keyboard("{ArrowDown}");
+			expect(screen.getByRole("menuitem", { name: "Retry refresh" })).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+			await user.click(search);
+			await user.keyboard("{Enter}");
+			expect(onRefresh).toHaveBeenCalledTimes(2);
+			expect(onChange).not.toHaveBeenCalled();
+			if (cloud) expect(onCustom).toHaveBeenCalledExactlyOnceWith("missing");
+			else expect(onCustom).not.toHaveBeenCalled();
+		});
+
+		it("isolates pending refreshes when switching scopes and ignores the old rejection", async () => {
+			const user = userEvent.setup();
+			const old = Promise.withResolvers<void>();
+			const next = Promise.withResolvers<void>();
+			const picker = (environment: string, request: Promise<void>) => (
+				<AgentModelCombobox
+					{...props}
+					allowCustom={environment === "cloud"}
+					hostId={environment === "local" ? "device" : undefined}
+					onChange={vi.fn()}
+					onCustom={vi.fn()}
+					onRefresh={() => request}
+				/>
+			);
+			const { rerender } = render(picker(scope, old.promise));
+			const open = async () => {
+				await user.click(screen.getByRole("button", { name: "Worker model" }));
+				const search = screen.getByRole("searchbox");
+				expect(search).toHaveValue("");
+				await user.type(search, "missing");
+				await user.click(screen.getByRole("menuitem", { name: "Refresh models" }));
+			};
+			await open();
+			rerender(picker(cloud ? "local" : "cloud", next.promise));
+			expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+			await open();
+			await act(async () => old.reject(new Error("Previous scope failed")));
+			expect(screen.queryByText("Retry refresh")).not.toBeInTheDocument();
+			expect(screen.getByRole("menuitem", { name: /Refreshing/ })).toHaveAttribute("aria-disabled", "true");
+			await act(async () => next.resolve());
+			expect(screen.getByRole("menuitem", { name: "Refresh models" })).not.toHaveAttribute("aria-disabled");
+		});
+	});
 
 	it("shows resolved effort beside the model and keeps effort in the menu", async () => {
 		function Picker() {
