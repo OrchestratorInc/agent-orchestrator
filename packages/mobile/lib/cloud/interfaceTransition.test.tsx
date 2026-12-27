@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useCloudTurnRecovery } from "./useCloudTurnRecovery";
 import { daemonInterfaceTransitionBackend } from "../session/interfaceTransitionBackend";
+import type { PendingAgentSwitch } from "../agentSwitch";
 import type { ServerConfig } from "../config";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -408,9 +409,9 @@ describe("a cloud switch's handoff to the new interface", () => {
 
 describe("resuming the held Cloud turn", () => {
 	const pick = { harness: "codex", model: "next", modelLabel: "Next" };
-	const client = { resumeAgentUsageLimit: vi.fn(), setAgentUsageLimitAutoResume: vi.fn() };
+	const client = { resumeAgentUsageLimit: vi.fn(), setAgentUsageLimitAutoResume: vi.fn().mockResolvedValue({ sessionId: "s1" }) };
 	const refresh = vi.fn(async () => {});
-	const start = vi.fn(async () => {});
+	const start = vi.fn(async (_pick: PendingAgentSwitch, _stillHeld: () => boolean) => {});
 	const shareModel = vi.fn(async () => {});
 	let renderer: ReactTestRenderer;
 	let recovery: ReturnType<typeof useCloudTurnRecovery>;
@@ -437,6 +438,53 @@ describe("resuming the held Cloud turn", () => {
 		expect(client.resumeAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org", "s1", "turn");
 	});
 
+	it("waits for schedule cancellation before waking and drops the wake if the hold changed", async () => {
+		const save = Promise.withResolvers<void>();
+		const cancel = Promise.withResolvers<void>();
+		shareModel.mockReturnValueOnce(save.promise);
+		client.setAgentUsageLimitAutoResume.mockReturnValueOnce(cancel.promise);
+		act(() => { renderer = create(<Held />); });
+		const waking = recovery!.resume("turn");
+		const stopping = recovery!.setAutoResume("turn", false);
+		await act(async () => save.resolve());
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+		act(() => renderer.update(<Held heldAt="later" />));
+		await act(async () => { cancel.resolve(); await Promise.all([stopping, waking]); });
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+	});
+
+	it("does not send a cancellation behind a dispatched wake", async () => {
+		const wake = Promise.withResolvers<void>();
+		client.resumeAgentUsageLimit.mockReturnValueOnce(wake.promise);
+		act(() => { renderer = create(<Held />); });
+		const waking = recovery!.resume("turn");
+		await act(async () => { await Promise.resolve(); });
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledOnce();
+		await expect(recovery!.setAutoResume("turn", false)).rejects.toThrow(/already resuming/i);
+		expect(client.setAgentUsageLimitAutoResume).not.toHaveBeenCalled();
+		await act(async () => {
+			wake.reject(new Error("Wake refused"));
+			await expect(waking).rejects.toThrow("Wake refused");
+		});
+		await recovery!.setAutoResume("turn", false);
+		expect(client.setAgentUsageLimitAutoResume).toHaveBeenCalledExactlyOnceWith("org", "s1", "turn", false);
+	});
+
+	it("invalidates the switch before dispatch when the hold changes during model lookup", async () => {
+		const catalog = Promise.withResolvers<void>();
+		start.mockImplementationOnce(async (_, stillHeld) => {
+			expect(stillHeld()).toBe(true);
+			await catalog.promise;
+			expect(stillHeld()).toBe(false);
+		});
+		act(() => { renderer = create(<Held chosen />); });
+		const waking = recovery!.resume("turn");
+		act(() => renderer.update(<Held chosen heldAt="later" />));
+		await act(async () => { catalog.resolve(); await waking; });
+		expect(start).toHaveBeenCalledOnce();
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+	});
+
 	it("checks the session choice before resuming a restored turn", async () => {
 		act(() => { renderer = create(<Held restored />); });
 		expect(recovery?.useSessionSettings).toBe(true);
@@ -459,7 +507,7 @@ describe("resuming the held Cloud turn", () => {
 		start.mockReturnValueOnce(started.promise);
 		let result!: Promise<void>;
 		act(() => { result = recovery!.resume("turn"); void recovery!.resume("turn"); });
-		expect(start).toHaveBeenCalledExactlyOnceWith(pick);
+		expect(start).toHaveBeenCalledExactlyOnceWith(pick, expect.any(Function));
 		await act(async () => { renderer.update(<Held switching />); started.resolve(); });
 		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
 		await act(async () => renderer.update(<Held harness="codex" />));

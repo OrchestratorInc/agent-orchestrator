@@ -545,10 +545,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		switchPick.current = switchAgents?.some((agent) => agent.id === pendingSwitch?.harness) ? pendingSwitch : undefined;
 		return () => { switchPick.current = undefined; };
 	}, [pendingSwitch, switchAgents]);
-	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch) => {
+	const startAgentSwitch = useCallback(async (pick: PendingAgentSwitch, stillHeld?: () => boolean) => {
 		try {
 			const model = requestedSwitchModel(pick.model);
 			const catalog = model && orgId ? await agentModelCatalog(client, orgId, pick.harness).catch(() => undefined) : undefined;
+			if (stillHeld && !stillHeld()) return;
 			const unavailable = catalog && cloudCatalogModels(catalog).find((item) => item.id === model)?.unavailableReason;
 			if (unavailable) throw new Error(unavailable);
 			if (switchPick.current !== pick || accountGeneration !== catalogAccount()) throw new Error("Check the selected agent and try again.");

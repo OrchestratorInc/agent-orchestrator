@@ -1101,12 +1101,30 @@ describe("a shared session's owner-set settings", () => {
 		const client = withSettings();
 		await open(client);
 		await settle();
-		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "sonnet", mode: "standard" } })));
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "sonnet", mode: "standard", approvalMode: "default" } })));
 		await chat.shareModelForResume();
-		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "another-device", mode: "standard" } })));
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "another-device", mode: "standard", approvalMode: "default" } })));
 		await expect(chat.shareModelForResume()).rejects.toThrow(/shared model changed/i);
 		expect(chat.snapshot?.modelNeedsConfirmation).toBe(true);
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("waits for a successful Plan save and never republishes older policy on Resume", async () => {
+		const client = withSettings();
+		const save = Promise.withResolvers<object>();
+		client.setSessionChatSettings.mockReturnValueOnce(save.promise);
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original", mode: "standard" } })));
+		await act(async () => chat.chooseSettings({ model: "local", plan: true }));
+		const resumed = vi.fn();
+		const waiting = chat.shareModelForResume().then(resumed);
+		await act(async () => { await Promise.resolve(); });
+		expect(resumed).not.toHaveBeenCalled();
+		await act(async () => { save.resolve({ chatSettings: { model: "local", mode: "read-only" } }); await waiting; });
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "local", mode: "read-only" });
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps a failed Plan change pending when Resume saved only the model", async () => {
@@ -1829,6 +1847,24 @@ describe("the owner's permission mode across devices", () => {
 		await act(async () => { await chat.refresh(); });
 		await act(async () => { sent = chat.send("again"); await vi.advanceTimersByTimeAsync(0); await sent; });
 		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it("resumes a held turn on Cloud's model after changing only approval on this phone", async () => {
+		keep({ model: "phone", approvalMode: "auto", plan: true });
+		const client = owner();
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, currentModel: "shared",
+			agentUsageLimit: { turnId: "t9", heldAt: "first", autoResume: false } } });
+		await start(client);
+		await show(live({ model: "shared", mode: "standard" }));
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		await act(async () => chat.chooseSettings({ ...chat.settings, approvalMode: "accept-edits" }));
+		await settle();
+		expect(chat.resumeModel).toBeUndefined();
+		await act(async () => chat.shareModelForResume());
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", {
+			model: "shared", mode: "standard", approvalMode: "accept-edits",
+		});
 	});
 
 	it("keeps a model just saved when the mode is changed before Cloud's settings are read again", async () => {
