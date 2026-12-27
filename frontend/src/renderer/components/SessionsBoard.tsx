@@ -76,6 +76,10 @@ import {
 /** Focus here keeps Cmd/Ctrl+F for itself (its own find, or plain text editing). */
 const BOARD_FIND_YIELDS_TO = "[role='dialog'], input, textarea, [contenteditable='true'], [role='textbox'], .xterm, .terminal-surface, .monaco-editor, .cm-editor, iframe, webview, [data-chat-find-scope], [data-chat-find-surface]";
 
+/** The session opened from a board, per history entry; null when the mouse opened it, so no card lights up on return. */
+const openedSessions = new Map<string, string | null>();
+const historyEntryKey = (): string => window.history.state?.__TSR_key ?? "";
+
 type SessionsBoardProps = {
 	/** When set, the board shows only this project's sessions. */
 	projectId?: string;
@@ -233,6 +237,17 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const deferredQuery = useDeferredValue(searchQuery);
 	const deferredSearchQuery = searchQuery === "" ? "" : deferredQuery;
 	const boardRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const sessionId = openedSessions.get(historyEntryKey());
+		if (sessionId === undefined) return;
+		const frame = requestAnimationFrame(() => {
+			if (document.activeElement !== document.body) return;
+			const board = boardRef.current;
+			const card = sessionId === null ? null : board?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(sessionId)}"] > button`);
+			(card ?? board?.querySelector("h1"))?.focus();
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [scopeKey]);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const searching = boardSearchTokens(deferredSearchQuery).length > 0;
 	const visibleBoardSessions = filterBoardSessions(boardSessions, deferredSearchQuery);
@@ -299,6 +314,8 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 	const activeScopeRef = useRef(scopeKey);
 	activeScopeRef.current = scopeKey;
 	const openSession = useCallback((session: WorkspaceSession) => {
+		const card = document.activeElement?.closest<HTMLElement>("[data-session-id]");
+		openedSessions.set(historyEntryKey(), card?.dataset.sessionId === session.id ? session.id : null);
 		if (session.kind === "worker") recordManualWorkerOpen(session.id, hostId);
 		void navigate(sessionNavigateTarget(session.workspaceId, session.id, hostId));
 	}, [navigate, hostId]);
@@ -377,6 +394,8 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 				data-telemetry-zone="board.topbar"
 				lead={showWelcome ? undefined : (
 					<PageTopbarTitle
+						as="h1"
+						tabIndex={-1}
 						data-testid="board-topbar-label"
 					>
 						{boardLabel}

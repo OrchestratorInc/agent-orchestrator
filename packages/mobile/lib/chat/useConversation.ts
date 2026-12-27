@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
 import { sessionUpdateRefreshesChat } from "../../../shared/chat/conversation-refresh";
@@ -53,6 +54,7 @@ import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCa
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
 import { sameJson } from "../keepUnchanged";
+import { CONTINUE_STOPPED_TURN_PROMPT } from "./turnRetry";
 import { MachineUnreachableError } from "../machineConnection";
 
 /** A send stopped because the chat it started in was left while it got ready. */
@@ -142,6 +144,7 @@ export type ConversationAction =
 	| "compact"
 	| "rollback"
 	| "retry"
+	| "continue"
 	| "autoResume"
 	| "edit"
 	| "settings"
@@ -185,7 +188,8 @@ export type MobileConversation = {
 	actionError?: string;
 	actionErrors: Partial<Record<ConversationAction, string>>;
 	actionCodes: Partial<Record<ConversationAction, string>>;
-	refresh(): Promise<void>;
+	/** Reads the conversation again. False when the machine did not answer. */
+	refresh(): Promise<boolean>;
 	loadOlder(): Promise<void>;
 	/**
 	 * `ifMissing` loads only when this chat has no catalog of its own yet: the
@@ -211,6 +215,8 @@ export type MobileConversation = {
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
+	/** A message that only reacts to another. It keeps no retry record: one that fails is taken back. */
+	react(emoji: string, excerpt: ChatExcerpt): Promise<void>;
 	steer(text: string, id?: string, typed?: string, orSend?: boolean): Promise<string>;
 	promoteQueuedTurn(turnId: string): Promise<void>;
 	cancelQueuedTurn(turnId: string): Promise<void>;
@@ -221,6 +227,8 @@ export type MobileConversation = {
 	rollback(turnId: string): Promise<number>;
 	/** Sends a failed turn's prompt again now. */
 	retryTurn(turnId: string): Promise<void>;
+	/** Asks the agent to carry on with the turn the person stopped. */
+	continueTurn(turnId: string): Promise<void>;
 	/** Asks the daemon to send a usage-limited prompt again at the reset, or stops it. */
 	setTurnAutoResume(turnId: string, enabled: boolean): Promise<void>;
 	/** Retry an uncertain edit with the same `clientMessageId`; the daemon will not branch it twice. */
@@ -396,7 +404,7 @@ export function useMobileConversation(
 	const boardReplyAtRef = useRef(options?.boardReplyAt);
 	boardReplyAtRef.current = options?.boardReplyAt;
 	// The newest `refresh`, for reads scheduled outside it.
-	const refreshRef = useRef<() => Promise<void>>(async () => {});
+	const refreshRef = useRef<() => Promise<boolean>>(async () => false);
 	const scheduleQuietRetry = useCallback(() => {
 		if (quietRetryTimer.current) return;
 		quietRetryTimer.current = setTimeout(() => {
@@ -411,7 +419,7 @@ export function useMobileConversation(
 	// the pages and is cleared once the change is on screen.
 	const refreshCost = useRef(0);
 	const shownFrom = useRef<number | null>(null);
-	const refreshQueue = useRef(createRefreshQueue()).current;
+	const refreshQueue = useRef(createRefreshQueue<boolean>()).current;
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
 	// The agent the chat runs, for a retried switch's send (see deliver).
@@ -461,17 +469,17 @@ export function useMobileConversation(
 	}, [cacheKey, snapshotHarness]);
 
 	const refresh = useCallback(async () => {
-		if (!cfg) return;
+		if (!cfg) return false;
 		// One read at a time, at most one more queued (see refreshQueue): every
 		// answer is shown, where a newer request used to discard the older one's.
 		// On a slow link that left the transcript still for the whole reply.
-		await refreshQueue.run(async (isCurrent) => {
+		const answered = await refreshQueue.run(async (isCurrent) => {
 			const replyAtSent = boardReplyAtRef.current ?? undefined;
 			try {
 				const live = options?.reviewId
 					? await getReviewerConversationPage(cfg, options.reviewId)
 					: await getConversationPage(cfg, sessionId);
-				if (!mounted.current || !isCurrent()) return;
+				if (!mounted.current || !isCurrent()) return false;
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
 				cacheConversationPages(conversationPageCache, cacheKey, old, next);
@@ -502,8 +510,9 @@ export function useMobileConversation(
 				setUnavailable(undefined);
 				setError(undefined);
 				setErrorUnreachable(false);
+				return true;
 			} catch (cause) {
-				if (!mounted.current || !isCurrent()) return;
+				if (!mounted.current || !isCurrent()) return false;
 				// A machine that did not answer is the connection's news, not the
 				// conversation's: on a screen that shows the machine's status
 				// (`quietUnanswered`), with the transcript on screen the read stays
@@ -528,21 +537,23 @@ export function useMobileConversation(
 							setError(undefined);
 							setErrorUnreachable(false);
 						}
-						return;
+						return false;
 					}
 					// The board still hears the machine, so its status line stays hidden:
 					// reads that keep failing are this chat's problem, and are said.
 					quietFailures.current += 1;
-					if (quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return;
+					if (quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return false;
 				}
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
 				setErrorUnreachable(unanswered && !classified.permanent);
 				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
 				else setError(classified.message);
+				return !unanswered;
 			} finally {
 				if (mounted.current && isCurrent()) setLoading(false);
 			}
 		});
+		return answered ?? false;
 	}, [cacheKey, cfg, options?.reviewId, refreshQueue, scheduleQuietRetry, sessionId]);
 	refreshRef.current = refresh;
 
@@ -941,7 +952,7 @@ export function useMobileConversation(
 					// A record that cannot be cleared keeps the banner instead: it would block the next send.
 					if (via && status === "missing" && await clearPendingSend(pendingKey, pending.id).then(() => true, () => false)) {
 						setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
-						throw new Error(message);
+						throw new AoError("BOT_MENTION_REFUSED", message);
 					}
 				}
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
@@ -1119,6 +1130,10 @@ export function useMobileConversation(
 		// Plain text only: one with files or quotes cannot come back whole.
 		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: retriedDraft(discarded) });
 	}, [pendingKey, pendingSends]);
+	const react = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
+		await trackMessageSent("chat", () => withConnection((c) => sendConversationMessage(c, sessionId, { text: emoji, clientMessageId: clientMessageId(), excerpts: [excerpt] })));
+		await refresh().catch(() => {});
+	}, [refresh, sessionId, withConnection]);
 	const acknowledgeSend = useCallback(async (id: string) => {
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
@@ -1197,6 +1212,22 @@ export function useMobileConversation(
 		(turnId: string) => runAction("retry", () => withConnection((c) => retryConversationTurn(c, sessionId, turnId)), false, false),
 		[withConnection, runAction, sessionId],
 	);
+	// One id per stopped turn for as long as the chat offers to continue it, so no second tap continues it twice.
+	const continueIntent = useRef<{ key: string; id: string }>(undefined);
+	const continuable = snapshot ? `${sessionId}:${snapshot.continueTurnId ?? ""}` : undefined;
+	useEffect(() => {
+		if (continuable && continueIntent.current?.key !== continuable) continueIntent.current = undefined;
+	}, [continuable]);
+	const continueTurn = useCallback(async (turnId: string) => {
+		const key = `${sessionId}:${turnId}`;
+		if (continueIntent.current?.key !== key) continueIntent.current = { key, id: clientMessageId() };
+		const { id } = continueIntent.current;
+		const stillHere = sameVisit();
+		await runAction("continue", () => withConnection((c) => {
+			stillHere();
+			return sendConversationMessage(c, sessionId, { text: CONTINUE_STOPPED_TURN_PROMPT, clientMessageId: id, continuation: true });
+		}), false, false);
+	}, [withConnection, runAction, sameVisit, sessionId]);
 	const setTurnAutoResume = useCallback(
 		(turnId: string, enabled: boolean) =>
 			runAction("autoResume", () => withConnection((c) => setConversationTurnAutoResume(c, sessionId, turnId, enabled)), false, false),
@@ -1309,6 +1340,7 @@ export function useMobileConversation(
 		retrySend,
 		discardSend,
 		acknowledgeSend,
+		react,
 		steer,
 		promoteQueuedTurn,
 		cancelQueuedTurn,
@@ -1318,6 +1350,7 @@ export function useMobileConversation(
 		compact,
 		rollback,
 		retryTurn,
+		continueTurn,
 		setTurnAutoResume,
 		editMessage,
 		chooseSettings,

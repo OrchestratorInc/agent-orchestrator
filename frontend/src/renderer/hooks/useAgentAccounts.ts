@@ -1,12 +1,12 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, replaceEqualDeep, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
-import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import type { AgentReadinessSnapshot } from "./useAgentReadinessQuery";
-import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
+import type { HostId } from "../lib/hosts";
+import { agentAccountsQueryKeyFor, refreshAccountQueries, remoteHost } from "../lib/account-queries";
+import { agentReadinessQueryKeyForHost, cacheAgentReadiness, ensureAgentReadiness, type AgentReadiness, type AgentReadinessSnapshot } from "./useAgentReadinessQuery";
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
@@ -20,14 +20,10 @@ export type AgentAccountApiKeyProvider = components["schemas"]["ControllersAddAg
 export type AgentAccountLimitWindow = components["schemas"]["AgentAccountLimitWindow"];
 export type AgentAccountLogin = components["schemas"]["StartAgentAccountLoginResponse"];
 
-export const agentAccountsQueryKey = ["agent-accounts"] as const;
-const remoteHost = (hostId?: HostId) => (hostId && hostId !== LOCAL_HOST ? hostId : undefined);
-export const agentAccountsQueryKeyFor = (hostId?: HostId) => {
-	const host = remoteHost(hostId);
-	return host ? [...agentAccountsQueryKey, "host", host] : agentAccountsQueryKey;
-};
+export { agentAccountsQueryKey, agentAccountsQueryKeyFor } from "../lib/account-queries";
 const usageQueryKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "usage"];
-const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session", sessionId];
+const sessionBindingsKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session"];
+const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...sessionBindingsKey(hostId), sessionId];
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
 /** The harness whose CLI each account provider signs in. */
@@ -49,15 +45,29 @@ function unwrap<T>({ data, error }: { data?: T; error?: unknown }): T {
 	return data as T;
 }
 
-export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cached = false) {
-	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { params: { query: refresh ? { refresh: true } : cached ? { cached: true } : {} } }))?.accounts ?? [];
+export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cached = false, signal?: AbortSignal) {
+	return unwrap(await client(hostId).GET("/api/v1/agents/accounts", { params: { query: refresh ? { refresh: true } : cached ? { cached: true } : {} }, signal }))?.accounts ?? [];
+}
+
+export async function refreshAgentAccounts(queryClient: QueryClient, hostId?: HostId) {
+	const queryKey = agentAccountsQueryKeyFor(hostId);
+	await queryClient.cancelQueries({ queryKey, exact: true });
+	try {
+		return await queryClient.fetchQuery({
+			queryKey, staleTime: 0, retry: false,
+			queryFn: ({ signal }) => fetchAgentAccounts(true, hostId, false, signal),
+		});
+	} catch (error) {
+		if (!isCancelledError(error)) throw error;
+		return undefined;
+	}
 }
 
 /** Every account with its limits. The daemon reuses a reading for five minutes. */
 export function useAgentAccounts(enabled = true, hostId?: HostId) {
 	return useQuery({
 		queryKey: agentAccountsQueryKeyFor(hostId),
-		queryFn: () => fetchAgentAccounts(false, hostId, true),
+		queryFn: ({ signal }) => fetchAgentAccounts(false, hostId, true, signal),
 		refetchInterval: (query) => query.state.data?.some((account) => account.refreshing) ? 2_000 : 60_000,
 		refetchOnWindowFocus: true,
 		enabled,
@@ -156,18 +166,17 @@ export function describeAccountProblem(account: Pick<AgentAccount, "problem" | "
 }
 
 /** Names an account by id in status text, such as "Moved from … to …". */
+export function agentAccountLabelById(accounts: AgentAccount[] | undefined, id: string | undefined, t: TFunction) {
+	const account = accounts?.find((candidate) => candidate.id === id);
+	if (!account || !accounts) return t("settings.agentAccounts.removedAccount");
+	const peers = oneRowPerLogin(accounts.filter((candidate) => candidate.provider === account.provider), account.id);
+	return agentAccountLabel(account, peers, t);
+}
+
 export function useAgentAccountLabel(enabled = true, hostId?: HostId) {
 	const { t } = useTranslation();
 	const accounts = useAgentAccounts(enabled, hostId);
-	return (id: string | undefined) => {
-		const account = accounts.data?.find((candidate) => candidate.id === id);
-		if (!account) return t("settings.agentAccounts.removedAccount");
-		const peers = oneRowPerLogin(
-			(accounts.data ?? []).filter((candidate) => candidate.provider === account.provider),
-			account.id,
-		);
-		return agentAccountLabel(account, peers, t);
-	};
+	return (id: string | undefined) => agentAccountLabelById(accounts.data, id, t);
 }
 
 export function useAgentAccountUsage(days = 30, hostId?: HostId) {
@@ -179,33 +188,80 @@ export function useAgentAccountUsage(days = 30, hostId?: HostId) {
 }
 
 /** The account a session runs on, for each provider. */
-export async function fetchSessionAgentAccounts(sessionId: string, hostId?: HostId) {
-	return unwrap(await client(hostId).GET("/api/v1/agents/accounts/sessions/{sessionId}", { params: { path: { sessionId } } })) ?? {};
+export async function fetchSessionAgentAccounts(sessionId: string, hostId?: HostId, signal?: AbortSignal) {
+	return unwrap(await client(hostId).GET("/api/v1/agents/accounts/sessions/{sessionId}", { params: { path: { sessionId } }, signal })) ?? {};
 }
 
 export function useSessionAgentAccounts(sessionId: string | undefined, hostId?: HostId) {
 	return useQuery({
 		queryKey: sessionAccountsKey(sessionId ?? "", hostId),
 		enabled: Boolean(sessionId),
-		queryFn: () => fetchSessionAgentAccounts(sessionId ?? "", hostId),
+		queryFn: ({ signal }) => fetchSessionAgentAccounts(sessionId ?? "", hostId, signal),
 	});
 }
 
+const loginChecks = new WeakMap<object, Partial<Record<AgentAccountProvider, Promise<unknown>>>>();
+
 export function useAgentAccountActions(hostId?: HostId) {
 	const queryClient = useQueryClient();
-	const setAccounts = (accounts: AgentAccount[]) => queryClient.setQueryData(agentAccountsQueryKeyFor(hostId), accounts);
+	const queryKey = agentAccountsQueryKeyFor(hostId);
+	const host = remoteHost(hostId);
+	const refreshLogin = async (provider?: AgentAccountProvider) => {
+		const filters = { queryKey: agentReadinessQueryKeyForHost(host), exact: true };
+		const readiness = queryClient.getQueryCache().find(filters);
+		if (!provider || !readiness) return;
+		const checks = loginChecks.get(readiness) ?? {};
+		loginChecks.set(readiness, checks);
+		const harness = agentAccountProviderHarness[provider];
+		const entry = () => queryClient.getQueryData<AgentReadiness>(filters.queryKey)?.agents.find((agent) => agent.id === harness);
+		const before = entry();
+		const check = ensureAgentReadiness([harness], "display", host);
+		checks[provider] = check;
+		const next = await check.catch(() => undefined);
+		if (checks[provider] !== check || queryClient.getQueryCache().find(filters) !== readiness) return;
+		delete checks[provider];
+		if (replaceEqualDeep(before, entry()) !== before) return;
+		if (!next || !readiness.state.data) return refreshAccountQueries(queryClient, filters);
+		void queryClient.cancelQueries(filters);
+		cacheAgentReadiness(queryClient, next, host);
+	};
+	const applyChange = async (
+		change: Promise<{ data?: { accounts: AgentAccount[] }; error?: unknown }>,
+		accountId?: string,
+		provider?: AgentAccountProvider,
+	) => {
+		const before = queryClient.getQueryState<AgentAccount[]>(queryKey);
+		const { accounts } = unwrap(await change);
+		await queryClient.cancelQueries({ queryKey, exact: true });
+		const changed = queryClient.getQueryState(queryKey)?.dataUpdateCount !== before?.dataUpdateCount;
+		if (changed) {
+			await queryClient.invalidateQueries({ queryKey, exact: true });
+		} else {
+			queryClient.setQueryData(queryKey, accounts);
+		}
+		void refreshLogin(provider ?? accounts.find((item) => item.id === accountId)?.provider ?? before?.data?.find((item) => item.id === accountId)?.provider);
+	};
 	return {
-		refresh: async () => setAccounts(await fetchAgentAccounts(true, hostId)),
+		refresh: () => refreshAgentAccounts(queryClient, hostId),
 		/** Adds an account. With a method the CLI signs in in the background and
 		 * the app follows its authOperationId; without one it runs in a terminal. */
-		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) =>
-			unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } })),
+		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) => {
+			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } }));
+			if (result.account) void refreshLogin(result.provider);
+			return result;
+		},
 		/** Signs a saved account in again in its own folder; verify and cancel are the same as a new sign-in. */
-		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) =>
-			unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request })),
+		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) => {
+			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request }));
+			if (result.account) void refreshLogin(result.provider);
+			return result;
+		},
 		verifyLogin: async (operationId: string) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login/{operationId}/verify", { params: { path: { operationId } } }));
-			if (result.status === "complete") await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			if (result.status === "complete") {
+				void refreshLogin(result.account?.provider);
+				await refreshAccountQueries(queryClient, { queryKey, exact: true });
+			}
 			return result;
 		},
 		cancelLogin: async (operationId: string) => {
@@ -214,7 +270,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 		},
 		/** Adds an account that runs the CLI on an API key; the daemon checks the key with the provider first. */
 		addApiKey: async (provider: AgentAccountApiKeyProvider, name: string, apiKey: string, color?: AgentAccountColor) =>
-			setAccounts(unwrap(await client(hostId).POST("/api/v1/agents/accounts/api-keys", { body: { provider, name, apiKey, ...(color ? { color } : {}) } })).accounts),
+			applyChange(client(hostId).POST("/api/v1/agents/accounts/api-keys", { body: { provider, name, apiKey, ...(color ? { color } : {}) } }), undefined, provider),
 		/** Renames an account and sets its color; an empty color takes the first one no other account of the provider uses. */
 		update: async (accountId: string, change: { name?: string; color?: AgentAccountColor | "" }) => {
 			const updated = unwrap(await client(hostId).PATCH("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } }, body: change }));
@@ -222,11 +278,13 @@ export function useAgentAccountActions(hostId?: HostId) {
 			return updated;
 		},
 		replaceApiKey: async (accountId: string, apiKey: string) =>
-			setAccounts(unwrap(await client(hostId).PUT("/api/v1/agents/accounts/{accountId}/api-key", { params: { path: { accountId } }, body: { apiKey } })).accounts),
+			applyChange(client(hostId).PUT("/api/v1/agents/accounts/{accountId}/api-key", { params: { path: { accountId } }, body: { apiKey } }), accountId),
 		makeDefault: async (accountId: string) =>
-			setAccounts(unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/default", { params: { path: { accountId } } })).accounts),
-		remove: async (accountId: string) =>
-			setAccounts(unwrap(await client(hostId).DELETE("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } } })).accounts),
+			applyChange(client(hostId).POST("/api/v1/agents/accounts/{accountId}/default", { params: { path: { accountId } } }), accountId),
+		remove: async (accountId: string) => {
+			await applyChange(client(hostId).DELETE("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } } }), accountId);
+			await refreshAccountQueries(queryClient, { queryKey: sessionBindingsKey(hostId) });
+		},
 		useReset: async (accountId: string) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/reset-credit", {
 				params: { path: { accountId } }, body: { idempotencyKey: crypto.randomUUID() },
@@ -239,9 +297,8 @@ export function useAgentAccountActions(hostId?: HostId) {
 			const result = unwrap(await client(hostId).PUT("/api/v1/agents/accounts/sessions/{sessionId}", {
 				params: { path: { sessionId } }, body: { accountId, ...(stopTurn ? { stopTurn: true } : {}) },
 			}));
-			await queryClient.invalidateQueries({ queryKey: sessionInterfaceTransitionQueryKey(sessionId, remoteHost(hostId)) });
 			return result.transition;
 		},
-		refreshSession: (sessionId: string) => queryClient.invalidateQueries({ queryKey: sessionAccountsKey(sessionId, hostId) }),
+		sessionKey: (sessionId: string) => sessionAccountsKey(sessionId, hostId),
 	};
 }

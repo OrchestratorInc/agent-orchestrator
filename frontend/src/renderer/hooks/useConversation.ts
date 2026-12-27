@@ -913,6 +913,9 @@ function sameConversationItem(a: ConversationItem, b: ConversationItem): boolean
 			a.senderSessionId !== b.senderSessionId ||
 			a.senderProjectId !== b.senderProjectId ||
 			a.senderDisplayName !== b.senderDisplayName ||
+			a.senderHost?.hostId !== b.senderHost?.hostId ||
+			a.senderHost?.sessionId !== b.senderHost?.sessionId ||
+			a.senderHost?.projectId !== b.senderHost?.projectId ||
 			a.clientMessageId !== b.clientMessageId ||
 			aContent.length !== bContent.length
 		) {
@@ -3994,11 +3997,14 @@ export function useConversationCommands(
 		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
 		return reorderQueuedTurns.mutateAsync(turnIds);
 	});
+	const resetSwitchAndContinueError = useLatestCallback(() => switchAndContinue.reset());
 
 	return {
 		send: sendCommand,
 		pendingAcceptedTurnId:
 			trackedDispatch?.state === "accepted" ? trackedDispatch.turnId : undefined,
+		pendingAcceptedRequestId:
+			trackedDispatch?.state === "accepted" ? trackedDispatch.requestId : undefined,
 		acknowledgeAcceptedTurn,
 		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? NO_LOCAL_ECHOS : NO_LOCAL_ECHOS,
 		acknowledgeLocalEcho,
@@ -4051,7 +4057,7 @@ export function useConversationCommands(
 			switchAndContinue.variables?.targetSessionId === sessionId && switchAndContinue.error
 				? apiErrorMessage(switchAndContinue.error)
 				: undefined,
-		resetSwitchAndContinueError: () => switchAndContinue.reset(),
+		resetSwitchAndContinueError,
 		switchAndContinue: (
 			request: Omit<components["schemas"]["ControllersSwitchAndContinueConversationRequest"], "idempotencyKey"> & {
 				idempotencyKey?: string;
@@ -5033,6 +5039,7 @@ function toMessage(wire: WireMessage): ConversationMessage {
 		senderSessionId: wire.senderSessionId,
 		senderProjectId: wire.senderProjectId,
 		senderDisplayName: wire.senderDisplayName,
+		senderHost: wire.senderHost,
 		clientMessageId: wire.clientMessageId,
 		createdAt: wire.createdAt,
 	};
