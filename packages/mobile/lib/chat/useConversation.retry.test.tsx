@@ -26,7 +26,7 @@ vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () =
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
 import { LOST_SEND_RESEND_DELAYS_MS, LOST_SEND_RESEND_WINDOW_MS, QUIET_READ_FAILURES_BEFORE_ERROR, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
-import { attachmentFingerprint, pendingSendKey } from "./pendingSend";
+import { attachmentFingerprint, needsAttachmentRecovery, pendingSendKey, readPendingSend } from "./pendingSend";
 
 const config = {} as ServerConfig;
 const images: ChatImage[] = [{ mimeType: "image/png", data: "aGVsbG8=" }];
@@ -188,7 +188,11 @@ it.each(["saved", "memory"] as const)("restores only the replacement if the chat
 		await expect(result).rejects.toThrow("conversation changed");
 	});
 	expect(posts("/messages")).toHaveLength(0);
-	const replacement = JSON.parse(stored.get(key)!);
+	// A rolled-back client must check for the original photo before it retries the caption.
+	const legacy = JSON.parse(stored.get(key)!);
+	expect(needsAttachmentRecovery(true, legacy.hasAttachments, false)).toBe(true);
+	expect(legacy).toMatchObject({ id: "original", text: "Look at this", attachmentsStaged: true });
+	const replacement = (await readPendingSend(key))!;
 	expect(replacement).toMatchObject({ id: "original", text: "Look at this", hasAttachments: false, replacesAttachment: true });
 	expect(conversation.pendingSends).toMatchObject([{ id: replacement.id, text: "Look at this", hasAttachments: false }]);
 });
@@ -422,6 +426,21 @@ it("keeps a switch's Ultracode for its retry, even when the draft already named 
 	expect(switched).toHaveLength(1);
 	expect(JSON.parse(String(switched[0][2].body))).not.toHaveProperty("ultracode");
 	expect(conversation.completedRetry).toEqual({ id: "switch-1", draftText: "Ultracode: fix it", switchUltracode: true });
+});
+
+it("keeps the retry ID if the chat closes before the composer removes a delivered paste", async () => {
+	await mountWithFailedSend({ id: "pasted", draftText: "Notes", text: "Notes", hasAttachments: true, pastedIds: ["pasted-text-1"] });
+	let answer!: () => void;
+	request.mockImplementationOnce(async () => {
+		await new Promise<void>((resolve) => { answer = resolve; });
+		return { json: async () => ({ outcome: "sent" }) };
+	});
+	let retry!: Promise<void>;
+	await act(async () => { retry = conversation.retrySend("pasted"); });
+	await act(async () => renderer!.unmount());
+	await act(async () => { answer(); await retry; });
+	expect(await readPendingSend(key)).toMatchObject({ id: "pasted", pastedIds: ["pasted-text-1"] });
+	expect(posts("/messages")).toEqual([]);
 });
 
 it("does not hand a retry's completion to the chat opened while it was delivered", async () => {

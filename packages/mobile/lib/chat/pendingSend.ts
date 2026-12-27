@@ -74,7 +74,7 @@ async function loadPendingSends(key: string) {
 	return entries;
 }
 
-function validatePendingSend(saved: PendingSendRecord): PendingSendRecord {
+function validatePendingSend(saved: PendingSendRecord & { captionOnly?: boolean }): PendingSendRecord {
 	if (!saved?.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
 		(saved.pastedIds !== undefined && (!Array.isArray(saved.pastedIds) || !saved.pastedIds.every((id) => typeof id === "string"))) ||
 		(saved.replacesAttachment !== undefined && saved.replacesAttachment !== true) ||
@@ -89,6 +89,10 @@ function validatePendingSend(saved: PendingSendRecord): PendingSendRecord {
 			(saved.providerSwitch.model !== undefined && typeof saved.providerSwitch.model !== "string") ||
 			(saved.providerSwitch.resumeTurnId !== undefined && typeof saved.providerSwitch.resumeTurnId !== "string")))) {
 		throw new Error("The previous message's retry record is damaged. Discard it before sending another message.");
+	}
+	if (saved.replacesAttachment && saved.captionOnly === true) {
+		const { captionOnly, attachmentsStaged, ...caption } = saved;
+		return { ...caption, hasAttachments: false };
 	}
 	return saved;
 }
@@ -157,7 +161,12 @@ export function reservePendingSend(key: string, candidate: PendingSendRecord, re
 		try {
 			const slot = records[0]?.slot ?? key;
 			const target = together ? (slot === key ? concurrentKey(key) : key) : slot;
-			await AsyncStorage.setItem(target, JSON.stringify(candidate));
+			// Older apps check receipts only for attachments and replay only staged text on a miss.
+			// Keep that recovery path for the original ID, with just the caption as replayable text.
+			const record = candidate.replacesAttachment && !candidate.hasAttachments
+				? { ...candidate, captionOnly: true, hasAttachments: true, attachmentsStaged: true }
+				: candidate;
+			await AsyncStorage.setItem(target, JSON.stringify(record));
 		} catch (cause) {
 			if (existing) throw cause;
 		}

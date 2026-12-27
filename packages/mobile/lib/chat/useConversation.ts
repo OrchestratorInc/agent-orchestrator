@@ -1160,7 +1160,8 @@ export function useMobileConversation(
 				try {
 					stillHere();
 				} catch {
-					if (key) await clearPendingSend(key, id);
+					// Only the composer can confirm it removed a persisted paste.
+					if (key && !pending.pastedIds?.length) await clearPendingSend(key, id);
 					return;
 				}
 				setCompletedRetry({ id, draftText: retriedDraft(pending), pastedIds: pending.pastedIds, ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });

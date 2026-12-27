@@ -657,7 +657,7 @@ function Composer({
 	}, [resumedSwitch]);
 	useEffect(() => {
 		if (!completedRetry || (draftKey && !draftLoaded)) return;
-		forgetRetriedAttachments(attachmentKey, completedRetry.id, completedRetry.pastedIds);
+		const savingPastes = forgetRetriedAttachments(attachmentKey, completedRetry.id, completedRetry.pastedIds);
 		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
 		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
@@ -672,9 +672,10 @@ function Composer({
 			setQuotes([]);
 		}
 		void (async () => {
-			if (draftKey) {
-				await afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current)));
-			}
+			await Promise.all([
+				savingPastes,
+				draftKey && afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current))),
+			]);
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch((cause) => setLocalError(userFacingError(cause)));
 	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, attachmentKey]);

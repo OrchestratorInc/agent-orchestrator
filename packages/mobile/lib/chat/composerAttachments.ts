@@ -28,13 +28,13 @@ const draftOf = (key: string) => `ao.chat.draft.${key}`;
 const pastedOf = (state: ComposerAttachmentState) => state.items.filter((item) => item.id.startsWith(PASTED_TEXT_ID));
 const restored = new Map<string, Promise<void>>();
 
-function savePasted(key: string): void {
+function savePasted(key: string): Promise<void> {
 	const at = `${draftOf(key)}.pasted`;
-	void afterDraftWrites(draftOf(key), async () => {
+	return afterDraftWrites(draftOf(key), async () => {
 		await restorePastedText(key);
 		const pasted = pastedOf(readComposerAttachments(key));
 		await (pasted.length ? AsyncStorage.setItem(at, JSON.stringify(pasted)) : AsyncStorage.removeItem(at));
-	}).catch(() => {});
+	});
 }
 
 function savedPastes(raw: string | null): ComposerAttachment[] {
@@ -75,15 +75,18 @@ export function readComposerAttachments(key: string): ComposerAttachmentState {
 }
 
 /** Updates from the stored value, never a render's copy, which may belong to an unmounted composer. */
-export function updateComposerAttachments(key: string, update: (current: ComposerAttachmentState) => ComposerAttachmentState): void {
+export function updateComposerAttachments(key: string, update: (current: ComposerAttachmentState) => ComposerAttachmentState) {
 	const current = readComposerAttachments(key);
 	const next = update(current);
 	if (next === current) return;
 	const pasted = pastedOf(next);
-	if (pasted.map((item) => item.id).join() !== pastedOf(current).map((item) => item.id).join()) savePasted(key);
+	const saving = pasted.map((item) => item.id).join() !== pastedOf(current).map((item) => item.id).join() ? savePasted(key) : undefined;
+	// Edits are best effort. A delivered retry needs the original promise before it can acknowledge.
+	void saving?.catch(() => {});
 	if (next.items.length || next.notice) states.set(key, next);
 	else states.delete(key);
 	listeners.get(key)?.forEach((listener) => listener());
+	return saving;
 }
 
 /** Drops every session's unsent attachments on one machine (`machine.` keys). */
@@ -120,13 +123,17 @@ export function forgetComposerAttachments(key: string, ids: ReadonlySet<string>)
 	dropSubmitted(key, (item) => ids.has(item.id));
 }
 
-export function forgetRetriedAttachments(key: string, id: string, pastedIds?: string[]): void {
-	dropSubmitted(key, (item) => submitted.get(item.kind === "image" ? item.image : item.resource) === id ||
-		(item.id.startsWith(PASTED_TEXT_ID) && Boolean(pastedIds?.includes(item.id))));
+export function forgetRetriedAttachments(key: string, id: string, pastedIds?: string[]) {
+	const sent = (item: ComposerAttachment) => submitted.get(item.kind === "image" ? item.image : item.resource) === id ||
+		(item.id.startsWith(PASTED_TEXT_ID) && Boolean(pastedIds?.includes(item.id)));
+	const saving = dropSubmitted(key, sent);
+	if (saving || !pastedIds?.length) return saving;
+	// A prior read or removal may have failed. An empty tray alone cannot prove the paste is gone.
+	return restorePastedText(key).then(() => dropSubmitted(key, sent) ?? savePasted(key));
 }
 
-function dropSubmitted(key: string, sent: (item: ComposerAttachment) => boolean): void {
-	updateComposerAttachments(key, (current) => {
+function dropSubmitted(key: string, sent: (item: ComposerAttachment) => boolean) {
+	return updateComposerAttachments(key, (current) => {
 		const items = current.items.filter((item) => !sent(item));
 		return items.length === current.items.length ? current : { items, notice: current.notice };
 	});
