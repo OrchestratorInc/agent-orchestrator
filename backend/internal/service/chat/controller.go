@@ -2304,7 +2304,7 @@ func retryPromptContent(raw string, capabilities ports.ChatCapabilities) ([]port
 			if item.Data == "" || !strings.HasPrefix(strings.ToLower(item.MIMEType), "image/") {
 				return nil, errors.Errorf("%w: image attachments require data and an image MIME type", ErrRetryContentInvalid)
 			}
-			if !capabilities.Has(ports.ChatCapabilityImages) {
+			if !item.StagedImage && !capabilities.Has(ports.ChatCapabilityImages) {
 				return nil, errors.Errorf("%w: image attachments are unsupported", ErrRetryUnsupported)
 			}
 		case "file_reference":

@@ -257,6 +257,7 @@ type SpawnAttachment struct {
 	Image       *ChatContent
 }
 
+// AttachmentImages lists the native image inputs in attachment order.
 func AttachmentImages(files []SpawnAttachment) []ChatContent {
 	var images []ChatContent
 	for _, file := range files {

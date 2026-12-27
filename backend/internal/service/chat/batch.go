@@ -167,10 +167,11 @@ func (c *Controller) overflowable(item batchInputItem) bool {
 
 func (c *Controller) providerImages(msg ports.ChatUserMessage) ports.ChatUserMessage {
 	if len(msg.Content) > 0 && !c.Capabilities().Has(ports.ChatCapabilityImages) {
-		msg.Content = slices.DeleteFunc(slices.Clone(msg.Content), func(item ports.ChatContent) bool { return item.Type == "image" && item.Name != "" })
+		msg.Content = slices.DeleteFunc(slices.Clone(msg.Content), func(item ports.ChatContent) bool { return item.Type == "image" && item.StagedImage })
 	}
 	return msg
 }
+
 func (c *Controller) fitAgentMessage(ctx context.Context, msg ports.ChatUserMessage) ports.ChatUserMessage {
 	msg = c.providerImages(msg)
 	items := c.fitAgentText(ctx, []batchInputItem{{

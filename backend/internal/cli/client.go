@@ -346,33 +346,34 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	if c.dryRun && method != http.MethodGet && path != accessCheckPath {
 		return c.checkAccess(ctx, method, path, body, headers)
 	}
-	var payload []byte
-	if body != nil {
-		var err error
-		if payload, err = json.Marshal(body); err != nil {
-			return err
+	payload, upload := body.(*daemonBody)
+	if !upload {
+		payload = &daemonBody{}
+		if body != nil {
+			data, err := json.Marshal(body)
+			if err != nil {
+				return err
+			}
+			payload.data = data
 		}
 	}
 	var resp *http.Response
 	var err error
 	switch {
+	case upload && (c.local != nil || c.onCloud() && !c.daemonHosted()):
+		return errors.New("file attachments are not supported yet on this route")
 	case c.local != nil:
-		resp, err = c.local.send(ctx, method, path, payload, headers, timeout)
+		resp, err = c.local.send(ctx, method, path, payload.data, headers, timeout)
 	case c.onCloud() && !c.daemonHosted():
-		resp, err = c.sendToCloud(ctx, method, path, payload, headers, timeout)
+		resp, err = c.sendToCloud(ctx, method, path, payload.data, headers, timeout)
 	case c.host != "":
-		resp, err = c.sendToHost(ctx, method, path, &daemonBody{data: payload}, headers, timeout)
+		resp, err = c.sendToHost(ctx, method, path, payload, headers, timeout)
 	default:
-		resp, err = c.sendToDaemon(ctx, method, path, &daemonBody{data: payload}, headers, timeout)
+		resp, err = c.sendToDaemon(ctx, method, path, payload, headers, timeout)
 	}
 	if err != nil {
 		return err
 	}
-	return decodeDaemonResponse(resp, method, path, out)
-}
-
-func decodeDaemonResponse(resp *http.Response, method, path string, out any) error {
-	var err error
 	resp.Body = daemonResponseBody{ReadCloser: resp.Body}
 	defer func() { _ = resp.Body.Close() }()
 

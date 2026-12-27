@@ -10,14 +10,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 type daemonBody struct {
@@ -102,10 +102,11 @@ func (c *commandContext) postMessage(ctx context.Context, path string, body, out
 			return fmt.Errorf("--attach %q: %w", path, err)
 		}
 	}
+	if err := messagefiles.Validate(upload.files); err != nil {
+		return usageError{err}
+	}
 	headers := map[string]string{"X-AO-Attachment-Upload": "1"}
-	var resp *http.Response
-	switch {
-	case c.onCloud() && !c.daemonHosted():
+	if c.onCloud() && !c.daemonHosted() {
 		msg, ok := body.(sendAPIRequest)
 		if !ok {
 			return cloudRefusal("file attachments are not supported yet for this command on Orchestrator Cloud")
@@ -115,14 +116,9 @@ func (c *commandContext) postMessage(ctx context.Context, path string, body, out
 			return errors.New("invalid session")
 		}
 		upload.data, _ = json.Marshal(map[string]string{"text": msg.Message})
-		resp, err = c.sendCloudFiles(ctx, id, handle, upload)
-	case c.host != "":
-		resp, err = c.sendToHost(ctx, http.MethodPost, "/api/v1/"+path, upload, headers, 0)
-	default:
-		resp, err = c.sendToDaemon(ctx, http.MethodPost, "/api/v1/"+path, upload, headers, 0)
-	}
-	if err == nil {
-		err = decodeDaemonResponse(resp, http.MethodPost, path, out)
+		err = c.cloudCall(ctx, http.MethodPost, "/sessions/"+id+"/messages", upload, handle, nil)
+	} else {
+		err = c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/"+path, upload, out, headers, 0)
 	}
 	if err == nil {
 		return nil
@@ -137,24 +133,7 @@ func (c *commandContext) postMessage(ctx context.Context, path string, body, out
 			return err
 		}
 	}
-	return fmt.Errorf("%w; retry with the same files and --client-message-id %s", err, handle)
-}
-
-func (c *commandContext) sendCloudFiles(ctx context.Context, id, handle string, upload *daemonBody) (*http.Response, error) {
-	account, err := c.cloudLogin(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	target := account.root + "/api/cloud/v1/orgs/" + url.PathEscape(account.orgID) + "/sessions/" + id + "/messages"
-	req, err := newJSONRequest(ctx, http.MethodPost, target, upload, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+account.token)
-	req.Header.Set("Idempotency-Key", handle)
-	client := c.cloudClient()
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client.Do(req)
+	return fmt.Errorf("upload %q: %w. Retry with the same files and --client-message-id %s", paths, err, handle)
 }
 
 func deliveryHandle(value string, files []string) string {

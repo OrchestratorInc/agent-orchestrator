@@ -284,7 +284,7 @@ func (opts sendOptions) usage() error {
 		return usageError{errors.New("usage: --attach cannot be combined with --recover-only")}
 	}
 	if strings.TrimSpace(opts.clientMessageID) != "" && !opts.steer && len(opts.files) == 0 {
-		return usageError{errors.New("usage: --client-message-id requires --steer")}
+		return usageError{errors.New("usage: --client-message-id requires --steer or --attach")}
 	}
 	if opts.recoverOnly && strings.TrimSpace(opts.clientMessageID) == "" {
 		return usageError{errors.New("usage: --recover-only requires --client-message-id")}
@@ -436,6 +436,9 @@ func (c *commandContext) steerMessage(
 			return fmt.Errorf("%w; recover this delivery without resending it: %s", err, c.onHost(fmt.Sprintf(
 				"`ao send --session %s --steer --recover-only --client-message-id %s`",
 				strings.TrimPrefix(sessionPath, "sessions/"), clientMessageID)))
+		}
+		if len(files) > 0 {
+			return err
 		}
 		if errors.Is(err, errDaemonUnavailable) || !hasResponseErr || responseErr.StatusCode >= 500 {
 			return fmt.Errorf(

@@ -551,7 +551,8 @@ type ChatContent struct {
 	// Internal distinguishes AO-owned prompt context from a user attachment.
 	// Public request DTOs never expose this bit; it is durable so edit/retry and
 	// snapshot reconstruction can hide only content AO actually synthesized.
-	Internal bool `json:"internal,omitempty"`
+	Internal    bool `json:"internal,omitempty"`
+	StagedImage bool `json:"stagedImage,omitempty"`
 }
 
 // IsInternalReplayContent reports whether content is AO's reconstructed-history

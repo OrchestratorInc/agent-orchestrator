@@ -905,6 +905,7 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
+// AppendReferences adds the workspace paths used by chat and opening prompts.
 func AppendReferences(prompt string, refs []string) string {
 	if len(refs) == 0 {
 		return prompt

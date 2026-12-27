@@ -224,6 +224,8 @@ func readAttachmentPreview(t *testing.T, d *daemon, session, attachmentPath, cac
 }
 
 func TestAgentFileDelivery(t *testing.T) {
+	nativeInput := filepath.Join(t.TempDir(), "codex-image")
+	t.Setenv("AO_E2E_IMAGE_INPUT", nativeInput)
 	f := newUsageLimitDaemonFixture(t)
 	d, sender, receiver := f.daemon, f.sessions["claude-code"], f.sessions["codex"]
 	dir := t.TempDir()
@@ -262,5 +264,31 @@ func TestAgentFileDelivery(t *testing.T) {
 		if got := readAttachmentPreview(t, d, receiver, paths[i], "relay"); !bytes.Equal(got, want) {
 			t.Fatalf("preview %d differs", i)
 		}
+	}
+	got, err := os.ReadFile(nativeInput)
+	if err != nil || string(got) != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(png) {
+		t.Fatalf("native image input = %q, %v", got, err)
+	}
+	for range 2 {
+		d.mustAO(sender, "", "send", receiver, "Check the notes again", "--attach", note, "--steer", "--client-message-id", "steer-files")
+	}
+	snap = d.awaitConversation(receiver, 30*time.Second, "a single steer with the note", func(s snapshot) bool { return len(s.Turns) >= 3 && s.Turns[2].State == "completed" })
+	if len(snap.Turns) != 3 || !strings.Contains(describe(snap), "Check the notes again") {
+		t.Fatalf("steer: %s", describe(snap))
+	}
+	project := strings.TrimSuffix(sender, "-1")
+	spawnArgs := []string{"spawn", "--name", "Orbit", "--project", project, "--mode", "chat", "--harness", "codex", "--prompt", "Check launch", "--attach", image, "--attach", note, "--client-message-id", "spawn-files"}
+	child := ""
+	for range 2 {
+		out := d.mustAO(sender, project, spawnArgs...)
+		parts := strings.Fields(out)
+		if len(parts) < 3 || parts[0] != "spawned" || child != "" && parts[2] != child {
+			t.Fatalf("spawn: %s", out)
+		}
+		child = parts[2]
+	}
+	snap = d.awaitConversation(child, 30*time.Second, "a single opening turn with both files", func(s snapshot) bool { return len(s.Turns) >= 1 && s.Turns[0].State == "completed" })
+	if len(snap.Turns) != 1 || strings.Count(snap.Messages[0].Text, ".ao/attachments/") != 2 {
+		t.Fatalf("spawn: %s", describe(snap))
 	}
 }

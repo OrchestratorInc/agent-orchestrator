@@ -14,14 +14,17 @@ import (
 	"unicode/utf8"
 )
 
+// MaxFiles is the chat composer limit, including images.
 const MaxFiles = 8
 
+// File describes one following part, without exposing a path on the sender.
 type File struct {
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
 }
 
+// MIME derives a media type from the file name.
 func (f File) MIME() string {
 	var ext string
 	if i := strings.LastIndexByte(f.Name, '.'); i >= 0 {
@@ -42,17 +45,19 @@ func (f File) MIME() string {
 	return typ
 }
 
+// Bundle holds the command and its ordered file descriptions.
 type Bundle struct {
 	Request json.RawMessage `json:"request"`
 	Files   []File          `json:"files"`
 	parts   *multipart.Reader
 }
 
-func (b *Bundle) validate() error {
-	if len(b.Files) == 0 || len(b.Files) > MaxFiles {
+// Validate checks a manifest before opening a network request or accepting file bytes.
+func Validate(files []File) error {
+	if len(files) == 0 || len(files) > MaxFiles {
 		return fmt.Errorf("attach between 1 and %d files", MaxFiles)
 	}
-	for _, f := range b.Files {
+	for _, f := range files {
 		if f.Name == "" || f.Name == "." || f.Name == ".." || strings.ContainsAny(f.Name, "/\\\x00\r\n") || !utf8.ValidString(f.Name) || f.Size <= 0 {
 			return fmt.Errorf("%q: expected a non-empty file with a plain file name", f.Name)
 		}
@@ -66,11 +71,13 @@ func (b *Bundle) validate() error {
 	return nil
 }
 
+// IsUpload identifies a multipart command.
 func IsUpload(r *http.Request) bool {
 	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	return typ == "multipart/form-data"
 }
 
+// Open reads only the first part so the receiver can authorize the target before reading files.
 func Open(r *http.Request) (*Bundle, error) {
 	parts, err := r.MultipartReader()
 	if err != nil {
@@ -86,13 +93,14 @@ func Open(r *http.Request) (*Bundle, error) {
 	if err != nil || len(raw) > maxHeader || json.Unmarshal(raw, &b) != nil || len(b.Request) == 0 || b.Request[0] != '{' {
 		return nil, fmt.Errorf("invalid attachment request")
 	}
-	if err := b.validate(); err != nil {
+	if err := Validate(b.Files); err != nil {
 		return nil, err
 	}
 	b.parts = parts
 	return &b, nil
 }
 
+// Receive verifies the length and digest of every part. Publish the message only after it succeeds.
 func (b *Bundle) Receive(save func(File, io.Reader) error) error {
 	for _, f := range b.Files {
 		part, err := b.parts.NextRawPart()
@@ -114,12 +122,13 @@ func (b *Bundle) Receive(save func(File, io.Reader) error) error {
 	return nil
 }
 
+// Encode streams a command followed by its files with a known content length.
 func Encode(request json.RawMessage, files []File, readers []io.Reader) (io.Reader, string, int64, error) {
 	if len(files) != len(readers) {
 		return nil, "", 0, fmt.Errorf("missing attachment data")
 	}
 	b := Bundle{Request: request, Files: files}
-	if err := b.validate(); err != nil {
+	if err := Validate(b.Files); err != nil {
 		return nil, "", 0, err
 	}
 	header, err := json.Marshal(b)
@@ -147,6 +156,7 @@ func Encode(request json.RawMessage, files []File, readers []io.Reader) (io.Read
 	return io.MultiReader(body...), writer.FormDataContentType(), length, nil
 }
 
+// Forward translates the command and streams verified parts to the next receiver. The caller closes the reader.
 func (b *Bundle) Forward(request json.RawMessage) (io.ReadCloser, string, error) {
 	header, err := json.Marshal(Bundle{Request: request, Files: b.Files})
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 
 type messageFilesKey struct{}
 
+// WithMessageFiles exposes the command JSON to the usual access checks and leaves the file parts unread.
 func WithMessageFiles(r *http.Request) (*http.Request, error) {
 	bundle, err := messagefiles.Open(r)
 	if err != nil {
@@ -66,7 +67,7 @@ func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachme
 					return err
 				}
 				if http.DetectContentType(data) == f.MIME() {
-					input.Image = &ports.ChatContent{Type: "image", MIMEType: f.MIME(), Data: base64.StdEncoding.EncodeToString(data), Name: f.Name}
+					input.Image = &ports.ChatContent{Type: "image", MIMEType: f.MIME(), Data: base64.StdEncoding.EncodeToString(data), Name: f.Name, StagedImage: true}
 					remaining -= size
 				}
 			}
