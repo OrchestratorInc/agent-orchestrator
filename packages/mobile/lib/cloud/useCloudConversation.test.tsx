@@ -973,6 +973,22 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsShareError).toBeUndefined();
 	});
 
+	it("doesn't share a choice still being saved when the session switched away and back", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		let saved = () => {};
+		storage.setItem = () => new Promise((resolve) => { saved = () => resolve(); });
+		let choosing: Promise<void> | undefined;
+		act(() => { choosing = chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, agentSwitchId: "switched-back" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await act(async () => { saved(); await choosing; });
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
 	it("makes the owner's choice the session's", async () => {
 		const client = withSettings();
 		await open(client);

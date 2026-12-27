@@ -941,7 +941,7 @@ export function useCloudConversation(input: {
 		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), merged).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
-		if (canConfigure && settingsHarness.current === harness) setUnshared({ key: `${orgId}/${sessionId}`, settings: merged });
+		if (canConfigure && settingsHarness.current === harness && settingsSwitch.current === merged.agentSwitchId) setUnshared({ key: `${orgId}/${sessionId}`, settings: merged });
 	}, [canConfigure, harnessNow, lockedSettings, models, orgId, ownSettings, session, sessionId]);
 
 	// Shares the owner's choice until the server takes it: a refused write
