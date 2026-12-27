@@ -4832,6 +4832,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							orchestrator={browserOnly}
 							browserAnnotationQueue={isBrowserInspectorView(inspectorView) ? browserAnnotationQueue : undefined}
 							browserPoppedOut={browserPoppedOut}
+							filesMaximized={filesPoppedOut}
 							filesView={
 								inspectorView === "files" && session ? (
 									<SessionFiles

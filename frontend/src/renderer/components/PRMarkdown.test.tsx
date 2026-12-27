@@ -1,6 +1,6 @@
 import { Activity } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GitHubMarkdown, PRMarkdown } from "./PRMarkdown";
 
 // The shape of a CodeRabbit summary comment: template comments, a badge link
@@ -132,6 +132,16 @@ describe("PRMarkdown", () => {
 		expect(screen.getByRole("link", { name: "Item" })).toHaveAttribute("href", `${asset}7`);
 		fireEvent.error(container.querySelectorAll("video")[2]!);
 		expect(screen.getByRole("link", { name: "Recording" })).toHaveAttribute("href", `${asset}6`);
+	});
+
+	it("pauses a video when the fold around it closes", () => {
+		const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+		const { container } = render(<PRMarkdown body={"<details open><summary>Demo</summary>\n\nhttps://github.com/user-attachments/assets/1a\n\n</details>"} />);
+		const fold = container.querySelector("details")!;
+		fold.open = false;
+		fireEvent(fold, new Event("toggle"));
+		expect(pause.mock.contexts).toContain(container.querySelector("video"));
+		pause.mockRestore();
 	});
 
 	it("tries failed media again when its tab is shown again", () => {

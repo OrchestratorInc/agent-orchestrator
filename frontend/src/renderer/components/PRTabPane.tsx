@@ -365,7 +365,7 @@ const consumedFocusRequests = new WeakSet<{ section: PRTabSection; key: number }
  * the tab works with the sidebar closed; labels and the branch's work stay on
  * the card.
  */
-export function PRTabPane({ active = true, hostId, onViewInDiff, request, session, url, variant = "tab", visible = active }: {
+export function PRTabPane({ active = true, hostId, onViewInDiff, request, session, url, variant = "tab" }: {
 	/** Whether this PR is the tab on screen; others stay mounted behind it. */
 	active?: boolean;
 	hostId?: string;
@@ -381,8 +381,6 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	 * title; it still takes the side column once the sidebar is wide.
 	 */
 	variant?: "tab" | "sidebar";
-	/** Whether the PR can be seen: its videos pause while it can't. */
-	visible?: boolean;
 }) {
 	const { t } = useTranslation();
 	const sidebar = variant === "sidebar";
@@ -439,7 +437,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const hasFiles = !session.cloud;
 	const shownSection: PRTabSection = !hasFiles && section === "files" ? "summary" : section;
 	const filesShown = shownSection === "files";
-	const onScreen = useMainViewVisible() && visible;
+	const onScreen = useMainViewVisible() && (sidebar || active);
 	const [filesOpened, setFilesOpened] = useState(filesShown);
 	useEffect(() => {
 		if (filesShown) setFilesOpened(true);

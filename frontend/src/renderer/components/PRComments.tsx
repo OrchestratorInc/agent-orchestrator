@@ -16,7 +16,7 @@ import { sanitizeWorkerMessagePart } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRCommentComposer } from "./PRCommentComposer";
-import { PRMarkdown } from "./PRMarkdown";
+import { pauseVideos, PRMarkdown } from "./PRMarkdown";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
@@ -134,7 +134,11 @@ function useCommentFold(body: string) {
 	const long = isLong(body);
 	const id = useId();
 	return {
-		long, open, id, setOpen: setExpanded,
+		long, open, id,
+		setOpen: (next: boolean) => {
+			if (!next) pauseVideos(document.getElementById(id));
+			setExpanded(next);
+		},
 		contentProps: {
 			id,
 			className: cn("min-w-0", long && !open && clampClass),

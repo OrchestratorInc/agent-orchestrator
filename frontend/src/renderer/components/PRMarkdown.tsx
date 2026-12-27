@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -8,6 +8,7 @@ import { useMainViewVisible } from "../lib/main-view-visibility";
 import { cn } from "../lib/utils";
 import { useResolvedTheme } from "../stores/ui-store";
 import { AppLink } from "./AppLink";
+import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
 import { linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
 import { PRImageGallery, type DescriptionImage } from "./PRImageGallery";
 import { Pressable } from "./ui/pressable";
@@ -71,18 +72,24 @@ function ReviewAsset({ src, alt, width, height }: ComponentProps<"img">) {
 	);
 }
 
-/** GitHub publishes a new attachment minutes after it is posted, so each time it is shown again it gets another try. */
-function useLoadFailed() {
+/** Whether the media can be seen, and whether it failed. GitHub publishes a new attachment minutes after it is posted, so each time it is shown again it gets another try. */
+function useMediaState() {
 	const [failed, setFailed] = useState(false);
-	const visible = useMainViewVisible();
+	const mainViewVisible = useMainViewVisible();
+	const visible = useContext(InspectorPanelVisibleContext) && mainViewVisible;
 	useEffect(() => setFailed(false), [visible]);
-	return [failed, setFailed] as const;
+	return { failed, setFailed, visible };
+}
+
+/** Stops videos whose part of a comment folds away: they stay on the page, so they would play on with no controls. */
+export function pauseVideos(folded: Element | null) {
+	folded?.querySelectorAll("video").forEach((video) => video.pause());
 }
 
 /** A picture on GitHub, at the size its author gave it. It opens the gallery; one that cannot load becomes a link to it. */
 function GitHubImage({ alt, src, width, height, onOpen }: { alt?: string; src: string; width?: number | string; height?: number | string; onOpen: (event: MouseEvent<HTMLButtonElement>) => void }) {
 	const { t } = useTranslation();
-	const [failed, setFailed] = useLoadFailed();
+	const { failed, setFailed } = useMediaState();
 	const name = alt?.trim() || t("pr.description.image");
 	if (failed) return <AppLink href={src} rel="noopener noreferrer" target="_blank"><Image aria-hidden="true" className="mr-1 inline size-icon-xs align-middle" />{name}</AppLink>;
 	return (
@@ -94,11 +101,12 @@ function GitHubImage({ alt, src, width, height, onOpen }: { alt?: string; src: s
 
 /** A video attached on GitHub; one that cannot load becomes a link to it. */
 function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
-	const [failed, setFailed] = useLoadFailed();
+	const { failed, setFailed, visible } = useMediaState();
 	if (failed) return <AppLink href={src} rel="noopener noreferrer" target="_blank">{children || src}</AppLink>;
 	return (
 		<div className="my-2 w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60">
 			<VideoPlayer
+				active={visible}
 				autoPlay={false}
 				className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
 				controlsClassName="px-2 pb-2 [:fullscreen_&]:p-0 [:fullscreen_&]:pt-2"
@@ -137,6 +145,7 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 				if (isGitHubImage(src)) return <GitHubImage alt={alt} height={height} key={src} onOpen={openImage} src={src} width={width} />;
 				return <PRDescriptionImage alt={alt} src={typeof src === "string" ? src : undefined} />;
 			},
+			details: ({ node: _node, ...props }) => <details {...props} onToggle={({ currentTarget }) => { if (!currentTarget.open) pauseVideos(currentTarget); }} />,
 			video: ({ src, children }) => typeof src === "string" ? <GitHubVideo key={src} src={src}>{children}</GitHubVideo> : null,
 		};
 	}, []);
