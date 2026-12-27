@@ -558,6 +558,20 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.getByRole("region", { name: "Sign in to Codex" })).toBeVisible();
 	});
 
+	it("keeps a rejected key retry visible without verifying the earlier save again", async () => {
+		vi.mocked(startAgentUILogin).mockResolvedValueOnce({ ...snapshot, id: "", method: "api_key", status: "succeeded" })
+			.mockRejectedValueOnce(new Error("Retry rejected"));
+		const { user, onVerify, onClose } = setup();
+		onVerify.mockResolvedValueOnce(false);
+		await user.click(screen.getByRole("button", { name: "OpenAI API key" }));
+		await user.type(screen.getByLabelText("API key"), "first{Enter}");
+		expect(await screen.findByRole("alert")).toBeVisible();
+		await user.type(screen.getByLabelText("API key"), "second{Enter}");
+		expect(onClose).not.toHaveBeenCalled();
+		expect(onVerify).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole("alert")).toHaveTextContent("Retry rejected");
+	});
+
 	it("masks the API key, clears it on submit, and verifies native completion", async () => {
 		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, method: "api_key", loginUrl: undefined, deviceCode: undefined, status: "succeeded" });
 		const { user, onVerify, onClose } = setup();

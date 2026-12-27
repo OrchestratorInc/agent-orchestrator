@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudAgentAccountsQueryKey, cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
+import { CloudHarnessContent } from "./harness/CloudHarnessContent";
+import { TooltipProvider } from "../ui/tooltip";
 import { appI18n } from "../../i18n";
 import { CloudHarnessLoginPanel, type CloudHarness, type CloudHarnessLoginAccount } from "./CloudHarnessLoginPanel";
 
@@ -34,6 +36,9 @@ vi.mock("../../lib/bridge", () => ({
 		},
 	},
 }));
+
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org" } }) }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agentAccounts: false, features: [] }) }));
 
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
@@ -406,6 +411,45 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(current.onClose).not.toHaveBeenCalled();
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(screen.getByRole("button", { name: "Log in with ChatGPT" })).toBeEnabled();
+	});
+
+	it("waits for the initial accounts before starting a new browser login and checks a post-save read", async () => {
+		const initial = Promise.withResolvers<unknown>();
+		const old = [{ ...saved, id: "existing", credentialType: "auth_json" }];
+		cloudMocks.listAgentAccounts.mockReturnValueOnce(initial.promise)
+			.mockResolvedValueOnce({ agentAccounts: old })
+			.mockResolvedValueOnce({ agentAccounts: [...old, { ...old[0], id: "new-id" }] });
+		const onClose = vi.fn();
+		render(<QueryClientProvider client={new QueryClient()}>
+			<ObservedLogin agent="codex" account={{ id: "new" }} onClose={onClose} />
+		</QueryClientProvider>);
+		const browser = screen.getByRole("button", { name: "Log in with ChatGPT" });
+		expect(browser).toBeDisabled();
+		expect(screen.getByRole("button", { name: "OpenAI API key" })).toBeEnabled();
+		await act(async () => initial.resolve({ agentAccounts: old }));
+		await waitFor(() => expect(browser).toBeEnabled());
+		await userEvent.click(browser);
+		expect(cloudMocks.listAgentAccounts).toHaveBeenCalledTimes(2);
+		expect(onClose).not.toHaveBeenCalled();
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps the Cloud Settings form mounted for retry after a provider refetch error", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(providerConnectionsQueryKey, []);
+		cloudMocks.listUserProviderConnections.mockRejectedValueOnce(new Error("Offline"));
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<CloudHarnessContent focusAgentId="codex" search="" />
+		</TooltipProvider></QueryClientProvider>);
+		await userEvent.click(await screen.findByRole("button", { name: "Login" }));
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		expect(await screen.findByText(/Offline/)).toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByRole("button", { name: "Log in again" })).toBeVisible();
+		expect(screen.queryByText(/Offline/)).toBeNull();
+		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not confirm a new browser login from another valid account", async () => {

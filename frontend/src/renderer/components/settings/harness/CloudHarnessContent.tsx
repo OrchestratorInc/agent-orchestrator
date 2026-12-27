@@ -32,9 +32,10 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	const { org } = useCloudOrg();
 	const connections = useProviderConnections();
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
-	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
-	if (connections.isPending) return null;
+	const error = connections.error ? <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p> : null;
+	if (!connections.data) return error;
 	return <>
+		{error}
 		{/* Mounted once connections are known, so the layout measures its width on mount. */}
 		<CloudHarnessPages connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}

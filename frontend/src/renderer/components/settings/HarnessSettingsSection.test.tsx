@@ -2587,13 +2587,18 @@ describe("HarnessSettingsSection", () => {
 		expect(calls.auth).toBe(0);
 	});
 
-	it("retries failed sign-in method discovery in place", async () => {
-		mockClaudeLogin({ beforePlans: vi.fn().mockRejectedValueOnce(new Error("Offline")) });
-		renderSection("claude-code");
+	it.each([true, false])("retries failed sign-in discovery in place (shortcut %s)", async (startLogin) => {
+		const calls = mockClaudeLogin({ beforePlans: vi.fn().mockRejectedValueOnce(new Error("Offline")) });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection focusAgentId="claude-code" startLogin={startLogin} />
+		</TooltipProvider></QueryClientProvider>);
 		const alert = await screen.findByRole("alert");
 		expect(alert).toHaveTextContent("Login status unavailable");
 		await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Login" })).toBeEnabled());
+		if (startLogin) expect(await screen.findByTestId("inline-terminal-body")).toBeVisible();
+		else expect(await screen.findByRole("button", { name: "Login" })).toBeEnabled();
+		expect(calls.auth).toBe(startLogin ? 1 : 0);
 	});
 
 	it.each([

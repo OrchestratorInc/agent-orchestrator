@@ -182,15 +182,15 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 
 	useEffect(() => {
 		const panel = panelRef.current;
-		if (!panel || busy || verifying || connected || !operation) return;
+		if (!panel || busy || verifying || connected || !operation?.status) return;
 		if (document.activeElement !== document.body && !panel.contains(document.activeElement)) return;
 		if (running) {
 			panel.querySelector<HTMLElement>("input, [role=group] button, [data-login-cancel]")?.focus({ preventScroll: true });
 		} else {
 			const choices = Array.from(panel.querySelectorAll<HTMLButtonElement>("[data-login-method]"));
-			(choices.find((button) => button.parentElement?.dataset.methodId === operation.method) ?? choices[0])?.focus();
+			(choices.find((button) => button.parentElement?.dataset.methodId === operation?.method) ?? choices[0])?.focus();
 		}
-	}, [operation?.id, operation?.status, running, verifying, connected, busy]);
+	}, [operation?.id, operation?.status, operation?.method, running, verifying, connected, busy]);
 
 	const offersCatalog = availableMethods.some((item) => item.id === CATALOG_METHOD);
 	useEffect(() => {
@@ -292,6 +292,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		const targetCatalog = target?.id === CATALOG_METHOD;
 		if (pending.current || locked || !target || keyStateUnknown(target.id) || (target.secret && !secret.trim() && !targetKey?.configured) || (targetNeedsModel && !model.trim()) || (targetCatalog && !catalogProvider)) return;
 		setPending("starting");
+		updateOperation(undefined);
 		setError("");
 		setCopied(false);
 		nativeAnswered.current = false;

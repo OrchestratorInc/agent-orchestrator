@@ -409,7 +409,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const autoLoginHandledRef = useRef(false);
 	useEffect(() => {
 		if (!startLogin || autoLoginHandledRef.current || !targetAgentId) return;
-		if (agents.isPending || authPlans.isPending) return;
+		if (agents.isPending || !authPlans.isSuccess) return;
 		autoLoginHandledRef.current = true;
 		const plan = agentAuthPlans.get(targetAgentId);
 		if (!plan || !plan.available || plan.action === "instructions") return;
@@ -417,7 +417,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		// them, so the page opens on the accounts list instead.
 		if (cliLoginOnOwnRow(targetAgentId)) return;
 		void startAuthRef.current(targetAgentId);
-	}, [agentAuthPlans, agents.isPending, authPlans.isPending, cliLoginOnOwnRow, startLogin, targetAgentId]);
+	}, [agentAuthPlans, agents.isPending, authPlans.isSuccess, cliLoginOnOwnRow, startLogin, targetAgentId]);
 
 	useEffect(() => {
 		for (const job of jobs.data ?? []) {

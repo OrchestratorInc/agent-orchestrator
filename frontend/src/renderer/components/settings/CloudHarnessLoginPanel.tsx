@@ -9,7 +9,7 @@ import { type CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/c
 import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { useCloudCp, type UseCloudCpResult } from "../../hooks/useCloudCp";
-import { cloudAgentAccountsQueryKey } from "../../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountsQueryKey, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { providerConnectionsQueryKey } from "../../hooks/useProviderConnections";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest, CloudCpAgentAccount, CloudCpProviderConnection } from "../../lib/cloud-cp";
@@ -120,6 +120,9 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	const [phase, setPhase] = useState<"idle" | "saving" | "browser" | "cancelling" | "refreshing" | "refreshFailed">("idle");
 	const savedAccountId = useRef(account?.id);
 	const priorAccounts = useRef<CloudCpAgentAccount[]>([]);
+	const needsBaseline = account?.id === "new" && methods.some((method) => method.kind === "browser");
+	const accounts = useCloudAgentAccounts(needsBaseline);
+	const waitingForAccounts = needsBaseline && (!accounts.isSuccess || accounts.isFetching);
 	const busy = phase !== "idle" && phase !== "refreshFailed";
 	const browserPending = phase === "browser" || phase === "cancelling" || phase === "refreshing";
 	const browserAttempt = useRef<{ cancelling: boolean } | null>(null);
@@ -171,7 +174,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		if ((phase === "idle" || phase === "refreshFailed") && !(document.activeElement instanceof HTMLInputElement)) {
 			panel.querySelector<HTMLElement>("[data-login-method], [data-login-retry]")?.focus({ preventScroll: true });
 		}
-	}, [phase, availability]);
+	}, [phase, availability, waitingForAccounts]);
 
 	const mounted = useRef(false);
 	const onPendingChangeRef = useRef(onPendingChange);
@@ -284,10 +287,13 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	};
 
 	const loginWithBrowser = async () => {
-		if (busy || browserAttempt.current || (agent === "agy" && availability !== "available")) return;
+		if (busy || waitingForAccounts || browserAttempt.current || (agent === "agy" && availability !== "available")) return;
+		if (needsBaseline) {
+			if (!accounts.data) return;
+			priorAccounts.current = accounts.data;
+		}
 		const attempt = { cancelling: false };
 		browserAttempt.current = attempt;
-		if (account?.id === "new") priorAccounts.current = queryClient.getQueryData<CloudCpAgentAccount[]>(cloudAgentAccountsQueryKey) ?? [];
 		setPhase("browser");
 		setSecret("");
 		setOpenMethod(null);
@@ -366,10 +372,11 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 			</p>
 			{phase === "browser" && <p className={cn(hintClass, "pl-5.5")}>{browserHint}</p>}
 		</div> : <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+			{waitingForAccounts && accounts.isError ? retryNotice(() => void accounts.refetch()) : null}
 			{agent === "agy" && availability === "unavailable" ? <p className={hintClass}>{t("cloudCredential.googleLoginUnavailable")}</p> : null}
 			{agent === "agy" && availability === "failed" ? retryNotice(() => setAvailability("checking")) : null}
 			{/* Antigravity offers its sign-in only once this build says it has one. */}
-			{agent === "agy" && availability === "checking" ? <p role="status" className={cn(hintClass, "flex items-center gap-2")}>
+			{(waitingForAccounts && !accounts.isError) || (agent === "agy" && availability === "checking") ? <p role="status" className={cn(hintClass, "flex items-center gap-2")}>
 				<LoaderCircle className="size-icon-sm shrink-0 animate-spin" aria-hidden="true" />
 				{t("settings.harness.cloud.loading")}
 			</p> : null}
@@ -382,8 +389,8 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 						{group.items.map((method) => {
 							const open = openMethod === method.value;
 							return <div key={method.value}>
-								<LoginMethodRow icon={method.kind === "browser" ? UserRound : KeyRound} label={methodLabel(method)} open={method.kind === "browser" ? undefined : open} hint={method.kind === "browser" ? browserHint : undefined} onClick={() => choose(method)} />
-								{open && method.kind !== "browser" ? <div className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => closeLoginMethodOnEscape(event, () => choose(method))}>
+								<LoginMethodRow disabled={method.kind === "browser" && waitingForAccounts} icon={method.kind === "browser" ? UserRound : KeyRound} label={methodLabel(method)} open={method.kind === "browser" ? undefined : open} hint={method.kind === "browser" ? browserHint : undefined} onClick={() => choose(method)} />
+								{open && method.kind !== "browser" ? <div className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => { if (!event.repeat && !event.nativeEvent.isComposing) closeLoginMethodOnEscape(event, () => choose(method)); }}>
 									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t(method.kind === "accessToken" ? "settings.harness.loginUi.accessToken" : method.kind === "setupToken" ? "settings.harness.loginUi.setupToken" : "settings.harness.loginUi.apiKey")}</label>
 									<div className="flex min-w-0 items-center gap-2">
 										<Input id={titleId + "-secret"} className={cn(KEY_FIELD_CLASS, "min-w-0 flex-1")} type="password" autoComplete="off" spellCheck={false} autoFocus aria-invalid={error ? true : undefined} placeholder={placeholder(method)} value={secret} onChange={(event) => { setSecret(event.target.value); setError(null); }} />
