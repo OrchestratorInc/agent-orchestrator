@@ -33,6 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
 import { CloudUsageLimits } from "./CloudUsageLimits";
+import { LocalCursorLimits } from "./CursorLimits";
 import { UsageLimits } from "./UsageLimits";
 import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
@@ -279,6 +280,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 									<>
 										{staleError(accounts.error)}
 										<UsageLimits accounts={accounts.data} now={now} />
+										<LocalCursorLimits />
 									</>
 								) : accounts.isLoading ? (
 									loading
