@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/pressly/goose/v3"
 )
@@ -160,6 +162,31 @@ func closeStore(t *testing.T, store *Store) {
 	if err := store.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
 	}
+}
+
+func TestSchemaCheckRetriesALockedDatabaseWithoutSkippingTheLedger(t *testing.T) {
+	head := embeddedHead(t)
+	dir := ledgerDataDir(t, head, head+1)
+	synctest.Test(t, func(t *testing.T) {
+		holder, err := sql.Open("sqlite", databaseURI(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer holder.Close()
+		if _, err := holder.Exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE"); err != nil {
+			t.Fatal(err)
+		}
+
+		db, err := sql.Open("ao-sqlite", databaseURI(dir)+"?_pragma=journal_mode(WAL)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		time.AfterFunc(time.Millisecond, func() { _ = holder.Close() })
+		if err := refuseNewerSchema(db, filepath.Join(dir, "ao.db")); !errors.Is(err, ErrSchemaNewer) {
+			t.Fatalf("schema check after lock release = %v, want ErrSchemaNewer", err)
+		}
+	})
 }
 
 func TestOpenRefusesDatabaseMigratedByNewerAO(t *testing.T) {

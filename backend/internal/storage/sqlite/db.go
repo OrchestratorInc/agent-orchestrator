@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,7 +26,8 @@ import (
 	// modernc.org/sqlite is the pure-Go (CGO-free) SQLite driver — chosen so the
 	// daemon cross-compiles and ships as a static binary with no libsqlite/CGO
 	// toolchain dependency, at the cost of some raw throughput vs a C-backed driver.
-	_ "modernc.org/sqlite"
+	moderncsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Store is the SQLite-backed persistence layer.
@@ -424,6 +426,14 @@ func OpenPreMigrated(dataDir string) (*Store, error) {
 	return store, nil
 }
 
+func sqliteErrorHasBaseCode(err error, codes ...int) bool {
+	var sqliteErr *moderncsqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	return slices.Contains(codes, sqliteErr.Code()&0xff)
+}
+
 // refuseNewerSchema fails with ErrSchemaNewer when the goose ledger records a
 // migration above the highest one this build embeds. goose.Up returns nil for
 // such a database, so an older build would otherwise run silently against a
@@ -440,6 +450,21 @@ func OpenPreMigrated(dataDir string) (*Store, error) {
 // this build's newest one. A migration created earlier but merged later goes
 // undetected.
 func refuseNewerSchema(db *sql.DB, dbPath string) error {
+	// Each attempt already waits up to five seconds for a lock. Never retry migrations.
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		err := checkSchemaVersion(db, dbPath)
+		if err == nil || !sqliteErrorHasBaseCode(err, sqlite3.SQLITE_BUSY) {
+			return err
+		}
+		if attempt == attempts {
+			return errors.Errorf("%w; wait for other processes using %s to finish, then retry", err, dbPath)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func checkSchemaVersion(db *sql.DB, dbPath string) error {
 	var gooseTable int
 	if err := db.QueryRow(
 		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`,

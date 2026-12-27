@@ -8,12 +8,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
@@ -114,22 +112,14 @@ func openSearchFile(dataDir, owner string) (*sql.DB, error) {
 	return db, nil
 }
 
-func searchErrorHasBaseCode(err error, codes ...int) bool {
-	var sqliteErr *moderncsqlite.Error
-	if !errors.As(err, &sqliteErr) {
-		return false
-	}
-	return slices.Contains(codes, sqliteErr.Code()&0xff)
-}
-
 // searchFileDamaged reports whether err says search.db's contents are unusable.
 func searchFileDamaged(err error) bool {
-	return searchErrorHasBaseCode(err, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+	return sqliteErrorHasBaseCode(err, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 }
 
 // searchDatabaseBusy reports whether err is transient SQLite lock contention.
 func searchDatabaseBusy(err error) bool {
-	return searchErrorHasBaseCode(err, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+	return sqliteErrorHasBaseCode(err, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 }
 
 // removeSearchFiles deletes search.db and its WAL files.
