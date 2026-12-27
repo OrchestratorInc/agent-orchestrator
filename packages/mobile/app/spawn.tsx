@@ -1028,14 +1028,16 @@ function SpawnPage() {
 		}));
 	};
 	/** Adds picks to the task; resolves to how many were added. `notice` says what a paste left out. */
-	const addAttachments = async (pick: (preview: (assets: ComposerImageAsset[]) => void, keep: (source: object) => boolean) => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string | (() => string | undefined), { anywhere = false }: { anywhere?: boolean } = {}): Promise<number> => {
+	const addAttachments = async (pick: (preview: (assets: ComposerImageAsset[]) => void, keep: (source: object) => boolean) => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string | (() => string | undefined), { anywhere = false, queued = false }: { anywhere?: boolean; queued?: boolean } = {}): Promise<number> => {
 		if (pickingAttachments.current) return 0;
 		// The attach button is off where these files can't go; a paste lands nowhere.
 		// Shared files are attached anyway: the tray shows them, and the notice
 		// holds Start until they are removed or the task can take them.
 		if (!takesFiles && !anywhere) return 0;
 		pickingAttachments.current = true;
-		setAttachmentError(undefined);
+		if (!queued) setAttachmentError(undefined);
+		// React can batch the prior result and this drain into the same render.
+		const report = (message?: string) => setAttachmentError((prior) => queued ? joinAttachmentErrors(prior, message) : message);
 		// The pick's own result would replace the paste-again notice, so it is
 		// added back to whatever the pick ends with.
 		const missed = () => {
@@ -1050,10 +1052,10 @@ function SpawnPage() {
 		try {
 			const picked = await pick(batch.preview, batch.keep);
 			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
-			if (!picked) { setAttachmentError(missed()); return 0; }
+			if (!picked) { report(missed()); return 0; }
 			const before = attachmentsRef.current;
-			const files = batch.files(picked, fileLimit);
-			// Publish every local source before the first potentially expensive read.
+			const files = batch.files(picked, fileLimit, before);
+			// Publish eligible local sources before the first potentially expensive read.
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			const next = await readSpawnAttachments(before, files, fileLimit, batch.keep);
 			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
@@ -1061,11 +1063,11 @@ function SpawnPage() {
 			const added = merged.attachments.length - attachmentsRef.current.length;
 			attachmentsRef.current = merged.attachments;
 			setAttachments(merged.attachments);
-			setAttachmentError(joinAttachmentErrors(next.error ?? merged.error, typeof notice === "function" ? notice() : notice, missed()));
+			report(joinAttachmentErrors(next.error ?? merged.error, typeof notice === "function" ? notice() : notice, missed()));
 			return added;
 		} catch (cause) {
 			if (!batch.current()) return 0;
-			setAttachmentError(joinAttachmentErrors(userFacingError(cause, fallback), missed()));
+			report(joinAttachmentErrors(userFacingError(cause, fallback), missed()));
 			return 0;
 		} finally {
 			pickingAttachments.current = false;
@@ -1105,9 +1107,14 @@ function SpawnPage() {
 
 	// Pasting is a way to attach too, so it goes through the same gate as the
 	// menu. Native stops a paste at 8 images or 25 MB and says which.
-	const pasteImages = (assets: ComposerImageAsset[], overflow?: PasteOverflow) => {
+	const pasteRef = useRef<typeof pasteImages | null>(null);
+	const pasteImages = (assets: ComposerImageAsset[], overflow?: PasteOverflow, queued = false): void => {
+		if (queued && !takesFiles) {
+			setAttachmentError((prior) => joinAttachmentErrors(prior, "This destination cannot take the pasted images."));
+			return;
+		}
 		if (pickingAttachments.current) {
-			if (assets.some((asset) => asset.prepare) && pendingFiles.active.current?.queuePaste(() => pasteImages(assets, overflow))) return;
+			if (assets.some((asset) => asset.prepare) && pendingFiles.active.current?.queuePaste(() => pasteRef.current?.(assets, overflow, true))) return;
 			missedPaste.current = true;
 			setAttachmentError("Wait for attachments to finish loading, then paste again.");
 			return;
@@ -1121,8 +1128,10 @@ function SpawnPage() {
 			const result = pastedSpawnAttachments(ready, attachmentsRef.current.length, assets, keep);
 			notice = joinAttachmentErrors(result.error, skipped);
 			return result.picks;
-		}, "Couldn't read the pasted image.", () => notice).then((added) => { if (added) haptics.tap(); });
+		}, "Couldn't read the pasted image.", () => notice, { queued }).then((added) => { if (added) haptics.tap(); });
 	};
+	// Recheck the current destination when a queued paste gets the tray.
+	pasteRef.current = pasteImages;
 
 	useEffect(() => {
 		// Shares arrive through the Share to sheet, which hands them here when New task is picked.

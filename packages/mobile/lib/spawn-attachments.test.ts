@@ -236,6 +236,9 @@ it("keeps inadmissible picker outputs out of the pending image renderer", () => 
 	const file = { name: "x", bytes: 42, mimeType: "image/png", previewUri: "file:///cache/x.png", readData: async () => "AA==" };
 	expect(pendingSpawnItems([file], 41)[0].previewUri).toBeUndefined();
 	expect(pendingSpawnItems([file], 42)[0].previewUri).toBe(file.previewUri);
+	const held = { name: "held", bytes: 50 * 1024 * 1024, mimeType: "video/mp4", data: "" };
+	expect(pendingSpawnItems([file], 42, [held, held])[0].previewUri).toBeUndefined();
+	expect(pendingSpawnItems([file], 42, Array(8).fill({ ...held, bytes: 1 }))[0].previewUri).toBeUndefined();
 });
 
 it("reports the first remaining file error after removing an earlier failure", async () => {

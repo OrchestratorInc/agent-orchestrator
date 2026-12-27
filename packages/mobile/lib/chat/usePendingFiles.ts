@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { pendingSpawnItems, trayFileKey, type PickedSpawnAttachment } from "../spawn-attachments";
+import { pendingSpawnItems, trayFileKey, type PickedSpawnAttachment, type SpawnAttachment } from "../spawn-attachments";
 import type { ComposerTrayItem } from "./ComposerAttachmentTray";
 import type { ComposerImageAsset } from "./composerImages";
 import { discardPreview, localPreview } from "./localPreview";
@@ -34,8 +34,8 @@ export function usePendingFiles(scope?: string | null) {
 				});
 				publish();
 			},
-			files(files: PickedSpawnAttachment[], maxFileBytes?: number) {
-				const next = pendingSpawnItems(files, maxFileBytes);
+			files(files: PickedSpawnAttachment[], maxFileBytes?: number, existing?: readonly SpawnAttachment[]) {
+				const next = pendingSpawnItems(files, maxFileBytes, existing);
 				next.forEach((item, index) => {
 					const slot = slots[index];
 					if (slot && !files[index].previewUri?.startsWith("data:")) item.key = trayFileKey(files[index], slot.key);

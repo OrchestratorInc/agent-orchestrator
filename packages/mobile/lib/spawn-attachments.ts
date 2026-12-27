@@ -64,11 +64,15 @@ export function trayFileKey(file: object, key?: string): string {
 	return value;
 }
 
-export function pendingSpawnItems(files: readonly PickedSpawnAttachment[], maxFileBytes = MAX_FILE_BYTES) {
+export function pendingSpawnItems(files: readonly PickedSpawnAttachment[], maxFileBytes = MAX_FILE_BYTES, existing: readonly SpawnAttachment[] = []) {
+	let admitted = [...existing];
 	return files.slice(0, MAX_SPAWN_ATTACHMENTS).map((file) => {
 		const tile = { key: trayFileKey(file), name: file.name, pending: true };
 		// The renderer reads the cache file before readSpawnAttachments runs.
-		if (!file.bytes || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || file.bytes > maxFileBytes) return { ...tile, previewUri: undefined };
+		if (!file.bytes || !Number.isSafeInteger(file.bytes) || file.bytes < 0) return { ...tile, previewUri: undefined };
+		const next = appendSpawnAttachments(admitted, [{ name: file.name, mimeType: file.mimeType, bytes: file.bytes, data: "" }], maxFileBytes);
+		if (next.error) return { ...tile, previewUri: undefined };
+		admitted = next.attachments;
 		const previewUri = file.previewUri && /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(file.previewUri)
 			? file.previewUri : localPreview(file.previewUri, file.mimeType);
 		return { ...tile, previewUri };
