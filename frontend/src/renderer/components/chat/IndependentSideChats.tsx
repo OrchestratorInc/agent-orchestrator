@@ -15,6 +15,7 @@ import type { ChatSkill } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel } from "../../types/conversation";
 import { apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { ApprovalCard } from "./ChatTimelineItems";
+import { ElicitationDock, type InputAction } from "./ElicitationDock";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { attachmentURL } from "./messageAttachments";
@@ -44,7 +45,6 @@ import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
 import { appI18n } from "../../i18n";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { ChatMarkdown } from "./ChatMarkdown";
 import { useUiStore } from "../../stores/ui-store";
 import { INLINE_ATTACHMENT_BYTES, readBlobAsBase64, type OutgoingAttachment } from "../../lib/attachment-uploads";
 
@@ -685,7 +685,6 @@ export function useIndependentSideChats(
 	const [queuedEditors, setQueuedEditors] = useState<Record<string, { turnId: string; text: string }>>({});
 	const editingTurnId = activeId ? queuedEditors[activeId]?.turnId : undefined;
 	const editingText = activeId ? queuedEditors[activeId]?.text ?? "" : "";
-	const [inputAnswers, setInputAnswers] = useState<Record<string, Record<string, Record<string, string>>>>({});
 	const activeIdRef = useRef(activeId);
 	activeIdRef.current = activeId;
 	// The open side's draft files are renewed whenever they change, so a draft
@@ -925,7 +924,6 @@ export function useIndependentSideChats(
 		setRenameText(undefined);
 		setConfirmClose(undefined);
 		setQueuedEditors({});
-		setInputAnswers({});
 		setError(undefined);
 		setListError(undefined);
 		setPending(false);
@@ -948,11 +946,6 @@ export function useIndependentSideChats(
 		retainedSnapshots.current.delete(sideId);
 		clearSideError(sideId);
 		setQueuedEditors(current => { const next = { ...current }; delete next[sideId]; return next; });
-		setInputAnswers(current => {
-			const next = { ...current };
-			delete next[sideId];
-			return next;
-		});
 		const current = sidesRef.current;
 		const targetFocused = document.activeElement?.closest("[data-side-id]")?.getAttribute("data-side-id") === sideId;
 		const scope = creationScopeRef.current;
@@ -1946,7 +1939,7 @@ export function useIndependentSideChats(
 	const interrupt = useCallback((sideId: string) => runSideMutation(sideId, "interrupt", () => backend.interrupt(sessionId, sideId)), [sessionId, runSideMutation, backend]);
 	const compact = useCallback((sideId: string) => runSideMutation(sideId, "compact", () => backend.compact(sessionId, sideId), () => updateDraft(sideId, "")), [sessionId, runSideMutation, updateDraft, backend]);
 	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => runSideMutation(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, runSideMutation, backend]);
-	const resolveInput = useCallback((sideId: string, requestId: string, action: "accept" | "decline" | "cancel") => runSideMutation(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {})), [sessionId, inputAnswers, runSideMutation, backend]);
+	const resolveInput = useCallback((sideId: string, requestId: string, action: InputAction, content: Record<string, unknown> = {}) => runSideMutation(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, content)), [sessionId, runSideMutation, backend]);
 	const updateSettings = useCallback((sideId: string, model: string, effort: string) => {
 		const available = operationCurrent(sideId);
 		if (!available()) return;
@@ -2354,7 +2347,6 @@ export function useIndependentSideChats(
 	);
 	const renderPendingInteraction = (activity: (typeof pendingInteractions)[number]) => {
 		if (!activeId) return null;
-		const requestId = activity.requestId!;
 		if (activity.kind === "approval")
 			return (
 				<ApprovalCard
@@ -2363,42 +2355,13 @@ export function useIndependentSideChats(
 					onDecide={(id, decisionId) => void resolveApproval(activeId, id, decisionId)}
 				/>
 			);
-		const input = activity.input!;
 		return (
-			<div key={activity.id} className="space-y-2 rounded-lg border border-border px-3 py-2 text-sm">
-				<ChatMarkdown safeOrigin text={input.message} className="whitespace-pre-wrap" />
-				{input.url && /^https?:\/\//i.test(input.url) ? (
-					<a className="underline" href={input.url} target="_blank" rel="noreferrer">
-						{t("sideChat.openRequestedUrl")}
-					</a>
-				) : null}
-				{Object.keys((input.schema?.properties ?? {}) as Record<string, unknown>).map((key) => (
-					<label key={key} className="block">
-						{key}
-						<input
-							data-field="compact"
-							className="ml-2 rounded border border-border bg-background p-1"
-							value={inputAnswers[activeId]?.[requestId]?.[key] ?? ""}
-							onChange={(event) => {
-								if (!operationCurrent(activeId)()) return;
-								const value = event.target.value;
-								setInputAnswers((current) => ({
-									...current,
-									[activeId]: { ...current[activeId], [requestId]: { ...current[activeId]?.[requestId], [key]: value } },
-								}));
-							}}
-						/>
-					</label>
-				))}
-				<div className="flex gap-2">
-					<Button type="button" size="sm" onClick={() => void resolveInput(activeId, requestId, "accept")}>
-						{t("sideChat.submit")}
-					</Button>
-					<Button type="button" size="sm" variant="secondary" onClick={() => void resolveInput(activeId, requestId, "decline")}>
-						{t("sideChat.decline")}
-					</Button>
-				</div>
-			</div>
+			<ElicitationDock
+				key={activity.id}
+				activity={sideConversationActivity(activity)}
+				harness={composerOptions.harness}
+				onResolve={(id, action, content) => resolveInput(activeId, id, action, content)}
+			/>
 		);
 	};
 	const chosen = activeId ? chosenSettings[activeId] : undefined;
