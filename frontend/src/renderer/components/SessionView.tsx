@@ -1,3 +1,4 @@
+import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -135,7 +136,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useLatestCallback } from "../hooks/useStable";
 import { useNavigate } from "@tanstack/react-router";
-import { projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
+import { consumeInputReveal, projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
 import { getSessionRowIndicator } from "../lib/session-presentation";
 import { SessionStatusDot } from "./Sidebar";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
@@ -1063,6 +1064,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// no PR tab is open.
 	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
+	const chatPROwners = useChatPROwners(session, (routedWorkspace ?? sessionWorkspace)?.sessions, prSummaries);
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
@@ -2111,6 +2113,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			selectShellTerminal(adoptedTarget);
 		}
 	}, [activeShellTerminalHandleId, selectShellTerminal, setActiveShellTerminal, shellTerminals, terminalTarget]);
+
+	const inputNotification = useRouterState({
+		select: (state) => state.location?.state.inputNotification,
+	});
+	useEffect(() => {
+		if (inputNotification?.sessionId !== uiSessionId || !consumeInputReveal(inputNotification.nonce)) return;
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		selectSessionTerminal();
+	}, [inputNotification, selectSessionTerminal, sessionId, uiSessionId]);
 
 	// If the pane is pointed at a shell that is not in THIS session's strip — e.g.
 	// after navigating to a different session whose globally-active shell belongs
@@ -4349,7 +4361,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
-						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
+						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body" style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}>
+						{session ? <MoveBanner session={session} /> : null}
+						{session?.cloudOrigin && sessionIsActive(session) ? (
+							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "remote.cloudAgents.full")} detail={t("session.cloudOrigin.startedBy", { name: session.cloudOrigin.name, project: session.cloudOrigin.projectName })}>
+								<Button size="sm" variant="secondary" onClick={() => terminateSession.mutate(session)}>{t("remote.stopSession")}</Button>
+							</BannerRow>
+						) : null}
 						{/* Notices keep clear of a docked Quick Details card as the content below them does. */}
 						<div
 							className="flex shrink-0 flex-col"
@@ -4357,14 +4375,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							data-session-content=""
 							data-quick-details-docked={quickDetailsDocked}
 							data-quick-details-shown={isQuickDetailsVisible ? "" : undefined}
-							style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}
 						>
-						{session ? <MoveBanner session={session} /> : null}
-						{session?.cloudOrigin && sessionIsActive(session) ? (
-							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "remote.cloudAgents.full")} detail={t("session.cloudOrigin.startedBy", { name: session.cloudOrigin.name, project: session.cloudOrigin.projectName })}>
-								<Button size="sm" variant="secondary" onClick={() => terminateSession.mutate(session)}>{t("remote.stopSession")}</Button>
-							</BannerRow>
-						) : null}
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? (
@@ -4385,7 +4396,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							// Shown with the inspector closed, in the same commit as the rail, so a
 							// session switch never paints the room beside an open sidebar.
 							data-quick-details-shown={isQuickDetailsVisible ? "" : undefined}
-							style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}
 						>
 							<div
 								className="relative min-h-0 min-w-0 flex-1"
@@ -4417,7 +4427,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							    asks this machine's daemon, which has never heard of a Cloud
 							    session and answers "session not found". */}
 							{showChatSurface && session?.cloud ? (
-								<>
+								<ChatPROwners.Provider value={chatPROwners}>
 								<CloudSessionChatSurface
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
@@ -4463,13 +4473,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
 								/>
-								</>
+								</ChatPROwners.Provider>
 							) : null}
 							{/* Recent chats stay mounted, hidden, so switching back shows them at once. Other
 							    sessions' chats stay kept while a terminal session is shown; this session's own
 							    chat is dropped when it leaves Chat. */}
 							<KeepRecentAlive activeKey={uiSessionId} show={Boolean(showChatSurface && !session?.cloud)}>
 							{showChatSurface && chatSession && !session?.cloud ? (
+								<ChatPROwners.Provider value={chatPROwners}>
 								<SessionTopbarScope>
 								<OrchestratorBotEra session={chatSession}>
 								<SessionChatSurface
@@ -4535,6 +4546,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								/>
 								</OrchestratorBotEra>
 								</SessionTopbarScope>
+								</ChatPROwners.Provider>
 							) : null}
 							</KeepRecentAlive>
 							{!showChatSurface ? (

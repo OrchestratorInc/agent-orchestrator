@@ -1629,16 +1629,16 @@ func TestOpenCodeV2DisplayAuth(t *testing.T) {
 	write(filepath.Join(dir, "opencode"), `#!/bin/sh
 if [ "$1" = --version ]; then echo 2.0.0; exit; fi
 [ "$*" = 'auth list --standalone --format json' ] || exit 99
-[ "$OPENCODE_DB" = opencode.db ] || exit 97
+[ "$OPENCODE_DB" = "$XDG_DATA_HOME/opencode-v2-home/opencode/opencode.db" ] || exit 97
 echo auth >> "$HOME/count"
 case "$XDG_DATA_HOME" in
-  "$HOME/data/opencode-v2-home")
+  "$HOME/data")
     /bin/cat "$HOME/response"
     if [ -f "$HOME/login" ]; then
       /bin/mv "$HOME/login" "$HOME/response"
-      /bin/mv "$HOME/login.db" "$XDG_DATA_HOME/opencode/opencode.db"
+      /bin/mv "$HOME/login.db" "$OPENCODE_DB"
     fi ;;
-  "$HOME/other/opencode-v2-home") echo '[]' ;;
+  "$HOME/other") echo '[]' ;;
   *) exit 98 ;;
 esac
 `)

@@ -387,6 +387,7 @@ var shippedMigrations = map[int64]string{
 	20261224200401603: "20261224200401603_transition_message_sender_name.sql",
 	20261224203705066: "20261224203705066_cloud_offload_plan_limit.sql",
 	20261225053208824: "20261225053208824_artifact_versions_by_artifact_id.sql",
+	20261225195901742: "20261225195901742_session_folders.sql",
 	20261225210433599: "20261225210433599_project_default_colors.sql",
 	20261226075709114: "20261226075709114_follow_up_requested_by.sql",
 	20261226145254391: "20261226145254391_message_sender_host.sql",

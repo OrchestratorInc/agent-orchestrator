@@ -375,6 +375,9 @@ describe("plan", () => {
 				turns: chatFixture.turns.map((turn) => (turn.id === "turn-2" ? { ...turn, state } : turn)),
 			};
 			const { container } = render(<ChatWorkspace snapshot={ended} />);
+			// A turn that stopped short folds its plan, and remembers that the reader opened it.
+			const folded = screen.queryByRole("button", { name: "Expand plan" });
+			if (folded) fireEvent.click(folded);
 			expect(screen.getByLabelText("Run the backend tests — in progress")).toBeInTheDocument();
 			const arc = container.querySelector("[data-turn-plan] .animate-spin");
 			expect(arc).toHaveClass("opacity-0");

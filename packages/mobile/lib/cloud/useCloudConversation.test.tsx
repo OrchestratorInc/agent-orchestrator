@@ -22,6 +22,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 	setItem: (key: string, value: string) => storage.setItem(key, value),
 	removeItem: (key: string) => storage.removeItem(key),
 } }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => "key" }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
