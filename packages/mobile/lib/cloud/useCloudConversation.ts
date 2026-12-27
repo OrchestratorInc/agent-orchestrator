@@ -969,13 +969,14 @@ export function useCloudConversation(input: {
 
 	// The owner opening a shared session whose settings were never set makes
 	// their current choice the session's, once, as the desktop does: once the
-	// phone has read the choice it keeps for this session, not before.
+	// phone has read the choice it keeps for this session, not before. Settings
+	// that empty later were cleared by an agent switch: the choice is the old agent's.
 	const seeded = useRef("");
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	useEffect(() => {
-		if (!orgId || !canConfigure || !liveSettingsEmpty || settingsRead !== sessionKey || seeded.current === sessionKey) return;
+		if (!orgId || !canConfigure || settingsRead !== sessionKey || seeded.current === sessionKey) return;
 		seeded.current = sessionKey;
-		if (Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
+		if (liveSettingsEmpty && Object.keys(shareable(ownSettings)).length) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings }));
 	}, [canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsRead, shareable]);
 
 	const fastModel = session && fastLeftOut === sessionKey && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true

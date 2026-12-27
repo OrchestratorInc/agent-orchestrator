@@ -566,6 +566,34 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "back on Claude", model: "sonnet", reasoningEffort: "low" });
 		});
 
+		it("keeps the old agent's model from the new one when a switch at a usage limit empties the session's settings", async () => {
+			const chosen = { model: "gpt-5-codex", reasoningEffort: "high" };
+			localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify(chosen));
+			const event = (sequence: number, type: string, payload: object) => ({ sessionId: session.id, sequence, type, payload: { turnId: "turn-1", ...payload }, createdAt: session.updatedAt });
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [
+				event(1, "chat.user_message", { text: "go", ...chosen }),
+				event(2, "chat.agent_switched", { sourceHarness: "codex", targetHarness: "claude-code", reason: "usage_limit" }),
+			], hasMore: false, nextAfter: 2 });
+			cloudMocks.listChatModels.mockReturnValue(new Promise(() => {}));
+			const liveWith = (chatSettings: object) => {
+				cloudLive.current = { type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1", chatSettings, canConfigure: true };
+			};
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			const surface = (provider: WorkspaceSession["provider"]) => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, provider }} /></QueryClientProvider>;
+			const settings = () => cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings;
+			liveWith(chosen);
+			const view = render(surface("codex"));
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.items).not.toHaveLength(0));
+			expect(settings()).toMatchObject(chosen);
+
+			liveWith({});
+			view.rerender(surface("codex"));
+			view.rerender(surface("claude-code"));
+			await waitFor(() => expect(settings()).not.toMatchObject({ model: "gpt-5-codex" }));
+			expect(settings().reasoningEffort).toBeUndefined();
+			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
+		});
+
 		describe("approval modes", () => {
 			const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
 			const surfaceFor = () => {

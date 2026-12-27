@@ -607,16 +607,21 @@ function hasTurnSentEarlier(events: readonly CloudCpClientEvent[], sequence: num
  * The model and effort a turn sent without them runs: the last a message was
  * sent with. A session's first prompt carries the model it launched with, and
  * the agent keeps a model it was given for the turns after it, across a wake
- * too. Undefined when no message named a model: the agent runs its default.
+ * too. An agent switch starts over, with what it named for the new agent.
+ * Undefined when nothing named a model: the agent runs its default.
  */
 export function lastChosenChatSettings(events: readonly CloudCpClientEvent[] | undefined): Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined {
 	let reasoningEffort: string | undefined;
 	for (let index = (events?.length ?? 0) - 1; index >= 0; index--) {
 		const event = events![index];
-		if (event.type !== "chat.user_message") continue;
-		const payload = eventPayload(event);
-		if (reasoningEffort === undefined && typeof payload.reasoningEffort === "string" && payload.reasoningEffort !== "") reasoningEffort = payload.reasoningEffort;
-		if (typeof payload.model === "string" && payload.model !== "") return { model: payload.model, reasoningEffort };
+		const switched = event.type === "chat.agent_switched";
+		if (!switched && event.type !== "chat.user_message") continue;
+		const payload: Record<string, unknown> = eventPayload(event);
+		const model = switched ? payload.targetModel : payload.model;
+		const effort = switched ? payload.targetReasoningEffort : payload.reasoningEffort;
+		if (reasoningEffort === undefined && typeof effort === "string" && effort !== "") reasoningEffort = effort;
+		if (typeof model === "string" && model !== "") return { model, reasoningEffort };
+		if (switched) return undefined;
 	}
 	return undefined;
 }
@@ -2698,15 +2703,16 @@ export function CloudSessionChatSurface({
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
 	// The owner opening a shared session whose settings were never set makes
-	// their current choice the session's, once.
+	// their current choice the session's, once. Settings that empty later were
+	// cleared by an agent switch: this choice is still the old agent's.
 	const seededSettingsRef = useRef("");
 	const liveCanConfigure = live?.canConfigure === true;
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	const shareSettingsNow = shareSettings.mutate;
 	useEffect(() => {
-		if (!liveCanConfigure || !liveSettingsEmpty || seededSettingsRef.current === settingsKey) return;
+		if (!liveCanConfigure || seededSettingsRef.current === settingsKey) return;
 		seededSettingsRef.current = settingsKey;
-		if (Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0) shareSettingsNow(settingsRef.current.settings);
+		if (liveSettingsEmpty && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0) shareSettingsNow(settingsRef.current.settings);
 	}, [liveCanConfigure, liveSettingsEmpty, settingsKey, shareSettingsNow]);
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),

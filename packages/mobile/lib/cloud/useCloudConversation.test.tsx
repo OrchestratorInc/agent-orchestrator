@@ -836,6 +836,18 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledWith("org", "s1", { model: "sonnet" });
 	});
 
+	it("keeps the old agent's choice from the new one when an agent switch empties the session's settings", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet" });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "sonnet" } })));
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
 	it("shares a stored Fast mode only where the session's model lists it, and keeps the choice", async () => {
 		storage.getItem = async () => JSON.stringify({ model: "sonnet", fastMode: true });
 		const client = withSettings();
