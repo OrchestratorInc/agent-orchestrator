@@ -14,6 +14,7 @@ import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/c
 import type { ChatSkill } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel } from "../../types/conversation";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { apiErrorException } from "../../lib/api-error-exception";
 import { ApprovalCard } from "./ChatTimelineItems";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
@@ -1955,7 +1956,7 @@ export function useIndependentSideChats(
 	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => runSideMutation(sideId, "approval:" + requestId, () => settleRequest(backend.resolveApproval(sessionId, sideId, requestId, decisionId))), [sessionId, runSideMutation, backend]);
 	const resolveInput = useCallback(async (sideId: string, requestId: string, action: "accept" | "decline" | "cancel") => {
 		const failure = await runSideMutation(sideId, "input:" + requestId, () => settleRequest(backend.resolveInput(sessionId, sideId, requestId, action, action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {})));
-		if (failure) throw new Error(apiErrorMessage(failure));
+		if (failure) throw apiErrorException(failure);
 	}, [sessionId, inputAnswers, runSideMutation, backend]);
 	const updateSettings = useCallback((sideId: string, model: string, effort: string) => {
 		const available = operationCurrent(sideId);
