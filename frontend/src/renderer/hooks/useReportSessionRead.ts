@@ -5,6 +5,7 @@ import { clientForHost } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
+import { useHostConnection } from "./useHostConnection";
 
 function useSeen(): boolean {
 	const mainViewVisible = useMainViewVisible();
@@ -28,6 +29,7 @@ function useSeen(): boolean {
 // Marks the shown reply read on its machine, which clears it on the phone.
 export function useReportSessionRead(session: WorkspaceSession | undefined, hostId?: string): void {
 	const seen = useSeen();
+	const { baseUrl } = useHostConnection(hostId as HostId | undefined);
 	const sent = useRef<string | null>(null);
 	const id = session?.id;
 	const replyAt = session && !session.cloud && session.unread === true ? session.replyAt : undefined;
@@ -45,5 +47,5 @@ export function useReportSessionRead(session: WorkspaceSession | undefined, host
 		} catch {
 			retryLater();
 		}
-	}, [hostId, id, replyAt, seen]);
+	}, [baseUrl, hostId, id, replyAt, seen]);
 }

@@ -24,7 +24,7 @@ const { localPost, remotePost, bridge } = vi.hoisted(() => {
 });
 
 vi.mock("../lib/api-client", () => ({ apiClient: { POST: localPost } }));
-vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ POST: remotePost }) }));
+vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ POST: remotePost }), connectedHost: () => undefined, subscribeConnectedHosts: () => () => undefined }));
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		attention: {
