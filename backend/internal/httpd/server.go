@@ -229,7 +229,10 @@ func (s *Server) boundPort() int {
 }
 
 func (s *Server) reserveShutdown(req shutdownRequest) bool {
-	if req.StopAgents && (req.AppRunID == "" || req.AppRunID != s.cfg.AppRunID || os.Getenv("AO_OWNER") != "app") {
+	if req.StopAgents && req.AppRunID == "" {
+		return false
+	}
+	if req.AppRunID != "" && (req.AppRunID != s.cfg.AppRunID || os.Getenv("AO_OWNER") != "app") {
 		return false
 	}
 	if req.CheckActiveWorkers && (req.StopAgents || req.AppRunID != "" || req.ApprovedWork != nil) {
@@ -251,8 +254,11 @@ func (s *Server) RequestShutdown() {
 // RequestShutdownAfterDesktopExit handles loss of the desktop supervisor,
 // including Force Quit. A shutdown already requested for replacement wins.
 func (s *Server) RequestShutdownAfterDesktopExit() {
-	stop := os.Getenv("AO_OWNER") == "app" && s.cfg.AppRunID != ""
-	if s.reserveShutdown(shutdownRequest{StopAgents: stop, AppRunID: s.cfg.AppRunID}) {
+	if os.Getenv("AO_OWNER") != "app" || s.cfg.AppRunID == "" {
+		s.RequestShutdown()
+		return
+	}
+	if s.reserveShutdown(shutdownRequest{StopAgents: true, AppRunID: s.cfg.AppRunID}) {
 		s.finishShutdown()
 	}
 }

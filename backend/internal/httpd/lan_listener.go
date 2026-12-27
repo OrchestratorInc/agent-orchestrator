@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -47,6 +49,8 @@ type LANManager struct {
 	bindHost     string
 
 	daemonPort atomic.Int64
+
+	tunnelRequests *semaphore.Weighted
 }
 
 // NewLANManager wraps handler in the LAN control-block and authMiddleware
@@ -64,6 +68,7 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 		auth:        auth,
 		guard:       func(h http.Handler) http.Handler { return h },
 	}
+	m.tunnelRequests = semaphore.NewWeighted(tunnelCapacity)
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
 	m.hooks = lanControlBlock(handler)
 	m.loopback = auth(http.HandlerFunc(m.serveLoopbackTunnel))

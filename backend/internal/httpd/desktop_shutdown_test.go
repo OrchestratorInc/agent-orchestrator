@@ -124,6 +124,7 @@ func TestDesktopShutdownEndpoint(t *testing.T) {
 		{name: "plain shutdown preserves agents", wantStatus: http.StatusAccepted},
 		{name: "explicit quit stops agents", body: `{"stopAgents":true,"appRunId":"run-1"}`, wantStatus: http.StatusAccepted, wantStop: true},
 		{name: "replacement preserves agents", body: `{"stopAgents":false,"appRunId":"run-1"}`, wantStatus: http.StatusAccepted},
+		{name: "stale desktop cannot detach a replacement", body: `{"stopAgents":false,"appRunId":"old-run"}`, wantStatus: http.StatusConflict},
 		{name: "wrong owner cannot shut down", body: `{"stopAgents":true,"appRunId":"old-run"}`, wantStatus: http.StatusConflict},
 		{name: "invalid request", body: `{`, wantStatus: http.StatusBadRequest},
 		{name: "browser cannot request cleanup", body: `{"stopAgents":true,"appRunId":"run-1"}`, origin: "https://example.com", wantStatus: http.StatusForbidden},

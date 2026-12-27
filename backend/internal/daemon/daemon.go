@@ -2282,22 +2282,29 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	bs.ShutdownTunnel()
 	lanStopCtx, lanCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	lanErr := lan.Stop(lanStopCtx)
+	if lanErr == nil {
+		lanErr = lan.WaitTunnelRequests(lanStopCtx)
+	}
 	lanCancel()
 	if lanErr != nil {
 		log.Error("mobile LAN listener shutdown", "err", lanErr)
 	}
+	drained := runErr == nil && lanErr == nil
 	backgroundStopCtx, backgroundStopCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := sessMgr.WaitBackgroundWorkers(backgroundStopCtx); err != nil {
+		drained = false
 		log.Error("session background worker shutdown", "err", err)
 	}
 	backgroundStopCancel()
 	switchStopCtx, switchCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := sessMgr.WaitAgentSwitchWorkers(switchStopCtx); err != nil {
+		drained = false
 		log.Error("interface recovery worker shutdown", "err", err)
 	}
 	switchCancel()
 	codexSwitchStopCtx, codexSwitchCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	if err := agentSvc.WaitCodexAccountSwitchWorkers(codexSwitchStopCtx); err != nil {
+		drained = false
 		log.Error("Codex account switch worker shutdown", "err", err)
 	}
 	codexSwitchCancel()
@@ -2313,7 +2320,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		chatStopTimeout = max(chatStopTimeout, 30*time.Second)
 	}
 	chatStopCtx, chatCancel := context.WithTimeout(context.Background(), chatStopTimeout)
-	stopAgents, retireSides := srv.ConfirmAgentShutdown(chatStopCtx, runErr == nil && lanErr == nil)
+	stopAgents, retireSides := srv.ConfirmAgentShutdown(chatStopCtx, drained)
 	switch {
 	case srv.ForceStopWorkersRequested():
 		if _, err := sessMgr.ForceStopWorkersForShutdown(chatStopCtx, cfg.DataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
