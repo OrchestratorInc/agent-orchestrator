@@ -96,25 +96,25 @@ func checkWork(sessions []domain.Session, readings []chatsvc.BackgroundTaskSnaps
 }
 
 // ConfirmAgentShutdown rechecks the approved work after requests and background workers have drained.
-func (s *Server) ConfirmAgentShutdown(ctx context.Context) bool {
-	if !s.StopAgentsRequested() {
-		return false
+func (s *Server) ConfirmAgentShutdown(ctx context.Context) (stopAgents, retireSides bool) {
+	req := s.shutdown.Load()
+	if req == nil || !req.StopAgents {
+		return false, false
 	}
-	approved := s.approvedWork.Load()
-	if approved == nil || *approved == nil {
-		return true
+	if req.ApprovedWork == nil {
+		return true, false
 	}
 	if s.checkQuit == nil {
-		return false
+		return false, false
 	}
 	current := s.checkQuit(ctx)
 	if current.Incomplete || current.WorkIDs == nil {
-		return false
+		return false, false
 	}
 	for _, id := range current.WorkIDs {
-		if _, found := slices.BinarySearch(*approved, id); !found {
-			return false
+		if _, found := slices.BinarySearch(req.ApprovedWork, id); !found {
+			return false, false
 		}
 	}
-	return true
+	return true, true
 }

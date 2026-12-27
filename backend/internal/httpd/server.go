@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,12 +30,8 @@ type Server struct {
 	listen6 net.Listener
 
 	shutdownRequested chan struct{}
-	shutdownOnce      sync.Once
-	stopAgents        atomic.Bool
-	forceStopWorkers  atomic.Bool
-	explicitStop      atomic.Bool
+	shutdown          atomic.Pointer[shutdownRequest]
 	checkQuit         func(context.Context) quitCheck
-	approvedWork      atomic.Pointer[[]string]
 }
 
 // NewWithDeps constructs a Server with API dependencies supplied by the daemon
@@ -77,13 +72,11 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		checkQuit:         desktopQuitCheck(deps),
 	}
 	srv.router = NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
-		RequestShutdown:      srv.requestShutdown,
-		RequestAgentShutdown: srv.requestAgentShutdown,
-		RequestForceStop:     srv.requestForceStop,
-		RequestExplicitStop:  srv.requestExplicitStop,
-		ActiveWorkers:        deps.ActiveWorkers,
-		checkQuit:            srv.checkQuit,
-		IPv6Loopback:         srv.listen6 != nil,
+		RequestShutdown: srv.finishShutdown,
+		reserveShutdown: srv.reserveShutdown,
+		checkQuit:       srv.checkQuit,
+		ActiveWorkers:   deps.ActiveWorkers,
+		IPv6Loopback:    srv.listen6 != nil,
 	})
 	srv.http = &http.Server{
 		Handler: loopbackHostGuard(srv.router),
@@ -209,7 +202,7 @@ func (s *Server) run(ctx context.Context, onReady func()) error {
 	case <-ctx.Done():
 		// A signal means daemon replacement. Take the shutdown once so a later
 		// supervisor drop during teardown cannot turn it into an agent stop.
-		s.requestShutdown()
+		s.RequestShutdown()
 		s.log.Info("shutdown signal received, draining connections", "timeout", s.cfg.ShutdownTimeout)
 	}
 
@@ -234,45 +227,49 @@ func (s *Server) boundPort() int {
 	return s.cfg.Port
 }
 
-func (s *Server) requestShutdown() {
-	s.shutdownOnce.Do(func() {
-		close(s.shutdownRequested)
-	})
+func (s *Server) reserveShutdown(req shutdownRequest) bool {
+	if req.StopAgents && (req.AppRunID == "" || req.AppRunID != s.cfg.AppRunID || os.Getenv("AO_OWNER") != "app") {
+		return false
+	}
+	if req.CheckActiveWorkers && (req.StopAgents || req.AppRunID != "" || req.ApprovedWork != nil) {
+		return false
+	}
+	return s.shutdown.CompareAndSwap(nil, &req)
 }
+
+func (s *Server) finishShutdown() { close(s.shutdownRequested) }
 
 // RequestShutdown triggers the same clean shutdown as POST /shutdown: it makes
 // Run return so the daemon exits without tearing down sessions. Idempotent.
-func (s *Server) RequestShutdown() { s.requestShutdown() }
+func (s *Server) RequestShutdown() {
+	if s.reserveShutdown(shutdownRequest{}) {
+		s.finishShutdown()
+	}
+}
 
 // RequestShutdownAfterDesktopExit handles loss of the desktop supervisor,
 // including Force Quit. A shutdown already requested for replacement wins.
 func (s *Server) RequestShutdownAfterDesktopExit() {
-	s.shutdownOnce.Do(func() {
-		if os.Getenv("AO_OWNER") == "app" && s.cfg.AppRunID != "" {
-			s.stopAgents.Store(true)
-		}
-		close(s.shutdownRequested)
-	})
-}
-
-func (s *Server) requestAgentShutdown(appRunID string, approvedWork []string) bool {
-	if appRunID == "" || appRunID != s.cfg.AppRunID || os.Getenv("AO_OWNER") != "app" {
-		return false
+	stop := os.Getenv("AO_OWNER") == "app" && s.cfg.AppRunID != ""
+	if s.reserveShutdown(shutdownRequest{StopAgents: stop, AppRunID: s.cfg.AppRunID}) {
+		s.finishShutdown()
 	}
-	s.approvedWork.Store(&approvedWork)
-	s.stopAgents.Store(true)
-	return true
 }
 
 // StopAgentsRequested distinguishes desktop exit from daemon replacement.
-func (s *Server) StopAgentsRequested() bool { return s.stopAgents.Load() }
-
-func (s *Server) requestForceStop() { s.forceStopWorkers.Store(true) }
+func (s *Server) StopAgentsRequested() bool {
+	req := s.shutdown.Load()
+	return req != nil && req.StopAgents
+}
 
 // ForceStopWorkersRequested reports whether forced worker termination was requested.
-func (s *Server) ForceStopWorkersRequested() bool { return s.forceStopWorkers.Load() }
-
-func (s *Server) requestExplicitStop() { s.explicitStop.Store(true) }
+func (s *Server) ForceStopWorkersRequested() bool {
+	req := s.shutdown.Load()
+	return req != nil && req.CheckActiveWorkers && req.Force
+}
 
 // ExplicitStopRequested reports whether an explicit CLI daemon stop was requested.
-func (s *Server) ExplicitStopRequested() bool { return s.explicitStop.Load() }
+func (s *Server) ExplicitStopRequested() bool {
+	req := s.shutdown.Load()
+	return req != nil && req.CheckActiveWorkers && !req.Force
+}

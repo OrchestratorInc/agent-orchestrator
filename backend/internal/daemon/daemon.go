@@ -2294,6 +2294,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		chatStopTimeout = max(chatStopTimeout, 30*time.Second)
 	}
 	chatStopCtx, chatCancel := context.WithTimeout(context.Background(), chatStopTimeout)
+	stopAgents, retireSides := srv.ConfirmAgentShutdown(chatStopCtx)
 	switch {
 	case srv.ForceStopWorkersRequested():
 		if _, err := sessMgr.ForceStopWorkersForShutdown(chatStopCtx, cfg.DataDir, func(id domain.SessionID) (ports.ProcessRoot, bool) {
@@ -2311,7 +2312,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("force stop chat shutdown", "err", err)
 		}
-	case srv.ConfirmAgentShutdown(chatStopCtx):
+	case stopAgents:
 		reason := "desktop_exit"
 		if sup.SystemShutdown() {
 			reason = "os_shutdown"
@@ -2322,11 +2323,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		if err := sessMgr.StopAgentsForQuit(chatStopCtx, recordStop); err != nil {
 			log.Error("desktop quit agent shutdown", "err", err)
 		}
-		sideCtx, sideCancel := context.WithTimeout(chatStopCtx, 3*time.Second)
-		if err := chatSvc.RetireSideChatLaunch(sideCtx, cfg.AppRunID); err != nil && !errors.Is(err, chatsvc.ErrSideLaunchUnclaimed) {
-			log.Error("desktop quit side chat cleanup", "err", err)
+		if retireSides {
+			sideCtx, sideCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if err := chatSvc.RetireSideChatLaunch(sideCtx, cfg.AppRunID); err != nil && !errors.Is(err, chatsvc.ErrSideLaunchUnclaimed) {
+				log.Error("desktop quit side chat cleanup", "err", err)
+			}
+			sideCancel()
 		}
-		sideCancel()
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("desktop quit chat shutdown", "err", err)
 		}
