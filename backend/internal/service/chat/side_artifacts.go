@@ -17,13 +17,14 @@ type saveTurnArtifacts func(context.Context, []domain.ConversationTurnArtifact) 
 
 // artifactTurn is one main or side turn that may write to a session's artifact directory.
 type artifactTurn struct {
-	side     bool
-	dir      string
-	baseline map[string]artifactStamp
-	claims   []string
-	overlaps []*artifactTurn
-	recorded []domain.ConversationTurnArtifact
-	save     saveTurnArtifacts
+	side       bool
+	dir        string
+	baseline   map[string]artifactStamp
+	claims     []string
+	overlapped bool
+	overlaps   []*artifactTurn
+	recorded   []domain.ConversationTurnArtifact
+	save       saveTurnArtifacts
 }
 
 func (t *artifactTurn) claimed(path string) bool {
@@ -34,6 +35,8 @@ func (t *artifactTurn) claimed(path string) bool {
 
 // artifactTurns credits each changed file to the main chat or the side chat that wrote it.
 type artifactTurns struct {
+	claimMu sync.Mutex
+	// mu is taken inside store transactions, so never call the store while holding it.
 	mu   sync.Mutex
 	open map[*artifactTurn]bool
 }
@@ -42,8 +45,11 @@ func (a *artifactTurns) begin(turn *artifactTurn) *artifactTurn {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for other := range a.open {
-		other.overlaps = append(other.overlaps, turn)
-		turn.overlaps = append(turn.overlaps, other)
+		other.overlapped, turn.overlapped = true, true
+		if other.side != turn.side {
+			other.overlaps = append(other.overlaps, turn)
+			turn.overlaps = append(turn.overlaps, other)
+		}
 	}
 	a.open[turn] = true
 	return turn
@@ -55,7 +61,12 @@ func (a *artifactTurns) end(turn *artifactTurn) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.endLocked(turn)
+}
+
+func (a *artifactTurns) endLocked(turn *artifactTurn) {
 	delete(a.open, turn)
+	turn.baseline, turn.overlaps = nil, nil
 }
 
 // endMain drops a main turn whose controller stopped before it finished.
@@ -64,51 +75,53 @@ func (a *artifactTurns) endMain() {
 	defer a.mu.Unlock()
 	for turn := range a.open {
 		if !turn.side {
-			delete(a.open, turn)
+			a.endLocked(turn)
 		}
 	}
 }
 
 // claim gives paths to a side turn, taking them back from a main turn that ended first.
 func (a *artifactTurns) claim(ctx context.Context, turn *artifactTurn, paths []string) error {
+	a.claimMu.Lock()
+	defer a.claimMu.Unlock()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	turn.claims = append(turn.claims, paths...)
+	corrected := map[*artifactTurn][]domain.ConversationTurnArtifact{}
+	for _, main := range turn.overlaps {
+		kept := slices.DeleteFunc(slices.Clone(main.recorded), func(file domain.ConversationTurnArtifact) bool { return turn.claimed(file.Path) })
+		if len(kept) != len(main.recorded) {
+			corrected[main] = kept
+		}
+	}
+	a.mu.Unlock()
 	var failures []error
-	for _, other := range turn.overlaps {
-		if other.side {
-			continue
-		}
-		kept := slices.DeleteFunc(slices.Clone(other.recorded), func(file domain.ConversationTurnArtifact) bool { return turn.claimed(file.Path) })
-		if len(kept) == len(other.recorded) {
-			continue
-		}
-		if err := other.save(ctx, kept); err != nil {
+	for main, kept := range corrected {
+		if err := main.save(ctx, kept); err != nil {
 			failures = append(failures, err)
 			continue
 		}
-		other.recorded = kept
+		a.mu.Lock()
+		main.recorded = kept
+		a.mu.Unlock()
 	}
 	return errors.Join(failures...)
 }
 
+// record must run in the store transaction that ends a main turn: a later claim then saves after it.
 func (a *artifactTurns) record(ctx context.Context, turn *artifactTurn, changes []domain.ConversationTurnArtifact, save saveTurnArtifacts) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	changes = slices.DeleteFunc(changes, func(file domain.ConversationTurnArtifact) bool {
 		if turn.side {
-			return len(turn.overlaps) > 0 && !turn.claimed(file.Path)
+			return turn.overlapped && !turn.claimed(file.Path)
 		}
-		return slices.ContainsFunc(turn.overlaps, func(other *artifactTurn) bool { return other.side && other.claimed(file.Path) })
+		return slices.ContainsFunc(turn.overlaps, func(side *artifactTurn) bool { return side.claimed(file.Path) })
 	})
+	turn.recorded, turn.save = changes, save
+	a.mu.Unlock()
 	if len(changes) == 0 {
 		return nil
 	}
-	if err := save(ctx, changes); err != nil {
-		return err
-	}
-	turn.recorded, turn.save = changes, save
-	return nil
+	return save(ctx, changes)
 }
 
 func (m *sideManager) sessionArtifactTurns(id domain.SessionID) *artifactTurns {
@@ -192,6 +205,7 @@ func (m *sideManager) recordSideArtifacts(ctx context.Context, runtime *sideRunt
 	if turn == nil || turn.baseline == nil {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	after, ok := snapshotArtifacts(ctx, turn.dir)
 	if !ok {
 		return
@@ -200,7 +214,7 @@ func (m *sideManager) recordSideArtifacts(ctx context.Context, runtime *sideRunt
 		func(ctx context.Context, files []domain.ConversationTurnArtifact) error {
 			return m.store.SetSideTurnArtifacts(ctx, side.ID, turnID, side.Generation, files)
 		})
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrSideClosed) {
 		m.service.log.Warn("side turn artifacts not recorded", "side", side.ID, "turn", turnID, "error", err)
 	}
 }

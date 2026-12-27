@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1630,4 +1631,79 @@ func TestSideArtifactsStayOffTheMainTurn(t *testing.T) {
 	if got := settled.Turns[0].Artifacts; !slices.Equal(got, want) {
 		t.Fatalf("side turn artifacts = %+v, want %+v", got, want)
 	}
+}
+
+func TestSideArtifactClaimWhileMainTurnEndsDoesNotDeadlock(t *testing.T) {
+	h := newSideWorkflow(t, "")
+	var firstID, secondID string
+	claiming, claimed := make(chan struct{}), make(chan struct{})
+	var host domain.SessionID
+	var ready atomic.Bool
+	h.changed.onSetArtifacts = func(id string) {
+		if ready.Load() && id == firstID {
+			close(claiming)
+		}
+	}
+	h.changed.onSettleTurn = func(id string) {
+		if !ready.Load() || id != secondID {
+			return
+		}
+		go func() {
+			h.svc.ClaimSideArtifacts(context.Background(), host, []string{"side.html"})
+			close(claimed)
+		}()
+		<-claiming
+	}
+	h.source(t)
+	dir := artifactDirFor(t, h.harness)
+	send := func(id string) string {
+		turn, err := h.svc.Send(t.Context(), testSession, ports.ChatUserMessage{Text: id, ClientMessageID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return turn.ProviderTurnID
+	}
+	end := func(id string) {
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: id, TurnState: domain.TurnStateCompleted})
+	}
+	awaitFiles := func(want map[string]string) {
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			got := map[string]string{}
+			for _, turn := range s.Turns {
+				if turn.Artifacts == nil {
+					continue
+				}
+				for _, file := range turn.Artifacts.Files {
+					got[turn.ProviderTurnID] += file.Path + " "
+				}
+			}
+			return maps.Equal(got, want)
+		})
+	}
+
+	firstID = send("first")
+	side := h.side(t, "side", true)
+	host = domain.SessionID("btw-workflow-" + side.ID)
+	if _, err := h.svc.SendSideQuestion(t.Context(), testSession, side.ID, ports.ChatUserMessage{Text: "make a page", ClientMessageID: "page"}); err != nil {
+		t.Fatal(err)
+	}
+	h.awaitSide(t, side.ID, func(domain.SideSnapshot) bool { return h.provider(0).sendCallCount() == 1 })
+	writeTurnArtifact(t, dir, "first.html", "main", time.Now())
+	writeTurnArtifact(t, dir, "side.html", "side", time.Now())
+	end(firstID)
+	awaitFiles(map[string]string{firstID: "first.html side.html "})
+	if err := h.svc.DrainQueued(t.Context(), testSession); err != nil {
+		t.Fatal(err)
+	}
+
+	secondID = send("second")
+	writeTurnArtifact(t, dir, "second.html", "main", time.Now())
+	ready.Store(true)
+	end(secondID)
+	select {
+	case <-claimed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a side claim and a main turn ending are waiting on each other")
+	}
+	awaitFiles(map[string]string{firstID: "first.html ", secondID: "second.html "})
 }

@@ -1642,12 +1642,14 @@ func (m *sideManager) awaitSideTurn(ctx context.Context, runtime *sideRuntime, s
 			if m.ctx.Err() == nil {
 				_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
 					"failed", providerTurnID, "Side provider connection ended.", m.service.now())
+				m.recordSideArtifacts(ctx, runtime, side, turn.ID)
 				m.announce(side.ID)
 			}
 			return
 		case <-runtime.done:
 			_ = m.store.SettleSideTurn(context.Background(), side.ID, turn.ID, side.Generation,
 				"failed", providerTurnID, "Side provider connection ended.", m.service.now())
+			m.recordSideArtifacts(ctx, runtime, side, turn.ID)
 			m.announce(side.ID)
 			return
 		case event := <-runtime.completed:

@@ -25,7 +25,7 @@ A side chat uses the session's agent and starts from a copy of the main chat's h
 
 The side chat shares the session's worktree. It sees the same files and Git state as the main chat. The agent is told not to change files, Git state, or settings unless you ask it to in the side chat, but nothing on disk enforces that. Side chats do not use subagents.
 
-On this computer, an artifact made in a side chat is saved to the session: it is listed in the session's **Artifacts** tab, and its preview card shows under that side chat's reply, not in the main chat.
+On this computer, an artifact made in a side chat is saved to the session: it is listed in the session's **Artifacts** tab, and its preview card shows under that side chat's reply, not in the main chat. The exception is a file the agent writes or changes with a shell command and does not add as an artifact: if the main chat is working at the same time, that file can show under the main chat's reply instead.
 
 ## Quote a message
 
