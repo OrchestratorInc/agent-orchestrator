@@ -32,9 +32,12 @@ const usageLimitRefreshBudget = 3 * time.Second
 
 // relaunchAPIError maps a failed restore (terminated) or resume, naming the
 // model a usage limit is for.
-func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err error, terminated bool) error {
+func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err error, terminated bool, moved *domain.SessionMove) error {
 	if errors.Is(err, sessionmanager.ErrSessionMoved) {
-		if moved := s.lookupActionSession(ctx, id).MovedTo; moved != nil && moved.SessionID != "" {
+		if moved == nil {
+			moved = s.lookupActionSession(ctx, id).MovedTo
+		}
+		if moved != nil && moved.SessionID != "" {
 			original := ownership.Own(err, ownership.OwnerHTTP)
 			mapped := apierr.Conflict("SESSION_MOVED", fmt.Sprintf("This session continues in Orchestrator Cloud as session %s.", moved.SessionID),
 				map[string]any{"orgId": moved.OrgID, "sessionId": moved.SessionID})

@@ -1534,7 +1534,7 @@ func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutc
 func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (RestoreOutcome, error) {
 	res, err := s.manager.RestoreWithSettings(ctx, id, picks)
 	if err != nil {
-		apiErr := s.relaunchAPIError(ctx, id, err, true)
+		apiErr := s.relaunchAPIError(ctx, id, err, true, res.Session.MovedTo)
 		s.emitRelaunchFailed(ctx, "restore_session", id, err, apiErr)
 		s.recordRestored(ctx, id, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return RestoreOutcome{}, apiErr
@@ -1600,7 +1600,7 @@ func (s *Service) ResumeAgentQuietly(ctx context.Context, id domain.SessionID) (
 				return ResumeAgentOutcome{}, apiErr
 			}
 		}
-		apiErr := s.relaunchAPIError(ctx, id, err, false)
+		apiErr := s.relaunchAPIError(ctx, id, err, false, res.Session.MovedTo)
 		s.emitRelaunchFailed(ctx, "resume_agent", id, err, apiErr)
 		return ResumeAgentOutcome{}, apiErr
 	}

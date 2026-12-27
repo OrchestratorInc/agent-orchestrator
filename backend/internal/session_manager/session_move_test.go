@@ -15,11 +15,11 @@ func TestMovedSessionCannotRunHereAgain(t *testing.T) {
 	rec := st.sessions["mer-1"]
 	rec.MovedTo = &domain.SessionMove{MoveID: "m-1", OrgID: "org-1", SessionID: "cloud-2"}
 	st.sessions["mer-1"] = rec
-	if _, err := m.RestoreWithMode(ctx, "mer-1"); !errors.Is(err, ErrSessionMoved) {
-		t.Fatalf("restore err = %v, want ErrSessionMoved", err)
+	if result, err := m.RestoreWithMode(ctx, "mer-1"); !errors.Is(err, ErrSessionMoved) || result.Session.MovedTo == nil || result.Session.MovedTo.SessionID != "cloud-2" {
+		t.Fatalf("restore destination = %+v, err = %v", result.Session.MovedTo, err)
 	}
-	if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); !errors.Is(err, ErrSessionMoved) {
-		t.Fatalf("resume err = %v, want ErrSessionMoved", err)
+	if result, err := m.ResumeAgentWithMode(ctx, "mer-1"); !errors.Is(err, ErrSessionMoved) || result.Session.MovedTo == nil || result.Session.MovedTo.SessionID != "cloud-2" {
+		t.Fatalf("resume destination = %+v, err = %v", result.Session.MovedTo, err)
 	}
 }
 

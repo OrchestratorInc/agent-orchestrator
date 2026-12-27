@@ -36,8 +36,7 @@ func TestRefusedRestoreOfMovedSessionDoesNotWriteToChat(t *testing.T) {
 	svc, st, fc := actionFixture(t)
 	ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "restore-click")
 	rec := st.sessions["mer-1"]
-	rec.MovedTo = &domain.SessionMove{OrgID: "org-1", SessionID: "cloud-9"}
-	st.sessions[rec.ID] = rec
+	fc.restoreResult.Session.MovedTo = &domain.SessionMove{OrgID: "org-1", SessionID: "cloud-9"}
 	for _, cause := range []error{sessionmanager.ErrSessionMoved, sessionmanager.ErrSessionMovedToHost} {
 		fc.restoreErr = cause
 		_, err := svc.Restore(ctx, rec.ID)
@@ -48,7 +47,7 @@ func TestRefusedRestoreOfMovedSessionDoesNotWriteToChat(t *testing.T) {
 		if len(st.activities) != 0 {
 			t.Fatalf("refusal recorded %d activities", len(st.activities))
 		}
-		if cause == sessionmanager.ErrSessionMoved && !strings.Contains(api.Message, "cloud-9") {
+		if errors.Is(cause, sessionmanager.ErrSessionMoved) && !strings.Contains(api.Message, "cloud-9") {
 			t.Fatalf("no Cloud session ID in %q", api.Message)
 		}
 	}

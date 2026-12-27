@@ -208,7 +208,7 @@ function ToastCard({ item, muted, front, height, swipe }: {
 	const error = item.tone === "error";
 	const action = item.action;
 	const wrapError = error && !item.compact;
-	const titleClass = wrapError ? "wrap-anywhere" : "truncate";
+	const titleClass = wrapError ? "line-clamp-4 wrap-anywhere" : "truncate";
 	// Compact, the action is the × itself: pressing it acknowledges the notice.
 	const actionAsClose = item.compact && action && !action.busy ? action : undefined;
 	return (
@@ -226,7 +226,7 @@ function ToastCard({ item, muted, front, height, swipe }: {
 			{/* Behind cards show only their edges, so their contents step back once the deck has closed. */}
 			<div className={cn("toast-body items-center gap-x-2.5", wrapError && action ? "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1" : "flex")}>
 				<ToastArtView art={item.art ?? toneArt(item.tone ?? "info")} />
-				<div className="min-w-0 flex-1">
+				<div className="min-w-0 flex-1" title={wrapError ? item.title : undefined}>
 					{item.onOpen ? (
 						// The keyboard opens the card through its title; the pointer passes
 						// through to the card, so a click anywhere opens it and a drag that

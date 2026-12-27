@@ -5,7 +5,8 @@ import { MovedToCloudNote } from "./MovedToCloudNote";
 
 const { navigate, cloudSessions } = vi.hoisted(() => ({ navigate: vi.fn(), cloudSessions: { current: [] as unknown[] } }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigate }));
-vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, loading: false }) }));
+vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" } }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudSessionsQuery: () => ({ data: cloudSessions.current }),
 	useCloudSessionQuery: () => ({ isSuccess: true, data: { id: "cloud-9", orgId: "org-1", projectId: "cloud-proj" } }),
@@ -27,8 +28,12 @@ it("says a moved session continues in Orchestrator Cloud and opens it there", as
 	expect(openCard).not.toHaveBeenCalled();
 });
 
-it("finds the destination of an open chat beyond the first page of Cloud sessions", async () => {
-	render(<MovedToCloudNote inChat session={{ movedTo: { orgId: "org-1", sessionId: "cloud-9" } }} />);
+it("keeps an unlisted archive neutral and finds its destination when opened in chat", async () => {
+	const session = { movedTo: { orgId: "org-1", sessionId: "cloud-9" } };
+	const { rerender } = render(<MovedToCloudNote session={session} />);
+	expect(screen.getByText("This session continues in Orchestrator Cloud.")).toBeTruthy();
+	expect(screen.queryByRole("button")).toBeNull();
+	rerender(<MovedToCloudNote inChat session={session} />);
 	await userEvent.setup().click(screen.getByRole("button", { name: "Open in Cloud" }));
 	expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9");
 });

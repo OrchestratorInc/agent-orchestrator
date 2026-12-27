@@ -155,7 +155,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			{isError && <AlertTriangle aria-hidden="true" className="size-icon-md shrink-0 text-error" />}
 			{isSuccess && <Check aria-hidden="true" className="size-icon-md shrink-0 text-success" />}
 			<div className="min-w-0 flex-1">
-				<p className={`wrap-break-word font-medium ${isError ? "text-control leading-4" : "text-(--color-text-import-title)"}`}>{toast.title}</p>
+				<p title={isError ? toast.title : undefined} className={`font-medium ${isError ? "line-clamp-4 wrap-anywhere text-control leading-4" : "wrap-break-word text-(--color-text-import-title)"}`}>{toast.title}</p>
 				{toast.body ? <p className="mt-0.5 wrap-break-word text-pretty text-[var(--color-text-import-muted)]">{toast.body}</p> : null}
 			</div>
 			{toast.action ? (
