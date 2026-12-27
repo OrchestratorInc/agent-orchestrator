@@ -139,8 +139,38 @@ func TestPromptReadinessHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hints.Timeout <= 0 || len(hints.Patterns) == 0 {
-		t.Fatalf("hints = %#v, want bounded readiness patterns", hints)
+	if hints.Timeout <= 0 || !hints.RenderedScreen {
+		t.Fatalf("hints = %#v, want a bounded wait on the rendered screen", hints)
+	}
+	for screen, want := range map[string]bool{
+		"❯ What can I do for you?": true,
+		"❯ Ask anything...":        true,
+		"❯ Plan something...":      true,
+		"Do you trust the files in this folder?\n❯ Yes, continue\n  No, exit": false,
+		"Introducing Cline Desktop\n> Try it":                                 false,
+		"":                                                                    false,
+	} {
+		got := false
+		for _, pattern := range hints.Patterns {
+			got = got || strings.Contains(screen, pattern)
+		}
+		if got != want {
+			t.Errorf("ready on %q = %v, want %v", screen, got, want)
+		}
+	}
+}
+
+func TestRuntimeLaunchEnvSkipsStartupDialogs(t *testing.T) {
+	var plugin any = &Plugin{}
+	augmenter, ok := plugin.(ports.AgentRuntimeLaunchEnv)
+	if !ok {
+		t.Fatal("Cline must set its launch environment, or its startup dialogs consume the first prompt")
+	}
+	env := map[string]string{}
+	augmenter.AugmentRuntimeLaunchEnv(env, "", "mer-1", "launch-1")
+	want := map[string]string{"CLINE_TRUST_WORKSPACE": "1", "CLINE_DISABLE_CLINE_PASS_NOTICE": "1"}
+	if !reflect.DeepEqual(env, want) {
+		t.Fatalf("env = %v, want %v", env, want)
 	}
 }
 
