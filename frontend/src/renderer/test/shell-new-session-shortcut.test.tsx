@@ -9,6 +9,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { CloudCpError } from "../lib/cloud-cp/errors";
+import { sidebarScope, writeSidebarSnapshot } from "../lib/sidebar-snapshot";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 
@@ -632,7 +633,7 @@ beforeEach(() => {
 	shellMocks.state.cloudEnabled = false;
 	shellMocks.state.cloudOrg = { org: undefined, isLoading: false };
 	shellMocks.state.sharedCloudLoading = false;
-	shellMocks.listRemoteHosts.mockClear();
+	shellMocks.listRemoteHosts.mockReset().mockResolvedValue([]);
 	shellMocks.state.removeRemoteProject = undefined;
 	shellMocks.state.configureRemoteProject = undefined;
 	shellMocks.remoteDelete.mockReset().mockResolvedValue({});
@@ -736,6 +737,24 @@ describe("shell workspace startup", () => {
 		act(() => shellMocks.state.removeRemoteProject?.("box-a", "project-a"));
 		await waitFor(() => expect(shellMocks.remoteDelete).toHaveBeenCalledTimes(2));
 		expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
+	});
+
+	it("never removes a project that only the saved sidebar names, or another folder's under the same id", async () => {
+		useUiStore.setState({ developerMode: true, remoteHosts: true });
+		shellMocks.state.cloudSessionStatus = "authenticated";
+		shellMocks.listRemoteHosts.mockReturnValue(new Promise(() => undefined));
+		const row = (id: string, path: string) => ({ hostId: "box-a", id, name: id, path, sessions: [] }) as unknown as WorkspaceSummary;
+		writeSidebarSnapshot(sidebarScope("", "test-user"), { workspaces: [], remoteWorkspaces: [row("saved-only", "/a"), row("reused", "/old"), row("kept", "/kept")], hosts: [{ hostId: "box-a", label: "Box A", url: "https://box-a.test" }] });
+		shellMocks.state.remoteWorkspaces = [row("reused", "/new"), row("kept", "/kept")];
+		await renderShell();
+
+		for (const id of ["saved-only", "reused"]) {
+			act(() => shellMocks.state.removeRemoteProject?.("box-a", id));
+			expect(useUiStore.getState().globalToast?.title).toBe(`Could not remove ${id}`);
+		}
+		act(() => shellMocks.state.removeRemoteProject?.("box-a", "kept"));
+		await waitFor(() => expect(shellMocks.remoteDelete).toHaveBeenCalledTimes(1));
+		expect(shellMocks.remoteDelete).toHaveBeenCalledWith(expect.anything(), { params: { path: { id: "kept" } } });
 	});
 
 	it("resyncs Developer Mode when an attached daemon restarts on the same port", async () => {

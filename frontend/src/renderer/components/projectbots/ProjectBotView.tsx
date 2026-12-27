@@ -155,7 +155,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}, [guest, homeId, homeStillLive, refetchEnsure]);
 	const savedRow = useSavedRowState("project", projectId, hostId);
 	const awaitingRow = !workspace && savedRow === "pending";
-	const rowError = hostId || workspace ? undefined : savedRow === "unreachable" ? t("cloudError.unreachable") : savedRow === "unread" ? t("shell.couldNotLoadOrchestrators") : undefined;
+	const rowError = workspace || (savedRow !== "unreachable" && savedRow !== "unread") ? undefined : t(savedRow === "unreachable" && !hostId ? "cloudError.unreachable" : "shell.couldNotLoadOrchestrators");
 	const gone = hostUnsaved || (!loading && !workspace && !offline && !awaitingRow && !rowError);
 	useEffect(() => {
 		if (gone) void navigate({ to: "/" });

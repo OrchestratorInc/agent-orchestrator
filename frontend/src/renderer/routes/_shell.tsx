@@ -1233,9 +1233,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 
 	// Removal is optimistic: the project leaves every list on confirm and the
 	// daemon's teardown runs in the background (see useRemoveProject).
-	const findWorkspaceToRemove = useCallback((projectId: string, hostId?: string, cloud?: boolean) =>
-		(hostId ? sidebarListsRef.current.remoteWorkspaces : sidebarListsRef.current.workspaces)
-			.find((workspace) => isRemoveTarget(workspace, projectId, hostId, cloud)), []);
+	const findWorkspaceToRemove = useCallback((projectId: string, hostId?: string, cloud?: boolean) => {
+		const isTarget = (workspace: WorkspaceSummary) => isRemoveTarget(workspace, projectId, hostId, cloud);
+		const listed = (hostId ? remoteWorkspacesRef.current ?? [] : workspacesRef.current).find(isTarget);
+		const shown = (hostId ? sidebarListsRef.current.remoteWorkspaces : sidebarListsRef.current.workspaces).find(isTarget);
+		// A saved row may name a project whose id another folder has since taken: only the current list confirms it.
+		if (listed && (cloud || !shown || shown.path === listed.path)) return listed;
+		if (shown) showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name: shown.name }), t(hostId ? "remote.hostOffline" : cloud ? "cloudError.unreachable" : "shell.couldNotLoadProjects"), "error");
+		return undefined;
+	}, [showGlobalToast, t]);
 	const isViewingProject = useCallback((workspace: WorkspaceSummary) => {
 		const route = routeParamsRef.current;
 		if (route.hostId !== workspace.hostId) return false;
@@ -1261,9 +1267,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		const listed = remoteWorkspaces.find(isProject);
 		const workspace = listed ?? sidebarListsRef.current.remoteWorkspaces.find(isProject);
 		if (!workspace) return;
-		const savedOrchestrator = listed ? undefined : newestActiveOrchestrator(workspace.sessions);
-		if (savedOrchestrator) {
-			void navigate(sessionNavigateTarget(projectId, savedOrchestrator.id, hostId));
+		// A saved row opens a page, which waits for the machine; it never starts an orchestrator.
+		if (!listed) {
+			const saved = newestActiveOrchestrator(workspace.sessions);
+			void navigate(saved ? sessionNavigateTarget(projectId, saved.id, hostId) : projectNavigateTarget(projectId, hostId));
 			return;
 		}
 		const projectKey = sessionUiKey(projectId, hostId);

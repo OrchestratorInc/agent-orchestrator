@@ -140,7 +140,10 @@ function subscribe(listener: () => void): () => void {
       // A change that brings a new signed-in user is a completed sign-in;
       // token refreshes re-send the same user and are not counted.
       noteCloudSession(s, false);
+      // Main signed the account out by itself, such as one deleted on another device.
+      if (!s && snapshot.session) forgetSidebarSnapshots();
       publishChange(s);
+      resumeSidebarSnapshots();
     });
   }
   return () => {

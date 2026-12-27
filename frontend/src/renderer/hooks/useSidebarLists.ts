@@ -72,10 +72,12 @@ export function useSidebarLists(input: SidebarInput) {
 	const otherAccount = switchedAccount.current;
 
 	const states = useMemo(() => {
+		// The Cloud projects are listed only together with this computer's.
+		const withLocal = (state: SourceState) => (state === "ready" && !localReady ? "pending" : state);
 		const next = new Map<string, SourceState>([
 			["local", localReady ? "ready" : localFailed ? "failed" : "pending"],
-			["cloud", otherAccount ? "pending" : cloudState],
-			["shared", sharedState],
+			["cloud", otherAccount ? "pending" : withLocal(cloudState)],
+			["shared", withLocal(sharedState)],
 		]);
 		const listed = new Map(remoteHosts.map((host) => [host.hostId, host]));
 		for (const hostId of new Set([...listed.keys(), ...(saved?.hosts ?? []).map((host) => host.hostId)])) {
@@ -102,7 +104,10 @@ export function useSidebarLists(input: SidebarInput) {
 	useEffect(() => {
 		if (scope === undefined) return;
 		const timer = setTimeout(() => setCloudWaitedScope(scope), SIDEBAR_WAIT_MS);
-		return () => clearTimeout(timer);
+		return () => {
+			clearTimeout(timer);
+			setCloudWaitedScope(undefined);
+		};
 	}, [scope]);
 	const cloudHeld = cloudWaitedScope !== scope && (states.get("cloud") === "pending" || states.get("shared") === "pending");
 	const settingsRead = usesPreviewWorkspaceData || settings !== undefined || settingsError !== undefined;
@@ -140,11 +145,14 @@ export function useSidebarLists(input: SidebarInput) {
 	);
 
 	useLayoutEffect(() => {
-		publishSavedRows(scope, saved, live, (source) => states.get(source) ?? "ready");
-	}, [live, saved, scope, states]);
+		publishSavedRows(scope, saved, live, (source) => {
+			const state = states.get(source) ?? "ready";
+			return localFailed && (source === "local" || (state === "pending" && (source === "cloud" || source === "shared"))) ? "unread" : state;
+		});
+	}, [live, localFailed, saved, scope, states]);
 
 	const latest = useRef<(() => void) | undefined>(undefined);
-	latest.current = scope !== undefined && shown && settingsRead && !otherAccount
+	latest.current = scope !== undefined && shown && settingsRead && !otherAccount && !cloudHeld
 		? () => writeSidebarSnapshot(scope, { ...lists, hosts: hosts.map(({ hostId, label, url }) => ({ hostId, label, url })) })
 		: undefined;
 	useEffect(() => {

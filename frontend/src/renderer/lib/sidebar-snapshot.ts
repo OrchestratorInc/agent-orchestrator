@@ -9,7 +9,7 @@ export type SourceState = "pending" | "failed" | "ready";
 export type SavedHost = Pick<RemoteHost, "hostId" | "label" | "url">;
 export type SidebarSnapshot = { workspaces: WorkspaceSummary[]; remoteWorkspaces: WorkspaceSummary[]; hosts: SavedHost[] };
 export type SidebarLists = Pick<SidebarSnapshot, "workspaces" | "remoteWorkspaces">;
-/** "unread": this computer's own list could not be read; "unreachable": another source's. */
+/** "unread": this computer's list, which the Cloud projects are added to, could not be read; "unreachable": another source's. */
 export type SavedRowState = "pending" | "unread" | "unreachable" | "gone";
 
 const STORAGE_PREFIX = "ao.sidebar.saved:";
@@ -151,7 +151,7 @@ function rowsOf(workspaces: readonly WorkspaceSummary[]): string[] {
 }
 
 /** Records what became of each saved row, so a page opened from one can wait for its source or leave once it is gone. */
-export function publishSavedRows(scope: string | undefined, saved: SidebarSnapshot | undefined, live: SidebarLists, stateOf: (source: string) => SourceState): void {
+export function publishSavedRows(scope: string | undefined, saved: SidebarSnapshot | undefined, live: SidebarLists, stateOf: (source: string) => SourceState | "unread"): void {
 	if (rowsScope !== scope) {
 		rowsScope = scope;
 		rowStates.clear();
@@ -165,7 +165,7 @@ export function publishSavedRows(scope: string | undefined, saved: SidebarSnapsh
 		const state = stateOf(source);
 		const now = new Set(from(liveRows));
 		for (const row of from(savedRows)) {
-			if (state !== "ready") rowStates.set(row, state === "pending" ? "pending" : source === "local" ? "unread" : "unreachable");
+			if (state !== "ready") rowStates.set(row, state === "failed" ? "unreachable" : state);
 			else if (now.has(row)) rowStates.delete(row);
 			else rowStates.set(row, "gone");
 		}

@@ -159,13 +159,25 @@ describe("useSidebarLists", () => {
 		rerender({ ...localOnly, remoteHostsSettled: true, workspaces: [...local(), cloudProject("growth-1"), shared], cloudSources: { own: "ready", shared: "ready" } });
 		expect(seen).toHaveLength(2);
 		expect(seen[1]).toContain("growth-1 design design-1");
+
+		// Signing in again soon after signing out waits for both once more.
+		act(() => { vi.advanceTimersByTime(SIDEBAR_WAIT_MS); });
+		account.status = "unauthenticated";
+		rerender({ ...localOnly, remoteHostsSettled: true });
+		account.status = "authenticated";
+		rerender({ ...localOnly, remoteHostsSettled: true, workspaces: [...local(), shared], cloudSources: { own: "pending", shared: "ready" } });
+		expect(seen.at(-1)).not.toContain("design");
 	});
 
 	it("keeps the saved rows, and does not leave a page waiting, when this computer's list cannot be read", () => {
 		savedBy(everything);
 		const { result } = open({ ...everything, workspaces: undefined, localFailed: true, cloudSources: { own: "ready", shared: "ready" } });
-		expect(rows(result.current)).toContain("web-1");
-		expect(renderHook(() => useSavedRowState("session", "web-1")).result.current).toBe("unread");
+		act(() => { vi.advanceTimersByTime(SIDEBAR_WAIT_MS * 2); });
+		for (const id of ["web-1", "growth-1"]) {
+			expect(rows(result.current)).toContain(id);
+			expect(stored()).toContain(id);
+			expect(renderHook(() => useSavedRowState("session", id)).result.current).toBe("unread");
+		}
 	});
 
 	it("tells a page opened from a saved row whether its row is awaited, unreachable or gone", () => {
