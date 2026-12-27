@@ -797,11 +797,19 @@ func (n *notifySink) Thought(text string) {
 }
 
 func (n *notifySink) ToolStarted(id, title string, input any) {
-	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(toolKind(title))}
+	kind := toolKind(title)
+	if args, ok := input.(map[string]any); ok && stringField(args, "command") != "" {
+		kind = acpsdk.ToolKindExecute
+	}
+	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(kind)}
 	if input != nil {
 		opts = append(opts, acpsdk.WithStartRawInput(input))
 	}
 	n.send(acpsdk.StartToolCall(acpsdk.ToolCallId(id), title, opts...))
+}
+
+func (n *notifySink) ToolRetitled(id, title string) {
+	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateTitle(title)))
 }
 
 func (n *notifySink) ToolFinished(id, output string, failed bool) {
