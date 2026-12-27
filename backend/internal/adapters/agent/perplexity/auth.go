@@ -53,6 +53,10 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	select {
 	case identity.Usage = <-usage:
 	case <-usageCtx.Done():
+		select {
+		case identity.Usage = <-usage:
+		default:
+		}
 	}
 	return status, identity, steps, nil
 }
