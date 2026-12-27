@@ -3793,13 +3793,17 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 }
 
 @media (forced-colors: active) {
-	:where([data-testid="settings-page"] [data-keyboard-focus]):focus-visible {
+	:where([data-testid="settings-page"] [data-keyboard-focus], [data-sidebar-settings-nav] [data-keyboard-focus]):focus-visible {
 		outline-color: Highlight !important;
 	}
 
 	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) {
 		forced-color-adjust: none;
 		color: HighlightText !important;
+	}
+
+	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"])[data-keyboard-focus]:focus-visible {
+		outline-color: CanvasText !important;
 	}
 
 	[data-sidebar-settings-nav] .group\/nav-row:is([aria-current="page"], [aria-selected="true"]) * {

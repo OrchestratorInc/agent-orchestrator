@@ -53,4 +53,8 @@
 		background-color: CanvasText;
 		box-shadow: none;
 	}
+
+	.switch-inset:focus-visible {
+		outline-color: Highlight !important;
+	}
 }
