@@ -15,9 +15,24 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-const gatewayStopTimeout = 45 * time.Second
+const (
+	gatewayStopTimeout   = 45 * time.Second
+	maxGatewayStopOutput = 500
+)
 
-var gatewayMu sync.Mutex
+// gatewayCredentialEnv adds the other keys Hermes 1.1.1's model providers read, and those Settings can save.
+var gatewayCredentialEnv = append(slices.Clone(hermesCredentialEnv),
+	"ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "Z_AI_API_KEY", "KIMI_CN_API_KEY", "KIMI_CODING_API_KEY", "MOONSHOT_API_KEY",
+	"DASHSCOPE_API_KEY", "ALIBABA_CODING_PLAN_API_KEY", "ALIBABA_CODING_PLAN_CN_API_KEY", "ALIBABA_TOKEN_PLAN_API_KEY",
+	"ALIBABA_TOKEN_PLAN_CN_API_KEY", "QWEN_API_KEY", "FIREWORKS_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "ACTUAL_API_KEY",
+	"AZURE_ANTHROPIC_KEY", "AZURE_FOUNDRY_API_KEY", "COMMANDCODE_API_KEY", "GMI_API_KEY", "LM_API_KEY", "META_API_KEY",
+	"META_MODEL_API_KEY", "MODEL_API_KEY", "NEBIUS_API_KEY", "NEBIUS_TOKEN_FACTORY_API_KEY", "NOVITA_API_KEY",
+	"OPENCODE_GO_API_KEY", "OPENCODE_ZEN_API_KEY", "RAMP_ROUTER_API_KEY", "ROUTER_API_KEY", "STEPFUN_API_KEY",
+	"TOKENHUB_API_KEY", "TOKENPLAN_API_KEY", "UPSTAGE_API_KEY",
+)
+
+// gatewayLocks holds a one-slot channel per Hermes home.
+var gatewayLocks sync.Map
 
 // PreLaunch implements the scoped native adapter contract.
 func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
@@ -36,8 +51,14 @@ func ReplaceStaleGateway(ctx context.Context, binary string, env map[string]stri
 	if err != nil {
 		return err
 	}
-	gatewayMu.Lock()
-	defer gatewayMu.Unlock()
+	slot, _ := gatewayLocks.LoadOrStore(home, make(chan struct{}, 1))
+	lock := slot.(chan struct{}) //nolint:errcheck // only channels are stored
+	select {
+	case lock <- struct{}{}:
+		defer func() { <-lock }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	if !gatewayStale(home, env) {
 		return nil
 	}
@@ -50,11 +71,19 @@ func ReplaceStaleGateway(ctx context.Context, binary string, env map[string]stri
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 	cmd.Env = append(cmd.Env, "HERMES_HOME="+home)
-	_ = cmd.Run()
-	if gatewayStale(home, env) {
-		return errors.Errorf("hermes: the running Hermes gateway still uses the previous provider key and is busy; wait for running Hermes turns to finish, then try again")
+	output, runErr := cmd.CombinedOutput()
+	if !gatewayStale(home, env) {
+		return nil
 	}
-	return nil
+	reason := strings.TrimSpace(string(output))
+	if len(reason) > maxGatewayStopOutput {
+		reason = strings.ToValidUTF8(reason[len(reason)-maxGatewayStopOutput:], "")
+	}
+	if runErr != nil {
+		reason = strings.TrimSpace(runErr.Error() + ": " + reason)
+	}
+	return errors.Errorf("hermes: the running Hermes gateway still uses the previous provider key and could not be stopped. "+
+		"If Hermes turns are running, wait for them to finish, then try again (hermes gateway stop: %s)", reason)
 }
 
 func gatewayStale(home string, env map[string]string) bool {
@@ -89,7 +118,7 @@ func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool 
 	if !known {
 		return false
 	}
-	return slices.ContainsFunc(hermesCredentialEnv, func(name string) bool {
+	return slices.ContainsFunc(gatewayCredentialEnv, func(name string) bool {
 		// GITHUB_TOKEN is usually a short-lived git credential, not a chosen provider key.
 		if _, ok := assigned[processEnvName(name)]; ok || name == "GITHUB_TOKEN" {
 			return false

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,7 +22,7 @@ func TestReplaceStaleGateway(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("another process's environment is not readable on Windows")
 	}
-	for _, name := range hermesCredentialEnv {
+	for _, name := range gatewayCredentialEnv {
 		t.Setenv(name, "")
 	}
 	const session = "AO_SESSION_ID=ao-1"
@@ -36,6 +37,8 @@ func TestReplaceStaleGateway(t *testing.T) {
 	}{
 		{name: "changed key", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", wantStopped: true},
 		{name: "removed key", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, wantStopped: true},
+		{name: "changed key of a provider plugin", gatewayEnv: []string{session, "FIREWORKS_API_KEY=old"}, wantStopped: true},
+		{name: "gateway started by model discovery", gatewayEnv: []string{"AO_DATA_DIR=/data", "ANTHROPIC_API_KEY=old"}, launchKey: "new", wantStopped: true},
 		{name: "same key", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "old"},
 		{name: "busy gateway is not interrupted", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", stopRefused: true, wantErr: true},
 		{name: "gateway the user started", gatewayEnv: []string{"ANTHROPIC_API_KEY=old"}, launchKey: "new"},
@@ -58,13 +61,13 @@ func TestReplaceStaleGateway(t *testing.T) {
 			}
 			stop := fmt.Sprintf("#!/bin/sh\n[ \"$1 $2\" = 'gateway stop' ] && kill %d && rm '%s'\n", gateway.Process.Pid, pidFile)
 			if tt.stopRefused {
-				stop = "#!/bin/sh\nexit 1\n"
+				stop = "#!/bin/sh\necho 'turn still running'\nexit 1\n"
 			}
 			binary := filepath.Join(t.TempDir(), "hermes")
 			writeFile(t, binary, stop, 0o700)
 
 			err := ReplaceStaleGateway(t.Context(), binary, map[string]string{"HERMES_HOME": home, "ANTHROPIC_API_KEY": tt.launchKey})
-			if (err != nil) != tt.wantErr {
+			if (err != nil) != tt.wantErr || (err != nil && !strings.Contains(err.Error(), "exit status 1: turn still running")) {
 				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
 			}
 			_, statErr := os.Stat(pidFile)
