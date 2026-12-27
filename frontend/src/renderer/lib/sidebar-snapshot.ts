@@ -173,8 +173,11 @@ export function publishSavedRows(scope: string | undefined, saved: SidebarSnapsh
 	const savedRows = saved ? [...saved.workspaces, ...saved.remoteWorkspaces] : [];
 	const liveRows = [...live.workspaces, ...live.remoteWorkspaces];
 	for (const source of new Set(savedRows.map(sidebarSourceOf))) {
-		if (resolvedSources.has(source)) continue;
 		const from = (rows: WorkspaceSummary[]) => rowsOf(rows.filter((workspace) => sidebarSourceOf(workspace) === source));
+		if (resolvedSources.has(source)) {
+			for (const row of from(liveRows)) rowStates.delete(row);
+			continue;
+		}
 		const state = stateOf(source);
 		const now = new Set(from(liveRows));
 		for (const row of from(savedRows)) {

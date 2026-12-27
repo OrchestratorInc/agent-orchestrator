@@ -210,7 +210,7 @@ describe("useSidebarLists", () => {
 		}
 	});
 
-	it("tells a page opened from a saved row whether its row is awaited, unreachable or gone", () => {
+	it("tells a page opened from a saved row whether its row is awaited, unreachable, gone or back", () => {
 		savedBy(everything);
 		const { rerender } = open(nothing);
 		const row = renderHook(() => useSavedRowState("session", "growth-1"));
@@ -220,5 +220,7 @@ describe("useSidebarLists", () => {
 		expect([row.result.current, kept.result.current]).toEqual(["unreachable", undefined]);
 		act(() => rerender({ ...everything, workspaces: [...local(), cloudProject()] }));
 		expect(row.result.current).toBe("gone");
+		act(() => rerender({ ...everything, workspaces: [...local(), cloudProject("growth-1")] }));
+		expect(row.result.current).toBeUndefined();
 	});
 });
