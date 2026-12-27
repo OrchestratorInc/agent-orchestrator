@@ -532,6 +532,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	if m.canvasEnabled(ctx) {
 		serverEnv[envCanvas] = "1"
 	}
+	m.addBrowserScriptsEnv(ctx, serverEnv)
 	command, args := mcpServerCommand(executable)
 	stdio := ports.ChatMCPServerConfig{
 		Name: "ao", Type: "stdio", Command: command, Args: args, Env: serverEnv,
@@ -758,7 +759,7 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 
 	// Recomputed rather than persisted, matching the terminal path: a restored
 	// session keeps its standing instructions across the relaunch.
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
+	systemPrompt, err := m.buildSystemPrompt(withPromptHarness(ctx, rec.Harness), rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("system prompt", errors.Errorf("%s %s: system prompt: %w", operation, rec.ID, err))
 	}

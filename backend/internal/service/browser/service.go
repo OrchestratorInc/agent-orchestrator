@@ -5,6 +5,7 @@ package browser
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"math"
 	"strings"
 	"unicode/utf8"
@@ -20,6 +21,7 @@ const (
 	minRunTimeoutMS  = 1
 	maxRunTimeoutMS  = 120_000
 	maxRunTitleChars = 200
+	scriptsOffArg    = "_scriptsOff"
 )
 
 var actions = map[string]struct{}{
@@ -62,6 +64,8 @@ type Service struct {
 
 	remote RemoteBrowser
 	lender Lender
+
+	scriptsEnabled func(context.Context) bool
 }
 
 // New creates a browser service.
@@ -78,6 +82,11 @@ func (s *Service) UseChrome(chrome runtime, targets *TargetStore, log *slog.Logg
 	s.chrome = chrome
 	s.targets = targets
 	s.log = log
+}
+
+// UseScriptsSetting reads whether agents may run scripts, at every command.
+func (s *Service) UseScriptsSetting(enabled func(context.Context) bool) {
+	s.scriptsEnabled = enabled
 }
 
 // UseLender runs this computer's browser steps on a lending Mac while its
@@ -156,6 +165,15 @@ func (s *Service) Execute(
 		return result, action, err
 	}
 	target := s.targetFor(sessionID)
+	scriptsOff := s.scriptsEnabled != nil && !s.scriptsEnabled(ctx)
+	if action == "run" && scriptsOff {
+		return browserruntime.Result{}, action, apierr.Invalid(
+			"BROWSER_SCRIPTS_OFF",
+			"Browser scripts are off in Settings > Browser. Use the browser tool or ao browser instead.",
+			nil,
+		)
+	}
+	args = stampScriptsOff(args, scriptsOff)
 	if action == "profile" && target == TargetChrome {
 		// Chrome mode drives the user's own Chrome, signed in as they are.
 		return browserruntime.Result{Value: map[string]interface{}{
@@ -246,6 +264,23 @@ func (s *Service) target(sessionID domain.SessionID, args map[string]interface{}
 
 type sessionDestroyer interface {
 	DestroySession(ctx context.Context, sessionID domain.SessionID) error
+}
+
+// stampScriptsOff tells the desktop to run this command on agent-browser. A
+// caller's own value never passes.
+func stampScriptsOff(args map[string]interface{}, off bool) map[string]interface{} {
+	if _, sent := args[scriptsOffArg]; !sent && !off {
+		return args
+	}
+	stamped := maps.Clone(args)
+	delete(stamped, scriptsOffArg)
+	if off {
+		if stamped == nil {
+			stamped = map[string]interface{}{}
+		}
+		stamped[scriptsOffArg] = true
+	}
+	return stamped
 }
 
 type sessionCanceller interface {

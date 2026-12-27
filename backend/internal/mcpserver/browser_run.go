@@ -169,7 +169,7 @@ var browserRunTool = &mcp.Tool{
 }
 
 func (s *server) browserRunAvailable() bool {
-	return s.cfg.sessionID() != "" &&
+	return !s.cfg.BrowserScriptsOff && s.cfg.sessionID() != "" &&
 		strings.TrimSpace(s.cfg.BrowserCapability) != "" &&
 		strings.TrimSpace(s.cfg.AgentBrowserURL) == ""
 }

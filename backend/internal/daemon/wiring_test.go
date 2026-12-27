@@ -1136,10 +1136,11 @@ func (*fakeSessionLifecycle) SetSessionConnectors(func(context.Context, sessionm
 }
 func (*fakeSessionLifecycle) SetAOMCP(func(string, string) (ports.ChatMCPServerConfig, bool)) {
 }
-func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
-func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
-func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
-func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
+func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                             {}
+func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool)    {}
+func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)         {}
+func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)               {}
+func (*fakeSessionLifecycle) SetBrowserScripts(func(context.Context) bool, func() bool) {}
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}

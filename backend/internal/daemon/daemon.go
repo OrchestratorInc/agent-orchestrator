@@ -1054,6 +1054,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
+	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, func() bool {
+		status := browserBroker.Status()
+		return !status.Connected || status.RunAvailable
+	})
 	// Claude in Chrome applies to every Claude Code launch; a change restarts
 	// open Claude chats in the background.
 	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
@@ -1286,9 +1290,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
 	aoMCP := newAOMCPService(cfg, buildVersion, aoMCPDeps{
-		getSession:    store.GetSession,
-		sideByHostID:  chatSvc.SideByHostID,
-		canvasEnabled: settingsSvc.CanvasEnabled,
+		getSession:     store.GetSession,
+		sideByHostID:   chatSvc.SideByHostID,
+		canvasEnabled:  settingsSvc.CanvasEnabled,
+		scriptsEnabled: settingsSvc.BrowserScriptsEnabled,
 	})
 	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
 		return aoMCPServerConfig(aoMCP.ForSessionWithComputerUse(sessionID, computerUseTarget))
@@ -1350,6 +1355,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
 	browserService.UseLender(lender)
+	browserService.UseScriptsSetting(settingsSvc.BrowserScriptsEnabled)
 	computerUse.UseLender(lender)
 	computerUse.SetHostID(hostIdentity.HostID)
 	go computerUse.RefreshRemoteTarget(ctx)
@@ -2756,9 +2762,10 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 }
 
 type aoMCPDeps struct {
-	getSession    func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
-	sideByHostID  func(hostID string) (domain.SideConversation, bool)
-	canvasEnabled func(ctx context.Context) bool
+	getSession     func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	sideByHostID   func(hostID string) (domain.SideConversation, bool)
+	canvasEnabled  func(ctx context.Context) bool
+	scriptsEnabled func(ctx context.Context) bool
 }
 
 func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
@@ -2774,6 +2781,7 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 			SessionID:          callerID,
 			SideConversationID: sideConversationID,
 			Canvas:             deps.canvasEnabled != nil && deps.canvasEnabled(lookupCtx),
+			BrowserScriptsOff:  deps.scriptsEnabled != nil && !deps.scriptsEnabled(lookupCtx),
 			DataDir:            cfg.DataDir,
 			RunFile:            cfg.RunFilePath,
 			WorkspacePath:      rec.Metadata.WorkspacePath,

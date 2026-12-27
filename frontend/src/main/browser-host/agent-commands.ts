@@ -200,6 +200,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     await resolveProjectTemporary(sessionId);
     return agentProfileResult(sessionId);
   }
+  const { _scriptsOff: scriptsOff, ...commandArgs } = args;
+  args = commandArgs;
+  const moved = await options.agentBrowserRuntime?.useAgentBrowser?.(sessionId, scriptsOff === true);
+  if (moved && scriptsOff === true) await replSessions.dispose(sessionId);
   const session = await ensureSessionReady(sessionId, undefined, undefined, true, signal);
   if (session.profileSwitching) {
     throw browserError(

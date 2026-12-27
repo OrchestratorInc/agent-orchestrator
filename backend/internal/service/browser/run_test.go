@@ -253,3 +253,27 @@ func TestServiceExecuteRunRejectsV3PeerConnectingDuringReconnectWindow(t *testin
 		t.Fatal("timed out waiting for Service.Execute(run)")
 	}
 }
+
+func TestBrowserScriptsSettingRefusesRunAndMarksOtherCommands(t *testing.T) {
+	panel := &protocolRuntime{status: browserruntime.Status{Connected: true, ProtocolVersion: browserruntime.ProtocolVersion}}
+	svc, token := newRunTestService(t, panel, "proj-auth")
+	enabled := false
+	svc.UseScriptsSetting(func(context.Context) bool { return enabled })
+
+	_, _, err := svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{"code": "1"})
+	if err == nil || !strings.Contains(err.Error(), "Settings > Browser") || panel.lastAct != "" {
+		t.Fatalf("run while off: err=%v forwarded=%q", err, panel.lastAct)
+	}
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "tabs", nil); err != nil || panel.lastArgs["_scriptsOff"] != true {
+		t.Fatalf("tabs while off: err=%v args=%v", err, panel.lastArgs)
+	}
+
+	enabled = true
+	spoofed := map[string]interface{}{"ref": "e1", "_scriptsOff": true}
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "click", spoofed); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := panel.lastArgs["_scriptsOff"]; sent || panel.lastArgs["ref"] != "e1" {
+		t.Fatalf("click while on kept a caller's marker: %v", panel.lastArgs)
+	}
+}

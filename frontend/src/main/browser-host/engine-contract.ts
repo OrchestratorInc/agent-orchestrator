@@ -92,6 +92,9 @@ export interface BrowserAutomationRuntime {
 		signal?: AbortSignal,
 	): Promise<{ output: string; files?: Record<string, string> }>;
 	hasActiveClient?(sessionId: string): boolean;
+	/** Moves a session between the engine and agent-browser (Settings > Browser). True when it moved. */
+	useAgentBrowser?(sessionId: string, on: boolean): Promise<boolean>;
+	onAgentBrowser?(sessionId: string): boolean;
 	reconcileTargets(sessionId: string): void;
 	closeSession(sessionId: string): Promise<void>;
 	dispose(): Promise<void>;

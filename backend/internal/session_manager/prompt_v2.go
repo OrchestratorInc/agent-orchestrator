@@ -32,8 +32,8 @@ var builtInV2PromptHash = sync.OnceValue(func() string {
 		AdditionalSections: []string{
 			workspaceOrchestratorPrompt(nil),
 			ownedRootPrompt(domain.KindOrchestrator, nil),
-			placeholder.orchestratorV2SkillPointer(true),
-			remoteBrowser.orchestratorV2SkillPointer(true),
+			placeholder.orchestratorV2SkillPointer(true, true),
+			remoteBrowser.orchestratorV2SkillPointer(true, true),
 			computerUsePrompt(user, ""),
 			computerUsePrompt(user, user),
 			placeholder.artifactPrompt(user, true),

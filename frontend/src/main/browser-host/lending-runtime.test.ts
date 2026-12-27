@@ -37,3 +37,25 @@ it("keeps a lent browser on agent-browser and a local one on the panel engine", 
 	await runtime.dispose();
 	expect(lent.dispose).toHaveBeenCalledOnce();
 });
+
+it("moves a session to agent-browser and back when Browser scripts are switched", async () => {
+	const native = {
+		runAction: vi.fn(async () => ({})),
+		closeSession: vi.fn(async () => undefined),
+		hasActiveClient: vi.fn(() => false),
+	};
+	const runtime = new LendingPanelBrowserRuntime({}, native as never);
+	const provider = {} as never;
+
+	expect(await runtime.useAgentBrowser("sess-1", true)).toBe(true);
+	expect(await runtime.useAgentBrowser("sess-1", true)).toBe(false);
+	await runtime.runAction("sess-1", "click", { ref: "e1" }, provider);
+	expect(native.runAction).toHaveBeenCalledOnce();
+	expect(runtime.onAgentBrowser("sess-2")).toBe(false);
+
+	expect(await runtime.useAgentBrowser("sess-1", false)).toBe(true);
+	expect(native.closeSession).toHaveBeenCalledExactlyOnceWith("sess-1");
+	await runtime.runAction("sess-1", "click", { ref: "e1" }, provider).catch(() => undefined);
+	expect(native.runAction).toHaveBeenCalledOnce();
+	expect(await runtime.useAgentBrowser(remoteBrowserSessionId("h_box", "s"), false)).toBe(false);
+});

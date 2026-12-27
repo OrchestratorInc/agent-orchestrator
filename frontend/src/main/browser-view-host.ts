@@ -1838,7 +1838,10 @@ export function createBrowserViewHost(
           throw browserError("TAB_NOT_FOUND", "Tab closed during initialization");
         // Register only on the new agent-owned blank document. Legacy engines
         // have no early guard. A failed opt-in must never fall through to loadURL.
-        const manager = forAgent && !session.hostId ? options.agentBrowserRuntime?.getFrameManager?.() : undefined;
+        const manager =
+          forAgent && !session.hostId && !options.agentBrowserRuntime?.onAgentBrowser?.(session.sessionId)
+            ? options.agentBrowserRuntime?.getFrameManager?.()
+            : undefined;
         if (manager?.registerPressGuard) {
           const contents = entry.view.webContents;
           const debug = contents.debugger;

@@ -29,6 +29,10 @@ const EnvComputerUse = "AO_COMPUTER_USE"
 // offers the canvas tools.
 const EnvCanvas = "AO_CANVAS"
 
+// EnvBrowserScripts is set to "0" on a chat session's `ao mcp` server when
+// browser scripts are off, so browser_run is not offered.
+const EnvBrowserScripts = "AO_BROWSER_SCRIPTS"
+
 // EnvConnectorToken carries a session's connector token to an agent CLI and to the ao-mcp it starts.
 const EnvConnectorToken = "AO_CONNECTOR_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential.
 

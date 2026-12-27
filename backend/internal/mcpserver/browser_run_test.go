@@ -204,15 +204,17 @@ func TestMCPBrowserRunDynamicAdvertisement(t *testing.T) {
 		}
 	})
 
-	for name, env := range map[string][3]string{
-		"missing session id": {"", "cap-1", ""},
-		"missing capability": {"s-1", "", ""},
-		"remote browser url": {"s-1", "cap-1", "http://127.0.0.1:8080"},
+	for name, env := range map[string][4]string{
+		"missing session id":  {"", "cap-1", "", ""},
+		"missing capability":  {"s-1", "", "", ""},
+		"remote browser url":  {"s-1", "cap-1", "http://127.0.0.1:8080", ""},
+		"browser scripts off": {"s-1", "cap-1", "", "0"},
 	} {
 		t.Run("omitted when "+name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", env[0])
 			t.Setenv("AO_BROWSER_CAPABILITY", env[1])
 			t.Setenv("AO_AGENT_BROWSER_URL", env[2])
+			t.Setenv("AO_BROWSER_SCRIPTS", env[3])
 			t.Setenv("AO_COMPUTER_USE", "")
 
 			replies := runMCP(t,
