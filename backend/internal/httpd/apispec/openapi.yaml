@@ -39726,6 +39726,9 @@ components:
           - command
           - path
           type: string
+        lastUsedAt:
+          format: date-time
+          type: string
         messageId:
           type: string
         namedForQuery:
