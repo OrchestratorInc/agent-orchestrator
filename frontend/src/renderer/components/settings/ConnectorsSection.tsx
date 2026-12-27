@@ -280,6 +280,9 @@ export function CloudConnectorStops() {
 
 function CloudSyncSection({ cloud, stopOnly = false }: { cloud: ReturnType<typeof useCloudConnectors>; stopOnly?: boolean }) {
 	const { t } = useTranslation();
+	const uploading = cloud.change.isPending && cloud.change.variables === true;
+	const stoppingActive = cloud.change.isPending && cloud.change.variables === false;
+	const canStop = uploading || cloud.sending || cloud.removalPending;
 	return (
 		<SettingsSection title={t("settings.connectors.cloud.title")} grouped>
 			{cloud.hasActiveWorkspace ? (
@@ -287,8 +290,8 @@ function CloudSyncSection({ cloud, stopOnly = false }: { cloud: ReturnType<typeo
 					<SettingsRow activatesControl={false} label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })} description={t("settings.connectors.cloud.useBody")}>
 						<Switch
 							aria-label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })}
-							checked={cloud.change.isPending ? cloud.change.variables : cloud.sending || cloud.removalPending}
-							disabled={cloud.change.isPending || ((stopOnly || !cloud.ready || cloud.otherDesktop) && !cloud.sending && !cloud.removalPending)}
+							checked={canStop && !stoppingActive}
+							disabled={stoppingActive || (!canStop && (stopOnly || !cloud.ready || cloud.otherDesktop))}
 							onCheckedChange={(on) => cloud.change.mutate(on)}
 						/>
 					</SettingsRow>

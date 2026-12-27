@@ -451,6 +451,54 @@ func TestCloudExportDoesNotRenewAConnectorDisabledDuringLookup(t *testing.T) {
 	}
 }
 
+func TestLocalTokenStaysUsableDuringCloudRenewalAndDisable(t *testing.T) {
+	svc := New(t.TempDir(), testBaseURL)
+	svc.lookupIP = syntheticLookup
+	created, err := svc.Create(t.Context(), httpInput("docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"renewed","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokens.Close()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", RefreshToken: "r", Expiry: time.Now().Add(5 * time.Minute)}
+	source := svc.tokenSource(created.ID)
+	done := make(chan error, 1)
+	go func() { _, err := svc.CloudExport(t.Context(), true); done <- err }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("renewal not started")
+	}
+	read := make(chan bool, 1)
+	go func() { token, err := source.Token(); read <- err == nil && token.AccessToken == "old" }()
+	select {
+	case ok := <-read:
+		if !ok {
+			t.Error("valid token unavailable")
+		}
+	case <-time.After(time.Second):
+		t.Error("local request blocked by background renewal")
+	}
+	svc.mu.Lock()
+	svc.records[0].Enabled = false
+	svc.mu.Unlock()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if svc.records[0].OAuth.AccessToken != "old" {
+		t.Error("renewal changed the disabled sign-in")
+	}
+}
+
 func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *testing.T) {
 	ctx := context.Background()
 	var refused atomic.Bool

@@ -12,6 +12,11 @@ import { fileURLToPath } from "node:url";
 const frontend = join(dirname(fileURLToPath(import.meta.url)), "..");
 const LOCALES = ["en", "zh-CN", "ja", "ko", "es", "fr", "de", "pt-BR", "ru", "tr"];
 const KEYS = [
+	// Main asks for connector consent in a native dialog.
+	"settings.connectors.cloud.use",
+	"settings.connectors.cloud.useBody",
+	"confirm.cancel",
+	"confirm.confirm",
 	"tray.awakeActive",
 	"tray.awakeUnknown",
 	"tray.untitledSession",
@@ -25,11 +30,6 @@ const KEYS = [
 	"zone.action",
 	// Not tray text: the main process names the first-run browser profile.
 	"browser.profile.defaultName",
-	// Main asks for connector consent in a native dialog.
-	"settings.connectors.cloud.use",
-	"settings.connectors.cloud.useBody",
-	"confirm.cancel",
-	"confirm.confirm",
 ];
 
 const catalogs = {};

@@ -66,6 +66,28 @@ describe("ConnectorsSection", () => {
 		expect(stop).toHaveBeenCalledWith(scope);
 	});
 
+	it("lets the owner stop while an initial upload is still pending", async () => {
+		mockList([]);
+		const scope = { baseUrl: "https://cloud.example.test", userId: "owner", orgId: "team" };
+		const client = {
+			me: async () => ({ organizations: [{ id: "team", displayName: "Team" }] }),
+			getMyConnectors: async () => ({ accountId: "owner", saved: false, revision: "r1", connectors: [] }),
+		};
+		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...scope, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
+		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockResolvedValue({ sending: false, removalPending: false });
+		let finish = () => {};
+		vi.spyOn(aoBridge.cloud, "syncCloudConnectors").mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockResolvedValue(undefined);
+		renderSection();
+		const toggle = await screen.findByRole("switch", { name: "Sync with Team" });
+		await waitFor(() => expect(toggle).toBeEnabled());
+		await userEvent.click(toggle);
+		await waitFor(() => expect(toggle).toBeChecked());
+		await userEvent.click(toggle);
+		finish();
+		expect(stop).toHaveBeenCalledExactlyOnceWith(scope);
+	});
+
 	it("allows revocation but no new consent or local edits outside Developer mode", async () => {
 		const account = { baseUrl: "https://cloud.example.test", userId: "owner", orgId: "team" };
 		let sending = true;
