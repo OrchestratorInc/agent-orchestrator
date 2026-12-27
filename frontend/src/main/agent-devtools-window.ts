@@ -35,6 +35,7 @@ export type AgentDevToolsDeps = {
 	isCloudAgentViewer: (url: string) => boolean;
 	/** Called when a window closes because its front end could not load. */
 	onLoadFailed: () => void;
+	onPageDisconnected?: (listener: (viewer: string, page: string) => void) => () => void;
 };
 
 export type AgentDevTools = {
@@ -89,7 +90,7 @@ function guardSession(session: Session): void {
 		const inline = url?.protocol === "data:" || url?.protocol === "blob:";
 		// Chromium names no window for some worker requests: any open window's front end may be theirs.
 		const candidates = webContentsId === undefined ? [...policies.values()] : [policies.get(webContentsId)];
-		callback({ cancel: !url || !(inline || candidates.some((policy) => policy && allows(policy, method, url))) });
+		callback({ cancel: !url || (webContentsId === undefined && url.protocol === "wss:") || !(inline || candidates.some((policy) => policy && allows(policy, method, url))) });
 	});
 	// Copying from DevTools is the one permission it needs.
 	session.setPermissionRequestHandler((_contents, permission, decide) => decide(permission === "clipboard-sanitized-write"));
@@ -99,6 +100,7 @@ function guardSession(session: Session): void {
 export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 	const windows = new Map<string, WindowLike>();
 	const closedListeners = new Set<() => void>();
+	let stopDisconnect: (() => void) | undefined;
 
 	const live = (key: string): WindowLike | undefined => {
 		const window = windows.get(key);
@@ -134,6 +136,7 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			webPreferences: { ...(session ? { session } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false },
 		});
 		windows.set(urls.key, window);
+		stopDisconnect ??= deps.onPageDisconnected?.((viewer, page) => close(viewer, page));
 		const contentsId = window.webContents.id;
 		policies.set(contentsId, { host: new URL(urls.frontEnd).host, socket: urls.key });
 		window.on("closed", () => {
@@ -187,6 +190,8 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		},
 		handles: (viewerUrl) => deps.isCloudAgentViewer(viewerUrl),
 		closeAll: () => {
+			stopDisconnect?.();
+			stopDisconnect = undefined;
 			for (const window of windows.values()) if (!window.isDestroyed()) window.close();
 			windows.clear();
 		},

@@ -43,8 +43,10 @@ function fakeWindow() {
 function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-preview-"), session?: Session, failLoads = 0) {
 	const windows: ReturnType<typeof fakeWindow>[] = [];
 	const onLoadFailed = vi.fn();
+	let disconnected: ((viewer: string, page: string) => void) | undefined;
 	const devtools = createAgentDevTools({
 		onLoadFailed,
+		onPageDisconnected: (listener) => { disconnected = listener; return () => undefined; },
 		createWindow: () => {
 			const window = fakeWindow();
 			if (failLoads-- > 0) window.webContents.loadURL.mockRejectedValueOnce(new Error("ERR_CONNECTION_REFUSED"));
@@ -54,7 +56,7 @@ function setup(isCloudAgentViewer = (url: string) => url.startsWith("https://ao-
 		session: () => session,
 		isCloudAgentViewer,
 	});
-	return { devtools, windows, onLoadFailed };
+	return { devtools, windows, onLoadFailed, disconnect: (viewer: string, page: string) => disconnected?.(viewer, page) };
 }
 
 describe("agent DevTools window", () => {
@@ -115,6 +117,7 @@ describe("agent DevTools window", () => {
 		const other = "https://ao-preview-def.localhost:4567/v/cdp";
 		devtools.open(VIEWER, PAGE);
 		devtools.open(other, PAGE);
+		devtools.open(VIEWER, "FEDCBA9876543210FEDCBA9876543210");
 		expect(onBeforeRequest).toHaveBeenCalledTimes(1);
 		const id = windows[0]!.webContents.id;
 		const allowed = (url: string, webContentsId: number | undefined = id, method = "GET") => {
@@ -146,12 +149,27 @@ describe("agent DevTools window", () => {
 		};
 		expect(fromWorker(`https://${host}/devtools/worker.js`)).toBe(true);
 		expect(fromWorker("https://evil.example/")).toBe(false);
+		expect(fromWorker(`wss://${host}/devtools/page/${PAGE}`)).toBe(false);
+		expect(fromWorker(`wss://${host}/devtools/page/FEDCBA9876543210FEDCBA9876543210`)).toBe(false);
+		expect(fromWorker(`wss://ao-preview-def.localhost:4567/devtools/page/${PAGE}`)).toBe(false);
 		devtools.closeAll();
 		expect(allowed(`https://${host}/devtools/a.js`)).toBe(false);
 		const decide = vi.fn();
 		setPermissionRequestHandler.mock.calls[0]![0](null, "media", decide);
 		expect(decide).toHaveBeenCalledWith(false);
 		expect(setPermissionCheckHandler.mock.calls[0]![0](null, "media")).toBe(false);
+	});
+
+	it("drops a disconnected inspector and opens its live replacement in one action", () => {
+		const { devtools, windows, disconnect } = setup();
+		devtools.open(VIEWER, PAGE);
+		disconnect(VIEWER, PAGE);
+		expect(devtools.isOpen(VIEWER, PAGE)).toBe(false);
+		expect(windows[0]?.destroyed).toBe(true);
+		const moved = VIEWER.replace("4567", "9999");
+		expect(devtools.open(moved, PAGE)).toBe(true);
+		expect(windows).toHaveLength(2);
+		expect(windows[1]?.loaded[0]).toContain(":9999/devtools/inspector.html");
 	});
 
 	it.each(["connection refused", "HTTP 502"])("drops a window whose front end failed to load (%s), so the next open starts fresh", async (failure) => {

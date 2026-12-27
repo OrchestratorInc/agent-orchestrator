@@ -1732,6 +1732,7 @@ async function createWindowInternal(): Promise<void> {
 			createWindow: (options) => new BrowserWindow(options),
 			session: () => session.fromPartition("ao-agent-devtools"),
 			isCloudAgentViewer: (url) => cloudAgentProxy.isAgentBrowserUrl(url),
+			onPageDisconnected: (listener) => cloudAgentProxy.onPageDisconnected(listener),
 			onLoadFailed: () => dialog.showErrorBox("DevTools did not open", "This Cloud browser did not serve its DevTools. It may be offline or not support them yet."),
 		}),
 		mainWindow,

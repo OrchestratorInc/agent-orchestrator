@@ -29,6 +29,7 @@ export type CloudAgentProxy = {
 	agentBrowserUrl: (baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser?: unknown) => Promise<string>;
 	/** Whether a URL is one of the agent-browser viewers this proxy serves now. */
 	isAgentBrowserUrl: (url: string) => boolean;
+	onPageDisconnected: (listener: (viewer: string, page: string) => void) => () => void;
 	close: () => Promise<void>;
 };
 
@@ -45,7 +46,7 @@ const SECRET_FILE = "cloud-agent-browser.key";
 const ID = /^[\w-]{1,128}$/;
 // The viewer's own routes, by method; its socket is ws/cdp. DevTools for one
 // tab: the front end's files and that page's socket (never the browser's).
-const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?:\w[\w.-]*\/)*\w[\w.-]*\.(?:html|js|mjs|css|json|map|svg|png|avif|webp|gif|wasm|ttf|woff2?))$/;
+const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?:\w[\w-]*(?:\.\w[\w-]*)*\/)*\w[\w-]*(?:\.\w[\w-]*)*\.(?:html|js|mjs|css|json|map|svg|png|avif|webp|gif|wasm|ttf|woff2?))$/;
 // DevTools sends large messages (heap snapshots, traces). The control plane
 // takes up to 64 MiB from the window; past 512 MiB no JavaScript string holds one.
 const DEVTOOLS_MAX_CLIENT_MESSAGE = 64 * 1024 * 1024;
@@ -73,12 +74,29 @@ async function loadSecret(dataDir: string): Promise<Buffer> {
 }
 
 function relay(from: WebSocket, to: WebSocket): void {
+	let stalled: ReturnType<typeof setTimeout> | undefined;
+	const clearStall = () => {
+		clearTimeout(stalled);
+		stalled = undefined;
+	};
+	from.once("close", clearStall);
+	to.once("close", clearStall);
 	from.on("message", (data, isBinary) => {
 		if (to.readyState !== WebSocket.OPEN) return;
 		to.send(data, { binary: isBinary }, () => {
-			if (from.isPaused && to.bufferedAmount <= MAX_SOCKET_BACKLOG) from.resume();
+			if (to.bufferedAmount <= MAX_SOCKET_BACKLOG) {
+				clearStall();
+				if (from.isPaused) from.resume();
+			}
 		});
-		if (to.bufferedAmount > MAX_SOCKET_BACKLOG) from.pause();
+		if (to.bufferedAmount > MAX_SOCKET_BACKLOG) {
+			from.pause();
+			stalled ??= setTimeout(() => {
+				from.terminate();
+				to.terminate();
+			}, 15_000);
+			stalled.unref();
+		}
 	});
 	// A paused socket would not finish its own close.
 	to.once("close", () => from.resume());
@@ -102,6 +120,7 @@ export function retryAfterMs(header: string | null): number {
  * goes only there, and a session named on any other gets no agent browser.
  */
 export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?: ControlPlaneUrlResolver): CloudAgentProxy {
+	const disconnected = new Set<(viewer: string, page: string) => void>();
 	const bearer = async (): Promise<string | null> => (await getCloudAccessToken(getDataDir()).catch(() => null)) || null;
 	let secret: Promise<Buffer> | undefined;
 	const loadKey = (): Promise<Buffer> =>
@@ -209,11 +228,20 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				...(devtools ? { maxPayload: DEVTOOLS_MAX_PAGE_MESSAGE } : {}),
 			});
 			let client: WebSocket | undefined;
+			let notified = false;
+			const pageDisconnected = () => {
+				if (!devtools || !client || notified) return;
+				notified = true;
+				for (const listener of disconnected) listener(`${found.origin}/v/cdp`, found.tail.slice("devtools/page/".length));
+			};
 			// Unheard, a socket error would crash the main process; "close" follows it.
 			upstream.on("error", (error: Error) => warn(`control plane socket failed (${error.message})`));
 			const abandon = () => upstream.terminate();
 			socket.once("close", abandon);
-			upstream.once("close", () => (client ? client.close() : socket.destroy()));
+			upstream.once("close", () => {
+				pageDisconnected();
+				if (client) client.close(); else socket.destroy();
+			});
 			upstream.once("open", () => {
 				socket.off("close", abandon);
 				if (socket.destroyed) return void upstream.terminate();
@@ -222,7 +250,10 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 					accepted.on("error", () => undefined);
 					relay(accepted, upstream);
 					relay(upstream, accepted);
-					accepted.once("close", () => upstream.close());
+					accepted.once("close", () => {
+						pageDisconnected();
+						upstream.close();
+					});
 				});
 			});
 		};
@@ -273,6 +304,10 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	};
 
 	return {
+		onPageDisconnected: (listener) => {
+			disconnected.add(listener);
+			return () => { disconnected.delete(listener); };
+		},
 		agentBrowserUrl: async (baseUrl, orgId, sessionId, startBrowser) => {
 			const base = parseCloudBaseUrl(baseUrl);
 			if (typeof orgId !== "string" || typeof sessionId !== "string" || !ID.test(orgId) || !ID.test(sessionId)) {

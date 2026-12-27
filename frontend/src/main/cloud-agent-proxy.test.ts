@@ -260,6 +260,9 @@ describe("cloud agent proxy", () => {
 		expect(seen.at(-1)?.url).toContain("/agent-browser/devtools/inspector.html?wss=x");
 		expect((await send(agent, "GET", "/devtools/core/i18n/locales/en-US.json")).status).toBe(200);
 		expect((await send(agent, "GET", "/devtools/third_party/codemirror.next/codemirror.next.js")).status).toBe(200);
+		for (const tail of ["a..b.js", "dir./file.js"]) {
+			expect((await send(agent, "GET", `/devtools/${tail}`)).status).toBe(404);
+		}
 	});
 
 	it("answers 502 when the control plane is unreachable", async () => {
@@ -286,6 +289,8 @@ describe("cloud agent proxy", () => {
 		});
 		proxy = createCloudAgentProxy(() => dataDir);
 		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
 		const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/${tail}`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host, Cookie: "session=viewer" } });
 		const echoed = await new Promise<string>((resolve, reject) => {
 			viewer.once("error", reject);
@@ -301,10 +306,17 @@ describe("cloud agent proxy", () => {
 		const closed = new Promise<void>((resolve) => viewer.once("close", () => resolve()));
 		upstream.close();
 		await closed;
+		if (tail.startsWith("devtools/")) expect(disconnected).toHaveBeenCalledWith(`${agent.origin}/v/cdp`, tail.slice("devtools/page/".length));
+		else expect(disconnected).not.toHaveBeenCalled();
 		wss.close();
 	});
 
-	it.each(["to the viewer", "to the control plane"])("holds back a sender %s while the reader is stalled, then delivers everything", async (direction) => {
+	it.each([
+		["to the viewer", "drain"],
+		["to the control plane", "drain"],
+		["to the viewer", "close"],
+		["to the control plane", "close"],
+	])("bounds a stalled sender %s during %s", async (direction, action) => {
 		const { baseUrl } = await startCp();
 		const wss = new WebSocketServer({ noServer: true });
 		const connected = new Promise<WebSocket>((resolve) => {
@@ -327,11 +339,18 @@ describe("cloud agent proxy", () => {
 			await new Promise((resolve) => setTimeout(resolve, 300));
 		}
 		expect(sender.bufferedAmount).toBeGreaterThan(total * chunk.length / 2);
-		reader.resume();
-		await vi.waitFor(() => expect(received).toBe(total * chunk.length), { timeout: 10_000 });
+		if (action === "close") {
+			sender.close();
+			await vi.waitFor(() => expect(sender.readyState).toBe(WebSocket.CLOSED), { timeout: 20_000 });
+			expect(reader.isPaused).toBe(true);
+		} else {
+			reader.resume();
+			await vi.waitFor(() => expect(received).toBe(total * chunk.length), { timeout: 10_000 });
+		}
 		viewer.terminate();
+		upstream.terminate();
 		wss.close();
-	}, 15_000);
+	}, 25_000);
 
 	it("refuses a socket from another origin or for an unknown host", async () => {
 		const { baseUrl } = await startCp();
