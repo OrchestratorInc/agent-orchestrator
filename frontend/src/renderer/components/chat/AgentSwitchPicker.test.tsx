@@ -205,6 +205,26 @@ describe("AgentModelPicker", () => {
 		await waitFor(() => expect(screen.queryAllByRole("menu")).toHaveLength(0));
 	});
 
+	it.each(["local", "cloud"])("holds a deep %s terminal default in place when another row is picked", async (scope) => {
+		const user = userEvent.setup();
+		const models = Array.from({ length: 110 }, (_, i) => ({ id: `test-${i}`, label: `Model ${i}`, isDefault: i === 105 }));
+		catalogOverrides.set("codex", () => ({ models }));
+		cloudModels.mockResolvedValue({ source: "worker", models: models.map((m) => ({ id: m.id, displayName: m.label, default: m.isDefault })) });
+		function TerminalPicker() {
+			const [pending, onPendingChange] = useState<PendingAgentSwitch | undefined>({ harness: "codex" });
+			return <AgentModelPicker currentHarness="claude-code" terminal current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+				agentSwitch={{ projectId: "p", cloudOrgId: scope === "cloud" ? "org" : undefined, agents: [{ id: "codex", label: "Codex" }], pending, onPendingChange }} />;
+		}
+		render(<QueryClientProvider client={new QueryClient()}><TerminalPicker /></QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
+		const first = await screen.findByRole("menuitemradio", { name: /^Model 105/ });
+		expect(first).toHaveAttribute("aria-checked", "true");
+		const early = screen.getByRole("menuitemradio", { name: /^Model 0/ });
+		await user.click(early);
+		expect(early).toHaveAttribute("aria-checked", "true");
+		expect(screen.getAllByRole("menuitemradio")[0]).toBe(first);
+	});
+
 	it("keeps a terminal's menu open after a model is picked for the switch, for its Switch button", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open({ harness: "codex" }, true);

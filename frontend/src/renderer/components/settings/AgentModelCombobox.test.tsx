@@ -120,6 +120,28 @@ describe("AgentModelCombobox", () => {
 			else expect(onCustom).not.toHaveBeenCalled();
 		});
 
+		it.each(["Model-A", "model-a"])("selects the exact case of %s before enabled partial matches", async (id) => {
+			const user = userEvent.setup();
+			const choices = [{ id, label: "Exact" }, { id: id === "Model-A" ? "model-a" : "Model-A", label: "Other" }, ...models];
+			const { onChange } = renderCombobox(choices, { ...props, models: choices });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			await user.click(screen.getByRole("searchbox"));
+			await user.paste(id);
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith(id);
+		});
+
+		it("keeps enabled partial matches accessible when the exact ID is disabled", async () => {
+			const user = userEvent.setup();
+			const choices = [...models, { id: "alpha-old-plus", label: "Alpha Plus" }];
+			const { onChange } = renderCombobox(choices, { ...props, models: choices });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			await user.type(screen.getByRole("searchbox"), "alpha-old");
+			expect(screen.getByRole("menuitem", { name: /Alpha Old/ })).toHaveAttribute("aria-disabled", "true");
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("alpha-old-plus");
+		});
+
 		it("restores keyboard selection after refresh replaces the focused action", async () => {
 			const user = userEvent.setup();
 			const request = Promise.withResolvers<void>();

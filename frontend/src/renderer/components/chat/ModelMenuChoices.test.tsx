@@ -248,6 +248,25 @@ describe("ModelMenuChoices", () => {
 		expect(pane().style.getPropertyValue("--model-list-rows")).toBe("calc((var(--line-height-row) + var(--space-1_5) * 2) * 5 + 1px * 5)");
 	});
 
+	it("preserves the focused last result when a refresh adds an exact ID beyond the cap", async () => {
+		const user = userEvent.setup();
+		const rows = generateModels(50);
+		const { rerender } = renderRows(rows);
+		await user.type(screen.getByRole("searchbox"), "Model");
+		await user.keyboard("{ArrowUp}");
+		const last = screen.getByText("Model 49");
+		expect(last).toHaveFocus();
+		rerender(
+			<ModelMenuChoices models={[...rows, { id: "Model", label: "Exact" }]} searchable>
+				{(matches) => matches.map((model) => (
+					<button key={model.id} type="button" role="menuitemradio">{model.label}</button>
+				))}
+			</ModelMenuChoices>,
+		);
+		expect(screen.getByText("Exact")).toBeInTheDocument();
+		expect(last).toHaveFocus();
+	});
+
 	it("keeps an exact ID beyond the search cap reachable and ignores disabled matches", async () => {
 		const user = userEvent.setup();
 		const picked = vi.fn();

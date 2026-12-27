@@ -583,10 +583,11 @@ export function AgentModelPicker({
 	// else the one last picked for that agent in any chat. It is fixed for each agent while the menu
 	// stays open, so picking another model does not move the rows under the pointer.
 	const leadNow = (pending ? (pending.model ? source.modelId : undefined) : source.modelId) || lastModels[shownHarness];
-	const leads = useRef(new Map<string, string | undefined>());
+	const leads = useRef(new Map<string, { leadId?: string; checkedId?: string }>());
 	if (!open) leads.current.clear();
-	else if (!leads.current.has(shownHarness)) leads.current.set(shownHarness, leadNow);
-	const leadId = leads.current.get(shownHarness);
+	else if (modelState === "ready" && !leads.current.has(shownHarness)) leads.current.set(shownHarness, { leadId: leadNow, checkedId });
+	const opening = leads.current.get(shownHarness);
+	const leadId = opening?.leadId;
 	const leadRow = leadId
 		? shownModels.find((model) => model.id && (model.id === leadId || model.sendId === leadId || Boolean(model.aliases?.includes(leadId))))
 		: undefined;
@@ -852,7 +853,7 @@ export function AgentModelPicker({
 					models={searchRows}
 					browse={browseRows}
 					browseKey={shownHarness}
-					selectedId={checkedId === undefined ? undefined : `${shownHarness} ${checkedId}`}
+					selectedId={opening?.checkedId === undefined ? undefined : `${shownHarness} ${opening.checkedId}`}
 					searchable
 					searchPlaceholder={t("agentSwitch.search")}
 					rows={VISIBLE_MODEL_ROWS}

@@ -118,9 +118,12 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 	const matches = useMemo(() => {
 		if (allMatches.length <= visibleCount) return allMatches;
 		const visible = allMatches.slice(0, visibleCount);
-		if (exactMatch && !visible.includes(exactMatch)) visible[visible.length - 1] = exactMatch;
+		if (exactMatch && !visible.includes(exactMatch)) {
+			if (searchFocused) visible.pop();
+			visible.push(exactMatch);
+		}
 		return visible;
-	}, [allMatches, visibleCount, exactMatch]);
+	}, [allMatches, visibleCount, exactMatch, searchFocused]);
 	const hasMore = matches.length < allMatches.length;
 	// From the rendered length, so several scroll events before a commit add one batch, not several.
 	const loadMore = useCallback(() => {

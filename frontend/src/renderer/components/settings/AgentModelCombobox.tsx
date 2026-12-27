@@ -707,7 +707,7 @@ function ScopedModelCombobox({
 }
 
 function modelIDKey(value: string): string {
-	return value.trim().toLocaleLowerCase();
+	return value.trim();
 }
 
 function recentModelsStorage(): Storage | undefined {
@@ -844,7 +844,7 @@ export function buildModelSearchIndex(models: AgentModel[]): ModelSearchIndex {
 
 export function searchModelIndex(index: ModelSearchIndex, query: string): ModelSearchResult {
 	const directMatch = index.byID.get(modelIDKey(query));
-	if (directMatch) {
+	if (directMatch && isModelSelectable(directMatch.model)) {
 		return { models: [directMatch], candidateCount: 1, strategy: "direct" };
 	}
 

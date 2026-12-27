@@ -145,6 +145,15 @@ describe("AgentModelField", () => {
 			await waitFor(() => expect(modelRequests().length).toBeGreaterThan(0));
 			const search = await open("Local model");
 			await user.type(search, "missing");
+			const refetch = Promise.withResolvers<never>();
+			api.cloudModels.mockReturnValueOnce(refetch.promise);
+			let settled!: Promise<void>;
+			await act(async () => { settled = client.invalidateQueries(catalog); });
+			await waitFor(() => expect(client.isFetching(catalog)).toBe(1));
+			expect(search).toHaveFocus();
+			await act(async () => { refetch.reject(legacy); await settled; });
+			expect(screen.getByRole("searchbox")).toBe(search);
+			expect(search).toHaveValue("missing");
 			const completeFallback = await refresh(false);
 			await act(async () => { await client.invalidateQueries(catalog); });
 			await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
