@@ -77,10 +77,10 @@ export function CanvasCloudCommentsOverlay({ onClose, session, slug }: { onClose
 		</section>
 	);
 	return (
-		<div data-canvas-chrome="" onDoubleClick={(event) => event.stopPropagation()}>
+		<div className="pointer-events-none absolute inset-2 z-overlay flex items-start justify-end" data-canvas-chrome="" onDoubleClick={(event) => event.stopPropagation()}>
 			<aside
 				aria-label={t("artifactComments.title")}
-				className="absolute top-2 right-2 z-overlay flex max-h-[calc(100%-1rem)] w-[340px] max-w-[calc(100%-1rem)] flex-col rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+				className="pointer-events-auto flex max-h-full w-85 max-w-full flex-col rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
 				onKeyDown={(event) => {
 					if (event.key !== "Escape" || event.defaultPrevented || (event.target instanceof HTMLTextAreaElement && event.target.value.trim())) return;
 					event.preventDefault();

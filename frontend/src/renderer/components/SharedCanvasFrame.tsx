@@ -511,8 +511,8 @@ function SharedCanvasBoard({ frames, title }: { frames: readonly SharedCanvasFra
 					</Tooltip>
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
-							<Button aria-label={t("canvas.zoomMenu")} className="min-w-12 px-1.5 tabular-nums" size="xs" variant="ghost">
-								<span ref={zoomLabelRef}>{`${Math.round(cameraRef.current.zoom * 100)}%`}</span>
+							<Button aria-label={t("canvas.zoomMenu")} className="min-w-12" size="xs" variant="ghost">
+								<span className="tabular-nums" ref={zoomLabelRef}>{`${Math.round(cameraRef.current.zoom * 100)}%`}</span>
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" side="top" sideOffset={6}>
