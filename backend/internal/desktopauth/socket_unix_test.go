@@ -20,7 +20,7 @@ func TestPrivateSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(home)
-	t.Setenv("HOME", home)
+	t.Setenv("HOME", filepath.Join(home, strings.Repeat("deep", 40)))
 	dir := filepath.Join(home, strings.Repeat("long", 40))
 	path, err := socketPath(dir)
 	other, _ := socketPath(dir + "2")
@@ -31,6 +31,7 @@ func TestPrivateSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer os.Remove(filepath.Dir(path))
 	defer l.Close()
 	if _, err := listen(dir); !errors.Is(err, syscall.EADDRINUSE) {
 		t.Fatalf("live socket replaced: %v", err)

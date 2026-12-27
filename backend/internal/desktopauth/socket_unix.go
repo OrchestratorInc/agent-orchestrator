@@ -24,12 +24,10 @@ func socketPath(dir string) (string, error) {
 		return name, nil
 	}
 	// macOS has 104 bytes for the whole Unix socket address.
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
+	// HOME and TMPDIR may themselves be too long. Use only a socket in
+	// this private runtime directory, with the same checks as the usual path.
 	digest := sha256.Sum256([]byte(dir))
-	return filepath.Join(home, ".ao", "cli-auth", fmt.Sprintf("%x.sock", digest[:12])), nil
+	return fmt.Sprintf("/tmp/ao-cli-auth-%d-%x/v1.sock", os.Geteuid(), digest[:12]), nil
 }
 
 func private(path string, mode os.FileMode) bool {

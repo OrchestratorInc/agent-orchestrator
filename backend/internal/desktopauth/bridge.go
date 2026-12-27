@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -25,6 +27,20 @@ type Credential struct {
 	AccessToken string `json:"accessToken,omitempty"`
 }
 
+// Match the desktop control-plane policy before either side of the bridge
+// handles a credential. Only local development can use plain HTTP.
+func (r Request) validTarget() bool {
+	u, err := url.Parse(r.CloudURL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	host := u.Hostname()
+	return u.Scheme == "http" && (strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback())
+}
+
 func (r Request) filter(c Credential) Credential {
 	if c.UserID == "" {
 		return Credential{}
@@ -37,7 +53,7 @@ func (r Request) filter(c Credential) Credential {
 
 // Lookup treats an absent, untrusted or unresponsive desktop as signed out.
 func Lookup(ctx context.Context, dir string, request Request) Credential {
-	if request.CloudURL == "" {
+	if !request.validTarget() {
 		return Credential{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -108,7 +124,7 @@ func serveOne(conn net.Conn, out io.Writer, responses <-chan Credential) error {
 		return nil
 	}
 	var req Request
-	if json.NewDecoder(io.LimitReader(conn, 4096)).Decode(&req) != nil || req.CloudURL == "" {
+	if json.NewDecoder(io.LimitReader(conn, 4096)).Decode(&req) != nil || !req.validTarget() {
 		return nil
 	}
 	if err := json.NewEncoder(out).Encode(req); err != nil {

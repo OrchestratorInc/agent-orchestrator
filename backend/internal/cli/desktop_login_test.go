@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,7 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
-func fakeDesktop(t *testing.T, cloud string) *atomic.Pointer[desktopauth.Credential] {
+func fakeDesktop(t *testing.T, roots ...string) *atomic.Pointer[desktopauth.Credential] {
 	t.Helper()
 	dir := os.Getenv("AO_DATA_DIR")
 	var current atomic.Pointer[desktopauth.Credential]
@@ -33,7 +34,7 @@ func fakeDesktop(t *testing.T, cloud string) *atomic.Pointer[desktopauth.Credent
 				return
 			}
 			c := desktopauth.Credential{}
-			if req.CloudURL == cloud {
+			if slices.Contains(roots, req.CloudURL) {
 				c = *current.Load()
 			}
 			if json.NewEncoder(parent).Encode(c) != nil {
@@ -43,7 +44,7 @@ func fakeDesktop(t *testing.T, cloud string) *atomic.Pointer[desktopauth.Credent
 	}()
 	t.Cleanup(func() { parent.Close(); child.Close(); <-done })
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if desktopauth.Lookup(t.Context(), dir, desktopauth.Request{CloudURL: cloud}).UserID != "" {
+		if desktopauth.Lookup(t.Context(), dir, desktopauth.Request{CloudURL: roots[0]}).UserID != "" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -207,5 +208,19 @@ func TestDesktopHostsRefusesRedirect(t *testing.T) {
 	fakeDesktop(t, cloud.URL)
 	if _, err := (&commandContext{}).refreshAccountHosts(t.Context()); err == nil || followed.Load() {
 		t.Fatal("desktop credentials followed a redirect")
+	}
+}
+
+func TestDesktopCloudURL(t *testing.T) {
+	cfg := setConfigEnv(t)
+	allowed := []string{"https://cloud.example.com", "http://localhost:9000", "http://127.0.0.1:8080", "http://[::1]:8080"}
+	refused := []string{"http://cloud.example.com", "http://localhost.example.com", "http://192.168.1.2", "https://user@cloud.example.com", "https://cloud.example.com/?other=1"}
+	roots := slices.Concat(allowed, refused)
+	fakeDesktop(t, roots...)
+	for _, root := range roots {
+		c := desktopauth.Lookup(t.Context(), cfg.dataDir, desktopauth.Request{CloudURL: root, UserID: "user_1"})
+		if (c.AccessToken != "") != slices.Contains(allowed, root) {
+			t.Errorf("unexpected desktop credential decision for %s", root)
+		}
 	}
 }
