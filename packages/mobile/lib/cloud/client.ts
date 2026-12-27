@@ -223,7 +223,7 @@ async function errorFromResponse(response: Response): Promise<CloudError> {
  * unknown field.
  */
 export function createCloudClient(options: CloudClientOptions) {
-	const clientHeaders: Record<string, string> = options.appVersion && options.appVersion.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(options.appVersion)
+	const clientHeaders: Record<string, string> = options.appVersion && options.appVersion.length <= 64 && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(options.appVersion)
 		? { "X-AO-Client": `mobile/${options.appVersion}` } : {};
 	const baseUrl = options.baseUrl.replace(/\/+$/, "");
 	// Unset, lib/request.ts sends with the global fetch.
