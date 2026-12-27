@@ -62,6 +62,8 @@ describe("MakerNSIS", () => {
 		const installerTemplate = readFileSync(path.resolve("node_modules/app-builder-lib/templates/nsis/installSection.nsh"), "utf8");
 
 		expect(existsSync(scriptPath)).toBe(true);
+		expect(include).toContain("SetOutPath $PLUGINSDIR");
+		expect(include).toContain("File /oname=ao-repair-shortcuts.ps1");
 		expect(include).toContain("!macro customInstall");
 		expect(include).toContain("StrCpy $launchLink \"$appExe\"");
 		expect(installerTemplate.indexOf("!insertmacro customInstall")).toBeLessThan(installerTemplate.indexOf("!insertmacro doStartApp"));
