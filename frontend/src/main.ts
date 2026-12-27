@@ -3826,10 +3826,10 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 ipcMain.handle("app:getVersion", () => app.getVersion());
 if (isDev) {
 	ipcMain.handle("wrapped:stats", (event) => {
-		if (event.sender !== getShellWebContents()) throw new Error("Untrusted wrapped stats request.");
+		if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
 		return new Promise<WrappedStats | null>((resolve, reject) => {
 			const worker = new Worker(path.join(__dirname, "wrapped-worker.js"));
-			const onExit = (code: number) => reject(new Error(`Wrapped worker exited without a result (${code}).`));
+			const onExit = (code: number) => reject(new AoError("WRAPPED_WORKER_EXITED", `Wrapped worker exited without a result (${code}).`));
 			worker.once("exit", onExit);
 			worker.once("error", reject);
 			worker.once("message", (stats: WrappedStats | null) => {
