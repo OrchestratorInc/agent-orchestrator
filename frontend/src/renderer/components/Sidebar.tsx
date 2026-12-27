@@ -193,6 +193,8 @@ import { ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActiv
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
+import type { SidebarSourceNotice } from "../hooks/useSidebarLists";
+import { SidebarListsSkeleton, SidebarSourceNotices } from "./SidebarSourceNotices";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
@@ -564,6 +566,9 @@ type SidebarProps = {
 	/** Chrome height to clear when underTopbar is set. Defaults to --size-toolbar. */
 	topbarOffset?: "toolbar" | "titlebar" | "trafficLights" | "session";
 	workspaceError?: string;
+	/** Nothing is known of the lists yet. */
+	loading?: boolean;
+	sourceNotices?: readonly SidebarSourceNotice[];
 	workspaces: WorkspaceSummary[];
 	remoteHosts?: RemoteHost[];
 	onCreateRemoteProject: (hostId: string, input: CreateProjectInput) => Promise<void>;
@@ -733,10 +738,14 @@ type SessionRowMutations = {
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
 
+const NO_SOURCE_NOTICES: readonly SidebarSourceNotice[] = [];
+
 export const Sidebar = memo(function Sidebar({
 	underTopbar = true,
 	topbarOffset = "toolbar",
 	workspaceError,
+	loading = false,
+	sourceNotices = NO_SOURCE_NOTICES,
 	workspaces,
 	remoteHosts = [],
 	onCreateRemoteProject,
@@ -754,6 +763,8 @@ export const Sidebar = memo(function Sidebar({
 	onRemoveProject,
 	resizeAuxiliaryTargetRef,
 }: SidebarProps) {
+	// Each machine's own section already says it is away.
+	const cloudNotices = useMemo(() => sourceNotices.filter((notice) => !notice.hostId), [sourceNotices]);
 	const { t } = useTranslation();
 	const remoteNavigate = useNavigate();
 	const selection = useSelection();
@@ -1414,6 +1425,7 @@ export const Sidebar = memo(function Sidebar({
 					<SidebarGroupContent
 						className="sidebar-sections-container grid min-h-0 flex-1 auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
+						{loading && !workspaceError ? <SidebarListsSkeleton /> : <>
 						{/* Sessions (projectless agents) sit above Projects so standalone
 						    agents are easy to find and start. */}
 						{!workspaceError ? (
@@ -1500,9 +1512,11 @@ export const Sidebar = memo(function Sidebar({
 								) : null}
 							</SectionBody>
 						) : null}
+						</>}
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
+			{isCollapsed || workspaceError ? null : <SidebarSourceNotices notices={cloudNotices} />}
 			</>
 			)}
 

@@ -160,6 +160,8 @@ import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchest
 import { isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import type { SidebarSourceNotice } from "../hooks/useSidebarLists";
+import { SidebarListsSkeleton, SidebarSourceNotices } from "./SidebarSourceNotices";
 import { renameRemoteHost, type RemoteHost } from "../hooks/useRemoteHosts";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
@@ -521,6 +523,9 @@ type SidebarProps = {
 	/** Chrome height to clear when underTopbar is set. Defaults to --size-toolbar. */
 	topbarOffset?: "toolbar" | "titlebar" | "trafficLights" | "session";
 	workspaceError?: string;
+	/** Nothing is known of the lists yet. */
+	loading?: boolean;
+	sourceNotices?: readonly SidebarSourceNotice[];
 	workspaces: WorkspaceSummary[];
 	remoteHosts?: RemoteHost[];
 	onCreateRemoteProject: (hostId: string, input: CreateProjectInput) => Promise<void>;
@@ -630,11 +635,15 @@ type SessionRowMutations = {
 
 const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
 
+const NO_SOURCE_NOTICES: readonly SidebarSourceNotice[] = [];
+
 export const SidebarV2 = memo(function SidebarV2({
 	inlineSidebarToggle = false,
 	underTopbar = true,
 	topbarOffset = "toolbar",
 	workspaceError,
+	loading = false,
+	sourceNotices = NO_SOURCE_NOTICES,
 	workspaces,
 	remoteHosts = [],
 	onCreateRemoteProject,
@@ -802,6 +811,11 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 	const placeOrder = useSidebarViewStore((state) => state.placeOrder);
 	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder), [sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder]);
+	// A machine's own heading already says it is away.
+	const unplacedNotices = useMemo(
+		() => sourceNotices.filter((notice) => !notice.hostId || !orchestratorLayout.places.some((place) => place.hostId === notice.hostId)),
+		[orchestratorLayout, sourceNotices],
+	);
 	const listedBots = useMemo(() => [...orchestratorLayout.pinned, ...orchestratorLayout.places.flatMap((place) => place.projects)], [orchestratorLayout]);
 	const localAvatars = useProjectAvatars(projectWorkspaces);
 	const remoteAvatars = useProjectAvatars(remoteWorkspaces);
@@ -1337,6 +1351,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							onInitializeProject={onInitializeProject}
 							onOpenExistingProject={openExistingProject}
 						/>
+						{loading && !workspaceError ? <SidebarListsSkeleton /> : (
 						<SidebarSectionsSplit
 							extraSection={!workspaceError && !isIconRail && sharedSections.length > 0}
 							orchestrators={!workspaceError && !isIconRail ? (
@@ -1407,9 +1422,11 @@ export const SidebarV2 = memo(function SidebarV2({
 								</>
 							) : null}
 						</SidebarSectionsSplit>
+						)}
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
+			{isCollapsed || workspaceError ? null : <SidebarSourceNotices notices={unplacedNotices} />}
 			</>
 			)}
 

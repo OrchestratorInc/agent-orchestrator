@@ -17,6 +17,7 @@ import { useShellMaybe } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
 import { newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
+import { useSavedRowState } from "../../lib/sidebar-snapshot";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
 import { CloudMark } from "../CloudMark";
@@ -152,14 +153,17 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 			void refetchEnsure();
 		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
 	}, [guest, homeId, homeStillLive, refetchEnsure]);
-	const gone = hostUnsaved || (!loading && !workspace && !offline);
+	const savedRow = useSavedRowState("project", projectId, hostId);
+	const awaitingRow = !workspace && savedRow === "pending";
+	const cloudUnreachable = !hostId && !workspace && savedRow === "unreachable";
+	const gone = hostUnsaved || (!loading && !workspace && !offline && !awaitingRow && !cloudUnreachable);
 	useEffect(() => {
 		if (gone) void navigate({ to: "/" });
 	}, [gone, navigate]);
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
 	if (hostUnsaved) return null;
-	if (!workspace) return offline ? reconnecting : loading ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
+	if (!workspace) return offline ? reconnecting : cloudUnreachable ? <BotNotice alert>{t("cloudError.unreachable")}</BotNotice> : loading || awaitingRow ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
 		// A control plane without orchestrators, or a host whose daemon predates
 		// V2, lists its projects without a bot.

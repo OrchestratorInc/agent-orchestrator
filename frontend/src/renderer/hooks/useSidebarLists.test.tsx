@@ -1,0 +1,151 @@
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { publishSavedRows, useSavedRowState } from "../lib/sidebar-snapshot";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import type { RemoteHost } from "./useRemoteHosts";
+import { SIDEBAR_WAIT_MS, useSidebarLists } from "./useSidebarLists";
+
+const account = vi.hoisted(() => ({ status: "authenticated", userId: "user-1" }));
+const settings = vi.hoisted(() => ({ cloudControlPlaneUrl: "https://cloud.test" }));
+vi.mock("../lib/preview-mode", () => ({ usesPreviewWorkspaceData: false }));
+vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, session: account.status === "authenticated" ? { user: { id: account.userId } } : null }) }));
+vi.mock("./useSettings", () => ({ useSettings: () => ({ settings, error: undefined }) }));
+
+type Input = Parameters<typeof useSidebarLists>[0];
+
+const session = (id: string, extra: Partial<WorkspaceSession> = {}) => ({ id, title: id, status: "working", prs: [], ...extra }) as unknown as WorkspaceSession;
+const project = (id: string, sessions: WorkspaceSession[], extra: Partial<WorkspaceSummary> = {}): WorkspaceSummary => ({ id, name: id, path: `/repos/${id}`, sessions, ...extra });
+const local = () => [project("web", [session("web-1")]), project(STANDALONE_WORKSPACE_ID, [session("solo")])];
+const cloudProject = (...ids: string[]) => project("growth", ids.map((id) => session(id)), { kind: "cloud" });
+const infra = (...ids: string[]) => project("infra", ids.map((id) => session(id, { hostId: "mini" })), { hostId: "mini" });
+const mini = (status: RemoteHost["status"]): RemoteHost => ({ hostId: "mini", label: "Mac mini", url: "https://mini.test", status });
+
+const nothing: Input = { workspaces: undefined, cloudSources: { own: "pending", shared: "pending" }, remoteWorkspaces: [], remoteHosts: [], remoteHostsSettled: false };
+const localOnly: Input = { ...nothing, workspaces: local() };
+const everything: Input = {
+	workspaces: [...local(), cloudProject("growth-1")],
+	cloudSources: { own: "ready", shared: "ready" },
+	remoteWorkspaces: [infra("infra-1")],
+	remoteHosts: [mini("connected")],
+	remoteHostsSettled: true,
+	remoteLoadedProjectHostIds: ["mini"],
+	remoteLoadedSessionHostIds: ["mini"],
+};
+
+type Lists = ReturnType<typeof useSidebarLists>;
+const rows = (lists: Lists) => [...lists.workspaces, ...lists.remoteWorkspaces].flatMap((workspace) => [workspace.id, ...workspace.sessions.map((entry) => entry.id)]).join(" ");
+const ALL_ROWS = rows(everything as unknown as Lists);
+
+function open(input: Input) {
+	const seen: string[] = [];
+	const view = renderHook((props: Input) => {
+		const lists = useSidebarLists(props);
+		const now = lists.loading ? "loading" : rows(lists);
+		if (seen.at(-1) !== now) seen.push(now);
+		return lists;
+	}, { initialProps: input });
+	return { ...view, seen };
+}
+
+const stored = () => Array.from({ length: localStorage.length }, (_, index) => localStorage.getItem(localStorage.key(index) ?? "")).join("");
+
+function savedBy(input: Input) {
+	const view = open(input);
+	act(() => { vi.advanceTimersByTime(SIDEBAR_WAIT_MS); });
+	view.unmount();
+	// A restart starts without what this run knew of its rows.
+	publishSavedRows(undefined, undefined, { workspaces: [], remoteWorkspaces: [] }, () => "ready");
+}
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	localStorage.clear();
+	Object.assign(account, { status: "authenticated", userId: "user-1" });
+});
+afterEach(() => vi.useRealTimers());
+
+describe("useSidebarLists", () => {
+	it("goes from loading to the full list in one step when nothing is saved", () => {
+		const { rerender, seen } = open(nothing);
+		rerender(localOnly);
+		rerender({ ...localOnly, remoteHosts: [mini("connecting")], remoteHostsSettled: true });
+		rerender({ ...everything, workspaces: local(), cloudSources: { own: "pending", shared: "pending" } });
+		rerender(everything);
+		expect(seen).toEqual(["loading", ALL_ROWS]);
+	});
+
+	it("shows this computer's list after the limit, names the sources still missing, and adds each in one step", () => {
+		const { rerender, result, seen } = open({ ...localOnly, remoteHosts: [mini("connecting")], remoteHostsSettled: true });
+		act(() => { vi.advanceTimersByTime(SIDEBAR_WAIT_MS - 1); });
+		expect(result.current.loading).toBe(true);
+		act(() => { vi.advanceTimersByTime(1); });
+		expect(rows(result.current)).toBe(rows(localOnly as unknown as Lists));
+		expect(result.current.notices).toEqual([{ state: "pending" }, { hostId: "mini", label: "Mac mini", state: "pending" }]);
+
+		rerender({ ...everything, remoteHosts: [mini("connected")], remoteWorkspaces: [infra()], remoteLoadedSessionHostIds: [], cloudSources: { own: "failed", shared: "ready", error: new Error("down") }, workspaces: local() });
+		expect(result.current.notices.map((notice) => notice.state)).toEqual(["failed", "pending"]);
+		rerender(everything);
+		expect(result.current.notices).toEqual([]);
+		expect(seen).toHaveLength(3);
+	});
+
+	it("shows the saved list at once, updates its rows in place and changes the rows in one step", () => {
+		savedBy(everything);
+		const { rerender, result, seen } = open(nothing);
+		expect(rows(result.current)).toBe(ALL_ROWS);
+
+		const next = [project("web", [session("web-1", { status: "mergeable" })]), local()[1]];
+		rerender({ ...localOnly, workspaces: next });
+		expect(result.current.workspaces[0].sessions[0].status).toBe("mergeable");
+		rerender({ ...everything, workspaces: [...next, cloudProject("growth-2", "growth-3")], remoteHosts: [mini("connecting")], remoteWorkspaces: [], remoteLoadedProjectHostIds: [], remoteLoadedSessionHostIds: [] });
+		expect(seen).toEqual([ALL_ROWS]);
+		rerender({ ...everything, workspaces: [...next, cloudProject("growth-2", "growth-3")], remoteWorkspaces: [infra()] });
+		expect(seen).toEqual([ALL_ROWS, `web web-1 ${STANDALONE_WORKSPACE_ID} solo growth growth-2 growth-3 infra`]);
+	});
+
+	it("keeps the saved rows of a source that is offline, and the live rows of one that goes offline later", () => {
+		savedBy(everything);
+		const offline: Input = { ...everything, workspaces: local(), cloudSources: { own: "failed", shared: "failed" }, remoteHosts: [mini("offline")], remoteWorkspaces: [], remoteLoadedProjectHostIds: [], remoteLoadedSessionHostIds: [] };
+		const { rerender, result } = open(offline);
+		expect(rows(result.current).split(" ").sort()).toEqual(ALL_ROWS.split(" ").sort());
+		expect(result.current.notices.map((notice) => notice.state)).toEqual(["failed", "failed"]);
+
+		rerender({ ...everything, remoteWorkspaces: [infra("infra-2")] });
+		rerender({ ...everything, remoteWorkspaces: [infra("infra-2")], remoteHosts: [mini("offline")], remoteLoadedProjectHostIds: [], remoteLoadedSessionHostIds: [] });
+		expect(result.current.remoteWorkspaces[0].sessions.map((entry) => entry.id)).toEqual(["infra-2"]);
+	});
+
+	it("never shows one account's saved projects to another, and forgets them on sign-out", () => {
+		savedBy(everything);
+		account.userId = "user-2";
+		const other = open(nothing);
+		expect(other.result.current.loading).toBe(true);
+		expect(rows(other.result.current)).toBe("");
+		other.unmount();
+		expect(stored()).not.toContain("growth");
+
+		account.userId = "user-1";
+		const { rerender, result } = open(everything);
+		act(() => { vi.advanceTimersByTime(SIDEBAR_WAIT_MS); });
+		expect(stored()).toContain("growth");
+		account.userId = "user-2";
+		rerender({ ...everything });
+		expect(rows(result.current)).not.toContain("growth");
+		account.status = "unauthenticated";
+		rerender({ ...localOnly, remoteHostsSettled: true });
+		expect(rows(result.current)).not.toContain("growth");
+		expect(stored()).not.toContain("growth");
+	});
+
+	it("tells a page opened from a saved row whether its row is awaited, unreachable or gone", () => {
+		savedBy(everything);
+		const { rerender } = open(nothing);
+		const row = renderHook(() => useSavedRowState("session", "growth-1"));
+		const kept = renderHook(() => useSavedRowState("session", "web-1"));
+		expect([row.result.current, kept.result.current]).toEqual(["pending", "pending"]);
+		act(() => rerender({ ...localOnly, cloudSources: { own: "failed", shared: "ready" } }));
+		expect([row.result.current, kept.result.current]).toEqual(["unreachable", undefined]);
+		act(() => rerender({ ...everything, workspaces: [...local(), cloudProject()] }));
+		expect(row.result.current).toBe("gone");
+	});
+});

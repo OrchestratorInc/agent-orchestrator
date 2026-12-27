@@ -1,0 +1,167 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCloudSession } from "../lib/cloud-session";
+import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { composeSidebar, keepOnlySidebarSnapshot, publishSavedRows, readSidebarSnapshot, refreshInPlace, sidebarScope, writeSidebarSnapshot, type SidebarLists, type SourceState } from "../lib/sidebar-snapshot";
+import type { WorkspaceSummary } from "../types/workspace";
+import { applyOptimisticProjectRemovals, optimisticProjectRemovalsVersion, subscribeOptimisticProjectRemovals } from "./optimistic-project-removals";
+import { useOptimisticRenamesVersion } from "./optimistic-renames";
+import { applyOptimisticSessionKills, optimisticSessionKillsVersion, subscribeOptimisticSessionKills } from "./optimistic-session-kills";
+import { applyOptimisticSessionTitles } from "./optimistic-session-titles";
+import type { RemoteHost } from "./useRemoteHosts";
+import { useSettings } from "./useSettings";
+import type { CloudSources } from "./useWorkspaceQuery";
+
+/** How long the first list waits for a source that has not answered. */
+export const SIDEBAR_WAIT_MS = 3_000;
+const SAVE_DELAY_MS = 1_000;
+const NO_WORKSPACES: WorkspaceSummary[] = [];
+
+/** A source whose rows are missing or saved ones: still being read, or not answering. */
+export type SidebarSourceNotice = { hostId?: string; label?: string; error?: unknown; state: "pending" | "failed" };
+
+type SidebarInput = {
+	/** This computer's and the Cloud's projects; undefined until this computer's are read. */
+	workspaces: WorkspaceSummary[] | undefined;
+	cloudSources: CloudSources | undefined;
+	remoteWorkspaces: WorkspaceSummary[] | undefined;
+	remoteHosts: RemoteHost[];
+	remoteHostsSettled: boolean;
+	remoteLoadedProjectHostIds?: readonly string[];
+	remoteLoadedSessionHostIds?: readonly string[];
+	remoteFailedHostIds?: readonly string[];
+};
+
+function localShape(workspaces: readonly WorkspaceSummary[]): string {
+	return JSON.stringify(workspaces.filter((workspace) => workspace.kind !== "cloud").map((workspace) => [
+		workspace.id, workspace.sessions.map((session) => [session.id, session.isPinned, session.isTerminated, session.title]),
+	]));
+}
+
+/**
+ * What the sidebar lists. At start it is the list this account last saw, or
+ * nothing yet (`loading`), until every source has answered or SIDEBAR_WAIT_MS
+ * passed; then all changes land in one step. A source that is later than that
+ * keeps its saved rows and lands in one step of its own.
+ */
+export function useSidebarLists(input: SidebarInput) {
+	const { cloudSources, remoteHosts, remoteHostsSettled, remoteLoadedProjectHostIds, remoteLoadedSessionHostIds, remoteFailedHostIds } = input;
+	const localReady = input.workspaces !== undefined;
+	const live = useMemo<SidebarLists>(
+		() => ({ workspaces: input.workspaces ?? NO_WORKSPACES, remoteWorkspaces: input.remoteWorkspaces ?? NO_WORKSPACES }),
+		[input.workspaces, input.remoteWorkspaces],
+	);
+	const { status, session } = useCloudSession();
+	const { settings, error: settingsError } = useSettings();
+	const userId = session?.user.id ?? "";
+	const scope = status === "loading" || (status === "authenticated" && !settings) ? undefined : sidebarScope(settings?.cloudControlPlaneUrl ?? "", userId);
+	const saved = useMemo(() => (scope === undefined ? undefined : readSidebarSnapshot(scope)), [scope]);
+
+	const lastUserId = useRef(userId);
+	const switchedAccount = useRef(false);
+	if (lastUserId.current !== userId) {
+		switchedAccount.current = Boolean(lastUserId.current && userId);
+		lastUserId.current = userId;
+	}
+	const cloudState = status === "loading" ? "pending" : status === "unauthenticated" ? "ready" : cloudSources?.own ?? "ready";
+	const sharedState = status === "loading" ? "pending" : status === "unauthenticated" ? "ready" : cloudSources?.shared ?? "ready";
+	if (cloudState === "pending" && sharedState === "pending") switchedAccount.current = false;
+	const otherAccount = switchedAccount.current;
+
+	const states = useMemo(() => {
+		const next = new Map<string, SourceState>([
+			["local", localReady ? "ready" : "pending"],
+			["cloud", otherAccount ? "pending" : cloudState],
+			["shared", otherAccount ? "pending" : sharedState],
+		]);
+		const listed = new Map(remoteHosts.map((host) => [host.hostId, host]));
+		for (const hostId of new Set([...listed.keys(), ...(saved?.hosts ?? []).map((host) => host.hostId)])) {
+			const host = listed.get(hostId);
+			next.set(`host:${hostId}`, !host ? (remoteHostsSettled ? "ready" : "pending")
+				: host.status === "offline" || remoteFailedHostIds?.includes(hostId) ? "failed"
+				: remoteLoadedProjectHostIds?.includes(hostId) && remoteLoadedSessionHostIds?.includes(hostId) ? "ready" : "pending");
+		}
+		return next;
+	}, [cloudState, localReady, otherAccount, remoteFailedHostIds, remoteHosts, remoteHostsSettled, remoteLoadedProjectHostIds, remoteLoadedSessionHostIds, saved, sharedState]);
+
+	const answered = useRef<{ scope: string | undefined; sources: Set<string> }>({ scope, sources: new Set() });
+	if (answered.current.scope !== scope) answered.current = { scope, sources: new Set() };
+	for (const [source, state] of states) if (state === "ready") answered.current.sources.add(source);
+
+	const [waited, setWaited] = useState(false);
+	useEffect(() => {
+		if (!localReady) return;
+		const timer = setTimeout(() => setWaited(true), SIDEBAR_WAIT_MS);
+		return () => clearTimeout(timer);
+	}, [localReady]);
+	const settingsRead = usesPreviewWorkspaceData || settings !== undefined || settingsError !== undefined;
+	const allAnswered = settingsRead && remoteHostsSettled && [...states.values()].every((state) => state !== "pending");
+	const released = useRef(false);
+	const firstLocal = useRef<string | undefined>(undefined);
+	const shape = useMemo(() => (localReady && !released.current ? localShape(live.workspaces) : undefined), [live.workspaces, localReady]);
+	if (!released.current && shape !== undefined) {
+		firstLocal.current ??= shape;
+		// Something the person did here (a pin, an archive, a new session) shows at once.
+		const localChanged = saved !== undefined && firstLocal.current !== shape;
+		if (waited || allAnswered || localChanged) released.current = true;
+	}
+	const shown = released.current;
+
+	const removals = useSyncExternalStore(subscribeOptimisticProjectRemovals, optimisticProjectRemovalsVersion);
+	const kills = useSyncExternalStore(subscribeOptimisticSessionKills, optimisticSessionKillsVersion);
+	const renames = useOptimisticRenamesVersion();
+	const lists = useMemo<SidebarLists>(() => {
+		const stateOf = (source: string) => (answered.current.sources.has(source) ? "ready" : states.get(source) ?? "ready");
+		const composed = shown ? composeSidebar(live, saved, stateOf)
+			: { workspaces: refreshInPlace(saved?.workspaces ?? NO_WORKSPACES, live.workspaces), remoteWorkspaces: refreshInPlace(saved?.remoteWorkspaces ?? NO_WORKSPACES, live.remoteWorkspaces) };
+		const withPendingChanges = (rows: WorkspaceSummary[]) => {
+			const kept = applyOptimisticProjectRemovals(rows);
+			return applyOptimisticSessionTitles(applyOptimisticSessionKills(kept) ?? kept);
+		};
+		return { workspaces: withPendingChanges(composed.workspaces), remoteWorkspaces: withPendingChanges(composed.remoteWorkspaces) };
+		// The versions stand for the pending removals, archives and renames read outside React.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [kills, live, removals, renames, saved, shown, states]);
+
+	const hosts = useMemo(
+		() => remoteHosts.length > 0 || remoteHostsSettled || !saved ? remoteHosts : saved.hosts.map((host): RemoteHost => ({ ...host, status: "connecting" })),
+		[remoteHosts, remoteHostsSettled, saved],
+	);
+
+	useLayoutEffect(() => {
+		publishSavedRows(scope, saved, live, (source) => states.get(source) ?? "ready");
+	}, [live, saved, scope, states]);
+
+	const latest = useRef<(() => void) | undefined>(undefined);
+	latest.current = scope !== undefined && shown && settingsRead && !otherAccount
+		? () => writeSidebarSnapshot(scope, { ...lists, hosts: hosts.map(({ hostId, label, url }) => ({ hostId, label, url })) })
+		: undefined;
+	useEffect(() => {
+		if (scope !== undefined) keepOnlySidebarSnapshot(scope);
+	}, [scope]);
+	useEffect(() => {
+		if (!shown) return;
+		const timer = setTimeout(() => latest.current?.(), SAVE_DELAY_MS);
+		return () => clearTimeout(timer);
+	}, [hosts, lists, scope, shown]);
+	useEffect(() => {
+		const save = () => latest.current?.();
+		window.addEventListener("pagehide", save);
+		return () => window.removeEventListener("pagehide", save);
+	}, []);
+
+	const cloudError = cloudSources?.error;
+	const notices = useMemo(() => {
+		if (!shown) return [];
+		const found: SidebarSourceNotice[] = [];
+		const cloud = [states.get("cloud"), states.get("shared")];
+		if (cloud.includes("failed")) found.push({ error: cloudError, state: "failed" });
+		else if (cloud.includes("pending")) found.push({ state: "pending" });
+		for (const host of hosts) {
+			const state = states.get(`host:${host.hostId}`);
+			if (state === "failed" || state === "pending") found.push({ hostId: host.hostId, label: host.label, state });
+		}
+		return found;
+	}, [cloudError, hosts, shown, states]);
+
+	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, notices };
+}

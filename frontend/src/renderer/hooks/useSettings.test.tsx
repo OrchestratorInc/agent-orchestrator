@@ -8,6 +8,8 @@ const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock },
 	apiErrorMessage: () => "request failed",
+	hasTrustedApiBaseUrl: () => true,
+	subscribeApiBaseUrl: () => () => undefined,
 }));
 
 import { settingsQueryKey, useSettings, useSettingsPolling } from "./useSettings";

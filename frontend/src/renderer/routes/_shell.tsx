@@ -77,6 +77,7 @@ import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
 import { retainLinkedCloudProject, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, useRemoteWorkspaces, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, workspaceQueryKey, toWorkspaceSession, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
+import { useSidebarLists } from "../hooks/useSidebarLists";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -489,6 +490,10 @@ function ShellLayout() {
 		}
 	}, [queryClient, refusedRemoteHostKey]);
 	const { data: remoteWorkspaces, failedHostIds: remoteFailedHostIds, loadedProjectHostIds: remoteLoadedProjectHostIds, loadedSessionHostIds: remoteLoadedSessionHostIds } = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
+	const sidebarLists = useSidebarLists({
+		workspaces: workspaceQuery.data, cloudSources: workspaceQuery.cloudSources, remoteWorkspaces, remoteHosts, remoteHostsSettled,
+		remoteLoadedProjectHostIds, remoteLoadedSessionHostIds, remoteFailedHostIds,
+	});
 	useAutoSpawnPauseNotice([...(workspaceQuery.data ?? EMPTY_PAUSE_PROJECTS), ...(remoteWorkspaces ?? EMPTY_PAUSE_PROJECTS)]);
 	// Global shortcut listeners need the latest workspace list, but recreating
 	// those subscriptions for every streamed activity update is avoidable.
@@ -1986,8 +1991,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							onRemoveProject={removeProject}
 							resizeAuxiliaryTargetRef={sidebarDragStripRef}
 							workspaceError={workspaceQuery.isError ? errorMessage(workspaceQuery.error) : undefined}
-							workspaces={workspaces}
-							remoteHosts={remoteHosts}
+							loading={sidebarLists.loading}
+							sourceNotices={sidebarLists.notices}
+							workspaces={sidebarLists.workspaces}
+							remoteHosts={sidebarLists.remoteHosts}
 							onCreateRemoteProject={createRemoteProject}
 							onInitializeRemoteProject={initializeRemoteProject}
 							onOpenRemoteProject={openRemoteProjectFromSidebar}
@@ -1995,7 +2002,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							onConfigureRemoteProject={configureRemoteProjectFromSidebar}
 							onRemoveRemoteProject={removeRemoteProjectFromSidebar}
 							onRetryRemoteHosts={retryRemoteHosts}
-							remoteWorkspaces={remoteWorkspaces}
+							remoteWorkspaces={sidebarLists.remoteWorkspaces}
 							remoteFailedHostIds={remoteFailedHostIds}
 						/>
 					}

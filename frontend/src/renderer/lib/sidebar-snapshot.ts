@@ -1,0 +1,171 @@
+import { useSyncExternalStore } from "react";
+import type { RemoteHost } from "../hooks/useRemoteHosts";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { sessionUiKey } from "./hosts";
+import { isArchivedSession } from "./standalone-archive";
+
+/** Whether a sidebar source has answered: "failed" keeps its saved rows, marked as such. */
+export type SourceState = "pending" | "failed" | "ready";
+export type SavedHost = Pick<RemoteHost, "hostId" | "label" | "url">;
+export type SidebarSnapshot = { workspaces: WorkspaceSummary[]; remoteWorkspaces: WorkspaceSummary[]; hosts: SavedHost[] };
+export type SidebarLists = Pick<SidebarSnapshot, "workspaces" | "remoteWorkspaces">;
+export type SavedRowState = "pending" | "unreachable" | "gone";
+
+const STORAGE_PREFIX = "ao.sidebar.saved:";
+const VERSION = 1;
+
+/** The account and environment a saved sidebar belongs to. */
+export function sidebarScope(baseUrl: string, userId: string): string {
+	return JSON.stringify(userId ? [baseUrl, userId] : ["", ""]);
+}
+
+export function readSidebarSnapshot(scope: string): SidebarSnapshot | undefined {
+	try {
+		const saved = JSON.parse(localStorage.getItem(STORAGE_PREFIX + scope) ?? "null") as (SidebarSnapshot & { version: number }) | null;
+		if (saved?.version !== VERSION) return undefined;
+		const lists = [saved.workspaces, saved.remoteWorkspaces, saved.hosts];
+		if (!lists.every(Array.isArray) || ![...saved.workspaces, ...saved.remoteWorkspaces].every((workspace) => Array.isArray(workspace.sessions))) return undefined;
+		return { workspaces: saved.workspaces, remoteWorkspaces: saved.remoteWorkspaces, hosts: saved.hosts };
+	} catch {
+		return undefined;
+	}
+}
+
+function trimmed(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
+	return workspaces.map((workspace) => ({
+		...workspace,
+		sessions: workspace.sessions
+			.filter((session) => !isArchivedSession(session) || isOrchestratorSession(session))
+			.map(({ artifactFiles: _artifacts, provisionSteps: _steps, ...session }) => session),
+	}));
+}
+
+export function writeSidebarSnapshot(scope: string, snapshot: SidebarSnapshot): void {
+	try {
+		localStorage.setItem(STORAGE_PREFIX + scope, JSON.stringify({
+			version: VERSION,
+			workspaces: trimmed(snapshot.workspaces),
+			remoteWorkspaces: trimmed(snapshot.remoteWorkspaces),
+			hosts: snapshot.hosts,
+		}));
+	} catch {
+		// A list that does not fit is not saved: the next start waits for its sources instead.
+	}
+}
+
+/** Forgets every other account's saved sidebar. */
+export function keepOnlySidebarSnapshot(scope: string): void {
+	try {
+		for (const key of Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "")) {
+			if (key.startsWith(STORAGE_PREFIX) && key !== STORAGE_PREFIX + scope) localStorage.removeItem(key);
+		}
+	} catch {
+		// Without storage nothing was saved.
+	}
+}
+
+export function sidebarSourceOf(workspace: WorkspaceSummary): string {
+	if (workspace.hostId) return `host:${workspace.hostId}`;
+	if (workspace.kind !== CLOUD_PROJECT_KIND) return "local";
+	return workspace.shared ? "shared" : "cloud";
+}
+
+const keyOf = (session: WorkspaceSession, workspace: WorkspaceSummary) => sessionUiKey(session.id, session.hostId ?? workspace.hostId);
+
+/** The saved rows with what may change inside a row taken from the lists read so far: nothing that adds, removes or moves one. */
+export function refreshInPlace(saved: readonly WorkspaceSummary[], live: readonly WorkspaceSummary[]): WorkspaceSummary[] {
+	const sessions = new Map(live.flatMap((workspace) => workspace.sessions.map((session) => [keyOf(session, workspace), session] as const)));
+	return saved.map((workspace) => ({
+		...workspace,
+		sessions: workspace.sessions.map((session) => {
+			const now = sessions.get(keyOf(session, workspace));
+			if (!now || isArchivedSession(now)) return session;
+			return {
+				...session,
+				status: now.status,
+				scmStatus: now.scmStatus,
+				kanbanColumn: now.kanbanColumn,
+				displayStatus: now.displayStatus,
+				statusReadiness: now.statusReadiness,
+				activity: session.needsResume ? session.activity : now.activity,
+				prs: now.prs,
+				unread: now.unread,
+				replyAt: now.replyAt,
+				latestMessage: now.latestMessage,
+				artifactFiles: now.artifactFiles,
+			};
+		}),
+	}));
+}
+
+/** Each source's own list once it answered, and until then the rows saved for it. */
+export function composeSidebar(live: SidebarLists, saved: SidebarSnapshot | undefined, stateOf: (source: string) => SourceState): SidebarLists {
+	const pick = (liveRows: WorkspaceSummary[], savedRows: WorkspaceSummary[] | undefined) => {
+		const sources = new Set([...liveRows, ...savedRows ?? []].map(sidebarSourceOf));
+		if ([...sources].every((source) => stateOf(source) === "ready")) return liveRows;
+		return [...sources].flatMap((source) => {
+			const state = stateOf(source);
+			const from = (rows: WorkspaceSummary[]) => rows.filter((workspace) => sidebarSourceOf(workspace) === source);
+			if (state === "ready") return from(liveRows);
+			const kept = refreshInPlace(from(savedRows ?? []), liveRows);
+			return kept.length > 0 || state === "pending" ? kept : from(liveRows);
+		});
+	};
+	const workspaces = pick(live.workspaces, saved?.workspaces);
+	return {
+		workspaces: workspaces === live.workspaces ? workspaces : [
+			...workspaces.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID),
+			...workspaces.filter((workspace) => workspace.id === STANDALONE_WORKSPACE_ID),
+		],
+		remoteWorkspaces: pick(live.remoteWorkspaces, saved?.remoteWorkspaces),
+	};
+}
+
+const rowStates = new Map<string, SavedRowState>();
+const resolvedSources = new Set<string>();
+let rowsScope: string | undefined;
+const rowListeners = new Set<() => void>();
+
+const projectRow = (id: string, hostId?: string) => `project:${sessionUiKey(id, hostId)}`;
+const sessionRow = (id: string, hostId?: string) => `session:${sessionUiKey(id, hostId)}`;
+
+function rowsOf(workspaces: readonly WorkspaceSummary[]): string[] {
+	return workspaces.flatMap((workspace) => [
+		projectRow(workspace.id, workspace.hostId),
+		...workspace.sessions.map((session) => sessionRow(session.id, session.hostId ?? workspace.hostId)),
+	]);
+}
+
+/** Records what became of each saved row, so a page opened from one can wait for its source or leave once it is gone. */
+export function publishSavedRows(scope: string | undefined, saved: SidebarSnapshot | undefined, live: SidebarLists, stateOf: (source: string) => SourceState): void {
+	if (rowsScope !== scope) {
+		rowsScope = scope;
+		rowStates.clear();
+		resolvedSources.clear();
+	}
+	const savedRows = saved ? [...saved.workspaces, ...saved.remoteWorkspaces] : [];
+	const liveRows = [...live.workspaces, ...live.remoteWorkspaces];
+	for (const source of new Set(savedRows.map(sidebarSourceOf))) {
+		if (resolvedSources.has(source)) continue;
+		const from = (rows: WorkspaceSummary[]) => rowsOf(rows.filter((workspace) => sidebarSourceOf(workspace) === source));
+		const state = stateOf(source);
+		const now = new Set(from(liveRows));
+		for (const row of from(savedRows)) {
+			if (state !== "ready") rowStates.set(row, state === "failed" ? "unreachable" : "pending");
+			else if (now.has(row)) rowStates.delete(row);
+			else rowStates.set(row, "gone");
+		}
+		if (state === "ready") resolvedSources.add(source);
+	}
+	for (const listener of rowListeners) listener();
+}
+
+function subscribeRows(listener: () => void): () => void {
+	rowListeners.add(listener);
+	return () => rowListeners.delete(listener);
+}
+
+/** What is known of a row shown from the saved sidebar; undefined for any other row and once its source listed it. */
+export function useSavedRowState(kind: "project" | "session", id: string, hostId?: string): SavedRowState | undefined {
+	return useSyncExternalStore(subscribeRows, () => rowStates.get(kind === "project" ? projectRow(id, hostId) : sessionRow(id, hostId)));
+}

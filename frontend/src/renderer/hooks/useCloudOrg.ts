@@ -65,6 +65,7 @@ export function useCloudOrg(enabled = true): UseCloudOrgResult {
 		staleTime: 30_000,
 		refetchOnWindowFocus: true,
 		refetchOnReconnect: true,
+		refetchInterval: (state) => (state.state.status === "error" ? 15_000 : false),
 		retry: 1,
 		queryFn: async (): Promise<CloudCpOrganization> => {
 			const me = await client.me();

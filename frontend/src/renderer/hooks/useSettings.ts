@@ -8,7 +8,8 @@
 
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { useEffect } from "react";
+import { apiClient, apiErrorMessage, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
@@ -176,6 +177,17 @@ export function useSettings(hostId?: string, enabled = true) {
  * never re-renders its host (notifyOnChangeProps: []), it only keeps the timer.
  */
 export function useSettingsPolling() {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		// A read from before the daemon answered waits out its retries, up to 16 s: read again once it does.
+		const readNow = () => {
+			const state = queryClient.getQueryState(settingsQueryKey);
+			if (!hasTrustedApiBaseUrl() || !state || state.data !== undefined || state.fetchFailureCount === 0) return;
+			void queryClient.cancelQueries({ queryKey: settingsQueryKey, exact: true }).then(() => queryClient.refetchQueries({ queryKey: settingsQueryKey, exact: true }));
+		};
+		readNow();
+		return subscribeApiBaseUrl(readNow);
+	}, [queryClient]);
 	useQuery({ ...settingsQueryOptions(), refetchInterval: settingsRefetchInterval, notifyOnChangeProps: [] });
 }
 
