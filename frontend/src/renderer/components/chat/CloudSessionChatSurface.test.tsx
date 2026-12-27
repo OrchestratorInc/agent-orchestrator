@@ -591,6 +591,19 @@ describe("CloudSessionChatSurface", () => {
 				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].models).toMatchObject([{ id: "worker-model" }]));
 			});
 
+			it("loads the worker catalog when account metadata fails after a bound session resolves", async () => {
+				cloudMocks.listAgentAccounts.mockRejectedValue(new Error("Accounts are temporarily unavailable"));
+				cloudMocks.getSessionAgentAccount.mockResolvedValue({ accountId: "owner-account", agent: "codex", boundAt: "owner-binding" });
+				cloudMocks.listChatModels.mockResolvedValue({ models: [{ id: "bound-model", displayName: "Bound model", default: true }] });
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.listAgentAccounts).toHaveBeenCalled());
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].models).toMatchObject([{ id: "bound-model" }]));
+				expect(queryClient.getQueryCache().findAll({ queryKey: ["cloud-chat-models"] }).map((query) => query.queryKey)).toContainEqual([
+					"cloud-chat-models", "org-1", session.id, "codex", "", "owner-account", "owner-binding", "owner-binding", "",
+				]);
+			});
+
 			it("keeps a selected Plan send read-only while the credential-scoped catalog refreshes", async () => {
 			const claudeSession = { ...cloudSession, provider: "claude-code" as const, cloud: { orgId: "org-1", createdByUserId: "user-1", permissionMode: "trusted" as const } };
 				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
