@@ -319,12 +319,30 @@ func TestAgentFileTerminalLeaseFollowsPaneAttempt(t *testing.T) {
 	}
 }
 
+type observedTerminalHolds struct {
+	*sqlite.Store
+	beforeHold func()
+}
+
+func (s *observedTerminalHolds) HoldChatAttachmentLeases(ctx context.Context, id domain.SessionID, texts []string) ([]string, error) {
+	s.beforeHold()
+	return s.Store.HoldChatAttachmentLeases(ctx, id, texts)
+}
+
 func TestAgentFileInlineRetryUsesOriginalReceipt(t *testing.T) {
 	f := newLeaseFixtureForMode(t, domain.SessionModeTUI)
 	msg := &fakeMessenger{}
+	holds := 0
+	store := &observedTerminalHolds{Store: f.store, beforeHold: func() {
+		holds++
+		receipts, err := filepath.Glob(filepath.Join(f.dataDir, "attachments", string(f.id), ".delivery-*"))
+		if err != nil || len(receipts) != 0 {
+			t.Fatalf("reservation visible before files were held: %v, %v", receipts, err)
+		}
+	}}
 	send := func(data string) error {
 		m := New(Deps{
-			Store: f.store, Workspace: &fakeWorkspace{}, DataDir: f.dataDir,
+			Store: store, Workspace: &fakeWorkspace{}, DataDir: f.dataDir,
 			Messenger: msg, Agents: singleAgent{fakeAgent{}}, Clock: func() time.Time { return f.now },
 		})
 		_, err := m.SendWithDeliveryState(t.Context(), f.id, "Read", &ports.SpawnAttachment{
@@ -341,8 +359,8 @@ func TestAgentFileInlineRetryUsesOriginalReceipt(t *testing.T) {
 		t.Fatalf("changed file under the same ID: %v", err)
 	}
 	paths, err := filepath.Glob(filepath.Join(f.workspace, attachmentsDir, "*.txt"))
-	if err != nil || len(paths) != 1 || len(msg.msgs) != 1 {
-		t.Fatalf("files %q, writes %q, err %v", paths, msg.msgs, err)
+	if err != nil || len(paths) != 1 || len(msg.msgs) != 1 || holds != 1 {
+		t.Fatalf("files %q, writes %q, holds %d, err %v", paths, msg.msgs, holds, err)
 	}
 	data, err := os.ReadFile(paths[0])
 	if err != nil || string(data) != "one" {

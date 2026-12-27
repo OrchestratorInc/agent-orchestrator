@@ -7646,16 +7646,20 @@ func (m *Manager) sendWithConfirmationStop(
 			receipt.InteractionAt = options.InteractionAt
 			receipt.LaunchID = rec.Metadata.RuntimeLaunchID
 			receipt.NeedsConfirmation = m.harnessNudgeSafe(rec.Harness)
+			// A persisted reservation can survive a restart and suppress
+			// another paste. Protect the files before it becomes visible.
+			if leases, ok := m.chatAttachmentLeases(); ok {
+				terminalLeases = leases
+				names, err := leases.HoldChatAttachmentLeases(writeCtx, id, []string{originalMessage})
+				if err != nil {
+					return err
+				}
+				held = names
+			}
 			if err := receipt.Save(writeCtx, true); err != nil {
 				return errors.Errorf("reserve terminal file delivery: %w", err)
 			}
 			reserved = true
-			if leases, ok := m.chatAttachmentLeases(); ok {
-				terminalLeases = leases
-				var holdErr error
-				held, holdErr = leases.HoldChatAttachmentLeases(writeCtx, id, []string{originalMessage})
-				return holdErr
-			}
 			return nil
 		}
 		prompt := afterWrite
@@ -7671,6 +7675,12 @@ func (m *Manager) sendWithConfirmationStop(
 		}
 	}
 	outcome, err := m.messenger.DeliverWithReservation(ctx, id, message, reserve, composerBusy, afterWrite)
+	// On refusal remove the reservation before releasing its files.
+	if reserved && outcome != sessionguard.Sent {
+		if cancelErr := receipt.Cancel(context.WithoutCancel(ctx)); cancelErr != nil {
+			return "", errors.Join(err, errors.Errorf("release terminal file delivery: %w", cancelErr))
+		}
+	}
 	// A terminal has no conversation insert to commit its leases. Once
 	// the write was attempted its files must survive even a lost reply.
 	if len(held) > 0 {
@@ -7679,11 +7689,6 @@ func (m *Manager) sendWithConfirmationStop(
 			m.logger.Warn("could not settle terminal attachment holds", "sessionID", id, "error", settleErr)
 		}
 		cancel()
-	}
-	if reserved && outcome != sessionguard.Sent {
-		if cancelErr := receipt.Cancel(context.WithoutCancel(ctx)); cancelErr != nil {
-			return "", errors.Join(err, errors.Errorf("release terminal file delivery: %w", cancelErr))
-		}
 	}
 	if err != nil {
 		return "", errors.Errorf("send %s: %w", id, err)
