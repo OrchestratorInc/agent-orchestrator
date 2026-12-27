@@ -194,7 +194,18 @@ export function wireNavEvents(
       update();
     }
   });
+  contents.on("render-process-gone", (_event, { reason }) => {
+    if (reason === "clean-exit" || entry.agentTab !== undefined || contents.isDestroyed?.()) return;
+    entry.crashedUrl = contents.getURL() || entry.state.url;
+    entry.pendingNavigation = undefined;
+    entry.navigatingUrl = undefined;
+    resetFind();
+    cancelAnnotation(options, entry, "navigation");
+    if (isActive()) syncActiveBounds();
+    update();
+  });
   contents.on("did-navigate", (_event, url) => {
+    entry.crashedUrl = undefined;
     resetFind();
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
@@ -234,6 +245,7 @@ export function wireNavEvents(
     update();
   });
   contents.on("did-stop-loading", () => {
+    if (entry.crashedUrl !== undefined) return;
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     const annotationSession = annotationSessionFor(entry);
