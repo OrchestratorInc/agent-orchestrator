@@ -1315,6 +1315,13 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 
 const LOCAL_TAIL_ATTEMPTS = 3;
 const CONVERSATION_SETTINGS_MUTATION_KEY = ["conversation-settings"];
+class SettingsRejected extends Error {}
+interface SettingsBatch {
+	latest: number;
+	settings?: TurnSettings;
+	unconfirmed: boolean;
+}
+const settingsBatches = new WeakMap<QueryClient, Map<string, SettingsBatch>>();
 
 async function readLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean | "raced"> {
 	// The open read of a chat that changed while it was closed writes a whole live
@@ -1362,9 +1369,10 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	const mergedWithLive = applyLiveDeltaOverlayToPage(queryClient, sessionId, merged);
 	if (liveDeltaRegressed(currentOrigin, currentLive, mergedWithLive)) return false;
 	const picking = settingsPickPending(queryClient, sessionId);
-	const live = picking ? { ...mergedWithLive, settings: currentLive.settings } : mergedWithLive;
+	const picked = picking ? { settings: currentLive.settings, settingsUnconfirmed: currentLive.settingsUnconfirmed } : undefined;
+	const live = picked ? { ...mergedWithLive, ...picked } : mergedWithLive;
 	const nextOrigin = mergedWithLive !== merged
-		? (picking ? { ...merged, settings: currentLive.settings } : merged)
+		? (picked ? { ...merged, ...picked } : merged)
 		: undefined;
 	if (nextOrigin) {
 		liveDeltaOrigin.set(live, nextOrigin);
@@ -3396,17 +3404,12 @@ export function useConversationCommands(
 		onSuccess: invalidate,
 	});
 
-	// With overlapping picks, the previous optimistic value may itself have been rejected.
-	const settingsWrites = useRef({
-		queue: Promise.resolve() as Promise<unknown>,
-		pending: new Map<string, { latest: number; confirmed?: TurnSettings }>(),
-	});
-	const setSnapshotSettings = (targetSessionId: string, settings: TurnSettings) => {
+	const setSnapshotSettings = (targetSessionId: string, settings: TurnSettings, settingsUnconfirmed: boolean) => {
 		if (!hostId) bumpConversationNonDeltaEpoch(queryClient, targetSessionId);
 		return queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(targetSessionId, hostId), (current) =>
 			current ? {
 				...current,
-				pages: current.pages.map((page, index) => index === 0 ? { ...page, settings } : page),
+				pages: current.pages.map((page, index) => index === 0 ? { ...page, settings, settingsUnconfirmed } : page),
 			} : current,
 		);
 	};
@@ -3439,53 +3442,64 @@ export function useConversationCommands(
 			}
 		},
 	});
+	const settingsKey = [...CONVERSATION_SETTINGS_MUTATION_KEY, stateSessionId];
+	const choosingSettings = useIsMutating({ mutationKey: settingsKey }) > 0;
 	const chooseSettings = useMutation({
-		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
-		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
-		// Shown at once, so the next pick builds on this one rather than on the saved settings.
+		mutationKey: settingsKey,
+		// Serialize writes across remounts while showing each new pick immediately.
+		scope: { id: hashKey(settingsKey) },
 		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
 			await queryClient.cancelQueries({ queryKey });
 			const key = stateKey(targetSessionId);
-			const batch = settingsWrites.current.pending.get(key) ?? {
+			let pending = settingsBatches.get(queryClient);
+			if (!pending) settingsBatches.set(queryClient, (pending = new Map()));
+			const page = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey)?.pages[0];
+			const batch = pending.get(key) ?? {
 				latest: 0,
-				confirmed: queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey)?.pages[0]?.settings,
+				settings: page?.settings,
+				unconfirmed: Boolean(page?.settingsUnconfirmed),
 			};
-			settingsWrites.current.pending.set(key, batch);
-			const optimistic = setSnapshotSettings(targetSessionId, settings)?.pages[0]?.settings;
+			pending.set(key, batch);
+			const optimistic = setSnapshotSettings(targetSessionId, settings, true)?.pages[0]?.settings;
 			return { batch, write: ++batch.latest, optimistic };
 		},
 		mutationFn: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
-			const write = settingsWrites.current.queue.then(async () => {
-				const { data, error } = await clientForSessionHost(hostId).PATCH(
-					"/api/v1/sessions/{sessionId}/conversation/settings",
-					{
-						params: { path: { sessionId: targetSessionId } },
-						body: settings,
-						// Later picks wait behind this one, so it must not hang forever.
-						signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
-					},
-				);
-				if (error) throw error;
-				return data;
-			});
-			settingsWrites.current.queue = write.catch(() => undefined);
-			return write;
+			const { data, error, response } = await clientForSessionHost(hostId).PATCH(
+				"/api/v1/sessions/{sessionId}/conversation/settings",
+				{
+					params: { path: { sessionId: targetSessionId } },
+					body: settings,
+					signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
+				},
+			);
+			if (error) {
+				if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+					throw new SettingsRejected(apiErrorMessage(error), { cause: error });
+				}
+				throw error;
+			}
+			return data;
 		},
 		// Reconcile before enabling Resume or Remember, even if the refetch stalls.
-		onSettled: async (settings, error, { targetSessionId }, context) => {
+		onSettled: async (settings, error, { targetSessionId, settings: picked }, context) => {
 			if (!context) return;
 			const { batch, write, optimistic } = context;
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
+			if (!(error instanceof SettingsRejected)) {
+				batch.settings = settings ?? picked;
+				batch.unconfirmed = !settings;
+			}
 			if (!error) {
 				refreshOrchestratorDefaults(queryClient, hostId);
-				batch.confirmed = settings;
 				if (write === batch.latest) await queryClient.cancelQueries({ queryKey });
 			}
 			if (write !== batch.latest) return;
-			settingsWrites.current.pending.delete(stateKey(targetSessionId));
+			settingsBatches.get(queryClient)?.delete(stateKey(targetSessionId));
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey)?.pages[0]?.settings;
-			if (batch.confirmed && (!error || current === optimistic)) setSnapshotSettings(targetSessionId, batch.confirmed);
+			if (batch.settings && (!(error instanceof SettingsRejected) || current === optimistic)) {
+				setSnapshotSettings(targetSessionId, batch.settings, batch.unconfirmed);
+			}
 			refreshSessionInBackground(targetSessionId);
 		},
 	});
@@ -4020,7 +4034,7 @@ export function useConversationCommands(
 		resumeError: resume.error ? apiErrorMessage(resume.error) : undefined,
 		resumeOpenElsewhere: resumeOpenElsewhere(resume.error),
 		compact: compactCommand,
-		choosingSettings: chooseSettings.isPending && chooseSettings.variables?.targetSessionId === sessionId,
+		choosingSettings,
 		chooseSettings: chooseSettingsCommand,
 		/** Saves settings the agent only reads when it starts, then restarts it. The conversation is resumed, not replaced. */
 		chooseStartSettings: chooseStartSettingsCommand,

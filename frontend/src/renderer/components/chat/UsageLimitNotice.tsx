@@ -96,7 +96,7 @@ export function UsageLimitNotice({
 	const scheduled = usageLimit.autoResume;
 	const showResume = onResume && (picked || (resetAt === undefined && !scheduled && now >= lookupEndsAt));
 	const lookingUp = !picked && !scheduled && resetAt === undefined && now < lookupEndsAt;
-	const showAutoResume = onAutoResumeChange && (scheduled || lookingUp || (!picked && resetAt !== undefined && !ready));
+	const showAutoResume = onAutoResumeChange && (scheduled || lookingUp || (resetAt !== undefined && !ready));
 	const resetTime = resetAt === undefined || ready ? null : new Intl.DateTimeFormat(i18n.language,
 		resetAt - now < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(resetAt);
 
@@ -120,7 +120,7 @@ export function UsageLimitNotice({
 			aria-busy={pending || undefined}
 			className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1", className)}
 		>
-			{showAutoResume && !scheduled ? hint : null}
+			{showAutoResume && !scheduled && !picked ? hint : null}
 			{scheduled ? (
 				<span role="status" className="text-pretty text-xs text-muted-foreground">
 					{ready ? t("chat.usageLimit.waiting") : resetTime ? t("chat.usageLimit.scheduledAt", { time: resetTime }) : t("chat.usageLimit.scheduled")}

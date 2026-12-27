@@ -1168,15 +1168,16 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return agentModelDisplayLabel(currentHarness, choiceName ?? catalogName ?? pendingCurrentModelId);
 	}, [currentHarness, currentModelOption?.choices, models, pendingCurrentModelId, pendingSwitch]);
 	const limitedTurn = latestSettledTurn?.usageLimit ? latestSettledTurn : undefined;
-	const [pickedForLimit, setPickedForLimit] = useState<{ turnId: string; model: string }>();
-	const chooseSettings = useLatestCallback((settings: TurnSettings) => {
-		if (limitedTurn && !limitedTurn.model && settings.model && settings.model !== snapshot?.settings?.model) {
-			setPickedForLimit({ turnId: limitedTurn.id, model: settings.model });
-		}
-		commands.chooseSettings(settings);
-	});
+	const [limitBaseline, setLimitBaseline] = useState<{ turnId: string; model?: string }>();
+	const defaultedTurnId = limitedTurn && !limitedTurn.model ? limitedTurn.id : undefined;
+	const modelReady = !settingsLoading && targetChatControllerReady && !controllerTransitioning &&
+		!configOptions.pending && !commands.choosingSettings && !snapshot?.settingsUnconfirmed;
+	useEffect(() => {
+		if (!defaultedTurnId || !modelReady) return;
+		setLimitBaseline((current) => current?.turnId === defaultedTurnId ? current : { turnId: defaultedTurnId, model: liveModel });
+	}, [defaultedTurnId, liveModel, modelReady]);
 	const movedModel = limitedTurn && liveModel && (limitedTurn.model ? limitedTurn.model !== liveModel
-		: pickedForLimit?.turnId === limitedTurn.id && pickedForLimit.model === liveModel);
+		: limitBaseline?.turnId === limitedTurn.id && limitBaseline.model !== liveModel);
 	const resumeOn = pendingSwitch ? agentLabel(pendingSwitch.harness) : movedModel ? pendingModelLabel : undefined;
 	const sameAgentPendingDiff = Boolean(
 		runningTurn &&
@@ -1681,7 +1682,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				models={models}
 				catalogSource={catalogSource}
 				customEndpointCatalog={customEndpointCatalog}
-				onChooseSettings={hasProviderMode ? undefined : chooseSettings}
+				onChooseSettings={hasProviderMode ? undefined : commands.chooseSettings}
 				// A Scratchpad session has no project to remember a mode for.
 				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || (can(renderSnapshot, "config_options") && !configOptions.loaded)
 					? undefined : projectPermissions.remember}

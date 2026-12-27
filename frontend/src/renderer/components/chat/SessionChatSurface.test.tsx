@@ -1410,11 +1410,32 @@ describe("SessionChatSurface usage-limited chat", () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), turns: [limited] };
 		const view = render(surface());
 		act(() => sideMocks.chooseSettings?.({ model: "gpt-5.4-mini" }));
+		act(() => sideMocks.chooseSettings?.({ model: "rejected" }));
 		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
 		conversationState.snapshot = { ...conversationState.snapshot, settings: { model: "gpt-5.4-mini" } };
 		view.rerender(surface());
 		expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i);
 		conversationState.snapshot = { ...conversationState.snapshot, turns: [{ ...limited, id: "another-turn" }] };
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
+	});
+
+	it("detects provider model changes when the limited turn has no recorded model", () => {
+		withTurns([limited, queued]);
+		configState.loaded = true;
+		const modelOption = (currentValue: string): ChatConfigOption => ({
+			id: "model", category: "model", name: "Model", type: "select", currentValue,
+			choices: [{ value: "opus", name: "Opus" }, { value: "sonnet", name: "Sonnet" }],
+		});
+		configState.options = [modelOption("opus")];
+		const client = new QueryClient();
+		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>;
+		const view = render(surface());
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
+		configState.options = [modelOption("sonnet")];
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toMatch(/sonnet/i);
+		configState.options = [modelOption("opus")];
 		view.rerender(surface());
 		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
 	});

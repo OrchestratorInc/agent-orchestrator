@@ -3050,16 +3050,16 @@ function ChatWorkspaceContent({
 					limitedAt={session?.cloud ? undefined : limitedTurn.completedAt}
 					onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
 					resumeOn={retryControl.resumeOn}
-					onAutoResumeChange={retryControl.setAutoResume
+					onAutoResumeChange={retryControl.setAutoResume && (limitedTurn.usageLimit.autoResume || !retryControl.resumeOn || !retryControl.resumeOnPick)
 						? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
 						: undefined}
 					pending={retryControl.pending || retryControl.autoResumePending}
 					// A usage limit holds follow-ups in the queue until the failed turn resumes.
-					disabled={Boolean(durableTurn?.state === "running" || configOptionPending || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
+					disabled={Boolean(durableTurn?.state === "running" || snapshot.settingsUnconfirmed || configOptionPending || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
 					error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 						(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
 					// Until an agent is picked, say that picking one is a way on.
-					hint={!retryControl.resumeOn && agentSwitch && !agentSwitch.account?.progress && !agentSwitch.disabled && !agentSwitch.pending
+					hint={agentSwitch && !agentSwitch.account?.progress && !agentSwitch.disabled && !agentSwitch.pending
 						? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} agents={agentSwitch.agents} />
 						: undefined}
 				/>

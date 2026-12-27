@@ -150,6 +150,16 @@ describe("ChatWorkspace retry", () => {
 		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
 	});
 
+	it("blocks retry on an unconfirmed model without blocking cancellation", () => {
+		const snapshot = limitedSnapshot(true);
+		const retryControl = { retry: vi.fn(), resumeOn: "Mini", setAutoResume: vi.fn() };
+		const view = render(<ChatWorkspace snapshot={{ ...snapshot, settingsUnconfirmed: true }} retryControl={retryControl} />);
+		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Cancel auto-resume" })).toBeEnabled();
+		view.rerender(<ChatWorkspace snapshot={snapshot} retryControl={retryControl} />);
+		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeEnabled();
+	});
+
 	it("can schedule recovery at reset while follow-ups wait in the queue", async () => {
 		const snapshot = limitedSnapshot();
 		snapshot.turns.push({ id: "queued", state: "queued", requestedAt: new Date().toISOString() });
