@@ -45,7 +45,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 	const stateFile = options.stateFile ?? path.join(mkdtempSync(path.join(tmpdir(), "cloud-connectors-")), "cloud-connectors.json");
 	const deps = {
 		desktopToken: "fixture", daemonUrl: () => "http://127.0.0.1:9",
-		controlPlaneUrl: async () => daemonReady ? "https://cp.example.test/" : null,
+		controlPlaneUrl: vi.fn(async () => daemonReady ? "https://cp.example.test/" : null),
 		getCredential: vi.fn(async () => ({ token: `bearer-${user}`, userId: user })),
 		accountId: async () => user,
 		stateFile,
@@ -61,6 +61,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 		connectors,
 		calls,
 		stateFile,
+		controlPlaneUrl: deps.controlPlaneUrl,
 		getCredential: deps.getCredential,
 		confirmOptIn: deps.confirmOptIn,
 		change: (next: unknown[]) => { current = next; },
@@ -171,8 +172,19 @@ describe("cloud connectors", () => {
 		expect(calls.map((call) => call.method)).toEqual(["PUT", "DELETE"]);
 	});
 
+	it("checks the account again after resolving the upload destination", async () => {
+		const { connectors, controlPlaneUrl, calls, signInAs } = setup();
+		await connectors.sync(scope);
+		controlPlaneUrl.mockResolvedValueOnce(scope.baseUrl).mockResolvedValueOnce(scope.baseUrl).mockImplementationOnce(async () => {
+			signInAs("other");
+			return scope.baseUrl;
+		});
+		await expect(connectors.resync()).rejects.toThrow(/account/i);
+		expect(calls).toHaveLength(1);
+	});
+
 	it("does not dispatch a PUT when stop was persisted during credential lookup", async () => {
-		const { connectors, getCredential, calls } = setup();
+		const { connectors, getCredential, calls, confirmOptIn } = setup();
 		await connectors.sync(scope);
 		const credential = { token: "fixture", userId: scope.userId };
 		let release = () => {};
@@ -186,6 +198,8 @@ describe("cloud connectors", () => {
 		await vi.waitFor(() => expect(blocked).toBe(true));
 		const stop = connectors.stop(scope);
 		await vi.waitFor(async () => expect((await connectors.status(scope)).removalPending).toBe(true));
+		confirmOptIn.mockResolvedValueOnce(false);
+		await connectors.sync(scope);
 		release();
 		expect(await refresh).toBe(false);
 		await stop;

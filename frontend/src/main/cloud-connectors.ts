@@ -72,6 +72,8 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	const failed = new Set<string>();
 	const unsavedStops = new Set<string>();
 	let generation = 0;
+	// Keep the last generation even after a cancelled prompt. An older upload
+	// may still be unwinding and must never lose a later stop.
 	const changes = new Map<string, number>();
 	const exportKey = createHmac("sha256", deps.desktopToken).update("ao-desktop-connector-export-v1").digest();
 	let queue: Promise<unknown> = Promise.resolve();
@@ -128,6 +130,7 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		if (!credential?.token || credential.userId !== target.userId || checkedBase(await deps.controlPlaneUrl()) !== target.base) {
 			throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account or server changed.");
 		}
+		if (upload) await checkAccount(target);
 		// Stop can be persisted while either account lookup is pending.
 		// There must be no await between this check and dispatch.
 		if (upload && (unsavedStops.has(target.id) || (changes.get(target.id) ?? 0) > upload.started)) return null;
@@ -238,8 +241,6 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		} catch (error) {
 			if (removing) failed.add(target.id);
 			throw error;
-		} finally {
-			if (changes.get(target.id) === started) changes.delete(target.id);
 		}
 	};
 	return {

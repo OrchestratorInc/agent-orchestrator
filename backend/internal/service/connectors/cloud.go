@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const cloudTokenFreshness = 20 * time.Minute
@@ -164,49 +166,65 @@ func cloudAddress(addr netip.Addr) bool {
 		!netip.MustParsePrefix("198.18.0.0/15").Contains(addr)
 }
 
-func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oauth2.Token, *savingSource, error) {
-	// DNS resolution can outlive an edit. Select the source under the same
-	// lock as the eligibility check, before any provider request.
-	s.mu.Lock()
+func (s *Service) cloudEligibleLocked(rec record, source *savingSource) bool {
 	i := s.index(rec.ID)
-	if i < 0 || !s.records[i].Enabled || !sameTarget(rec, s.records[i]) || s.records[i].OAuth != rec.OAuth ||
-		!s.records[i].UpdatedAt.Equal(rec.UpdatedAt) || s.records[i].ProjectID != "" || len(s.records[i].ProjectIDs)+len(s.records[i].ExcludedProjectIDs) != 0 {
-		s.mu.Unlock()
-		return nil, nil, nil
+	if i < 0 || s.sources[rec.ID] != source {
+		return false
 	}
-	source := s.tokenSourceLocked(rec.ID)
-	s.mu.Unlock()
+	current := s.records[i]
+	return current.Enabled && sameTarget(rec, current) && current.OAuth == rec.OAuth &&
+		current.UpdatedAt.Equal(rec.UpdatedAt) && current.ProjectID == "" &&
+		len(current.ProjectIDs) == 0 && len(current.ExcludedProjectIDs) == 0
+}
+
+func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oauth2.Token, *savingSource, error) {
+	source := s.tokenSource(rec.ID)
 	if source == nil {
 		return nil, nil, nil
 	}
-	if !renew {
-		source.mu.Lock()
-		token := source.token
-		source.mu.Unlock()
-		return &token, source, nil
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	current := source.token
+	if !renew || source.cloudRefresh != nil || current.RefreshToken == "" ||
+		(current.Valid() && (current.Expiry.IsZero() || !current.Expiry.Before(s.now().Add(cloudTokenFreshness)))) {
+		return &current, source, nil
 	}
-	if token, renewed := source.renewBefore(ctx, s.now().Add(cloudTokenFreshness)); renewed {
-		return token, source, nil
-	}
-	token, err := source.tokenWithContext(ctx)
-	return token, source, err
-}
 
-func (t *savingSource) renewBefore(ctx context.Context, deadline time.Time) (*oauth2.Token, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.token.Expiry.IsZero() || t.token.RefreshToken == "" || !t.token.Expiry.Before(deadline) || !t.token.Valid() {
-		return nil, false
+	// DNS and waiting for a local token request can outlive an edit. Check
+	// eligibility after acquiring the source, then again before any write.
+	s.mu.Lock()
+	eligible := s.cloudEligibleLocked(rec, source)
+	s.mu.Unlock()
+	if !eligible {
+		return nil, nil, nil
 	}
-	next, err := t.refresh(ctx, t.token.RefreshToken)
+	source.cloudRefresh = make(chan struct{})
+	source.mu.Unlock()
+	next, err := source.refresh(ctx, current.RefreshToken)
+	source.mu.Lock()
+	close(source.cloudRefresh)
+	source.cloudRefresh = nil
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.cloudEligibleLocked(rec, source) {
+		return nil, nil, nil
+	}
 	if err != nil {
-		current := t.token
-		return &current, true
+		if source.token.Valid() {
+			current = source.token
+			return &current, source, nil
+		}
+		var refused *oauth2.RetrieveError
+		if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" {
+			_, _ = s.clearSignInLocked(rec.ID)
+		}
+		return nil, source, err
 	}
 	if next.RefreshToken == "" {
-		next.RefreshToken = t.token.RefreshToken
+		next.RefreshToken = current.RefreshToken
 	}
-	t.token = *next
-	t.unsaved = t.service.keepToken(t, next) != nil
-	return next, true
+	source.token = *next
+	source.unsaved = s.keepTokenLocked(source, next) != nil
+	return next, source, nil
 }

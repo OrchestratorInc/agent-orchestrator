@@ -419,10 +419,6 @@ func (s *Service) saveToken(started *record, cfg *oauth2.Config, token *oauth2.T
 func (s *Service) tokenSource(id string) *savingSource {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.tokenSourceLocked(id)
-}
-
-func (s *Service) tokenSourceLocked(id string) *savingSource {
 	if source, ok := s.sources[id]; ok {
 		return source
 	}
@@ -451,12 +447,13 @@ func (s *Service) tokenSourceLocked(id string) *savingSource {
 }
 
 type savingSource struct {
-	service *Service
-	id      string
-	refresh func(ctx context.Context, refreshToken string) (*oauth2.Token, error)
-	mu      sync.Mutex
-	token   oauth2.Token
-	unsaved bool
+	service      *Service
+	id           string
+	refresh      func(ctx context.Context, refreshToken string) (*oauth2.Token, error)
+	mu           sync.Mutex
+	token        oauth2.Token
+	unsaved      bool
+	cloudRefresh chan struct{}
 }
 
 func (t *savingSource) Token() (*oauth2.Token, error) {
@@ -466,6 +463,23 @@ func (t *savingSource) Token() (*oauth2.Token, error) {
 func (t *savingSource) tokenWithContext(ctx context.Context) (*oauth2.Token, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// A proactive Cloud refresh does not block use of a still-valid token.
+	// Only callers that need a new token must wait for the rotating grant.
+	for t.cloudRefresh != nil {
+		if t.token.Valid() {
+			current := t.token
+			return &current, nil
+		}
+		done := t.cloudRefresh
+		t.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			t.mu.Lock()
+			return nil, ctx.Err()
+		case <-done:
+			t.mu.Lock()
+		}
+	}
 	if t.token.Valid() || t.token.RefreshToken == "" {
 		current := t.token
 		if t.unsaved {
@@ -513,6 +527,10 @@ func (s *Service) clearRefusedSignIn(source *savingSource) {
 func (s *Service) keepToken(source *savingSource, token *oauth2.Token) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.keepTokenLocked(source, token)
+}
+
+func (s *Service) keepTokenLocked(source *savingSource, token *oauth2.Token) error {
 	i := s.index(source.id)
 	if i < 0 || s.records[i].OAuth == nil || s.sources[source.id] != source {
 		return nil
