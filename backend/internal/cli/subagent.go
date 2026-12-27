@@ -45,11 +45,19 @@ type subagentResult struct {
 	ParentSessionID string `json:"parentSessionId,omitempty"`
 	Name            string `json:"name,omitempty"`
 	Agent           string `json:"agent,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ModelPending    bool   `json:"modelPending,omitempty"`
+	Effort          string `json:"effort,omitempty"`
 	// State is working, needs_input, done, stopped or failed.
 	State  string `json:"state"`
 	Result string `json:"result,omitempty"`
 	// Delivered says the session that started it already had the result.
 	Delivered bool `json:"delivered,omitempty"`
+}
+
+func workingSubagent(session sessionDTO) subagentResult {
+	return subagentResult{SessionID: session.ID, ParentSessionID: session.ParentSessionID, Name: session.DisplayName, Agent: session.Harness,
+		Model: session.Model, ModelPending: session.ModelPending, Effort: session.Effort, State: "working"}
 }
 
 type subagentListEntry struct {
@@ -167,7 +175,21 @@ func (c *commandContext) startSubagent(cmd *cobra.Command, brief string, opts su
 	if err := c.postSetupJSON(cmd.Context(), "sessions", req, &res); err != nil {
 		return err
 	}
-	started := subagentResult{SessionID: res.Session.ID, ParentSessionID: parent, Name: res.Session.DisplayName, Agent: res.Session.Harness, State: "working"}
+	started := workingSubagent(res.Session)
+	started.ParentSessionID = parent
+	switch {
+	case strings.TrimSpace(started.SessionID) == "":
+		return errors.New(c.onHost("missing subagent id. Check `ao subagent ls` before retrying"))
+	case res.Session.ProvisionState == "failed" || res.Session.IsTerminated || res.Session.LastTurnError != "":
+		started.State = "failed"
+		started.Result = cmp.Or(res.Session.ProvisionError, res.Session.LastTurnError, "subagent ended before it started")
+		if opts.json {
+			if err := writeJSON(cmd.OutOrStdout(), started); err != nil {
+				return err
+			}
+		}
+		return fmt.Errorf("subagent %s: %s", started.SessionID, started.Result)
+	}
 	line := fmt.Sprintf("started subagent %s (%s) for %s", started.SessionID, started.Agent, parent)
 	switch {
 	case opts.wait:
@@ -372,7 +394,7 @@ It returns early when one waits for an answer.
 			}
 			waiting := []subagentResult{}
 			for _, session := range sessions {
-				waiting = append(waiting, subagentResult{SessionID: session.ID, ParentSessionID: session.ParentSessionID, Name: session.DisplayName, Agent: session.Harness, State: "working"})
+				waiting = append(waiting, workingSubagent(session))
 			}
 			var asJSON func([]subagentResult) any
 			if jsonOutput {
@@ -444,8 +466,11 @@ func (c *commandContext) collectSubagents(cmd *cobra.Command, subagents []subage
 				continue
 			case "needs_input":
 				asks = exitError{code: exitNeedsInput, err: errors.New(c.onHost(strings.TrimSpace(fmt.Sprintf("%s waits for an answer. Read and answer it with `ao session answer %[1]s`. %s", subagent.SessionID, subagent.Result))))}
+			case "done":
 			case "failed", "stopped":
 				failed = fmt.Errorf("subagent %s: %s", subagent.SessionID, subagent.Result)
+			default:
+				return fmt.Errorf("subagent %s returned unknown state %q. Check %s", subagent.SessionID, subagent.State, c.onHost("`ao subagent ls`"))
 			}
 			if asJSON != nil {
 				continue

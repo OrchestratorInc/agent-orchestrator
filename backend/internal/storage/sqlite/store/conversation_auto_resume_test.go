@@ -346,6 +346,8 @@ func TestAppendAutoResumeRetryRequiresDueConsent(t *testing.T) {
 			s := newTestStore(t)
 			session, conversation := seedAccountAutoResume(t, s, domain.HarnessCodex)
 			sourceID := "turn-" + string(session.ID)
+			armed, err := s.TurnByID(ctx, sourceID)
+			mustNoError(t, err)
 			now := testNow.Add(2 * time.Hour)
 			msg := domain.ConversationMessage{ID: "auto-message", Origin: domain.MessageOriginHuman, Text: "finish this task"}
 			switch state {
@@ -359,7 +361,7 @@ func TestAppendAutoResumeRetryRequiresDueConsent(t *testing.T) {
 			case "failed insert":
 				msg.ID = "message-" + string(session.ID)
 			}
-			created, err := s.AppendAutoResumeRetryUserMessage(ctx, conversation.ID, session.ID, "generation-root", msg, "auto-retry", sourceID, now)
+			created, err := s.AppendAutoResumeRetryUserMessage(ctx, conversation.ID, session.ID, "generation-root", msg, "auto-retry", sourceID, armed.UsageLimit.ArmVersion, now)
 			if state == "due" {
 				if err != nil || !created {
 					t.Fatalf("due retry: created=%v err=%v", created, err)

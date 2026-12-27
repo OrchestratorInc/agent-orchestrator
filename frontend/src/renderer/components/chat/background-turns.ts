@@ -1,4 +1,4 @@
-import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
+import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
 import { openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -60,6 +60,13 @@ function withoutTag(item: ConversationItem): ConversationItem {
 	const shown = untagged.get(item) ?? { ...item, text };
 	untagged.set(item, shown);
 	return shown;
+}
+
+/** The words the chat draws for a message or an orchestrator's tell. */
+export function drawnText(item: ConversationItem): string | undefined {
+	if (item.kind === "activity") return item.detail?.orchestratorMessage && orchestratorMessageText(item.detail.orchestratorMessage);
+	const shown = withoutTag(item);
+	return shown.kind === "message" ? shown.text : undefined;
 }
 
 /** Leaves out what a wake wrote after a question card the user had not answered. The daemon tells what is new in it. */
