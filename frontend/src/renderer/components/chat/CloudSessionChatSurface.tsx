@@ -1969,7 +1969,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					revision: 1, activityKind: value.kind as ConversationActivity["activityKind"],
 					status: settledCloudActivityStatus(value.status),
 					summary: typeof value.summary === "string" ? value.summary : value.kind,
-					detail: { ...detail, text: typeof detail.textDelta === "string" ? detail.textDelta : typeof detail.text === "string" ? detail.text : undefined,
+					detail: { ...detail, text: typeof detail.textDelta === "string" ? detail.textDelta : undefined,
 						output: typeof detail.outputDelta === "string" ? detail.outputDelta : typeof detail.output === "string" ? detail.output : undefined },
 					createdAt: event.createdAt,
 				};
