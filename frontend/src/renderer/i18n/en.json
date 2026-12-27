@@ -2531,7 +2531,7 @@
 	"settings.browserImport.warning.expired-cookies-skipped": "{{count}} expired cookies were skipped.",
 	"settings.browserImport.warning.invalid-cookies-skipped": "{{count}} invalid cookies were skipped.",
 	"settings.browserImport.warning.cookie-attributes-defaulted": "{{count}} cookies used safe values for attributes unavailable in this browser version.",
-	"settings.browserImport.warning.cookie-write-failed": "Orchestrator could not write {{count}} cookies to the profile.",
+	"settings.browserImport.warning.cookie-write-failed": "Orchestrator could not save {{count}} of the cookies.",
 	"settings.help": "Help",
 	"settings.diagnostics": "Diagnostics",
 	"settings.diagnosticsToggleHint": "Show memory and CPU usage on session cards and the board, and the Diagnostics page.",

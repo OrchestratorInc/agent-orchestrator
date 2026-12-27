@@ -46,7 +46,7 @@ export function createSigninSelection(readCookies: ReadBrowserCookies, now = Dat
 	};
 
 	return {
-		async prepare(input: unknown): Promise<CloudSigninsPrepared> {
+		async prepare(input: unknown, allowSite?: (site: string) => boolean): Promise<CloudSigninsPrepared> {
 			const { sourceId, profileIds } = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
 			drop();
 			const controller = new AbortController();
@@ -55,6 +55,9 @@ export function createSigninSelection(readCookies: ReadBrowserCookies, now = Dat
 			if (controller.signal.aborted) throw new AoError("CLOUD_SIGNINS_CANCELLED", "Reading the sign-ins was cancelled.");
 			reading = undefined;
 			const sites = groupBySite(cookies);
+			if (allowSite) {
+				for (const site of sites.keys()) if (!allowSite(site)) sites.delete(site);
+			}
 			const token = randomUUID();
 			held = { token, sites, until: now() + HOLD_MS };
 			setTimeout(() => {

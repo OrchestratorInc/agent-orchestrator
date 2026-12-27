@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { AoBridge } from "../../preload";
 import type { BrowserImportSource } from "../../shared/browser-profile-import";
 import { aoBridge } from "../lib/bridge";
+import { useUiStore } from "../stores/ui-store";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import {
@@ -158,11 +159,12 @@ export function BrowserSigninsDialog({
 			const saved = local
 				? await aoBridge.browser.importLocalSignins({ ...input, viewId: target.viewId })
 				: await aoBridge.cloud.sendBrowserSignins({ ...input, ...target });
-			if (generation.current !== sent) return;
-			onOpenChange(false);
+			if (generation.current === sent) onOpenChange(false);
 			onSent(saved.sites, saved.failed);
 		} catch (reason) {
-			if (generation.current === sent) setError(bridgeErrorMessage(reason));
+			const message = bridgeErrorMessage(reason);
+			if (generation.current === sent) setError(message);
+			else useUiStore.getState().showGlobalToast(message, undefined, "top-center");
 		} finally {
 			if (generation.current === sent) setBusy("");
 		}

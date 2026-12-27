@@ -417,6 +417,8 @@ async function run(): Promise<void> {
 				{ url: "https://mail.google.com/", name: "__Host-id", secure: true, path: "/", value: "synthetic" },
 				{ url: "https://google.com/", name: "__Host-invalid", secure: false, value: "synthetic" },
 				{ url: "https://work.test/", name: "other", value: "synthetic" },
+				{ url: "https://intranet/", name: "internal", value: "synthetic" },
+				{ url: "https://github.io/", name: "suffix", value: "synthetic" },
 			],
 			warnings: [],
 		}),
@@ -607,7 +609,8 @@ async function run(): Promise<void> {
 		await cookies.set({ url: "https://work.test/", name: "other", value: "previous" });
 		const prepare = ipcHandlers.get("browser:prepareLocalSignins")!;
 		const apply = ipcHandlers.get("browser:importLocalSignins")!;
-		const prepared = await prepare(sender, { viewId, profileId: null, sourceId: "test", profileIds: ["test"] }) as { token: string };
+		const prepared = await prepare(sender, { viewId, profileId: null, sourceId: "test", profileIds: ["test"] }) as { token: string; sites: { site: string }[] };
+		assert.deepEqual(prepared.sites.map(({ site }) => site), ["google.com", "work.test"]);
 		assert.ok(!JSON.stringify(prepared).includes("synthetic"));
 		const input = { viewId, token: prepared.token, sites: ["google.com"] };
 		await assert.rejects(async () => apply(sender, { ...input, sites: ["unknown.test"] }), /Tick at least/);

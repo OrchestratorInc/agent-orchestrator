@@ -770,13 +770,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		? { viewId, profileId: profileState.profileId, profile: profileState.profileName ?? t("browser.profile.temporary") }
 		: null;
 	const signinDestination = signinsTarget ?? localSignins;
+	const importTabId = localSignins ? activeTabId : null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
 	const queryClient = useQueryClient();
 	const refreshSignins = useCallback(() => {
 		const queryKey = ["cloud-browser-signins"];
 		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
 	}, [queryClient]);
-	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId, localSignins?.viewId, localSignins?.profileId, activeTabId]);
+	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId, localSignins?.viewId, localSignins?.profileId, importTabId]);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;

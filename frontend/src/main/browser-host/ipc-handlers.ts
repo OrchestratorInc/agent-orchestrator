@@ -367,7 +367,10 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
         throw browserError("BROWSER_URL_FORBIDDEN", "Cannot import into this profile.");
       }
       destination = contents.id;
-      return selection.prepare(input);
+      return selection.prepare(input, (site) => {
+        const url = "https://" + site;
+        return getDomain(site, { allowPrivateDomains: true }) === site && URL.canParse(url) && new URL(url).hostname === site;
+      });
     });
     handle("browser:importLocalSignins", (event, input: { viewId: string }) => {
       const { session, contents, partition } = cookieContext(event, input.viewId);
@@ -375,14 +378,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
         throw browserError("BROWSER_URL_FORBIDDEN", "The browser tab or profile changed.");
       }
       const { sites, cookies } = selection.select(input);
+      const origins = sites.map((site) => "https://" + site);
       discard();
-      const origins = sites.map((site) => {
-        const origin = new URL("https://" + site);
-        if (origin.hostname !== site || getDomain(site, { allowPrivateDomains: true }) !== site) {
-          throw browserError("BROWSER_URL_FORBIDDEN", "Cannot import cookies for this site.");
-        }
-        return origin.origin;
-      });
       return changeCookies(session, async () => {
         await partition.clearData({ dataTypes: ["cookies"], origins, originMatchingMode: "origin-in-all-contexts" });
         let failed = 0;

@@ -298,7 +298,7 @@ describe("BrowserImportDialog", () => {
 		expect(details).not.toHaveAttribute("open");
 		expect(details).toHaveTextContent("2 expired cookies were skipped.");
 		expect(details).toHaveTextContent("3 cookies tied to isolated browser contexts");
-		if (failure) expect(details).toHaveTextContent("Orchestrator could not write 1 cookies to the new profile.");
+		if (failure) expect(details).toHaveTextContent("Orchestrator could not save 1 of the cookies.");
 		await userEvent.click(summary);
 		expect(details).toHaveAttribute("open");
 		expect(details).toHaveTextContent("Some sites may ask you to sign in again.");
