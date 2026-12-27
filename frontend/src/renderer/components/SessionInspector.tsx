@@ -106,6 +106,8 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useSharedSelections } from "../hooks/useSharedSelections";
+import { SharedSelectionsContext } from "./SharedArtifactSelection";
 import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
 import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
@@ -453,6 +455,7 @@ export const SessionInspector = memo(function SessionInspector({
 	);
 	const localWorkspaceData = session ? inspectorQueryClient.getQueryData<{ files?: unknown[] }>(sessionWorkspaceFilesQueryKey(session.id, hostId)) : undefined;
 	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
+	const shared = useSharedSelections(session?.cloud?.orgId, session?.id, Boolean(session?.cloud && session.isTerminated !== true));
 	const cloudOrgId = session?.cloud?.orgId;
 	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
 	const cloudReview = useQuery({
@@ -1281,6 +1284,7 @@ export const SessionInspector = memo(function SessionInspector({
 		// shell is raised for an overlay). `contents` keeps this wrapper out of
 		// layout/flex entirely — it exists purely as a CSS selector anchor.
 		<div className="session-inspector contents">
+			<SharedSelectionsContext.Provider value={shared.selections}>
 			<InspectorPanelVisibleContext.Provider value={isInspectorVisible}>
 			<SessionInspectorShellView
 				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
@@ -1300,6 +1304,7 @@ export const SessionInspector = memo(function SessionInspector({
 							isActive={isInspectorVisible && view === "desktop"}
 							key={session.id}
 							orgId={session.cloud.orgId}
+							people={shared.people}
 							sessionId={session.id}
 						/>
 					) : undefined
@@ -1412,6 +1417,7 @@ export const SessionInspector = memo(function SessionInspector({
 					docked,
 				);
 			})}
+			</SharedSelectionsContext.Provider>
 		</div>
 	);
 });
