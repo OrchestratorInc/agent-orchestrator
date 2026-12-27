@@ -5,9 +5,9 @@ description: Diagnose desktop, daemon, agent, session, GitHub, preview, and mobi
 
 ## Start with the desktop app
 
-The desktop app runs the local daemon. First quit completely and reopen Orchestrator, then confirm the project and selected session still appear. On macOS and Windows, use the tray's **Quit Orchestrator Completely** action for this restart. The app discovers or restarts its daemon and reconnects live event and terminal streams.
+The desktop app runs the local daemon. First quit completely and reopen Orchestrator, then confirm the project and selected session still appear. Use the tray's **Quit Orchestrator Completely** action for this restart; on Linux it is also in the **File** menu (press Alt). The app discovers or restarts its daemon and reconnects live event and terminal streams.
 
-On macOS, closing the window leaves Orchestrator in the Dock and the menu-bar tray, and **Quit** (Cmd+Q) closes the window and removes it from the Dock but keeps it running in the menu-bar tray. Its daemon and enabled mobile/remote access keep running while the Mac stays awake and reachable. Click **Show Orchestrator** in the tray (or the Dock icon, while it is there) to reopen the window. Existing unsaved-draft warnings still apply; desktop browser previews and browser automation stop until the window reopens. On Windows, closing the window likewise leaves Orchestrator running in the system tray (notification area): click the tray icon or **Show Orchestrator** to reopen it, and use **Quit Orchestrator Completely** in the tray menu to exit fully. Linux has no tray: closing the window quits Orchestrator.
+On macOS, closing the window leaves Orchestrator in the Dock and the menu-bar tray, and **Quit** (Cmd+Q) closes the window and removes it from the Dock but keeps it running in the menu-bar tray. Its daemon and enabled mobile/remote access keep running while the Mac stays awake and reachable. Click **Show Orchestrator** in the tray (or the Dock icon, while it is there) to reopen the window. Existing unsaved-draft warnings still apply; desktop browser previews and browser automation stop until the window reopens. On Windows, closing the window likewise leaves Orchestrator running in the system tray (notification area): click the tray icon or **Show Orchestrator** to reopen it, and use **Quit Orchestrator Completely** in the tray menu to exit fully. Linux works like Windows; if your desktop shows no tray icons, reopen Orchestrator from the app launcher.
 
 Without the desktop app, the daemon comes from `ao serve` or `ao service`. Restart it with `ao stop`, then `ao serve`; under `ao service`, run `ao service install` again, which restarts the service.
 
@@ -38,6 +38,11 @@ ao doctor --json
 	</Accordion>
 	<Accordion title="An automatic update check failed">
 		Orchestrator retries failed automatic checks with increasing delays, up to four hours. **Check for updates** in **Settings → Updates** checks right away. A failed check does not turn off update checks.
+	</Accordion>
+	<Accordion title="Go back to the version before a database update">
+		The update that keeps artifact history with the artifact itself, not its file name, first saves a copy of the database at `~/.ao/data/backups/ao-before-update.db` (in `AO_DATA_DIR` when that is set). It makes one only when you have artifact versions, and keeps only the latest. If the copy cannot be saved, for example on a full disk, Orchestrator does not start and changes nothing: the error names the space it needs, so free that much and start it again.
+
+		An older version cannot open the updated database. To go back, quit Orchestrator and run `ao stop`, move `ao.db`, `ao.db-wal` and `ao.db-shm` out of `~/.ao/data` into another folder, copy `backups/ao-before-update.db` to `~/.ao/data/ao.db`, then install the older version. Sessions and messages from after the update are only in the files you moved, so keep them. An artifact version whose content was removed after the update, such as an old one replaced by newer ones, is still listed but does not open.
 	</Accordion>
 	<Accordion title="The ao command runs an old version">
 		Another `ao` can come first on your `PATH`, such as the legacy npm package frozen at `0.10.3`. `ao doctor` reports which `ao` it found, and **Settings → General** says which version your terminal runs and offers **Use this app's ao**. For a CLI-only install, run `ao update`; a running daemon keeps its old version until you restart it, and the update prints how.

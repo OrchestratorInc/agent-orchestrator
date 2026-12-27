@@ -206,9 +206,12 @@ See [`AGENTS.md`](../AGENTS.md) for the check to run for each kind of change.
   Reopening creates a fresh window; **Quit AO Completely** in the tray performs
   a full exit and stops agents owned by that desktop's daemon, keeping session
   history and worktrees available for resume. Unexpected desktop exit also stops
-  those agents after the supervisor grace period. Planned updates and restarts
+  those agents after the supervisor grace period. A daemon that replaced one
+  from `ao serve` or `ao service` keeps running with its agents in both cases.
+  Planned updates and restarts
   preserve them. Desktop browser targets stop with the window. Updates and system
-  shutdown still exit the app; Windows/Linux quit behavior is unchanged.
+  shutdown still exit the app. On Windows and Linux, closing the window also
+  leaves the app running in the tray.
 - Shell: sidebar (projects + sessions, add/remove project), sessions board,
   session view + inspector (including its pull requests tab), project settings,
   spawn-orchestrator flow.

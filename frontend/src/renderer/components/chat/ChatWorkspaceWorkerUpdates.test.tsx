@@ -8,13 +8,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { daemonTurnIds } from "./background-turns";
 import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime } from "./ChatTimelineItems";
+import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -1613,6 +1613,25 @@ describe("messages an outside tool relayed", () => {
 		expect(message.querySelector("img")).not.toBeNull();
 	});
 
+	it("matches a capitalized harness token name to its logo without matching unrelated multi-word names", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "[via Perplexity] Check SEO."), senderDisplayName: "Perplexity" },
+			reply("t1", 2, "Checked."),
+			{ ...automation("t2", 3, "[via Claude Code] Review diff."), senderDisplayName: "Claude Code" },
+			reply("t2", 4, "Reviewed."),
+			{ ...automation("t3", 5, "[via Continue Bot] Ping."), senderDisplayName: "Continue Bot" },
+			reply("t3", 6, "Pong."),
+		]);
+
+		const [perplexity, claude, other] = screen.getAllByTestId("agent-message");
+		expect(perplexity).toHaveTextContent(/^Perplexity.*Check SEO\.$/);
+		expect(perplexity!.querySelector("img")).not.toBeNull();
+		expect(claude).toHaveTextContent(/^Claude Code.*Review diff\.$/);
+		expect(claude!.querySelector("img")).not.toBeNull();
+		expect(other).toHaveTextContent(/^Continue Bot.*Ping\.$/);
+		expect(other!.querySelector("img")).toBeNull();
+	});
+
 	it("reads the sender name AO stored, with or without the prefix", () => {
 		renderOrchestrator([
 			{ ...automation("t1", 1, "[via ao send on mac-pro] Ship it."), senderDisplayName: "claude-code on mac-pro" },
@@ -1939,7 +1958,7 @@ describe("Orchestrator V2 chat", () => {
 		const { container } = render(
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
-					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+					<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds({ items: all, turns: [] })} sessionRole="orchestrator" orchestratorV2 />
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
@@ -1963,13 +1982,300 @@ describe("Orchestrator V2 chat", () => {
 			<QueryClientProvider client={queryClient}>
 				<TooltipProvider>
 					<BubbleReplies.Provider value>
-						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds(all)} sessionRole="orchestrator" orchestratorV2 />
+						<ChatWorkspace snapshot={snapshot(botChatItems(all))} wakeTurnIds={daemonTurnIds({ items: all, turns: [] })} sessionRole="orchestrator" orchestratorV2 />
 					</BubbleReplies.Provider>
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
 		expect(screen.getByText("Green preview is ready. Add more colors?")).toBeInTheDocument();
 		expect(screen.queryByText(/ready to compare with the current blue/)).not.toBeInTheDocument();
+	});
+
+	describe("while it works", () => {
+		const running = (turnId: string, list: ConversationItem[], queued: string[] = []): ConversationSnapshot => {
+			const value = snapshot(list);
+			return {
+				...value,
+				controller: { ...value.controller, state: "busy" },
+				turns: value.turns.map((turn) => turn.id === turnId ? { ...turn, state: "running", completedAt: undefined } : queued.includes(turn.id) ? { ...turn, state: "queued", completedAt: undefined } : turn),
+			};
+		};
+		const show = (value: ConversationSnapshot, props: Partial<ComponentProps<typeof ChatWorkspace>> = {}, bubbles = true) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			queryClient.setQueryData(workspaceQueryKey, []);
+			return render(
+				<QueryClientProvider client={queryClient}>
+					<TooltipProvider>
+						<LiveWorkingMarkOverride.Provider value={bubbles ? <i data-testid="bot-face" /> : undefined}>
+							<BubbleReplies.Provider value={bubbles}>
+								<ChatWorkspace snapshot={value} sessionRole="orchestrator" orchestratorV2 {...props} />
+							</BubbleReplies.Provider>
+						</LiveWorkingMarkOverride.Provider>
+					</TooltipProvider>
+				</QueryClientProvider>,
+			);
+		};
+		const wake = automation("t3", 3, "Your follow-up fu_1 is due: check CI");
+		const busy: ConversationActivity = { ...command("t3", 3, "gh pr checks"), status: "running" };
+		const typed = (turnId: string, text: string): ConversationMessage => ({ ...reply(turnId, 4, text), id: `${turnId}-typing`, streaming: true });
+		const workingRows = () => [...screen.queryAllByTestId("bot-working-bubble"), ...screen.queryAllByTestId("live-working-label")];
+
+		const joinedBy = (sequence: number): ConversationActivity => ({
+			kind: "activity", id: "steer-1", turnId: "t3", sequence, revision: 0, activityKind: "system", status: "completed",
+			summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?" },
+		});
+		const question = (turnId: string, sequence: number, action?: "accept" | "cancel"): ConversationActivity => ({
+			kind: "activity", id: `${turnId}-question`, turnId, sequence, revision: 0, activityKind: "user_input", status: action ? "resolved" : "pending",
+			summary: "Which one?", createdAt: at(5), requestId: "ask:1", detail: {}, inputResponse: action ? { action, content: { q: "A" } } : undefined,
+		});
+		const later = (sequence: number, item: ConversationItem): ConversationItem => ({ ...item, id: `${item.id}-${sequence}`, sequence });
+
+		it.each([["bubbles", true], ["plain", false]])("stays quiet for work it opened by itself (%s)", (_name, bubbles) => {
+			for (const items of [
+				[wake, busy],
+				[wake, typed("t3", "CI is green.")],
+				[wake, question("t3", 50, "cancel"), later(60, busy)],
+				[wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(70, busy)],
+			]) {
+				const view = show(running("t3", items), {}, bubbles);
+				expect(workingRows()).toHaveLength(0);
+				view.unmount();
+			}
+			show(running("t3", [wake, busy, joinedBy(50), later(60, reply("t3", 6, "All green.")), { ...typed("t3", "One more thing."), sequence: 70 }]), {}, bubbles);
+			expect(workingRows()).toHaveLength(1);
+			expect(workingRows()[0]).toHaveTextContent("Typing");
+		});
+
+		it.each([["bubbles", true], ["plain", false]])("says it is working while the user waits for an answer (%s)", (_name, bubbles) => {
+			const interim = reply("t3", 4, "I am working on it.");
+			for (const items of [
+				[human("t3", 3, "Check CI")],
+				[human("t3", 3, "Check CI"), busy],
+				[human("t3", 3, "Check CI"), interim, later(60, busy)],
+				[human("t3", 3, "Check CI"), question("t3", 50, "accept"), later(60, reply("t3", 6, "I am working on it.")), later(70, busy)],
+				[wake, question("t3", 50, "accept"), later(60, reply("t3", 6, "I am working on it.")), later(70, busy)],
+				[wake, busy, joinedBy(50)],
+				[wake, busy, joinedBy(50), later(60, busy)],
+			]) {
+				const view = show(running("t3", items), {}, bubbles);
+				expect(workingRows()).toHaveLength(1);
+				view.unmount();
+			}
+			const ended = snapshot([human("t3", 3, "Fix it"), reply("t3", 4, "I gave it to a worker.")]);
+			show(ended, {}, bubbles);
+			expect(workingRows()).toHaveLength(0);
+		});
+
+		it("says it is working under the user's queued message, not the turn it waits for", () => {
+			show(running("t3", [human("t3", 3, "Run the tests"), busy, { ...human("t4", 4, "What is the status?"), delivery: "queued" }], ["t4"]));
+			expect(workingRows()).toHaveLength(1);
+			expect(workingRows()[0]!.closest("[data-chat-turn]")).toBe(screen.getByText("What is the status?").closest("[data-chat-turn]"));
+		});
+
+		it("keeps the reply's copy and undo in a turn stopped for a newer message, without a stop notice or the message's old place", () => {
+			const returned: ConversationActivity = { ...joinedBy(50), detail: { ...joinedBy(50).detail, event: "steer_returned" } };
+			const value = running("t5", [human("t3", 3, "Run the tests"), reply("t3", 4, "Lint passes."), returned, human("t4", 51, "What is the status?"), reply("t4", 52, "Two left."), { ...automation("t5", 60, "Run the tests"), continuation: true }]);
+			show({ ...value, turns: value.turns.map((turn) => turn.id === "t5" ? { ...turn, retryOfTurnId: "t3" } : { ...turn, providerTurnId: `p-${turn.id}`, state: turn.id === "t3" ? "interrupted" : "completed" }) }, { onRollback: vi.fn() }, false);
+			const stopped = screen.getByText("Lint passes.").closest("[data-chat-turn]") as HTMLElement;
+			expect(within(stopped).getAllByRole("button", { name: /copy/i })).toHaveLength(2);
+			expect(within(stopped).getByRole("button", { name: /undo|roll back/i })).toBeInTheDocument();
+			expect(stopped).not.toHaveTextContent(/stopped|interrupted/i);
+			expect(screen.getAllByText("What is the status?")).toHaveLength(1);
+		});
+
+		it("keeps an answered wake quiet when a newer message made it run again", () => {
+			const again = { ...automation("t5", 5, "Your follow-up fu_1 is due: check CI"), continuation: true };
+			const value = running("t5", [wake, joinedBy(50), later(60, reply("t3", 6, "All green.")), later(80, again), later(90, { ...busy, turnId: "t5" })]);
+			show({ ...value, turns: value.turns.map((turn) => turn.id === "t5" ? { ...turn, retryOfTurnId: "t3" } : { ...turn, state: "interrupted" }) });
+			expect(workingRows()).toHaveLength(0);
+		});
+
+		it("still says a worker chat is working", () => {
+			show(running("t3", [human("t3", 3, "Check CI"), busy]), { sessionRole: "worker", orchestratorV2: false }, false);
+			expect(workingRows()).toHaveLength(1);
+		});
+
+		it("offers Stop with no loader", () => {
+			show(running("t3", [wake, busy]), { onInterrupt: vi.fn(), onSend: vi.fn(), stoppingTurn: true });
+			expect(screen.getByRole("button", { name: "Stopping turn" }).querySelector(".animate-spin")).toBeNull();
+		});
+
+		it("shows a message the agent may not have received as failed", () => {
+			const value = running("t3", [wake, busy, human("t4", 4, "What is the status?")]);
+			show({ ...value, turns: value.turns.map((turn) => turn.id === "t4" ? { ...turn, state: "failed", errorMessage: "The agent may not have received this message." } : turn) });
+			expect(screen.getByText("What is the status?")).toBeInTheDocument();
+			expect(screen.getByText(/may not have received this message/)).toBeInTheDocument();
+		});
+
+		it("keeps room under the user's latest message, a joined one too, so it sits near the top", () => {
+			const heights = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+			const range = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
+			const scrolled = vi.spyOn(Element.prototype, "scrollTop", "get").mockReturnValue(0);
+			const tops = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+				return new DOMRect(0, this.dataset.chatFocusId === "steer-1" ? 900 : this.hasAttribute("data-chat-scroll-anchor") ? 700 : 0, 480, 40);
+			});
+			const joined: ConversationActivity = {
+				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
+				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?" },
+			};
+			const room = () => Number.parseFloat(screen.getByTestId("chat-prompt-spacer").style.height || "0");
+			const worker = show(running("t3", [human("t3", 3, "Check CI")]), { orchestratorV2: false });
+			expect(room()).toBe(0);
+			worker.unmount();
+			const sent = show(running("t3", [human("t3", 3, "Check CI")]));
+			expect(room()).toBe(800 - 160 - 300);
+			sent.unmount();
+			show(running("t3", [wake, busy, joined]));
+			expect(room()).toBe(800 - 160 - 100);
+			for (const spy of [heights, range, scrolled, tops]) spy.mockRestore();
+		});
+
+		it("shows a message sent during background work in the chat, not the queue, and its answer once it joins", () => {
+			const ask = { ...human("t4", 4, "What is the status?"), clientMessageId: "ask-1", delivery: "queued" as const };
+			const waiting = show(running("t3", [wake, busy, ask], ["t4"]));
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
+			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
+			waiting.unmount();
+
+			const steer: ConversationActivity = {
+				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
+				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?", clientMessageId: "ask-1" },
+			};
+			const echo = { clientMessageId: "ask-1", text: "What is the status?", createdAt: at(4), queued: true, turnId: "t4" };
+			show(running("t3", [wake, busy, reply("t3", 3, "Noted privately."), steer, { ...typed("t3", "All green."), sequence: 60 }]), { localEchos: [echo] });
+			expect(screen.getAllByText("What is the status?")).toHaveLength(1);
+			expect(screen.getByText("All green.")).toBeInTheDocument();
+			expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+		});
+
+		describe("an answer to an earlier question that joins background work", () => {
+			const asked = { ...question("t2", 25, "accept"), createdAt: at(2) };
+			const answered = (sequence: number, requestId = "ask:1"): ConversationActivity => ({
+				...joinedBy(sequence), id: `answer-${sequence}`, summary: "Which one?: A",
+				detail: { event: "steer", origin: "human", text: "Which one?: A", clientMessageId: `input-answer:${requestId}` },
+			});
+			const chat = [human("t2", 2, "Pick a database"), asked, wake, busy, { ...reply("t3", 3, "Noted privately."), sequence: 40 }];
+			const settled = (list: ConversationItem[]) => snapshot(list);
+
+			it.each([["bubbles", true], ["plain", false]])("shows what follows it, live and settled, with the answer only under its question (%s)", (_name, bubbles) => {
+				const view = show(running("t3", [...chat, answered(50)]), {}, bubbles);
+				expect(workingRows()).toHaveLength(1);
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+				view.unmount();
+				for (const value of [
+					running("t3", [...chat, answered(50), { ...typed("t3", "Using A from here."), sequence: 60 }]),
+					settled([...chat, answered(50), later(60, reply("t3", 6, "Using A from here."))]),
+				]) {
+					const next = show(value, {}, bubbles);
+					expect(screen.getAllByText("Using A from here.")).toHaveLength(1);
+					expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+					expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+					next.unmount();
+				}
+			});
+
+			it("says it is working before the wake has any other row, and in a turn the answer opened", () => {
+				const wakeOnly = show(running("t3", [human("t2", 2, "Pick a database"), asked, { ...reply("t3", 3, "Noted privately."), sequence: 40 }, answered(50)]), { wakeTurnIds: new Set(["t3"]) });
+				expect(workingRows()).toHaveLength(1);
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				wakeOnly.unmount();
+				const opener: ConversationMessage = { ...human("t4", 4, "Which one?: A"), revision: 0, clientMessageId: "input-answer:ask:1" };
+				show(running("t4", [human("t2", 2, "Pick a database"), asked, opener]));
+				expect(workingRows()).toHaveLength(1);
+				expect(screen.queryByText("Which one?: A")).not.toBeInTheDocument();
+			});
+
+			it("draws nothing for a wake that ended without a reply to it", () => {
+				show(settled([...chat, answered(50)]));
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				expect([...document.querySelectorAll("[data-chat-turn]")].map((turn) => turn.getAttribute("data-chat-turn"))).toEqual(["t2-20"]);
+			});
+
+			it.each([["bubbles", true], ["plain", false]])("changes nothing in a turn the answer did not make the user's (%s)", (_name, bubbles) => {
+				const own = question("t3", 45, "accept");
+				let rendered = 0;
+				const told: ConversationActivity = { kind: "activity", id: "t3-told", turnId: "t3", sequence: 42, revision: 0, activityKind: "system", status: "completed", summary: "CI is green.", createdAt: at(4), detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "CI is green." } } };
+				const interim = later(60, reply("t3", 6, "I am working on it."));
+				const mine = [human("t3", 3, "Check CI"), { ...reply("t3", 3, "Two ways."), sequence: 40 }];
+				const drawn = (items: ConversationItem[], state: "completed" | "interrupted" | "running", list = items) => {
+					const value = { ...(state === "running" ? running("t3", list) : snapshot(list)), items, sessionId: `joined-${rendered += 1}` };
+					const view = show({ ...value, turns: value.turns.map((turn) => ({ ...turn, providerTurnId: `p-${turn.id}`, ...(turn.id === "t3" ? { state } : {}) })) }, { onRollback: vi.fn() }, bubbles);
+					const html = [...view.container.querySelectorAll("[data-chat-turn]")].map((turn) => turn.outerHTML.replace(/_r_\w+_/g, "")).join("\n");
+					view.unmount();
+					return html;
+				};
+				for (const [before, after] of [
+					[[...mine, own], []],
+					[[...mine, own], [interim]],
+					[[...chat.slice(0, 2), ...mine], []],
+					[[...chat.slice(0, 2), ...mine], [interim, later(70, busy)]],
+					[[wake, { ...reply("t3", 3, "Two ways."), sequence: 40 }, own], []],
+					[[wake, { ...reply("t3", 3, "Two ways."), sequence: 40 }, own], [interim, later(70, busy)]],
+				] as [ConversationItem[], ConversationItem[]][]) {
+					for (const state of ["completed", "interrupted", "running"] as const) expect(drawn([...before, answered(50), ...after], state, [...before, ...after])).toBe(drawn([...before, ...after], state));
+				}
+				for (const state of ["completed", "interrupted"] as const) expect(drawn([...chat, told, answered(50)], state, [...chat, told])).toBe(drawn([...chat, told], state));
+			});
+
+			it("keeps a wake that several answers joined in one piece, and says it is working after each", () => {
+				const second = { ...question("t2", 26, "accept"), id: "t2-question-2", requestId: "ask:2" };
+				const list = [...chat.slice(0, 2), second, ...chat.slice(2), answered(50), later(55, reply("t3", 5, "Using A from here.")), answered(60, "ask:2")];
+				const live = show(running("t3", list));
+				expect(workingRows()).toHaveLength(1);
+				live.unmount();
+				const value = settled(list);
+				show({ ...value, turns: value.turns.map((turn) => ({ ...turn, providerTurnId: `p-${turn.id}` })) }, { onRollback: vi.fn() }, false);
+				const turns = [...document.querySelectorAll<HTMLElement>("[data-chat-turn]")];
+				expect(turns).toHaveLength(2);
+				expect(within(turns[1]!).getByText("Using A from here.")).toBeInTheDocument();
+				expect(within(turns[1]!).getByRole("button", { name: /undo|roll back/i })).toBeInTheDocument();
+			});
+
+			it("goes quiet again once the answer has its reply", () => {
+				show(running("t3", [...chat, answered(50), later(60, reply("t3", 6, "Using A from here.")), later(70, busy)]));
+				expect(screen.getByText("Using A from here.")).toBeInTheDocument();
+				expect(workingRows()).toHaveLength(0);
+			});
+
+			it("shows the wake from the first of several answers on, and keeps other wakes hidden", () => {
+				const second = { ...question("t2", 26, "accept"), id: "t2-question-2", requestId: "ask:2" };
+				show(settled([
+					...chat.slice(0, 2), second, ...chat.slice(2),
+					answered(50), later(55, reply("t3", 5, "Using A from here.")), answered(56, "retry:2:ask:2"), later(60, reply("t3", 6, "And B for the cache.")),
+					automation("t5", 7, "Your follow-up fu_2 is due: check CI"), reply("t5", 8, "Still green."),
+				]));
+				expect(screen.getByText("Using A from here.")).toBeInTheDocument();
+				expect(screen.getByText("And B for the cache.")).toBeInTheDocument();
+				expect(screen.queryByText("Noted privately.")).not.toBeInTheDocument();
+				expect(screen.queryByText("Still green.")).not.toBeInTheDocument();
+			});
+		});
+
+		it("lets the user edit or delete a message that waits in the chat", async () => {
+			const user = userEvent.setup();
+			const ask = { ...human("t4", 4, "What is the status?"), delivery: "queued" as const };
+			const onCancelQueuedTurn = vi.fn().mockRejectedValueOnce(new Error("It is already running.")).mockResolvedValue(undefined);
+			const value = running("t3", [human("t3", 3, "Check CI"), busy, ask], ["t4"]);
+			const view = show(value, { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
+			await user.click(screen.getByRole("button", { name: "Edit queued message" }));
+			expect(await screen.findByLabelText("Message the agent")).toHaveTextContent("What is the status?");
+			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
+			expect(await screen.findByText("It is already running.")).toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Delete queued message" }));
+			expect(onCancelQueuedTurn).toHaveBeenLastCalledWith("t4");
+			await waitFor(() => expect(screen.getByLabelText("Message the agent")).not.toHaveTextContent("What is the status?"));
+			view.unmount();
+			show(running("t4", [human("t3", 3, "Check CI"), human("t4", 4, "What is the status?")]), { onCancelQueuedTurn, onEditQueuedTurn: vi.fn(), onSend: vi.fn() });
+			expect(screen.queryByRole("button", { name: /queued message/ })).not.toBeInTheDocument();
+		});
+
+		it("keeps the queue dock for a message a failed turn of the user's own holds", () => {
+			const value = snapshot([human("t3", 3, "Check CI"), { ...human("t4", 4, "What is the status?"), delivery: "queued" }]);
+			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, state: "failed", error: "boom" } : { ...turn, state: "queued", completedAt: undefined });
+			show(value);
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
+		});
 	});
 
 	it("keeps today's view in V1", async () => {

@@ -17,8 +17,8 @@ describe("opening a V2 orchestrator", () => {
 
 	it("opens an orchestrator whose agent cannot chat as its project, and says why any other failure happened", () => {
 		expect(ensureChatStep(parseEnsureChat({ state: "failed", reasonCode: "CHAT_UNSUPPORTED", reason: "aider does not support Chat UI" }))).toEqual({ kind: "project" });
-		expect(ensureChatStep(parseEnsureChat({ state: "failed", reasonCode: "HANDOFF_FAILED", reason: "The agent stopped." }))).toEqual({ kind: "fail", message: "The agent stopped." });
-		expect(ensureChatStep(parseEnsureChat({ state: "failed" }))).toEqual({ kind: "fail", message: "The orchestrator couldn't open in Chat." });
+		expect(ensureChatStep(parseEnsureChat({ state: "failed", reasonCode: "HANDOFF_FAILED", reason: "The agent stopped." }))).toMatchObject({ kind: "fail", message: "The agent stopped." });
+		expect(ensureChatStep(parseEnsureChat({ state: "failed" }))).toMatchObject({ kind: "fail", message: "The orchestrator couldn't open in Chat." });
 	});
 });
 

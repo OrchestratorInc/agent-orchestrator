@@ -26,7 +26,7 @@ func (s *Service) QueueUserMessage(
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return s.queueWithoutController(ctx, record, msg, false, true)
+	return s.queueWithoutController(ctx, record, s.resolveSteerSender(ctx, msg), false, true)
 }
 
 func (s *Service) queueWithoutController(
@@ -98,6 +98,7 @@ func (s *Service) queueWithoutController(
 		SenderSessionID:     msg.SenderSessionID,
 		SenderProjectID:     msg.SenderProjectID,
 		SenderDisplayName:   msg.SenderDisplayName,
+		SenderHost:          msg.SenderHost,
 		AuthoredByUser:      msg.AuthoredByUser,
 		SpawnOpeningPrompt:  msg.SpawnOpeningPrompt,
 		Continuation:        msg.Continuation,

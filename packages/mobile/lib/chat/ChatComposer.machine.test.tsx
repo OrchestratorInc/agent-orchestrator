@@ -20,6 +20,7 @@ vi.mock("react-native-reanimated", () => {
 });
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Defs: "Defs", LinearGradient: "LinearGradient", Rect: "Rect", Stop: "Stop" }));
+vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../ui", () => ({ Button: "Button" }));
 vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => ({ progress: { value: 0 } }), useReanimatedFocusedInput: () => ({ input: { value: null } }), useKeyboardHandler: () => {} }));
 const focus = vi.hoisted(() => ({ chat: true }));
@@ -246,4 +247,18 @@ describe("over a connector card", () => {
 		await act(async () => { renderer.update(<ChatComposer {...props("completed")} connector={{ model: ready, actions, onDismiss: vi.fn() }} />); });
 		expect(card().map((node) => node.props.model)).toEqual([ready]);
 	});
+});
+
+it("keeps a long paste as text until the draft is read back, then attaches the next one", async () => {
+	let finish = (_value: string | null) => {};
+	storage.getItem.mockImplementationOnce(() => new Promise<string | null>((resolve) => { finish = resolve; }));
+	const base = props("completed");
+	const long = "line of the log\n".repeat(400);
+	await act(async () => { renderer = create(<ChatComposer {...base} sessionId="early-paste" machine="host.m" snapshot={{ ...base.snapshot, capabilities: ["embedded_context"] }} />); });
+	await act(async () => { field().props.onChangeText(long); });
+	expect(field().props.value).toBe(long);
+	await act(async () => { finish(null); });
+	await act(async () => { field().props.onChangeText(""); });
+	await act(async () => { field().props.onChangeText(long); });
+	expect(field().props.value).toBe("");
 });

@@ -1,5 +1,7 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useSyncExternalStore } from "react";
 import type { ComposerTrayItem } from "./ComposerAttachmentTray";
+import { afterDraftWrites } from "./pendingSend";
 import type { ChatImage, ChatResource } from "./types";
 
 export type ComposerAttachment =
@@ -19,6 +21,44 @@ const EMPTY: ComposerAttachmentState = { items: [] };
 const states = new Map<string, ComposerAttachmentState>();
 const listeners = new Map<string, Set<() => void>>();
 
+// A long paste goes from the message's text to a file here, so it is saved
+// beside the draft, ahead of the draft's next write, and comes back with it.
+export const PASTED_TEXT_ID = "pasted-text-";
+const draftOf = (key: string) => `ao.chat.draft.${key}`;
+const pastedOf = (state: ComposerAttachmentState) => state.items.filter((item) => item.id.startsWith(PASTED_TEXT_ID));
+const restored = new Map<string, Promise<void>>();
+
+function savePasted(key: string): void {
+	const at = `${draftOf(key)}.pasted`;
+	void afterDraftWrites(draftOf(key), async () => {
+		await restorePastedText(key);
+		const pasted = pastedOf(readComposerAttachments(key));
+		await (pasted.length ? AsyncStorage.setItem(at, JSON.stringify(pasted)) : AsyncStorage.removeItem(at));
+	}).catch(() => {});
+}
+
+function savedPastes(raw: string | null): ComposerAttachment[] {
+	try {
+		const saved: unknown = JSON.parse(raw ?? "[]");
+		return Array.isArray(saved) ? saved : [];
+	} catch {
+		return [];
+	}
+}
+
+/** Brings back, once per launch, the long pastes a chat's draft held when the app was closed. A failed read can be tried again. */
+export function restorePastedText(key: string): Promise<void> {
+	const known = restored.get(key);
+	if (known) return known;
+	const run = AsyncStorage.getItem(`${draftOf(key)}.pasted`).then((raw) => {
+		const saved = savedPastes(raw);
+		if (saved.length) updateComposerAttachments(key, (current) => ({ ...current, items: [...saved.filter((item) => !current.items.some((held) => held.id === item.id)), ...current.items] }));
+	});
+	restored.set(key, run);
+	run.catch(() => restored.delete(key));
+	return run;
+}
+
 export function readComposerAttachments(key: string): ComposerAttachmentState {
 	return states.get(key) ?? EMPTY;
 }
@@ -28,6 +68,8 @@ export function updateComposerAttachments(key: string, update: (current: Compose
 	const current = readComposerAttachments(key);
 	const next = update(current);
 	if (next === current) return;
+	const pasted = pastedOf(next);
+	if (pasted.map((item) => item.id).join() !== pastedOf(current).map((item) => item.id).join()) savePasted(key);
 	if (next.items.length || next.notice) states.set(key, next);
 	else states.delete(key);
 	listeners.get(key)?.forEach((listener) => listener());

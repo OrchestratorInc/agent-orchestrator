@@ -63,7 +63,8 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 	// Holds the row's height while the binding and a Cloud session's limits load, so nothing under it moves
 	// and the menu opens on its final contents.
 	if (accountSwitch.shown && (accountSwitch.loading || (session.cloud && cloudLimits.isLoading))) return <div aria-hidden="true" className="h-7" />;
-	if (!accountSwitch.shown || !choice || !current) return null;
+	// A bound account missing from the list keeps its row, so the menu can still move the session off it.
+	if (!accountSwitch.shown || !choice || (!current && !choice.value)) return null;
 
 	const resetSince = (window: LimitWindow) => window.resetsAt && Date.parse(window.resetsAt) <= Date.now() ? { ...window, usedPercent: 0 } : window;
 	const windowsFor = (accountId: string): LimitWindow[] => (session.cloud
@@ -75,7 +76,8 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 		const used = t("settings.codexAccounts.percentUsed", { value: `${Math.round(window.usedPercent)}%` });
 		return reset ? `${window.label}: ${used} · ${t("settings.codexAccounts.capacityResets", { value: reset })}` : `${window.label}: ${used}`;
 	}).join("\n");
-	const windows = windowsFor(current.id);
+	const windows = current ? windowsFor(current.id) : [];
+	const rowLabel = current ? current.name || current.label : t("quickDetails.accountUnavailable");
 	const top = mostUsed(windows);
 	// Only a name the user gave the account earns its letters; an unnamed one shows the agent's logo and its email.
 	const badge = (option: AccountOption) => option.name ? (
@@ -94,16 +96,16 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<Pressable
-						aria-label={`${t("settings.agentAccounts.sessionAccount")}: ${current.label}`}
+						aria-label={`${t("settings.agentAccounts.sessionAccount")}: ${current?.label ?? rowLabel}`}
 						className="group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover data-[state=open]:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 						data-quick-details-row=""
 						data-testid="quick-details-account-row"
-						title={windows.length > 0 ? usageTitle(windows) : current.label}
+						title={windows.length > 0 ? usageTitle(windows) : current?.label ?? rowLabel}
 						type="button"
 					>
-						<span className="flex min-w-0 items-center gap-2 text-foreground">
-							{badge(current)}
-							<span className="truncate font-medium">{current.name || current.label}</span>
+						<span className={`flex min-w-0 items-center gap-2 ${current ? "text-foreground" : "text-muted-foreground"}`}>
+							{current ? badge(current) : <ProviderMark className="size-icon-sm shrink-0" provider={session.provider ?? ""} />}
+							<span className="truncate font-medium">{rowLabel}</span>
 						</span>
 						<span className="flex shrink-0 items-center gap-1.5">
 							{accountSwitch.moving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin text-muted-foreground" /> : null}

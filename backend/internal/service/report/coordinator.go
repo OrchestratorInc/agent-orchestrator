@@ -109,8 +109,9 @@ type DueEvent struct {
 	Key  string
 	Text string
 	// Why says in one line why this event woke the orchestrator.
-	Why    string
-	Commit func(context.Context) error
+	Why string
+	// Commit runs once the event's message is accepted into turnID.
+	Commit func(ctx context.Context, turnID string) error
 }
 
 // WakeTrigger is what opened a wake that is not a report batch.
@@ -240,10 +241,10 @@ func validDeliveryKey(key string) bool {
 	return true
 }
 
-func commitDueEvents(ctx context.Context, events []DueEvent) {
+func commitDueEvents(ctx context.Context, events []DueEvent, turnID string) {
 	for _, e := range events {
 		if e.Commit != nil {
-			_ = e.Commit(ctx)
+			_ = e.Commit(ctx, turnID)
 		}
 	}
 }
@@ -699,7 +700,7 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		}
 		return c.retryLater(ctx, batch, err)
 	}
-	commitDueEvents(ctx, events)
+	commitDueEvents(ctx, events, turnID)
 	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID)
 	if err != nil {
 		return err
@@ -881,7 +882,7 @@ func (c *Coordinator) DeliverWake(ctx context.Context, projectID domain.ProjectI
 		_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), err.Error())
 		return errors.Join(err, deferErr)
 	}
-	commitDueEvents(ctx, events)
+	commitDueEvents(ctx, events, turnID)
 	if len(batch.Reports) > 0 {
 		if _, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), turnID); err != nil {
 			return err
