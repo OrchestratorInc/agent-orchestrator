@@ -173,7 +173,7 @@ describe("SessionRepositoryRequests", () => {
 
 	it.each([
 		["the project's repository limit", new CloudCpError("at most 9 additional repositories are allowed", { status: 422, code: "validation_error" }), /can't take this repository: at most 9/],
-		["an unreachable control plane", new CloudCpError("offline", { status: 0 }), /reach/],
+		["an unreachable control plane", new Error("Error invoking remote method 'cloudCp:request': Error: fetch failed"), /Couldn't reach AO Cloud/],
 	])("keeps the request open after %s", async (_name, error, message) => {
 		mocks.approve.mockRejectedValueOnce(error);
 		render(chat("v1"));

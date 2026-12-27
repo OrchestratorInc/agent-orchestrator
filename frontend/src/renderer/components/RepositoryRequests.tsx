@@ -168,12 +168,11 @@ function RepositoryRequest({ request, orgId, source, sessionEnded = false, onRef
 
 function decisionError(error: Error | null, request: CloudCpRepositoryRequest, t: TFunction): { summary: string; detail?: string } | undefined {
 	if (!error) return undefined;
-	if (error instanceof CloudCpError) {
-		if (error.code === "repository_request_decided") return undefined;
-		if (error.status === 403) return !request.canDecide ? undefined : { summary: t("repositoryRequest.adminDecides"), detail: error.message };
-		if (error.status === 404 && !request.repository.githubRepositoryId) return undefined;
-		if (error.status === 422) return { summary: t("repositoryRequest.cannotAdd", { reason: error.message }) };
-	}
+	if (!(error instanceof CloudCpError)) return { summary: t("cloudError.unreachable") };
+	if (error.code === "repository_request_decided") return undefined;
+	if (error.status === 403) return !request.canDecide ? undefined : { summary: t("repositoryRequest.adminDecides"), detail: error.message };
+	if (error.status === 404 && !request.repository.githubRepositoryId) return undefined;
+	if (error.status === 422) return { summary: t("repositoryRequest.cannotAdd", { reason: error.message }) };
 	return describeCloudError(error, t, t("repositoryRequest.failed"));
 }
 
