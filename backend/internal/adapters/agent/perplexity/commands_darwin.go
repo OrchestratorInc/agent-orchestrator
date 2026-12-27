@@ -8,6 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 func localProcesses() ([]localProcess, error) {
@@ -18,11 +19,7 @@ func localProcesses() ([]localProcess, error) {
 	var processes []localProcess
 	for i := range entries {
 		pid := int(entries[i].Proc.P_pid)
-		data, err := unix.SysctlRaw("kern.procargs2", pid)
-		if err != nil {
-			continue
-		}
-		if args, environ, ok := parseProcArgs(data); ok {
+		if args, environ, ok := process.Inspect(pid); ok {
 			processes = append(processes, localProcess{pid: pid, args: args, environ: environ})
 		}
 	}

@@ -1,0 +1,83 @@
+package hermes
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func TestGatewayStandIn(t *testing.T) {
+	if os.Getenv("HERMES_TEST_GATEWAY") == "" {
+		t.Skip("helper process")
+	}
+	time.Sleep(time.Minute)
+}
+
+func TestReplaceStaleGateway(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("another process's environment is not readable on Windows")
+	}
+	for _, name := range hermesCredentialEnv {
+		t.Setenv(name, "")
+	}
+	const session = "AO_SESSION_ID=ao-1"
+	for _, tt := range []struct {
+		name        string
+		gatewayEnv  []string
+		launchKey   string
+		dotenv      string
+		stopRefused bool
+		wantStopped bool
+		wantErr     bool
+	}{
+		{name: "changed key", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", wantStopped: true},
+		{name: "removed key", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, wantStopped: true},
+		{name: "same key", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "old"},
+		{name: "busy gateway is not interrupted", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", stopRefused: true, wantErr: true},
+		{name: "gateway the user started", gatewayEnv: []string{"ANTHROPIC_API_KEY=old"}, launchKey: "new"},
+		{name: "key from Hermes's own .env", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, dotenv: "ANTHROPIC_API_KEY=old\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			gateway := exec.Command(os.Args[0], "-test.run=^TestGatewayStandIn$", "--", "gateway", "run", "--idle-exit")
+			gateway.Env = append([]string{"HERMES_TEST_GATEWAY=1"}, tt.gatewayEnv...)
+			if err := gateway.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan struct{})
+			go func() { _ = gateway.Wait(); close(exited) }()
+			t.Cleanup(func() { _ = gateway.Process.Kill(); <-exited })
+			pidFile := filepath.Join(home, "gateway.pid")
+			writeFile(t, pidFile, fmt.Sprintf(`{"pid": %d}`, gateway.Process.Pid), 0o600)
+			if tt.dotenv != "" {
+				writeFile(t, filepath.Join(home, ".env"), tt.dotenv, 0o600)
+			}
+			stop := fmt.Sprintf("#!/bin/sh\n[ \"$1 $2\" = 'gateway stop' ] && kill %d && rm '%s'\n", gateway.Process.Pid, pidFile)
+			if tt.stopRefused {
+				stop = "#!/bin/sh\nexit 1\n"
+			}
+			binary := filepath.Join(t.TempDir(), "hermes")
+			writeFile(t, binary, stop, 0o700)
+
+			err := ReplaceStaleGateway(t.Context(), binary, map[string]string{"HERMES_HOME": home, "ANTHROPIC_API_KEY": tt.launchKey})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
+			}
+			_, statErr := os.Stat(pidFile)
+			if stopped := os.IsNotExist(statErr); stopped != tt.wantStopped {
+				t.Fatalf("stopped = %v, want %v", stopped, tt.wantStopped)
+			}
+		})
+	}
+}
+
+func writeFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}

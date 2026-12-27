@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 func startCommand(t *testing.T, folder string) (stopped func(time.Duration) bool) {
@@ -101,7 +103,7 @@ func TestFolderCommandsComparesWholeFolders(t *testing.T) {
 		{"PWD=/ws/sub", marker}, {"PWD=/tmp", "OLDPWD=/ws", marker},
 		{"PWD=/ws backup", marker}, {"PWD=/ws2", marker}, {"NOTE= PWD=/ws", marker}, {"PWD=/ws"},
 	} {
-		args, env, ok := parseProcArgs(block(environ...))
+		args, env, ok := process.ParseProcArgs(block(environ...))
 		if !ok || len(args) != 3 {
 			t.Fatalf("args = %q, %v", args, ok)
 		}

@@ -3,9 +3,7 @@
 package perplexity
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -89,24 +87,6 @@ func lockHeld(path string) bool {
 	}
 	defer func() { _ = file.Close() }()
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil
-}
-
-// parseProcArgs reads macOS's KERN_PROCARGS2 block: argc, the executable path, NUL padding, the arguments, the environment.
-func parseProcArgs(data []byte) (args, environ []string, ok bool) {
-	if len(data) < 4 {
-		return nil, nil, false
-	}
-	argc := int(binary.LittleEndian.Uint32(data))
-	_, rest, found := bytes.Cut(data[4:], []byte{0})
-	fields := nulFields(bytes.TrimLeft(rest, "\x00"))
-	if !found || argc < 1 || argc > len(fields) {
-		return nil, nil, false
-	}
-	return fields[:argc], fields[argc:], true
-}
-
-func nulFields(data []byte) []string {
-	return strings.Split(strings.TrimRight(string(data), "\x00"), "\x00")
 }
 
 // folderCommands finds the commands Perplexity started in workspace, and reports a `computer exec` run still going there.
