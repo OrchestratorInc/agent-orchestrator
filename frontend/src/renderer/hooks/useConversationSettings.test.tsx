@@ -11,7 +11,33 @@ vi.mock("../lib/api-client", () => ({
 }));
 import { conversationQueryKey, useConversationCommands } from "./useConversation";
 
-describe("confirmed conversation permissions", () => {
+describe("confirmed conversation settings", () => {
+	it.each([
+		{ first: { data: { model: "confirmed" } }, expected: "confirmed" },
+		{ first: { error: "rejected" }, expected: "original" },
+	])("restores the $expected model before re-enabling Resume after overlapping picks fail", async ({ first, expected }) => {
+		const earlier = Promise.withResolvers<unknown>();
+		const latest = Promise.withResolvers<unknown>();
+		patch.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(latest.promise);
+		const client = new QueryClient();
+		const key = conversationQueryKey("session-a");
+		const snapshot = { ...chatFixtureEmpty, sessionId: "session-a", settings: { model: "original" } };
+		client.setQueryData(key, { pages: [snapshot], pageParams: [undefined] });
+		vi.spyOn(client, "invalidateQueries").mockReturnValue(new Promise(() => {}));
+		const wrapper = ({ children }: { children: ReactNode }) =>
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => useConversationCommands("session-a"), { wrapper });
+		act(() => result.current.chooseSettings({ model: "first" }));
+		act(() => result.current.chooseSettings({ model: "last" }));
+		await waitFor(() => expect(result.current.choosingSettings).toBe(true));
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "last" } }] });
+		await act(async () => earlier.resolve(first));
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "last" } }] });
+		await act(async () => latest.resolve({ error: "rejected" }));
+		await waitFor(() => expect(result.current.choosingSettings).toBe(false));
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: expected } }] });
+	});
+
 	it("updates the confirmed policy before enabling controls, without waiting on a slow snapshot refresh", async () => {
 		let finish!: (value: unknown) => void;
 		patch.mockReturnValue(new Promise((resolve) => { finish = resolve; }));

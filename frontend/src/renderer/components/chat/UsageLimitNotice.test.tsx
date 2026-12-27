@@ -32,14 +32,30 @@ describe("UsageLimitNotice", () => {
 		expect(onAutoResumeChange).not.toHaveBeenCalled();
 	});
 
-	it.each([false, true])("offers only Resume on what is picked, whatever the limited agent's reset (auto-resume %s)", (autoResume) => {
+	it("offers only Resume on the picked agent when no retry is scheduled", () => {
 		const onResume = vi.fn();
-		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume }} onResume={onResume} resumeOn="Codex" onAutoResumeChange={vi.fn()} hint="Pick another agent" />);
+		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={onResume} resumeOn="Codex" onAutoResumeChange={vi.fn()} hint="Pick another agent" />);
 		expect(screen.queryByText("Pick another agent")).not.toBeInTheDocument();
 		expect(screen.queryByText(/Resets at|Auto-resume/)).not.toBeInTheDocument();
 		expect(screen.getAllByRole("button")).toHaveLength(1);
 		fireEvent.click(screen.getByRole("button", { name: "Resume on Codex" }));
 		expect(onResume).toHaveBeenCalledOnce();
+	});
+
+	it("keeps a scheduled retry visible and cancellable when the model changes", () => {
+		const props = { onResume: vi.fn(), resumeOn: "Sonnet", onAutoResumeChange: vi.fn() };
+		const view = render(<UsageLimitNotice {...props} usageLimit={{ resetsAt, autoResume: true }} />);
+		expect(screen.getByRole("status")).toHaveTextContent(/^Auto-resume at /);
+		expect(screen.getByRole("button", { name: "Resume on Sonnet" })).toBeEnabled();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel auto-resume" }));
+		expect(props.onAutoResumeChange).toHaveBeenCalledWith(false);
+		expect(props.onResume).not.toHaveBeenCalled();
+
+		view.rerender(<UsageLimitNotice {...props} usageLimit={{ resetsAt, autoResume: false }} />);
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Cancel auto-resume" })).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Resume on Sonnet" }));
+		expect(props.onResume).toHaveBeenCalledOnce();
 	});
 
 	it("opts into automatic resume and lets the user cancel it", () => {

@@ -3396,9 +3396,11 @@ export function useConversationCommands(
 		onSuccess: invalidate,
 	});
 
-	// The picker stays usable while a pick is being saved, so picks can overlap. Each is
-	// written after the one before it, and only the newest one's answer is kept.
-	const settingsWrites = useRef({ queue: Promise.resolve() as Promise<unknown>, latest: 0 });
+	// With overlapping picks, the previous optimistic value may itself have been rejected.
+	const settingsWrites = useRef({
+		queue: Promise.resolve() as Promise<unknown>,
+		pending: new Map<string, { latest: number; confirmed?: TurnSettings }>(),
+	});
 	const setSnapshotSettings = (targetSessionId: string, settings: TurnSettings) => {
 		if (!hostId) bumpConversationNonDeltaEpoch(queryClient, targetSessionId);
 		return queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(targetSessionId, hostId), (current) =>
@@ -3442,9 +3444,16 @@ export function useConversationCommands(
 		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
 		// Shown at once, so the next pick builds on this one rather than on the saved settings.
 		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
-			await queryClient.cancelQueries({ queryKey: conversationQueryKey(targetSessionId, hostId) });
-			setSnapshotSettings(targetSessionId, settings);
-			return { write: ++settingsWrites.current.latest };
+			const queryKey = conversationQueryKey(targetSessionId, hostId);
+			await queryClient.cancelQueries({ queryKey });
+			const key = stateKey(targetSessionId);
+			const batch = settingsWrites.current.pending.get(key) ?? {
+				latest: 0,
+				confirmed: queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey)?.pages[0]?.settings,
+			};
+			settingsWrites.current.pending.set(key, batch);
+			const optimistic = setSnapshotSettings(targetSessionId, settings)?.pages[0]?.settings;
+			return { batch, write: ++batch.latest, optimistic };
 		},
 		mutationFn: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
 			const write = settingsWrites.current.queue.then(async () => {
@@ -3463,17 +3472,20 @@ export function useConversationCommands(
 			settingsWrites.current.queue = write.catch(() => undefined);
 			return write;
 		},
-		onError: (_error, { targetSessionId }, context) => {
-			if (context?.write === settingsWrites.current.latest) refreshSessionInBackground(targetSessionId);
-		},
-		// Confirm from the daemon's response before enabling Remember. A background
-		// snapshot refetch can be slow; it must not expose the previous permission.
-		onSuccess: async (settings, { targetSessionId }, context) => {
-			refreshOrchestratorDefaults(queryClient, hostId);
-			if (context?.write !== settingsWrites.current.latest) return;
+		// Reconcile before enabling Resume or Remember, even if the refetch stalls.
+		onSettled: async (settings, error, { targetSessionId }, context) => {
+			if (!context) return;
+			const { batch, write, optimistic } = context;
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
-			await queryClient.cancelQueries({ queryKey });
-			if (settings) setSnapshotSettings(targetSessionId, settings as TurnSettings);
+			if (!error) {
+				refreshOrchestratorDefaults(queryClient, hostId);
+				batch.confirmed = settings;
+				if (write === batch.latest) await queryClient.cancelQueries({ queryKey });
+			}
+			if (write !== batch.latest) return;
+			settingsWrites.current.pending.delete(stateKey(targetSessionId));
+			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey)?.pages[0]?.settings;
+			if (batch.confirmed && (!error || current === optimistic)) setSnapshotSettings(targetSessionId, batch.confirmed);
 			refreshSessionInBackground(targetSessionId);
 		},
 	});
