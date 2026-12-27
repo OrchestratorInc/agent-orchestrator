@@ -26,7 +26,7 @@ import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
 import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../../lib/inspector-shortcut-scope";
-import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
+import { agentAccountProviderFor, useSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
@@ -587,6 +587,7 @@ export interface ChatWorkspaceProps {
 	settingsReady?: boolean;
 	/** The agent's own settings have not arrived; the bar shows the saved ones, disabled. */
 	settingsLoading?: boolean;
+	allowDeviceCatalog?: boolean;
 	/** The model this chat's agent last reported running, named while its settings load. */
 	lastModel?: string;
 	/** Freeze agent-owned Chat controls while a durable session mutation owns input. */
@@ -1089,6 +1090,7 @@ function ChatWorkspaceContent({
 	startingSteps,
 	settingsReady = true,
 	settingsLoading = false,
+	allowDeviceCatalog = false,
 	lastModel,
 	agentInputDisabled = false,
 	newWorkDisabled = false,
@@ -2519,7 +2521,7 @@ function ChatWorkspaceContent({
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
-					modelsLoading={settingsLoading}
+					modelsLoading={settingsLoading && allowDeviceCatalog}
 					lastModel={lastModel}
 					models={models ?? []}
 					settings={stableSettings}
@@ -2559,6 +2561,7 @@ function ChatWorkspaceContent({
 			settingsReady,
 			settingsLocked,
 			settingsLoading,
+			allowDeviceCatalog,
 			lastModel,
 			configOptionError,
 			configOptionPending,
@@ -9811,18 +9814,26 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	// Only a login for the account this session runs on fixes it.
 	const provider = agentAccountProviderFor(snapshot.harness);
 	const stored = useUiStore((state) => state.loginReturn);
-	const own = stored?.sessionId === snapshot.sessionId ? stored : undefined;
+	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
+	const binding = useSessionAgentAccounts(readsAccount ? snapshot.sessionId : undefined);
+	const accountPending = readsAccount && (binding.isPending || binding.fetchStatus !== "idle");
+	const known = readsAccount && !accountPending && binding.isSuccess ? binding.data : undefined;
+	const accountId = provider ? known?.[provider] : undefined;
+	const own = stored?.sessionId === snapshot.sessionId && stored.agentId === snapshot.harness &&
+		Boolean(stored.cloud) === cloud && stored.hostId === hostId ? stored : undefined;
+	const changedAccount = Boolean(own?.accountId && known && own.accountId !== accountId);
 	// A login seen for one refused message does not cover another: the agent refused
 	// the message sent again (a chat that never saw it running sees only that), so
 	// the user is signed out once more.
-	const loginSpent = Boolean(refusedId && own?.settled && own.turnId !== refusedId);
+	const loginSpent = changedAccount || Boolean(refusedId && own?.settled && own.turnId !== refusedId);
 	const loginReturn = loginSpent ? undefined : own;
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	const forRefused = (turnId?: string) => !turnId || turnId === refusedId;
 	// Sending it again was refused (the daemon or the network), also from the
 	// signed-out band before any login: the band says what failed and offers it once more.
 	const sendError = refusedId && forRefused(retryControl?.turnId) ? retryControl?.error : undefined;
-	const loggedIn = loginReturn?.loggedInAt !== undefined || loginConfirmed;
+	const loggedInAt = accountPending || (readsAccount && loginReturn?.accountId && binding.isError) ? undefined : loginReturn?.loggedInAt;
+	const loggedIn = loggedInAt !== undefined || loginConfirmed;
 	// The message this chat sends again on its own, from the moment it starts until
 	// that send settles: the retry's own pending state shows a render later, and the
 	// band must not offer Send again for a message already on its way.
@@ -9833,80 +9844,43 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		? "sending"
 		: sendError
 			? "failed"
-			: loginReturn?.loggedInAt !== undefined
-				? loginReturn.settled ? "loggedIn" : "sending"
+			: loggedInAt !== undefined
+				? loginReturn?.settled ? "loggedIn" : "sending"
 				: loginConfirmed ? "loggedIn"
 					: loginReturn ? "waiting" : "signedOut";
 	const retryTurn = useStableCallback(retryControl?.retry);
 	const sendAgain = useStableCallback(() => {
 		if (refusedId && !newWorkDisabled) void Promise.resolve(retryTurn(refusedId)).catch(() => undefined);
 	});
-	// The account this session runs on, read as soon as a login is on offer, so Log
-	// in signs in that account rather than this computer's CLI login. A remote
-	// host's accounts are not readable from here, and the cloud's login is its own.
-	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
-	const [sessionAccount, setSessionAccount] = useState<{ sessionId: string; provider: string; accountId?: string }>();
-	useEffect(() => {
-		if (!readsAccount || !provider) return;
-		const sessionId = snapshot.sessionId;
-		let current = true;
-		void fetchSessionAgentAccounts(sessionId).then((accounts) => {
-			if (current) setSessionAccount({ sessionId, provider, accountId: accounts[provider] });
-		}).catch(() => undefined);
-		return () => {
-			current = false;
-		};
-	}, [provider, readsAccount, snapshot.sessionId]);
 	const logIn = useStableCallback(() => {
 		const ui = useUiStore.getState();
 		const sessionId = snapshot.sessionId;
-		const known = sessionAccount?.sessionId === sessionId && sessionAccount.provider === provider ? sessionAccount : undefined;
-		const accountId = known?.accountId;
-		// Not read yet: read it while the Harness page opens, and count no login until
-		// it is known, so only that account's login brings the user back. A session
-		// with no account of its own, a read that fails, and a remote host take any
-		// login for the agent.
-		const reading = !known && readsAccount ? provider : undefined;
+		const retryBinding = readsAccount && binding.isError && !accountPending;
+		if (retryBinding) void binding.refetch();
+		const pending = accountPending || retryBinding;
 		ui.startLoginReturn({
 			sessionId,
 			agentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			...(accountId ? { accountId } : {}),
-			...(reading ? { accountPending: true } : {}),
+			...(cloud ? { cloud: true } : {}),
+			...(pending ? { accountPending: true } : {}),
 		});
-		if (reading) {
-			// A login started since for another agent is not this read's to change.
-			const agentId = snapshot.harness;
-			const ours = () => {
-				const waiting = useUiStore.getState().loginReturn;
-				return waiting?.sessionId === sessionId && waiting.agentId === agentId;
-			};
-			void fetchSessionAgentAccounts(sessionId).then(
-				(accounts) => {
-					if (!ours()) return;
-					const store = useUiStore.getState();
-					const found = accounts[reading];
-					store.setLoginReturnAccount(sessionId, found);
-					// Settings opened before the account was known: sign in that saved account.
-					if (found && store.settingsModal?.scope === "global") {
-						useUiStore.setState({ accountLogin: found });
-					}
-				},
-				() => {
-					if (ours()) useUiStore.getState().setLoginReturnAccount(sessionId, undefined);
-				},
-			);
-		}
 		ui.openGlobalSettings("harness", {
 			focusAgentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			harnessView: cloud ? "cloud" : "local",
-			...(accountId ? { loginAccountId: accountId } : { startLogin: true }),
+			...(accountId ? { loginAccountId: accountId } : { startLogin: !cloud && !pending }),
 			preserveProject: true,
 		});
 	});
 	useEffect(() => {
 		const ui = useUiStore.getState();
+		if (loginReturn?.accountPending) {
+			if (!readsAccount) ui.clearLoginReturn(snapshot.sessionId);
+			else if (!accountPending) ui.setLoginReturnAccount(snapshot.sessionId, accountId);
+			return;
+		}
 		if (loginSpent) {
 			ui.clearLoginReturn(snapshot.sessionId);
 			return;
@@ -9920,10 +9894,10 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 			if (loginReturn.loggedInAt !== undefined || !settingsOpen) ui.clearLoginReturn(snapshot.sessionId);
 			return;
 		}
-		if (loginReturn.loggedInAt === undefined || loginReturn.settled) return;
+		if (loggedInAt === undefined || loginReturn.settled) return;
 		// A login that took long ago, or a chat busy with something else, leaves the
 		// message for the user to send again.
-		if (!queued || Date.now() - loginReturn.loggedInAt > LOGIN_RETRY_WINDOW_MS || activeTurn(snapshot) || retryControl?.pending || newWorkDisabled) {
+		if (!queued || Date.now() - loggedInAt > LOGIN_RETRY_WINDOW_MS || activeTurn(snapshot) || retryControl?.pending || newWorkDisabled) {
 			ui.settleLoginReturn(snapshot.sessionId, refusedId);
 			return;
 		}
@@ -9934,7 +9908,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		void Promise.resolve(retryTurn(refusedId)).catch(() => undefined).finally(() => {
 			setAutoSending((current) => current === refusedId ? undefined : current);
 		});
-	}, [loginReturn, loginSpent, newWorkDisabled, queued, refusedId, retryControl?.pending, retryTurn, settingsOpen, snapshot]);
+	}, [accountId, accountPending, loggedInAt, loginReturn, loginSpent, newWorkDisabled, queued, readsAccount, refusedId, retryControl?.pending, retryTurn, settingsOpen, snapshot]);
 	const lines = useMemo(() => {
 		const map = new Map<string, TurnOutcomeLogin>();
 		for (const turn of snapshot.turns) {

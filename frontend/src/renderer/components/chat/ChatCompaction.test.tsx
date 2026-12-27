@@ -1,14 +1,10 @@
-import { render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { typeInLexicalEditor } from "../../test/lexical";
-import { TooltipProvider } from "../ui/tooltip";
+import { renderChat as render } from "../../test/render-chat";
 
-function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
-}
 import type {
 	ConversationActivity,
 	ConversationItem,
@@ -337,7 +333,7 @@ describe("a compaction under way", () => {
 			const { rerender } = render(<ChatWorkspace snapshot={liveTurn([...before, running])} />);
 			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−135.2k · 61% full");
 
-			rerender(<TooltipProvider><ChatWorkspace snapshot={liveTurn([...before, compacted("cc-2", 7, 136_000, 612_000)])} /></TooltipProvider>);
+			rerender(<ChatWorkspace snapshot={liveTurn([...before, compacted("cc-2", 7, 136_000, 612_000)])} />);
 			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
 			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−136.0k · 61% full");
 		});

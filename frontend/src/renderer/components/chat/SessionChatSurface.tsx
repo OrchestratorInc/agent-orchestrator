@@ -680,7 +680,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		Boolean(controllerCatalogsEnabled && snapshot) && !hasProviderModel,
 		hostId,
 	);
-	const { models, configOptions: offeredConfigOptions } = useChatModelChoices(snapshot?.harness, controllerModels, configOptions.options, snapshot?.settings?.model, hostId, controllerModelsLoaded);
+	const allowDeviceCatalog = !session.cloud && !accountMoving && snapshot?.harness === session.provider && accountSwitch.allowDeviceCatalog;
+	const { models, configOptions: offeredConfigOptions } = useChatModelChoices(
+		snapshot?.harness, controllerModels, configOptions.options, snapshot?.settings?.model, hostId, controllerModelsLoaded, allowDeviceCatalog,
+	);
 	// A new chat of this agent offers these "/" skills before its own session runs,
 	// and so does this chat while its agent starts, wakes or reattaches.
 	const skillsHarness = snapshot?.harness ?? session.provider;
@@ -1562,6 +1565,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				shellError={shellError}
 				settingsReady={settingsReady}
 				settingsLoading={settingsLoading}
+				allowDeviceCatalog={allowDeviceCatalog}
 				lastModel={lastModel}
 				openingStartedAt={openingStartedAt}
 				// A task started from the new chat page keeps its chips until the agent's own settings load.
