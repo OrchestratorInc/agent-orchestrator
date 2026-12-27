@@ -29,7 +29,7 @@ export interface MoveProgressText {
 export function useMoveProgress(moveId: string, running: boolean, hostId?: HostId): MoveProgressText | undefined {
 	const { t, i18n } = useTranslation();
 	const { data } = useQuery({
-		queryKey: ["move-progress", hostId, moveId],
+		queryKey: ["move-progress", hostId, moveId, running],
 		enabled: running,
 		queryFn: async ({ signal }) => {
 			const { data, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/move/progress", { params: { query: { moveId } }, signal });
