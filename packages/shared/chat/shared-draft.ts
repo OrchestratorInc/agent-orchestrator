@@ -12,13 +12,15 @@ export interface SharedDraft {
 	text: string;
 	pasted: readonly Range[];
 	pastes: readonly string[];
+	/** How many of the newest pastes the text has not shown yet. */
+	fresh?: number;
 }
 
 export const EMPTY_SHARED_DRAFT: SharedDraft = { text: "", pasted: [], pastes: [] };
 
 export function rememberPaste(draft: SharedDraft, pasted: string): SharedDraft {
 	const text = pasted.replaceAll("\r\n", "\n");
-	return text === "" ? draft : { ...draft, pastes: [...draft.pastes, text].slice(-PASTES_KEPT) };
+	return text === "" ? draft : { ...draft, pastes: [...draft.pastes, text].slice(-PASTES_KEPT), fresh: Math.min((draft.fresh ?? 0) + 1, PASTES_KEPT) };
 }
 
 /** Keeps what an edited paste had become when text is deleted from it: an undo can put exactly that back. */
@@ -40,6 +42,23 @@ function broughtBack(text: string, start: number, end: number, pastes: readonly 
 			found.push([Math.min(at, start), Math.max(at + core.length, end)]);
 		}
 		return found;
+	});
+}
+
+/**
+ * Where a paste that just happened stands. Over similar text it changes only a
+ * few characters, so it is looked for around them; one the composer rewrote
+ * hides everything it can have reached.
+ */
+function justPasted(text: string, start: number, end: number, pastes: readonly string[]): Range[] {
+	return pastes.flatMap((paste) => {
+		const core = paste.trim();
+		const found: Range[] = [];
+		if (core === "") return found;
+		for (let at = text.indexOf(core, Math.max(0, start - core.length)); at >= 0 && at <= end; at = text.indexOf(core, at + 1)) {
+			found.push([at, at + core.length]);
+		}
+		return found.length > 0 ? found : [[Math.max(0, end - paste.length), Math.min(text.length, start + paste.length)]];
 	});
 }
 
@@ -68,7 +87,10 @@ export function editSharedDraft(draft: SharedDraft, text: string, largeInsert = 
 	const newEnd = text.length - tail;
 	const shift = newEnd - oldEnd;
 	const pastes = rememberCut(draft, start, oldEnd);
-	const pasted: Range[] = broughtBack(text, start, newEnd, pastes);
+	const pasted: Range[] = [
+		...broughtBack(text, start, newEnd, pastes),
+		...(draft.fresh ? justPasted(text, start, newEnd, draft.pastes.slice(-draft.fresh)) : []),
+	];
 	for (const [from, to] of draft.pasted) {
 		if (to <= start) pasted.push([from, to]);
 		else if (from >= oldEnd) pasted.push([from + shift, to + shift]);

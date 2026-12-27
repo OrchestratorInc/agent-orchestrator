@@ -2468,13 +2468,18 @@ function ChatWorkspaceContent({
 
 	const editHumanMessage = onEditMessage;
 	const live = providerLive(snapshot);
+	// Ranked only among what this person may answer: someone else's request never hides theirs.
+	const answerableItems = useMemo(
+		() => canAnswerRequest ? snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending" || canAnswerRequest(item)) : snapshot.items,
+		[canAnswerRequest, snapshot.items],
+	);
 	const pendingApproval = useMemo(
-		() => latestPendingInteraction(snapshot.items, "approval", turn, live),
-		[snapshot.items, turn, live],
+		() => latestPendingInteraction(answerableItems, "approval", turn, live),
+		[answerableItems, turn, live],
 	);
 	const pendingUserInput = useMemo(
-		() => latestPendingInteraction(snapshot.items, "user_input", turn, live),
-		[snapshot.items, turn, live],
+		() => latestPendingInteraction(answerableItems, "user_input", turn, live),
+		[answerableItems, turn, live],
 	);
 	const reportSetUp = useContext(ReportChatSetUp);
 	const chatAnswered = signInRequired || startupState === "failed" || hasPendingInteraction ||
@@ -2521,8 +2526,8 @@ function ChatWorkspaceContent({
 			? snapshot.modelReroute
 			: undefined;
 	const stableModelReroute = useStableValue(currentModelReroute);
-	const stablePendingApproval = useStableValue(pendingApproval && (canAnswerRequest?.(pendingApproval) ?? true) ? pendingApproval : undefined);
-	const stablePendingUserInput = useStableValue(pendingUserInput && (canAnswerRequest?.(pendingUserInput) ?? true) ? pendingUserInput : undefined);
+	const stablePendingApproval = useStableValue(pendingApproval);
+	const stablePendingUserInput = useStableValue(pendingUserInput);
 	// A bot's chat asks a choice question as a card in the timeline, not in the dock.
 	const questionInChat = bubbleChat && stablePendingUserInput && cardQuestions(stablePendingUserInput, snapshot.harness) ? stablePendingUserInput : undefined;
 	// A message sent after the question is not an answer to it: the card stops taking answers.

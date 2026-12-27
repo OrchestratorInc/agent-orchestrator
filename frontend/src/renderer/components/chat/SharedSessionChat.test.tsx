@@ -334,7 +334,9 @@ describe("shared session chat", () => {
 		});
 		const prompts = [event(1, "chat.user_message", { text: "mine", turnId: "turn-mine", authorUserId: "user-me", authorName: "Me" })];
 		mocks.listChatEvents.mockImplementation(async (_org: string, _session: string, query: { types?: string[]; before?: number }) =>
-			query.types?.includes("chat.user_message") ? { events: prompts, hasMore: false, hasOlder: false, nextAfter: 1 }
+			query.types?.includes("chat.user_message") ? (query.before ?? 0) > 1_000
+				? { events: [event(1_000, "chat.user_message", { text: "later", turnId: "turn-later", authorUserId: "user-alice" })], hasMore: false, hasOlder: true, nextBefore: 1_000, nextAfter: 1_000 }
+				: { events: prompts, hasMore: false, hasOlder: false, nextAfter: 1 }
 				: (query.before ?? 0) > 2_000 ? { events: [
 					event(2_000, "chat.turn_started", { turnId: "turn-mine", attempt: 1 }),
 					event(2_001, "chat.input_requested", { turnId: "turn-mine", requestId: "ask-1", mode: "form", async: true, message: "Which?", schema: { type: "object", properties: {} } }),
@@ -354,7 +356,7 @@ describe("shared session chat", () => {
 		prompts[0] = event(1, "chat.user_message", { text: "theirs", turnId: "turn-mine", authorUserId: "user-alice", authorName: "Alice" });
 		mocks.listChatEvents.mockClear();
 		renderSurface(guest);
-		await waitFor(() => expect(mocks.listChatEvents.mock.calls.some(([, , query]) => query.types?.includes("chat.user_message"))).toBe(true));
+		await waitFor(() => expect(mocks.listChatEvents.mock.calls.filter(([, , query]) => query.types?.includes("chat.user_message"))).toHaveLength(2));
 		await act(async () => { await Promise.resolve(); });
 		expect(lastProps().canInterrupt).toBe(false);
 		expect(lastProps().canAnswerRequest!(question)).toBe(false);
@@ -419,6 +421,19 @@ describe("useSharedDraft", () => {
 		await act(async () => { open("draft-c"); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
 		expect(sent().map(([, text]) => text)).toEqual(["secret", "", "", ""]);
+	});
+
+	it.each([["removes it", false, ""], ["leaves it to the chat opened since", true, "typed more"]])("shares nothing more of a draft closed while an update was on its way: %s", async (name, reopened, last) => {
+		const session = `draft-${name}`;
+		let finish = () => {};
+		publishSessionDraft.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+		const { result, unmount } = open(session);
+		await act(async () => { result.current.noteDraft("typed"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("typed more"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		unmount();
+		if (reopened) open(session);
+		await act(async () => { finish(); await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS - 1); });
+		expect(sent()).toEqual([[session, "typed"], [session, last]]);
 	});
 });
 

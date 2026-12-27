@@ -34,6 +34,19 @@ describe("shared draft", () => {
 		expect(shown(type(withPaste, "", "u", "us", "use 5")).text).toBe("use 5");
 	});
 
+	it("hides a paste over similar text, which changes only a few characters", () => {
+		const over: [before: string, pasted: string, after: string][] = [
+			["key abc-123", "abc-923", "key abc-923"], ["pin 1234", "1235", "pin 1235"], ["abcdef", "abcd", "abcd"],
+			["see a.co/x", "a.co/y\r\n", "see a.co/y "], ["see a.co/x", "a.co/yz", "see <a.co/yz>"],
+		];
+		for (const [before, pasted, after] of over) {
+			const visible = shown(type(rememberPaste(type(EMPTY_SHARED_DRAFT, before), pasted), after)).text;
+			expect(visible, after).toContain(PASTED_MARK);
+			expect(visible, after).not.toMatch(/923|123|abc|a\.co/);
+			expect(shown(type(rememberPaste(type(EMPTY_SHARED_DRAFT, before), pasted), after, `${after} ok`)).text).toMatch(/ ok$/);
+		}
+	});
+
 	it("hides a large text that arrives at once without a paste", () => {
 		expect(shown(type(EMPTY_SHARED_DRAFT, "x".repeat(60))).text).toBe(PASTED_MARK);
 	});

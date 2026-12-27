@@ -24,11 +24,13 @@ interface Publication {
 	shared: boolean;
 	busy: boolean;
 	again?: () => void;
+	/** How many composers have the session open. */
+	open: number;
 }
 const publications = new Map<string, Publication>();
 
 function publicationOf(sessionId: string): Publication {
-	const known = publications.get(sessionId) ?? { shared: false, busy: false };
+	const known = publications.get(sessionId) ?? { shared: false, busy: false, open: 0 };
 	publications.set(sessionId, known);
 	return known;
 }
@@ -74,6 +76,16 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 		window.clearTimeout(idleTimer.current);
 		publishTimer.current = undefined;
 	}
+	const mounted = useRef(false);
+	useEffect(() => {
+		const publication = publicationOf(sessionId);
+		publication.open += 1;
+		mounted.current = true;
+		return () => {
+			publication.open -= 1;
+			mounted.current = false;
+		};
+	}, [sessionId]);
 	const [hidden, setHiddenState] = useState(readHidden);
 	const now = useRef({ active, hidden });
 	now.current = { active, hidden };
@@ -87,8 +99,9 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 			publication.again = () => void publish();
 			return;
 		}
-		// The refs hold the draft of the session on screen: for one left meanwhile, only a removal is right.
-		const left = shownSession.current !== sessionId;
+		// The refs hold the draft on screen: for one left meanwhile only a removal is right, or nothing while another composer has it.
+		const left = !mounted.current || shownSession.current !== sessionId;
+		if (left && publication.open > 0) return;
 		const { text, cursor } = readableDraft(draft.current, caret.current);
 		const has = !left && text.trim() !== "" && now.current.active;
 		if (!has && !publication.shared) return;
@@ -117,7 +130,7 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 		const edited = text !== draft.current.text;
 		const restored = !keptDrafts.has(sessionId) && text.length > UNSEEN_DRAFT_CHARS;
 		draft.current = restored
-			? { ...draft.current, text, pasted: [[0, text.length]] }
+			? { ...draft.current, text, pasted: [[0, text.length]], fresh: 0 }
 			: editSharedDraft(draft.current, text);
 		keptDrafts.set(sessionId, draft.current);
 		caret.current = Math.min(position ?? text.length, text.length);

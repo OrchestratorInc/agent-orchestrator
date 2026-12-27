@@ -3485,15 +3485,26 @@ export function CloudSessionChatSurface({
 	const workerTurn = activeTurn && !activeTurn.unclaimed ? activeTurn : undefined;
 	// A long turn's prompt can be above the loaded history: who sent it is read on its own.
 	const firstLoaded = history?.hasOlder ? eventsQuery.data?.[0]?.sequence : undefined;
-	const authorlessTurn = collaboration && !directsEveryTurn && firstLoaded !== undefined
+	const authorlessTurns = collaboration && !directsEveryTurn && firstLoaded !== undefined
 		? [activeTurn?.id, ...snapshot.items.map((item) => item.kind === "activity" && item.status === "pending" ? item.detail?.askedInTurnId : undefined)]
-			.find((turnId) => turnId && !eventsQuery.data?.some((event) => event.type === "chat.user_message" && eventTurnID(event) === turnId))
-		: undefined;
+			.filter((turnId, index, all): turnId is string => Boolean(turnId) && all.indexOf(turnId) === index && !eventsQuery.data?.some((event) => event.type === "chat.user_message" && eventTurnID(event) === turnId))
+		: [];
 	const earlierPrompts = useQuery({
-		queryKey: ["cloud-turn-prompts", cloud?.orgId ?? "", session.id, authorlessTurn],
-		enabled: Boolean(cloud && ready && authorlessTurn),
+		queryKey: ["cloud-turn-prompts", cloud?.orgId ?? "", session.id, authorlessTurns],
+		enabled: Boolean(cloud && ready && authorlessTurns.length > 0),
 		staleTime: Infinity,
-		queryFn: async () => (await client.listChatEvents(cloud!.orgId, session.id, { before: firstLoaded, limit: 100, types: ["chat.user_message"] })).events,
+		queryFn: async ({ signal }) => {
+			const prompts: CloudCpClientEvent[] = [];
+			const missing = new Set(authorlessTurns);
+			for (let before = firstLoaded; before !== undefined && missing.size > 0;) {
+				const page = await client.listChatEvents(cloud!.orgId, session.id, { before, limit: 100, types: ["chat.user_message"] }, { signal });
+				for (const event of page.events) missing.delete(eventTurnID(event) ?? "");
+				prompts.push(...page.events);
+				const older: number | undefined = page.hasOlder ? page.nextBefore ?? page.events[0]?.sequence : undefined;
+				before = older !== undefined && older < before ? older : undefined;
+			}
+			return prompts;
+		},
 	}).data;
 	const earlierOwnTurns = useMemo(() => ownMessageTurns(earlierPrompts, me), [earlierPrompts, me]);
 	const directsTurn = useCallback((turnId: string | undefined) => directsEveryTurn || Boolean(turnId && (ownTurns.has(turnId) || earlierOwnTurns.has(turnId))), [directsEveryTurn, earlierOwnTurns, ownTurns]);
