@@ -24,7 +24,7 @@ export function isReviewAsset(src: unknown): src is string {
 
 /** Images on GitHub's own hosts load in place. Any other host only loads once the reader opens the image. */
 export function isGitHubImage(src: unknown): src is string {
-	return typeof src === "string" && /^https:\/\/(?:github\.com|[\w-]+\.(?:githubusercontent|githubapp)\.com)\//.test(src);
+	return typeof src === "string" && /^https:\/\/(?:github\.com|[\w-]+\.(?:githubusercontent|githubapp)\.com)\/\S*$/.test(src);
 }
 
 const GITHUB_ASSET = /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/i;
