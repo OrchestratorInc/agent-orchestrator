@@ -506,6 +506,16 @@ func TestDigestReplyOutsideAWakeEndsAtOnce(t *testing.T) {
 		t.Fatalf("chat %+v, %v; want a reply that beat its wake's registration told once", early.shown, err)
 	}
 
+	early.setPaused(true)
+	replied(early, "turn-sub", "[digest] Use Decimal for money.")
+	w.TurnID, w.TriggerKind = "turn-sub", domain.WakeTriggerSubagent
+	if _, err := early.o.endWake(early.ctx, w, "[digest] Use Decimal for money.", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := early.o.releaseHeld(early.ctx, early.now); err != nil || len(early.shown) != 2 || len(early.o.held) != 0 {
+		t.Fatalf("chat %+v held %+v, %v; want a subagent's answer released despite the pause", early.shown, early.o.held, err)
+	}
+
 	r := newOutcomeRig(t)
 	replied(r, "turn-bare", "[digest]")
 	replied(r, "turn-plain", "#12688 passed review.")
@@ -1348,6 +1358,13 @@ func TestAReplyTagDecidesWhatTheUserHears(t *testing.T) {
 				t.Fatalf("told %q alerts %+v open %+v, want %q and %d alerts", told, r.alerts, r.o.open, tc.told, tc.notified)
 			}
 		})
+	}
+}
+
+func TestRepeatsCardKeepsNamesApart(t *testing.T) {
+	const card = "Delete user_id?"
+	if !repeatsCard("_Delete `user_id`?_", card) || repeatsCard("Delete userid?", card) {
+		t.Fatal("want emphasis ignored and the underscore in a name kept")
 	}
 }
 

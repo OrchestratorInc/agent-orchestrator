@@ -1148,14 +1148,19 @@ func (o *Outcomes) endReply(ctx context.Context, r unclaimedReply) error {
 }
 
 // leaveToTurnReplied reports a turn whose digest-marked reply TurnReplied has ended or is ending, and records that its
-// wake left the reply alone.
-func (o *Outcomes) leaveToTurnReplied(turnID string) bool {
+// wake left the reply alone. A tell held before the wake was known takes on what started it, which can end the hold.
+func (o *Outcomes) leaveToTurnReplied(w openWake) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if _, ended := o.repliedTurns[turnID]; !ended {
+	if _, ended := o.repliedTurns[w.TurnID]; !ended {
 		return false
 	}
-	o.wakeSkipped[turnID] = o.d.Now().UTC()
+	o.wakeSkipped[w.TurnID] = o.d.Now().UTC()
+	for i := range o.held {
+		if o.held[i].wake.TurnID == w.TurnID {
+			o.held[i].wake.TriggerKind = w.TriggerKind
+		}
+	}
 	return true
 }
 
@@ -1349,7 +1354,7 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 		w.NeedsUser = tag == orchestratorv2.AskTag
 	}
 	line, digest := digestLine(reply)
-	if digest && o.leaveToTurnReplied(w.TurnID) {
+	if digest && o.leaveToTurnReplied(w) {
 		res.Reason = "digest reply already ended with its turn"
 		o.log(w, res)
 		return res, nil
@@ -1426,13 +1431,14 @@ func splitTag(reply string) (tag, text string) {
 }
 
 var (
-	sentence  = regexp.MustCompile(`[^.?!\n]+[.?!]*`)
-	textMarks = strings.NewReplacer("*", "", "_", "", "`", "", ">", "")
+	sentence = regexp.MustCompile(`[^.?!\n]+[.?!]*`)
+	// emphasis is Markdown marks at the edge of a word; one inside a word, as in user_id, belongs to it.
+	emphasis = regexp.MustCompile("(^|[^\\p{L}\\p{N}])[*_`]+|[*_`]+([^\\p{L}\\p{N}]|$)")
 )
 
 func sentences(text string) []string {
 	var out []string
-	for _, s := range sentence.FindAllString(textMarks.Replace(strings.ToLower(text)), -1) {
+	for _, s := range sentence.FindAllString(emphasis.ReplaceAllString(strings.ToLower(text), "$1$2"), -1) {
 		if s = strings.Join(strings.Fields(s), " "); s != "" {
 			out = append(out, s)
 		}
@@ -1506,13 +1512,17 @@ func (o *Outcomes) releaseHeld(ctx context.Context, now time.Time) error {
 // active, dropped when a digest already told the user, and while the project is paused left to the digest, or kept
 // until the unpause with the digest off. It reports whether the tell is not sent now.
 func (o *Outcomes) heldTellWaits(ctx context.Context, h heldTell, pending map[string]bool, now time.Time, keep func(heldTell), errs *[]error) bool {
-	if o.userActive(ctx, h.wake, now) {
+	fromSubagent := h.wake.TriggerKind == domain.WakeTriggerSubagent
+	if !fromSubagent && o.userActive(ctx, h.wake, now) {
 		keep(h)
 		return true
 	}
 	// A digest delivered meanwhile already told the user.
 	if h.digestID != "" && !pending[h.digestID] {
 		return true
+	}
+	if fromSubagent {
+		return false
 	}
 	// A pause applies again on release: it leaves the tell to its digest line.
 	project, _, err := o.d.Store.GetProject(ctx, string(h.wake.ProjectID))
