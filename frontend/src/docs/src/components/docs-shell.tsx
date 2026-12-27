@@ -279,6 +279,10 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   useEffect(() => {
     const panel = panelRef.current;
     if (!open || !panel) return;
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const closeOnDesktop = () => {
+      if (desktop.matches) onClose();
+    };
     const active = document.activeElement;
     const opener =
       active instanceof HTMLElement && active !== document.body
@@ -312,10 +316,17 @@ function MobileMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
       }
     };
     document.addEventListener("keydown", onKeyDown);
+    desktop.addEventListener("change", closeOnDesktop);
+    closeOnDesktop();
     return () => {
+      desktop.removeEventListener("change", closeOnDesktop);
       document.removeEventListener("keydown", onKeyDown);
       frame?.removeAttribute("inert");
-      opener?.focus();
+      if (!desktop.matches) {
+        opener?.focus();
+      } else if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('.docs-tab[aria-current="page"]')?.focus({ preventScroll: true });
+      }
     };
   }, [open, onClose]);
   if (!open) return null;
