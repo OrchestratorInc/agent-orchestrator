@@ -133,11 +133,6 @@ type resolvedEnvelope struct {
 
 // Normalize converts one provider notification into zero or more
 // neutral events. Returning nil means "not conversation-relevant".
-//
-// now is passed rather than read from the clock so the rate-limit reset instant
-// can be expressed as a duration deterministically. The provider reports an
-// absolute timestamp; a duration is what a reader can act on without knowing
-// whether AO's clock agrees with the provider's.
 func Normalize(n Notification) []ports.ChatEvent {
 	switch n.Method {
 	case codexproto.MethodTurnStarted:
