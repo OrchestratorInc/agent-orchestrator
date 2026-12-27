@@ -1405,7 +1405,7 @@ export const SessionInspector = memo(function SessionInspector({
 							data-testid={`docked-panel-${docked}`}
 						>
 							{docked === "reviews"
-								? <div className="mx-auto w-full max-w-[720px] pt-2 pb-6">{panelNodes[docked]}</div>
+								? <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col pt-2 pb-6">{panelNodes[docked]}</div>
 								: panelNodes[docked]}
 						</div>
 					</InspectorPanelVisibleContext.Provider>,
@@ -1681,7 +1681,7 @@ const ReviewsView = memo(function ReviewsView({
 	onWorkerMessageSent?: () => void;
 }) {
 	return (
-		<div className="flex min-h-full flex-col" role="tabpanel">
+		<div className="flex min-h-full flex-1 flex-col" role="tabpanel">
 			<ReviewsSection hostId={hostId} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} />
 		</div>
 	);
