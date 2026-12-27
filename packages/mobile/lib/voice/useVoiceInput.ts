@@ -208,6 +208,19 @@ export function useVoiceInput({
 		};
 	}, [micOpen]);
 
+	const retryDenied = useCallback((start: () => void) => {
+		void device.checkPermission().then((granted) => {
+			if (!mountedRef.current || stateRef.current !== "denied") return;
+			if (!granted) {
+				openSettings();
+				return;
+			}
+			clearNotice();
+			setPhase("idle");
+			start();
+		});
+	}, [device, openSettings, clearNotice, setPhase]);
+
 	const beginRecording = useCallback(
 		(mode: VoiceMode) => {
 		const current = stateRef.current;
@@ -326,19 +339,6 @@ export function useVoiceInput({
 		// idle while the final result is still in flight.
 		device.stop();
 	}, [device, setPhase]);
-
-	const retryDenied = useCallback((start: () => void) => {
-		void device.checkPermission().then((granted) => {
-			if (!mountedRef.current || stateRef.current !== "denied") return;
-			if (!granted) {
-				openSettings();
-				return;
-			}
-			clearNotice();
-			setPhase("idle");
-			start();
-		});
-	}, [device, openSettings, clearNotice, setPhase]);
 
 	const pressIn = useCallback(() => {
 		pressedRef.current = true;
