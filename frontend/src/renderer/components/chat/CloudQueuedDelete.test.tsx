@@ -94,24 +94,24 @@ describe("Delete on a Cloud chat's queue", () => {
 		expect(deleteButton()).toBeEnabled();
 	});
 
-	// Delete while a steer is in flight. The message being steered stays in its
-	// place in the queue, marked steering, with its Delete offered.
+	// Delete while a steer is in flight. The message being steered shows in the
+	// running turn, marked steering, with its Delete offered.
 	describe("while a steer is in flight", () => {
 		const requested = at(5, "chat.turn_steer_requested", { turnId: "turn-run", text: "mine, later", clientMessageId: "k", queuedTurnId: "turn-mine" });
 		// Asked just now: a steer older than QUEUED_STEER_STALE_MS reads as failed.
 		const steering = [...queued, at(5, "chat.user_message", { text: "also mine", turnId: "turn-also", authorUserId: "user-1" }),
 			{ ...requested, sequence: 6, createdAt: new Date().toISOString() }];
-		const statusOf = (turnId: string) => screen.queryByTestId(`queued-message-status-${turnId}`)?.textContent;
+		const steer = () => document.querySelector<HTMLElement>('[data-chat-focus-id="cloud-steer-turn-mine"]');
+		const deleteSteer = () => within(steer()!).getByRole("button", { name: "Delete queued message" });
 		const rowOrder = () => [...document.querySelectorAll("[data-testid^=queued-message-turn-]")].map((row) => row.getAttribute("data-testid"));
 
-		it("shows the message being steered as steering, in place, with Delete and no second Steer", async () => {
+		it("shows the message being steered in the running turn, with Delete and no second Steer", async () => {
 			cloudMocks.listChatEvents.mockResolvedValue(page(steering));
 			mount();
-			await waitFor(() => expect(statusOf("turn-mine")).toBe("Steering into the running turn…"));
-			expect(rowOrder()).toEqual(["queued-message-turn-mine", "queued-message-turn-also"]);
-			expect(within(row()!).queryByRole("button", { name: "Steer this queued message into the running turn" })).not.toBeInTheDocument();
-			expect(deleteButton()).toBeEnabled();
-			expect(statusOf("turn-also")).toBeUndefined();
+			await waitFor(() => expect(steer()).toHaveTextContent(/mine, later.*Steering$/));
+			expect(rowOrder()).toEqual(["queued-message-turn-also"]);
+			expect(within(steer()!).queryByRole("button", { name: "Steer this queued message into the running turn" })).not.toBeInTheDocument();
+			expect(deleteSteer()).toBeEnabled();
 		});
 
 		// (a) The agent had not taken it: the delete withdraws the steer and the
@@ -121,16 +121,16 @@ describe("Delete on a Cloud chat's queue", () => {
 			let answer: (value: unknown) => void = () => undefined;
 			cloudMocks.deleteQueuedMessage.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
 			const view = mount();
-			await waitFor(() => expect(statusOf("turn-mine")).toBe("Steering into the running turn…"));
-			await userEvent.click(deleteButton());
-			await waitFor(() => expect(statusOf("turn-mine")).toBe("Deleting…"));
-			expect(deleteButton()).toBeDisabled();
+			await waitFor(() => expect(steer()).toHaveTextContent(/mine, later.*Steering$/));
+			await userEvent.click(deleteSteer());
+			await waitFor(() => expect(steer()).toHaveTextContent(/Deleting…$/));
+			expect(deleteSteer()).toBeDisabled();
 			const ended = [...steering,
 				at(7, "chat.turn_steer_failed", { ...requested.payload, error: "The message was deleted before the agent took the steer.", deleteRequested: true }),
 				at(8, "chat.turn_interrupted", { turnId: "turn-mine", attempt: 0, reason: "deleted" })];
 			cloudMocks.listChatEvents.mockResolvedValue(page(ended));
 			answer({ ok: true });
-			await waitFor(() => expect(row()).not.toBeInTheDocument());
+			await waitFor(() => expect(steer()).not.toBeInTheDocument());
 			expect(rowOrder()).toEqual(["queued-message-turn-also"]);
 			view.unmount();
 			mount();
@@ -150,9 +150,9 @@ describe("Delete on a Cloud chat's queue", () => {
 				return { ok: true, pending: true };
 			});
 			const view = mount();
-			await waitFor(() => expect(statusOf("turn-mine")).toBe("Steering into the running turn…"));
-			await userEvent.click(deleteButton());
-			await waitFor(() => expect(row()).not.toBeInTheDocument(), { timeout: 4000 });
+			await waitFor(() => expect(steer()).toHaveTextContent(/mine, later.*Steering$/));
+			await userEvent.click(deleteSteer());
+			await waitFor(() => expect(steer()).toHaveTextContent(/before your delete could stop it$/), { timeout: 4000 });
 			const notice = "Not deleted: the agent had already taken this message as a steer into its running turn, so it was delivered.";
 			await waitFor(() => expect(screen.getByText(notice)).toBeInTheDocument(), { timeout: 4000 });
 			expect(screen.getByText("Steered: the agent took it before your delete could stop it")).toBeInTheDocument();
@@ -175,10 +175,10 @@ describe("Delete on a Cloud chat's queue", () => {
 				return { ok: true, pending: true };
 			});
 			mount();
-			await waitFor(() => expect(statusOf("turn-mine")).toBe("Steering into the running turn…"));
+			await waitFor(() => expect(steer()).toHaveTextContent(/mine, later.*Steering$/));
 			cloudMocks.listChatEvents.mockClear();
-			await userEvent.click(deleteButton());
-			await waitFor(() => expect(row()).not.toBeInTheDocument(), { timeout: 4000 });
+			await userEvent.click(deleteSteer());
+			await waitFor(() => expect(steer()).toHaveTextContent(/before your delete could stop it$/), { timeout: 4000 });
 			const reads = cloudMocks.listChatEvents.mock.calls.map(([, , options]) => options as { after?: number } | undefined);
 			expect(reads.length).toBeGreaterThan(0);
 			expect(reads.filter((options) => options?.after === 0)).toEqual([]);
@@ -188,8 +188,8 @@ describe("Delete on a Cloud chat's queue", () => {
 			cloudMocks.listChatEvents.mockResolvedValue(page(steering));
 			cloudMocks.deleteQueuedMessage.mockRejectedValue(new CloudCpError("The agent already took this message.", { status: 409, code: "ALREADY_STEERED" }));
 			mount();
-			await waitFor(() => expect(row()).toBeInTheDocument());
-			await userEvent.click(deleteButton());
+			await waitFor(() => expect(steer()).toBeInTheDocument());
+			await userEvent.click(deleteSteer());
 			const notice = "Not deleted: the agent had already taken this message as a steer into its running turn, so it was delivered.";
 			await waitFor(() => expect(screen.getAllByText(notice).length).toBeGreaterThan(0));
 		});
@@ -202,11 +202,11 @@ describe("Delete on a Cloud chat's queue", () => {
 				return { ok: true };
 			});
 			mount();
-			await waitFor(() => expect(statusOf("turn-mine")).toBe("Steering into the running turn…"));
+			await waitFor(() => expect(steer()).toHaveTextContent(/mine, later.*Steering$/));
 			await userEvent.click(within(screen.getByTestId("queued-message-turn-also")).getByRole("button", { name: "Delete queued message" }));
 			expect(cloudMocks.deleteQueuedMessage).toHaveBeenCalledWith("org-1", session.id, "turn-also");
-			await waitFor(() => expect(rowOrder()).toEqual(["queued-message-turn-mine"]));
-			expect(statusOf("turn-mine")).toBe("Steering into the running turn…");
+			await waitFor(() => expect(rowOrder()).toEqual([]));
+			expect(steer()).toHaveTextContent(/Steering$/);
 		});
 	});
 });

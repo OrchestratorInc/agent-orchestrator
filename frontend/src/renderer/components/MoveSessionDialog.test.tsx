@@ -15,7 +15,7 @@ type PostReply = Reply | (() => Reply);
 
 const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 	daemon: {
-		posts: {} as Record<string, PostReply>, repo: "", preview: {} as Reply, transcript: {} as Reply, targets: {} as Reply, agents: [] as unknown[],
+		posts: {} as Record<string, PostReply>, repo: "", preview: {} as Reply, artifacts: {} as Reply, transcript: {} as Reply, targets: {} as Reply, agents: [] as unknown[],
 		localProjects: [] as { id: string }[], postCalls: [] as { path: string; body: unknown }[], defaultBranch: "main",
 		// The host each daemon client was asked for: undefined or "local" for this computer.
 		hosts: [] as (string | undefined)[],
@@ -25,10 +25,10 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 	uploadCloudTranscript: vi.fn(),
 	navigate: vi.fn(),
 	cloud: {
-		features: [] as string[], projects: [] as unknown[], sessions: [] as unknown[], createSession: vi.fn(), signedIn: true, connections: [] as unknown[],
+		features: [] as string[], keepsArtifacts: false, projects: [] as unknown[], sessions: [] as unknown[], createSession: vi.fn(), signedIn: true, connections: [] as unknown[],
 		// The signed-in organization (null while it loads) and account.
 		orgId: "org-1" as string | null, userId: "user-1",
-		previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
+		getSessionStart: vi.fn(), previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
 		// The organization's GitHub App: its installations and the repositories they grant.
 		installations: [] as unknown[], appRepos: [] as unknown[],
 		listGitHubInstallations: vi.fn(), listGitHubRepositories: vi.fn(), createGitHubProject: vi.fn(), listProjects: vi.fn(),
@@ -45,6 +45,8 @@ vi.mock("../lib/host-clients", () => ({
 		GET: vi.fn(async (path: string) =>
 			path === "/api/v1/sessions/{sessionId}/move/preview"
 				? daemon.preview
+				: path === "/api/v1/sessions/{sessionId}/move/artifacts"
+				? daemon.artifacts
 				: path === "/api/v1/sessions/{sessionId}/move/transcript"
 					? daemon.transcript
 					: path === "/api/v1/sessions/move/targets"
@@ -65,7 +67,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 }));
 vi.mock("../lib/cloud-attachments", () => ({ uploadCloudTranscript }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: cloud.signedIn && cloud.orgId ? { id: cloud.orgId } : undefined }) }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, chatHarnesses: ["claude-code"], selfServeBilling: cloud.selfServeBilling }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, artifacts: cloud.keepsArtifacts, chatHarnesses: ["claude-code"], selfServeBilling: cloud.selfServeBilling }) }));
 vi.mock("../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: cloud.billing, isPending: cloud.billing === undefined, isError: false }) }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: cloud.connections, isPending: false }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
@@ -116,7 +118,7 @@ beforeEach(() => {
 	cloud.listGitHubInstallations.mockImplementation(async () => ({ installations: cloud.installations }));
 	cloud.listGitHubRepositories.mockImplementation(async () => ({ items: cloud.appRepos, page: { hasMore: false } }));
 	cloud.listProjects.mockImplementation(async () => ({ items: [], page: { hasMore: false } }));
-	for (const fn of [cloud.previewSessionMove, cloud.exportSessionMove, cloud.getSessionMoveExport, cloud.restartSessionAgent, cloud.deleteSession]) fn.mockReset();
+	for (const fn of [cloud.getSessionStart, cloud.previewSessionMove, cloud.exportSessionMove, cloud.getSessionMoveExport, cloud.restartSessionAgent, cloud.deleteSession]) fn.mockReset();
 	daemon.agents = [];
 	daemon.localProjects = [];
 	daemon.postCalls = [];
@@ -132,6 +134,7 @@ beforeEach(() => {
 	useUnsettledMoveStore.getState().set(":app-1", undefined);
 	useUnsettledMoveStore.getState().set("box-a:app-1", undefined);
 	cloud.features = ["session.branch"];
+	cloud.keepsArtifacts = false;
 	cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/Acme/App" }];
 	cloud.sessions = [];
 	daemon.repo = "git@github.com:acme/app.git";
@@ -332,6 +335,7 @@ it("keeps the agent here stopped while Cloud does not answer, and Try again fini
 });
 
 it.each([
+	["a repository's work is on a branch that is not checked out", () => { daemon.preview = { error: { code: "MOVE_WRONG_BRANCH", message: "acme/docs: raw", details: { branch: "ao/work", repository: "github.com/acme/docs" } } }; }, "acme/docs: The branch ao/work has commits that aren't on GitHub, and it isn't checked out, so the move would leave them behind. Switch to it or push it, then try again."],
 	["the worktree cannot move", () => { daemon.preview = { error: { code: "MOVE_LFS", message: "The move includes Git LFS files, which cannot move yet." } }; }, "The move includes Git LFS files, which cannot move yet."],
 	["AO Cloud cannot start a session on a branch", () => { cloud.features = []; }, "Needs a newer Orchestrator Cloud."],
 	["no Cloud project has the repository and it is not on GitHub", () => { daemon.repo = "https://gitlab.com/acme/app"; }, "Orchestrator Cloud has no project for this repository."],
@@ -398,6 +402,7 @@ it("finishes a move whose Cloud create went unanswered after the dialog was clos
 	const user = userEvent.setup();
 	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/Orchestrator Cloud did not answer/)).toBeTruthy();
+	expect(useUnsettledMoveStore.getState().moves[":app-1"]?.agentWasRunning).toBe(true);
 	await user.click(screen.getByRole("button", { name: "Cancel" }));
 	first.unmount();
 	daemon.postCalls = [];
@@ -571,6 +576,58 @@ it("asks to install the GitHub App on a repository it does not reach, and moves 
 	expect(daemon.postCalls).toEqual([]);
 });
 
+describe("a session of several repositories", () => {
+	const preview = {
+		branch: "feat/x", changes: [{ path: "README.md", status: "modified", repository: "backend" }],
+		repositories: [
+			{ repoKey: "github.com/acme/web", url: "https://github.com/acme/web", directory: "web", main: true },
+			{ repoKey: "github.com/other/api", url: "https://github.com/other/api", directory: "backend", changed: true },
+		],
+	};
+	const web = { githubRepositoryId: "1", fullName: "acme/web", htmlUrl: "https://github.com/acme/web", private: true, defaultBranch: "main" };
+	const api = { githubRepositoryId: "2", fullName: "other/api", htmlUrl: "https://github.com/other/api", private: true, defaultBranch: "main" };
+
+	beforeEach(() => {
+		cloud.features = ["session.branch", "session.repositories"];
+		cloud.installations = [appInstallation];
+		cloud.appRepos = [web, api];
+		daemon.preview = { data: preview };
+		cloud.projects = [{ id: "web-only", displayName: "web", repositoryUrl: "https://github.com/acme/web", config: {} }];
+		cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+		cloud.getSessionStart.mockResolvedValue({ state: "placed" });
+		cloud.createGitHubProject.mockResolvedValue({ project: { id: "cloud-both" } });
+		const exported = moveReplies["/api/v1/sessions/{sessionId}/move/export"].data;
+		daemon.posts = {
+			...moveReplies,
+			"/api/v1/sessions/{sessionId}/move/export": { data: { ...exported, manifest: { ...exported.manifest, repositories: preview.repositories.map((repo) => ({ ...repo, tip: "a".repeat(40) })) } } },
+		};
+	});
+
+	it("says they move together and into a new Cloud project with all of them, never one that has only some", async () => {
+		renderDialog();
+		const user = userEvent.setup();
+		expect(await screen.findByText("Its repositories move together: acme/web and other/api.")).toBeTruthy();
+		expect(screen.getByText("The folder backend is named api in the cloud, after its repository.")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-both", "cloud-9"));
+		expect(cloud.createGitHubProject.mock.calls[0][1]).toMatchObject({
+			githubRepositoryId: "2", config: { layout: "workspace", repos: [{ url: "https://github.com/acme/web" }] },
+		});
+		expect(cloud.createSession.mock.calls[0][1].repositories).toHaveLength(2);
+	});
+
+	it.each([
+		["the GitHub App cannot reach one of them", () => { cloud.appRepos = [web]; }, /can't reach other\/api yet/],
+		["Orchestrator Cloud predates them", () => { cloud.features = ["session.branch"]; }, "This session has several repositories. Moving it needs a newer Orchestrator Cloud."],
+	])("moves nothing and says why when %s", async (_, setup, message) => {
+		setup();
+		renderDialog();
+		expect(await screen.findByText(message)).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Move to cloud" })?.hasAttribute("disabled") ?? true).toBe(true);
+		expect(daemon.postCalls).toEqual([]);
+	});
+});
+
 it("asks to connect GitHub when the organization has not connected it", async () => {
 	daemon.repo = "git@github.com:acme/other.git";
 	renderDialog();
@@ -671,6 +728,37 @@ it("says before and after the move that the artifact files stay here", async () 
 	expect(navigate).not.toHaveBeenCalled();
 	await user.click(screen.getByRole("button", { name: /^Open in / }));
 	expect(openArtifacts).toHaveBeenCalledWith({ sessionId: "app-1", targetId: "file-manager" });
+});
+
+it("copies the artifact files to a Cloud that takes them, and names the ones that stayed", async () => {
+	cloud.features = ["session.branch", "session.artifactImport"];
+	daemon.artifacts = { data: { files: [{ path: "report.html", size: 5, registered: true }, { path: "clip.mp4", size: 1024 * 1024 }] } };
+	daemon.posts = moveReplies;
+	daemon.preview = { data: { branch: "feat/x", changes: [], artifacts: { files: 2, bytes: 1024 * 1024 + 5 } } };
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	const upload = vi.spyOn(aoBridge.cloudMove, "uploadArtifacts").mockImplementation(async ({ importId }) => ({ importId, left: [{ path: "clip.mp4", size: 1024 * 1024, reason: "too_large" }] }));
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("2 artifact files (1.0 MB) are copied to the cloud with it.")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("1 artifact file (1.0 MB) stayed on this computer.")).toBeTruthy();
+	expect(screen.getByText("clip.mp4")).toBeTruthy();
+	expect(upload).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "app-1", orgId: "org-1", account: "user-1", baseUrl: "http://cp.test", files: (daemon.artifacts.data as { files: unknown }).files }));
+	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ artifactImportId: upload.mock.calls[0]![0].importId });
+});
+
+it("shows the copy of a file made after the preview, and uploads it under the recorded move's id", async () => {
+	cloud.features = ["session.branch", "session.artifactImport"];
+	daemon.artifacts = { data: { files: [{ path: "late.html", size: 5 }] } };
+	const exportPath = "/api/v1/sessions/{sessionId}/move/export";
+	daemon.posts = { ...moveReplies, [exportPath]: { data: { ...moveReplies[exportPath].data, artifacts: { files: 1, bytes: 5 } } } };
+	daemon.preview = { data: { branch: "feat/x", changes: [], artifacts: { files: 0, bytes: 0 } } };
+	const upload = vi.spyOn(aoBridge.cloudMove, "uploadArtifacts").mockImplementation(() => new Promise(() => {}));
+	renderDialog({ ...session, moveStarted: "m-recorded" } as WorkspaceSession);
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+	expect(await screen.findByText("Copy its artifact files")).toBeTruthy();
+	await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({ importId: "m-recorded" })));
 });
 
 it("warns before the move when the sidecar folder is over Cloud's upload limit", async () => {
@@ -854,6 +942,40 @@ describe("moving a Cloud session to this computer", () => {
 		daemon.posts = { "/api/v1/sessions/move/import": { data: { session: { id: "local-9" } } } };
 	});
 
+	it("keeps the Cloud session, and says so, when an artifact file did not arrive here", async () => {
+		const files = [{ path: "report.html", size: 5, sha256: "a" }, { path: "clip.mp4", size: 1024 * 1024, sha256: "b" }];
+		const exportedNow = await cloud.exportSessionMove();
+		cloud.exportSessionMove.mockResolvedValue({ ...exportedNow, artifacts: { complete: true, files } });
+		cloud.previewSessionMove.mockResolvedValue({ branch: "feat/login", changes: [], transcript: { bytes: 1, subagents: 0 }, artifacts: { files: 2, bytes: 1024 * 1024 + 5 } });
+		vi.spyOn(aoBridge.cloudMove, "downloadArtifacts").mockResolvedValue({ files: [{ path: "report.html", registered: false }], left: [{ path: "clip.mp4", size: 1024 * 1024, reason: "unreachable" }] });
+		renderHere();
+		const user = userEvent.setup();
+		expect(await screen.findByText("2 files, 1.0 MB")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toContain("1 artifact file (1.0 MB) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the file. clip.mp4"));
+		expect(cloud.deleteSession).not.toHaveBeenCalled();
+	});
+
+	it("says no artifact files came when Cloud did not list them, and keeps the Cloud session", async () => {
+		cloud.keepsArtifacts = true;
+		renderHere();
+		await userEvent.setup().click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			body: expect.stringContaining("didn't list this session's artifact files, so none were copied here. The Cloud session is kept"), durationMs: 0,
+		}));
+		expect(cloud.deleteSession).not.toHaveBeenCalled();
+	});
+
+	it("shows the copy of a file made after the preview", async () => {
+		const exportedNow = await cloud.exportSessionMove();
+		cloud.exportSessionMove.mockResolvedValue({ ...exportedNow, artifacts: { complete: true, files: [{ path: "late.html", size: 5, sha256: "a" }] } });
+		vi.spyOn(aoBridge.cloudMove, "downloadArtifacts").mockImplementation(() => new Promise(() => {}));
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		expect(await screen.findByText("Copy its artifact files")).toBeTruthy();
+	});
+
 	it("shows what moves, then opens the session here and deletes the Cloud one", async () => {
 		renderHere();
 		const user = userEvent.setup();
@@ -894,6 +1016,106 @@ describe("moving a Cloud session to this computer", () => {
 		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app-new", "local-9"));
 		expect(cloud.exportSessionMove).toHaveBeenCalled();
+	});
+
+	it("clones every repository of a session of several into one workspace, and refuses an older daemon", async () => {
+		cloud.features = ["session.branch", "session.repositories"];
+		const repositories = [
+			{ repoKey: "github.com/acme/app", url: "https://github.com/acme/app", directory: "app", main: true },
+			{ repoKey: "github.com/other/api", url: "https://github.com/other/api", directory: "api" },
+		];
+		cloud.previewSessionMove.mockResolvedValue({ branch: "feat/login", changes: [], repositories });
+		daemon.targets = { data: { targets: [] } };
+		const { unmount } = renderHere();
+		expect(await screen.findByText("This session has several repositories. Restart Orchestrator to finish its update, then move the session.")).toBeTruthy();
+		unmount();
+		daemon.targets = { data: { targets: [], repositories: true } };
+		daemon.posts = { "/api/v1/projects/clone": { error: { code: "CLONE_FAILED", message: "other/api could not be cloned." } } };
+		renderHere();
+		const user = userEvent.setup();
+		expect(await screen.findByText("acme/app and other/api")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
+		expect(await screen.findByText("other/api could not be cloned.")).toBeTruthy();
+		expect(daemon.postCalls[0].body).toMatchObject({ remoteUrl: "https://github.com/acme/app", workspaceRemoteUrls: ["https://github.com/other/api"], name: "app" });
+		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { looseFiles: true, repositories: true });
+		expect(cloud.exportSessionMove).not.toHaveBeenCalled();
+	});
+
+	it("names the files a move would delete, and shows them again when they change before it moves", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		cloud.previewSessionMove.mockResolvedValueOnce({ ...preview, looseFiles: { id: "set-1", total: 1, paths: ["PLAN.md"] } });
+		cloud.previewSessionMove.mockResolvedValue({ ...preview, looseFiles: { id: "set-2", total: 102, paths: ["PLAN.md", "notes/"] } });
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		expect(await screen.findByText("1 file or folder is in no repository, so it doesn't move. It is deleted with the Cloud session.")).toBeTruthy();
+		expect(screen.getByText("PLAN.md")).toBeTruthy();
+		expect(cloud.previewSessionMove).toHaveBeenCalledWith("org-1", "cloud-1", { looseFiles: true });
+		await user.click(screen.getByRole("button", { name: "Move to this computer" }));
+		expect(await screen.findByText("The files that would be deleted with the Cloud session changed. Check the list, then try again.")).toBeTruthy();
+		expect(screen.getByText("notes/")).toBeTruthy();
+		expect(screen.getByText("and 100 more")).toBeTruthy();
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-1" });
+		expect(cloud.deleteSession).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "set-2" });
+	});
+
+	it("agrees only to the files it showed, when the preview was read again behind a failed attempt", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		cloud.previewSessionMove.mockImplementation(async (_org: string, _session: string, options: { repositories?: boolean }) =>
+			({ ...preview, looseFiles: options.repositories ? { id: "unseen", total: 2, paths: ["PLAN.md", "unseen.md"] } : { id: "seen", total: 1, paths: ["PLAN.md"] } }));
+		cloud.exportSessionMove.mockImplementationOnce(async () => {
+			cloud.features = ["session.branch", "session.repositories"];
+			throw new CloudCpError("The worker did not answer in time.", { status: 504, code: "WORKER_TIMEOUT" });
+		});
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
+		await user.click(await screen.findByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalledTimes(2));
+		expect(cloud.exportSessionMove).toHaveBeenLastCalledWith("org-1", "cloud-1", { looseFilesId: "seen" });
+	});
+
+	it("stays closable while it reads the changed files again, and reads them again when that fails", async () => {
+		const preview = { branch: "feat/login", changes: [] };
+		let fail: (error: Error) => void = () => undefined;
+		cloud.previewSessionMove.mockResolvedValueOnce({ ...preview, looseFiles: { id: "set-1", total: 1, paths: ["PLAN.md"] } });
+		cloud.previewSessionMove.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+		cloud.previewSessionMove.mockResolvedValue({ ...preview, looseFiles: { id: "set-2", total: 1, paths: ["LATER.md"] } });
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await waitFor(() => expect(cloud.previewSessionMove).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(false));
+		expect(screen.queryByText("PLAN.md")).toBeNull();
+		fail(new CloudCpError("worker offline", { status: 503 }));
+		expect(await screen.findByText("Orchestrator Cloud can't reach this session's sandbox. Try again in a moment.")).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(await screen.findByText("LATER.md")).toBeTruthy();
+		expect(cloud.exportSessionMove).toHaveBeenCalledTimes(1);
+	});
+
+	it("moves into the project the picker shows when the files changed after a clone", async () => {
+		const clone = { projectId: "app-new", name: "app-new", path: "/Users/me/ao/projects/app" };
+		daemon.targets = { data: { targets: [] } };
+		daemon.posts["/api/v1/projects/clone"] = () => {
+			daemon.targets = { data: { targets: [local, clone] } };
+			daemon.localProjects = [{ id: "app-new" }];
+			return { data: { project: { id: "app-new" } } };
+		};
+		cloud.exportSessionMove.mockRejectedValueOnce(new CloudCpError("refused (CP text)", { status: 409, code: "MOVE_LOOSE_FILES" }));
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		expect((await screen.findByRole("combobox", { name: "Project" })).textContent).toContain("app-new");
+		await user.click(screen.getByRole("combobox", { name: "Project" }));
+		await user.click(await screen.findByRole("option", { name: /~\/code\/app/ }));
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
 	});
 
 	it("moves into the cloned project on Try again after a later step fails", async () => {
@@ -1054,6 +1276,26 @@ describe("moving a Cloud session to this computer", () => {
 		expect(cloud.restartSessionAgent).not.toHaveBeenCalled();
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 		expect(Object.values(useUnsettledMoveHereStore.getState().moves)).toEqual([expect.objectContaining({ importUnsettled: true })]);
+	});
+
+	it("tries an unanswered import again in the same project when the projects here changed since", async () => {
+		const imports: PostReply[] = [
+			() => {
+				daemon.localProjects = [{ id: "another" }];
+				return { error: { code: "INTERNAL", message: "lost" }, response: { status: 500 } } as Reply;
+			},
+			{ data: { session: { id: "local-9" } } },
+		];
+		daemon.posts["/api/v1/sessions/move/import"] = () => {
+			const reply = imports.shift()!;
+			return typeof reply === "function" ? reply() : reply;
+		};
+		renderHere();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+		await user.click(await screen.findByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		expect(daemon.postCalls.map((call) => call.path)).toEqual(["/api/v1/sessions/move/import", "/api/v1/sessions/move/import"]);
 	});
 
 	it("saves the import as unsettled before it sends it", async () => {

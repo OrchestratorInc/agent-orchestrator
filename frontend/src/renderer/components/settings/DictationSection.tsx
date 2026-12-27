@@ -296,13 +296,17 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 						setDictationMicrophone(id === "default" ? null : id);
 					}}
 				>
-					<SelectTrigger size="sm" className="w-56" aria-label={t("dictation.microphone")}>
+					<SelectTrigger size="wrap" className="w-56" aria-label={t("dictation.microphone")}>
 						<SelectValue />
 					</SelectTrigger>
 					<SelectContent position="popper" side="bottom" align="end" sideOffset={4} className="max-h-64">
 						<SelectItem value="default">{t("dictation.systemMicrophone")}</SelectItem>
 						{microphones.map((device, index) => (
-							<SelectItem key={device.deviceId} value={device.deviceId}>
+							<SelectItem
+								key={device.deviceId}
+								value={device.deviceId}
+								className="[&>span]:whitespace-normal [&>span]:wrap-anywhere"
+							>
 								{device.label || t("dictation.microphoneN", { number: index + 1 })}
 							</SelectItem>
 						))}
@@ -344,7 +348,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 					}}
 				/>
 			</SettingsRow>
-			<SettingsRow label={t("dictation.compute")} description={compute}>
+			<SettingsRow label={t("dictation.compute")} description={compute} activatesControl={false}>
 				<Button
 					size="sm"
 					variant="outline"

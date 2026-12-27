@@ -17,6 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/devices"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -101,7 +102,6 @@ func TestDevicesAPI_LeaseAndStreamProxy(t *testing.T) {
 	t.Cleanup(hub.Close)
 
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: hub.URL}})
-	svc.SetAvailable(true)
 	if _, err := svc.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,6 @@ func TestDevicesAPI_StatusSaysWhetherADeviceCanBeMade(t *testing.T) {
 	} {
 		svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: tt.provider})
 		t.Cleanup(func() { _ = svc.Shutdown() })
-		svc.SetAvailable(true)
 		srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
 			httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc}, httpd.ControlDeps{}))
 		t.Cleanup(srv.Close)
@@ -258,7 +257,6 @@ func TestDevicesAPI_StatusSaysWhetherADeviceCanBeMade(t *testing.T) {
 
 func TestDevicesAPI_OpenNeedsOptIn(t *testing.T) {
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: "http://127.0.0.1:1"}})
-	svc.SetAvailable(true)
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
 		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
@@ -302,7 +300,6 @@ func TestDevicesAPI_StreamRepeatsOnlyForBrowsers(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: hub.URL}})
-	svc.SetAvailable(true)
 	if _, err := svc.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +378,6 @@ func TestDevicesAPI_PacedInputReplaysTouchSpacing(t *testing.T) {
 	t.Cleanup(hub.Close)
 
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: hub.URL}})
-	svc.SetAvailable(true)
 	if _, err := svc.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -443,66 +439,6 @@ func TestDevicesAPI_PacedInputReplaysTouchSpacing(t *testing.T) {
 	}
 }
 
-// Devices start unavailable on every daemon boot. The desktop app's Developer
-// mode turns them on and off through PUT /devices/availability; while off, the
-// status says so and device work answers DEVICES_UNAVAILABLE.
-func TestDeviceAvailabilityFollowsDeveloperMode(t *testing.T) {
-	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: hubOnlyProvider{hub: "http://127.0.0.1:1"}})
-	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
-		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
-	t.Cleanup(srv.Close)
-
-	do := func(method, path, body string) (int, []byte) {
-		t.Helper()
-		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
-		req.Header.Set("Cookie", "ao_conn=host-password")
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = res.Body.Close() }()
-		raw, _ := io.ReadAll(res.Body)
-		return res.StatusCode, raw
-	}
-	available := func() bool {
-		t.Helper()
-		code, raw := do(http.MethodGet, "/api/v1/devices", "")
-		var st controllers.DeviceStatusResponse
-		if code != http.StatusOK || json.Unmarshal(raw, &st) != nil {
-			t.Fatalf("status = %d %s", code, raw)
-		}
-		return st.Available
-	}
-
-	if available() {
-		t.Fatal("devices available before the desktop turned them on")
-	}
-	if code, raw := do(http.MethodPost, "/api/v1/devices/setup", ""); code != http.StatusConflict || !strings.Contains(string(raw), "DEVICES_UNAVAILABLE") {
-		t.Fatalf("setup while unavailable = %d %s, want 409 DEVICES_UNAVAILABLE", code, raw)
-	}
-	if code, raw := do(http.MethodPut, "/api/v1/devices/availability", `{}`); code != http.StatusBadRequest {
-		t.Fatalf("availability without enabled = %d %s, want 400", code, raw)
-	}
-	if code, raw := do(http.MethodPut, "/api/v1/devices/availability", `{"enabled":true}`); code != http.StatusOK {
-		t.Fatalf("turn on = %d %s", code, raw)
-	}
-	if !available() {
-		t.Fatal("devices not available after turning on")
-	}
-	if code, raw := do(http.MethodPost, "/api/v1/devices/setup", ""); code != http.StatusAccepted {
-		t.Fatalf("setup = %d %s", code, raw)
-	}
-	if code, raw := do(http.MethodPut, "/api/v1/devices/availability", `{"enabled":false}`); code != http.StatusOK {
-		t.Fatalf("turn off = %d %s", code, raw)
-	}
-	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/open", `{"platform":"ios"}`); code != http.StatusConflict || !strings.Contains(string(raw), "DEVICES_UNAVAILABLE") {
-		t.Fatalf("open while unavailable = %d %s, want 409 DEVICES_UNAVAILABLE", code, raw)
-	}
-	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/close", `{}`); code >= 300 {
-		t.Fatalf("close while unavailable = %d %s, want success", code, raw)
-	}
-}
-
 // countingProvider counts the calls that ask the device tools.
 type countingProvider struct {
 	hubOnlyProvider
@@ -524,7 +460,6 @@ func (p countingProvider) List(ctx context.Context) ([]ports.DeviceInfo, error) 
 func TestDeviceStatusSummarySkipsTheDeviceTools(t *testing.T) {
 	asked := &atomic.Int32{}
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: countingProvider{hubOnlyProvider{hub: "http://127.0.0.1:1"}, asked}})
-	svc.SetAvailable(true)
 	if _, err := svc.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +520,6 @@ func (dualProvider) List(context.Context) ([]ports.DeviceInfo, error) {
 // ?platform=, and an agent call without one is refused.
 func TestDevicesAPI_TwoDevicesPerSession(t *testing.T) {
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: dualProvider{}})
-	svc.SetAvailable(true)
 	if _, err := svc.Setup(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +591,6 @@ func (pairingProvider) Pair(context.Context, string, string) (string, error) { r
 // its dialog closes.
 func TestDevicesAPI_WirelessPairing(t *testing.T) {
 	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: pairingProvider{hubOnlyProvider{hub: "http://127.0.0.1:1"}}})
-	svc.SetAvailable(true)
 	t.Cleanup(func() { _ = svc.Shutdown() })
 	if _, err := svc.Setup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -691,5 +624,52 @@ func TestDevicesAPI_WirelessPairing(t *testing.T) {
 	}
 	if code, _ := do(http.MethodGet, path); code != http.StatusNotFound {
 		t.Fatalf("get after cancel = %d, want 404", code)
+	}
+}
+
+// phoneProvider has one connected Android phone.
+type phoneProvider struct{ hubOnlyProvider }
+
+func (phoneProvider) Platforms(context.Context) []ports.DevicePlatformAvailability {
+	return []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Phones: true}}
+}
+func (phoneProvider) List(context.Context) ([]ports.DeviceInfo, error) {
+	return []ports.DeviceInfo{{ID: "PHONE", Name: "Demo phone", Platform: ports.DevicePlatformAndroid, Booted: true, Physical: true}}, nil
+}
+
+// A session's agent gets a connected phone only after a request that is not
+// an agent's opened it: the Device tab's, or a paired phone's.
+func TestDevicesAPI_AgentCannotOpenAPhoneNobodyPicked(t *testing.T) {
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: phoneProvider{}})
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	open := func(header, value string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/sessions/ao-1/device/open", strings.NewReader(`{"deviceId":"PHONE"}`))
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		raw, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(raw)
+	}
+	for header, value := range map[string]string{caller.Header: "ao-1", "X-AO-Browser-Capability": "good"} {
+		if code, raw := open(header, value); code != http.StatusConflict || !strings.Contains(raw, "PHONE_NOT_PICKED") {
+			t.Fatalf("open with %s = %d %s, want 409 PHONE_NOT_PICKED", header, code, raw)
+		}
+	}
+	if code, raw := open("", ""); code != http.StatusOK {
+		t.Fatalf("a person's open = %d %s", code, raw)
+	}
+	if code, raw := open(caller.Header, "ao-1"); code != http.StatusOK || !strings.Contains(raw, "Demo phone") {
+		t.Fatalf("the agent's open after the pick = %d %s", code, raw)
 	}
 }

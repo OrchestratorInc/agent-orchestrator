@@ -265,12 +265,19 @@ func displayAccountField(value string) string {
 	return value
 }
 
+// HarnessSessionUsage summarizes retained sessions for ranking harnesses.
+type HarnessSessionUsage struct {
+	Count      int
+	LastUsedAt time.Time
+}
+
 // AgentReadinessSnapshot is the daemon-owned readiness view for one harness.
 // EffectiveReadiness is always derived when a snapshot is read.
 type AgentReadinessSnapshot struct {
 	ID                 string                         `json:"id"`
 	Label              string                         `json:"label"`
 	CanStopTurn        bool                           `json:"canStopTurn,omitempty"`
+	BuiltIn            bool                           `json:"builtIn,omitempty" description:"The agent is compiled into Orchestrator, so there is no separate CLI to install."`
 	Installation       AgentInstallationObservation   `json:"installation"`
 	Authentication     AgentAuthenticationObservation `json:"authentication"`
 	EffectiveReadiness AgentEffectiveReadiness        `json:"effectiveReadiness" enum:"ready,not_ready,unknown"`

@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
+import { CLOUD_HOST_ID } from "./cloud/mapping";
 
 // Which way each paired machine shows its projects: as projects ("v1") or as
 // Orchestrator V2 orchestrators ("v2"). It is the machine's own setting, set on
@@ -26,7 +27,9 @@ export function parseOrchestratorMode(value: unknown): OrchestratorMode | undefi
 	return value === "v2" ? "v2" : value === "v1" ? "v1" : undefined;
 }
 
+/** Orchestrator Cloud sets the mode per project, and only its V2 projects carry an identity to show (cloud/mapping.ts). */
 export function orchestratorModeFor(hostId: string | null | undefined): OrchestratorMode {
+	if (hostId === CLOUD_HOST_ID) return "v2";
 	return (hostId && modes.get(hostId)) || "v1";
 }
 
@@ -108,7 +111,7 @@ async function readSavedModes(): Promise<void> {
 	}
 }
 
-/** The machine's mode, re-rendering when it changes. "v1" for no machine and for Orchestrator Cloud. */
+/** The machine's mode, re-rendering when it changes. "v1" for no machine. */
 export function useOrchestratorMode(hostId: string | null | undefined): OrchestratorMode {
 	useSyncExternalStore(subscribe, () => version, () => version);
 	return orchestratorModeFor(hostId);

@@ -253,6 +253,30 @@ func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 		t.Fatalf("an identity edit is a V2 use; orchestrator id = %+v, %v", edited.Project.Identity, err)
 	}
 	orchestratorID := edited.Project.Identity.OrchestratorID
+	templated, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Keep my PR review queue clear."), ObjectiveTemplate: ptr("pr-reviewer")})
+	wantRules, _ := domain.OrchestratorObjectiveTemplateRules("pr-reviewer")
+	if err != nil || templated.Identity.ObjectiveTemplate != "pr-reviewer" || templated.Identity.ObjectiveRules != wantRules || templated.Identity.PRWatch != domain.OrchestratorObjectiveTemplateNeedsPRWatch("pr-reviewer") {
+		t.Fatalf("identity after picking a template = %+v, %v; want the template's rules", templated.Identity, err)
+	}
+	cleared, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr(""), ObjectiveTemplate: ptr("pr-reviewer")})
+	if err != nil || cleared.Identity.Objective != "" || cleared.Identity.ObjectiveTemplate != "" || cleared.Identity.ObjectiveRules != "" || cleared.Identity.PRWatch {
+		t.Fatalf("identity after clearing the objective = %+v, %v; want nothing from the template", cleared.Identity, err)
+	}
+	if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Keep CI green.")}); err != nil {
+		t.Fatal(err)
+	}
+	// The same words taking a ready objective get its morning brief in place of the daily check.
+	if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Keep CI green."), ObjectiveTemplate: ptr("pr-reviewer")}); err != nil {
+		t.Fatal(err)
+	}
+	if row, _, err := f.store.GetProject(ctx, "web"); err != nil || len(row.Config.Routines) != 1 || row.Config.Routines[0].Name != domain.MorningBriefRoutineName {
+		t.Fatalf("routines after a template for the same words = %+v, %v; want its morning brief", row.Config.Routines, err)
+	}
+	for _, objective := range []string{"Keep CI green!", "Keep CI green."} {
+		if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr(objective)}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Color: ptr("Green")})
 	wantCode(t, err, "INVALID_ORCHESTRATOR_IDENTITY")
 	_, err = f.mgr.SetIdentity(ctx, "web2", project.SetIdentityInput{Name: ptr("OPS")})
@@ -712,12 +736,21 @@ func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
 	if err != nil || len(row.Config.Routines) != 1 || !row.Config.Routines[0].ObjectiveManaged {
 		t.Fatalf("brief = %+v, %v", row.Config.Routines, err)
 	}
+	// General's settings, read before the objective changes and saved after.
+	stale := row.Config
 	if got := set(project.SetIdentityInput{Objective: ptr("B")}); got.PRWatch || got.ObjectiveRules != "" {
 		t.Fatalf("after an objective edit = %+v", got)
 	}
 	row, _, err = f.store.GetProject(ctx, "web")
 	if err != nil || len(row.Config.Routines) != 0 {
 		t.Fatalf("old brief = %+v, %v", row.Config.Routines, err)
+	}
+	if _, err := f.mgr.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: row.DisplayName, Config: stale}); err != nil {
+		t.Fatal(err)
+	}
+	row, _, err = f.store.GetProject(ctx, "web")
+	if err != nil || len(row.Config.Routines) != 0 {
+		t.Fatalf("a settings save prepared before the objective changed brought back = %+v, %v", row.Config.Routines, err)
 	}
 	if got := set(project.SetIdentityInput{ObjectiveRules: ptr("- b")}); got.ObjectiveRules != "- b" {
 		t.Fatalf("after the rules were rewritten = %+v", got)

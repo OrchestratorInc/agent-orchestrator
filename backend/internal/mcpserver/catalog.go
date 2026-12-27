@@ -101,6 +101,16 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	if args == nil {
 		args = map[string]any{}
 	}
+	var unsupported string
+	switch t.name {
+	case "session_spawn", "subagent_start", "session_switch", "session_restore", "review_trigger", "automation_create", "automation_update":
+		for _, name := range []string{"agent", "harness", "model", "effort", "reasoningEffort", "account", "accountId", "agentAccountId"} {
+			if value := args[name]; value != nil && value != "" && t.props[name] == nil {
+				unsupported = name
+				break
+			}
+		}
+	}
 	for name, value := range args {
 		prop, declared := t.props[name].(map[string]any)
 		if !declared || value == nil {
@@ -146,6 +156,9 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	}
 	if t.notSelf && args["sessionId"] == s.cfg.callerSession() {
 		return mcpToolError(errors.New("sessionId is this session; this tool acts on another session"))
+	}
+	if unsupported != "" {
+		return mcpToolError(errors.Errorf("%s does not take %s. Check the tool's input fields before retrying", t.name, unsupported))
 	}
 	if t.act && !t.ungated {
 		gate := (*server).requireFullAccess
@@ -349,7 +362,7 @@ func each(value any, pick func(map[string]any) map[string]any) []any {
 }
 
 func sessionSummary(session map[string]any) map[string]any {
-	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
+	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "modelPending", "effort", "projectId", "branch",
 		"isTerminated", "provisionState", "provisionError", "lastTurnError", "lastEventAt")
 	if readiness, _ := session["statusReadiness"].(string); readiness != "" && readiness != "ready" {
 		out["statusReadiness"] = readiness
@@ -673,22 +686,23 @@ var catalog = []catalogTool{
 			"Pass requestId, so that a retry of this call does not start a second session. " +
 			"The project, agent and model default to this session's project and that project's settings.",
 		props: map[string]any{
-			"prompt":      stringProp("The task, as a complete brief."),
-			"projectId":   stringProp("Project id. Defaults to this session's project."),
-			"kind":        enumProp("Defaults to worker.", "worker", "orchestrator"),
-			"harness":     stringProp("Agent id from capabilities. Defaults to the project's agent for the kind."),
-			"model":       stringProp("Model id from agent_models."),
-			"effort":      stringProp("Reasoning effort, when the agent has one."),
-			"mode":        enumProp("Interface. Defaults to the project's setting.", "chat", "tui"),
-			"branch":      stringProp("Branch name for the session."),
-			"baseBranch":  stringProp("Branch to start from. Defaults to the project's default branch."),
-			"displayName": stringProp("Name shown in the sidebar."),
-			"requestId":   requestIDProp,
+			"prompt":           stringProp("The task, as a complete brief."),
+			"projectId":        stringProp("Project id. Defaults to this session's project."),
+			"kind":             enumProp("Defaults to worker.", "worker", "orchestrator"),
+			"harness":          stringProp("Agent id from capabilities. Defaults to the project's agent for the kind."),
+			"model":            stringProp("Model id from agent_models."),
+			"effort":           stringProp("Reasoning effort, when the agent has one."),
+			"mode":             enumProp("Interface. Defaults to the project's setting.", "chat", "tui"),
+			"branch":           stringProp("Branch name for the session."),
+			"baseBranch":       stringProp("Branch to start from. Defaults to the project's default branch."),
+			"displayName":      stringProp("Name shown in the sidebar."),
+			"browserTemporary": map[string]any{"type": "boolean", "description": "true starts its browser signed out and separate from every other session, for example to test as a second customer. Omit it when the task needs the user's sign-ins."},
+			"requestId":        requestIDProp,
 		},
 		required: []string{"prompt"},
 		call:     callSessionSpawn,
 	},
-	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent. The agent reads it as its next instruction.", true,
+	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent on this machine. The agent reads it as its next instruction. For a session on another of the user's machines, run ao send --host instead.", true,
 		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
@@ -717,15 +731,18 @@ var catalog = []catalogTool{
 		required: []string{"sessionId"},
 		call:     callSessionFork,
 	},
-	otherSession(routed("session_switch", "Switch a session's agent", "Moves a session to another coding agent. The conversation continues there.", true,
-		map[string]any{
+	{
+		name: "session_switch", title: "Switch a session's agent", act: true, notSelf: true,
+		desc: "Moves a session to another coding agent. The conversation continues there.",
+		props: map[string]any{
 			"sessionId": otherSessionProp,
 			"harness":   stringProp("Agent id to switch to. It must differ from the session's current agent."),
 			"model":     stringProp("Model id for the new agent."),
 			"effort":    stringProp("Reasoning effort for the new agent."),
-		}, []string{"sessionId", "harness"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/provider-switch", rename: map[string]string{"harness": "targetHarness"},
-			pick: func(m map[string]any) any { return keep(m, "status", "warnings", "settingsUpdated", "stoppedTurn") }})),
+		},
+		required: []string{"sessionId", "harness"},
+		call:     callSessionSwitch,
+	},
 	{
 		name: "pending_respond", title: "Answer a pending request", act: true, notSelf: true,
 		desc: "Answers an approval or a question from pending_list. For an approval, give one of its decision ids. " +

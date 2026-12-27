@@ -15,6 +15,8 @@ describe("workingPhrase", () => {
 		expect(workingPhrase({ kind: "command", icon: "commit" }, "x")).toBe("saving");
 		expect(workingPhrase({ kind: "command", icon: "pr", verb: "Opening a pull request" }, "x")).toBe("openingPr");
 		expect(workingPhrase({ kind: "command", icon: "pr", verb: "Reading PR" }, "x")).toBe("working");
+		expect(workingPhrase({ kind: "command", icon: "pr", verb: "Opened a pull request" }, "x")).toBe("openingPr");
+		expect(workingPhrase({ kind: "command", icon: "commit", verb: "Viewing recent commits" }, "x")).toBe("reading");
 		expect(workingPhrase({ kind: "mcp_tool", icon: "web" }, "x")).toBe("web");
 		expect(workingPhrase({ kind: "command", icon: "wait" }, "x")).toBe("waiting");
 		expect(workingPhrase({ kind: "command", icon: "run" }, "x")).toBe("working");

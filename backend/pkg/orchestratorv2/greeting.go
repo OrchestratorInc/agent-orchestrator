@@ -53,9 +53,9 @@ func Greeting(in GreetingInput) string {
 		return b.String()
 	}
 	if objective != "" {
-		b.WriteString("4. Then ask what to do first with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete first task toward your objective that you could start right away in your repos. Keep each option short.\n")
+		b.WriteString("4. Then ask what to do first with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it), not in plain text: one question with 2 to 4 options, each a concrete first task toward your objective that you could start right away in your repos. Keep each option short.\n")
 	} else {
-		b.WriteString("4. Then ask what you should work toward with your ask-the-user question tool (for example AskUserQuestion), not in plain text: one question with 2 to 4 options, each a concrete kind of work you could take on in your repos. Keep each option short.\n")
+		b.WriteString("4. Then ask what you should work toward with your ask-the-user question tool (the ao tool server's ask_user, or your own, such as AskUserQuestion, if you do not have it), not in plain text: one question with 2 to 4 options, each a concrete kind of work you could take on in your repos. Keep each option short.\n")
 	}
 	b.WriteString("5. If you have no question tool, or it is unavailable or fails, end your message with the options as a short numbered list instead. " +
 		"Never ask the user to pick, or say you are waiting for their pick, unless the options are shown in your question or your list.\n\n")

@@ -160,7 +160,7 @@ export async function resolveShareFile(dataDir: string, sessionId: unknown, relP
 		throw new CloudShareError("file_missing", "The file is no longer available.");
 	}
 	const relative = path.relative(realRoot, realFile);
-	if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+	if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
 		throw new CloudShareError("invalid_file", "Only files in the session's artifacts folder can be shared.");
 	}
 	const segments = relative.split(path.sep);
@@ -639,7 +639,7 @@ export async function clearShareSnapshots(snapshotDir: string): Promise<void> {
  * file's device and inode with the resolved ones refuses a folder on the way
  * swapped for a symlink, which O_NOFOLLOW does not see.
  */
-async function openResolved(file: ResolvedShareFile): Promise<fs.FileHandle> {
+export async function openResolved(file: ResolvedShareFile): Promise<fs.FileHandle> {
 	const handle = await fs.open(file.realPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
 	try {
 		const stat = await handle.stat();

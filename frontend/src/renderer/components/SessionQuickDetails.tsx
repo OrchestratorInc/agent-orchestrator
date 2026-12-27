@@ -1,8 +1,9 @@
 import { useWorkerLabels } from "./WorkerLabelContext";
+import { opensInMainView, type SessionOpenOptions } from "../lib/session-panel";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CalendarClock,
@@ -23,12 +24,14 @@ import {
 	GitPullRequestDraft,
 	Laptop,
 	List,
+	Monitor,
 	MoreHorizontal,
 	Package,
 	Settings2,
 } from "@/components/app-icons";
-import { useSettings } from "../hooks/useSettings";
-import { useCloudCp } from "../hooks/useCloudCp";
+import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
+import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
@@ -37,21 +40,26 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
+import { prAwaitingChecks, prCanMerge, prChecksBreakdownLabel, prDisplayTitle, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prQuickStatus, prRepositoryFromUrl, prReviewers, prSummaryBlockReason, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
+import { useCloudPRAccess } from "../hooks/useCloudPRDetails";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
-import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { labelForHost } from "../lib/host-clients";
+import { useShellMaybe } from "../lib/shell-context";
+import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
+import { moveKey, useMoveStore } from "../lib/move-runner";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
 import { artifactDragProps, pullRequestDragProps } from "../lib/reference-drag";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import {
+	isOrchestratorSession,
 	sessionDeliverables,
-	sessionWorkspaceReady,
+	sessionIsActive,
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 	type PRState,
@@ -68,9 +76,12 @@ import { useContinueInCloud } from "./cloud-suggestions/ContinueInCloudButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { blockedSentence, prMergeMethod, usePRMerge, usePRMergeAccess, usePRStateChange } from "./PRActions";
 import { SubagentIcon } from "./icons";
+import { subagentsToList, type SubagentEntry } from "./chat/subagent-team";
 import { AgentAvatar } from "./AgentAvatar";
 import { MenuEntries, MenuKitContext, dropdownMenuKit, type MenuEntry } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
+import { QuickSessionControls } from "./SessionInspector";
+import { QuickAccountRow } from "./SessionQuickAccount";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { Button } from "./ui/button";
@@ -125,7 +136,10 @@ export type SessionQuickDetailsProps = {
 	 */
 	botSessions?: WorkspaceSession[];
 	/** Opens one of the bot's sessions from its row. */
-	onOpenSession?: (sessionId: string) => void;
+	onOpenSession?: (sessionId: string, options?: SessionOpenOptions) => void;
+	/** The subagents its chat started, listed under its sessions. */
+	botSubagents?: readonly SubagentEntry[];
+	onOpenSubagent?: (id: string) => void;
 	/** A bot's routines, one line each: its name, then when it runs. A row opens Summary, which says the rest. */
 	botRoutines?: readonly { id: string; name: string; scheduleText: string; paused?: boolean }[];
 };
@@ -150,32 +164,14 @@ function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
  * The Changes row's totals. The workspace compares the branch with where it
  * left its base, which still counts work that has merged since. So once every
  * PR of the session is merged or closed (`shipped`), only what is not
- * committed yet counts; a Cloud session has no such split and keeps its totals.
+ * committed yet counts.
  */
 function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string) {
-	const localEnabled = !orchestrator && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
-	const localQuery = useQuery({
-		...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId),
-		enabled: localEnabled,
-		refetchInterval: false,
+	const filesReady = useSessionFilesReady(session);
+	const { data } = useQuery({
+		...sessionWorkspaceFilesQueryOptions(session.id, undefined, sessionHostId(session, hostId)),
+		enabled: !orchestrator && filesReady,
 	});
-	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
-	const cloudOrgId = session.cloud?.orgId;
-	const cloudQuery = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true,
-		refetchInterval: 5_000,
-		queryFn: () => cloudClient.getWorkspaceReview(cloudOrgId!, session.id),
-	});
-
-	if (session.cloud) {
-		const summary = cloudQuery.data?.summary;
-		return summary
-			? { files: summary.files, additions: summary.additions, deletions: summary.deletions, loaded: true }
-			: { files: 0, additions: 0, deletions: 0, loaded: false };
-	}
-
-	const data: WorkspaceFilesResponse | undefined = localQuery.data;
 	if (!data) {
 		// The session's own list is the whole branch too, so it says nothing here.
 		const fallback = shipped ? [] : (session.changedFiles ?? []);
@@ -220,6 +216,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	onOpenInspectorView,
 	onRequestArchive,
 	heading,
+	botSubagents,
+	onOpenSubagent,
 	botSessions,
 	onOpenSession,
 	botRoutines,
@@ -228,11 +226,15 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const workerLabels = useWorkerLabels();
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
+	// V2 has no Summary tab: the card holds what it had, and has no View all. A bot's card keeps its own.
+	const summaryGone = useOrchestratorV2Cached() && !heading && !botSessions;
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	// Capped like the board's cards; each list expands in place.
 	const [prsExpanded, setPrsExpanded] = useState(false);
 	const [artifactsExpanded, setArtifactsExpanded] = useState(false);
 	const [sessionsExpanded, setSessionsExpanded] = useState(false);
+	const [subagentsExpanded, setSubagentsExpanded] = useState(false);
+	const listedSubagents = useMemo(() => subagentsToList(botSubagents ?? []), [botSubagents]);
 	const [routinesExpanded, setRoutinesExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
@@ -259,6 +261,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		session.cloud ? session.autoInjectCI === true : false,
 		hostId,
 	);
+	const prWrites = useCloudPRAccess(session).writes;
 	const prSummary = (pr: PullRequestFacts) => {
 		const summaries = scmSummary.data?.prs;
 		if (!summaries || summaries.length === 0) return undefined;
@@ -526,8 +529,10 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			    a bot's card holds none, so its name sits right above its rows. */}
 			{connectorsRef ? <div ref={connectorsRef} className={heading ? undefined : "empty:h-7"} data-quick-details-connectors-slot="" /> : null}
 
-			{/* Where it runs, and the move to the other place */}
-			{!orchestrator && !hostId ? <QuickMoveMenu session={session} /> : null}
+			{/* Where it runs, and the moves to the other places */}
+			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
+
+			{summaryGone || botSessions ? <QuickAccountRow hostId={hostId} session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -576,9 +581,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							};
 							const links = prLinkEntries(pr.url, summary);
 							const copies = prCopyEntries(pr.url, summary);
-							// A Cloud PR merges through the control plane, from its card on the provider.
-							return summary && !session.cloud
-								? <QuickPRRow copies={copies} facts={pr} hostId={hostId} key={pr.url || pr.number} links={links} pr={summary} row={row} sessionId={session.id} />
+							return summary && prWrites
+								? <QuickPRRow cloud={session.cloud} copies={copies} facts={pr} hostId={hostId} key={pr.url || pr.number} links={links} pr={summary} row={row} sessionId={session.id} />
 								: <QuickRow {...row} key={pr.url || pr.number} menuEntries={[...links, { kind: "separator", id: "pr-copy-sep" }, ...copies]} />;
 						})}
 						{limitedPrs.hiddenCount > 0 ? (
@@ -596,7 +600,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{botSessions ? null : artifactsSection}
 
 			{/* Quick Inspector links */}
-			{botSessions && botSessions.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
+			{(botSessions || summaryGone) && (botSessions?.length ?? 0) === 0 && listedSubagents.length === 0 && !subagentsAvailable && !showReviews ? null : <div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />}
 			<div className="flex flex-col gap-0.5">
 				{botSessions?.length ? (
 					<>
@@ -615,24 +619,39 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: <span aria-hidden="true" className="size-icon-sm shrink-0" />}
 								key={botSession.id}
 								label={botSession.title || botSession.id}
-								onClick={() => onOpenSession?.(botSession.id)}
+								onClick={(event) => (opensInMainView(event) ? onOpenSession?.(botSession.id, { mainView: true }) : onOpenSession?.(botSession.id))}
 								testId="quick-details-bot-session"
 							/>
 						))}
 						{botSessions.length > BOT_SESSION_LIMIT ? (
-							// A row like the sessions above it: the chevron sits in their icon column.
-							<button
-								aria-expanded={sessionsExpanded}
-								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-								data-testid="quick-details-session-overflow-toggle"
-								onClick={() => setSessionsExpanded((current) => !current)}
-								type="button"
-							>
-								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", sessionsExpanded && "rotate-180")} />
-								<span className="truncate">{sessionsExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							<QuickShowMore expanded={sessionsExpanded} onToggle={() => setSessionsExpanded((current) => !current)} testId="quick-details-session-overflow-toggle" />
 						) : null}
-						{subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
+						{listedSubagents.length > 0 || subagentsAvailable || showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
+					</>
+				) : null}
+				{listedSubagents.length > 0 ? (
+					<>
+						<QuickRow
+							arrow
+							icon={<SubagentIcon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
+							label={t("inspector.subagents")}
+							muted
+							onClick={() => jumpTo("summary")}
+							testId="quick-details-link-bot-subagents"
+						/>
+						{(subagentsExpanded ? listedSubagents : listedSubagents.slice(0, BOT_SESSION_LIMIT)).map((agent) => (
+							<QuickRow
+								icon={<AgentAvatar className="size-icon-sm shrink-0" decorative provider={agent.harness ?? "claude-code"} />}
+								key={agent.id}
+								label={agent.title}
+								onClick={() => onOpenSubagent?.(agent.id)}
+								testId="quick-details-bot-subagent"
+							/>
+						))}
+						{listedSubagents.length > BOT_SESSION_LIMIT ? (
+							<QuickShowMore expanded={subagentsExpanded} onToggle={() => setSubagentsExpanded((current) => !current)} testId="quick-details-subagent-overflow-toggle" />
+						) : null}
+						{showReviews ? <div className="mx-2 my-1 border-t border-border" /> : null}
 					</>
 				) : null}
 				{showReviews ? (
@@ -653,7 +672,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					/>
 				) : null}
 				{/* A bot's card opens Summary from its Sessions row. */}
-				{botSessions ? null : <QuickRow
+				{botSessions || summaryGone ? null : <QuickRow
 					icon={<List aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />}
 					label={t("quickDetails.viewAll")}
 					muted
@@ -661,6 +680,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					testId="quick-details-link-summary"
 				/>}
 			</div>
+			{summaryGone ? <QuickSessionControls frame={QuickControlsDisclosure} hostId={hostId} session={session} /> : null}
 			{botRoutines?.length ? (
 				<>
 					<div className="mx-2 my-1.5 border-t border-border" />
@@ -685,7 +705,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
-							<button
+							<Pressable
 								aria-expanded={routinesExpanded}
 								className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 								data-testid="quick-details-routine-overflow-toggle"
@@ -694,7 +714,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", routinesExpanded && "rotate-180")} />
 								<span className="truncate">{routinesExpanded ? t("shell.showLess") : t("shell.showMore")}</span>
-							</button>
+							</Pressable>
 						) : null}
 					</div>
 				</>
@@ -705,13 +725,15 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 });
 
 /**
- * Where the session runs, This computer or Cloud, as a menu of the two places
- * with the current one checked. Picking the other place opens the move dialog, which
- * says what moves and, signed out of Orchestrator Cloud, offers the sign-in
- * there: the menu itself never opens the browser. Shown only while that move
- * is offered. On a project where nobody has tried Cloud yet on this device, a
- * local session's icon wears a blue notification dot on its corner until the
- * menu or a move is opened.
+ * Where the session runs, as a menu of the places it can move to: This computer,
+ * Cloud, then each connected computer with a project for its repository, the
+ * current place checked. A Cloud move opens the move dialog, which says what moves
+ * and, signed out of Orchestrator Cloud, offers the sign-in there: the menu itself
+ * never opens the browser. A computer move is the session menu's Move to, its
+ * progress and failures in the session's banner. Shown only while a move is
+ * offered. On a project where nobody has tried Cloud yet on this device, a
+ * session offered Cloud wears a blue notification dot on its icon's corner until
+ * the menu or a move is opened.
  */
 function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
@@ -719,15 +741,33 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 	const toHere = useContinueHere(session);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
 	const cloudTried = useCloudTried(session.workspaceId);
-	const available = session.cloud ? toHere.available : toCloud.available;
-	if (!available) return null;
-	const place = session.cloud ? "cloud" : "local";
-	const Icon = session.cloud ? Cloud : Laptop;
-	const invite = !session.cloud && !cloudTried;
+	const computerMovable = !session.cloud && !session.movedTo && !session.moveStarted && sessionIsActive(session) && !isOrchestratorSession(session) && session.workspaceId !== STANDALONE_WORKSPACE_ID;
+	const { targets } = useMoveTargets(computerMovable ? session : undefined, { cachedOnly: true });
+	const move = useMoveSession(computerMovable ? session : undefined);
+	const moving = useMoveStore((state) => {
+		const phase = state.moves[moveKey(session.hostId, session.id)]?.phase;
+		return phase === "waiting" || phase === "moving";
+	});
+	const computers = move ? targets.filter((target, index) => targets.findIndex((other) => other.hostId === target.hostId) === index) : [];
+	const placeOf = (hostId: string) => (hostId === LOCAL_HOST ? "local" : `host:${hostId}`);
+	const place = session.cloud ? "cloud" : placeOf(session.hostId ?? LOCAL_HOST);
+	const cloudShown = Boolean(session.cloud) || toCloud.available;
+	const localShown = place === "local" || (session.cloud ? toHere.available : computers.some((target) => target.hostId === LOCAL_HOST));
+	const remoteHosts = useShellMaybe()?.remoteHosts;
+	const labelOf = (hostId: string) => remoteHosts?.find((host) => host.hostId === hostId)?.label || labelForHost(hostId) || hostId;
+	const hostLabel = session.hostId ? labelOf(session.hostId) : "";
+	const machines = [
+		...(session.hostId && !session.cloud ? [{ hostId: session.hostId }] : []),
+		...computers.filter((target) => target.hostId !== LOCAL_HOST),
+	];
+	const offered = (cloudShown && place !== "cloud") || (localShown && place !== "local") || machines.some((machine) => placeOf(machine.hostId) !== place);
+	if (!offered) return null;
+	const Icon = session.cloud ? Cloud : session.hostId ? Monitor : Laptop;
+	const invite = cloudShown && !session.cloud && !cloudTried;
 	return (
 		<DropdownMenu
 			onOpenChange={(open) => {
-				if (open) markCloudTried(session.workspaceId);
+				if (open && cloudShown) markCloudTried(session.workspaceId);
 			}}
 		>
 			<DropdownMenuTrigger asChild>
@@ -748,7 +788,7 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 								/>
 							) : null}
 						</span>
-						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : t("shell.orchestratorPreview.thisComputer")}</span>
+						<span className="truncate font-medium">{session.cloud ? t("shell.cloudProjectBadge") : session.hostId ? hostLabel : t("shell.orchestratorPreview.thisComputer")}</span>
 					</span>
 					<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
 				</Pressable>
@@ -757,17 +797,38 @@ function QuickMoveMenu({ session }: { session: WorkspaceSession }) {
 				<DropdownMenuRadioGroup
 					value={place}
 					onValueChange={(value) => {
-						if (value !== place) openMoveSession(session);
+						if (value === place) return;
+						if (value === "cloud" || session.cloud) {
+							openMoveSession(session);
+							return;
+						}
+						const target = computers.find((each) => placeOf(each.hostId) === value);
+						if (target) move?.choose(target);
 					}}
 				>
-					<DropdownMenuRadioItem data-testid="quick-details-move-local" value="local">
-						<Laptop aria-hidden="true" />
-						{t("shell.orchestratorPreview.thisComputer")}
-					</DropdownMenuRadioItem>
-					<DropdownMenuRadioItem data-testid="quick-details-move-cloud" value="cloud">
-						<Cloud aria-hidden="true" />
-						{t("shell.cloudProjectBadge")}
-					</DropdownMenuRadioItem>
+					{localShown ? (
+						<DropdownMenuRadioItem data-testid="quick-details-move-local" disabled={moving && place !== "local"} value="local">
+							<Laptop aria-hidden="true" />
+							{t("shell.orchestratorPreview.thisComputer")}
+						</DropdownMenuRadioItem>
+					) : null}
+					{cloudShown ? (
+						<DropdownMenuRadioItem data-testid="quick-details-move-cloud" disabled={moving && place !== "cloud"} value="cloud">
+							<Cloud aria-hidden="true" />
+							{t("shell.cloudProjectBadge")}
+						</DropdownMenuRadioItem>
+					) : null}
+					{machines.map((machine) => (
+						<DropdownMenuRadioItem
+							data-testid={`quick-details-move-host-${machine.hostId}`}
+							disabled={moving && placeOf(machine.hostId) !== place}
+							key={machine.hostId}
+							value={placeOf(machine.hostId)}
+						>
+							<Monitor aria-hidden="true" />
+							<span className="truncate">{labelOf(machine.hostId)}</span>
+						</DropdownMenuRadioItem>
+					))}
 				</DropdownMenuRadioGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>
@@ -815,6 +876,29 @@ function QuickArtifactPreviewTile({
 				{artifact.name}
 			</span>
 		</Pressable>
+	);
+}
+
+/** The session's controls at the foot of the card, closed until asked for; opens at once. */
+function QuickControlsDisclosure({ title, children }: { title: string; children: ReactNode }) {
+	const [open, setOpen] = useState(false);
+	const Chevron = open ? ChevronDown : ChevronRight;
+	return (
+		<>
+			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
+			<Pressable
+				aria-expanded={open}
+				className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+				data-quick-details-row=""
+				data-testid="quick-details-session-controls-toggle"
+				onClick={() => setOpen((current) => !current)}
+				type="button"
+			>
+				<Chevron aria-hidden="true" className="size-icon-sm shrink-0" />
+				<span className="truncate">{title}</span>
+			</Pressable>
+			{open ? <div className="px-2 pb-1" data-testid="quick-details-session-controls">{children}</div> : null}
+		</>
 	);
 }
 
@@ -1031,7 +1115,8 @@ function QuickChecksRing({ fraction }: { fraction: number }) {
  * Close sits at the end and confirms too. A queued PR is on its way and a
  * stacked layer merges with its stack from the PR tab, so neither shows Merge.
  */
-function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
+function QuickPRRow({ cloud, copies, facts, hostId, links, pr, row, sessionId }: {
+	cloud?: WorkspaceSession["cloud"];
 	copies: MenuEntry[];
 	facts: PullRequestFacts;
 	hostId?: string;
@@ -1044,17 +1129,17 @@ function QuickPRRow({ copies, facts, hostId, links, pr, row, sessionId }: {
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [confirm, setConfirm] = useState<{ kind: "admin"; expectedHeadSha: string } | { kind: "close" } | null>(null);
 	const closeConfirm = () => setConfirm(null);
-	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm);
-	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm);
+	const merge = usePRMerge(pr, sessionId, hostId, closeConfirm, cloud);
+	const { change } = usePRStateChange(pr, sessionId, hostId, closeConfirm, cloud);
 	const busy = merge.isPending || change.isPending;
 	const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
-	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr);
+	const mergeable = pr.state === "open" && facts.stackParent === undefined && !prMergeQueueEntry(pr) && (!cloud || prMergeRoute(pr) === "ao");
 	// Read only for a PR the row could merge.
 	const canMerge = mergeable && prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 	const blockReason = mergeable && !canMerge ? prSummaryBlockReason(pr) : undefined;
 	// Asked only for a blocked GitHub PR, when the row shows, so the menu opens on its final rows.
 	// Bypassing skips checks and reviews, not conflicts, so a conflicting PR never offers it.
-	const { canBypass, loading } = usePRMergeAccess(pr, hostId, mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
+	const { canBypass, loading } = usePRMergeAccess(pr, hostId, !cloud && mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
 	const stateChange = (action: "ready" | "reopen") => () => change.mutate(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
 	const actions: MenuEntry[] = [];
 	// Each merge reads the method last picked for the repository in the PR tab
@@ -1479,8 +1564,7 @@ export function SessionQuickDetailsTrigger({
 	onToggle: () => void;
 }) {
 	const { t } = useTranslation();
-	const { settings } = useSettings(undefined, false);
-	const label = settings?.orchestratorMode === "v2"
+	const label = useOrchestratorV2Cached()
 		? t("quickDetails.label")
 		: t(isOpen ? "quickDetails.close" : "quickDetails.open");
 
@@ -1503,5 +1587,21 @@ export function SessionQuickDetailsTrigger({
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{label}</TooltipContent>
 		</Tooltip>
+	);
+}
+
+/** The last row of a capped list, shaped like the rows above it: the chevron sits in their icon column. */
+function QuickShowMore({ expanded, onToggle, testId }: { expanded: boolean; onToggle: () => void; testId: string }) {
+	const { t } = useTranslation();
+	return (
+		<Pressable
+			aria-expanded={expanded}
+			className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+			data-testid={testId}
+			onClick={onToggle}
+		>
+			<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform", expanded && "rotate-180")} />
+			<span className="truncate">{expanded ? t("shell.showLess") : t("shell.showMore")}</span>
+		</Pressable>
 	);
 }

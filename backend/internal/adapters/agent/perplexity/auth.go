@@ -8,6 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
@@ -38,7 +39,27 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	identity.SourceKind = domain.AgentCredentialSourceCommand
 	identity.Source = domain.CommandSource(binary, accountStatusArgs...).Source
 	ports.RecordAuthEvidence(ctx, identity)
+	switch deviceState(ctx, binary) {
+	case "offline":
+		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_not_connected"))
+	case "connected":
+		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_connected"))
+	}
 	return status, identity, steps, nil
+}
+
+// deviceState is empty when the check fails, which proves neither state.
+func deviceState(ctx context.Context, binary string) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	output, err := process.CommandContext(ctx, binary, "device", "status", "--json").Output()
+	var device struct {
+		State string `json:"state"`
+	}
+	if err != nil || json.Unmarshal(output, &device) != nil {
+		return ""
+	}
+	return device.State
 }
 
 func parseAccountStatus(output []byte) (ports.AgentAuthStatus, domain.AgentAccountIdentity) {

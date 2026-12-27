@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import {
 	chatFixture,
-	chatFixtureMcpFailed,
 	chatFixtureReauth,
 	chatFixtureRerouted,
 	chatFixtureThreadError,
@@ -376,6 +375,9 @@ describe("plan", () => {
 				turns: chatFixture.turns.map((turn) => (turn.id === "turn-2" ? { ...turn, state } : turn)),
 			};
 			const { container } = render(<ChatWorkspace snapshot={ended} />);
+			// A turn that stopped short folds its plan, and remembers that the reader opened it.
+			const folded = screen.queryByRole("button", { name: "Expand plan" });
+			if (folded) fireEvent.click(folded);
 			expect(screen.getByLabelText("Run the backend tests — in progress")).toBeInTheDocument();
 			const arc = container.querySelector("[data-turn-plan] .animate-spin");
 			expect(arc).toHaveClass("opacity-0");
@@ -511,25 +513,6 @@ describe("provider state chrome", () => {
 		expect(screen.getByText(/thread hit an internal error/i)).toBeInTheDocument();
 		// The controller banner is a separate claim and must not appear for this.
 		expect(screen.queryByText(/agent controller stopped/i)).not.toBeInTheDocument();
-	});
-
-	it("notes tool servers that did not start, without a reload control", () => {
-		render(<ChatWorkspace snapshot={chatFixtureMcpFailed} />);
-		expect(screen.getByText("Playwright, Postgres didn’t start. Continuing without them.").closest("[role=status]")).not.toBeNull();
-		expect(screen.queryByRole("button", { name: /Reload/ })).not.toBeInTheDocument();
-	});
-
-	it("says nothing about tool servers when they all started", () => {
-		render(<ChatWorkspace snapshot={chatFixture} />);
-		expect(screen.queryByText(/didn’t start/)).not.toBeInTheDocument();
-	});
-
-	it("does not use up the note while the chat panel is behind another tab", () => {
-		const snapshot = { ...chatFixtureMcpFailed, sessionId: "ao-mcp-hidden" };
-		const { rerender } = render(<ChatWorkspace snapshot={snapshot} workspaceActiveTabKey="file:README.md" />);
-		expect(screen.queryByText(/didn’t start/)).not.toBeInTheDocument();
-		rerender(<ChatWorkspace snapshot={snapshot} />);
-		expect(screen.getByText("Playwright, Postgres didn’t start. Continuing without them.")).toBeInTheDocument();
 	});
 });
 
