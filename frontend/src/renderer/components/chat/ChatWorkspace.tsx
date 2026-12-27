@@ -2654,7 +2654,8 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
-	const workingPastQuestion = turn?.state === "running" && stablePendingUserInput?.detail?.inputAsync === true;
+	const workingPastQuestion =
+		turn?.state === "running" && stablePendingUserInput?.detail?.inputAsync === true && stablePendingUserInput.turnId === turn.id;
 	const requestAnnouncement = useMemo(
 		() =>
 			stablePendingApproval
