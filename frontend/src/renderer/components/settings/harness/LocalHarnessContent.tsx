@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
 import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, followsSavedAccount } from "../../../hooks/useAgentAccounts";
 import { useAncestorsUntilFlag } from "../../../hooks/useElementFlag";
-import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth } from "../../../hooks/useAgentAuth";
+import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth, type AgentAuthAction } from "../../../hooks/useAgentAuth";
 import { agentModelsQueryOptions, invalidateAgentModelCatalogs, refreshAgentModels } from "../../../hooks/useAgentModelsQuery";
 import {
 	agentReadinessQueryKeyForHost,
@@ -54,7 +54,7 @@ import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../../ui/button";
 import { Pressable } from "../../ui/pressable";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
-import { describeHarness, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
+import { describeHarness, reportsAuthDiagnostic, supportsUpdate, type AgentAuthState, type AgentOperation, type HarnessDetails, type OperationAttempt } from "./describe-harness";
 import { HarnessAccountTab } from "./HarnessAccountTab";
 import { HarnessAbilitiesTab } from "./HarnessAbilitiesTab";
 import { HarnessPluginsTab } from "./HarnessPluginsTab";
@@ -117,7 +117,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const authPlans = useAgentAuthPlans(hostId);
 	const startAgentAuth = useStartAgentAuth(hostId);
 	const startAgentLogout = useStartAgentAuth(hostId, "logout");
+	const startAgentConnect = useStartAgentAuth(hostId, "connect");
 	const [logoutRequest, setLogoutRequest] = useState<AgentId | null>(null);
+	const [connectRequest, setConnectRequest] = useState<AgentId | null>(null);
 	// An update that cannot run alongside open sessions lists the ones it waits for.
 	const [inUseSessions, setInUseSessions] = useState<{ agentId: AgentId; inUse: HarnessInUse } | null>(null);
 	const [authStates, setAuthStates] = useState<AgentAuthStates>({});
@@ -508,10 +510,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		setPendingAgentIds(new Set(pendingActions.current));
 	};
 
+	const authWorkflowBlocks = (agentId: AgentId) => authWorkflowRef.current?.agentId === agentId && authWorkflowRef.current.phase !== "finished";
+
 	const startAgentOperation = async (agentId: AgentId, method: string, operation: AgentOperation): Promise<boolean> => {
 		if (isActiveInstallJob(queryClient.getQueryData<InstallJob[]>(jobsKey)?.find((job) => job.target === agentId))
 			|| uiLoginAgentRef.current === agentId || isAgentLoginPending(agentId, hostId)
-			|| authWorkflowRef.current?.agentId === agentId || authStartPendingRef.current) return false;
+			|| authWorkflowBlocks(agentId) || authStartPendingRef.current) return false;
 		if (operation === "update" && (!installed.has(agentId)
 			|| operationMethodId(agentId) !== method
 			|| !supportsUpdate(plans.get(agentId)?.methods.find((candidate) => candidate.id === method)))) return false;
@@ -563,7 +567,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const requestUpdate = (agentId: AgentId) => {
 		if (!installed.has(agentId) || pendingActions.current.has(agentId) || isActiveInstallJob(jobMap.get(agentId))
 			|| uiLoginAgentRef.current === agentId || isAgentLoginPending(agentId, hostId)
-			|| authWorkflowRef.current?.agentId === agentId || authStartPendingRef.current) return;
+			|| authWorkflowBlocks(agentId) || authStartPendingRef.current) return;
 		const methods = plans.get(agentId)?.methods ?? [];
 		const method = operationMethodId(agentId);
 		if (!method || !supportsUpdate(methods.find((candidate) => candidate.id === method))) return;
@@ -606,7 +610,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		window.setTimeout(() => setCopiedAgent((current) => (current === agentId ? null : current)), 1_500);
 	};
 
-	const startAuth = async (agentId: AgentId, action: "login" | "logout" = "login", terminal = false): Promise<boolean> => {
+	const startAuth = async (agentId: AgentId, action: AgentAuthAction = "login", terminal = false): Promise<boolean> => {
 		if (authWorkflowRef.current || uiLoginAgentRef.current || isAgentLoginPending(agentId, hostId) || authStartPendingRef.current || pendingActions.current.has(agentId) || isActiveInstallJob(jobMap.get(agentId))) return false;
 		if (action === "logout" && !agentAuthPlans.get(agentId)?.logoutCommand) return false;
 		const authPlan = agentAuthPlans.get(agentId);
@@ -627,7 +631,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				await aoBridge.app.openExternal(plan.documentationUrl);
 				return true;
 			}
-			const result = await (action === "logout" ? startAgentLogout : startAgentAuth).mutateAsync(agentId);
+			const result = await { login: startAgentAuth, logout: startAgentLogout, connect: startAgentConnect }[action].mutateAsync(agentId);
 			if (!mountedRef.current) {
 				await closeAuthTerminal(result.terminal.handleId, hostId);
 				queryClient.setQueryData<ShellTerminal[]>(shellKey, (current) => current?.filter((terminal) => terminal.handleId !== result.terminal.handleId));
@@ -723,6 +727,21 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
 		authWorkflowRef.current = { ...workflow, phase: "verifying", reason: undefined };
 		setAuthWorkflow(authWorkflowRef.current);
+		if (workflow.action === "connect") {
+			let connected = false;
+			for (let attempt = 0; attempt < AUTH_VERIFY_ATTEMPTS && !connected; attempt++) {
+				if (attempt) await new Promise((resolve) => window.setTimeout(resolve, AUTH_VERIFY_RETRY_MS));
+				if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return;
+				const checked = await checkAuth(workflow.agentId, { fresh: true });
+				const readiness = queryClient.getQueryData<AgentReadiness>(readinessKey);
+				const agent = readiness?.agents.find((candidate) => candidate.id === workflow.agentId);
+				connected = checked?.agent?.authStatus === "authorized" && agent?.authentication.freshness === "fresh" && reportsAuthDiagnostic(agent, "perplexity_connected");
+			}
+			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
+				...current, phase: "finished", reason: t(connected ? "settings.harness.perplexityConnectDone" : "settings.harness.perplexityConnectUnconfirmed"),
+			} : current);
+			return;
+		}
 		const signingIn = workflow.action !== "logout";
 		const ownRow = cliLoginOnOwnRow(workflow.agentId);
 		let cliLoggedIn: boolean | undefined;
@@ -763,7 +782,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			phase: signedOut ? "unauthorized" : "unverified",
 			reason: !signingIn ? t("settings.harness.logoutUnverified") : signedOut ? t("settings.harness.notLoggedIn") : t("settings.harness.loginUnknown"),
 		} : current);
-	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, refreshCliLogin, shellKey, t]);
+	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, readinessKey, refreshCliLogin, shellKey, t]);
 
 	const closeAuth = useCallback(async (workflow: AuthTerminalWorkflow): Promise<boolean> => {
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return false;
@@ -925,6 +944,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			onUpdate={() => requestUpdate(agentId)}
 			onViewSessions={(waiting) => setInUseSessions({ agentId, inUse: waiting })}
 			onLogin={() => void startAuth(agentId)}
+			onConnect={() => setConnectRequest(agentId)}
 			onLogout={() => setLogoutRequest(agentId)}
 			onVerify={() => void verifyInstall(agentId)}
 			onCloseAuth={() => { if (rowAuthWorkflow) void closeAuth(rowAuthWorkflow); }}
@@ -932,7 +952,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				if (!rowAuthWorkflow) return;
 				void closeAuth(rowAuthWorkflow).then((closed) => {
 					if (!closed) return;
-					if (rowAuthWorkflow.action === "logout") setLogoutRequest(agentId); else void startAuth(agentId);
+					if (rowAuthWorkflow.action === "logout") setLogoutRequest(agentId); else if (rowAuthWorkflow.action === "connect") setConnectRequest(agentId); else void startAuth(agentId);
 				});
 			}}
 			onTerminalState={(state) => {
@@ -1106,6 +1126,21 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				error={logoutRequest ? authStates[logoutRequest]?.error : null}
 				onConfirm={() => { if (logoutRequest) void startAuth(logoutRequest, "logout").then((started) => { if (started) setLogoutRequest(null); }); }}
 				onOpenChange={(open) => { if (!open && !authStartPendingRef.current) setLogoutRequest(null); }}
+			/>
+			<ConfirmDialog
+				open={connectRequest !== null}
+				title={hostId ? t("settings.harness.perplexityConnectTitleRemote", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.perplexityConnectTitle")}
+				description={<div className="space-y-2">
+					<p>{hostId ? t("settings.harness.perplexityConnectAccessRemote", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.perplexityConnectAccess")}</p>
+					<p>{t("settings.harness.perplexityConnectBackground")}</p>
+				</div>}
+				confirmLabel={t("settings.harness.perplexityConnect")}
+				initialFocus="cancel"
+				busy={connectRequest ? authStates[connectRequest]?.pending : false}
+				confirmDisabled={!connectRequest || Boolean(authWorkflow) || pendingAgentIds.has(connectRequest) || isActiveInstallJob(jobMap.get(connectRequest))}
+				error={connectRequest ? authStates[connectRequest]?.error : null}
+				onConfirm={() => { if (connectRequest) void startAuth(connectRequest, "connect").then((started) => { if (started) setConnectRequest(null); }); }}
+				onOpenChange={(open) => { if (!open && !authStartPendingRef.current) setConnectRequest(null); }}
 			/>
 			<HarnessSessionsDialog
 				agentId={inUseSessions?.agentId ?? null}
