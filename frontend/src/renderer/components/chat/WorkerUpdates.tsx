@@ -628,7 +628,7 @@ export function ReportsLine({ updates, open, onOpenChange }: {
 				// As tall as the hover actions that float under a message, so opened rows start below them.
 				className="group/run inline-flex h-7 max-w-full select-none items-center gap-2 self-start focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
-				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+				<span aria-hidden="true" className="flex shrink-0 items-center -space-x-1">
 					{stacked.map((update, position) => (
 						<ReportLogo key={update.key} update={update} covered={position < stacked.length - 1} />
 					))}
@@ -806,8 +806,8 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
 }
 
 /**
- * One sender's agent on a reports line: its mark, cut back short of the one over it
- * (as a subagent team's are), so two senders read as two marks.
+ * One sender's agent on a reports line: its mark in a round chip, bitten where the
+ * next sits (as a subagent team's are), so two senders read as two marks.
  */
 function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolean }) {
 	const subagent = useContext(SubagentSessionsContext)?.get(update.sessionId ?? "");
@@ -815,10 +815,10 @@ function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolea
 	return (
 		<span
 			data-report-logo=""
-			// The next mark covers the last 6px (-space-x-1.5); 2px more is the gap.
-			className={cn("flex shrink-0", covered && "[mask-image:linear-gradient(to_right,#000_calc(100%-8px),transparent_calc(100%-8px))]")}
+			// The next chip's centre is 23px in (18px less the 4px overlap, plus 9px); 1px more is the gap.
+			className={cn("grid size-icon-lg shrink-0 place-items-center rounded-full bg-interactive-active", covered && "[mask-image:radial-gradient(circle_at_23px_50%,transparent_10px,#000_10.5px)]")}
 		>
-			{provider ? <AgentAvatar provider={provider} decorative /> : <Bot className="size-icon-lg text-muted-foreground" />}
+			{provider ? <AgentAvatar provider={provider} decorative className="size-icon-xs" /> : <Bot className="size-icon-xs text-muted-foreground" />}
 		</span>
 	);
 }
