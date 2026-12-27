@@ -39,6 +39,9 @@ func (*hibernationSettingsStore) SetStandaloneDefault(context.Context, domain.St
 func (*hibernationSettingsStore) SetArchiveOnMerge(context.Context, bool, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetLimitAgentFallbacks(context.Context, []domain.AgentHarness, time.Time) error {
+	return nil
+}
 
 func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
 	return nil
@@ -385,5 +388,20 @@ func TestSetArchiveOnMergeTellsTheObserverOnlyWhenTurnedOn(t *testing.T) {
 	}
 	if turnedOn != 1 {
 		t.Fatalf("observer calls = %d, want 1 (on only)", turnedOn)
+	}
+}
+
+func TestSetLimitAgentFallbacksRefusesARepeatedOrUnknownAgent(t *testing.T) {
+	svc := New(&hibernationSettingsStore{}, nil, Offering{}, nil)
+	for name, agents := range map[string][]domain.AgentHarness{
+		"repeated": {domain.HarnessCodex, domain.HarnessCodex},
+		"unknown":  {"not-an-agent"},
+	} {
+		if _, err := svc.SetLimitAgentFallbacks(context.Background(), agents); err == nil {
+			t.Errorf("%s: saved %q", name, agents)
+		}
+	}
+	if _, err := svc.SetLimitAgentFallbacks(context.Background(), []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode}); err != nil {
+		t.Fatalf("refused an ordered list: %v", err)
 	}
 }

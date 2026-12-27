@@ -3338,7 +3338,7 @@ function ChatWorkspaceContent({
 										// Until an agent is picked, say that picking one is a way on. A Cloud
 										// chat's agents are the account's, which this computer's readiness does not cover.
 										hint={agentSwitch && !agentSwitch.disabled && !agentSwitch.pending && !agentSwitch.cloudOrgId
-											? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} />
+											? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} onPick={(harness) => agentSwitch.onPendingChange({ harness })} />
 											: undefined}
 									/>
 								) : null}

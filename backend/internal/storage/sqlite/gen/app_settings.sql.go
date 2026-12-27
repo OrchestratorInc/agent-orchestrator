@@ -7,6 +7,7 @@ package gen
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -14,7 +15,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, limit_agent_fallback, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default, limit_agent_fallback_changed_at FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -39,10 +40,12 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.ClaudeInChrome,
 		&i.ArchiveOnMerge,
 		&i.OrchestratorMode,
+		&i.LimitAgentFallback,
 		&i.NotificationsRevamp,
 		&i.OrchestratorNeedsYouNotifications,
 		&i.OrchestratorRoutineNotifications,
 		&i.StandaloneDefault,
+		&i.LimitAgentFallbackChangedAt,
 	)
 	return i, err
 }
@@ -188,6 +191,21 @@ type SetHarnessDefaultParams struct {
 
 func (q *Queries) SetHarnessDefault(ctx context.Context, arg SetHarnessDefaultParams) error {
 	_, err := q.db.ExecContext(ctx, setHarnessDefault, arg.HarnessPath, arg.Config, arg.UpdatedAt)
+	return err
+}
+
+const setLimitAgentFallback = `-- name: SetLimitAgentFallback :exec
+UPDATE app_settings SET limit_agent_fallback = ?, limit_agent_fallback_changed_at = ?, updated_at = ? WHERE id = 1
+`
+
+type SetLimitAgentFallbackParams struct {
+	LimitAgentFallback          string
+	LimitAgentFallbackChangedAt sql.NullTime
+	UpdatedAt                   time.Time
+}
+
+func (q *Queries) SetLimitAgentFallback(ctx context.Context, arg SetLimitAgentFallbackParams) error {
+	_, err := q.db.ExecContext(ctx, setLimitAgentFallback, arg.LimitAgentFallback, arg.LimitAgentFallbackChangedAt, arg.UpdatedAt)
 	return err
 }
 

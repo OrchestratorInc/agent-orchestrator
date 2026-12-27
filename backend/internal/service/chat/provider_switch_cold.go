@@ -99,6 +99,7 @@ func (s *Service) commitProviderSwitch(
 			PermissionMode:          source.permissions,
 			Silent:                  !source.recordMarker,
 			ResumeTurnID:            request.ResumeTurnID,
+			ResumeMessageID:         request.ResumeMessageID,
 		}
 		if source.chatPermissions != source.permissions {
 			marker.ChatPermissionMode = source.chatPermissions
@@ -207,6 +208,9 @@ func (s *Service) coldSwitchProvider(
 		}
 		mode := ports.NormalizePermissionMode(cmp.Or(conversation.Settings.ApprovalMode, base.Permissions, ports.PermissionModeAuto))
 		permissions, chatPermissions := s.switchPermissionsFrom(ctx, conversation.ID, record.Harness, mode, request)
+		if err := automaticSwitchPermissions(request, permissions, chatPermissions); err != nil {
+			return err
+		}
 		if err := s.PreflightChat(ctx, request.TargetHarness, permissions); err != nil {
 			kind := domain.ProviderSwitchRefusalUnavailable
 			if errors.Is(err, ports.ErrChatUnsupported) {
