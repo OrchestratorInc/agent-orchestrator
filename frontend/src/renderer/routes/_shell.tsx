@@ -87,6 +87,7 @@ import { useReturnToUpgradeAfterSignIn } from "../lib/cloud-upgrade";
 import { resolveCssColorToHex } from "../lib/css-color";
 import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
 import { noteUpgradeSource } from "../lib/cloud-telemetry";
@@ -1886,7 +1887,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			<SidebarToastProvider>
 				{shellReady ? (<>
 				<NotificationRuntime />
-				{firstRunOnboardingOpen ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
+				{firstRunOnboardingOpen || skipIntroScreens ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime workspaces={workspaces} remoteWorkspaces={remoteWorkspaces} remoteHosts={remoteHosts} />
 				<SharedWithYouNotifier />
 				{/* Logged-in Cloud harnesses' model lists, ready before any picker or the Models tab asks. */}
@@ -1922,7 +1923,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<FirstRunOnboarding shellReady={shellReady} />
 				{shellReady ? (<>
 				<ArchiveOnMergeNotice />
-				<FirstTaskFunnel />
+				{skipIntroScreens ? null : <FirstTaskFunnel />}
 				<ArchiveModalHost />
 				<GlobalToast />
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
