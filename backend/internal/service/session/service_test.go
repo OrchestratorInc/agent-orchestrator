@@ -77,6 +77,7 @@ type fakeStore struct {
 	prs                 map[domain.SessionID][]domain.PullRequest
 	reportedPRURLs      map[domain.SessionID][]string
 	repositoryRenames   []domain.RepositoryRename
+	cancelledMoves      map[string]bool
 	projects            map[string]domain.ProjectRecord
 	worktrees           map[domain.SessionID][]domain.SessionWorktreeRecord
 	checks              map[string][]domain.PullRequestCheck

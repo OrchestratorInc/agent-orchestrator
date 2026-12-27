@@ -6109,7 +6109,8 @@ type MovePreviewResponse struct {
 	Withheld      []string           `json:"withheld,omitempty" description:"Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud."`
 	Transcript    MoveTranscriptInfo `json:"transcript"`
 	// Artifacts are outside the worktree, so a move carries none of them.
-	Artifacts *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
+	Artifacts   *domain.ArtifactTotals `json:"artifacts,omitempty" description:"The session's artifact files, which stay on this computer. Absent when they cannot be read."`
+	Cancellable bool                   `json:"cancellable,omitempty" description:"cancelSessionMove can cancel this session's move."`
 }
 
 // MovePreviewQuery asks about a session of several repositories.
@@ -6233,6 +6234,7 @@ type MoveTargetsQuery struct {
 type MoveTargetsResponse struct {
 	Targets      []MoveTargetView `json:"targets"`
 	Repositories bool             `json:"repositories,omitempty" description:"Every repoKey was taken into account."`
+	Cancellable  bool             `json:"cancellable,omitempty" description:"cancelSessionMoveHere can cancel a move to this computer."`
 }
 
 // MoveTargetView is one project; refusal says why the session cannot move into it.
@@ -6308,6 +6310,11 @@ type MoveAbandonRequest struct {
 // MoveAbandonResponse says whether the move was still in progress here.
 type MoveAbandonResponse struct {
 	Ended bool `json:"ended" description:"True when the move was in progress and is now over; false when it had already ended or another move is in progress."`
+}
+
+// MoveCancelRequest cancels a move the person no longer wants.
+type MoveCancelRequest struct {
+	MoveID string `json:"moveId" minLength:"1" maxLength:"64"`
 }
 
 // MoveCompleteResponse is the archived source session with its movedTo set.

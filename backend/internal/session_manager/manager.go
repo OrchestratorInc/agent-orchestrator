@@ -2180,7 +2180,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 
 	if cfg.BeforeStart != nil {
-		cfg.BeforeStart(ctx, rec)
+		if err := cfg.BeforeStart(ctx, rec); err != nil {
+			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnTransfer, err)
+		}
 	}
 
 	// Everything above is shared: project, harness, prompts, seed row, worktree,

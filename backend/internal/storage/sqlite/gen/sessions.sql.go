@@ -2486,7 +2486,9 @@ func (q *Queries) SetSessionMoveConversationPlaced(ctx context.Context, arg SetS
 }
 
 const setSessionMoveStarted = `-- name: SetSessionMoveStarted :execrows
-UPDATE sessions SET move_started = ?, updated_at = ? WHERE id = ?
+UPDATE sessions SET move_started = ?1, updated_at = ?2
+WHERE id = ?3
+    AND NOT EXISTS (SELECT 1 FROM cancelled_moves WHERE move_id = ?1)
 `
 
 type SetSessionMoveStartedParams struct {
@@ -2495,6 +2497,7 @@ type SetSessionMoveStartedParams struct {
 	ID          domain.SessionID
 }
 
+// Never records a move the person cancelled.
 func (q *Queries) SetSessionMoveStarted(ctx context.Context, arg SetSessionMoveStartedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setSessionMoveStarted, arg.MoveStarted, arg.UpdatedAt, arg.ID)
 	if err != nil {
