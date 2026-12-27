@@ -164,6 +164,8 @@ export async function copyArtifactImage(url: string, cors: boolean): Promise<voi
 
 /** Resolves false when the user cancels the save dialog. */
 export async function saveArtifactMedia(url: string, label: string, cors: boolean, kind: "image" | "video"): Promise<boolean> {
+	const saved = await aoBridge.artifactMedia.save({ url: new URL(url, window.location.href).toString(), name: artifactMediaSaveName(url, label, kind, "") });
+	if (saved !== null) return saved;
 	const media = await readArtifactMedia(url, cors, kind);
 	return aoBridge.chatImage.save({ name: artifactMediaSaveName(url, label, kind, media.mimeType), bytes: media.bytes });
 }

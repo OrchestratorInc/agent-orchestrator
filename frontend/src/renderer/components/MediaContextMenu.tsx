@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download } from "@/components/app-icons";
+import { ipcErrorMessage } from "../lib/ipc-error-message";
 import { useUiStore } from "../stores/ui-store";
 import { copyArtifactImage, copyChatImage, isLinkRefused, saveArtifactMedia, saveChatImage } from "./chat/chat-image-actions";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu";
@@ -71,7 +72,7 @@ export function MediaContextMenu({ canSave = true, children, cors, disabled = fa
 	const run = (action: (url: string) => Promise<unknown>, failedTitle: string) => {
 		void action(src).catch((error: unknown) => {
 			const renewed = onStale && isLinkRefused(error) ? onStale() !== false : false;
-			showGlobalToast(failedTitle, renewed ? t("artifacts.media.tryAgain") : error instanceof Error ? error.message : undefined, "error");
+			showGlobalToast(failedTitle, renewed ? t("artifacts.media.tryAgain") : ipcErrorMessage(error, "") || undefined, "error");
 		});
 	};
 	return (

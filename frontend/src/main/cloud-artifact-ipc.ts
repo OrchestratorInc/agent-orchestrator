@@ -41,15 +41,21 @@ const ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
 /** A copy is written here first, then moved over the session's folder. */
 const STAGING_PREFIX = ".staging-";
 
+/** Whether url is on the control plane's artifact file route. */
+export function isCloudArtifactUrl(url: string): boolean {
+	const parsed = URL.parse(url);
+	return parsed !== null && (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.pathname.includes(ARTIFACT_FILES_ROUTE);
+}
+
 /** Request a cloud artifact file with `request`, refusing any other URL and a file declared over limit bytes. */
-async function requestCloudArtifact(request: (url: string) => Promise<Response>, url: string, limit = Number.POSITIVE_INFINITY): Promise<Response> {
+export async function requestCloudArtifact(request: (url: string) => Promise<Response>, url: string, limit = Number.POSITIVE_INFINITY): Promise<Response> {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
 	} catch {
 		throw new Error("Invalid artifact URL");
 	}
-	if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.pathname.includes(ARTIFACT_FILES_ROUTE)) {
+	if (!isCloudArtifactUrl(url)) {
 		throw new Error("Not a cloud artifact URL");
 	}
 	const response = await request(parsed.toString());
@@ -139,6 +145,15 @@ export async function downloadCloudArtifact(
 	{ signal, idleMs = ARTIFACT_READ_IDLE_MS }: { signal?: AbortSignal; idleMs?: number } = {},
 ): Promise<void> {
 	const response = await requestCloudArtifact((source) => fetchWithIdleTimeout((request, init) => session.fetch(request, init), source, { signal }, idleMs), url);
+	await writeArtifactBody(response, target, { signal, idleMs });
+}
+
+/** Writes a response's body to `target` as it arrives, under downloadCloudArtifact's rules. */
+export async function writeArtifactBody(
+	response: Response,
+	target: string,
+	{ signal, idleMs = ARTIFACT_READ_IDLE_MS }: { signal?: AbortSignal; idleMs?: number } = {},
+): Promise<void> {
 	await fs.mkdir(path.dirname(target), { recursive: true });
 	const declared = Number(response.headers.get("content-length"));
 	if (Number.isFinite(declared) && declared > 0) {

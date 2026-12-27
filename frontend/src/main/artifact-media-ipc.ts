@@ -1,0 +1,138 @@
+/**
+ * Saves an artifact's image or video of any size.
+ *
+ * The bytes go from the artifact's own source to disk in the main process, so
+ * no process holds the whole file. They are written to a hidden file beside the
+ * chosen one, which it replaces only once complete.
+ */
+
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { Dialog, IpcMain, Session, WebContents } from "electron";
+import { chatImageFileName } from "./chat-image-ipc";
+import { isCloudArtifactUrl, requestCloudArtifact, writeArtifactBody } from "./cloud-artifact-ipc";
+import { ExpectedIpcError } from "./main-error-capture";
+import { markDownloaded } from "./quarantine";
+import { fetchWithIdleTimeout } from "../shared/limited-body";
+
+export type ArtifactMediaIpcDeps = {
+	ipcMain: Pick<IpcMain, "handle">;
+	dialog: Pick<Dialog, "showSaveDialog">;
+	downloadsDirectory: () => string;
+	/** The app name a saved file's quarantine names as its downloader. */
+	appName: string;
+	isTrustedSender: (sender: WebContents) => boolean;
+	/** The API bases session files are read from: the local daemon's and each connected host's proxy. */
+	apiBases: () => string[];
+	/** The Origin the daemon and the host proxies accept. */
+	rendererOrigin: () => string;
+	/** Marks a saved file as downloaded; markDownloaded unless a test replaces it. */
+	markDownloaded?: (filePath: string, appName: string) => Promise<void>;
+};
+
+const SESSION_FILE_PATH = /^\/api\/v1\/sessions\/[^/]+\/(?:preview\/files|artifact-files)\/./;
+/** The origin a host's proxy gives a session's artifacts (RemoteRegistry.previewUrl). */
+const HOST_PREVIEW_HOSTNAME = /^ao-preview-[0-9a-f]{32}\.localhost$/;
+
+/** Whether url is a session's file on one of the API bases; nothing else on this computer is ever read. */
+export function isSessionFileUrl(url: string, apiBases: readonly string[]): boolean {
+	const parsed = URL.parse(url);
+	if (!parsed || parsed.protocol !== "http:" || parsed.username || parsed.password) return false;
+	return apiBases.some((value) => {
+		const base = new URL(value);
+		if (HOST_PREVIEW_HOSTNAME.test(parsed.hostname)) return parsed.port === base.port;
+		const root = base.pathname.replace(/\/+$/, "");
+		return parsed.origin === base.origin && parsed.pathname.startsWith(root) && SESSION_FILE_PATH.test(parsed.pathname.slice(root.length));
+	});
+}
+
+type OpenArtifact = (signal: AbortSignal) => Promise<Response>;
+
+/** How to request url, or undefined when it is not an artifact this app may save. */
+function artifactOpener(session: Pick<Session, "fetch">, url: string, deps: Pick<ArtifactMediaIpcDeps, "apiBases" | "rendererOrigin">): OpenArtifact | undefined {
+	const request = (signal: AbortSignal, init: RequestInit = {}) => (target: string) => fetchWithIdleTimeout(
+		(source, options) => session.fetch(source, { ...options, signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal }),
+		target,
+		{ ...init, cache: "no-store" },
+	);
+	if (isCloudArtifactUrl(url)) return (signal) => requestCloudArtifact(request(signal), url);
+	if (!isSessionFileUrl(url, deps.apiBases())) return undefined;
+	return async (signal) => {
+		const response = await request(signal, { headers: { Origin: deps.rendererOrigin() }, redirect: "error", credentials: "omit" })(url);
+		if (response.ok) return response;
+		throw new ExpectedIpcError(`Media request failed (${response.status})`);
+	};
+}
+
+/**
+ * Requests the artifact, and closes the request once use is done with it.
+ * Electron keeps a request whose body was only canceled open, and a few of
+ * those take every connection the host allows.
+ */
+async function withArtifact<T>(open: OpenArtifact, quitting: AbortSignal, use: (response: Response) => Promise<T> | T): Promise<T> {
+	const request = new AbortController();
+	try {
+		return await use(await open(AbortSignal.any([quitting, request.signal])));
+	} finally {
+		request.abort();
+	}
+}
+
+function isFileSystemError(error: unknown): boolean {
+	return error instanceof Error && "syscall" in error;
+}
+
+/** Writes the body to partial, refusing one that ends before the length its host declared. */
+async function writeWhole(response: Response, partial: string, signal: AbortSignal): Promise<void> {
+	const declared = response.headers.has("content-encoding") ? 0 : Number(response.headers.get("content-length"));
+	try {
+		await writeArtifactBody(response, partial, { signal });
+	} catch (error) {
+		if (isFileSystemError(error) || (error instanceof Error && "code" in error && error.code === "CLOUD_ARTIFACT_NO_SPACE")) throw error;
+		throw new ExpectedIpcError("The file stopped downloading before it was complete", { cause: error });
+	}
+	if (declared > 0 && (await fs.stat(partial)).size !== declared) throw new ExpectedIpcError("The file stopped downloading before it was complete");
+}
+
+/** Registers the save; returns a function that drops unfinished saves, for when the app quits. */
+export function registerArtifactMediaIpc(deps: ArtifactMediaIpcDeps): () => void {
+	const mark = deps.markDownloaded ?? ((filePath: string, appName: string) => markDownloaded(filePath, appName));
+	const quitting = new AbortController();
+	const partials = new Set<string>();
+
+	/** True once saved, false when the person cancels, null for a URL this does not read. */
+	deps.ipcMain.handle("artifactMedia:save", async (event, input: { url: string; name: string }): Promise<boolean | null> => {
+		if (!deps.isTrustedSender(event.sender)) throw new Error("Untrusted artifact save request.");
+		const open = artifactOpener(event.sender.session, String(input.url), deps);
+		if (!open) return null;
+		// Asked once before the dialog, so an expired link or a missing file is said first.
+		await withArtifact(open, quitting.signal, () => undefined);
+		const result = await deps.dialog.showSaveDialog({
+			defaultPath: path.join(deps.downloadsDirectory(), chatImageFileName(String(input.name))),
+		});
+		if (result.canceled || !result.filePath) return false;
+		const partial = path.join(path.dirname(result.filePath), `.${randomUUID()}.part`);
+		partials.add(partial);
+		try {
+			await withArtifact(open, quitting.signal, (response) => writeWhole(response, partial, quitting.signal));
+			// Saved either way: a browser keeps a download it could not mark, too.
+			await mark(partial, deps.appName).catch((error: unknown) => {
+				console.warn("AO: could not mark a saved file as downloaded", error);
+			});
+			await fs.rename(partial, result.filePath);
+		} catch (error) {
+			await fs.rm(partial, { force: true }).catch(() => undefined);
+			throw error;
+		} finally {
+			partials.delete(partial);
+		}
+		return true;
+	});
+
+	return () => {
+		quitting.abort();
+		for (const partial of partials) rmSync(partial, { force: true });
+	};
+}

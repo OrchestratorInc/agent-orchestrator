@@ -342,6 +342,7 @@ if (typeof window !== "undefined") {
 			fetch: async () => ({ bytes: new Uint8Array(), mimeType: "image/png" }),
 			save: async () => true,
 		},
+		artifactMedia: { save: async () => null },
 		sessionShareUrls: {
 			remember: async () => undefined,
 			recall: async () => ({}),
