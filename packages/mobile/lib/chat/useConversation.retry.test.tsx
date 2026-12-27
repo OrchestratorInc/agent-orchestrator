@@ -645,3 +645,30 @@ it("still fails at once when the reconnect finds an incompatible machine", async
 	expect(failed).toMatchObject({ deliveryUncertain: true });
 	expect(wait).toHaveBeenCalledTimes(1);
 });
+
+it("continues a stopped turn under one id until the chat no longer offers it, and never from a chat already left", async () => {
+	let offered: string | undefined = "t1";
+	request.mockImplementation(async (_cfg, _path: string, init?: RequestInit) => ({ json: async () => init?.method === "POST" ? { turnId: "t2", duplicate: false } : { controller: "ready", capabilities: [], messages: [], continueTurnId: offered } }));
+	await act(async () => { renderer = create(<Harness />); });
+	const ids = () => posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId);
+	await act(async () => { await conversation.continueTurn("t1"); });
+	await act(async () => { await conversation.continueTurn("t1"); });
+	expect(new Set(ids()).size).toBe(1);
+	offered = undefined;
+	await act(async () => { await conversation.refresh(); });
+	offered = "t1";
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await conversation.continueTurn("t1"); });
+	expect(new Set(ids()).size).toBe(2);
+
+	let back!: (cfg: ServerConfig) => void;
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={() => new Promise((resolve) => { back = resolve; })} />));
+	let refused: unknown;
+	await act(async () => { void conversation.continueTurn("t1").catch((cause) => { refused = cause; }); });
+	const sent = posts("/messages").length;
+	await act(async () => renderer!.unmount());
+	renderer = undefined;
+	await act(async () => { back(config); });
+	expect(posts("/messages")).toHaveLength(sent);
+	expect(refused).toBeInstanceOf(Error);
+});
