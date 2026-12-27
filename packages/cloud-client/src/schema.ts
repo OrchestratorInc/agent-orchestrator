@@ -7928,7 +7928,7 @@ export interface components {
             githubRepositoryId?: string;
             /** @description A GitHub repository URL. A repository the organization grants is added as by its id; any other must be public, or reachable with the person's stored GitHub token, and its sessions read it without the GitHub App. */
             url?: string;
-        };
+        } & (unknown | unknown);
         EnsureChatOrchestratorInput: {
             harness?: string;
             model?: string;

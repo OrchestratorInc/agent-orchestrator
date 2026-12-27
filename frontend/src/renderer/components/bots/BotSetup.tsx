@@ -536,6 +536,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		const id = (checkIds.current[path] ?? 0) + 1;
 		checkIds.current[path] = id;
 		const current = () => checkIds.current[path] === id;
+		setNested(({ [path]: _cleared, ...rest }) => rest);
 		void checkRepo(path, host?.id).then(
 			() => {
 				if (!current()) return;
@@ -552,6 +553,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 					setNested(({ [path]: _cleared, ...rest }) => (inside ? { ...rest, [path]: inside } : rest));
 				} else {
 					setBlocked(({ [path]: _cleared, ...rest }) => rest);
+					setNested(({ [path]: _cleared, ...rest }) => rest);
 				}
 			},
 		);
@@ -599,6 +601,7 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		const on = !picked.includes(path);
 		setPicked((current) => (on ? [...current, path] : current.filter((item) => item !== path)));
 		if (on) checkPicked(path);
+		else setNested(({ [path]: _cleared, ...rest }) => rest);
 	};
 	const cloudProblem = cloud ? cloudReposProblem(t, picked) : undefined;
 	const blockedOf = (path: string) => blocked[path] ?? (cloudProblem && sameRepository(cloudProblem.url, path) ? cloudProblem.message : undefined);

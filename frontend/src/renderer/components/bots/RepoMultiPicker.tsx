@@ -1,7 +1,7 @@
 import { Check, Lock, Plus, Search } from "@/components/app-icons";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sameRepository, typedGitHubRepository } from "../../lib/cloud-project-repos";
+import { repositoryMatchesQuery, sameRepository, typedGitHubRepository } from "../../lib/cloud-project-repos";
 import { cn } from "../../lib/utils";
 import { portaledListScroll } from "../SearchablePicker";
 import { Pressable } from "../ui/pressable";
@@ -32,7 +32,7 @@ export function RepoMultiPicker({ trigger, repos, picked, action, onToggle }: {
 	const [active, setActive] = useState(0);
 	const isPicked = (repo: CloudRepoChoice) => picked.some((url) => sameRepository(url, repo.url));
 	const typed = typedGitHubRepository(query, repos);
-	const shown = [...(typed ? [typed] : []), ...repos.filter((repo) => repo.fullName.toLowerCase().includes(query.trim().toLowerCase()))];
+	const shown = [...(typed ? [typed] : []), ...repos.filter((repo) => repositoryMatchesQuery(repo, query))];
 	const optionId = (index: number) => `${listId}-${index}`;
 	const move = (index: number) => {
 		setActive(index);

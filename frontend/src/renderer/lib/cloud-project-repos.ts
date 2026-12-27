@@ -381,10 +381,20 @@ export async function addCloudRepositoryByUrl(client: Pick<CloudCpClient, "addPr
 	}
 }
 
+function typedGitHubFullName(query: string): string | undefined {
+	const value = query.trim();
+	return gitHubFullName(value) ?? (/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(value) ? value.replace(/\.git$/i, "") : undefined);
+}
+
 /** A GitHub repository typed or pasted into a picker's search (a URL or owner/name) that the list doesn't hold, to add by its URL. */
 export function typedGitHubRepository(query: string, listed: readonly { url: string }[]): { url: string; fullName: string; owner: string; isPrivate: boolean } | undefined {
-	const value = query.trim();
-	const fullName = gitHubFullName(value) ?? (/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(value) ? value.replace(/\.git$/i, "") : undefined);
+	const fullName = typedGitHubFullName(query);
 	if (!fullName || listed.some((repo) => sameRepository(repo.url, fullName))) return undefined;
 	return { url: canonicalGitHubUrl(fullName), fullName, owner: fullName.split("/")[0]!, isPrivate: false };
+}
+
+/** Whether a listed repository answers a picker's search: by name, or as the GitHub repository pasted there. */
+export function repositoryMatchesQuery(repo: { url: string; fullName: string }, query: string): boolean {
+	const fullName = typedGitHubFullName(query);
+	return repo.fullName.toLowerCase().includes(query.trim().toLowerCase()) || Boolean(fullName && sameRepository(repo.url, fullName));
 }

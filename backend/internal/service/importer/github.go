@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -137,27 +138,46 @@ const githubReposPath = "user/repos?per_page=100&sort=pushed&affiliation=owner,c
 func (m *Manager) GitHubRepos(ctx context.Context) (GitHubReposResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, githubReposTimeout)
 	defer cancel()
-	result := GitHubReposResult{Accounts: []GitHubAccountRepos{}}
 	logins := githubAccountLogins(ctx)
+	accounts := make([]GitHubAccountRepos, len(logins))
+	var wg sync.WaitGroup
 	for i, login := range logins {
-		account := GitHubAccountRepos{Login: login, Repos: []GitHubRepo{}}
-		out, err := importGhOutputFunc(ctx, "", "api", githubReposPath, "--jq", ".[] | [.full_name, .clone_url, (.private | tostring)] | @tsv")
-		if i > 0 {
-			out, err = githubAccountOutput(ctx, login, "api", githubReposPath, "--jq", ".[] | [.full_name, .clone_url, (.private | tostring)] | @tsv")
-		}
-		if err != nil {
-			account.Error = "Couldn't list this account's repositories. Check `gh auth status` on this machine."
-		}
-		for _, line := range strings.Split(out, "\n") {
-			fields := strings.Split(strings.TrimSpace(line), "\t")
-			if err != nil || len(fields) != 3 || fields[0] == "" || fields[1] == "" {
-				continue
-			}
-			account.Repos = append(account.Repos, GitHubRepo{FullName: fields[0], CloneURL: fields[1], Private: fields[2] == "true"})
-		}
-		result.Accounts = append(result.Accounts, account)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			accounts[i] = githubAccountRepos(ctx, login, i == 0)
+		}()
 	}
-	return result, nil
+	wg.Wait()
+	return GitHubReposResult{Accounts: accounts}, nil
+}
+
+// githubAccountRepos lists one account's repositories within its own time
+// limit, so a slow account leaves the others theirs.
+func githubAccountRepos(ctx context.Context, login string, active bool) GitHubAccountRepos {
+	ctx, cancel := context.WithTimeout(ctx, githubLookupTimeout)
+	defer cancel()
+	args := []string{"api", githubReposPath, "--hostname", "github.com", "--jq", ".[] | [.full_name, .clone_url, (.private | tostring)] | @tsv"}
+	var out string
+	var err error
+	if active {
+		out, err = importGhOutputFunc(ctx, "", args...)
+	} else {
+		out, err = githubAccountOutput(ctx, login, args...)
+	}
+	account := GitHubAccountRepos{Login: login, Repos: []GitHubRepo{}}
+	if err != nil {
+		account.Error = "Couldn't list this account's repositories. Check `gh auth status` on this machine."
+		return account
+	}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if len(fields) != 3 || fields[0] == "" || fields[1] == "" {
+			continue
+		}
+		account.Repos = append(account.Repos, GitHubRepo{FullName: fields[0], CloneURL: fields[1], Private: fields[2] == "true"})
+	}
+	return account
 }
 
 // githubAccountLogins is every account gh is signed in to on github.com, the
@@ -186,7 +206,7 @@ func githubAccountLogins(ctx context.Context) []string {
 			return append(active, others...)
 		}
 	}
-	login, err := importGhOutputFunc(ctx, "", "api", "user", "--jq", ".login")
+	login, err := importGhOutputFunc(ctx, "", "api", "user", "--hostname", "github.com", "--jq", ".login")
 	if login = strings.TrimSpace(login); err != nil || !githubOwnerSegment.MatchString(login) {
 		return nil
 	}

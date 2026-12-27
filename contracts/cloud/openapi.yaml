@@ -16759,6 +16759,9 @@ components:
       type: object
       additionalProperties: false
       description: Exactly one of githubRepositoryId and url.
+      oneOf:
+        - required: [githubRepositoryId]
+        - required: [url]
       properties:
         githubRepositoryId:
           type: string

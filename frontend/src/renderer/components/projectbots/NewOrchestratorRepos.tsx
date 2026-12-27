@@ -383,6 +383,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		setUrlError(undefined);
 		setQuery("");
 		setBlocked({});
+		setNested({});
 		setStepError(undefined);
 		setCloneParent(lastCloneParent(next).parent);
 	};

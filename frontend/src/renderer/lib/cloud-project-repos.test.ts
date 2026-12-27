@@ -22,6 +22,8 @@ import {
 	projectAgentStartsIn,
 	repoDirName,
 	repoScriptCommand,
+	repositoryMatchesQuery,
+	typedGitHubRepository,
 	scriptStepFolders,
 	serializeScriptSteps,
 	workingDirectoryProblem,
@@ -30,6 +32,14 @@ import {
 const main = "https://github.com/acme/alice";
 
 describe("cloud project repositories", () => {
+	it("matches a pasted URL to the listed repository instead of offering it again", () => {
+		const listed = { url: "https://github.com/acme/api", fullName: "acme/api" };
+		expect(typedGitHubRepository("https://github.com/Acme/API.git", [listed])).toBeUndefined();
+		expect(repositoryMatchesQuery(listed, "https://github.com/Acme/API.git")).toBe(true);
+		expect(repositoryMatchesQuery(listed, "api")).toBe(true);
+		expect(repositoryMatchesQuery(listed, "acme/web")).toBe(false);
+		expect(typedGitHubRepository("acme/web", [listed])?.url).toBe("https://github.com/acme/web");
+	});
 	it("reads config.repos, falling back to the legacy coder extraRepos", () => {
 		expect(projectAdditionalRepos({ repos: [{ url: "https://github.com/acme/11x" }, { url: " " }] })).toEqual([{ url: "https://github.com/acme/11x" }]);
 		expect(projectAdditionalRepos({ coder: { extraRepos: [{ url: "https://github.com/acme/old", branch: "dev" }] } })).toEqual([{ url: "https://github.com/acme/old", branch: "dev" }]);

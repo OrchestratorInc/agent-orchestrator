@@ -22,7 +22,7 @@ import {
 	pushFolderToCreatedRepository,
 	repositoryOwner,
 } from "../../lib/cloud-folder-upload";
-import { additionalReposProblem, canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, sameRepository, typedGitHubRepository } from "../../lib/cloud-project-repos";
+import { additionalReposProblem, canonicalGitHubUrl, gitHubRepositoryNameFromFolder, isValidGitHubRepositoryName, repositoryMatchesQuery, sameRepository, typedGitHubRepository } from "../../lib/cloud-project-repos";
 import { suffixedName } from "../../lib/repo-add";
 import { additionalReposProblemMessage } from "../CloudAdditionalReposEditor";
 import { CloudGitHubConnectCard, CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "../CloudProjectSetup";
@@ -402,13 +402,15 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
 	const shown = granted.filter((repo) =>
-		!existing.some((url) => sameRepository(url, repo.url)) && repo.fullName.toLowerCase().includes(query.trim().toLowerCase()));
+		!existing.some((url) => sameRepository(url, repo.url)) && repositoryMatchesQuery(repo, query));
 	const typed = typedGitHubRepository(query, granted);
 	const typedNew = typed && !existing.some((url) => sameRepository(url, typed.url)) ? typed : undefined;
 	// Ones added by URL stay listed while the search moves on.
 	const pickedByUrl = picked.filter((url) => !granted.some((repo) => sameRepository(repo.url, url)) && !(typedNew && sameRepository(typedNew.url, url)));
 	const owners = [...new Set(shown.map((repo) => repo.owner))];
-	const togglePicked = (url: string, checked: boolean) => setPicked((current) => (checked ? [...current, url] : current.filter((item) => item !== url)));
+	const isPicked = (url: string) => picked.some((item) => sameRepository(item, url));
+	const togglePicked = (url: string, checked: boolean) =>
+		setPicked((current) => (checked ? (current.some((item) => sameRepository(item, url)) ? current : [...current, url]) : current.filter((item) => !sameRepository(item, url))));
 	const problem = cloudReposProblem(t, [...existing, ...picked.filter((url) => !existing.some((other) => sameRepository(other, url)))]);
 	const close = (next: boolean) => {
 		if (!next) {
@@ -446,7 +448,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 				<div className="flex max-h-80 flex-col gap-1 overflow-y-auto">
 					{[...(typedNew ? [typedNew.url] : []), ...pickedByUrl].map((url) => (
 						<label key={url} className="flex min-h-9 items-center gap-3 rounded-md px-2 text-sm text-foreground hover:bg-interactive-hover" data-cloud-repo-by-url="">
-							<Checkbox checked={picked.includes(url)} disabled={busy} onCheckedChange={(checked) => togglePicked(url, checked === true)} />
+							<Checkbox checked={isPicked(url)} disabled={busy} onCheckedChange={(checked) => togglePicked(url, checked === true)} />
 							<GitHubIcon className="size-icon-sm shrink-0 text-muted-foreground" />
 							<span className="min-w-0 flex-1 truncate">{t("projectBots.cloudRepos.addFromUrl", { repository: gitHubFullNameFromRemote(url) ?? url })}</span>
 						</label>

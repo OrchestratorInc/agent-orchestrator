@@ -68,16 +68,17 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 		const check = await checkBotRepo(path, hostId).catch((error: unknown) => {
 			const inside = nestedReposOf(error);
 			if (!inside) throw error;
-			setNested([{ folder: path, repos: inside }]);
+			if (!signal?.aborted) setNested([{ folder: path, repos: inside }]);
 		});
 		if (!check || signal?.aborted) return;
 		if (check.ready) await save([path]);
 		else setToSetUp([{ path, check }]);
 	};
-	const addFolders = async (paths: string[]) => {
+	const addFolders = (paths: string[]) => addFoldersKeepingOffers(paths, []);
+	const addFoldersKeepingOffers = async (paths: string[], otherOffers: typeof nested) => {
 		setToSetUp(undefined);
 		setSetUpError(undefined);
-		setNested([]);
+		setNested(otherOffers);
 		const picked = [...new Set(paths)];
 		const fresh = picked.filter((path) => !repos.current.some((repo) => repo.path === path));
 		const { checks, failures: checkFailures } = await checkRepos(fresh, hostId);
@@ -85,7 +86,7 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 			const inside = nestedReposOf(error);
 			return inside ? [{ folder: repo, repos: inside }] : [];
 		});
-		setNested(offers);
+		setNested([...otherOffers, ...offers]);
 		const failures = checkFailures.filter(({ repo }) => !offers.some((offer) => offer.folder === repo));
 		const ready = checks.filter((item) => item.check.ready);
 		const pending = checks.filter((item) => !item.check.ready);
@@ -124,8 +125,7 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 			folder={nested[0].folder}
 			repos={nested[0].repos}
 			onAdd={(inside) => {
-				setNested((current) => current.slice(1));
-				void addFolders(inside).catch(setSetUpError);
+				void addFoldersKeepingOffers(inside, nested.slice(1)).catch(setSetUpError);
 			}}
 			onDismiss={() => setNested((current) => current.slice(1))}
 		/>
