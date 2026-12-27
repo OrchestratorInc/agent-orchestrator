@@ -3,6 +3,7 @@ import { findNodeHandle, NativeEventEmitter, NativeModules, type LayoutChangeEve
 import type { ComposerImageAsset, PasteOverflow } from "./composerImages";
 
 type PastedImage = { mimeType?: string; bytes?: number; data?: string };
+type PasteEvent = { tag: number; images?: PastedImage[]; overflow?: string };
 
 /** Maps the native paste event onto picker assets; images without data were too large or unreadable. */
 export function pastedImageAssets(tag: number, images: readonly PastedImage[], now = Date.now()): ComposerImageAsset[] {
@@ -27,7 +28,7 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 	useEffect(() => {
 		const native = NativeModules.AOImagePaste;
 		if (!native || !tag || !enabled) return;
-		const subscription = new NativeEventEmitter(native).addListener("AOImagePaste", (event: { tag: number; images?: PastedImage[]; overflow?: string }) => {
+		const subscription = new NativeEventEmitter<{ AOImagePaste: [PasteEvent] }>(native).addListener("AOImagePaste", (event) => {
 			// Native stops at the composer's batch limits and says which one it hit.
 			const overflow = event.overflow === "count" || event.overflow === "size" ? event.overflow : undefined;
 			if (event.tag === tag && Array.isArray(event.images) && event.images.length) callback.current?.(pastedImageAssets(tag, event.images), overflow);

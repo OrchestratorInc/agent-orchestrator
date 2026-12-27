@@ -1,9 +1,10 @@
 package github
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -21,17 +22,17 @@ var _ ports.SCMMerger = (*Provider)(nil)
 // precondition.
 func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeRequest) (ports.SCMMergeResult, error) {
 	if p == nil || p.client == nil {
-		return ports.SCMMergeResult{}, fmt.Errorf("github scm: merge provider is not configured")
+		return ports.SCMMergeResult{}, errors.Errorf("github scm: merge provider is not configured")
 	}
 	if request.PR.Number <= 0 || strings.TrimSpace(request.PR.Repo.Owner) == "" || strings.TrimSpace(request.PR.Repo.Name) == "" {
-		return ports.SCMMergeResult{}, fmt.Errorf("github scm: invalid pull request reference")
+		return ports.SCMMergeResult{}, errors.Errorf("github scm: invalid pull request reference")
 	}
 	if !request.Method.Valid() {
-		return ports.SCMMergeResult{}, fmt.Errorf("github scm: unsupported merge method %q", request.Method)
+		return ports.SCMMergeResult{}, errors.Errorf("github scm: unsupported merge method %q", request.Method)
 	}
 	expectedHead := strings.TrimSpace(request.ExpectedHeadSHA)
 	if !mergeHeadSHAPattern.MatchString(expectedHead) {
-		return ports.SCMMergeResult{}, fmt.Errorf("github scm: invalid expected head sha")
+		return ports.SCMMergeResult{}, errors.Errorf("github scm: invalid expected head sha")
 	}
 
 	payload := struct {
@@ -44,11 +45,11 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 	if err != nil {
 		switch resp.StatusCode {
 		case http.StatusNotFound:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMNotFound, err)
+			return ports.SCMMergeResult{}, errors.Errorf("%w: %w", ports.ErrSCMNotFound, err)
 		case http.StatusConflict:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
+			return ports.SCMMergeResult{}, errors.Errorf("%w: %w", ports.ErrSCMHeadChanged, err)
 		case http.StatusMethodNotAllowed, http.StatusUnprocessableEntity:
-			return ports.SCMMergeResult{}, fmt.Errorf("%w: %w", ports.ErrSCMNotMergeable, err)
+			return ports.SCMMergeResult{}, errors.Errorf("%w: %w", ports.ErrSCMNotMergeable, err)
 		default:
 			return ports.SCMMergeResult{}, err
 		}
@@ -60,10 +61,10 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		return ports.SCMMergeResult{}, fmt.Errorf("github scm: decode merge response: %w", err)
+		return ports.SCMMergeResult{}, errors.Errorf("github scm: decode merge response: %w", err)
 	}
 	if !result.Merged {
-		return ports.SCMMergeResult{}, fmt.Errorf("%w: %s", ports.ErrSCMNotMergeable, strings.TrimSpace(result.Message))
+		return ports.SCMMergeResult{}, errors.Errorf("%w: %s", ports.ErrSCMNotMergeable, strings.TrimSpace(result.Message))
 	}
 	return ports.SCMMergeResult{MergeCommitSHA: result.SHA}, nil
 }

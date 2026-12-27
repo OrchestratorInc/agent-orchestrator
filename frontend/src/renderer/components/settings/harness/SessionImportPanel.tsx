@@ -279,12 +279,11 @@ export function SessionImportPanel({ harness }: { harness: AgentId }) {
 							{t("sessionImport.scanAgain")}
 						</Button>
 						<Button
+							loading={importing} loadingLabel={t("sessionImport.importing")}
 							onClick={() => void importSelected()}
-							disabled={!selectedVisible.length || importing}
+							disabled={!selectedVisible.length}
 						>
-							{importing
-								? t("sessionImport.importing")
-								: t("sessionImport.import", { count: selectedVisible.length })}
+							{t("sessionImport.import", { count: selectedVisible.length })}
 						</Button>
 					</div>
 				</div>
@@ -316,7 +315,7 @@ function ImportRow({
 	);
 	const sessionId = c.sessionId || (result?.status !== "failed" ? result?.sessionId : undefined);
 	return (
-		<label className="flex cursor-pointer items-start gap-3 border-b border-border px-3 py-3 last:border-0">
+		<label className="flex items-start gap-3 border-b border-border px-3 py-3 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectConversation", { title: c.title })}
 				className="mt-0.5"

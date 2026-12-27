@@ -319,10 +319,14 @@ func (s *Service) advertisedAddress(ctx context.Context, address *url.URL, heade
 	}
 	metadata, named := &url.URL{Scheme: address.Scheme, Host: address.Host, Path: "/.well-known/oauth-protected-resource"}, false
 	challenges, _ := oauthex.ParseWWWAuthenticate(header.Values("WWW-Authenticate"))
+	// Pick the hint the SDK's sign-in will use, so both read the same metadata.
 	for _, challenge := range challenges {
-		if hinted, err := url.Parse(challenge.Params["resource_metadata"]); err == nil && hinted.Host != "" {
+		bearer := strings.EqualFold(challenge.Scheme, "Bearer")
+		if hinted, err := url.Parse(challenge.Params["resource_metadata"]); err == nil && hinted.Host != "" && (bearer || !named) {
 			metadata, named = hinted, true
-			break
+			if bearer {
+				break
+			}
 		}
 	}
 	if _, err := oauthex.GetProtectedResourceMetadata(ctx, metadata.String(), other.String(), s.http); err != nil {

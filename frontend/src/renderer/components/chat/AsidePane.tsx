@@ -459,6 +459,10 @@ function AsideEntryRow({ entry, onEdit, onDelete }: { entry: AsideEntry; onEdit?
 	);
 }
 
+function sameTrigger(a: ComposerTrigger | undefined, b: ComposerTrigger | undefined): boolean {
+	return a?.key === b?.key && a?.end === b?.end && a?.query === b?.query && a?.kind === b?.kind;
+}
+
 /**
  * The reply box: a short composer whose @ opens the people and teams menu,
  * with "Also send to agent" under the text for people who can prompt it, as
@@ -497,6 +501,9 @@ function AsideReplyBox({
 	const [trigger, setTrigger] = useState<ComposerTrigger>();
 	const [dismissedKey, setDismissedKey] = useState<string>();
 	const [highlighted, setHighlighted] = useState(0);
+	const previousTriggerRef = useRef<ComposerTrigger | undefined>(undefined);
+	const dismissedKeyRef = useRef<string | undefined>(undefined);
+	const highlightedRef = useRef(0);
 	const [hasText, setHasText] = useState(false);
 	const [sending, setSending] = useState(false);
 	const [sendToAgent, setSendToAgent] = useState(false);
@@ -517,17 +524,31 @@ function AsideReplyBox({
 		editor.current?.focus();
 	}, [sending]);
 
+	const mentionLabels = useMemo(() => ({
+		inSession: t("mention.section.inSession"),
+		teams: t("mention.section.teams"),
+		workspace: mentionSource?.workspaceName ? t("mention.section.workspace", { name: mentionSource.workspaceName }) : t("mention.section.workspaceUnnamed"),
+		hereNow: t("mention.hereNow"),
+	}), [mentionSource?.workspaceName, t]);
+	const suggestionsFor = useCallback((currentTrigger: ComposerTrigger | undefined, dismissed: string | undefined) => {
+		if (
+			!mentionSource ||
+			!currentTrigger ||
+			currentTrigger.kind !== "file" ||
+			currentTrigger.key === dismissed ||
+			isPathQuery(currentTrigger.query)
+		) {
+			return [];
+		}
+		return mentionSuggestions(mentionSource.candidates, currentTrigger.query, mentionSource.selfUserId, mentionLabels).slice(0, MAX_SUGGESTIONS);
+	}, [mentionLabels, mentionSource]);
+
 	const query = trigger && trigger.kind === "file" && trigger.key !== dismissedKey && !isPathQuery(trigger.query) ? trigger.query : undefined;
 	const onQuery = mentionSource?.onQuery;
 	useEffect(() => {
 		onQuery?.(query);
 	}, [onQuery, query]);
-	const suggestions = useMemo(() => query === undefined || !mentionSource ? [] : mentionSuggestions(mentionSource.candidates, query, mentionSource.selfUserId, {
-		inSession: t("mention.section.inSession"),
-		teams: t("mention.section.teams"),
-		workspace: mentionSource.workspaceName ? t("mention.section.workspace", { name: mentionSource.workspaceName }) : t("mention.section.workspaceUnnamed"),
-		hereNow: t("mention.hereNow"),
-	}).slice(0, MAX_SUGGESTIONS), [mentionSource, query, t]);
+	const suggestions = useMemo(() => suggestionsFor(trigger, dismissedKey), [dismissedKey, suggestionsFor, trigger]);
 	const menuOpen = suggestions.length > 0;
 	const active = Math.min(highlighted, Math.max(0, suggestions.length - 1));
 
@@ -549,22 +570,39 @@ function AsideReplyBox({
 
 	const onChange = useCallback((snapshot: ComposerEditorSnapshot) => {
 		setHasText(snapshot.hasText);
-		setTrigger((current) => {
-			if (current?.key !== snapshot.trigger?.key) setHighlighted(0);
-			return snapshot.trigger;
-		});
+		const next = snapshot.trigger;
+		if (!sameTrigger(previousTriggerRef.current, next)) {
+			highlightedRef.current = 0;
+			setHighlighted(0);
+			previousTriggerRef.current = next;
+			setTrigger(next);
+		}
+		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current) {
+			dismissedKeyRef.current = undefined;
+			setDismissedKey(undefined);
+		}
 	}, []);
 
 	const pick = useCallback((value: string) => {
-		const mention = suggestions.find((suggestion) => suggestion.value === value)?.mention;
-		if (!trigger || !mention) return;
-		editor.current?.insertToken(trigger, mention);
+		editor.current?.flushPendingSnapshot();
+		const liveTrigger = editor.current?.getSnapshot().trigger;
+		if (!liveTrigger || liveTrigger.key === dismissedKeyRef.current) return;
+		const mention =
+			suggestionsFor(liveTrigger, dismissedKeyRef.current).find((suggestion) => suggestion.value === value)?.mention ??
+			(trigger && trigger.key === liveTrigger.key && trigger.kind === liveTrigger.kind
+				? suggestions.find((suggestion) => suggestion.value === value)?.mention
+				: undefined);
+		if (!mention) return;
+		editor.current?.insertToken(liveTrigger, mention);
 		editor.current?.focus();
-	}, [suggestions, trigger]);
+	}, [suggestions, suggestionsFor, trigger]);
 
 	// Sends the box's draft through `send` (onSend, or a fallback the error offers).
-	const submitWith = useCallback(async (send: (text: string, mentions: ComposerMention[], sendToAgent: boolean) => Promise<void>) => {
-		const snapshot = editor.current?.getSnapshot();
+	const submitWith = useCallback(async (
+		send: (text: string, mentions: ComposerMention[], sendToAgent: boolean) => Promise<void>,
+		liveSnapshot?: ComposerEditorSnapshot,
+	) => {
+		const snapshot = liveSnapshot ?? editor.current?.getSnapshot();
 		if (!snapshot || sending || disabled) return;
 		const text = snapshot.text.trim();
 		// With "Also send to agent" the thread can go as it is, with no new text.
@@ -578,6 +616,12 @@ function AsideReplyBox({
 		refocus.current = Boolean(box.current?.contains(document.activeElement));
 		setSending(true);
 		editor.current?.clear();
+		previousTriggerRef.current = undefined;
+		dismissedKeyRef.current = undefined;
+		highlightedRef.current = 0;
+		setTrigger(undefined);
+		setDismissedKey(undefined);
+		setHighlighted(0);
 		try {
 			await send(text, mentions, toAgent);
 			setSendToAgent(false);
@@ -589,25 +633,47 @@ function AsideReplyBox({
 			setSending(false);
 		}
 	}, [disabled, sending, t, toAgent]);
-	const submit = useCallback(() => submitWith(onSend), [onSend, submitWith]);
+	const submit = useCallback((liveSnapshot?: ComposerEditorSnapshot) => submitWith(onSend, liveSnapshot), [onSend, submitWith]);
 
-	const onComplete = useCallback((_snapshot: ComposerEditorSnapshot) => (menuOpen ? suggestions[active]?.mention : undefined), [active, menuOpen, suggestions]);
-	const onEnter = useCallback((_snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => {
+	const onComplete = useCallback((snapshot: ComposerEditorSnapshot) => {
+		const liveTrigger = snapshot.trigger;
+		const liveSuggestions = suggestionsFor(liveTrigger, dismissedKeyRef.current);
+		if (liveSuggestions.length === 0) return undefined;
+		const index = sameTrigger(previousTriggerRef.current, liveTrigger)
+			? Math.min(highlightedRef.current, liveSuggestions.length - 1)
+			: 0;
+		highlightedRef.current = 0;
+		setHighlighted(0);
+		dismissedKeyRef.current = undefined;
+		setDismissedKey(undefined);
+		return liveSuggestions[index]?.mention;
+	}, [suggestionsFor]);
+	const onEnter = useCallback((snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => {
 		if (event.shiftKey) return false;
-		void submit();
+		void submit(snapshot);
 		return true;
 	}, [submit]);
 	const onKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-		if (!menuOpen) return;
+		if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Escape") return;
+		const liveTrigger = editor.current?.getSnapshot().trigger;
+		const liveSuggestions = suggestionsFor(liveTrigger, dismissedKeyRef.current);
+		if (liveSuggestions.length === 0) return;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			event.preventDefault();
-			setHighlighted((current) => moveHighlight(Math.min(current, suggestions.length - 1), event.key === "ArrowDown" ? 1 : -1, suggestions.length));
-		} else if (event.key === "Escape" && trigger) {
+			const next = moveHighlight(
+				Math.min(highlightedRef.current, liveSuggestions.length - 1),
+				event.key === "ArrowDown" ? 1 : -1,
+				liveSuggestions.length,
+			);
+			highlightedRef.current = next;
+			setHighlighted(next);
+		} else if (event.key === "Escape" && liveTrigger) {
 			event.preventDefault();
 			event.stopPropagation();
-			setDismissedKey(trigger.key);
+			dismissedKeyRef.current = liveTrigger.key;
+			setDismissedKey(liveTrigger.key);
 		}
-	}, [menuOpen, suggestions.length, trigger]);
+	}, [suggestionsFor]);
 
 	return (
 		<div className="shrink-0 px-3 pb-3" ref={box}>
@@ -634,7 +700,7 @@ function AsideReplyBox({
 					ref={editor}
 				/>
 				{canSendToAgent && !disabled && !firstComment ? (
-					<label className="flex w-fit cursor-pointer items-center gap-2 px-1.5 pt-1 pb-1 text-xs text-foreground" htmlFor={checkboxId} data-comment-send-to-agent="">
+					<label className="flex w-fit items-center gap-2 px-1.5 pt-1 pb-1 text-xs text-foreground" htmlFor={checkboxId} data-comment-send-to-agent="">
 						<Checkbox
 							checked={sendToAgent}
 							id={checkboxId}
@@ -1247,7 +1313,7 @@ export function CloudAsidePane({
 		const clientMessageId = failedSend.current?.key === sendKey ? failedSend.current.clientMessageId : crypto.randomUUID();
 		failedSend.current = undefined;
 		const shown: AsideEntry | undefined = text ? {
-			id: `pending:${clientMessageId}`, text, mentions: mentions.map(({ kind, id, name }) => ({ kind, id, name })),
+			id: `pending:${clientMessageId}`, text, mentions: mentions.flatMap(({ kind, id, name }) => kind === "bot" ? [] : [{ kind, id, name }]),
 			createdAt: new Date().toISOString(), pending: true,
 		} : undefined;
 		if (shown) setPending((current) => [...current, shown]);

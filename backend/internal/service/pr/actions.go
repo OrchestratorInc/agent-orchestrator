@@ -14,6 +14,7 @@ type ActionManager interface {
 	ChangeState(ctx context.Context, request StateRequest) (StateResult, error)
 	PostComment(ctx context.Context, request CommentRequest) (CommentResult, error)
 	AttachmentAccess(ctx context.Context, prID, prURL string) (AttachmentAccessResult, error)
+	MergeAccess(ctx context.Context, prID, prURL string) (MergeAccessResult, error)
 	Stack(ctx context.Context, prID, prURL string) (StackResult, error)
 	AddToStack(ctx context.Context, prID, prURL string) (StackResult, error)
 	MergeStack(ctx context.Context, request StackMergeRequest) (StackMergeResult, error)
@@ -34,6 +35,11 @@ type MergeRequest struct {
 	// confirms nothing has started checking its head for a while. The PR view
 	// asks for it; the CLI doesn't, so `ao pr merge` still waits for checks.
 	AllowNoChecks bool
+	// Admin merges directly, as `gh pr merge --admin` does: no readiness guard
+	// and no merge queue, so whether the branch's protection may be bypassed is
+	// the provider's call for this account. The head pin, the state checks and
+	// the stack guard still apply.
+	Admin bool
 }
 
 // MergeResult is the successful outcome of a PR merge. On a base branch that
@@ -94,6 +100,12 @@ type CommentAttachment struct {
 	Name        string
 	ContentType string
 	Data        []byte
+}
+
+// MergeAccessResult says whether the person may merge the PR past its
+// branch's rules (an admin merge).
+type MergeAccessResult struct {
+	CanMergeAsAdmin bool
 }
 
 // AttachmentAccessResult says whether the person can attach files to this

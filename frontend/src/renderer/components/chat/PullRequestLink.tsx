@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Check, CircleDashed, X } from "@/components/app-icons";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
-import { usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
+import { usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { isPullRequestLink } from "../../lib/link-preload";
 import { formatRelativeTime } from "../../lib/usage-format";
@@ -76,7 +76,7 @@ export function PullRequestChipContent({ href, repo, number }: { href: string; r
 	const Icon = state?.icon;
 	return (
 		<>
-			{Icon ? <Icon aria-hidden="true" className={cn("size-icon-sm shrink-0 self-center", state.className)} /> : <GitHubMark className="size-3.5 shrink-0 self-center text-foreground" />}
+			{Icon ? <Icon aria-hidden="true" className={cn("size-icon-sm shrink-0 self-center", state.className)} /> : <GitHubMark className="size-icon-sm shrink-0 self-center text-foreground" />}
 			{repo ? <span className="font-normal text-muted-foreground">{repo}</span> : null}
 			<span>#{number}</span>
 			{data ? <span className="sr-only">, {t(`pr.state.${data.state}`)}</span> : null}
@@ -106,7 +106,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 	return (
 		<div data-testid="pr-preview-card" className="flex flex-col gap-1.5 px-3 py-2.5">
 			<div className="flex items-center gap-1.5 text-caption leading-4 text-muted-foreground">
-				<GitHubMark className="size-3.5 shrink-0 text-foreground" />
+				<GitHubMark className="size-icon-sm shrink-0 text-foreground" />
 				<a href={url} onClick={open} className="min-w-0 truncate hover:underline focus-visible:underline">{preview.repo}</a>
 			</div>
 			{preview.title ? (
@@ -159,7 +159,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
  * shows the page's own preview, as any other web link does.
  */
 export function PullRequestHoverCard({ url, onBrowserOpen }: { url: string; onBrowserOpen?: (url: string) => void }) {
-	const query = usePullRequestPreview(url, true);
+	const query = usePullRequestCardPreview(url);
 	const unreadable = !query.data && query.isError;
 	const pageQuery = useLinkPreview(url, unreadable);
 	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} onBrowserOpen={onBrowserOpen} />;

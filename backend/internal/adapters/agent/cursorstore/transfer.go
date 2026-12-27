@@ -6,13 +6,13 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Pack writes the chat whose store is source, under root, as a tar holding a
@@ -80,14 +80,14 @@ func Unpack(ctx context.Context, root string, r io.Reader, cwd string) (string, 
 			break
 		}
 		if err != nil {
-			return "", fmt.Errorf("read cursor chat: %w", err)
+			return "", errors.Errorf("read cursor chat: %w", err)
 		}
 		name, ok := chatFiles[hdr.Name]
 		if !ok {
-			return "", fmt.Errorf("cursor chat entry %q is not a chat file", hdr.Name)
+			return "", errors.Errorf("cursor chat entry %q is not a chat file", hdr.Name)
 		}
 		if hdr.Typeflag != tar.TypeReg || hdr.Size > maxStore || seen[name] {
-			return "", fmt.Errorf("cursor chat entry %q is invalid", hdr.Name)
+			return "", errors.Errorf("cursor chat entry %q is invalid", hdr.Name)
 		}
 		seen[name] = true
 		f, err := os.OpenFile(filepath.Join(stage, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

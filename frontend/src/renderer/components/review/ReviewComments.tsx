@@ -9,6 +9,7 @@ import { prDetailsLoadQueryKey, usePRDetailsLoad } from "../../hooks/usePRDetail
 import { agentLabel } from "../../lib/agent-options";
 import { sessionUiKey } from "../../lib/hosts";
 import { formatTimeCompact } from "../../lib/format-time";
+import { prDetailsStatus, prDetailsStatusMessage } from "../../lib/pr-display";
 import { reviewCommentIsOpen, reviewerRowKey, type ReviewComment, type ReviewPRBlock, type ReviewReviewer, type ReviewReviewerStatus } from "../../lib/review-comments";
 import { replyQuote } from "../../../../../packages/shared/review/review-messages";
 import { cn } from "../../lib/utils";
@@ -178,6 +179,8 @@ function ReviewPRBlockView({
 	const queryClient = useQueryClient();
 	// The SCM observer reads a PR's threads only for PRs it follows; ask for the rest.
 	const detailsFailed = usePRDetailsLoad(block.provider, sessionId, hostId, open);
+	const detailsStatus = block.provider ? prDetailsStatus(block.provider, { failed: detailsFailed }) : undefined;
+	const detailsMissing = detailsStatus === "unavailable" || detailsStatus === "unsupported";
 	// Resetting the read runs it again, with its retries.
 	const retryDetails = () => {
 		if (block.provider) void queryClient.resetQueries({ queryKey: prDetailsLoadQueryKey(block.provider.url, hostId) });
@@ -249,10 +252,10 @@ function ReviewPRBlockView({
 	);
 	// The PR's threads could not be read: say so above whatever the summary already gave,
 	// which stays while Retry runs.
-	const detailsFailedRow = detailsFailed ? (
+	const detailsFailedRow = detailsMissing ? (
 		<div className={cn("flex min-w-0 items-center justify-between gap-2 px-3 py-2", comments.length > 0 ? "border-b border-border/60" : "border-t border-border/60")}>
-			<p className={cn(inspectorEmptyClass, "m-0")} role="status">{t("pr.description.unavailable")}</p>
-			<Button onClick={retryDetails} size="xs" variant="quiet">{t("inspector.review.retry")}</Button>
+			<p className={cn(inspectorEmptyClass, "m-0")} role="status">{t(prDetailsStatusMessage[detailsStatus])}</p>
+			{detailsStatus === "unavailable" ? <Button onClick={retryDetails} size="xs" variant="quiet">{t("inspector.review.retry")}</Button> : null}
 		</div>
 	) : null;
 
@@ -267,7 +270,7 @@ function ReviewPRBlockView({
 						<span className="break-words text-label font-semibold leading-snug text-foreground">{block.title}</span>
 						<span className="text-caption tabular-nums text-passive">
 							{meta}
-							{detailsFailed ? null : ` · ${t("inspector.review.noComments")}`}
+							{detailsMissing ? null : ` · ${t("inspector.review.noComments")}`}
 						</span>
 					</span>
 					<span className="flex shrink-0 items-center gap-1">{toolbar}</span>
@@ -615,8 +618,9 @@ function ReviewCommentRow({
 
 	return (
 		<div
-			className={cn("group/review-row relative min-w-0 select-none px-3 py-2 text-xs transition-colors", expanded ? "bg-interactive-hover/40" : "cursor-pointer hover:bg-interactive-hover/30")}
+			className={cn("group/review-row relative min-w-0 select-none px-3 py-2 text-xs transition-colors", expanded ? "bg-interactive-hover/40" : "hover:bg-interactive-hover/30")}
 			data-kind={comment.kind}
+			data-pointer-control={expanded ? undefined : ""}
 			data-testid="review-comment"
 			onClick={openFromRow}
 		>

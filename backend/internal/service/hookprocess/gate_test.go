@@ -19,7 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
-// The session's tmux panes lead pids 10 and 11. Its terminal Claude is 20; the
+// The session's panes lead pids 10 and 11. Its terminal Claude is 20; the
 // agent started an interactive claude, 40, from a tool (via a shell, 30); the
 // user started another claude, 50, in the second pane; 70 runs outside the
 // session.
@@ -165,7 +165,7 @@ func TestGatePassesHooksItCannotPlace(t *testing.T) {
 		"other launch":     func(_ *gateHarness, s *ports.ActivitySignal) { s.LaunchID = "launch-0" },
 		"no process table": func(h *gateHarness, _ *ports.ActivitySignal) { h.tableErr = errors.New("ps failed") },
 		"no runtime roots": func(h *gateHarness, _ *ports.ActivitySignal) { h.runtime.roots = nil },
-		"runtime error":    func(h *gateHarness, _ *ports.ActivitySignal) { h.runtime.err = errors.New("tmux down") },
+		"runtime error":    func(h *gateHarness, _ *ports.ActivitySignal) { h.runtime.err = errors.New("runtime down") },
 		"codex session": func(h *gateHarness, _ *ports.ActivitySignal) {
 			rec := h.sessions["ao-1"]
 			rec.Harness = domain.HarnessCodex

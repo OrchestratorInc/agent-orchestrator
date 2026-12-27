@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -38,7 +37,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 		return err
 	}
 	if err := markOnboardingShown(filepath.Join(dir, settingsFileName)); err != nil {
-		return fmt.Errorf("prime-agent.PreLaunch: %w", err)
+		return errors.Errorf("prime-agent.PreLaunch: %w", err)
 	}
 	return ctx.Err()
 }
@@ -50,15 +49,15 @@ func markOnboardingShown(path string) error {
 	settings := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path) //nolint:gosec // stable AO-owned path under DataDir
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read settings: %w", err)
+		return errors.Errorf("read settings: %w", err)
 	}
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, &settings); err != nil {
-			return fmt.Errorf("parse settings %s: %w", path, err)
+			return errors.Errorf("parse settings %s: %w", path, err)
 		}
 		// A top-level null decodes without error but leaves the map nil.
 		if settings == nil {
-			return fmt.Errorf("parse settings %s: not a JSON object", path)
+			return errors.Errorf("parse settings %s: not a JSON object", path)
 		}
 	}
 	var shown bool
@@ -68,13 +67,13 @@ func markOnboardingShown(path string) error {
 	settings[onboardingShownKey] = json.RawMessage("true")
 	encoded, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode settings: %w", err)
+		return errors.Errorf("encode settings: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("create settings directory: %w", err)
+		return errors.Errorf("create settings directory: %w", err)
 	}
 	if err := hookutil.AtomicWriteFile(path, append(encoded, '\n'), 0o600); err != nil {
-		return fmt.Errorf("write settings: %w", err)
+		return errors.Errorf("write settings: %w", err)
 	}
 	return nil
 }

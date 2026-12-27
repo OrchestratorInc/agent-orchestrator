@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -42,11 +41,11 @@ func (p *Plugin) ObserveNativeSessions(ctx context.Context, dataDir string) ([]p
 	}
 	output, err := p.executePrimeCommand(ctx, dataDir, "list", "--json")
 	if err != nil {
-		return nil, false, fmt.Errorf("prime-agent: list live sessions: %w: %s", err, boundedPrimeOutput(output))
+		return nil, false, errors.Errorf("prime-agent: list live sessions: %w: %s", err, boundedPrimeOutput(output))
 	}
 	var response primeListResponse
 	if err := json.Unmarshal(output, &response); err != nil {
-		return nil, false, fmt.Errorf("prime-agent: decode session list: %w", err)
+		return nil, false, errors.Errorf("prime-agent: decode session list: %w", err)
 	}
 	snapshots := make([]ports.NativeSessionSnapshot, 0, len(response.Sessions))
 	for _, session := range response.Sessions {

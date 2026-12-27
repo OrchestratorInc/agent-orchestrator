@@ -1,5 +1,5 @@
 import { createContext, createElement, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { LayoutChangeEvent, View, ViewStyle } from "react-native";
+import type { LayoutChangeEvent, View, ViewStyle, ViewInstance } from "react-native";
 
 /** The width a list's menu rows last measured, shared by the rows under one `MenuRowWidthScope`. */
 export type MenuRowWidths = RefObject<number | undefined>;
@@ -57,13 +57,13 @@ export function MenuRowWidthScope({ widths, children }: { widths?: MenuRowWidths
  * filling its slot instead of being held at a guess.
  */
 export function useMenuRowWidth(estimate?: number): {
-	ref: RefObject<View | null>;
+	ref: RefObject<ViewInstance | null>;
 	onLayout: (event: LayoutChangeEvent) => void;
 	width?: number;
 	style?: ViewStyle;
 } {
 	const shared = useContext(SharedRowWidth);
-	const ref = useRef<View>(null);
+	const ref = useRef<ViewInstance>(null);
 	// Only a real width is kept: one inherited from the list or measured here.
 	// The guess is worked out again on every render, so a row that never
 	// measures follows its caller's estimate when the window changes.

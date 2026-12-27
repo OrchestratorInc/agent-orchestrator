@@ -223,3 +223,9 @@ type SCMAttachmentStore interface {
 	StoreAttachments(ctx context.Context, batch SCMAttachmentBatch) (SCMStoredAttachments, error)
 	DiscardAttachments(ctx context.Context, pr SCMPRRef, handle string) error
 }
+
+// SCMAdminMergeChecker says whether the signed-in account may merge a PR past
+// its branch's rules (failing checks, missing reviews), as an admin merge does.
+type SCMAdminMergeChecker interface {
+	CanMergeAsAdmin(ctx context.Context, pr SCMPRRef) (bool, error)
+}

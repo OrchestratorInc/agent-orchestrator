@@ -1,7 +1,25 @@
 // @vitest-environment node
 import { parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { endsAtLastHunk, hydratedCopy, patchIdentity, stableFileDiff } from "./trailingContext";
+import { cachedFileDiffCount, endsAtLastHunk, hydratedCopy, patchIdentity, stableFileDiff } from "./trailingContext";
+
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
+
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// Runs GC until the condition holds. deref() keeps its target alive until the
+// current task ends, and finalizers run in a later task, so both get a turn.
+async function collectUntil(done: () => boolean) {
+	for (let attempt = 0; attempt < 20; attempt++) {
+		await nextTask();
+		gc();
+		await nextTask();
+		if (done()) return;
+	}
+}
 
 function parse(path: string, body: string): FileDiffMetadata {
 	const patch = `diff --git a/${path} b/${path}\nindex 1111111..2222222 100644\n--- a/${path}\n+++ b/${path}\n${body}`;
@@ -77,5 +95,53 @@ describe("hydratedCopy", () => {
 		};
 		expect(stableFileDiff(second)).toBe(stableFileDiff(first));
 		expect(hydratedCopy(second, again)).toBe(hydratedCopy(first, files));
+	});
+});
+
+describe("stableFileDiff", () => {
+	// Every revision of a file parses to the same cacheKey, as when a same-sized
+	// edit keeps the workspace version and the patch's outer slices.
+	const revision = (file: number, rev: number) => {
+		const path = `src/file-${file}.ts`;
+		const patch = `diff --git a/${path} b/${path}\nindex 1111111..2222222 100644\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,3 @@\n a\n-old\n+value ${rev}\n c\n`;
+		const [parsed] = parsePatchFiles(patch, `review:${path}`, true).flatMap((entry) => entry.files);
+		if (!parsed) throw new Error("patch did not parse");
+		return parsed;
+	};
+
+	it("keeps the cache bounded across 200 revisions of 20 files", async () => {
+		const latest: FileDiffMetadata[] = [];
+		for (let rev = 0; rev < 200; rev++) for (let file = 0; file < 20; file++) latest[file] = stableFileDiff(revision(file, rev));
+		await collectUntil(() => cachedFileDiffCount() <= 40);
+		expect(cachedFileDiffCount()).toBeLessThanOrEqual(40);
+		for (let file = 0; file < 20; file++) expect(stableFileDiff(revision(file, 199))).toBe(latest[file]);
+	});
+
+	it("returns the same object when the shown revision is parsed again", async () => {
+		const shown = stableFileDiff(revision(30, 1));
+		await collectUntil(() => false);
+		expect(stableFileDiff(revision(30, 1))).toBe(shown);
+	});
+
+	it("keeps two panes on different revisions of one file and releases a pane's revision when it unmounts", async () => {
+		let paneA: FileDiffMetadata | undefined = stableFileDiff(revision(40, 10));
+		let paneB = stableFileDiff(revision(40, 11));
+		for (let rev = 12; rev < 200; rev++) {
+			expect(stableFileDiff(revision(40, 10))).toBe(paneA);
+			const next = stableFileDiff(revision(40, rev));
+			expect(stableFileDiff(revision(40, rev))).toBe(next);
+			paneB = next;
+		}
+		await collectUntil(() => false);
+		expect(stableFileDiff(revision(40, 10))).toBe(paneA);
+		expect(stableFileDiff(revision(40, 199))).toBe(paneB);
+
+		const countWithPaneA = cachedFileDiffCount();
+		const unmounted = new WeakRef(paneA);
+		paneA = undefined;
+		await collectUntil(() => unmounted.deref() == null && cachedFileDiffCount() < countWithPaneA);
+		expect(unmounted.deref()).toBeUndefined();
+		expect(cachedFileDiffCount()).toBeLessThan(countWithPaneA);
+		expect(stableFileDiff(revision(40, 199))).toBe(paneB);
 	});
 });

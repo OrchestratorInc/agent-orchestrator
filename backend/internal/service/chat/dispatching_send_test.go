@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -214,5 +215,100 @@ func TestDispatchingMarkerIsClearedWhenDispatchFails(t *testing.T) {
 
 	if got := h.ctrl.DispatchingTurnIDs()[0]; got != "" {
 		t.Fatalf("marker after a failed dispatch = %q, want it cleared", got)
+	}
+	if delivered, found, err := h.svc.DeliveredTurnID(context.Background(), testSession, "c1"); err != nil || found {
+		t.Fatalf("failed turn counted as delivered: %q, %v, %v", delivered, found, err)
+	}
+}
+
+func TestDeferredTurnIsWorkingBeforeItsProviderStarts(t *testing.T) {
+	deferred := &deferredConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, deferred)
+	var atStart []ports.ActivitySignal
+	deferred.start = func(string) error {
+		atStart = h.activity.snapshot()
+		return nil
+	}
+
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "hello", ClientMessageID: "c1", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	if len(atStart) == 0 || atStart[len(atStart)-1].State != domain.ActivityActive {
+		t.Fatalf("activity when the provider start was called = %+v, want active", atStart)
+	}
+}
+
+func TestDeferredTurnThatFailsToStartEndsIdle(t *testing.T) {
+	deferred := &deferredConversation{fakeConversation: newFakeConversation(), start: func(string) error {
+		return errors.New("prepared turn not found")
+	}}
+	h := newHarnessWithConversation(t, deferred)
+
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "hello", ClientMessageID: "c1", Origin: domain.MessageOriginHuman,
+	}); err == nil {
+		t.Fatal("Send succeeded, want the start error")
+	}
+
+	signals := h.activity.snapshot()
+	if len(signals) == 0 || signals[len(signals)-1].State != domain.ActivityIdle {
+		t.Fatalf("activity after a failed start = %+v, want it to end idle", signals)
+	}
+}
+
+type bindHookStore struct {
+	chatsvc.Store
+	once      sync.Once
+	afterBind func()
+}
+
+func (s *bindHookStore) BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error {
+	err := s.Store.BindTurnToProvider(ctx, turnID, providerTurnID, now)
+	if s.afterBind != nil {
+		s.once.Do(s.afterBind)
+	}
+	return err
+}
+
+func TestDeferredTurnKeepsExitedWhenTheProviderStopsBeforeItsWorkingReport(t *testing.T) {
+	deferred := &deferredConversation{fakeConversation: newFakeConversation(), start: func(string) error { return nil }}
+	hook := &bindHookStore{}
+	h := newHarnessWithConversationAndStore(t, deferred, func(st *sqlite.Store) chatsvc.Store {
+		hook.Store = st
+		return hook
+	})
+	hook.afterBind = func() {
+		deferred.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerStopped})
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, signal := range h.activity.snapshot() {
+				if signal.State == domain.ActivityExited {
+					return
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Error("the stop was never reported")
+	}
+
+	if _, err := h.svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "hello", ClientMessageID: "c1", Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	signals := h.activity.snapshot()
+	if len(signals) == 0 || signals[len(signals)-1].State != domain.ActivityExited {
+		t.Fatalf("activity after a stop during dispatch = %+v, want it to end exited", signals)
+	}
+	exited := false
+	for _, signal := range signals {
+		exited = exited || signal.State == domain.ActivityExited
+		if exited && signal.State == domain.ActivityActive {
+			t.Fatalf("activity after a stop during dispatch = %+v, want no working report after the stop", signals)
+		}
 	}
 }

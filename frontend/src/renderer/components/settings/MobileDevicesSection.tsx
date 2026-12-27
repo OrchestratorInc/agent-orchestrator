@@ -30,7 +30,7 @@ export const REMOVE_UNDO_MS = 2000;
  * only stops notifying. account: every device signed in to the linked account. */
 type DeviceKind = "device" | "password" | "account";
 
-interface MobileDevice {
+export interface MobileDevice {
 	id: string;
 	kind: DeviceKind;
 	deviceName?: string;
@@ -42,8 +42,10 @@ interface MobileDevice {
 class MobileDevicesQueryError extends Error {
 	code?: string;
 
-	constructor(message: string, code?: string) {
-		super(message);
+	// The API error stays as the cause so the renderer error reporter can tell
+	// an expected registry failure apart from a crash and skip reporting it.
+	constructor(message: string, code?: string, cause?: unknown) {
+		super(message, { cause });
 		this.code = code;
 	}
 }
@@ -57,10 +59,11 @@ let previewDevices: MobileDevice[] = [
 	{ id: "account", kind: "account", live: false, lastSeenAt: new Date().toISOString() },
 ];
 
-export async function fetchDevices(): Promise<MobileDevice[]> {
+// As a query function it gets the query's signal, so a cancelled read stops its request.
+export async function fetchDevices({ signal }: { signal?: AbortSignal } = {}): Promise<MobileDevice[]> {
 	if (usesPreviewWorkspaceData) return previewDevices;
-	const { data, error } = await apiClient.GET("/api/v1/mobile/devices");
-	if (error || !data) throw new MobileDevicesQueryError(apiErrorMessage(error), apiErrorCode(error));
+	const { data, error } = await apiClient.GET("/api/v1/mobile/devices", { signal });
+	if (error || !data) throw new MobileDevicesQueryError(apiErrorMessage(error), apiErrorCode(error), error);
 	return data.devices as MobileDevice[];
 }
 

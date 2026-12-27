@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -14,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -101,14 +101,14 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 	defer func() {
 		if !adopted {
 			if err := os.RemoveAll(attemptRoot); err != nil {
-				retErr = errors.Join(retErr, fmt.Errorf("remove unadopted prime fork: %w", err))
+				retErr = errors.Join(retErr, errors.Errorf("remove unadopted prime fork: %w", err))
 			}
 		}
 		if retErr != nil && len(stderr) > 0 {
 			if len(stderr) > primeForkStderrLimit {
 				stderr = stderr[len(stderr)-primeForkStderrLimit:]
 			}
-			retErr = fmt.Errorf("%w; prime stderr tail: %s", retErr, strings.TrimSpace(string(stderr)))
+			retErr = errors.Errorf("%w; prime stderr tail: %s", retErr, strings.TrimSpace(string(stderr)))
 		}
 	}()
 	env["PRIME_AGENT_SESSION_DIR"] = attemptRoot
@@ -123,7 +123,7 @@ func (p *Plugin) PrepareImportedSession(ctx context.Context, r ports.ImportedSes
 		if ctxErr := forkCtx.Err(); ctxErr != nil {
 			return empty, ctxErr
 		}
-		return empty, fmt.Errorf("prime native fork preparation failed: %w", err)
+		return empty, errors.Errorf("prime native fork preparation failed: %w", err)
 	}
 	after, err := readPrimeNativeHistory(ctx, r.ConfigDir, source, 0)
 	if err != nil || after.digest != expected.digest || after.count != expected.count {

@@ -9,7 +9,7 @@ import { useOnboardingStep } from "../lib/onboarding-telemetry";
 import type { OnboardingMissing } from "../lib/onboarding-telemetry-schema";
 
 /** Which blocking requirements are missing, as the funnel's closed names. */
-const DEPENDENCY_MISSING: Record<string, OnboardingMissing> = { git: "git", tmux: "tmux", harness: "agent" };
+const DEPENDENCY_MISSING: Record<string, OnboardingMissing> = { git: "git", harness: "agent" };
 
 /**
  * Whether first-run onboarding has not been seen yet. The dependency dialog
@@ -61,7 +61,7 @@ export function DaemonStartupLoader() {
 			role="status"
 		>
 			<div className="grid h-28 w-32 -translate-y-[3vh] place-items-center" aria-hidden="true">
-				<AOMascot className="ao-startup-logo size-24" />
+				<AOMascot className="size-24" />
 			</div>
 			{requirementsBlocked ? (
 				<InstallDependencyDialog

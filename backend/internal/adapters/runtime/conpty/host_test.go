@@ -120,7 +120,18 @@ type testClient struct {
 	parser *MessageParser
 }
 
+// newTestClient drops MsgReplayEnd so older tests read the stream they always did.
 func newTestClient(t *testing.T, addr string) *testClient {
+	t.Helper()
+	return dialTestClient(t, addr, false)
+}
+
+func newBoundaryTestClient(t *testing.T, addr string) *testClient {
+	t.Helper()
+	return dialTestClient(t, addr, true)
+}
+
+func dialTestClient(t *testing.T, addr string, keepReplayEnd bool) *testClient {
 	t.Helper()
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -134,6 +145,9 @@ func newTestClient(t *testing.T, addr string) *testClient {
 		}, 64),
 	}
 	tc.parser = NewMessageParser(func(msgType byte, payload []byte) {
+		if msgType == MsgReplayEnd && !keepReplayEnd {
+			return
+		}
 		tc.frameC <- struct {
 			typ     byte
 			payload []byte
@@ -370,6 +384,130 @@ collect:
 	}
 }
 
+func TestReplayEndFollowsTheSnapshot(t *testing.T) {
+	f := startServe(t, 125)
+	defer f.cancel()
+	f.ring.Append([]byte("line1\nline2\n"))
+	snap := f.ring.Snapshot()
+
+	c := newBoundaryTestClient(t, f.addr)
+	defer c.close()
+	if err := c.send(MsgStatusReq, nil); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if typ, payload := c.readFrame(t); typ != MsgTerminalData || string(payload) != string(snap) {
+		t.Fatalf("first frame = 0x%02x %q, want the snapshot %q", typ, payload, snap)
+	}
+	if typ, payload := c.readFrame(t); typ != MsgReplayEnd || len(payload) != 0 {
+		t.Fatalf("second frame = 0x%02x %q, want an empty MsgReplayEnd", typ, payload)
+	}
+	if typ, _ := c.readFrame(t); typ != MsgStatusRes {
+		t.Fatalf("third frame = 0x%02x, want MsgStatusRes", typ)
+	}
+	live := []byte("live\n")
+	if _, err := f.pty.WriteOutput(live); err != nil {
+		t.Fatalf("WriteOutput: %v", err)
+	}
+	if typ, payload := c.readFrame(t); typ != MsgTerminalData || string(payload) != string(live) {
+		t.Fatalf("live frame = 0x%02x %q, want %q", typ, payload, live)
+	}
+}
+
+func TestReplayEndWithAnEmptySnapshot(t *testing.T) {
+	f := startServe(t, 126)
+	defer f.cancel()
+
+	c := newBoundaryTestClient(t, f.addr)
+	defer c.close()
+	if err := c.send(MsgStatusReq, nil); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if typ, payload := c.readFrame(t); typ != MsgReplayEnd {
+		t.Fatalf("first frame = 0x%02x %q, want MsgReplayEnd", typ, payload)
+	}
+	if typ, _ := c.readFrame(t); typ != MsgStatusRes {
+		t.Fatalf("second frame = 0x%02x, want MsgStatusRes", typ)
+	}
+}
+
+func TestReplayEndSitsBetweenSnapshotAndLiveOutput(t *testing.T) {
+	f := startServe(t, 127)
+	defer f.cancel()
+
+	const nChunks = 300
+	chunk := func(i int) []byte { return []byte(fmt.Sprintf("[%04d]\n", i)) }
+	emitDone := make(chan struct{})
+	go func() {
+		defer close(emitDone)
+		for i := 0; i < nChunks; i++ {
+			if _, err := f.pty.WriteOutput(chunk(i)); err != nil {
+				return
+			}
+		}
+	}()
+
+	c := newBoundaryTestClient(t, f.addr)
+	defer c.close()
+	if err := c.send(MsgStatusReq, nil); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+
+	sentinel := string(chunk(nChunks - 1))
+	var got []byte
+	dataBeforeEnd, ends := 0, 0
+	deadline := time.After(5 * time.Second)
+collect:
+	// The whole stream can fit in the snapshot, so wait for the boundary too.
+	for !strings.Contains(string(got), sentinel) || ends == 0 {
+		select {
+		case fr, ok := <-c.frameC:
+			if !ok {
+				break collect
+			}
+			switch fr.typ {
+			case MsgReplayEnd:
+				ends++
+			case MsgTerminalData:
+				if ends == 0 {
+					dataBeforeEnd++
+				}
+				got = append(got, fr.payload...)
+			case MsgStatusRes:
+			default:
+				t.Fatalf("unexpected frame type 0x%02x", fr.typ)
+			}
+		case <-deadline:
+			break collect
+		}
+	}
+	select {
+	case <-emitDone:
+	case <-time.After(time.Second):
+		t.Fatal("emitter did not finish")
+	}
+	if ends != 1 {
+		t.Fatalf("got %d MsgReplayEnd frames, want 1", ends)
+	}
+	if dataBeforeEnd > 1 {
+		t.Fatalf("%d data frames before MsgReplayEnd, want at most the snapshot", dataBeforeEnd)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
+	prev := -1
+	for li, line := range lines {
+		var idx int
+		if _, err := fmt.Sscanf(line, "[%04d]", &idx); err != nil {
+			t.Fatalf("unparseable line %d %q: %v", li, line, err)
+		}
+		if li > 0 && idx != prev+1 {
+			t.Fatalf("non-contiguous stream at the boundary: %d followed by %d", prev, idx)
+		}
+		prev = idx
+	}
+	if prev != nChunks-1 {
+		t.Fatalf("last index %d, want %d", prev, nChunks-1)
+	}
+}
+
 // TestControlClientGetsNoReplayOrOutput: a connection that opens with
 // MsgControlReq, as every daemon probe does, gets only the responses it asks
 // for, with no scrollback replay before them and no terminal output after.
@@ -378,7 +516,8 @@ func TestControlClientGetsNoReplayOrOutput(t *testing.T) {
 	defer f.cancel()
 	f.ring.Append([]byte("scrollback a probe must not receive\n"))
 
-	c := newTestClient(t, f.addr)
+	// Keeps MsgReplayEnd too: a probe gets no replay, so no replay boundary.
+	c := newBoundaryTestClient(t, f.addr)
 	defer c.close()
 	if err := c.send(MsgControlReq, nil); err != nil {
 		t.Fatalf("send: %v", err)

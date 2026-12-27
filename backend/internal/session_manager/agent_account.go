@@ -48,11 +48,11 @@ func (m *Manager) StartAccountTransition(
 	if !found {
 		return domain.SessionInterfaceTransition{}, ErrNotFound
 	}
-	if m.isBotSession(rec) {
-		return domain.SessionInterfaceTransition{}, errBotSession("switch account", id)
-	}
 	if rec.IsTerminated {
 		return domain.SessionInterfaceTransition{}, ErrTerminated
+	}
+	if err := m.refuseMoved(ctx, id); err != nil {
+		return domain.SessionInterfaceTransition{}, err
 	}
 	if interfaceWorkspaceUnavailable(rec) {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: session %s", ErrInterfaceWorkspaceUnavailable, id)
@@ -116,7 +116,7 @@ func (m *Manager) preflightAccountTarget(
 	if !ok {
 		return ErrUnknownHarness
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func (m *Manager) preflightAccountTarget(
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		if m.chat == nil {
-			return ports.ErrChatUnsupported
+			return errors.WithStack(ports.ErrChatUnsupported)
 		}
 		return m.chat.PreflightChat(ctx, rec.Harness, config.Permissions)
 	}
@@ -175,7 +175,7 @@ func (m *Manager) refuseImportPinnedMove(ctx context.Context, rec domain.Session
 	if home == "" || sameDirectory(home, importedNativeRef(rec.Metadata.ImportSource).ConfigDir) {
 		return nil
 	}
-	return ports.ErrAgentAccountImportPinned
+	return errors.WithStack(ports.ErrAgentAccountImportPinned)
 }
 
 // beginImportedComputerLogin starts an imported agy session's launch on the

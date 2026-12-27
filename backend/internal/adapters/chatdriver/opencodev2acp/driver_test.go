@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -68,6 +70,8 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			Method string          `json:"method"`
 			Params struct {
 				ModeID    string `json:"modeId"`
+				ConfigID  string `json:"configId"`
+				Value     string `json:"value"`
 				SessionID string `json:"sessionId"`
 				Prompt    []struct {
 					Text string `json:"text"`
@@ -87,6 +91,9 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err == nil {
 				detail := request.Params.ModeID
+				if request.Method == "session/set_config_option" {
+					detail = request.Params.ConfigID + "=" + request.Params.Value
+				}
 				if detail == "" {
 					detail = request.Params.SessionID
 				}
@@ -132,7 +139,19 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", heldPrompt)
 			heldPrompt = nil
 		case "session/new":
-			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"},{"value":"provider/model","name":"Model"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"low","name":"Low"},{"value":"high","name":"High"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
+			if os.Getenv("AO_TEST_OPENCODE_V2_LATE_MODELS") == "1" {
+				// Like OpenCode 2 once a plugin finishes loading: the full catalog
+				// arrives in a config_option_update after session/new answered.
+				time.Sleep(100 * time.Millisecond)
+				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"opencode-v2-provider","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"},{"value":"plugin/late","name":"Late"}]}]}}}`+"\n")
+			}
+		case "session/set_config_option":
+			if request.Params.ConfigID == "effort" && !slices.Contains([]string{"default", "low", "high"}, request.Params.Value) {
+				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: effort not offered: %s"}}`+"\n", request.ID, request.Params.Value)
+				continue
+			}
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
 		case "session/set_mode":
 			if request.Params.ModeID != "build" && request.Params.ModeID != "plan" {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: mode not found: %s"}}`+"\n", request.ID, request.Params.ModeID)
@@ -161,7 +180,7 @@ if [ "$1" = "--version" ]; then
 fi
 printf 'argv:%s\n' "$*" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
 printf 'config:%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
-printf 'data-home:%s\n' "$XDG_DATA_HOME" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
+printf 'data-home:%s\ndatabase:%s\n' "$XDG_DATA_HOME" "$OPENCODE_DB" >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
 if [ "$OPENCODE_API_KEY" = "project-test-key" ]; then
   printf 'project-key-forwarded\n' >> "$AO_TEST_OPENCODE_V2_ACP_CALLS"
 fi
@@ -171,6 +190,9 @@ exec "$AO_TEST_OPENCODE_V2_ACP_BINARY" -test.run=TestOpenCodeV2ACPProviderHelper
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	// Resolve only this fake: a real OpenCode on PATH or in a well-known
+	// install location must not satisfy the version probe (#9601).
+	t.Cleanup(opencode.SetBinaryCandidatesForTest(binary))
 	t.Setenv("AO_TEST_OPENCODE_VERSION", version)
 	t.Setenv("AO_TEST_OPENCODE_V2_ACP_BINARY", os.Args[0])
 	t.Setenv("AO_TEST_OPENCODE_V2_ACP_PROVIDER", "1")
@@ -193,7 +215,9 @@ func TestOpenCodeDiscoveryUsesSessionLaunchConfigWithoutPrompt(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			env := map[string]string{
 				"OPENCODE_CONFIG_CONTENT": `{"provider":{"custom":{"name":"Project provider"}}}`,
-				"OPENCODE_API_KEY":        "project-test-key", "XDG_DATA_HOME": t.TempDir(),
+				"OPENCODE_API_KEY":        "project-test-key",
+				"XDG_DATA_HOME":           t.TempDir(),
+				"OPENCODE_DB":             filepath.Join(t.TempDir(), "project.db"),
 			}
 			got, err := test.list(context.Background(), ports.AgentModelDiscoveryRequest{
 				Binary: binary, WorkingDir: t.TempDir(), Env: env,
@@ -216,20 +240,18 @@ func TestOpenCodeDiscoveryUsesSessionLaunchConfigWithoutPrompt(t *testing.T) {
 			if strings.Contains(string(data), "session/prompt:") || strings.Contains(string(data), "session/set_config_option:") {
 				t.Fatalf("discovery sent a prompt or applied settings:\n%s", data)
 			}
-			dataHome := env["XDG_DATA_HOME"]
+			database := env["OPENCODE_DB"]
 			if test.name == "opencode-v2" {
-				dataHome, err = opencodev2.DataHome(context.Background())
-				if err != nil {
-					t.Fatal(err)
-				}
+				database = filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home", "opencode", "opencode.db")
 			}
-			if !strings.Contains(string(data), "data-home:"+dataHome+"\n") || env["XDG_DATA_HOME"] == dataHome && test.name == "opencode-v2" {
-				t.Fatalf("discovery did not use session data home %q:\n%s", dataHome, data)
+			store := "data-home:" + env["XDG_DATA_HOME"] + "\ndatabase:" + database + "\n"
+			probe, cleanup, deleted := strings.Cut(string(data), test.deleteArgv)
+			if !strings.Contains(probe, store) {
+				t.Fatalf("discovery wanted %q:\n%s", store, data)
 			}
 			// OpenCode keeps every session/new in its history; without an ACP
 			// session/delete the probe is removed with the CLI, in the same home.
-			deleted := strings.SplitN(string(data), test.deleteArgv, 2)
-			if len(deleted) != 2 || !strings.Contains(deleted[1], "data-home:"+dataHome+"\n") {
+			if !deleted || !strings.Contains(cleanup, store) {
 				t.Fatalf("discovery did not delete its probe session with %q:\n%s", test.deleteArgv, data)
 			}
 		})
@@ -270,6 +292,9 @@ func TestOpenCodeDiscoveryDeletesProbeSessionOverACP(t *testing.T) {
 
 func TestLaunchesOpenCodeACPWithTheBuiltInModeAdvertisedAtStartup(t *testing.T) {
 	binary, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("OPENCODE_DB", filepath.Join(t.TempDir(), "external.db"))
 	driver := New(opencodev2.New(), nil)
 	if driver.Harness() != domain.HarnessOpenCodeV2 {
 		t.Fatalf("harness = %q", driver.Harness())
@@ -290,11 +315,68 @@ func TestLaunchesOpenCodeACPWithTheBuiltInModeAdvertisedAtStartup(t *testing.T) 
 	if !strings.Contains(string(data), "argv:acp\n") {
 		t.Fatalf("v2 launch did not execute %s acp:\n%s", binary, data)
 	}
+	database := filepath.Join(os.Getenv("HOME"), ".local", "share", "opencode-v2-home", "opencode", "opencode.db")
+	if !strings.Contains(string(data), "data-home:\ndatabase:"+database+"\n") {
+		t.Fatalf("expected the existing v2 database without redirecting XDG tools:\n%s", data)
+	}
 	if !strings.Contains(string(data), `"agents"`) || !strings.Contains(string(data), `"default_agent":"build"`) {
 		t.Fatalf("v2 launch config missing the configured build agent:\n%s", data)
 	}
 	if !strings.Contains(string(data), "session/set_mode:build\n") {
 		t.Fatalf("v2 approval mode was not applied through ACP:\n%s", data)
+	}
+}
+
+func TestStartTranslatesModelEffortSuffixOverACP(t *testing.T) {
+	for _, test := range []struct {
+		name, model, effort string
+		want, reject        []string
+	}{
+		{"ordinary id", "provider/model", "", []string{"model=provider/model"}, []string{"effort="}},
+		{"suffix", "provider/model#high", "", []string{"model=provider/model", "effort=high"}, []string{"#high"}},
+		{"explicit effort wins", "provider/model#high", "low", []string{"model=provider/model", "effort=low"}, []string{"effort=high", "#high"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+			conversation, err := New(opencodev2.New(), nil).Start(context.Background(), ports.ChatStartConfig{
+				SessionID: "v2-suffix", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+				Model: test.model, Effort: test.effort,
+			})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer func() { _ = conversation.(ports.ChatProviderTerminator).Terminate() }()
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(string(data), "session/set_config_option:"+want+"\n") {
+					t.Errorf("missing set_config_option %s:\n%s", want, data)
+				}
+			}
+			for _, reject := range test.reject {
+				if strings.Contains(string(data), "set_config_option:"+reject) || (strings.HasPrefix(reject, "#") && strings.Contains(string(data), reject+"\n")) {
+					t.Errorf("unexpected %s:\n%s", reject, data)
+				}
+			}
+		})
+	}
+}
+
+func TestStartRejectsUnofferedEffortSuffix(t *testing.T) {
+	_, calls := writeOpenCodeACPExecutable(t, "2.0.0")
+	conversation, err := New(opencodev2.New(), nil).Start(context.Background(), ports.ChatStartConfig{
+		SessionID: "v2-bad-suffix", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		Model: "provider/model#unsupported",
+	})
+	if err == nil {
+		_ = conversation.(ports.ChatProviderTerminator).Terminate()
+		t.Fatal("Start accepted an effort the catalog does not offer")
+	}
+	data, _ := os.ReadFile(calls)
+	if !strings.Contains(string(data), "session/set_config_option:effort=unsupported\n") {
+		t.Fatalf("suffix was not translated into an effort option:\n%s", data)
 	}
 }
 
@@ -310,9 +392,16 @@ func TestWrongOpenCodeMajorIsRejectedBeforeACPProcessLaunch(t *testing.T) {
 			_, calls := writeOpenCodeACPExecutable(t, test.version)
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("XDG_DATA_HOME", t.TempDir())
-			_, err := test.driver().Start(context.Background(), ports.ChatStartConfig{
+			conversation, err := test.driver().Start(context.Background(), ports.ChatStartConfig{
 				SessionID: "wrong-major", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
 			})
+			if err == nil {
+				// Stop the provider an unexpected start launched before failing,
+				// so it cannot outlive the test as a detached host (#9601).
+				if terminator, ok := conversation.(ports.ChatProviderTerminator); ok {
+					_ = terminator.Terminate()
+				}
+			}
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Start error = %v, want %q", err, test.want)
 			}
@@ -363,6 +452,18 @@ func TestModelAndEffortOptionsKeepProviderOrder(t *testing.T) {
 	for _, model := range []string{"provider", "/model", "provider/", " provider/model"} {
 		if err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: model}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
 			t.Fatalf("model %q error = %v", model, err)
+		}
+	}
+}
+
+func TestSplitModelVariantTranslatesEffortSuffix(t *testing.T) {
+	base, variant, ok := splitModelVariant("provider/model#high")
+	if !ok || base != "provider/model" || variant != (acpdriver.SessionOption{ID: "effort", Value: "high"}) {
+		t.Fatalf("split = %q, %#v, %v", base, variant, ok)
+	}
+	for _, model := range []string{"provider/model", "provider/model#", "#high", "provider/model#a#b"} {
+		if _, _, ok := splitModelVariant(model); ok {
+			t.Errorf("splitModelVariant(%q) split, want unchanged", model)
 		}
 	}
 }
@@ -620,5 +721,37 @@ func waitForCall(ctx context.Context, t *testing.T, calls, prefix string) {
 			t.Fatalf("fake OpenCode never received %q", prefix)
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+}
+
+func TestFailureOriginStack(t *testing.T) {
+	err := validateTurnSettings(ports.PermissionModeDefault, ports.ChatTurnSettings{Model: "invalid"})
+	if !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("error = %v, want wrapped cause", err)
+	}
+	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/opencodev2acp")
+}
+
+func TestOpenCodeV2DiscoveryUsesLateModelUpdate(t *testing.T) {
+	binary, _ := writeOpenCodeACPExecutable(t, "2.4.1")
+	t.Setenv("AO_TEST_OPENCODE_V2_LATE_MODELS", "1")
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	got, err := DiscoverConfigOptions(context.Background(), ports.AgentModelDiscoveryRequest{
+		Binary: binary, WorkingDir: t.TempDir(),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var models []string
+	for _, option := range got {
+		if option.ID == "model" {
+			for _, choice := range option.Choices {
+				models = append(models, choice.Value)
+			}
+		}
+	}
+	if !slices.Equal(models, []string{"provider/default", "plugin/late"}) {
+		t.Fatalf("model choices = %v, want the plugin's late model", models)
 	}
 }

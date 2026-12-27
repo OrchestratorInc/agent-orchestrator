@@ -1,10 +1,9 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
-import { modularSidebarEnabled } from "./modular-sidebar";
 import { samePRUrl } from "./pr-display";
 
-/** The part of a PR's tab to show: its top (the description), or its comments. */
-export type PRTabSection = "summary" | "comments";
+/** The part of a PR's tab to show: its top (the description), its comments, or its changed files. */
+export type PRTabSection = "summary" | "comments" | "files";
 
 /**
  * A session's PR tabs, beside its chat and file tabs: the PRs open as tabs, the
@@ -75,16 +74,8 @@ export function showPRInSidebar(sessionKey: string, url: string, section: PRTabS
 	update(sessionKey, { ...current, sidebar: { url, section, key: ++requestKey } });
 }
 
-/**
- * Opens a PR in its own tab beside the chat, or, with the modular sidebar, in
- * the right sidebar's PR tab, opening the sidebar.
- */
 export function openPR(sessionKey: string, url: string, section: PRTabSection = "summary"): void {
 	const ui = useUiStore.getState();
-	if (!modularSidebarEnabled(ui)) {
-		openPRTab(sessionKey, url, section);
-		return;
-	}
 	// The same PR already open under another spelling of its URL keeps its tab.
 	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url)) ?? prSidebarView(url);
 	showPRInSidebar(sessionKey, prSidebarUrl(view)!, section);

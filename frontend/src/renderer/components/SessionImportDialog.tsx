@@ -172,8 +172,8 @@ function ProjectChats({ projectId, onClose, onImporting }: { projectId: string; 
 				<Button variant="secondary" disabled={importing} onClick={onClose}>
 					{t("sessionImport.cancel")}
 				</Button>
-				<Button variant="primary" disabled={importing || !selected.length} onClick={() => void run(selected.map((chat) => chat.id))}>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importChats", { count: selected.length })}
+				<Button loading={importing} loadingLabel={t("sessionImport.importing")} variant="primary" disabled={!selected.length} onClick={() => void run(selected.map((chat) => chat.id))}>
+					{t("sessionImport.importChats", { count: selected.length })}
 				</Button>
 			</div>
 		</>
@@ -308,8 +308,9 @@ export function FolderImport({
 					{cancelLabel}
 				</Button>
 				<Button
+					loading={importing} loadingLabel={t("sessionImport.importing")}
 					variant="primary"
-					disabled={importing || !chosen.length}
+					disabled={!chosen.length}
 					onClick={() => {
 						setPicked(selected);
 						void run(
@@ -318,7 +319,7 @@ export function FolderImport({
 						);
 					}}
 				>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importFolders", { count: chosen.length })}
+					{t("sessionImport.importFolders", { count: chosen.length })}
 				</Button>
 			</div>
 		</>
@@ -387,7 +388,7 @@ function ChatRow({
 }) {
 	const { t } = useTranslation();
 	return (
-		<label className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
+		<label data-pointer-control={disabled ? undefined : ""} className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectConversation", { title: chat.title })}
 				checked={checked}
@@ -420,7 +421,7 @@ function FolderRow({
 }) {
 	const { t } = useTranslation();
 	return (
-		<label className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
+		<label data-pointer-control={disabled ? undefined : ""} className="flex items-center gap-3 border-b border-border px-3 py-2.5 last:border-0">
 			<Checkbox
 				aria-label={t("sessionImport.selectFolder", { name: folder.name })}
 				checked={checked}
@@ -434,9 +435,9 @@ function FolderRow({
 				</span>
 			</span>
 			<span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
-				<span className="flex items-center gap-0.5" role="img" aria-label={folder.agents.map(agentLabel).join(", ")}>
+				<span className="flex items-center gap-0.5" role="img" aria-label={folder.agents.map((id) => agentLabel(id)).join(", ")}>
 					{folder.agents.slice(0, MAX_FOLDER_LOGOS).map((agent) => (
-						<AgentAvatar key={agent} className="size-3.5" decorative provider={agent} />
+						<AgentAvatar key={agent} className="size-icon-sm" decorative provider={agent} />
 					))}
 					{folder.agents.length > MAX_FOLDER_LOGOS ? (
 						<span className="pl-0.5 tabular-nums">{t("sessionImport.offerMore", { count: folder.agents.length - MAX_FOLDER_LOGOS })}</span>

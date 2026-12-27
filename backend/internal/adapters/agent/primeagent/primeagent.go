@@ -3,8 +3,6 @@ package primeagent
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/providerenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -188,7 +187,7 @@ func resolveSystemPrompt(ctx context.Context, inline, file string) (string, erro
 		return "", ctxErr
 	}
 	if err != nil {
-		return "", fmt.Errorf("prime-agent: read system prompt file: %w", err)
+		return "", errors.Errorf("prime-agent: read system prompt file: %w", err)
 	}
 	if strings.TrimSpace(string(data)) == "" {
 		return "", nil

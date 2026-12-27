@@ -12,7 +12,7 @@
 .shortcut-management { display: flex; flex-direction: column; gap: var(--space-2); margin: 0 var(--space-4) var(--space-3); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-settings-input); }
 .shortcut-manage-binding { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .shortcut-manage-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.shortcut-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); text-align: center; }
+.shortcut-empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); text-align: center; }
 .shortcut-empty > svg, .shortcut-empty > span { color: var(--color-muted-foreground); }
 .shortcut-empty p { font-size: var(--font-size-md); font-weight: 500; }
 .shortcut-empty > span { max-width: 40ch; font-size: var(--font-size-base); line-height: 20px; }

@@ -1,9 +1,10 @@
 package tau
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"context"
 	_ "embed"
-	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -24,7 +25,7 @@ func (*Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig)
 		return err
 	}
 	if strings.TrimSpace(cfg.WorkspacePath) == "" {
-		return fmt.Errorf("tau: hook workspace is required")
+		return errors.Errorf("tau: hook workspace is required")
 	}
 	path := extensionPath(cfg.WorkspacePath)
 	return writeManaged(path, activityExtension)

@@ -60,7 +60,7 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 					<span className="flex items-center gap-2 text-xs text-muted-foreground">
 						{[...perAgent].map(([harness, count]) => (
 							<span key={harness} className="flex items-center gap-1 whitespace-nowrap">
-								<AgentAvatar className="size-3.5" decorative provider={harness} />
+								<AgentAvatar className="size-icon-sm" decorative provider={harness} />
 								{agentLabel(harness)} {count}
 							</span>
 						))}
@@ -69,8 +69,8 @@ export function ProjectImportOffer({ projectId, className }: { projectId: string
 				<Button size="sm" variant="quiet" disabled={importing} onClick={() => openProjectImport(projectId)}>
 					{t("sessionImport.review")}
 				</Button>
-				<Button size="sm" variant="primary" disabled={importing} onClick={() => void run(chats.map((chat) => chat.id))}>
-					{importing ? t("sessionImport.importing") : t("sessionImport.importShort")}
+				<Button size="sm" variant="primary" loading={importing} loadingLabel={t("sessionImport.importing")} onClick={() => void run(chats.map((chat) => chat.id))}>
+					{t("sessionImport.importShort")}
 				</Button>
 				{dismiss}
 			</div>

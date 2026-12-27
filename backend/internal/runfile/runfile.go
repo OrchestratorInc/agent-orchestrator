@@ -7,11 +7,11 @@ package runfile
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
 )
@@ -42,6 +42,7 @@ type Info struct {
 	// BrowserStreamAddress is the private Electron media socket locator. It is
 	// authenticated with the same per-launch token as the command runtime.
 	BrowserStreamAddress string `json:"browserStreamAddress,omitempty"`
+	Hosted               bool   `json:"hosted,omitempty"`
 }
 
 // Write atomically writes running.json at path, creating parent directories
@@ -52,36 +53,39 @@ type Info struct {
 // overwritten without an intermediate "no file" window.
 func Write(path string, info Info) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("create run-file dir: %w", err)
+		return errors.Errorf("create run-file dir: %w", err)
 	}
 	data, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
-		return fmt.Errorf("marshal run-file: %w", err)
+		return errors.Errorf("marshal run-file: %w", err)
 	}
 	data = append(data, '\n')
 
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".running-*.json")
 	if err != nil {
-		return fmt.Errorf("create temp run-file: %w", err)
+		return errors.Errorf("create temp run-file: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }() // no-op once the rename succeeds
 
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write temp run-file: %w", err)
+		return errors.Errorf("write temp run-file: %w", err)
 	}
+	_ = tmp.Sync() // best effort: a disk that cannot flush must not stop the daemon
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp run-file: %w", err)
+		return errors.Errorf("close temp run-file: %w", err)
 	}
 	if err := atomicReplace(tmpName, path); err != nil {
-		return fmt.Errorf("replace run-file: %w", err)
+		return errors.Errorf("replace run-file: %w", err)
 	}
 	return nil
 }
 
 // Read loads running.json. A missing file returns (nil, nil) — that is the
-// normal "no daemon recorded" state, not an error. On Windows a file being
+// normal "no daemon recorded" state, not an error. So does a file that is not
+// valid JSON: a power loss can leave it empty, and no daemon runs after that,
+// so an error would only stop the next one from starting. On Windows a file being
 // deleted by another process cannot be opened for a moment (sharing
 // violation) before it disappears, so a failed read is retried briefly.
 func Read(path string) (*Info, error) {
@@ -98,11 +102,11 @@ func Read(path string) (*Info, error) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read run-file: %w", err)
+		return nil, errors.Errorf("read run-file: %w", err)
 	}
 	var info Info
 	if err := json.Unmarshal(data, &info); err != nil {
-		return nil, fmt.Errorf("parse run-file: %w", err)
+		return nil, nil //nolint:nilerr // unreadable content means no daemon
 	}
 	return &info, nil
 }
@@ -119,7 +123,7 @@ func Remove(path string) error {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	return fmt.Errorf("remove run-file: %w", err)
+	return errors.Errorf("remove run-file: %w", err)
 }
 
 // RemoveIfOwned deletes running.json only if it still belongs to ownerPID. This

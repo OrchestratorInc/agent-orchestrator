@@ -606,10 +606,11 @@ func TestAServerThatAsksForSignInAfterInitializeGetsASignIn(t *testing.T) {
 }
 
 // newRootServer serves MCP at "/" and names signIn as its sign-in server and itself as advertised, like
-// a server whose address is a bare host. Without hint its refusal does not say where the metadata is, so
-// only the default location finds it. It also repeats the sign-in server's metadata at its own host, so a
+// a server whose address is a bare host. With hint "" its refusal does not say where the metadata is, so
+// only the default location finds it; "bearer" names it in the Bearer challenge; "basic first" also sends
+// an earlier Basic challenge that names a wrong location. It also repeats the sign-in server's metadata at its own host, so a
 // sign-in that ignores its resource metadata fails the issuer check instead of passing by chance.
-func newRootServer(t *testing.T, signIn *fakeServer, advertised func(root string) string, hint bool) *httptest.Server {
+func newRootServer(t *testing.T, signIn *fakeServer, advertised func(root string) string, hint string) *httptest.Server {
 	t.Helper()
 	server := mcp.NewServer(&mcp.Implementation{Name: "root", Version: "1"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "echo", Description: "Echo the text"},
@@ -621,9 +622,13 @@ func newRootServer(t *testing.T, signIn *fakeServer, advertised func(root string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer access-") {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			if hint {
-				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+root.URL+`/.well-known/oauth-protected-resource"`)
+			if hint == "basic first" {
+				w.Header().Add("WWW-Authenticate", `Basic realm="root", resource_metadata="`+root.URL+`/wrong-metadata"`)
+			}
+			if hint == "" {
+				w.Header().Add("WWW-Authenticate", "Bearer")
+			} else {
+				w.Header().Add("WWW-Authenticate", `Bearer resource_metadata="`+root.URL+`/.well-known/oauth-protected-resource"`)
 			}
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -655,12 +660,13 @@ func TestABareHostSignsInWhereItsMetadataSaysWithOrWithoutTheSlash(t *testing.T)
 	for _, tc := range []struct {
 		name              string
 		saved, advertised func(root string) string
-		hint              bool
+		hint              string
 	}{
-		{"saved without, advertised with", withoutSlash, withSlash, true},
-		{"saved without, advertised with, no hint", withoutSlash, withSlash, false},
-		{"saved with, advertised without", withSlash, withoutSlash, true},
-		{"saved and advertised without", withoutSlash, withoutSlash, true},
+		{"saved without, advertised with", withoutSlash, withSlash, "bearer"},
+		{"saved without, advertised with, no hint", withoutSlash, withSlash, ""},
+		{"saved without, advertised with, Basic hint first", withoutSlash, withSlash, "basic first"},
+		{"saved with, advertised without", withSlash, withoutSlash, "bearer"},
+		{"saved and advertised without", withoutSlash, withoutSlash, "bearer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			signIn := newFakeServer(t, true)

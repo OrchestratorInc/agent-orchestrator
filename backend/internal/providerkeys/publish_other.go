@@ -4,7 +4,8 @@ package providerkeys
 
 import (
 	"context"
-	"errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // DeviceSupported reports that Publish can reach programs started outside AO.

@@ -205,11 +205,42 @@ func TestCodexPrepareKeepsLoginAndDaemonPrivate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"config.toml", "sessions", "state_5.sqlite", "thread-writer-locks", "mcp-oauth-locks", "archived_sessions"} {
+	for _, name := range []string{"config.toml", "sessions", "thread-writer-locks", "mcp-oauth-locks", "archived_sessions"} {
 		linksTo(t, filepath.Join(home, name), filepath.Join(device, name))
 	}
 	absent(t, filepath.Join(home, "auth.json"))
 	absent(t, filepath.Join(home, "app-server-daemon"))
+	absent(t, filepath.Join(home, "state_5.sqlite"))
+}
+
+func TestCodexPrepareDoesNotMixSQLiteFilesAcrossHomes(t *testing.T) {
+	t.Setenv("CODEX_SQLITE_HOME", "")
+	device, home := t.TempDir(), t.TempDir()
+	names := []string{"thread_history_1.sqlite", "thread_history_1.sqlite-wal", "thread_history_1.sqlite-shm", "state_5.sqlite-journal", "thread_history_1.sqlite-wal.malformed-backup", ".sqlite-maintenance.lock"}
+	for _, name := range names {
+		write(t, filepath.Join(device, name), "device contents")
+	}
+	write(t, filepath.Join(home, names[0]), "existing account database")
+
+	c := &Codex{DeviceHome: device}
+	for range 2 {
+		if err := c.Prepare(home); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range names[1:] {
+		absent(t, filepath.Join(home, name))
+	}
+	if content, err := os.ReadFile(filepath.Join(home, names[0])); err != nil || string(content) != "existing account database" {
+		t.Fatalf("existing account database was changed: %v", err)
+	}
+	if got := c.LaunchEnv(home)["CODEX_SQLITE_HOME"]; got != device {
+		t.Fatalf("CODEX_SQLITE_HOME = %q, want %q", got, device)
+	}
+	t.Setenv("CODEX_SQLITE_HOME", t.TempDir())
+	if got := c.LaunchEnv(home)["CODEX_SQLITE_HOME"]; got != os.Getenv("CODEX_SQLITE_HOME") {
+		t.Fatalf("CODEX_SQLITE_HOME = %q, want configured directory", got)
+	}
 }
 
 // A fresh computer may not have the files Codex writes on its first run. The

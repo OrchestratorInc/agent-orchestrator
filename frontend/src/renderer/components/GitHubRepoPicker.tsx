@@ -126,7 +126,7 @@ export function GitHubRepoPicker({
 						value={query}
 						onValueChange={setQuery}
 						className="h-8"
-						trailing={loading ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label={t("firstRun.reposLoading")} /> : null}
+						trailing={loading ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-muted-foreground" aria-label={t("firstRun.reposLoading")} /> : null}
 					/>
 					<CommandList className="pb-1" style={{ maxHeight: "13rem" }}>
 						{pastedUrl ? (

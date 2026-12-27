@@ -7,12 +7,14 @@
  * inside the session's workspace has one: anything else draws no picture.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConversationActivity } from "../../types/conversation";
 import { mediaCrossOrigin } from "../../lib/file-media";
-import { useChatArtifactFiles, useChatImageSrc, useChatSessionId } from "./chat-image-source";
+import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
+import { useChatArtifactFiles, useChatImageSrc, useChatSessionId, useCloudWorkspaceImageSrc } from "./chat-image-source";
 import { AttachmentLightbox } from "./AttachmentLightbox";
+import { Pressable } from "../ui/pressable";
 
 const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 
@@ -109,41 +111,67 @@ export function ToolImageThumbsRow({
 	children: (withThumbs: boolean) => ReactNode;
 }) {
 	const sessionId = useChatSessionId();
-	const cloud = Boolean(useChatArtifactFiles()?.cloud);
 	// Looked up again only when the steps change, not on every live tick.
-	const paths = useMemo(() => (sessionId && !cloud ? toolImagePaths(activities, sessionId, max) : []), [activities, sessionId, cloud, max]);
+	const paths = useMemo(() => (sessionId ? toolImagePaths(activities, sessionId, max) : []), [activities, sessionId, max]);
 	if (paths.length === 0) return <>{children(false)}</>;
 	return (
 		// The line past the pictures is the row's too, as it is for a row without them.
 		<div
-			className="group/cmdrow flex min-h-7 min-w-0 cursor-pointer items-center"
+			className="group/cmdrow flex min-h-7 min-w-0 items-center"
+			data-pointer-control={onToggle ? "" : undefined}
 			onClick={(event) => {
 				if (event.target === event.currentTarget) onToggle?.();
 			}}
 		>
 			{children(true)}
 			<span data-tool-image-thumbs="" className="ml-1 flex shrink-0 items-center gap-1">
-				{paths.map((path) => <ToolImageThumb key={path} path={path} />)}
+				<MediaGalleryProvider>
+					{paths.map((path) => <ToolImageThumb key={path} path={path} />)}
+				</MediaGalleryProvider>
 			</span>
 		</div>
 	);
 }
 
 function ToolImageThumb({ path }: { path: string }) {
+	return useChatArtifactFiles()?.cloud ? <CloudToolImageThumb path={path} /> : <LocalToolImageThumb path={path} />;
+}
+
+function LocalToolImageThumb({ path }: { path: string }) {
+	return <ToolImageThumbView path={path} src={useChatImageSrc(path)} />;
+}
+
+function CloudToolImageThumb({ path }: { path: string }) {
+	return <ToolImageThumbView path={path} src={useCloudWorkspaceImageSrc(path)} />;
+}
+
+function ToolImageThumbView({ path, src }: { path: string; src: string | undefined }) {
 	const { t } = useTranslation();
-	const src = useChatImageSrc(path);
-	const [failed, setFailed] = useState(false);
+	// The source that failed, not a flag: a repaired image's new source gets its own attempt.
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const [open, setOpen] = useState(false);
-	if (!src || failed) return null;
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const galleryId = useId();
 	const name = path.split("/").pop() || path;
+	const usable = Boolean(src && src !== failedSrc);
+	const openInGallery = useMediaGalleryItem(
+		galleryId,
+		usable && src ? { kind: "image", src, name } : null,
+		triggerRef,
+	);
+	if (!src || src === failedSrc) return null;
 	return (
 		<>
-			<button
+			<Pressable
+				ref={triggerRef}
 				type="button"
-				onClick={() => setOpen(true)}
+				onClick={() => {
+					if (openInGallery) openInGallery();
+					else setOpen(true);
+				}}
 				aria-label={t("chat.image.open", { name })}
 				title={name}
-				className="block shrink-0 cursor-zoom-in rounded-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+				className="text-center block shrink-0 cursor-zoom-in rounded-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 			>
 				<img
 					// The daemon serves workspace files only to the app's own requests, so ask as the
@@ -154,11 +182,11 @@ function ToolImageThumb({ path }: { path: string }) {
 					loading="lazy"
 					decoding="async"
 					draggable={false}
-					onError={() => setFailed(true)}
+					onError={() => setFailedSrc(src)}
 					className="block h-5 w-8 rounded-xs bg-surface object-cover object-top ring-1 ring-border"
 				/>
-			</button>
-			<AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />
+			</Pressable>
+			{openInGallery ? null : <AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />}
 		</>
 	);
 }

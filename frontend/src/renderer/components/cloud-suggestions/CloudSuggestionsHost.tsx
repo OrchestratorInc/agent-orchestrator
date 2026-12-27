@@ -26,7 +26,7 @@ import { readSignals, type SignalCache } from "../../lib/cloud-suggestions/signa
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { isMacPlatform } from "../../lib/platform";
 import { useUiStore } from "../../stores/ui-store";
-import { CLOUD_PROJECT_KIND, sessionIsActive, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { MoveSessionsDialog } from "./MoveSessionsDialog";
 
 /** How often the engine re-reads this Mac and re-evaluates. */
@@ -151,6 +151,9 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		queries: activeProjectIds.map((projectId) => ({
 			// Shares the project details cache the rest of the app reads.
 			queryKey: ["project", projectId],
+			// Standalone chats are a UI-only group with no daemon project row:
+			// the daemon rejects its id, and it has no repository to look up.
+			enabled: projectId !== STANDALONE_WORKSPACE_ID,
 			staleTime: 30_000,
 			queryFn: async () => {
 				const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
@@ -162,6 +165,10 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	});
 	const projectRepos: Record<string, string> = {};
 	activeProjectIds.forEach((projectId, index) => {
+		if (projectId === STANDALONE_WORKSPACE_ID) {
+			projectRepos[projectId] = "";
+			return;
+		}
 		const query = projectDetails[index];
 		if (!query || query.isPending) return;
 		const repo = (query.data as { repo?: unknown } | undefined)?.repo;

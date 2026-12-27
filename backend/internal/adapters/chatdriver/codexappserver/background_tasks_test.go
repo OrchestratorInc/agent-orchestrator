@@ -33,7 +33,7 @@ func TestBackgroundTasksReadsNativeCodexInventory(t *testing.T) {
 		{name: "missing identity", response: `{"data":[{"command":"sleep"}]}`, wantErr: true},
 		{name: "duplicate identity", response: `{"data":[{"processId":"1"},{"processId":"1"}]}`, wantErr: true},
 		{name: "repeated cursor", response: `{"data":[],"nextCursor":"again"}`, wantErr: true},
-		{name: "unsupported", unsupported: true, wantErr: true},
+		{name: "unsupported", unsupported: true, wantErr: true, partial: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, srv := newTestDriver(t)
@@ -49,7 +49,7 @@ func TestBackgroundTasksReadsNativeCodexInventory(t *testing.T) {
 			defer func() { _ = conv.Close() }()
 			completeCodexBackgroundLaunch(conv.(*conversation), "cmd-1")
 			tasks, err := conv.(ports.ChatBackgroundTaskInspector).BackgroundTasks(context.Background())
-			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksUnsupported) != tc.unsupported || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
+			if (err != nil) != tc.wantErr || errors.Is(err, ports.ErrBackgroundTasksPartial) != tc.partial || len(tasks) != tc.count {
 				t.Fatalf("tasks=%+v err=%v", tasks, err)
 			}
 			if tc.count > 0 && (tasks[0].ID != "63962" || tasks[0].Kind != "shell" || tasks[0].Description != "sleep 1800" || !tasks[0].Stoppable) {
@@ -138,10 +138,25 @@ func TestBackgroundTasksPreservesObservedAgentsWhenShellInventoryUnsupported(t *
 	}
 	defer func() { _ = conv.Close() }()
 	c := conv.(*conversation)
+	// An agent first seen after the refusal must still show.
+	if tasks, err := c.BackgroundTasks(context.Background()); !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 0 {
+		t.Fatalf("tasks=%+v err=%v", tasks, err)
+	}
 	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: "agent:child", Kind: "agent", State: "running"}, time.Now())
 	tasks, err := c.BackgroundTasks(context.Background())
 	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "agent:child" {
 		t.Fatalf("tasks=%+v err=%v", tasks, err)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	lists := 0
+	for _, f := range srv.seen {
+		if f.Method == "thread/backgroundTerminals/list" {
+			lists++
+		}
+	}
+	if lists != 1 {
+		t.Fatalf("unsupported inventory asked %d times, want 1", lists)
 	}
 }
 

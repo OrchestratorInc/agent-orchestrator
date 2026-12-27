@@ -2,10 +2,12 @@ package sessionmove
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // GitHubFileLimit is the largest file GitHub accepts in a push.
@@ -48,7 +50,7 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 	if out, err := runGit(ctx, worktree, nil, nil, "push", "--porcelain", "--no-verify", "origin", tip+":"+ref); err != nil {
 		err = remoteError(err, out)
 		if errors.Is(err, ErrRemoteAhead) {
-			return fmt.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
+			return errors.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
 		}
 		return err
 	}
@@ -57,16 +59,38 @@ func PushBranch(ctx context.Context, worktree string, c Capture, maxFileBytes in
 		return remoteError(err, "")
 	}
 	if id, _, _ := strings.Cut(remote, "\t"); id != tip {
-		return fmt.Errorf("%w: origin has %q, want %s", ErrPushNotVisible, id, tip)
+		return errors.Errorf("%w: origin has %q, want %s", ErrPushNotVisible, id, tip)
 	}
 	if c.Commit == "" {
 		return nil
 	}
 	if _, err := runGit(ctx, worktree, nil, nil, "update-ref", "-m", "ao move: WIP commit", ref, c.Commit, c.Base); err != nil {
-		return fmt.Errorf("%w: %w", ErrBranchMoved, err)
+		return errors.Errorf("%w: %w", ErrBranchMoved, err)
 	}
 	// The worktree already holds the WIP content; point the index at it too.
 	_, err = runGit(ctx, worktree, nil, nil, "reset", "-q")
+	return err
+}
+
+// pushAccessTimeout bounds the dry run, so an unreachable origin fails the preview instead of stalling it.
+var pushAccessTimeout = 30 * time.Second
+
+// CheckPushAccess dry-runs pushing c to origin, refusing as PushBranch would but writing nothing.
+func CheckPushAccess(ctx context.Context, worktree string, c Capture) error {
+	dryRun, cancel := context.WithTimeout(ctx, pushAccessTimeout)
+	defer cancel()
+	ref := "refs/heads/" + c.Branch
+	out, err := runGitEndingTree(dryRun, worktree, "push", "--dry-run", "--porcelain", "--no-verify", "origin", c.Tip()+":"+ref)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() == nil && errors.Is(dryRun.Err(), context.DeadlineExceeded) {
+		return errors.Errorf("%w: no answer within %s", ErrRemoteUnreachable, pushAccessTimeout)
+	}
+	err = remoteError(err, out)
+	if errors.Is(err, ErrRemoteAhead) {
+		return errors.Errorf("%w: %s", ErrRemoteAhead, c.Branch)
+	}
 	return err
 }
 
@@ -90,7 +114,7 @@ func CheckPush(ctx context.Context, worktree string, c Capture, maxFileBytes int
 	}
 	if len(lfs) > 0 {
 		// ponytail: refuses LFS; upload with `git lfs push origin <tip>` once git-lfs is a dependency.
-		return fmt.Errorf("%w: %s", ErrLFSObjects, strings.Join(lfs, ", "))
+		return errors.Errorf("%w: %s", ErrLFSObjects, strings.Join(lfs, ", "))
 	}
 	if len(big) > 0 {
 		return &FileTooLargeError{Limit: maxFileBytes, Files: big}
@@ -100,7 +124,7 @@ func CheckPush(ctx context.Context, worktree string, c Capture, maxFileBytes int
 		return err
 	}
 	if len(subs) > 0 {
-		return fmt.Errorf("%w: %s", ErrSubmoduleUnpushed, strings.Join(subs, ", "))
+		return errors.Errorf("%w: %s", ErrSubmoduleUnpushed, strings.Join(subs, ", "))
 	}
 	return nil
 }

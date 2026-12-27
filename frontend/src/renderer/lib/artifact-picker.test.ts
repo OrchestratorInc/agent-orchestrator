@@ -51,7 +51,11 @@ describe("pickerArtifacts", () => {
 		expect(items.find((item) => item.shared)?.groupName).toBe("Design team");
 	});
 
-	it("carries the last open by key", () => {
+	it("lists bundles only when asked, for a picker that opens rather than attaches", () => {
+		expect(pickerArtifacts(groups, new Map(), { includeBundles: true }).map((item) => item.row.name)).toContain("site");
+	});
+
+		it("carries the last open by key", () => {
 		const key = artifactKey(groups[1]!.rows[0]!);
 		const items = pickerArtifacts(groups, new Map([[key, 42]]));
 		expect(items.find((item) => item.key === key)?.openedAt).toBe(42);
@@ -99,7 +103,37 @@ describe("search", () => {
 		expect(searchArtifacts(ranked, "  ")).toHaveLength(ranked.length);
 	});
 
-	it("finds where a query matches, case-insensitively", () => {
+	it("scores a word start found after an embedded occurrence", () => {
+		expect(nameMatchScore("boarddeck-deck.pdf", "deck")).toBe(2);
+		expect(nameMatchRange("boarddeck-deck.pdf", "deck")).toEqual([10, 14]);
+		expect(nameMatchScore("myDeck.pdf", "deck")).toBe(2);
+	});
+
+	it("gives offsets into the name itself when lower case changes its length", () => {
+		expect(nameMatchRange("İ-deck.pdf", "deck")).toEqual([2, 6]);
+		expect(nameMatchRange("notes (v2).md", "(v2")).toEqual([6, 9]);
+	});
+
+	it("still matches a character whose lower case is longer", () => {
+		// "İ" lowers to "i" plus a combining dot, so "i" finds it, as before.
+		expect(nameMatchScore("İstanbul.pdf", "i")).toBe(3);
+		expect(nameMatchRange("İstanbul.pdf", "i")).toEqual([0, 1]);
+	});
+
+	it("checks overlapping occurrences for a word start", () => {
+		expect(nameMatchScore("xa-a-a.pdf", "a-a")).toBe(2);
+		expect(nameMatchRange("xa-a-a.pdf", "a-a")).toEqual([3, 6]);
+	});
+
+	it("matches a session title, below every name match", () => {
+		const items = pickerArtifacts([{ id: "p", name: "Acme", isScratchpad: false, cloud: false, rows: [
+			row("report.pdf", "s1", "2026-12-01T00:00:00Z", { sessionTitle: "Quarterly review" }),
+			row("quarterly.csv", "s2", "2026-11-01T00:00:00Z"),
+		] }], new Map());
+		expect(searchArtifacts(rankArtifacts(items), "quarterly").map((item) => item.row.name)).toEqual(["quarterly.csv", "report.pdf"]);
+	});
+
+		it("finds where a query matches, case-insensitively", () => {
 		expect(nameMatchRange("Board-Deck.pdf", "deck")).toEqual([6, 10]);
 		expect(nameMatchRange("notes.md", "deck")).toBeUndefined();
 	});

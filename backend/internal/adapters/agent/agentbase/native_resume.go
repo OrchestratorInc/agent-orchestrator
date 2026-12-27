@@ -3,13 +3,13 @@ package agentbase
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -32,14 +32,14 @@ func NativeJSONSessionExists(ctx context.Context, binary string, args []string, 
 	}
 	data, err := cmd.Output()
 	if err != nil {
-		return false, fmt.Errorf("read native conversation %q: %w", nativeID, err)
+		return false, errors.Errorf("read native conversation %q: %w", nativeID, err)
 	}
 	if strings.HasPrefix(strings.TrimSpace(string(data)), "[") {
 		var sessions []struct {
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(data, &sessions); err != nil {
-			return false, fmt.Errorf("invalid native session list: %w", err)
+			return false, errors.Errorf("invalid native session list: %w", err)
 		}
 		for _, session := range sessions {
 			if session.ID == nativeID {
@@ -54,7 +54,7 @@ func NativeJSONSessionExists(ctx context.Context, binary string, args []string, 
 		} `json:"info"`
 	}
 	if err := json.Unmarshal(data, &exported); err != nil {
-		return false, fmt.Errorf("invalid native conversation JSON: %w", err)
+		return false, errors.Errorf("invalid native conversation JSON: %w", err)
 	}
 	return exported.Info.ID == nativeID, nil
 }

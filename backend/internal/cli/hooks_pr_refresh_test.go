@@ -15,17 +15,23 @@ func TestPostToolUseHookFlagsPRChangingCommands(t *testing.T) {
 	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 	writeRunFileFor(t, cfg, srv)
 	for _, tc := range []struct {
-		event, command string
-		want           bool
+		event, command, extra string
+		want                  bool
 	}{
-		{"post-tool-use", `"gh pr merge --squash"`, true},
-		{"post-tool-use", `["bash","-lc","git push"]`, true},
-		{"post-tool-use", `"gh pr view 3"`, false},
-		{"pre-tool-use", `"gh pr merge --squash"`, false},
+		{"post-tool-use", `"gh pr merge --squash"`, "", true},
+		{"post-tool-use-failure", `"gh pr merge --squash --delete-branch"`, "", true},
+		{"post-tool-use-failure", `"gh pr merge --squash"`, `,"is_interrupt":true`, false},
+		{"post-tool-use", `["bash","-lc","git push"]`, "", true},
+		{"post-tool-use", `"gh pr view 3"`, "", false},
+		{"pre-tool-use", `"gh pr merge --squash"`, "", false},
 	} {
-		payload := `{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":` + tc.command + `}}`
+		hitsBefore := capture.hits
+		payload := `{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":` + tc.command + `}` + tc.extra + `}`
 		if _, _, err := executeCLI(t, Deps{In: strings.NewReader(payload), ProcessAlive: func(int) bool { return true }}, "hooks", "claude-code", tc.event); err != nil {
 			t.Fatal(err)
+		}
+		if capture.hits != hitsBefore+1 {
+			t.Fatalf("%s %s: activity hits = %d, want %d", tc.event, tc.command, capture.hits, hitsBefore+1)
 		}
 		var request setActivityAPIRequest
 		if err := json.Unmarshal([]byte(capture.body), &request); err != nil {

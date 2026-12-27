@@ -126,9 +126,9 @@ export function NewTeamDialog({ orgId, open, onOpenChange, onCreated, initialPeo
 					<Button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
 				</form>
 				<div className={cn(settingsDialogFooterClass, "px-5 py-3.5")}>
-					<Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>{t("confirm.cancel")}</Button>
-					<Button type="button" variant="primary" onClick={submit} disabled={!ready || !trimmed || create.isPending} data-new-team-create="">
-						{create.isPending ? t("teams.creating") : t("teams.create")}
+					<Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>{t("confirm.cancel")}</Button>
+					<Button loading={create.isPending} loadingLabel={t("teams.creating")} type="button" variant="primary" onClick={submit} disabled={!ready || !trimmed} data-new-team-create="">
+						{t("teams.create")}
 					</Button>
 				</div>
 			</DialogContent>

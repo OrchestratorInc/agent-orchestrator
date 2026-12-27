@@ -4,7 +4,6 @@ package opencodev2
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	workeragent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/agentrestore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -233,39 +233,39 @@ func applyReviewerPolicy(argv []string, taskPromptRoot string) ([]string, string
 		}
 	}
 	if contentIndex < 0 {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: worker command has no inline config")
+		return nil, "", errors.Errorf("opencode-v2 reviewer: worker command has no inline config")
 	}
 
 	config := map[string]json.RawMessage{}
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(argv[contentIndex], configContentPrefix)), &config); err != nil || config == nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: worker inline config must be a JSON object")
+		return nil, "", errors.Errorf("opencode-v2 reviewer: worker inline config must be a JSON object")
 	}
 	var defaultAgent string
 	if err := json.Unmarshal(config["default_agent"], &defaultAgent); err != nil || strings.TrimSpace(defaultAgent) == "" {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: worker inline config has no default agent")
+		return nil, "", errors.Errorf("opencode-v2 reviewer: worker inline config has no default agent")
 	}
 	agents := map[string]json.RawMessage{}
 	if err := json.Unmarshal(config["agents"], &agents); err != nil || agents == nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: worker inline config agents must be an object")
+		return nil, "", errors.Errorf("opencode-v2 reviewer: worker inline config agents must be an object")
 	}
 	agent := map[string]any{}
 	if err := json.Unmarshal(agents[defaultAgent], &agent); err != nil || agent == nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: default agent %q must be an object", defaultAgent)
+		return nil, "", errors.Errorf("opencode-v2 reviewer: default agent %q must be an object", defaultAgent)
 	}
 	agent["permissions"] = reviewerPermissions(taskPromptRoot)
 
 	var err error
 	agents[defaultAgent], err = json.Marshal(agent)
 	if err != nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: encode default agent: %w", err)
+		return nil, "", errors.Errorf("opencode-v2 reviewer: encode default agent: %w", err)
 	}
 	config["agents"], err = json.Marshal(agents)
 	if err != nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: encode agents: %w", err)
+		return nil, "", errors.Errorf("opencode-v2 reviewer: encode agents: %w", err)
 	}
 	data, err := json.Marshal(config)
 	if err != nil {
-		return nil, "", fmt.Errorf("opencode-v2 reviewer: encode inline config: %w", err)
+		return nil, "", errors.Errorf("opencode-v2 reviewer: encode inline config: %w", err)
 	}
 	content := string(data)
 	argv[contentIndex] = configContentPrefix + content
@@ -294,16 +294,24 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// OpenCode 2's shell scanner checks each command node separately (a pipeline
 	// is split, and a redirected command's resource includes its redirect), so
 	// every rule below matches a single command, never a whole pipeline.
+	//
+	// git rev-list (--output writes a file) and git cat-file (--textconv and
+	// --filters run configured commands) are not listed: a rule cannot match a
+	// literal * or ?, so an unquoted glob could expand to such an option from
+	// a file name in the checkout. git show <commit>:<path> reads files.
 	for _, resource := range []string{
 		"gh api repos/*",
 		"git diff *",
 		"git log *",
+		"git ls-tree *",
+		"git merge-base *",
+		"git rev-parse *",
 		"git show *",
 		"git status *",
-		"ao review submit --session * --run * --verdict * --body -",
+		"ao review submit --session * --run * --verdict * --body-json -",
 		"ao review post-github",
-		"base64 --decode",
-		"base64 -D",
+		// Both review bodies are JSON on one line, with every character the
+		// printf denies below spelled as a JSON escape, so no encoder is needed.
 		"printf '%s' '*'",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
@@ -311,9 +319,31 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// Later rules win, so the mutating shapes below override the broad allows
 	// above. The fixed post-github command validates the endpoint and passes
 	// it directly to gh, so the shell only needs read access through gh api.
+	// Options are denied, then the read-only output options are allowed again
+	// after the endpoint; every rule after them still applies.
+	for _, resource := range []string{"gh api -*", "gh api * -*"} {
+		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
+	}
+	for _, resource := range []string{"gh api repos/* --jq *", "gh api repos/* -q *", "gh api repos/* --paginate"} {
+		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
+	}
 	for _, resource := range []string{
-		"gh api -*",
-		"gh api * -*",
+		// Every other gh api short option, which also covers clusters such
+		// as -iXPOST, and the long options that write, add headers, or
+		// change the host. Matching can be case-sensitive, so the uppercase
+		// short options have their own rules.
+		"gh api * -F*", "gh api * -H*", "gh api * -X*",
+		"gh api * -f*", "gh api * -h*", "gh api * -i*", "gh api * -p*", "gh api * -t*", "gh api * -x*",
+		"gh api * --cache*", "gh api * --field*", "gh api * --header*", "gh api * --hostname*",
+		"gh api * --input*", "gh api * --method*", "gh api * --raw-field*", "gh api * --verbose*",
+		// Quoting, escapes, and expansions could spell an option the rules
+		// above do not see. OpenCode reads a backslash as "/", so a slash
+		// after an option, or a word starting with "/-", is an escape.
+		"gh api *\"*", "gh api *'*", "gh api *$*", "gh api *{*", "gh api *\t*", "gh api *\n*",
+		"gh api * -*/*", "gh api * -[*", "gh api * /-*",
+		// No git argument starts with an escaped hyphen, but the shell would
+		// pass one on as an option such as --output.
+		"git * /-*", "git *\t/-*",
 		"gh api *>*",
 		"git *>*",
 		"ao review submit *>*",
@@ -343,8 +373,8 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	}
 	for _, resource := range []string{
 		"ao review submit *--reviews*",
-		// Reviewer payloads are base64, so shell syntax is never needed
-		// anywhere in the printf resource.
+		// Reviewer payloads spell these characters as JSON escapes, so shell
+		// syntax is never needed anywhere in the printf resource.
 		"printf *>*", "printf *<*", "printf *|*", "printf *;*", "printf *&*",
 		"printf *$*", "printf *`*", "printf *\n*",
 	} {

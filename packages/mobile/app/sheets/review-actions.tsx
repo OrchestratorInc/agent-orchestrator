@@ -16,7 +16,7 @@ import { useReviewBackend, type ReviewSettings } from "../../lib/reviewBackend";
 import { reviewerEffortPick, reviewerModelPick, reviewerModelView, type ReviewerModelState } from "../../lib/reviewer-picker.types";
 import { reviewerSelectionChanged, reviewerSwitchSelection, reviewerSwitchWarning } from "../../lib/reviewerControls";
 import { pullRequestSummaryForURL, rerequestableReviewers, rerequestKey } from "../../lib/reviewView";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useThemedStyles } from "../../lib/ThemeProvider";
 import { SHEET_SCROLL_CONTENT, SheetHeader } from "../../lib/ui";
@@ -40,7 +40,7 @@ export default function ReviewActionsRoute() {
 
 function ReviewActionsContent() {
 	const styles = useThemedStyles(makeStyles);
-	const { currentHostId } = useApp();
+	const currentHostId = useAppSelector((state) => state.currentHostId);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud worker;
 	// what Cloud cannot do (pick the reviewer's model, ask a GitHub reviewer
 	// again) the backend leaves out, and so does the sheet. The PR's comments

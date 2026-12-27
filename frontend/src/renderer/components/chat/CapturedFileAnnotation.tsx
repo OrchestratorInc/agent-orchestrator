@@ -43,7 +43,8 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 	};
 	return <div
 		ref={cardRef}
-		className={onOpen ? `cursor-pointer rounded bg-transparent text-left text-popover-foreground hover:text-foreground ${opening ? "opacity-50" : ""}` : undefined}
+		data-pointer-control={onOpen && !opening ? "" : undefined}
+		className={onOpen ? `rounded bg-transparent text-left text-popover-foreground hover:text-foreground ${opening ? "opacity-50" : ""}` : undefined}
 		onPointerDownCapture={event => {
 			pointerStart.current = { x: event.clientX, y: event.clientY };
 			dragged.current = false;
@@ -58,7 +59,7 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 			open();
 		}}
 	>
-		{onOpen ? <Pressable className={`${headerClass} w-full`} title={reference.path} aria-label={`${t("chat.fileAnnotationOpenFile")}: ${reference.path} · ${location}`} disabled={opening} onClick={event => { if (event.detail === 0) dragged.current = false; open(); }}>{header}</Pressable>
+		{onOpen ? <Pressable className={`${headerClass} w-full enabled:hover:[&>span:first-child]:underline`} title={reference.path} aria-label={`${t("chat.fileAnnotationOpenFile")}: ${reference.path} · ${location}`} disabled={opening} onClick={event => { if (event.detail === 0) dragged.current = false; open(); }}>{header}</Pressable>
 			: <div className={headerClass} title={reference.path}>{header}</div>}
 		<pre ref={previewRef} id={previewId} className={`whitespace-pre-wrap break-words text-xs leading-5 select-text${expanded ? "" : " line-clamp-6"}`}>{expanded ? full : shortened + (clipped ? "…" : "")}</pre>
 		{clipped || wrappedOverflow ? <Button type="button" variant="link" className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button> : null}

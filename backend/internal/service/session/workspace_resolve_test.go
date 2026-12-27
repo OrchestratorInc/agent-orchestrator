@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -35,12 +36,13 @@ func TestResolveWorkspacePathClassifiesPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := []struct {
+	type pathCase struct {
 		name     string
 		path     string
 		wantKind WorkspacePathKind
 		wantPath string
-	}{
+	}
+	cases := []pathCase{
 		{"absolute file in worktree", filepath.Join(workspace, "src", "app.ts"), WorkspacePathKindWorkspace, "src/app.ts"},
 		{"symlink-resolved spelling of the worktree", filepath.Join(resolvedWorkspace, "src", "app.ts"), WorkspacePathKindWorkspace, "src/app.ts"},
 		{"file that does not exist yet", filepath.Join(workspace, ".ao", "attachments", "new.png"), WorkspacePathKindWorkspace, ".ao/attachments/new.png"},
@@ -50,6 +52,13 @@ func TestResolveWorkspacePathClassifiesPaths(t *testing.T) {
 		{"dot-dot escape", filepath.Join(workspace, "..", "s-2", "app.ts"), WorkspacePathKindOutside, ""},
 		{"the worktree root itself", workspace, WorkspacePathKindOutside, ""},
 		{"unrelated absolute path", "/etc/hosts", WorkspacePathKindOutside, ""},
+	}
+	if runtime.GOOS == "windows" && len(filepath.VolumeName(workspace)) == 2 {
+		cases = append(cases,
+			pathCase{"slash-prefixed drive path in worktree", "/" + filepath.ToSlash(filepath.Join(workspace, "src", "app.ts")), WorkspacePathKindWorkspace, "src/app.ts"},
+			pathCase{"slash-prefixed drive path outside worktree", "/" + filepath.ToSlash(workspace) + "-2/app.ts", WorkspacePathKindOutside, ""},
+			pathCase{"slash-prefixed drive-relative path", "/" + filepath.VolumeName(workspace) + "src/app.ts", WorkspacePathKindOutside, ""},
+		)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,5 +188,30 @@ func TestResolveWorkspacePathAppliesParentAfterFollowingSymlink(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTrimSlashBeforeDrive(t *testing.T) {
+	cases := []struct {
+		goos, in, want string
+	}{
+		{"windows", "/C:/Users/me/repo/app.ts", "C:/Users/me/repo/app.ts"},
+		{"windows", "/c:/users/me/app.ts", "c:/users/me/app.ts"},
+		{"windows", `/C:\Users\me\app.ts`, `C:\Users\me\app.ts`},
+		{"windows", "C:/Users/me/app.ts", "C:/Users/me/app.ts"},
+		{"windows", "/C:src/app.ts", "/C:src/app.ts"},
+		{"windows", "/C:", "/C:"},
+		{"windows", "//C:/x", "//C:/x"},
+		{"windows", `\\host\share\app.ts`, `\\host\share\app.ts`},
+		{"windows", "//host/share/app.ts", "//host/share/app.ts"},
+		{"windows", "/etc/hosts", "/etc/hosts"},
+		{"windows", "/1:/x", "/1:/x"},
+		{"darwin", "/C:/Users/me/app.ts", "/C:/Users/me/app.ts"},
+		{"linux", "/c:/x", "/c:/x"},
+	}
+	for _, tc := range cases {
+		if got := trimSlashBeforeDrive(tc.goos, tc.in); got != tc.want {
+			t.Errorf("trimSlashBeforeDrive(%q, %q) = %q, want %q", tc.goos, tc.in, got, tc.want)
+		}
 	}
 }

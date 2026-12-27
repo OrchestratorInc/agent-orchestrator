@@ -472,7 +472,7 @@ func (m *Manager) forkBoundaryPrompt(ctx context.Context, id domain.SessionID) s
 			origin.workspace = source.Metadata.WorkspacePath
 		}
 		if rec, found, err := m.store.GetSession(ctx, id); err == nil && found {
-			if project, err := m.loadProject(ctx, rec.ProjectID); err == nil {
+			if project, err := m.loadSessionProject(ctx, rec); err == nil {
 				origin.plain = plainFolderProject(project, rec)
 			}
 		}
@@ -527,12 +527,12 @@ func (m *Manager) isSessionFork(ctx context.Context, id domain.SessionID) bool {
 	return err == nil && found
 }
 
-// cleanupForkLeftovers removes what a fork copied for itself: its artifact
-// files, its starting-files ref, and the agent's own session file made for it. The original's are
-// never touched.
+// cleanupForkLeftovers removes a fork's canvas, its starting-files ref, and
+// the agent's own session file made for it. The original's are never touched.
+// Its artifact files are left to the caller, which may be keeping them.
 func (m *Manager) cleanupForkLeftovers(rec domain.SessionRecord, nativeFile string) {
-	m.cleanupArtifactDir(rec.ID)
-	if project, err := m.loadProject(context.Background(), rec.ProjectID); err == nil && project.Path != "" {
+	m.cleanupCanvasDir(rec.ID)
+	if project, err := m.loadSessionProject(context.Background(), rec); err == nil && project.Path != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = m.forkSeeds.Delete(ctx, project.Path, forkseed.BaseRef(string(rec.ID)))
 		cancel()
@@ -565,7 +565,7 @@ func (m *Manager) forkNativeSessionFile(ctx context.Context, rec domain.SessionR
 		return ""
 	}
 	var env map[string]string
-	if project, err := m.loadProject(ctx, rec.ProjectID); err == nil {
+	if project, err := m.loadSessionProject(ctx, rec); err == nil {
 		env = m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env)
 	}
 	dir, err := configs.NativeSessionConfigDir(ctx, env)
@@ -611,7 +611,7 @@ func (m *Manager) dropInheritedForkChanges(ctx context.Context, rec domain.Sessi
 	}
 	// A plain folder has no git to tell inherited changes from the fork's
 	// own; everything in it is kept.
-	if project, err := m.loadProject(ctx, rec.ProjectID); err != nil || plainFolderProject(project, rec) {
+	if project, err := m.loadSessionProject(ctx, rec); err != nil || plainFolderProject(project, rec) {
 		return false
 	}
 	source, found, err := m.store.GetSession(ctx, fork.SourceSessionID)

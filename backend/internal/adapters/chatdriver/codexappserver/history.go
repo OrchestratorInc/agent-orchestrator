@@ -3,12 +3,12 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -76,7 +76,7 @@ func (e *providerRefusal) ChatRefusal() bool { return true }
 // would refuse anyway and saying so locally keeps the message about the caller's
 // input instead of about the protocol.
 func refuse(format string, args ...any) error {
-	return &providerRefusal{err: fmt.Errorf(format, args...)}
+	return &providerRefusal{err: errors.Errorf(format, args...)}
 }
 
 // asRefusal reclassifies a provider error when the provider itself said no.
@@ -110,10 +110,10 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 		ThreadID:     c.threadID,
 		IncludeTurns: &includeTurns,
 	}, &resp); err != nil {
-		return nil, asRefusal(fmt.Errorf("thread/read history: %w", err))
+		return nil, asRefusal(errors.Errorf("thread/read history: %w", err))
 	}
 	if resp.Thread.ID != c.threadID {
-		return nil, fmt.Errorf("thread/read returned %q, requested %q", resp.Thread.ID, c.threadID)
+		return nil, errors.Errorf("thread/read returned %q, requested %q", resp.Thread.ID, c.threadID)
 	}
 	c.mu.Lock()
 	c.historyParentID = deref(resp.Thread.ForkedFromID)
@@ -121,7 +121,7 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 	for _, turn := range resp.Thread.Turns {
 		state := turnStateFrom(string(turn.Status))
 		if state == domain.TurnStateRunning || state == domain.TurnStateQueued {
-			return nil, fmt.Errorf("%w: Codex turn %s is %s",
+			return nil, errors.Errorf("%w: Codex turn %s is %s",
 				ports.ErrChatHistoryUnsettled, turn.ID, turn.Status)
 		}
 	}
@@ -186,7 +186,7 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 				"item":     item,
 			})
 			if err != nil {
-				return nil, fmt.Errorf("encode history item %s: %w", itemID, err)
+				return nil, errors.Errorf("encode history item %s: %w", itemID, err)
 			}
 			for eventIndex, event := range normalizeItem(params, true) {
 				event, _ = citations.formatEvent(c.threadID, event)
@@ -352,11 +352,11 @@ func (c *conversation) Rollback(ctx context.Context, providerTurnID string) erro
 			if err := c.conn.request(ctx, "thread/revert", map[string]any{
 				"threadId": c.threadID, "beforeTurnId": providerTurnID,
 			}, nil); err != nil {
-				return asRefusal(fmt.Errorf("thread/revert: %w", err))
+				return asRefusal(errors.Errorf("thread/revert: %w", err))
 			}
 			return nil
 		}
-		return asRefusal(fmt.Errorf("thread/rollback: %w", err))
+		return asRefusal(errors.Errorf("thread/rollback: %w", err))
 	}
 	return nil
 }
@@ -377,7 +377,7 @@ func (c *conversation) readTurns(ctx context.Context) ([]providerTurn, error) {
 		"threadId":     c.threadID,
 		"includeTurns": true,
 	}, &resp); err != nil {
-		return nil, asRefusal(fmt.Errorf("thread/read: %w", err))
+		return nil, asRefusal(errors.Errorf("thread/read: %w", err))
 	}
 	return resp.Thread.Turns, nil
 }
@@ -404,7 +404,7 @@ func (c *conversation) Fork(ctx context.Context, lastProviderTurnID *string) (st
 	// that are not there.
 	var resp codexproto.ThreadForkResponse
 	if err := c.conn.request(ctx, codexproto.MethodThreadFork, params, &resp); err != nil {
-		return "", asRefusal(fmt.Errorf("thread/fork: %w", err))
+		return "", asRefusal(errors.Errorf("thread/fork: %w", err))
 	}
 	if resp.Thread.ID == "" {
 		return "", errors.New("thread/fork returned no thread id")
@@ -432,7 +432,7 @@ func (c *conversation) SetTitle(ctx context.Context, title string) error {
 		"threadId": c.threadID,
 		"name":     trimmed,
 	}, nil); err != nil {
-		return asRefusal(fmt.Errorf("thread/name/set: %w", err))
+		return asRefusal(errors.Errorf("thread/name/set: %w", err))
 	}
 	return nil
 }

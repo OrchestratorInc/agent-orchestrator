@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { PageTopbarSurface } from "./PageTopbar";
@@ -34,7 +33,6 @@ export function CenterPanelShell({
 	topbar?: boolean;
 }) {
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
-	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const isFullScreen = useWindowFullScreen();
 	const isMac = isMacPlatform();
 	const isLinux = isLinuxPlatform();
@@ -46,7 +44,7 @@ export function CenterPanelShell({
 	const reservesTopbarBand = topbar || titlebarClearance;
 	const floatingTopbar = align;
 	const bare = floatingTopbar && !reservesTopbarBand;
-	const floatingFrame = floatingTopbar && (reservesTopbarBand || newDesktopUi);
+	const floatingFrame = floatingTopbar;
 	// Tabs are pills on every macOS panel, whatever its band, so no frame can
 	// draw them in the other platforms' flat strip.
 	const pillTabs = align;

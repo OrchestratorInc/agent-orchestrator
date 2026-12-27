@@ -12,7 +12,7 @@ import { logoKey } from "./harnessLogo";
 // ships every image set under assets/icons/harness, so when it does,
 // harnessMenuIcons.source.test.ts fails until this list is set to every
 // harness with a mark and MENU_ICONS_APP_VERSION to the new version.
-export const MENU_ICONS_APP_VERSION = "2.5.0";
+export const MENU_ICONS_APP_VERSION = "2.6.0";
 
 export const MENU_ICON_KEYS: ReadonlySet<string> = new Set([
 	"agy", "aider", "amp", "auggie", "autohand", "claude", "claude-code", "cline",

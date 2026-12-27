@@ -22,14 +22,18 @@ import (
 // cleared only when Setup finishes. Every later restore runs Setup again until
 // one run completes.
 
-// setupOwedPath is the marker for a session whose recreated worktree still
-// owes Setup, or "" when the manager has no data directory.
-func (m *Manager) setupOwedPath(id domain.SessionID) string {
+func (m *Manager) sessionDebtPath(subdir string, id domain.SessionID) string {
 	name := string(id)
 	if m.dataDir == "" || name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
 		return ""
 	}
-	return filepath.Join(m.dataDir, "setup-owed", name)
+	return filepath.Join(m.dataDir, subdir, name)
+}
+
+// setupOwedPath is the marker for a session whose recreated worktree still
+// owes Setup, or "" when the manager has no data directory.
+func (m *Manager) setupOwedPath(id domain.SessionID) string {
+	return m.sessionDebtPath("setup-owed", id)
 }
 
 // setupOwed reports whether a session's worktree still owes Setup: it was
@@ -90,4 +94,44 @@ func (m *Manager) runOwedSetup(id domain.SessionID, recreated bool, provision fu
 		}
 	}
 	return nil
+}
+
+func (m *Manager) workspacePrepOwedPath(id domain.SessionID) string {
+	return m.sessionDebtPath("workspace-prep-owed", id)
+}
+
+func (m *Manager) workspacePrepOwed(id domain.SessionID) (bool, error) {
+	path := m.workspacePrepOwedPath(id)
+	if path == "" {
+		return false, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, errors.Errorf("inspect owed workspace preparation: %w", err)
+	}
+	return true, nil
+}
+
+func (m *Manager) noteWorkspacePrepOwed(id domain.SessionID) error {
+	path := m.workspacePrepOwedPath(id)
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return errors.Errorf("record owed workspace preparation: %w", err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return errors.Errorf("record owed workspace preparation: %w", err)
+	}
+	return nil
+}
+
+func (m *Manager) clearWorkspacePrepOwed(id domain.SessionID) {
+	if path := m.workspacePrepOwedPath(id); path != "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) && m.logger != nil {
+			m.logger.Warn("clear owed workspace preparation", "sessionID", id, "error", err)
+		}
+	}
 }

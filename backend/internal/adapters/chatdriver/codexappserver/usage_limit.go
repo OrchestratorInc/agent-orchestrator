@@ -2,22 +2,25 @@ package codexappserver
 
 import (
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 var errCodexUsageLimitExceeded = errors.New("codex usage limit exceeded")
 
-// Account notifications have no turn or thread identifier. Keep only complete
-// Codex observations received during this root turn, never a previous turn's
-// account cache. A second bucket makes the failed limit ambiguous for this turn.
+// Account notifications have no turn or thread identifier. Keep only
+// observations received during this root turn, never a previous turn's account
+// cache. Codex sends sparse rolling updates, so the turn's latest snapshot is
+// merged from them. A second bucket makes the failed limit ambiguous for this
+// turn.
 type usageLimitTracker struct {
 	threadID  string
 	turnID    string
+	limits    capacityWireBucket
 	resetAt   time.Time
 	ambiguous bool
 	// Codex can report a terminal error separately, then complete without an
@@ -51,23 +54,74 @@ func (u *usageLimitTracker) observe(n notification, rootThread string, now time.
 		if u.turnID == "" {
 			return
 		}
-		u.resetAt = time.Time{}
 		var p struct {
 			RateLimits json.RawMessage `json:"rateLimits"`
 		}
 		var wire capacityWireBucket
 		if json.Unmarshal(n.Params, &p) != nil || json.Unmarshal(p.RateLimits, &wire) != nil {
+			u.limits, u.resetAt = capacityWireBucket{}, time.Time{}
 			return
 		}
-		if wire.LimitID == nil || *wire.LimitID != "codex" {
+		if wire.LimitID != nil && *wire.LimitID != "codex" {
 			u.ambiguous = true
 			return
 		}
 		if u.ambiguous {
 			return
 		}
-		u.resetAt = codexUsageLimitResetAt(wire, now)
+		u.limits = mergeCapacityBucket(u.limits, wire)
+		u.resetAt = codexUsageLimitResetAt(u.limits, now)
 	}
+}
+
+// mergeCapacityBucket folds a sparse rolling rate-limit update into this turn's
+// last snapshot. Codex documents that an unavailable value does not clear a
+// previously observed one.
+func mergeCapacityBucket(kept, update capacityWireBucket) capacityWireBucket {
+	merged := kept
+	if update.LimitID != nil {
+		merged.LimitID = update.LimitID
+	}
+	if update.LimitName != nil {
+		merged.LimitName = update.LimitName
+	}
+	if update.PlanType != nil {
+		merged.PlanType = update.PlanType
+	}
+	merged.Primary = mergeCapacityWindow(kept.Primary, update.Primary)
+	merged.Secondary = mergeCapacityWindow(kept.Secondary, update.Secondary)
+	merged.primaryReported = kept.primaryReported || update.primaryReported
+	merged.secondaryReported = kept.secondaryReported || update.secondaryReported
+	if update.RateLimitReachedType != nil {
+		merged.RateLimitReachedType = update.RateLimitReachedType
+	}
+	if update.SpendControlReached != nil {
+		merged.SpendControlReached = update.SpendControlReached
+	}
+	return merged
+}
+
+func mergeCapacityWindow(kept, update *capacityWireWindow) *capacityWireWindow {
+	if update == nil {
+		return kept
+	}
+	merged := capacityWireWindow{}
+	if kept != nil {
+		merged = *kept
+	}
+	if update.UsedPercent != nil {
+		merged.UsedPercent = update.UsedPercent
+	}
+	if update.WindowDurationMins != nil {
+		if merged.WindowDurationMins != nil && *merged.WindowDurationMins != *update.WindowDurationMins && update.ResetsAt == nil {
+			merged.ResetsAt = nil // a different window; its reset is unknown
+		}
+		merged.WindowDurationMins = update.WindowDurationMins
+	}
+	if update.ResetsAt != nil {
+		merged.ResetsAt = update.ResetsAt
+	}
+	return &merged
 }
 
 // codexUsageLimitResetAt is shared by turn notifications and account reads.

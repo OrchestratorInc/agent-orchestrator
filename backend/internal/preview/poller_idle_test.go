@@ -18,7 +18,7 @@ type countingPreviewSessions struct {
 	lists int
 }
 
-func (c *countingPreviewSessions) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+func (c *countingPreviewSessions) ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lists++

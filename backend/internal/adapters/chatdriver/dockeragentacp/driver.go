@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -21,6 +20,7 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -58,10 +58,10 @@ var minimumVersion = [3]int{1, 150, 0}
 
 func validateInitialize(init acpsdk.InitializeResponse) error {
 	if init.AgentInfo == nil || init.AgentInfo.Name != "docker agent" || !atLeastMinimum(init.AgentInfo.Version) {
-		return fmt.Errorf("docker agent native ACP requires v1.150.0 or newer")
+		return errors.Errorf("docker agent native ACP requires v1.150.0 or newer")
 	}
 	if !init.AgentCapabilities.LoadSession {
-		return fmt.Errorf("docker agent must support session/load")
+		return errors.Errorf("docker agent must support session/load")
 	}
 	return nil
 }
@@ -93,7 +93,7 @@ func preflight(ctx context.Context) error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		return fmt.Errorf("docker agent private hook binding currently supports Unix only")
+		return errors.Errorf("docker agent private hook binding currently supports Unix only")
 	}
 	return nil
 }
@@ -111,9 +111,9 @@ func configError(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, dockeragent.ErrNoProviderKey):
-		return fmt.Errorf("%w: %w", ports.ErrChatAuthRequired, err)
+		return errors.Errorf("%w: %w", ports.ErrChatAuthRequired, err)
 	default:
-		return fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+		return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 	}
 }
 
@@ -136,28 +136,28 @@ func nativeConfig(ctx context.Context, env map[string]string) (string, []byte, e
 		return "", defaultConfig, nil
 	}
 	if !filepath.IsAbs(config) {
-		return "", nil, fmt.Errorf("%s must name an absolute existing Docker Agent YAML config", dockeragent.ConfigEnv)
+		return "", nil, errors.Errorf("%s must name an absolute existing Docker Agent YAML config", dockeragent.ConfigEnv)
 	}
 	info, err := os.Stat(config)
 	if err != nil {
-		return "", nil, fmt.Errorf("docker agent configuration: %w", err)
+		return "", nil, errors.Errorf("docker agent configuration: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", nil, fmt.Errorf("docker agent configuration must be a regular file")
+		return "", nil, errors.Errorf("docker agent configuration must be a regular file")
 	}
 	return config, nil, nil
 }
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	if err := preflight(ctx); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+		return nil, nil, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	config, defaultConfig, err := nativeConfig(ctx, cfg.Env)
 	if err != nil {
 		return nil, nil, configError(err)
 	}
 	if !filepath.IsAbs(cfg.DataDir) || cfg.SessionID == "" {
-		return nil, nil, fmt.Errorf("docker agent requires an absolute AO data directory and session ID")
+		return nil, nil, errors.Errorf("docker agent requires an absolute AO data directory and session ID")
 	}
 	// Stable across runtime generations; scope separates independent conversations
 	// attached to the same AO session. Workspace matching is enforced by native load.
@@ -204,7 +204,7 @@ func DiscoverConfigOptions(ctx context.Context, binary, dataDir string, env map[
 		return nil, err
 	}
 	if strings.TrimSpace(binary) == "" || !filepath.IsAbs(dataDir) {
-		return nil, fmt.Errorf("docker agent discovery requires an installed binary and an absolute AO data directory")
+		return nil, errors.Errorf("docker agent discovery requires an installed binary and an absolute AO data directory")
 	}
 	root := filepath.Join(dataDir, "agent-runtime", "docker-agent")
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -324,7 +324,7 @@ func splitHookContext(text string, limit int) ([][]byte, error) {
 				cut = cut * 3 / 4
 			}
 			if cut == 0 {
-				return nil, fmt.Errorf("docker agent standing context cannot be split into %d-byte hook responses", limit)
+				return nil, errors.Errorf("docker agent standing context cannot be split into %d-byte hook responses", limit)
 			}
 			parts = append(parts, line[:cut])
 			line = line[cut:]
@@ -384,17 +384,17 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {
 	if settings.Effort != "" {
-		return fmt.Errorf("%w: Docker Agent effort must be configured natively", ports.ErrChatCapabilityUnavailable)
+		return errors.Errorf("%w: Docker Agent effort must be configured natively", ports.ErrChatCapabilityUnavailable)
 	}
 	// Docker Agent's filesystem annotations do not distinguish read and edit
 	// requests accurately enough to promise AO's accept-edits policy. The typed
 	// error keeps accept-edits out of the advertised permission modes.
 	if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAcceptEdits {
-		return fmt.Errorf("%w: Docker Agent does not support AO accept-edits", ports.ErrChatPermissionModeUnsupported)
+		return errors.Errorf("%w: Docker Agent does not support AO accept-edits", ports.ErrChatPermissionModeUnsupported)
 	}
 	model := strings.TrimSpace(settings.Model)
 	if model != "" && model != "default" && !strings.HasPrefix(model, "model:") {
-		return fmt.Errorf("%w: select a Docker Agent configured model option", ports.ErrChatConfigOptionInvalid)
+		return errors.Errorf("%w: select a Docker Agent configured model option", ports.ErrChatConfigOptionInvalid)
 	}
 	return nil
 }
