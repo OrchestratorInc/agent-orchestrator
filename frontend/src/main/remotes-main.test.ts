@@ -281,14 +281,14 @@ describe("registerRemotesIpc", () => {
 			await check();
 			health = "offline";
 			now += 14_000;
-			await expect(check()).resolves.toMatchObject({ hostId: "h_workbox" });
+			await expect(check()).resolves.toMatchObject({ hostId: "h_workbox", missedCheck: true });
 			start.mock.calls[0][1]();
 			now += 14_000;
 			await expect(check()).resolves.toMatchObject({ hostId: "h_workbox" });
 			now += 1_000;
 			await expect(check()).rejects.toThrow(/ is offline$/);
 			health = "online";
-			await check();
+			await expect(check()).resolves.not.toHaveProperty("missedCheck");
 			health = "unauthorized";
 			await expect(check()).rejects.toThrow(/ is unauthorized$/);
 		} finally { clock.mockRestore(); }

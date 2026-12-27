@@ -485,7 +485,7 @@ export function registerRemotesIpc(
 				const connected = registry.heardWithin(entry, ANSWERING_WITHIN_MS);
 				if (connected && await accountID() === account) {
 					failed(check.code ?? health, "answering");
-					return connected;
+					return { ...connected, missedCheck: true };
 				}
 			}
 			let current = entry;

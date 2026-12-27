@@ -18,6 +18,7 @@ const RETRY_MAX_MS = 30_000;
 const HIDDEN_RETRY_MS = 30_000;
 const ACCOUNT_SYNC_MS = 30_000;
 const MISSED_CHECK_RETRY_MS = 3_000;
+const CONNECTED_CHECK_MS = 10_000;
 const NO_HOSTS: RemoteHost[] = [];
 
 function isOfflineError(error: unknown): boolean {
@@ -209,10 +210,13 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	const latestAttempt = useRef(new Map<string, number>());
 	const failedChecks = useRef(new Map<string, FailedChecks>());
 	const everConnected = useRef(new Set<string>());
+	const lastCheckedAt = useRef(new Map<string, number>());
+	const lastPassed = useRef(new Map<string, number>());
 
 	const attempt = useCallback(async (saved: SavedHost, generation: number, account: string) => {
 		const id = (latestAttempt.current.get(saved.hostId) ?? 0) + 1;
 		latestAttempt.current.set(saved.hostId, id);
+		lastCheckedAt.current.set(saved.hostId, Date.now());
 		const current = () => enabledRef.current && accountRef.current === account && refreshGeneration.current === generation
 			&& latestAttempt.current.get(saved.hostId) === id;
 		const shouldAdopt = () => current() && savedHostUrls.current.get(saved.hostId) === saved.url;
@@ -222,30 +226,40 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			const { failureReason: _reason, unreachable: _unreachable, error: _error, missedCheck: _missed, cantReach: _cantReach, wasConnected: _was, localNotReady: _local, ...rest } = host;
 			return { ...rest, ...change };
 		})));
+		const live = () => hostsRef.current.some((host) => host.hostId === saved.hostId && host.url === saved.url && host.status === "connected")
+			&& connectedHosts().includes(saved.hostId);
+		const showMissedCheck = () => {
+			retries.current.set(saved.hostId, { attempt: -1, at: Date.now() + MISSED_CHECK_RETRY_MS });
+			settle({ status: "connected", missedCheck: true });
+		};
+		// Overlapped by a newer check that has not passed: its failure still shows, but only the newer one may disconnect.
+		const overlapped = () => !current() && enabledRef.current && accountRef.current === account
+			&& savedHostUrls.current.get(saved.hostId) === saved.url && (lastPassed.current.get(saved.hostId) ?? 0) < id;
 		try {
 			const connected = await connectHost(saved.url, saved.hostId, shouldAdopt);
 			if (!shouldAdopt()) {
 				if (savedHostUrls.current.get(saved.hostId) !== saved.url) await aoBridge.remotes.disconnect(saved.url);
+				else if (connected.missedCheck && overlapped() && live()) showMissedCheck();
 				return;
 			}
-			retries.current.delete(saved.hostId);
 			failedChecks.current.delete(saved.hostId);
 			everConnected.current.add(saved.hostId);
+			if (connected.missedCheck) return showMissedCheck();
+			lastPassed.current.set(saved.hostId, id);
+			retries.current.delete(saved.hostId);
 			settle({ hostId: connected.hostId, status: "connected" });
 		} catch (error) {
-			if (!current()) return;
 			const offline = isOfflineError(error);
+			if (offline && overlapped() && live()) {
+				failedChecks.current.set(saved.hostId, countFailedCheck(failedChecks.current.get(saved.hostId)));
+				return showMissedCheck();
+			}
+			if (!current()) return;
 			if (offline) failedChecks.current.set(saved.hostId, countFailedCheck(failedChecks.current.get(saved.hostId)));
 			else failedChecks.current.delete(saved.hostId);
 			const cantReach = checksSayUnreachable(failedChecks.current.get(saved.hostId));
 			// Unanswered checks over a relay are not proof the host is gone, so a live connection outlasts several.
-			const live = hostsRef.current.some((host) => host.hostId === saved.hostId && host.url === saved.url && host.status === "connected")
-				&& connectedHosts().includes(saved.hostId);
-			if (live && offline && !cantReach) {
-				retries.current.set(saved.hostId, { attempt: -1, at: Date.now() + MISSED_CHECK_RETRY_MS });
-				settle({ status: "connected", missedCheck: true });
-				return;
-			}
+			if (offline && !cantReach && live()) return showMissedCheck();
 			const localNotReady = isLocalNotReady(error);
 			if (offline || localNotReady) scheduleRetry(retries.current, saved.hostId);
 			else retries.current.delete(saved.hostId);
@@ -352,6 +366,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			for (const host of hostsRef.current) {
 				const retry = retries.current.get(host.hostId);
 				if (retry && retry.at <= now && (host.status === "offline" || host.missedCheck)) void attemptOnce(host);
+				else if (host.status === "connected" && !host.missedCheck && !document.hidden && now - (lastCheckedAt.current.get(host.hostId) ?? 0) >= CONNECTED_CHECK_MS) void attemptOnce(host);
 			}
 			const gone = (host: RemoteHost) => host.status === "offline" && !host.cantReach && checksSayUnreachable(failedChecks.current.get(host.hostId), now);
 			if (hostsRef.current.some(gone)) setHosts((list) => list.map((host) => gone(host) ? { ...host, cantReach: true } : host));

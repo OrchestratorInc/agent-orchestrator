@@ -5,7 +5,7 @@ import { apiClient, reportingFetch } from "./api-client";
 import { markApiError, withApiErrorOwnership } from "./reported-errors";
 import { LOCAL_HOST, type HostId } from "./hosts";
 
-type ConnectedHost = { hostId: HostId; label: string; url: string; base: string };
+type ConnectedHost = { hostId: HostId; label: string; url: string; base: string; missedCheck?: true };
 const hosts = new Map<HostId, ConnectedHost>();
 const clients = new Map<HostId, ReturnType<typeof createClient<paths>>>();
 const listeners = new Set<() => void>();
