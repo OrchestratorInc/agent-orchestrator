@@ -1582,7 +1582,8 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 	}
 	stopProgress()
-	primeAgentInstalled := ctx.Err() == context.DeadlineExceeded && primeAgentOutput != nil && primeAgentOutput.Confirmed()
+	primeAgentInstalled := ctx.Err() == context.DeadlineExceeded && primeAgentOutput != nil && primeAgentOutput.Confirmed() &&
+		s.runsBinaryWrittenSince(parent, plan.Target, *job.StartedAt)
 	if primeAgentInstalled {
 		if baseline != nil {
 			baseline.commandFailed = true
@@ -1651,6 +1652,25 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 	}
 	s.runAgentVerification(s.backgroundContext, job, baseline, updaterReport)
+}
+
+// runsBinaryWrittenSince rejects another copy that was installed before since.
+func (s *Service) runsBinaryWrittenSince(ctx context.Context, target Target, since time.Time) bool {
+	if s.verifier == nil {
+		return false
+	}
+	s.mu.Lock()
+	invalidate := s.invalidateBinary
+	s.mu.Unlock()
+	if invalidate != nil {
+		invalidate(target)
+	}
+	verified, err := s.verifier.Verify(ctx, target)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(verified.ResolvedPath)
+	return err == nil && !info.ModTime().Before(since)
 }
 
 // Cursor's update service accepts anonymous requests but rejects a stale or

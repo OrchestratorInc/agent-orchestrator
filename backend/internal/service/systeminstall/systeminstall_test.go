@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -1036,15 +1038,25 @@ func TestPrimeAgentTimeoutAfterInstallVerifiesBinary(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		output     string
+		binaryAge  time.Duration
 		verifyErr  error
 		wantStatus Status
 		wantError  string
 	}{
 		{name: "working CLI", output: " ✓ Verified\n ✓ Installed\n", wantStatus: StatusSucceeded},
-		{name: "broken CLI", output: " ✓ Installed\n", verifyErr: errors.New("version probe failed"), wantStatus: StatusFailed, wantError: "version probe failed"},
+		{name: "broken CLI", output: " ✓ Installed\n", verifyErr: errors.New("version probe failed"), wantStatus: StatusFailed, wantError: "install timed out after 50ms"},
+		{name: "older copy elsewhere", output: " ✓ Installed\n", binaryAge: time.Hour, wantStatus: StatusFailed, wantError: "install timed out after 50ms"},
 		{name: "not installed yet", output: " ✓ Downloaded  (24.5 MB)\n ✓ Verified\n", wantStatus: StatusFailed, wantError: "install timed out after 50ms"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			binary := filepath.Join(t.TempDir(), "prime-agent")
+			if err := os.WriteFile(binary, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			modified := time.Now().Add(time.Minute - test.binaryAge)
+			if err := os.Chtimes(binary, modified, modified); err != nil {
+				t.Fatal(err)
+			}
 			s := newTestService("linux", "sh")
 			s.installTimeout = 50 * time.Millisecond
 			s.installScripts = installScriptRunnerFunc(func(ctx context.Context, command ports.InstallScriptCommand, _, stderr io.Writer) (ports.InstallScriptResult, error) {
@@ -1056,7 +1068,7 @@ func TestPrimeAgentTimeoutAfterInstallVerifiesBinary(t *testing.T) {
 				return ports.InstallScriptResult{}, errors.New("signal: killed")
 			})
 			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-				return VerifyResult{ResolvedPath: "/home/test/.local/bin/prime-agent", Output: "0.10.10\n"}, test.verifyErr
+				return VerifyResult{ResolvedPath: binary, Output: "0.10.10\n"}, test.verifyErr
 			})
 			if _, err := s.StartAgent(context.Background(), TargetPrimeAgent, "official-installer"); err != nil {
 				t.Fatal(err)
