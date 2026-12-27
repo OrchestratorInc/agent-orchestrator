@@ -1,3 +1,4 @@
+import { cloudConversationReplayCases } from "../../../../../packages/shared/cloud/conversation.fixtures";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
@@ -6765,3 +6766,17 @@ describe("Cloud side chats", () => {
 		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "/btw hello" });
 	});
 });
+
+for (const harness of ["claude-code", "codex", "opencode"] as const) {
+	for (const replay of cloudConversationReplayCases) {
+		it(`shared Cloud replay: ${harness}: ${replay.name}`, () => {
+			const snapshot = toSnapshot({ ...session, id: "shared-chat", provider: harness }, replay.events);
+			expect(snapshot.items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [item.text] : []))).toEqual(replay.texts);
+			if (replay.activity) {
+				const activity = snapshot.items.find((item) => item.kind === "activity" && item.providerItemId);
+				expect(activity).toMatchObject({ status: replay.activity.status });
+				if ("text" in replay.activity) expect(activity?.kind === "activity" && activity.detail?.text).toBe(replay.activity.text);
+			}
+		});
+	}
+}

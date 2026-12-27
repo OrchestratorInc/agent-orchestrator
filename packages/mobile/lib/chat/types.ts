@@ -11,7 +11,7 @@ export type SenderHost = { hostId: string; sessionId: string; projectId?: string
  * has one.
  */
 export type TurnState = "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
-export type ActivityStatus = "running" | "completed" | "failed" | "cancelled" | "pending" | "resolved";
+export type ActivityStatus = "running" | "completed" | "recovered" | "failed" | "cancelled" | "pending" | "resolved";
 export type ActivityKind =
 	| "command"
 	| "file_change"

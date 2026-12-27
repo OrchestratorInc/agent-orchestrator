@@ -1,3 +1,4 @@
+import { cloudConversationReplayCases } from "../../../shared/cloud/conversation.fixtures";
 import { orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
@@ -654,3 +655,17 @@ it("shows the Cloud model fallback as a system notice, with plan and general wor
 	expect(notice({ model: " ", usedModel: "Gemini 4 Hydrogen", reason: "plan" }).items).toEqual([]);
 	expect(cloudConversationSnapshot(session(), []).items).toEqual([]);
 });
+
+for (const harness of ["claude-code", "codex", "opencode"]) {
+	for (const replay of cloudConversationReplayCases) {
+		it(`shared Cloud replay: ${harness}: ${replay.name}`, () => {
+			const snapshot = cloudConversationSnapshot(session({ id: "shared-chat", harness }), replay.events);
+			expect(snapshot.items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [item.text] : []))).toEqual(replay.texts);
+			if (replay.activity) {
+				const activity = snapshot.items.find((item) => item.kind === "activity" && item.providerItemId);
+				expect(activity).toMatchObject({ status: replay.activity.status });
+				if ("text" in replay.activity) expect(activity?.kind === "activity" && activity.detail?.text).toBe(replay.activity.text);
+			}
+		});
+	}
+}
