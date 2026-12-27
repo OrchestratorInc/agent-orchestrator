@@ -4533,6 +4533,22 @@ func (m *Manager) quitAgentBestEffort(ctx context.Context, agent ports.Agent, re
 	m.logger.Warn("agent did not quit before teardown", "sessionID", rec.ID)
 }
 
+func (m *Manager) quitNativeSessionBestEffort(ctx context.Context, rec domain.SessionRecord) {
+	if m.agents == nil {
+		return
+	}
+	agent, ok := m.agents.Agent(rec.Harness)
+	if !ok {
+		return
+	}
+	if _, ok := agent.(ports.AgentQuitKeyProvider); !ok {
+		return
+	}
+	if err := m.terminateNativeSession(ctx, rec); err != nil {
+		m.logger.Warn("exit agent: native session stop failed", "sessionID", rec.ID, "error", err)
+	}
+}
+
 func (m *Manager) destroyBrowserBestEffort(ctx context.Context, id domain.SessionID) {
 	if m.browser == nil {
 		return
@@ -4863,6 +4879,7 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, 
 	if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
 	}
+	m.quitNativeSessionBestEffort(ctx, rec)
 	if err := m.stopAgentController(ctx, rec); err != nil {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, err)
 	}

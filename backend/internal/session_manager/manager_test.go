@@ -5007,6 +5007,40 @@ func TestKill_AgentQuitsBeforeNativeTermination(t *testing.T) {
 	}
 }
 
+func TestExitAgent_QuitsOnlyAgentsWithAQuitKey(t *testing.T) {
+	interval := agentQuitKeyInterval
+	agentQuitKeyInterval = time.Millisecond
+	t.Cleanup(func() { agentQuitKeyInterval = interval })
+	for _, tc := range []struct {
+		name  string
+		agent func(nativeTerminatingAgent) ports.Agent
+		want  []string
+	}{
+		{"quit key", func(a nativeTerminatingAgent) ports.Agent { return &quitKeyAgent{a} }, []string{"exited", "TerminateNativeSession", "Destroy"}},
+		{"no quit key", func(a nativeTerminatingAgent) ports.Agent { return &a }, []string{"Destroy"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			var order []string
+			rt.onDestroy = func(int, ports.RuntimeHandle) { order = append(order, "Destroy") }
+			m.runtime = &quittableRuntime{fakeRuntime: rt, exitAfter: 2, order: &order}
+			m.agents = singleAgent{agent: tc.agent(nativeTerminatingAgent{wantID: "native-7", sharedLog: &order})}
+			rec := mkLive("mer-1")
+			rec.Metadata.AgentSessionID = "native-7"
+			rec.Metadata.RuntimeLaunchID = "launch-1"
+			st.sessions[rec.ID] = rec
+
+			got, err := m.ExitAgent(ctx, rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(order, tc.want) || got.IsTerminated || got.Activity.State != domain.ActivityExited {
+				t.Fatalf("order = %v, want %v; session = %+v", order, tc.want, got)
+			}
+		})
+	}
+}
+
 func TestKill_TerminatesNativeSessionBeforeRuntime(t *testing.T) {
 	m, st, rt, ws := newManager()
 	agent := &nativeTerminatingAgent{wantID: "native-7"}

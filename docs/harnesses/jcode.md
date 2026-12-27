@@ -69,7 +69,7 @@ tokens and its smoke steps send prompts.
 | Launch | `jcode --no-update [--model <id>]`, with `JCODE_NO_AUTO_UPDATE=1` so jcode never updates itself mid-session. A chosen model is also set as `JCODE_MODEL`, because the TUI opens new sessions on its own default despite `--model` |
 | First prompt | jcode's TUI takes no prompt argument. AO waits for the empty `1>` composer to hold for two seconds with the server connected, then types the task. Multi-line and long (over 512 characters) tasks are sent as one bracketed paste, because a typed newline is jcode's Ctrl+J shortcut and would be dropped |
 | Instructions | jcode has no system-prompt flag. AO writes its instructions to `.jcode/prompt-overlay.md` in the worktree (git-ignored), which jcode appends to its assembled system prompt. A project `.jcode/system-prompt.md` replaces only jcode's base prompt, so AO's instructions still apply. AO refuses to replace an overlay file it did not create, or to write through a symlinked `.jcode` folder |
-| Daemon | jcode's TUI is a client of a background `jcode serve`. Each AO session gets its own daemon (`JCODE_RUNTIME_DIR` and `JCODE_SOCKET` under AO's data dir), so its hooks run with that session's AO environment. Kill quits the TUI, then stops that daemon with `jcode server stop --force` and any command it was still running, which jcode v1.11.7 would leave behind; the saved conversation stays resumable. The daemon outlives a TUI you quit yourself, so AO stops a leftover one before each launch |
+| Daemon | jcode's TUI is a client of a background `jcode serve`. Each AO session gets its own daemon (`JCODE_RUNTIME_DIR` and `JCODE_SOCKET` under AO's data dir), so its hooks run with that session's AO environment. Kill and **Exit agent** quit the TUI, then stop that daemon with `jcode server stop --force` and any command it was still running, which jcode v1.11.7 would leave behind; the saved conversation stays resumable. The daemon outlives a TUI you quit yourself, so AO stops a leftover one before each launch |
 | Status | AO sets jcode's lifecycle hook variables: `session_start` → idle (and captures the session id), `turn_start` → working, `turn_end` → idle. It does not use `session_end`, which also fires on `/clear` and during a resume; AO sees the exit from the process itself. Hooks you configured for the same events in `config.toml` or the environment run first. AO accepts messages only after the first `session_start`, because jcode v0.99.1 drops anything typed while it starts |
 | Token usage | jcode saves `token_usage` on every assistant message of `~/.jcode/sessions/<id>.json`, a file it rewrites on each save. On every jcode hook and when the session ends, AO appends the messages it has not exported yet, keyed by their message id, to its own ledger under the AO data dir, and reads usage from there. `prompt_tokens` is the whole prompt, so cached tokens count once, and a resumed session does not add earlier messages again |
 | Restore | `jcode --resume <id>` with the captured id. While it resumes, jcode also opens one or two empty sessions; AO ignores the ones created in the first 5 seconds. AO resumes only an exact `session_…` id whose saved `working_dir` is this worktree; a missing, foreign or ambiguous id starts a fresh session instead, because jcode would otherwise reopen a session in its own saved folder |
@@ -106,14 +106,15 @@ lists and reasoning effort are rejected rather than silently ignored.
   answer that, and the start fails with "native startup command was not
   confirmed" rather than typing the task into the login page. Sign in with
   **Log in** first.
-- **Restore after Kill.** jcode saves a session as closed only when its TUI
-  exits while the daemon still runs. Otherwise it saves the session as crashed,
-  and on restore starts a turn nobody asked for ("Reload complete -
+- **Restore after Kill, Resume after Exit agent.** jcode saves a session as
+  closed only when its TUI exits while the daemon still runs. Otherwise it saves
+  the session as crashed, and on restore starts a turn nobody asked for ("Reload complete -
   continuing."), even after a finished turn. AO therefore quits the TUI with
   Ctrl+C before it stops the daemon. If the TUI does not exit within 5 seconds,
-  or jcode is killed from outside AO, that extra turn can still happen. It
-  also happens on Resume after **Exit agent**, and when AO moves an idle
-  session to an updated jcode, because neither quits the TUI first.
+  or jcode is killed from outside AO, that extra turn can still happen.
+  **Exit agent** and closing the desktop app quit it the same way. The extra
+  turn still happens when AO moves an idle session to an updated jcode, because
+  that path does not quit the TUI first.
 - **Escape during a command.** Escape stops a streaming reply. While a shell
   command runs, jcode shows "Interrupted" but the command keeps running to
   completion, and jcode fires no `turn_end` hook, so AO keeps showing the
