@@ -590,6 +590,7 @@ it.each([
 		const record = JSON.parse(stored.get(pending)!);
 		delete record.pastedIds;
 		if (scenario === "mixed") {
+			record.providerSwitch = { targetHarness: "claude-code", ultracode: true };
 			const [{ resource }] = JSON.parse(stored.get("ao.chat.draft." + p.machine + "." + p.sessionId + ".pasted")!);
 			const { attachmentFingerprint } = await import("./pendingSend");
 			record.attachmentsKey = await attachmentFingerprint([{ mimeType: "image/png", data: "aGVsbG8=" }], [resource]);
@@ -640,7 +641,10 @@ it.each([
 	if (scenario === "mixed" || scenario === "other file") {
 		expect(stored.has(pending)).toBe(true);
 		expect(count("Original")).toBe(1);
-		if (scenario === "mixed") act(() => renderer.root.findByProps({ accessibilityLabel: "Remove Original.txt" }).props.onPress());
+		if (scenario === "mixed") {
+			expect(stored.get("ao.chat.ultracode." + p.machine + "." + p.sessionId)).toBe("1");
+			act(() => renderer.root.findByProps({ accessibilityLabel: "Remove Original.txt" }).props.onPress());
+		}
 		await act(async () => renderer.root.findByProps({ accessibilityLabel: "Confirm the files in the draft" }).props.onPress());
 	}
 	expect(conversation.actionError).toBeUndefined();

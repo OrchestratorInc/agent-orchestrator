@@ -428,8 +428,10 @@ it("keeps a switch's Ultracode for its retry, even when the draft already named 
 	expect(conversation.completedRetry).toEqual({ id: "switch-1", draftText: "Ultracode: fix it", switchUltracode: true });
 });
 
-it("keeps the retry ID if the chat closes before the composer removes a delivered paste", async () => {
-	await mountWithFailedSend({ id: "pasted", draftText: "Notes", text: "Notes", hasAttachments: true, pastedIds: ["pasted-text-1"] });
+it.each([false, true])("keeps the retry ID if the chat closes before the composer removes a delivered paste (back before receipt: %s)", async (back) => {
+	stored.set(key, JSON.stringify({ id: "pasted", draftText: "Notes", text: "Notes", hasAttachments: true, pastedIds: ["pasted-text-1"] }));
+	const screen = (id?: string) => <RouteHarness cfg={config} id={id} wait={async () => config} />;
+	await act(async () => { renderer = create(screen()); });
 	let answer!: () => void;
 	request.mockImplementationOnce(async () => {
 		await new Promise<void>((resolve) => { answer = resolve; });
@@ -437,10 +439,14 @@ it("keeps the retry ID if the chat closes before the composer removes a delivere
 	});
 	let retry!: Promise<void>;
 	await act(async () => { retry = conversation.retrySend("pasted"); });
-	await act(async () => renderer!.unmount());
+	if (back) {
+		await act(async () => renderer!.update(screen("other-session")));
+		await act(async () => renderer!.update(screen()));
+	} else await act(async () => renderer!.unmount());
 	await act(async () => { answer(); await retry; });
 	expect(await readPendingSend(key)).toMatchObject({ id: "pasted", pastedIds: ["pasted-text-1"] });
 	expect(posts("/messages")).toEqual([]);
+	if (back) expect(conversation.pendingSends).toMatchObject([{ id: "pasted", state: "failed", restored: true }]);
 });
 
 it("does not hand a retry's completion to the chat opened while it was delivered", async () => {

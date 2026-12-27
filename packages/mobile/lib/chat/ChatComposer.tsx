@@ -661,10 +661,12 @@ function Composer({
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);
 	useEffect(() => {
+		// The switch already landed, even when the user still needs to check the tray.
+		if (completedRetry?.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
+	}, [completedRetry?.id, completedRetry?.switchUltracode]);
+	useEffect(() => {
 		if (!completedRetry || checkPastes || (draftKey && !draftLoaded)) return;
 		const savingPastes = forgetRetriedAttachments(attachmentKey, completedRetry.id, completedRetry.pastedIds);
-		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
-		if (!cleanupAttempt && completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
 		const current = latestText.current;
 		const currentQuotes = latestQuotes.current;

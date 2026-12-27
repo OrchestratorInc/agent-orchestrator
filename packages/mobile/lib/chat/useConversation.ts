@@ -1178,14 +1178,18 @@ export function useMobileConversation(
 					stillHere();
 				} catch {
 					// Only the composer can confirm it removed a persisted paste.
-					if (key && !pastedIds) await clearPendingSend(key, id);
+					if (key && pastedIds) {
+						// A returning visit may already have loaded the record that deliver took off screen.
+						const { attachments, resources, ...saved } = retry;
+						keepReserved(key, saved);
+					} else if (key) await clearPendingSend(key, id);
 					return;
 				}
 				awaitingDraft.current = id;
 				setCompletedRetry({ id, draftText: retriedDraft(pending), pastedIds, ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		}, id),
-		[deliver, machine, sessionId, options?.reviewId, pendingKey, sameVisit, setPendingSendsFor, withFailedSendClaim],
+		[deliver, keepReserved, machine, sessionId, options?.reviewId, pendingKey, sameVisit, setPendingSendsFor, withFailedSendClaim],
 	);
 
 	const discardSend = useCallback((id: string) => withFailedSendClaim(async () => {

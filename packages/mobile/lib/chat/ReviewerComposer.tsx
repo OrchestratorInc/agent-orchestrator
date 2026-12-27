@@ -63,14 +63,19 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	const keyboardSend = useKeyboardSendRefocus(inputRef, submitting);
 	const { settle, blurred } = useSettledField(inputRef);
 	const [error, setError] = useState("");
+	const [failedAck, setFailedAck] = useState<string>();
+	const acknowledgeRetry = useCallback((id: string) => {
+		setFailedAck(undefined);
+		void onAcknowledgeSend(id).catch(() => setFailedAck(id));
+	}, [onAcknowledgeSend]);
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => setText((old) => old ? `${old} ${spoken}` : spoken), []) });
 	const listening = voice.state === "starting" || voice.state === "recording" || voice.state === "transcribing";
 	useEffect(() => {
 		if (!completedRetry) return;
 		forgetRetriedAttachments(attachmentKey, completedRetry.id);
 		if (!readComposerAttachments(attachmentKey).items.length && latestText.current.trim() === completedRetry.draftText) setText("");
-		void onAcknowledgeSend(completedRetry.id).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not clear the sent reply."));
-	}, [completedRetry, onAcknowledgeSend, attachmentKey]);
+		acknowledgeRetry(completedRetry.id);
+	}, [completedRetry, acknowledgeRetry, attachmentKey]);
 
 	const pasteLayout = useImagePaste(stopped || submitting || !attachmentsEnabled ? null : (assets, overflow) => {
 		setError("");
@@ -117,7 +122,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 
 	const submit = async (from: "button" | "keyboard" = "button") => {
 		const text = latestText.current;
-		if (submitting || resolvingSend || stopped || (!text.trim() && !attachments.length)) return;
+		if (submitting || resolvingSend || completedRetry || stopped || (!text.trim() && !attachments.length)) return;
 		if (from === "keyboard") keyboardSend.begin();
 		// Only what this send submitted; see ChatComposer.
 		const sentKey = attachmentKey;
@@ -139,11 +144,17 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 	// inset and rides the keyboard to close the difference on the chat
 	// composer's own ride (see composerDock), so the two sit in the same place.
 	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
-	const sendDisabled = stopped || submitting || resolvingSend || (!text.trim() && !attachments.length);
+	const sendDisabled = stopped || submitting || resolvingSend || Boolean(completedRetry) || (!text.trim() && !attachments.length);
 	const send = (from?: "keyboard") => { if (!sendDisabled) settle(() => { void submit(from); }); };
 	const composerError = error || attachmentNotice || voice.error;
 	return <Animated.View style={[styles.dock, { paddingBottom: restingInset }, dockRise]}>
-		{composerError ? <InlineBanner inComposer tone="danger" icon="error" title={composerError} /> : null}
+		{completedRetry ? (
+			failedAck === completedRetry.id ? <InlineBanner
+				inComposer tone="warning" icon="warning" title="Reply delivered"
+				body="Couldn’t clear the saved reply. Retrying won’t resend it."
+				action="Retry" actionLabel="Retry clearing the saved reply" onPress={() => acknowledgeRetry(completedRetry.id)}
+			/> : <InlineBanner inComposer tone="muted" icon="busy" title="Clearing saved reply…" />
+		) : composerError ? <InlineBanner inComposer tone="danger" icon="error" title={composerError} /> : null}
 		<View style={[styles.composer, stopped && inactive]}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
 			<ComposerMenuAnchor>
@@ -157,7 +168,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				    The wrapper holds the field's place in the row, so it hides with it.
 				    While the reviewer works there is no Send, only Stop, so Return is still
 				    taken but does nothing, rather than turning into a newline for that turn. */}
-				<HardwareReturn style={[styles.inputSlot, listening && hiddenField]} enabled={!stopped && !submitting && !resolvingSend} onReturn={() => { if (!busy) send("keyboard"); }}>
+				<HardwareReturn style={[styles.inputSlot, listening && hiddenField]} enabled={!stopped && !submitting && !resolvingSend && !completedRetry} onReturn={() => { if (!busy) send("keyboard"); }}>
 					<TextInput
 						ref={inputRef}
 						onLayout={pasteLayout}
