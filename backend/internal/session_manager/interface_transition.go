@@ -1171,7 +1171,7 @@ func (m *Manager) preflightInterfaceTarget(
 			return err
 		}
 		launch := launchSource{env: project.Config.Env}
-		permissions := effectiveAgentConfig(rec.Harness, rec.Kind, project.Config).Permissions
+		permissions := m.importedChatPermissions(ctx, rec, restoredAgentConfig(rec, project.Config).Permissions)
 		if _, err := m.loadHarnessEndpointEnv(rec.Harness, launch.env, envKeysCaseInsensitive); err != nil {
 			return err
 		}
