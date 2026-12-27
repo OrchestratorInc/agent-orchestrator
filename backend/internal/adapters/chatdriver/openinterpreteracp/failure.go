@@ -113,6 +113,8 @@ func lastTurnError(path string) (message string, finished bool) {
 		switch entry.Payload.Type {
 		case "task_started":
 			return "", false
+		case "turn_aborted":
+			return "", true
 		case "task_complete":
 			if entry.Payload.Error == nil {
 				return "", true

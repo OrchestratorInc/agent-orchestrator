@@ -7,12 +7,15 @@ import (
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // Open Interpreter's ACP server ends a failed turn like a good one, so only its record tells them apart.
 func TestPromptFailureComesFromTheNativeRecord(t *testing.T) {
 	const (
 		started   = `{"type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}`
+		aborted   = `{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t","reason":"interrupted"}}`
 		completed = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t","last_agent_message":"hi"}}`
 		failed    = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t","error":{"message":"unexpected status 401 Unauthorized"}}}`
 		rejected  = `{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t","error":{"message":"{\"type\":\"error\",\"error\":{\"message\":\"effort is not supported\"}}"}}}`
@@ -31,11 +34,16 @@ func TestPromptFailureComesFromTheNativeRecord(t *testing.T) {
 		{name: "earlier failure, good turn now", record: []string{started, failed, started, completed}, answered: true},
 		{name: "no record and no reply", want: "returned no response"},
 		{name: "no record but a reply", answered: true},
+		{name: "aborted", record: []string{started, failed, started, aborted}},
 		{name: "cancelled", record: []string{started, failed}, stop: acpsdk.StopReasonCancelled},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
 			home := t.TempDir()
-			t.Setenv("INTERPRETER_HOME", home)
+			homes := &nativeHomes{}
+			if _, _, err := launch(homes)(t.Context(), acpdriver.LaunchConfig{Env: map[string]string{"INTERPRETER_HOME": home}}); err != nil {
+				t.Fatal(err)
+			}
 			if tt.record != nil {
 				day := filepath.Join(home, "sessions", "2026", "12", "27")
 				if err := os.MkdirAll(day, 0o700); err != nil {
@@ -48,7 +56,7 @@ func TestPromptFailureComesFromTheNativeRecord(t *testing.T) {
 			if tt.stop == "" {
 				tt.stop = acpsdk.StopReasonEndTurn
 			}
-			err := (&nativeHomes{}).promptFailure("thread-1", acpsdk.PromptResponse{StopReason: tt.stop}, tt.answered)
+			err := homes.promptFailure("thread-1", acpsdk.PromptResponse{StopReason: tt.stop}, tt.answered)
 			if (err != nil) != (tt.want != "") || (err != nil && !strings.Contains(err.Error(), tt.want)) {
 				t.Fatalf("failure = %v, want %q", err, tt.want)
 			}
