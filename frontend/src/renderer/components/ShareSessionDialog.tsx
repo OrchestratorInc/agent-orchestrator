@@ -544,6 +544,9 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 	// General access. Turning link access on makes a Can watch link; anything
 	// that widens it, turns it off, or replaces a link asks first.
 	const restricted = restrictedSentence(t, { scope, workspaceKnown: Boolean(workspace), solo, people: peopleAvailable });
+	// No link, no grant and nobody else in the workspace: the plain link would open only for you.
+	const onlyYou = solo && links.copy.mode === "off" && !links.error && links.projectLinks.length === 0
+		&& (!peopleAvailable || (Boolean(access.data) && entries.length === 0));
 	const turnOnLinks = () => {
 		undoNotice.clearFailure();
 		links.turnOn.mutate({ role: "viewer", modeCap: "read-only", expiry });
@@ -682,7 +685,7 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 		orgId, projectId, projectOnly, standaloneAgent, viewerOnly, scope, scopeSession, switchScope, view, openSettings, closeSettings, staging, canStepBack, stepBack, initialFocus,
 		contentRef, fieldInputRef, copyButtonRef, backButtonRef, ready, peopleAvailable, error, locale: i18n.language,
 		staged, setStaged, stagedRole, setStagedRole, stagedCap, setStagedCap, share, unavailable, submitShare, cancelStaging, ownEntries, myEmail,
-		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, turnOnLinks, askTurnOff, askChange,
+		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, onlyYou, turnOnLinks, askTurnOff, askChange,
 		expiry, setExpiry, askRevoke, checkingRevoke, announcement, announceCopy, askCopy, newTeamFor, setNewTeamFor,
 		confirm, removeJoined, setRemoveJoined, runConfirm, cancelConfirm,
 	};
@@ -875,7 +878,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 		orgId, projectId, scope, scopeSession, switchScope, view, openSettings, closeSettings, staging, canStepBack, stepBack,
 		contentRef, fieldInputRef, copyButtonRef, backButtonRef, ready, peopleAvailable, error, locale,
 		staged, setStaged, stagedRole, setStagedRole, stagedCap, setStagedCap, share, unavailable, submitShare, cancelStaging, ownEntries, myEmail,
-		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, turnOnLinks, askTurnOff, askChange,
+		access, ordered, workspaceName, memberCount, solo, me, update, accessKey, stopEntry, undoNotice, links, restricted, onlyYou, turnOnLinks, askTurnOff, askChange,
 		expiry, setExpiry, askRevoke, checkingRevoke, announcement, announceCopy, askCopy, newTeamFor, setNewTeamFor,
 		confirm, removeJoined, setRemoveJoined, runConfirm, cancelConfirm,
 	} = controller;
@@ -1002,7 +1005,7 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 			title={t("share.generalAccess")}
 			sectionId="share-general-access"
 			titleAction={<LinkSettingsButton onClick={() => openSettings("gear")} />}
-			action={copyLink}
+			action={onlyYou ? undefined : copyLink}
 		>
 			{generalAccess}
 			<div ref={setCopyFallbackHost} className="contents" />
