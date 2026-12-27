@@ -56,8 +56,8 @@ func TestEnvironmentLoginPersistsWithoutStartingCLI(t *testing.T) {
 	t.Cleanup(func() { publishProviderKey = previous })
 	dir := t.TempDir()
 	t.Setenv("OPENAI_API_KEY", "")
-	svc := NewWithAgentResolver(foundExecutable("goose"), nil, nil, dir)
-	login, err := svc.StartLogin(t.Context(), "goose", "env_OPENAI_API_KEY", "test-secret")
+	svc := NewWithAgentResolver(foundExecutable("omp"), nil, nil, dir)
+	login, err := svc.StartLogin(t.Context(), "omp", "env_OPENAI_API_KEY", "test-secret")
 	if err != nil || login.Status != "succeeded" {
 		t.Fatalf("StartLogin = %+v, %v", login, err)
 	}
@@ -65,10 +65,10 @@ func TestEnvironmentLoginPersistsWithoutStartingCLI(t *testing.T) {
 	if err != nil || keys["OPENAI_API_KEY"] != "test-secret" || os.Getenv("OPENAI_API_KEY") != "test-secret" {
 		t.Fatalf("saved key missing: %v, %v", keys, err)
 	}
-	if _, err := svc.StartLogin(t.Context(), "goose", "env_FAKE_API_KEY", "test-secret"); err == nil {
+	if _, err := svc.StartLogin(t.Context(), "omp", "env_FAKE_API_KEY", "test-secret"); err == nil {
 		t.Fatal("accepted unreviewed environment variable")
 	}
-	if _, err := svc.StartLogin(t.Context(), "goose", "env_OPENAI_API_KEY", "line\nbreak"); err == nil {
+	if _, err := svc.StartLogin(t.Context(), "omp", "env_OPENAI_API_KEY", "line\nbreak"); err == nil {
 		t.Fatal("accepted multiline credential")
 	}
 }
@@ -78,7 +78,7 @@ func TestEnvironmentLoginReportsDevicePublicationFailure(t *testing.T) {
 	publishProviderKey = func(context.Context, string, string, string) error { return errors.New("device unavailable") }
 	t.Cleanup(func() { publishProviderKey = previous })
 	dir := t.TempDir()
-	svc := NewWithAgentResolver(foundExecutable("goose"), nil, nil, dir)
+	svc := NewWithAgentResolver(foundExecutable("omp"), nil, nil, dir)
 	if _, err := svc.StartLoginWithOptions(t.Context(), "goose", "env_OPENAI_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err == nil {
 		t.Fatal("reported success without publishing to the device environment")
 	}

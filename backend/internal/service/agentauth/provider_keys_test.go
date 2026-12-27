@@ -474,20 +474,20 @@ func TestKeyLoginReportsAWithdrawalThatFailed(t *testing.T) {
 	unpublishProviderKey = func(context.Context, string, string) error { return errors.New("no user bus") }
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Cleanup(func() { _ = providerkeys.RestoreInherited("OPENAI_API_KEY") })
-	svc := NewWithAgentResolver(foundExecutable("goose"), nil, nil, t.TempDir())
+	svc := NewWithAgentResolver(foundExecutable("omp"), nil, nil, t.TempDir())
 	t.Cleanup(svc.Close)
-	shared, err := svc.StartLoginWithOptions(t.Context(), "goose", "env_OPENAI_API_KEY", "sk-goose-secret", LoginOptions{Device: new(true)})
+	shared, err := svc.StartLoginWithOptions(t.Context(), "omp", "env_OPENAI_API_KEY", "sk-goose-secret", LoginOptions{Device: new(true)})
 	if err != nil || shared.Status != "succeeded" || shared.WithdrawFailed {
 		t.Fatalf("sharing = %+v, %v", shared, err)
 	}
-	off, err := svc.StartLoginWithOptions(t.Context(), "goose", "env_OPENAI_API_KEY", "", LoginOptions{Device: new(false)})
+	off, err := svc.StartLoginWithOptions(t.Context(), "omp", "env_OPENAI_API_KEY", "", LoginOptions{Device: new(false)})
 	if err != nil || off.Status != "succeeded" {
 		t.Fatalf("turning sharing off = %+v, %v; want it saved", off, err)
 	}
 	if !off.WithdrawFailed {
 		t.Fatal("the login did not report that AO's copy could not be withdrawn")
 	}
-	if found, err := svc.Login(t.Context(), "goose", off.ID); err != nil || !found.WithdrawFailed {
+	if found, err := svc.Login(t.Context(), "omp", off.ID); err != nil || !found.WithdrawFailed {
 		t.Fatalf("polled login = %+v, %v; want the warning kept", found, err)
 	}
 }

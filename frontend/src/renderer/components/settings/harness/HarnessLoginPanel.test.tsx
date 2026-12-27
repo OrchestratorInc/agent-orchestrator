@@ -16,7 +16,7 @@ const methods = [
 	{ id: "device_code", label: "Device code", secret: false },
 	{ id: "api_key", label: "OpenAI API key", secret: true },
 ];
-const unsavedKey = (name: string) => ({ name, label: name, configured: false, device: false, deviceAvailable: true, checkable: false, agents: ["goose"] });
+const unsavedKey = (name: string) => ({ name, label: name, configured: false, device: false, deviceAvailable: true, checkable: false, agents: ["omp"] });
 const snapshot: AgentLoginSnapshot ={ id: "login-1", agentId: "codex", method: "device_code", status: "running", expiresAt: "2026-10-23T12:00:00Z", loginUrl: "https://auth.openai.com/codex/device", deviceCode: "ABCD-EFGHI" };
 
 function setup(hostId?: string) {
@@ -42,8 +42,8 @@ describe("HarnessLoginPanel", () => {
 		const user = userEvent.setup();
 		const onVerify = vi.fn().mockResolvedValue("configured");
 		const onClose = vi.fn();
-		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "goose", method: "env_OPENAI_API_KEY", status: "succeeded", loginUrl: undefined, deviceCode: undefined });
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[unsavedKey("OPENAI_API_KEY")]} onVerify={onVerify} onClose={onClose} onTerminal={vi.fn()} />);
+		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "omp", method: "env_OPENAI_API_KEY", status: "succeeded", loginUrl: undefined, deviceCode: undefined });
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[unsavedKey("OPENAI_API_KEY")]} onVerify={onVerify} onClose={onClose} onTerminal={vi.fn()} />);
 		expect(screen.getByRole("button", { name: "OpenAI API key" })).toHaveAccessibleDescription("Not set");
 		expect(screen.getByText("AO passes these keys to the agent sessions it starts.")).toBeVisible();
 		const input = screen.getByLabelText("API key");
@@ -51,7 +51,7 @@ describe("HarnessLoginPanel", () => {
 		await user.type(input, "test-secret");
 		await user.click(screen.getByRole("button", { name: "Save and verify" }));
 		// The device choice shown beside the key is always sent explicitly.
-		expect(startAgentUILogin).toHaveBeenCalledWith("goose", "env_OPENAI_API_KEY", "test-secret", undefined, undefined, false);
+		expect(startAgentUILogin).toHaveBeenCalledWith("omp", "env_OPENAI_API_KEY", "test-secret", undefined, undefined, false);
 		await waitFor(() => expect(onVerify).toHaveBeenCalledWith("env_OPENAI_API_KEY"));
 		// A saved key is not a verified sign-in: the panel stays to confirm it
 		// was stored, since the account row may not reflect it yet.
@@ -65,11 +65,11 @@ describe("HarnessLoginPanel", () => {
 		const user = userEvent.setup();
 		const onRetry = vi.fn();
 		const keyMethods = [{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }];
-		const { rerender } = render(<HarnessLoginPanel agentId="goose" methods={keyMethods} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		const { rerender } = render(<HarnessLoginPanel agentId="omp" methods={keyMethods} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		await user.type(screen.getByLabelText("API key"), "test-secret");
 		expect(screen.getByRole("status")).toHaveTextContent("Loading API keys…");
 		expect(screen.getByRole("button", { name: "Save and verify" })).toBeDisabled();
-		rerender(<HarnessLoginPanel agentId="goose" methods={keyMethods} providerKeysError="Could not load API keys." onRetryProviderKeys={onRetry} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		rerender(<HarnessLoginPanel agentId="omp" methods={keyMethods} providerKeysError="Could not load API keys." onRetryProviderKeys={onRetry} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(screen.getByRole("alert")).toHaveTextContent("Could not load API keys.");
 		await user.click(screen.getByRole("button", { name: "Retry" }));
 		expect(onRetry).toHaveBeenCalled();
@@ -78,7 +78,7 @@ describe("HarnessLoginPanel", () => {
 	it("keeps the typed key when checking it fails", async () => {
 		const user = userEvent.setup();
 		vi.mocked(checkProviderKey).mockRejectedValue(new Error("Could not check the key."));
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[{ ...unsavedKey("OPENAI_API_KEY"), checkable: true }]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[{ ...unsavedKey("OPENAI_API_KEY"), checkable: true }]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		await user.type(screen.getByLabelText("API key"), "test-secret");
 		await user.click(screen.getByRole("button", { name: "Save and verify" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Could not check the key.");
@@ -100,13 +100,13 @@ describe("HarnessLoginPanel", () => {
 	});
 	it("reuses a saved provider key and keeps it in the device environment", async () => {
 		const user = userEvent.setup();
-		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "goose", method: "env_OPENAI_API_KEY", status: "succeeded", loginUrl: undefined, deviceCode: undefined });
+		vi.mocked(startAgentUILogin).mockResolvedValue({ ...snapshot, agentId: "omp", method: "env_OPENAI_API_KEY", status: "succeeded", loginUrl: undefined, deviceCode: undefined });
 		const onProviderKeysChanged = vi.fn();
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[{ name: "OPENAI_API_KEY", label: "OpenAI API key", configured: true, hint: "abcd", device: true, deviceAvailable: true, checkable: false, agents: ["goose"] }]} onProviderKeysChanged={onProviderKeysChanged} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[{ name: "OPENAI_API_KEY", label: "OpenAI API key", configured: true, hint: "abcd", device: true, deviceAvailable: true, checkable: false, agents: ["omp"] }]} onProviderKeysChanged={onProviderKeysChanged} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(screen.getByRole("button", { name: "OpenAI API key" })).toHaveAccessibleDescription(/Saved, ending abcd · Also set outside AO/);
 		expect(screen.getByRole("checkbox", { name: "Share with other apps" })).toBeChecked();
 		await user.click(screen.getByRole("button", { name: "Save and verify" }));
-		expect(startAgentUILogin).toHaveBeenCalledWith("goose", "env_OPENAI_API_KEY", "", undefined, undefined, true);
+		expect(startAgentUILogin).toHaveBeenCalledWith("omp", "env_OPENAI_API_KEY", "", undefined, undefined, true);
 		await waitFor(() => expect(onProviderKeysChanged).toHaveBeenCalled());
 	});
 	it("warns that a Claude Code API key can replace the subscription", () => {
@@ -217,28 +217,28 @@ describe("HarnessLoginPanel", () => {
 	});
 	it("runs a native login invisibly and presents reviewed menu controls", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "goose", method: "native", nativePrompt: "menu", selectedOption: "OpenAI", loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "omp", method: "native", nativePrompt: "menu", selectedOption: "OpenAI", loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
 		vi.mocked(getAgentUILogin).mockResolvedValue(native);
 		vi.mocked(actOnAgentUILogin).mockResolvedValue({ ...native, nativePrompt: "waiting", selectedOption: undefined });
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		// Native sign-in is the only method, so it starts without a click.
 		expect(await screen.findByText("Selected: OpenAI")).toBeVisible();
 		expect(startAgentUILogin).toHaveBeenCalledTimes(1);
-		expect(startAgentUILogin).toHaveBeenCalledWith("goose", "native", "", undefined);
+		expect(startAgentUILogin).toHaveBeenCalledWith("omp", "native", "", undefined);
 		await user.click(screen.getByRole("button", { name: "Next option" }));
-		expect(actOnAgentUILogin).toHaveBeenCalledWith("goose", "login-1", "next", undefined);
+		expect(actOnAgentUILogin).toHaveBeenCalledWith("omp", "login-1", "next", undefined);
 		expect(screen.queryByText("Selected: OpenAI")).toBeNull();
 	});
 
 	it("offers the terminal when a native screen stays unrecognized", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
-			const native: AgentLoginSnapshot = { ...snapshot, agentId: "goose", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
+			const native: AgentLoginSnapshot = { ...snapshot, agentId: "omp", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
 			vi.mocked(startAgentUILogin).mockResolvedValue(native);
 			vi.mocked(getAgentUILogin).mockResolvedValue(native);
 			const onTerminal = vi.fn();
-			render(<HarnessLoginPanel agentId="goose" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
+			render(<HarnessLoginPanel agentId="omp" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
 			expect(await screen.findByText("Waiting for the native sign-in flow…")).toBeVisible();
 			await act(async () => { await vi.advanceTimersByTimeAsync(13_000); });
 			expect(screen.getByText("AO can't read this sign-in screen. Continue in the terminal login.")).toBeVisible();
@@ -252,13 +252,13 @@ describe("HarnessLoginPanel", () => {
 
 	it("verifies a native TUI login and stops its hidden PTY while the TUI is still running", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "goose", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "omp", method: "native", nativePrompt: "waiting", loginUrl: undefined, deviceCode: undefined };
 		const onVerify = vi.fn().mockResolvedValue(true);
 		const onClose = vi.fn();
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={onVerify} onClose={onClose} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={onVerify} onClose={onClose} onTerminal={vi.fn()} />);
 		await user.click(await screen.findByRole("button", { name: "Check sign-in" }));
-		await waitFor(() => expect(cancelAgentUILogin).toHaveBeenCalledWith("goose", "login-1", undefined));
+		await waitFor(() => expect(cancelAgentUILogin).toHaveBeenCalledWith("omp", "login-1", undefined));
 		expect(onVerify).toHaveBeenCalledTimes(1);
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
@@ -290,22 +290,22 @@ describe("HarnessLoginPanel", () => {
 	});
 
 	it("hands an unrecognized first native screen straight to the terminal", async () => {
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "goose", method: "native", nativePrompt: "terminal_required", loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "omp", method: "native", nativePrompt: "terminal_required", loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
 		const onTerminal = vi.fn().mockResolvedValue(undefined);
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
 		await waitFor(() => expect(onTerminal).toHaveBeenCalledTimes(1));
-		expect(cancelAgentUILogin).toHaveBeenCalledWith("goose", "login-1", undefined);
+		expect(cancelAgentUILogin).toHaveBeenCalledWith("omp", "login-1", undefined);
 	});
 	it("offers the terminal as the main action when a native screen goes unrecognized mid-flow", async () => {
 		const user = userEvent.setup();
-		const menu: AgentLoginSnapshot = { ...snapshot, agentId: "goose", method: "native", nativePrompt: "menu", nativeOptions: ["Anthropic", "OpenAI"], loginUrl: undefined, deviceCode: undefined };
+		const menu: AgentLoginSnapshot = { ...snapshot, agentId: "omp", method: "native", nativePrompt: "menu", nativeOptions: ["Anthropic", "OpenAI"], loginUrl: undefined, deviceCode: undefined };
 		const stuck: AgentLoginSnapshot = { ...menu, nativePrompt: "terminal_required", nativeOptions: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(menu);
 		vi.mocked(getAgentUILogin).mockResolvedValue(menu);
 		vi.mocked(actOnAgentUILogin).mockImplementation(async () => { vi.mocked(getAgentUILogin).mockResolvedValue(stuck); return stuck; });
 		const onTerminal = vi.fn().mockResolvedValue(undefined);
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={onTerminal} />);
 		await user.click(await screen.findByRole("button", { name: "2. OpenAI" }));
 		expect(await screen.findByText("This step needs the terminal. Open the terminal login to continue.")).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Check sign-in" })).toBeNull();
@@ -414,24 +414,24 @@ describe("HarnessLoginPanel", () => {
 	});
 	it("drives a recognized numbered native menu with one button per option", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "goose", method: "native", nativePrompt: "menu", selectedOption: undefined, nativeOptions: ["Anthropic", "OpenAI", "OpenRouter"], loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "omp", method: "native", nativePrompt: "menu", selectedOption: undefined, nativeOptions: ["Anthropic", "OpenAI", "OpenRouter"], loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
 		vi.mocked(getAgentUILogin).mockResolvedValue(native);
 		vi.mocked(actOnAgentUILogin).mockResolvedValue({ ...native, nativePrompt: "waiting", nativeOptions: undefined });
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(await screen.findByRole("button", { name: "2. OpenAI" })).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "2. OpenAI" }));
-		expect(actOnAgentUILogin).toHaveBeenCalledWith("goose", "login-1", "2", undefined, "OpenAI");
+		expect(actOnAgentUILogin).toHaveBeenCalledWith("omp", "login-1", "2", undefined, "OpenAI");
 	});
 	it("offers Enter separately for a numbered menu that still waits after a choice", async () => {
 		const user = userEvent.setup();
-		const native: AgentLoginSnapshot = { ...snapshot, agentId: "goose", method: "native", nativePrompt: "menu", nativeOptions: ["Anthropic", "OpenAI"], loginUrl: undefined, deviceCode: undefined };
+		const native: AgentLoginSnapshot = { ...snapshot, agentId: "omp", method: "native", nativePrompt: "menu", nativeOptions: ["Anthropic", "OpenAI"], loginUrl: undefined, deviceCode: undefined };
 		vi.mocked(startAgentUILogin).mockResolvedValue(native);
 		vi.mocked(getAgentUILogin).mockResolvedValue(native);
-		render(<HarnessLoginPanel agentId="goose" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		render(<HarnessLoginPanel agentId="omp" methods={[{ id: "native", label: "Native sign-in", secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(await screen.findByRole("group", { name: "Choose how to continue:" })).toBeVisible();
 		await user.click(screen.getByRole("button", { name: "Press Enter" }));
-		expect(actOnAgentUILogin).toHaveBeenCalledWith("goose", "login-1", "select", undefined);
+		expect(actOnAgentUILogin).toHaveBeenCalledWith("omp", "login-1", "select", undefined);
 	});
 
 	it.each([undefined, "local"])("explains local sign-in methods and offers terminal login beside Cancel (%s)", (hostId) => {
@@ -739,9 +739,9 @@ describe("HarnessLoginPanel", () => {
 	// Keys are set here, so they are removed here too: AO stops passing the key
 	// to sessions and takes its copy out of the user environment.
 	describe("removing a saved key", () => {
-		const savedOpenAIKey = { name: "OPENAI_API_KEY", label: "OpenAI API key", configured: true, hint: "abcd", device: true, deviceAvailable: true, checkable: false, agents: ["goose"] };
+		const savedOpenAIKey = { name: "OPENAI_API_KEY", label: "OpenAI API key", configured: true, hint: "abcd", device: true, deviceAvailable: true, checkable: false, agents: ["omp"] };
 		const renderSaved = (onProviderKeysChanged = vi.fn()) => {
-			render(<HarnessLoginPanel agentId="goose" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[savedOpenAIKey]} onProviderKeysChanged={onProviderKeysChanged} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
+			render(<HarnessLoginPanel agentId="omp" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[savedOpenAIKey]} onProviderKeysChanged={onProviderKeysChanged} onVerify={vi.fn().mockResolvedValue("configured")} onClose={vi.fn()} onTerminal={vi.fn()} />);
 			return onProviderKeysChanged;
 		};
 
@@ -783,7 +783,7 @@ describe("HarnessLoginPanel", () => {
 		});
 
 		it("offers no removal while no key is saved", async () => {
-			render(<HarnessLoginPanel agentId="goose" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[unsavedKey("OPENAI_API_KEY")]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+			render(<HarnessLoginPanel agentId="omp" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} providerKeys={[unsavedKey("OPENAI_API_KEY")]} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
 			expect(await screen.findByLabelText("API key")).toBeVisible();
 			expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 		});
