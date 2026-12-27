@@ -392,6 +392,18 @@ describe("buildCommands pull requests", () => {
 		expect(unpolledPullRequestUrls(list, "#5")).toEqual(["https://github.com/acme/web/pull/5"]);
 	});
 
+	it.each([
+		["https://www.github.com/Acme/Web/pull/5", "https://github.com/acme/web/pull/5"],
+		["https://github.com/Acme/Web/pull/5", "www.github.com/acme/web/pull/5"],
+	])("treats a PR recorded as %s and searched as %s as one PR, and reads its state", (recorded, query) => {
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: [session({ id: "w-old", title: "old", isTerminated: true, prs: [pr(5, recorded)] })],
+		}];
+		expect(rows(query, list)[0]?.title).toBe("#5");
+		expect(unpolledPullRequestUrls(list, query)).toEqual(["https://github.com/acme/web/pull/5"]);
+	});
+
 	it("offers one Open and one Copy for a PR two workers share, and a unique id for one number in two repositories", () => {
 		const shared = pr(7, "https://github.com/acme/web/pull/7");
 		const list: WorkspaceSummary[] = [{
@@ -464,6 +476,7 @@ describe("finding a session or project however it is typed", () => {
 		["a curly apostrophe", "worker’s", "Straße worker's cache"],
 		["a folded letter", "strasse", "Straße worker's cache"],
 		["a final sigma", "οδος", "ΟΔΟΣ map"],
+		["a lunate sigma", "οδοϲ", "ΟΔΟΣ map"],
 	])("%s", (_name, query, title) => {
 		expect(first(query)).toBe(title);
 	});

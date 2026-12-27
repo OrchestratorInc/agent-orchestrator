@@ -1,8 +1,8 @@
 export const NON_ASCII = /[^\x00-\x7f]/;
-const LOOKALIKES: Record<string, string> = { "‘": "'", "’": "'", "“": "\"", "”": "\"", "‐": "-", "‑": "-", "–": "-", "—": "-", "ß": "ss", "ẞ": "ss", "ς": "σ" };
+const LOOKALIKES: Record<string, string> = { "‘": "'", "’": "'", "“": "\"", "”": "\"", "‐": "-", "‑": "-", "–": "-", "—": "-", "ß": "ss", "ẞ": "ss" };
 
 function foldCharacter(char: string): string {
-	return LOOKALIKES[char] ?? char.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+	return LOOKALIKES[char] ?? char.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace("ς", "σ");
 }
 
 /** Text as searches compare it: case, accents, width and curly punctuation set aside, as the daemon's index does. */

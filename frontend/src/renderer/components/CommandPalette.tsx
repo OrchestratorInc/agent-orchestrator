@@ -876,22 +876,22 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			? rootItems.map((item) => (item.group === "current" || item.id === "current-copy-branch" ? { ...item, searchOnly: true } : item))
 			: rootItems;
 		// The daemon puts a pasted PR link's owner first even when nothing in it matched; its PR row already opens it.
-		const owners = namedPullRequestSessions(rootItems, query);
+		const localGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems], query, t);
+		const pullRequestRows = localGroups.find((group) => group.id === "prs")?.items ?? [];
+		const owners = namedPullRequestSessions(pullRequestRows, query);
 		const ownerOnly = new Set(sessionSearchHits
 			.filter((hit) => !hit.hostId && !hit.sessionMatches && !hit.messageId && !hit.reviewId && owners.has(hit.sessionId))
 			.map((hit) => hit.sessionId));
 		// A message the session-text group already lists is not repeated as a chat row.
 		const textMatches = arrangeTextMatches(query, chatItems, sessionSearchItems.filter(({ action }) =>
 			action?.kind !== "open-search-result" || action.hostId || !ownerOnly.has(action.sessionId)));
-		const rankedGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...textMatches.chats], query, t);
-		const pullRequestRows = rankedGroups.find((group) => group.id === "prs")?.items ?? [];
 		// The open session's menu offers its main PR too; the Pull requests group says it once.
 		const menuPR = currentSession && primaryPR(currentSession);
 		const repeatedPRCommands = new Set(pullRequestRows.flatMap(({ action }) =>
 			(action?.kind === "open-pr" || action?.kind === "copy-pr-url") && action.url === menuPR?.url
 				? [action.kind === "open-pr" ? "menu:session-open-pr" : "menu:session-copy-pr"]
 				: []));
-		const commandGroups = rankedGroups
+		const commandGroups = [...localGroups, ...displayGroups(textMatches.chats, query, t)]
 			.map((group) => (group.id === "session" ? { ...group, items: group.items.filter((item) => !repeatedPRCommands.has(item.id)) } : group))
 			.filter((group) => group.items.length > 0)
 			// Orchestrator V2 shows projects as orchestrators.

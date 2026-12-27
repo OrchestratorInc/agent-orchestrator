@@ -1466,6 +1466,26 @@ describe("CommandPalette PR and review actions", () => {
 		}
 	});
 
+	it("keeps an owner's past-session row when the list is too full to show its PR row", async () => {
+		const project = ctx.workspaces[0];
+		const kept = project.sessions;
+		project.sessions = [...kept, ...Array.from({ length: 21 }, (_, index) => ({
+			...kept[2], id: `w-old-${index}`, title: `old ${index}`,
+			prs: [{ ...openPr, number: 13300, state: "merged" as const, url: `https://github.com/o/r${index}/pull/13300` }],
+		}))];
+		const past = (index: number) => ({ ...pastHit(`w-old-${index}`, `past ${index}`), messageId: "", kind: "session", snippet: "", highlights: [] });
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/search/sessions"
+			? { data: { results: [past(0), past(20)], total: 2, sort: "relevance", coverage: { state: "ready" } } }
+			: { data: undefined });
+		try {
+			await openPaletteWithQuery("#13300");
+			expect(await screen.findByText(rowTitle("past 20"), {}, { timeout: 2_000 })).toBeInTheDocument();
+			expect(screen.queryByText(rowTitle("past 0"))).toBeNull();
+		} finally {
+			project.sessions = kept;
+		}
+	});
+
 	it.each([
 		["the row chosen with the arrow keys", "arrow", "Second chat", "past fix"],
 		["the row chosen with the pointer", "pointer", "Second chat", "past fix"],
