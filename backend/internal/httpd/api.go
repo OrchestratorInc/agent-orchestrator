@@ -347,7 +347,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions)},
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
-		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
+		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome, ActionBudget: max(cfg.RequestTimeout, browserActionBudget)},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		storage:       &controllers.StorageController{Svc: deps.Storage},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
@@ -373,11 +373,13 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 
 const attachmentUploadHeader = "X-AO-Attachment-Upload"
 
-// Covers Chrome mode's 120s first-use session consent prompt plus command
-// execution, and the 6 minutes a browser_run may wait while a person has the
-// browser (PERSON_CONTROL_WAIT_MS in the desktop app). It stays under the MCP
-// client's 10-minute tool limit.
-const browserCommandBudget = 3*time.Minute + 6*time.Minute
+// Covers Chrome mode's 120s first-use session consent prompt plus command execution.
+const browserActionBudget = 3 * time.Minute
+
+// Adds the 6 minutes a browser_run may wait while a person has the browser
+// (PERSON_CONTROL_WAIT_MS in the desktop app), under the MCP client's
+// 10-minute limit. Other actions keep browserActionBudget.
+const browserCommandBudget = browserActionBudget + 6*time.Minute
 
 // moveCaptureRoute reports a move route that reads a session's whole worktree
 // or fetches origin, either of which can outlast the default request budget.
@@ -478,6 +480,7 @@ func (a *API) Register(root chi.Router) {
 				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				connectorTest := middleware.Timeout(max(timeout, 2*time.Minute))(next)
+				browserAction := middleware.Timeout(max(timeout, browserActionBudget))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				deviceCommand := middleware.Timeout(max(timeout, deviceCommandBudget))(next)
 				storageDelete := middleware.Timeout(max(timeout, controllers.StorageDeleteBudget))(next)
@@ -518,8 +521,12 @@ func (a *API) Register(root chi.Router) {
 					// A stack merge waits up to two minutes for the provider to land
 					// it (stackMergeWait in the GitHub adapter), after the layers'
 					// own readiness reads.
-					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/browser/commands" || pattern == "/api/v1/browser/remote-commands" {
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/browser/commands" {
 						browserCommand.ServeHTTP(w, req)
+						return
+					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/browser/remote-commands" {
+						browserAction.ServeHTTP(w, req)
 						return
 					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/questions" {

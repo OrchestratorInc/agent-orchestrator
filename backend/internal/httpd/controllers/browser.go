@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -51,6 +52,8 @@ type BrowserChromeService interface {
 type BrowserController struct {
 	Svc    BrowserService
 	Chrome BrowserChromeService
+	// ActionBudget bounds every command but "run", which keeps the route's longer one.
+	ActionBudget time.Duration
 }
 
 // Register adds browser status, command, and Chrome-mode routes to the API router.
@@ -141,6 +144,11 @@ func (c *BrowserController) execute(w http.ResponseWriter, r *http.Request) {
 	if in.SessionID == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "SESSION_ID_REQUIRED", "sessionId is required", nil)
 		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(in.Action), "run") {
+		ctx, cancel := context.WithTimeout(r.Context(), c.ActionBudget)
+		defer cancel()
+		r = r.WithContext(ctx)
 	}
 	envelope.SetTelemetryField(r, "browser_command", browserTelemetryAction(in.Action))
 	if status, statusErr := c.Svc.Status(r.Context(), in.SessionID, r.Header.Get(browserCapabilityHeader)); statusErr == nil {

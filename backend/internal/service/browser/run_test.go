@@ -124,6 +124,19 @@ func TestRunActionValidationTargetAndProtocolGuards(t *testing.T) {
 		t.Fatalf("caller artifactDir should be stripped when session has none: %#v", panel.lastArgs)
 	}
 
+	// With a data dir, the session's own folder is stamped instead.
+	dataDir := t.TempDir()
+	noArtSvc.UseDataDir(dataDir)
+	if _, _, err := noArtSvc.Execute(context.Background(), "s-no-art", noArtToken, "run", map[string]interface{}{
+		"code":         "console.log(1)",
+		"_artifactDir": "/tmp/spoofed",
+	}); err != nil {
+		t.Fatalf("fallback artifact run failed: %v", err)
+	}
+	if got, want := panel.lastArgs["_artifactDir"], filepath.Join(dataDir, "artifacts", "s-no-art"); got != want {
+		t.Fatalf("_artifactDir = %v, want %s", got, want)
+	}
+
 	// Reset-only without code is allowed.
 	if _, _, err := svc.Execute(context.Background(), "s1", token, "run", map[string]interface{}{"reset": true}); err != nil {
 		t.Fatalf("reset-only run failed: %v", err)
