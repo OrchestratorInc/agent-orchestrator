@@ -720,7 +720,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						<OptionMenu>
 							<OptionMenuTrigger
 								aria-label={t("files.video.speed")}
-								className="h-control-form min-w-control-form shrink-0 gap-1 rounded-md px-2 text-label text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground @max-[20rem]:[&_[data-option-caret]]:hidden"
+								className="h-control-form min-w-control-form shrink-0 gap-1 rounded-md px-2 font-medium text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground @max-[20rem]:[&_[data-option-caret]]:hidden"
 								variant="ghost"
 							>
 								{t("files.video.speedValue", { speed })}
