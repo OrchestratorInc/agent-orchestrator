@@ -48,12 +48,18 @@ After the daemon accepts a move, `--json` prints `sessionId` and the last
 confirmed `transition`, including its `id` and `phase`. Without `--wait`, a
 pending phase means the move has started. With `--wait`, a positive
 `--timeout` limits the wait. Exit `4` means the move was still pending when
-the wait ended. Do not start it again. The error on stderr includes this
-recovery command in `error.hint` with `--json`. Run `ao account show <session-id> --json`.
-A failed, cancelled, or replaced move exits `1`. Read the error on stderr
-alongside the last confirmed transition on stdout.
+the wait ended. Do not start it again. A failed, cancelled, or replaced move
+exits `1`. Read the error on stderr alongside the last confirmed transition
+on stdout.
 
-The account commands do not accept `--host cloud`.
+After a timeout, run the read-only command from `error.hint` on the same
+machine, for example `ao call session.interface-transition --input '{"sessionId":"mer-3"}'`.
+Compare `transition.id` with the original ID before reading `transition.phase`.
+If the transition is missing or the ID changed, the original outcome is
+unknown. Use `ao account show <session-id> --json` to check the current
+assignment separately.
+
+The account commands do not accept `--host`.
 
 ## Antigravity (agy) accounts
 

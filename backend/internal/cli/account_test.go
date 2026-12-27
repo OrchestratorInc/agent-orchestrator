@@ -374,12 +374,18 @@ func TestAccountSwitchTimeoutDuringPoll(t *testing.T) {
 	}{{"500ms", 0}, {"2s", 1}} {
 		synctest.Test(t, func(t *testing.T) {
 			writes, polls := 0, 0
+			recovering := false
 			transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				switch r.URL.Path {
 				case "/api/v1/agents/accounts/sessions/demo-1":
 					writes++
 					return jsonResponse(202, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":"draining","targetAccountId":"work"}}`), nil
+				case "/api/v1/access/actions/session.interface-transition":
+					return jsonResponse(http.StatusOK, `{"action":{"id":"session.interface-transition","method":"GET","path":"/api/v1/sessions/{sessionId}/interface-transition","parameters":[{"name":"sessionId","in":"path"}]}}`), nil
 				case "/api/v1/sessions/demo-1/interface-transition":
+					if recovering && r.Method == http.MethodGet {
+						return jsonResponse(http.StatusOK, `{"transition":{"id":"t-1","phase":"cancelled","targetAccountId":"work"}}`), nil
+					}
 					polls++
 					<-r.Context().Done()
 					return nil, r.Context().Err()
@@ -397,8 +403,14 @@ func TestAccountSwitchTimeoutDuringPoll(t *testing.T) {
 			var got switchSessionAccountResponse
 			if ExitCode(err) != 4 || writes != 1 || polls != tc.polls ||
 				json.Unmarshal([]byte(out), &got) != nil || got.Transition.ID != "t-1" || got.Transition.Phase != "draining" || got.Transition.TargetAccountID != "work" ||
-				json.Unmarshal([]byte(stderr.String()), &failure) != nil || failure.Error.ExitCode != 4 || !strings.Contains(failure.Error.Hint, "ao account show demo-1 --json") {
+				json.Unmarshal([]byte(stderr.String()), &failure) != nil || failure.Error.ExitCode != 4 || !strings.Contains(failure.Error.Hint, `ao call session.interface-transition --input '{"sessionId":"demo-1"}'`) || !strings.Contains(failure.Error.Hint, got.Transition.ID) {
 				t.Fatalf("writes=%d polls=%d stdout=%s stderr=%s", writes, polls, out, stderr.String())
+			}
+			recovering = true
+			out, _, err = executeCLIRoot(t, deps, "call", "session.interface-transition", "--input", `{"sessionId":"demo-1"}`)
+			var status sessionTransitionStatus
+			if err != nil || writes != 1 || json.Unmarshal([]byte(out), &status) != nil || status.Transition == nil || status.Transition.ID != got.Transition.ID || status.Transition.Phase != "cancelled" {
+				t.Fatalf("recovery writes=%d out=%s err=%v", writes, out, err)
 			}
 		})
 	}

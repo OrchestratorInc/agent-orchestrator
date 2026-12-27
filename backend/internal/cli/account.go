@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -378,9 +379,10 @@ func (c *commandContext) awaitAccountSwitch(ctx context.Context, sessionID, acco
 		case err != nil && ctx.Err() != nil:
 			return current, ctx.Err()
 		case errors.Is(err, context.DeadlineExceeded) && waitCtx.Err() == context.DeadlineExceeded:
+			input, _ := json.Marshal(map[string]string{"sessionId": sessionID})
 			return current, exitError{code: exitTimedOut, err: hintedError{
 				err:  fmt.Errorf("transition %s for %s was still %s when the %s wait ended", current.ID, sessionID, current.Phase, timeout),
-				hint: fmt.Sprintf("do not start the move again. Check `ao account show %s --json`", sessionID),
+				hint: fmt.Sprintf("do not start the move again. Run `ao call session.interface-transition --input %s`. Check transition.phase only if transition.id matches %s. Otherwise the outcome is unknown", shellQuote(string(input)), current.ID),
 			}}
 		case err != nil:
 			return current, fmt.Errorf("could not check transition %s: %w; check `ao account show %s`", current.ID, err, sessionID)
