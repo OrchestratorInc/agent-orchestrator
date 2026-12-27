@@ -376,7 +376,7 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 		low := strings.ToLower(msg)
 		switch {
 		case strings.Contains(low, "rate limit") || strings.Contains(low, "abuse"):
-			return decoded.Data, &RateLimitError{Message: msg}
+			return decoded.Data, rateLimited(resp, msg)
 		case strings.Contains(low, "bad credentials") || strings.Contains(low, "credentials"):
 			c.invalidateToken()
 			return decoded.Data, errors.Errorf("%w: %s", ErrAuthFailed, msg)

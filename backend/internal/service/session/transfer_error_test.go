@@ -13,10 +13,10 @@ import (
 
 // A receive that fails to start the session reports why, not a bare 500.
 func TestTransferErrorKeepsSpawnCodes(t *testing.T) {
-	err := transferError(fmt.Errorf("receive: spawn: %w: tmux required on macOS", ports.ErrRuntimePrerequisite))
+	err := transferError(fmt.Errorf("receive: spawn: %w", ports.ErrAgentBinaryNotFound))
 	var apiErr *apierr.Error
-	if !errors.As(err, &apiErr) || apiErr.Code != "RUNTIME_PREREQUISITE_MISSING" {
-		t.Fatalf("transferError(missing tmux) = %v", err)
+	if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_BINARY_NOT_FOUND" {
+		t.Fatalf("transferError(missing agent) = %v", err)
 	}
 }
 
@@ -36,7 +36,7 @@ func TestTransferErrorNamesWhatBlocksTheMove(t *testing.T) {
 		{fmt.Errorf("transfer s1: %w", ports.ErrDetachedHead), "TRANSFER_DETACHED_HEAD", "no branch checked out"},
 		{fmt.Errorf("%w: feat/x", ports.ErrTransferBranchDiverged), "TRANSFER_BRANCH_DIVERGED", "feat/x on that computer"},
 		{fmt.Errorf("spawn s1: %w: \"feat/x\" is checked out at \"/tmp/w\"", ports.ErrWorkspaceBranchCheckedOutElsewhere), "TRANSFER_BRANCH_IN_USE", "/tmp/w"},
-		{fmt.Errorf("%w: %w: kill failed", sessionmanager.ErrTransferUnconfirmed, ports.ErrRuntimePrerequisite), "TRANSFER_UNCONFIRMED", "may have started"},
+		{fmt.Errorf("%w: %w: kill failed", sessionmanager.ErrTransferUnconfirmed, ports.ErrAgentBinaryNotFound), "TRANSFER_UNCONFIRMED", "may have started"},
 		{sessionmanager.ErrTransferNotPending, "TRANSFER_NOT_PENDING", "cancelled"},
 		{errors.New("transfer s1: capture uncommitted work: open locked.txt: permission denied"), "TRANSFER_FAILED", "locked.txt"},
 	} {

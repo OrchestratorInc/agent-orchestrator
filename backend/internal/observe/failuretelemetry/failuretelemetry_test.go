@@ -100,6 +100,11 @@ func TestSameFailureIsSentOncePerWindow(t *testing.T) {
 	}
 	*now = now.Add(dedupeWindow)
 	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
+	if len(sink.events) != 2 {
+		t.Fatalf("got %d events within the check window, want 2", len(sink.events))
+	}
+	*now = now.Add(checkDedupeWindow)
+	Check(domain.HarnessCodex, "install", domain.AgentReadinessReasonInstallCheckFailed)
 	if len(sink.events) != 3 {
 		t.Fatalf("got %d events after the window, want 3", len(sink.events))
 	}

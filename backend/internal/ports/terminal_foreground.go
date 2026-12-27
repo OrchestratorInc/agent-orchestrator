@@ -18,7 +18,7 @@ type TerminalForeground struct {
 }
 
 // ErrTerminalForegroundUnavailable reports a terminal that cannot name its
-// foreground program: tmux, Windows ConPTY, or a host from an older AO.
+// foreground program: Windows ConPTY, or a host from an older AO.
 var ErrTerminalForegroundUnavailable = errors.New("terminal foreground is unavailable")
 
 // TerminalForegroundWatcher is an optional runtime capability. It blocks,

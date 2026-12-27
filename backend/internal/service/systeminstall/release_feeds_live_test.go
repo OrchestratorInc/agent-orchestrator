@@ -29,7 +29,7 @@ func TestLiveHarnessReleaseFeeds(t *testing.T) {
 			continue
 		}
 		t.Run("official/"+string(target), func(t *testing.T) {
-			latest, err := official(ctx, target)
+			latest, err := retryFeed(ctx, func() (string, error) { return official(ctx, target) })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -69,7 +69,7 @@ func TestLiveHarnessReleaseFeeds(t *testing.T) {
 					continue
 				}
 				t.Run("package/"+name, func(t *testing.T) {
-					latest, err := lookup()
+					latest, err := retryFeed(ctx, lookup)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -81,4 +81,23 @@ func TestLiveHarnessReleaseFeeds(t *testing.T) {
 			}
 		}
 	}
+}
+
+func retryFeed(ctx context.Context, lookup func() (string, error)) (string, error) {
+	const attempts = 3
+	var latest string
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if latest, err = lookup(); err == nil {
+			return latest, nil
+		}
+		if attempt < attempts {
+			select {
+			case <-ctx.Done():
+				return latest, ctx.Err()
+			case <-time.After(time.Duration(attempt) * 2 * time.Second):
+			}
+		}
+	}
+	return latest, err
 }

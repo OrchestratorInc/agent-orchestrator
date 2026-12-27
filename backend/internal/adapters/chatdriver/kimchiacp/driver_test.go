@@ -39,6 +39,50 @@ func TestConfigurePassesModel(t *testing.T) {
 	}
 }
 
+func TestBackgroundTaskKeepsKimchiSettingsPrivate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("KIMCHI_CODING_AGENT_DIR", "")
+	config := filepath.Join(home, ".config", "kimchi")
+	if err := os.MkdirAll(filepath.Join(config, "harness"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(config, "harness", "settings.json")
+	const defaults = `{"defaultProvider":"provider-a","defaultModel":"model-a"}`
+	if err := os.WriteFile(settings, []byte(defaults), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const login = `{"apiKey":"test"}`
+	if err := os.WriteFile(filepath.Join(config, "config.json"), []byte(login), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, env, err := configure(t.Context(), acpdriver.LaunchConfig{
+		WorkspacePath: t.TempDir(), Model: "provider-b/model-b", Ephemeral: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childHome := env["HOME"]
+	if childHome == "" || childHome == home || env["USERPROFILE"] != childHome {
+		t.Fatalf("Kimchi did not get a private home: %q", childHome)
+	}
+	childConfig := filepath.Join(childHome, ".config", "kimchi")
+	if got, err := os.ReadFile(filepath.Join(childConfig, "config.json")); err != nil || string(got) != login {
+		t.Fatalf("helper did not inherit Kimchi login: %v", err)
+	}
+	dir := filepath.Join(childConfig, "harness")
+	if env["KIMCHI_CODING_AGENT_DIR"] != dir || env["PI_CODING_AGENT_DIR"] != dir {
+		t.Fatalf("Kimchi and Pi agent directories must both use %q", dir)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultModel":"model-b"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(settings); err != nil || string(got) != defaults {
+		t.Fatalf("helper changed global Kimchi settings: %s, %v", got, err)
+	}
+}
+
 func TestConfigurePassesAutoPermission(t *testing.T) {
 	tests := []ports.PermissionMode{
 		ports.PermissionModeAcceptEdits,

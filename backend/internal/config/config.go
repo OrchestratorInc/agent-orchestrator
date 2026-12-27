@@ -635,7 +635,7 @@ var telemetryEnvKeys = []string{
 
 // ScrubTelemetryEnv removes the telemetry export variables from the process
 // environment after Load has consumed them. Every child the daemon starts
-// (tmux and pty shells, ACP agents, git) inherits os.Environ(), so without this
+// (terminal shells, ACP agents, git) inherits os.Environ(), so without this
 // an agent working on the AO repo that boots a test daemon with a scratch
 // AO_DATA_DIR inherits the export settings and the host app's version, mints a
 // fresh install id, and reports to the production PostHog project as a new

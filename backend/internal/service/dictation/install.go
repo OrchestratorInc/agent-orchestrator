@@ -26,11 +26,11 @@ func uvAsset() (asset, bool) {
 
 func uvAssetFor(goos, goarch string) (asset, bool) {
 	assets := map[string]asset{
-		"darwin/arm64":  {"uv-aarch64-apple-darwin.tar.gz", "81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731"},
-		"darwin/amd64":  {"uv-x86_64-apple-darwin.tar.gz", "20c47e4c1f630b8abaff8c291fa9b9aa300fef92c4fbff95adf198b55287cda7"},
-		"linux/arm64":   {"uv-aarch64-unknown-linux-gnu.tar.gz", "71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc"},
-		"linux/amd64":   {"uv-x86_64-unknown-linux-gnu.tar.gz", "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"},
-		"windows/amd64": {"uv-x86_64-pc-windows-msvc.zip", "0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021"},
+		"darwin/arm64":  {"uv-aarch64-apple-darwin.tar.gz", "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"},
+		"darwin/amd64":  {"uv-x86_64-apple-darwin.tar.gz", "07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45"},
+		"linux/arm64":   {"uv-aarch64-unknown-linux-gnu.tar.gz", "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"},
+		"linux/amd64":   {"uv-x86_64-unknown-linux-gnu.tar.gz", "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"},
+		"windows/amd64": {"uv-x86_64-pc-windows-msvc.zip", "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"},
 	}
 	a, ok := assets[goos+"/"+goarch]
 	return a, ok
@@ -103,7 +103,7 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 	// Only the work still to do counts toward the bar, so a second model starts from zero
 	// and finishes at the end instead of skipping ahead.
 	weights := make([]int64, 0, 4)
-	if !fileExists(s.uvPath()) {
+	if needRuntime && !fileExists(s.uvPath()) {
 		weights = append(weights, 4)
 	}
 	if needRuntime {
@@ -114,21 +114,21 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 		weights = append(weights, 50)
 	}
 	step := s.planInstall(weights...)
-	if !fileExists(s.uvPath()) {
-		step("Downloading installer")
-	}
-	uv, err := s.ensureUV(ctx)
-	if err != nil {
-		return err
-	}
 	if needRuntime {
+		if !fileExists(s.uvPath()) {
+			step("Downloading installer")
+		}
+		uv, err := s.ensureUV(ctx)
+		if err != nil {
+			return err
+		}
 		// Interrupted dependency installs are rebuilt; no half-installed runtime is used.
 		if err := os.RemoveAll(runtimePath); err != nil {
 			return err
 		}
 		step("Installing Python runtime")
 		stopEasing := s.easeStep(10 * time.Second)
-		err := s.run(ctx, uv, "venv", "--python", "3.12.15", runtimePath)
+		err = s.run(ctx, uv, "venv", "--python", "3.12.16", runtimePath)
 		stopEasing()
 		if err != nil {
 			return err
@@ -150,7 +150,7 @@ func (s *Service) install(ctx context.Context, m modelSpec) error {
 	step("Downloading and verifying " + m.name)
 	// Fermion 0.2.15 pins each model's SHA-256 and verifies unpacked members.
 	stopWatching := s.watchBlobs(s.hubCache(m), m.bytes)
-	err = s.run(ctx, s.python(), "-c", "from fermion.cli import main; main()", "transcribe", m.id, "--download-only")
+	err := s.run(ctx, s.python(), "-c", "from fermion.cli import main; main()", "transcribe", m.id, "--download-only")
 	stopWatching()
 	if err != nil {
 		return err
@@ -166,7 +166,7 @@ func uvName() string {
 	}
 	return "uv"
 }
-func (s *Service) uvPath() string { return filepath.Join(s.root, "tools", "uv-0.13.7", uvName()) }
+func (s *Service) uvPath() string { return filepath.Join(s.root, "tools", "uv-0.14.0", uvName()) }
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
@@ -184,7 +184,7 @@ func (s *Service) ensureUV(ctx context.Context) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return "", err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://github.com/astral-sh/uv/releases/download/0.13.7/"+a.name, http.NoBody)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://github.com/astral-sh/uv/releases/download/0.14.0/"+a.name, http.NoBody)
 	if err != nil {
 		return "", err
 	}

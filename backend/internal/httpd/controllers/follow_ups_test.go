@@ -31,6 +31,14 @@ func (s *recordingFollowUps) Cancel(context.Context, domain.SessionID, string) (
 	return domain.OrchestratorFollowUp{}, nil
 }
 
+func (s *recordingFollowUps) ListProject(context.Context, domain.ProjectID) ([]domain.OrchestratorFollowUp, error) {
+	return nil, nil
+}
+
+func (s *recordingFollowUps) CancelProject(context.Context, domain.ProjectID, string) (domain.OrchestratorFollowUp, error) {
+	return domain.OrchestratorFollowUp{}, nil
+}
+
 func TestCreateFollowUpRefusesSecondsThatOverflowADuration(t *testing.T) {
 	svc := &recordingFollowUps{}
 	r := chi.NewRouter()

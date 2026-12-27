@@ -23,6 +23,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/devin"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/dockeragent"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/droid"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/freebuff"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/fx"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/gemini"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/goose"
@@ -102,6 +103,7 @@ func Constructors() []adapters.Adapter {
 		mimocode.New(),
 		minimaxcode.New(),
 		memcode.New(),
+		freebuff.New(),
 		deepseekharness.New(),
 		dockeragent.New(),
 		stakpak.New(),

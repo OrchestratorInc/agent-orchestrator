@@ -63,6 +63,9 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 			"Run it again to finish a move that did not complete. --cancel stops a move still waiting for its turn, or keeps an unfinished one here.",
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if ctx.daemonHosted() {
+				return cloudRefusal("moving a session is not available in Orchestrator Cloud")
+			}
 			if ctx.host != "" {
 				return usageError{errors.New("usage: ao session move runs on the machine the session is on; drop --host")}
 			}

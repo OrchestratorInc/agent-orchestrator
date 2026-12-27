@@ -854,9 +854,10 @@ func TestStableLinuxAppPath(t *testing.T) {
 }
 
 // GLib decodes the string escapes before the quoting rule, so $ needs \\$ and a backslash four.
-func TestDesktopExecPath_EscapesBothLayers(t *testing.T) {
+func TestDesktopExecPath_QuotesOnlyWhenNeeded(t *testing.T) {
 	for in, want := range map[string]string{
-		"/opt/AO/agent-orchestrator":            `"/opt/AO/agent-orchestrator"`,
+		"/home/dev/Apps/AO-1.0_x64.AppImage":    "/home/dev/Apps/AO-1.0_x64.AppImage",
+		"/home/dev/My Apps/AO.AppImage":         `"/home/dev/My Apps/AO.AppImage"`,
 		"/home/dev/d$x/AO.AppImage":             `"/home/dev/d\\$x/AO.AppImage"`,
 		`/home/dev/a\b/AO.AppImage`:             `"/home/dev/a\\\\b/AO.AppImage"`,
 		"/home/dev/say \"hi\"/AO.AppImage":      `"/home/dev/say \\"hi\\"/AO.AppImage"`,

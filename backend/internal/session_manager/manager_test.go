@@ -70,6 +70,7 @@ func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
 }
 
 type fakeStore struct {
+	deleteWorktreesErr                 error
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
@@ -514,6 +515,10 @@ func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, er
 	slices.SortFunc(out, func(a, b domain.SessionRecord) int { return strings.Compare(string(a.ID), string(b.ID)) })
 	return out, nil
 }
+func (f *fakeStore) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	records, err := f.ListAllSessions(ctx)
+	return slices.DeleteFunc(records, func(rec domain.SessionRecord) bool { return rec.IsTerminated }), err
+}
 func (f *fakeStore) ListChatHibernationCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	records, err := f.ListAllSessions(ctx)
 	if err != nil {
@@ -573,6 +578,9 @@ func (f *fakeStore) ListSessionWorktrees(_ context.Context, id domain.SessionID)
 func (f *fakeStore) DeleteSessionWorktrees(_ context.Context, id domain.SessionID) error {
 	if f.sharedLog != nil {
 		*f.sharedLog = append(*f.sharedLog, "DeleteSessionWorktrees:"+string(id))
+	}
+	if f.deleteWorktreesErr != nil {
+		return f.deleteWorktreesErr
 	}
 	delete(f.worktrees, id)
 	return nil
@@ -834,27 +842,20 @@ func (f *fakePreviewLifecycle) StopSession(_ context.Context, id domain.SessionI
 
 type fakeRestartRuntime struct {
 	*fakeRuntime
-	restarted     int
-	restartHandle ports.RuntimeHandle
-	restartErr    error
-	onRestart     func()
+	restarted  int
+	restartErr error
+	onRestart  func()
 }
 
-func (r *fakeRestartRuntime) Restart(_ context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
+func (r *fakeRestartRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	if r.onRestart != nil {
 		r.onRestart()
 	}
 	r.restarted++
-	r.restartHandle = handle
-	r.lastCfg = cfg
 	if r.restartErr != nil {
 		return ports.RuntimeHandle{}, r.restartErr
 	}
-	if r.aliveByHandle == nil {
-		r.aliveByHandle = map[string]bool{}
-	}
-	r.aliveByHandle[handle.ID] = true
-	return handle, nil
+	return r.fakeRuntime.Create(ctx, cfg)
 }
 
 func (r *fakeRestartRuntime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
@@ -888,13 +889,6 @@ func (r *blockingAliveRuntime) IsAlive(ctx context.Context, handle ports.Runtime
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
-}
-
-func (r *blockingRestartRuntime) Restart(_ context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
-	r.lastCfg = cfg
-	close(r.entered)
-	<-r.release
-	return handle, nil
 }
 
 func (r *blockingRestartRuntime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
@@ -1881,6 +1875,27 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentAccountID: "acct-1"})
 	if !errors.Is(err, ports.ErrAgentAccountUnknown) || !errors.Is(err, ErrSpawnAgentAccount) {
 		t.Fatalf("spawn err = %v, want an unknown agent account", err)
+	}
+}
+
+// A moved session's artifact files must be in place before its agent can look.
+func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	rt := &fakeRuntime{}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	var before domain.SessionRecord
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) {
+		if rt.created != 0 {
+			t.Error("the agent started first")
+		}
+		before = rec
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.ID != rec.ID || before.Metadata.ArtifactDir == "" {
+		t.Fatalf("called with %q and artifact directory %q; want %q with one", before.ID, before.Metadata.ArtifactDir, rec.ID)
 	}
 }
 
@@ -2910,12 +2925,12 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 		Metadata: domain.SessionMetadata{
 			WorkspacePath:   "/ws/mer-1",
 			Branch:          "ao/mer-1",
-			RuntimeHandleID: "tmux-mer-1",
+			RuntimeHandleID: "pane-mer-1",
 			RuntimeLaunchID: "launch-current",
 			AgentSessionID:  "native-thread-1",
 		},
 	}
-	runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+	runtime.aliveByHandle = map[string]bool{"pane-mer-1": true}
 	var releasedAtDestroy string
 	runtime.onDestroy = func(int, ports.RuntimeHandle) {
 		releasedAtDestroy = st.sessions["mer-1"].Metadata.RuntimeReleasedLaunchID
@@ -2925,13 +2940,13 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExitAgent: %v", err)
 	}
-	if runtime.destroyed != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"tmux-mer-1"}) {
+	if runtime.destroyed != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"pane-mer-1"}) {
 		t.Fatalf("runtime teardown = %d %v", runtime.destroyed, runtime.destroyedIDs)
 	}
 	if got.IsTerminated || got.Activity.State != domain.ActivityExited {
 		t.Fatalf("exited session = %+v", got)
 	}
-	if got.Metadata.WorkspacePath != "/ws/mer-1" || got.Metadata.RuntimeHandleID != "tmux-mer-1" ||
+	if got.Metadata.WorkspacePath != "/ws/mer-1" || got.Metadata.RuntimeHandleID != "pane-mer-1" ||
 		got.Metadata.RuntimeLaunchID != "launch-current" || got.Metadata.AgentSessionID != "native-thread-1" {
 		t.Fatalf("exit changed resumable identity: %+v", got.Metadata)
 	}
@@ -2965,7 +2980,7 @@ func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent p
 		Metadata: domain.SessionMetadata{
 			WorkspacePath:   t.TempDir(),
 			Branch:          "ao/mer-1",
-			RuntimeHandleID: "tmux-mer-1",
+			RuntimeHandleID: "pane-mer-1",
 			RuntimeLaunchID: "launch-old",
 			AgentSessionID:  "agent-x",
 			Prompt:          "continue the task",
@@ -2991,7 +3006,7 @@ func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent p
 }
 
 func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3006,11 +3021,8 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.restarted != 1 || runtime.restartHandle.ID != "tmux-mer-1" {
-		t.Fatalf("restart = %d handle=%+v", runtime.restarted, runtime.restartHandle)
-	}
-	if baseRuntime.created != 0 || baseRuntime.destroyed != 0 {
-		t.Fatalf("tmux restart should not recreate runtime: created=%d destroyed=%d", baseRuntime.created, baseRuntime.destroyed)
+	if baseRuntime.created != 1 || !reflect.DeepEqual(baseRuntime.destroyedIDs, []string{"pane-mer-1"}) {
+		t.Fatalf("resume runtime lifecycle: created=%d destroyed=%v", baseRuntime.created, baseRuntime.destroyedIDs)
 	}
 	if ws.lastCfg.SessionID != "" || len(ws.calls) != 0 {
 		t.Fatalf("resume should not restore or recreate workspace: cfg=%+v calls=%v", ws.lastCfg, ws.calls)
@@ -3026,7 +3038,7 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 	if got.IsTerminated || got.Activity.State != domain.ActivityIdle {
 		t.Fatalf("resumed session = %+v, want live idle", got)
 	}
-	if got.Metadata.RuntimeHandleID != "tmux-mer-1" || got.Metadata.RuntimeLaunchID != "launch-new" {
+	if got.Metadata.RuntimeHandleID != "h1" || got.Metadata.RuntimeLaunchID != "launch-new" {
 		t.Fatalf("resumed metadata = %+v", got.Metadata)
 	}
 	if got.Metadata.AgentSessionIDLaunchID != "launch-new" {
@@ -3042,7 +3054,7 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 
 func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	t.Run("recreates missing TUI workspace before relaunch", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3138,7 +3150,7 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 
 	t.Run("reruns owed setup when a prior resume recreated the workspace", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3164,7 +3176,7 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 
 	t.Run("aborts relaunch when workspace restore fails", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3183,24 +3195,8 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 }
 
-func TestResumeAgent_FallsBackToRuntimeRecreateWithoutRestartCapability(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
-	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
-	m, st, _ := newExitedResumeManager(t, runtime, agent)
-
-	if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.destroyed != 1 || runtime.created != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"tmux-mer-1"}) {
-		t.Fatalf("fallback runtime lifecycle: created=%d destroyed=%d ids=%v", runtime.created, runtime.destroyed, runtime.destroyedIDs)
-	}
-	if got := st.sessions["mer-1"].Metadata.RuntimeHandleID; got != "h1" {
-		t.Fatalf("fallback runtime handle = %q, want h1", got)
-	}
-}
-
 func TestResumeAgent_RequiresLiveExitedSession(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
 
@@ -3223,7 +3219,7 @@ func TestResumeAgent_RequiresLiveExitedSession(t *testing.T) {
 }
 
 func TestResumeAgent_RestartFailureLeavesSessionExited(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime, restartErr: errors.New("respawn failed")}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
@@ -3242,7 +3238,7 @@ func TestResumeAgent_RestartFailureLeavesSessionExited(t *testing.T) {
 }
 
 func TestResumeAgent_RefusesTUIWhoseLaunchedAgentIsStillAlive(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"claude", "--resume", "side-run"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
@@ -3270,7 +3266,7 @@ func TestResumeAgent_RefusesTUIWhoseLaunchedAgentIsStillAlive(t *testing.T) {
 }
 
 func TestResumeAgent_RejectsConcurrentRequest(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &blockingRestartRuntime{
 		fakeRuntime: baseRuntime,
 		entered:     make(chan struct{}),
@@ -3316,7 +3312,7 @@ func TestResumeAgent_ReleasesInputGateAfterInterfaceTransitionRejection(t *testi
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 			manager, store, _ := newExitedResumeManager(t, runtime, agent)
 			transitionStore := newTransitionStore()
@@ -4739,6 +4735,49 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 	}
 }
 
+func TestKillMergedReportsTerminationDespiteMarkerFailure(t *testing.T) {
+	m, st, _, _ := newManager()
+	rec := mkLive("mer-1")
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.deleteWorktreesErr = errors.New("marker cleanup failed")
+	terminated, err := m.KillMerged(ctx, rec.ID, rec.ControllerOwner())
+	if !terminated || !st.sessions[rec.ID].IsTerminated || !errors.Is(err, st.deleteWorktreesErr) {
+		t.Fatalf("terminated=%v err=%v", terminated, err)
+	}
+}
+
+func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
+	for _, scenario := range []string{"replacement terminal", "replacement chat", "chat still starting", "new turn"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, rt, ws := newManager()
+			rec := mkLive("mer-1")
+			rec.Activity.State = domain.ActivityIdle
+			if scenario != "replacement terminal" {
+				rec.Mode = domain.SessionModeChat
+				rec.Metadata.ControllerGeneration = "original"
+			}
+			owner := rec.ControllerOwner()
+			switch scenario {
+			case "replacement terminal":
+				rec.Metadata.RuntimeLaunchID = "replacement"
+			case "replacement chat":
+				rec.Metadata.ControllerGeneration = "replacement"
+			case "new turn":
+				rec.Activity.State = domain.ActivityActive
+			case "chat still starting":
+				m.asyncChatSpawns[rec.ID] = &asyncChatSpawnRun{}
+			}
+			st.sessions[rec.ID] = rec
+
+			terminated, err := m.KillMerged(ctx, rec.ID, owner)
+			if err != nil || terminated || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("stale merge teardown: terminated=%v runtime=%d workspace=%d err=%v", terminated, rt.destroyed, ws.destroyed, err)
+			}
+		})
+	}
+}
+
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}
@@ -5580,7 +5619,7 @@ func TestKill_WorkspaceProjectDeferredRowDefersRemoval(t *testing.T) {
 
 func TestKill_RuntimeDestroyFailureLeavesSessionActive(t *testing.T) {
 	m, st, rt, ws := newManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	st.sessions["mer-1"] = mkLive("mer-1")
 
 	freed, err := m.Kill(ctx, "mer-1")
@@ -8932,7 +8971,7 @@ func TestRestore_PromptlessOrchestratorResumesViaAdapter(t *testing.T) {
 // case: a promptless session whose adapter cannot resume (no native session id,
 // no captured AgentSessionID) must be relaunched fresh via GetLaunchCommand
 // in the SAME id. The orchestrator is the canonical example: after a reboot
-// where tmux is truly gone, RestoreAll must recover it in place rather than
+// where the runtime is truly gone, RestoreAll must recover it in place rather than
 // abandon it and mint a new one (which caused the id-increment bug).
 func TestRestore_PromptlessUnresumableRelaunchesFresh(t *testing.T) {
 	st := newFakeStore()
@@ -9228,7 +9267,7 @@ func TestRollbackSpawn_FallsBackToKillForLiveRow(t *testing.T) {
 
 // TestSpawn_RejectsMissingAgentBinary covers Bug 6: when the agent adapter
 // returns an argv whose binary is not on PATH, Manager.Spawn must abort BEFORE
-// runtime.Create rather than launching into an empty tmux pane that the
+// runtime.Create rather than launching into an empty pane that the
 // reaper later mistakes for a live session.
 func TestSpawn_RejectsMissingAgentBinary(t *testing.T) {
 	st := newFakeStore()
@@ -9237,9 +9276,6 @@ func TestSpawn_RejectsMissingAgentBinary(t *testing.T) {
 	ws := &fakeWorkspace{}
 	dataDir := t.TempDir()
 	notFound := func(name string) (string, error) {
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: dataDir, LookPath: notFound})
@@ -9273,9 +9309,6 @@ func TestSpawn_MissingBinaryPreservesNonEmptyScratchWorkspaceForRetry(t *testing
 		t.Fatal(err)
 	}
 	notFound := func(name string) (string, error) {
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	m := New(Deps{
@@ -9425,8 +9458,6 @@ func TestSpawn_ValidatesBinaryAfterEnvPrefix(t *testing.T) {
 	lookPath := func(name string) (string, error) {
 		lookedUp = append(lookedUp, name)
 		switch name {
-		case "tmux":
-			return "/bin/tmux", nil
 		case "opencode":
 			return "/usr/local/bin/opencode", nil
 		default:
@@ -9440,9 +9471,6 @@ func TestSpawn_ValidatesBinaryAfterEnvPrefix(t *testing.T) {
 		t.Fatalf("Spawn: %v", err)
 	}
 	wantLookups := []string{"opencode"}
-	if runtime.GOOS == "darwin" {
-		wantLookups = []string{"tmux", "opencode"}
-	}
 	if !reflect.DeepEqual(lookedUp, wantLookups) {
 		t.Fatalf("lookups = %#v, want %#v", lookedUp, wantLookups)
 	}
@@ -9462,9 +9490,6 @@ func TestSpawn_RejectsMissingBinaryAfterEnvPrefix(t *testing.T) {
 	lookedUp := []string{}
 	lookPath := func(name string) (string, error) {
 		lookedUp = append(lookedUp, name)
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	agent := launchArgvAgent{argv: []string{"env", "OPENCODE_CONFIG=/tmp/ao/opencode.json", "opencode", "--agent", "ao-mer-1"}}
@@ -9475,9 +9500,6 @@ func TestSpawn_RejectsMissingBinaryAfterEnvPrefix(t *testing.T) {
 		t.Fatalf("err = %v, want ports.ErrAgentBinaryNotFound", err)
 	}
 	wantLookups := []string{"opencode"}
-	if runtime.GOOS == "darwin" {
-		wantLookups = []string{"tmux", "opencode"}
-	}
 	if !reflect.DeepEqual(lookedUp, wantLookups) {
 		t.Fatalf("lookups = %#v, want %#v", lookedUp, wantLookups)
 	}
@@ -9502,9 +9524,6 @@ func TestSpawn_RejectsEnvPrefixWithoutBinary(t *testing.T) {
 		Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st,
 		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
 		LookPath: func(name string) (string, error) {
-			if name == "tmux" {
-				return "/bin/tmux", nil
-			}
 			return "/bin/" + name, nil
 		},
 	})
@@ -9518,89 +9537,6 @@ func TestSpawn_RejectsEnvPrefixWithoutBinary(t *testing.T) {
 	}
 	if ws.destroyed != 1 {
 		t.Fatal("workspace must be torn down when env-prefixed argv has no binary")
-	}
-}
-
-func TestSpawn_RejectsMissingTmuxBeforeSessionRow(t *testing.T) {
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		t.Skip("Windows and Linux use native PTY host, not tmux")
-	}
-	t.Setenv("AO_TMUX_BINARY", "")
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{}
-	lookPath := func(name string) (string, error) {
-		if filepath.Base(name) == "tmux" {
-			return "", fmt.Errorf("exec: %q: not found", name)
-		}
-		return "/bin/true", nil
-	}
-	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
-
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
-	if !errors.Is(err, ports.ErrRuntimePrerequisite) || !strings.Contains(err.Error(), "tmux required") {
-		t.Fatalf("err = %v, want missing tmux prerequisite", err)
-	}
-	if len(st.sessions) != 0 {
-		t.Fatalf("no session row should be created before runtime prerequisites pass, got %d", len(st.sessions))
-	}
-	if ws.lastCfg.SessionID != "" || ws.destroyed != 0 {
-		t.Fatal("workspace must not be created when tmux is missing")
-	}
-	if rt.created != 0 {
-		t.Fatal("runtime must not be created when tmux is missing")
-	}
-}
-
-func TestValidateRuntimePrerequisites_AllowsConfiguredBundledTmux(t *testing.T) {
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		t.Skip("Windows and Linux use native PTY host, not tmux")
-	}
-	bundled := filepath.Join(t.TempDir(), "resources", "tmux", "bin", "tmux")
-	t.Setenv("AO_TMUX_BINARY", bundled)
-	m := &Manager{
-		executable: func() (string, error) { return "", errors.New("unexpected executable lookup") },
-		lookPath: func(name string) (string, error) {
-			if name == bundled {
-				return bundled, nil
-			}
-			return "", fmt.Errorf("exec: %q: not found", name)
-		},
-	}
-	if err := m.validateRuntimePrerequisites(); err != nil {
-		t.Fatalf("validateRuntimePrerequisites() = %v, want configured bundled tmux accepted", err)
-	}
-}
-
-// A daemon started by launchd, cron, or a minimal-env shell inherits a PATH
-// without Homebrew's bin directory; the spawn must still find Homebrew tmux.
-func TestSpawn_FindsHomebrewTmuxMissingFromDaemonPATH(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("only macOS gates spawns on tmux")
-	}
-	t.Setenv("AO_TMUX_BINARY", "")
-	const homebrewTmux = "/opt/homebrew/bin/tmux"
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{}
-	lookPath := func(name string) (string, error) {
-		if name == homebrewTmux {
-			return homebrewTmux, nil
-		}
-		if filepath.Base(name) == "tmux" {
-			return "", fmt.Errorf("exec: %q: not found", name)
-		}
-		return "/bin/true", nil
-	}
-	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
-
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
-		t.Fatalf("Spawn() = %v, want Homebrew tmux accepted", err)
-	}
-	if rt.created != 1 {
-		t.Fatalf("runtime.Create calls = %d, want 1", rt.created)
 	}
 }
 
@@ -11256,7 +11192,7 @@ func TestRetireForReplacementWorkspaceProjectCapturesAndReleasesEveryRepo(t *tes
 
 func TestRetireForReplacementWorkspaceProjectRuntimeDestroyFailureKeepsRepoInventory(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	ws.stashRef = "refs/ao/preserved/mer-orch"
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repos/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{
@@ -11397,7 +11333,7 @@ func TestRetireForReplacementForceDestroyFailureTerminatesSession(t *testing.T) 
 
 func TestRetireForReplacementRuntimeDestroyFailureBlocksWorkspaceRelease(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	ws.stashRef = "refs/ao/preserved/mer-orch"
 	st.sessions["mer-orch"] = domain.SessionRecord{
 		ID:        "mer-orch",
@@ -12780,7 +12716,7 @@ func TestReconcile_AdoptAcrossDaemonRestart(t *testing.T) {
 	}
 }
 
-func TestReconcileReap_TerminatedButAliveTmuxDestroyed(t *testing.T) {
+func TestReconcileReap_TerminatedButAliveRuntimeDestroyed(t *testing.T) {
 	st := newFakeStore()
 	rt := &fakeRuntime{aliveByHandle: map[string]bool{"t1": true}}
 	ws := &fakeWorkspace{}
@@ -12801,7 +12737,7 @@ func TestReconcileReap_TerminatedButAliveTmuxDestroyed(t *testing.T) {
 	}
 }
 
-func TestReconcileReap_TerminatedAndDeadTmuxLeftAlone(t *testing.T) {
+func TestReconcileReap_TerminatedAndDeadRuntimeLeftAlone(t *testing.T) {
 	st := newFakeStore()
 	rt := &fakeRuntime{aliveByHandle: map[string]bool{}} // t2 not alive
 	ws := &fakeWorkspace{}
@@ -12914,8 +12850,13 @@ func TestSend_SkipsConfirmForHooklessHarness(t *testing.T) {
 	m := newSendTestManager(t, fakeAgent{}, msg, st)
 
 	start := time.Now()
-	if err := m.Send(context.Background(), "s1", "hello", nil); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "hello", nil, ports.MessageDeliveryOptions{})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// Nothing was observed, so only acceptance can be reported.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted for a harness that cannot confirm", state)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want 1 (no nudges for a hookless harness)", len(msg.msgs))
@@ -13649,8 +13590,14 @@ func TestSend_ConfirmsAndNudgesUntilActive(t *testing.T) {
 	msg := &flipOnNudgeMessenger{sessionID: "s1", store: st}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.SendWithOptions(context.Background(), "s1", "do the thing", nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "do the thing", nil, ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// The session went active, but no marker ties that turn to this message: a
+	// concurrent send could have started it. Activity alone is not uptake.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted when only activity was seen", state)
 	}
 	if len(msg.msgs) != 2 {
 		t.Fatalf("Send calls = %d, want 2 (initial + one nudge)", len(msg.msgs))
@@ -13713,12 +13660,125 @@ func TestSend_ConfirmAcceptsRetainedSubmissionEvidence(t *testing.T) {
 	msg := &advancePromptOnNudgeMessenger{sessionID: "s1", store: st, at: base.Add(time.Hour)}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.SendWithOptions(context.Background(), "s1", "do the thing", nil,
-		ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "do the thing", nil,
+		ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if err != nil {
 		t.Fatalf("Send error = %v, want nil (retained submission evidence recognized)", err)
+	}
+	// The advanced prompt time stops the nudges, but it is shared by every send,
+	// so it does not tie the uptake to this message.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted from timestamp-only evidence", state)
 	}
 	if got := st.sessions["s1"].Activity.State; got == domain.ActivityActive {
 		t.Fatalf("Activity.State = active, want it to have stayed idle (evidence path, not the active path)")
+	}
+}
+
+func TestSend_SeenActiveNeedsThisDeliverysOwnCheckpoint(t *testing.T) {
+	// Only the coordination checkpoint naming this delivery's id ties uptake
+	// to this message. Session activity (an earlier or concurrent turn) and the
+	// shared latest-prompt time (which a concurrent user-authored send also
+	// writes) can both come from another message, so neither may report it.
+	const launchID = "launch-1"
+	for _, tc := range []struct {
+		name         string
+		activeBefore bool
+		fromSession  bool
+		// promptTime advances LatestUserPromptAt during the write, as another
+		// send's prompt record would.
+		promptTime bool
+		// checkpoint records the coordination checkpoint for this delivery.
+		checkpoint bool
+		// spoil alters the recorded checkpoint so it no longer names this
+		// delivery in the current launch.
+		spoil func(*domain.SessionMetadata)
+		want  ports.MessageDeliveryState
+	}{
+		{name: "already in a turn, no marker", activeBefore: true, want: ports.MessageDeliveryAccepted},
+		{name: "another send's turn starts during the write", want: ports.MessageDeliveryAccepted},
+		{name: "another send's prompt time advances during the write", promptTime: true, want: ports.MessageDeliveryAccepted},
+		{name: "user prompt, own prompt time", activeBefore: true, promptTime: true, want: ports.MessageDeliveryAccepted},
+		{name: "session send, no checkpoint", fromSession: true, want: ports.MessageDeliveryAccepted},
+		{name: "session send, its own checkpoint", fromSession: true, checkpoint: true, want: ports.MessageDeliverySeenActive},
+		{name: "already in a turn, its own checkpoint", activeBefore: true, fromSession: true, checkpoint: true, want: ports.MessageDeliverySeenActive},
+		{name: "checkpoint from a stale launch", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointGeneration = "launch-0" }, want: ports.MessageDeliveryAccepted},
+		{name: "checkpoint naming another delivery", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointTurnID = "session-send:other" }, want: ports.MessageDeliveryAccepted},
+		{name: "this delivery's id outside a coordination checkpoint", fromSession: true, checkpoint: true,
+			spoil: func(md *domain.SessionMetadata) { md.ConversationCheckpointState = domain.ConversationCheckpointLegacy }, want: ports.MessageDeliveryAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			state := domain.ActivityIdle
+			if tc.activeBefore {
+				state = domain.ActivityActive
+			}
+			st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: "claude-code",
+				Activity: domain.Activity{State: state},
+				Metadata: domain.SessionMetadata{LatestUserPromptAt: time.Now().Add(-time.Hour), RuntimeLaunchID: launchID}})
+			msg := &fakeMessenger{onSend: func(id domain.SessionID, message string) {
+				if message == "" {
+					return
+				}
+				rec := st.sessions[id]
+				rec.Activity.State = domain.ActivityActive
+				if tc.promptTime {
+					rec.Metadata.LatestUserPromptAt = time.Now().Add(time.Hour)
+					rec.UpdatedAt = rec.Metadata.LatestUserPromptAt
+				}
+				if tc.checkpoint {
+					deliveryID, ok := domain.CoordinationDeliveryID(message)
+					if !ok {
+						t.Fatalf("session send was not wrapped with a delivery id: %q", message)
+					}
+					rec.Metadata.ConversationCheckpointState = domain.ConversationCheckpointCoordination
+					rec.Metadata.ConversationCheckpointGeneration = launchID
+					rec.Metadata.ConversationCheckpointTurnID = deliveryID
+					if tc.spoil != nil {
+						tc.spoil(&rec.Metadata)
+					}
+				}
+				st.sessions[id] = rec
+			}}
+			m := newSendTestManager(t, signalingAgent{}, msg, st)
+
+			options := ports.MessageDeliveryOptions{AuthoredByUser: true}
+			if tc.fromSession {
+				options = ports.MessageDeliveryOptions{SenderSessionID: "orchestrator-1"}
+			}
+			got, err := m.SendWithDeliveryState(context.Background(), "s1", "also update the changelog", nil, options)
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("delivery state = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSend_EarlierCheckpointIsNotSeenActive(t *testing.T) {
+	const launchID = "launch-1"
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: "claude-code",
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{
+			RuntimeLaunchID:                  launchID,
+			ConversationCheckpointState:      domain.ConversationCheckpointCoordination,
+			ConversationCheckpointGeneration: launchID,
+			ConversationCheckpointTurnID:     "session-send:repeated",
+		}})
+	m := newSendTestManager(t, signalingAgent{}, &fakeMessenger{}, st)
+
+	got, err := m.SendWithDeliveryState(context.Background(), "s1",
+		domain.WrapSessionDelivery("session-send:repeated", "again"), nil, ports.MessageDeliveryOptions{SenderSessionID: "orchestrator-1"})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if got != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted: the checkpoint predates this send", got)
 	}
 }
 
@@ -13832,8 +13892,14 @@ func TestSend_NoNudgeWhenBlockedAppearsMidWait(t *testing.T) {
 	msg := &blockOnSendMessenger{sessionID: "s1", store: st}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.Send(context.Background(), "s1", "run the migration", nil); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "run the migration", nil, ports.MessageDeliveryOptions{})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// Confirmation stopped at the decision without seeing the agent start, so
+	// it must not be reported as seen active.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted when confirmation stopped at a decision", state)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want 1 (blocked observed mid-confirm, no nudge)", len(msg.msgs))
@@ -14456,7 +14522,7 @@ func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 }
 
 func TestResumeAgent_RuntimeFailureNamesRelaunchStep(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime, restartErr: errors.New("respawn failed")}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, _, _ := newExitedResumeManager(t, runtime, agent)
@@ -14465,6 +14531,209 @@ func TestResumeAgent_RuntimeFailureNamesRelaunchStep(t *testing.T) {
 	var relaunchErr *RelaunchError
 	if !errors.As(err, &relaunchErr) || relaunchErr.Step != "runtime" {
 		t.Fatalf("resume error = %v, want RelaunchError step runtime", err)
+	}
+}
+
+type confirmingAfterStartAgent struct {
+	afterStartAgent
+	confirmErr error
+}
+
+type encodedAfterStartAgent struct {
+	afterStartAgent
+	encodeErr       error
+	confirmedPrompt string
+}
+
+func (a *encodedAfterStartAgent) EncodeTerminalMessage(prompt string) (string, error) {
+	return "\x1b[200~" + prompt + "\x1b[201~", a.encodeErr
+}
+
+func (*encodedAfterStartAgent) PrimesAfterStartSubmit() bool { return false }
+
+func (a *encodedAfterStartAgent) AfterStartSubmitState(_ context.Context, _ ports.LaunchConfig, _, prompt string) (ports.AfterStartSubmitState, error) {
+	a.confirmedPrompt = prompt
+	return ports.AfterStartSubmitted, nil
+}
+
+func TestSpawn_EncodedFirstTurnKeepsSemanticPromptForConfirmation(t *testing.T) {
+	for _, failEncoding := range []bool{false, true} {
+		t.Run(fmt.Sprint(failEncoding), func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+			rt := &selectingRuntime{viewport: "EMPTY"}
+			msg := &fakeMessenger{}
+			agent := &encodedAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+			if failEncoding {
+				agent.encodeErr = errors.New("invalid terminal payload")
+			}
+			m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+				Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+			prompt := "first line\nsecond line"
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: prompt})
+			if failEncoding {
+				if !errors.Is(err, agent.encodeErr) || len(msg.msgs) != 0 || agent.confirmedPrompt != "" {
+					t.Fatalf("encoding failure: err=%v messages=%d confirmed=%q", err, len(msg.msgs), agent.confirmedPrompt)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(msg.msgs) != 1 || msg.msgs[0] != "\x1b[200~"+prompt+"\x1b[201~" {
+				t.Fatalf("first turn was not encoded exactly once: %#v", msg.msgs)
+			}
+			if agent.confirmedPrompt != prompt || st.sessions["mer-1"].Metadata.Prompt != prompt {
+				t.Fatal("terminal encoding changed the semantic or stored task")
+			}
+		})
+	}
+}
+
+func (confirmingAfterStartAgent) PrimesAfterStartSubmit() bool { return true }
+
+func (confirmingAfterStartAgent) ComposerIsEmpty(output string) bool { return output == "EMPTY" }
+
+func (a confirmingAfterStartAgent) AfterStartSubmitState(_ context.Context, _ ports.LaunchConfig, output, _ string) (ports.AfterStartSubmitState, error) {
+	if a.confirmErr != nil {
+		return ports.AfterStartSubmitUnknown, a.confirmErr
+	}
+	switch output {
+	case "DRAFT":
+		return ports.AfterStartDraftPending, nil
+	case "SUBMITTED":
+		return ports.AfterStartSubmitted, nil
+	default:
+		return ports.AfterStartSubmitUnknown, nil
+	}
+}
+
+func shortenAfterStartSubmitTimings(t *testing.T) {
+	t.Helper()
+	timeout, poll, settle := afterStartSubmitTimeout, afterStartSubmitPoll, afterStartDraftSettle
+	afterStartSubmitTimeout, afterStartSubmitPoll, afterStartDraftSettle = 2*time.Second, time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() {
+		afterStartSubmitTimeout, afterStartSubmitPoll, afterStartDraftSettle = timeout, poll, settle
+	})
+}
+
+func TestSpawn_AfterStartSubmitConfirmerResubmitsStuckDraft(t *testing.T) {
+	shortenAfterStartSubmitTimings(t)
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &selectingRuntime{viewport: "EMPTY"}
+	msg := &fakeMessenger{}
+	msg.onSend = func(_ domain.SessionID, sent string) {
+		if len(msg.msgs) == 2 {
+			rt.viewport = "DRAFT"
+		}
+		// The first Enter after the typed turn submits the stuck draft.
+		if len(msg.msgs) == 3 && sent == "" {
+			rt.viewport = "SUBMITTED"
+		}
+	}
+	agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 3 || msg.msgs[0] != "" || msg.msgs[1] != "fix the button" || msg.msgs[2] != "" {
+		t.Fatalf("delivered = %#v, want priming Enter, the turn, one re-submit", msg.msgs)
+	}
+}
+
+func TestSpawn_AfterStartSubmitConfirmerFailsWhenDraftNeverSubmits(t *testing.T) {
+	shortenAfterStartSubmitTimings(t)
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &selectingRuntime{viewport: "EMPTY"}
+	msg := &fakeMessenger{}
+	msg.onSend = func(_ domain.SessionID, _ string) {
+		if len(msg.msgs) == 2 {
+			rt.viewport = "DRAFT"
+		}
+	}
+	agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err == nil {
+		t.Fatal("spawn reported success while the first turn stayed unsent")
+	}
+	if got := len(msg.msgs); got != 2+afterStartSubmitMaxRetries {
+		t.Fatalf("delivered %d messages (%#v), want priming Enter, the turn and %d bounded re-submits", got, msg.msgs, afterStartSubmitMaxRetries)
+	}
+}
+
+func TestSpawn_AfterStartSubmitConfirmerNeverEntersIntoUnknownScreen(t *testing.T) {
+	shortenAfterStartSubmitTimings(t)
+	afterStartSubmitTimeout = 50 * time.Millisecond
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &selectingRuntime{viewport: "EMPTY"}
+	msg := &fakeMessenger{}
+	msg.onSend = func(_ domain.SessionID, _ string) {
+		if len(msg.msgs) == 2 {
+			rt.viewport = "a native dialog"
+		}
+	}
+	agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err == nil || !strings.Contains(err.Error(), "acceptance could not be confirmed") {
+		t.Fatalf("unknown native screen reported success: %v", err)
+	}
+	if len(msg.msgs) != 2 {
+		t.Fatalf("delivered = %#v, want only priming Enter and the turn", msg.msgs)
+	}
+}
+
+func TestSpawn_AfterStartSubmitConfirmerDoesNotPrimeDraftOrDialog(t *testing.T) {
+	for _, viewport := range []string{"DRAFT", "a native dialog"} {
+		t.Run(viewport, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+			rt := &selectingRuntime{viewport: viewport}
+			msg := &fakeMessenger{}
+			agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+			m := New(Deps{Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+				Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+			if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err == nil {
+				t.Fatal("spawn primed an unconfirmed composer")
+			}
+			if len(msg.msgs) != 0 || rt.destroyed != 1 {
+				t.Fatalf("messages=%q destroyed=%d", msg.msgs, rt.destroyed)
+			}
+		})
+	}
+}
+
+type runtimeWithoutStyledOutput struct{ runtimeController }
+
+func TestAfterStartSubmitConfirmerRequiresStyledOutputAndNativeEvidence(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	rt := &fakeRuntime{}
+	msg := &fakeMessenger{}
+	agent := confirmingAfterStartAgent{afterStartAgent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+	m := New(Deps{Runtime: runtimeWithoutStyledOutput{rt}, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: msg, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err == nil || !strings.Contains(err.Error(), "styled terminal output") {
+		t.Fatalf("missing styled output err=%v", err)
+	}
+	if len(msg.msgs) != 0 {
+		t.Fatalf("unconfirmed priming input=%q", msg.msgs)
+	}
+	if err := m.confirmAfterStartSubmit(ctx, agent, ports.LaunchConfig{}, ports.RuntimeHandle{}, "mer-1", "fix the button"); err == nil {
+		t.Fatal("confirmation silently succeeded without a styled surface")
+	}
+	m.runtime = &selectingRuntime{viewport: "SUBMITTED"}
+	agent.confirmErr = errors.New("native history unreadable")
+	if err := m.confirmAfterStartSubmit(ctx, agent, ports.LaunchConfig{}, ports.RuntimeHandle{}, "mer-1", "fix the button"); err == nil || !strings.Contains(err.Error(), "native history unreadable") {
+		t.Fatalf("native read failure err=%v", err)
 	}
 }
 

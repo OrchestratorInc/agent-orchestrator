@@ -256,7 +256,7 @@ func TestAnUnusedDeviceSleepsAndWakesOnUse(t *testing.T) {
 	}
 
 	p.setBooted("A", false)
-	if _, err := svc.Launch(ctx, "s-1", "", "com.example.app"); err != nil {
+	if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example.app"}); err != nil {
 		t.Fatal(err)
 	}
 	held, _ = svc.Lease("s-1", "")
@@ -879,7 +879,7 @@ func TestWakingAnEmulatorWhoseSerialAnotherTook(t *testing.T) {
 	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Device.Booted {
 		t.Fatal("the sleeping lease reads the other emulator on its old serial as its own")
 	}
-	if _, err := svc.Launch(ctx, "s-1", "", "com.example.app"); err != nil {
+	if _, err := svc.Launch(ctx, "s-1", "", LaunchRequest{AppID: "com.example.app"}); err != nil {
 		t.Fatal(err)
 	}
 	p.mu.Lock()

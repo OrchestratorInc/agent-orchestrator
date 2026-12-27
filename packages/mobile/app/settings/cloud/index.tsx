@@ -302,19 +302,10 @@ function planSection(plan: CloudPlanState | undefined, offering: CloudOffering |
 			{view.running ? (
 				<SettingsMeterRow
 					icon="runningSessions"
-					label="Running sessions"
+					label="Sessions at once"
 					value={view.running.value}
 					tone={view.running.full ? "bad" : undefined}
 					testID="cloud-settings-plan-running"
-				/>
-			) : null}
-			{view.total ? (
-				<SettingsMeterRow
-					icon="totalSessions"
-					label="Total sessions"
-					value={view.total.value}
-					tone={view.total.full ? "bad" : undefined}
-					testID="cloud-settings-plan-total"
 				/>
 			) : null}
 		</SettingsSection>

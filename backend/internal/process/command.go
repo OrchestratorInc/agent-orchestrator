@@ -34,6 +34,17 @@ func ConfigureTreeCancellation(cmd *exec.Cmd) {
 	cmd.Cancel = func() error { return killProcessTree(cmd) }
 }
 
+// CleanupTree kills any process still running in cmd's process group on Unix,
+// so helpers a command started cannot outlive it even when the command exits
+// successfully. Call after Run or Wait returns. A command that never started,
+// or one on a platform without process groups, is ignored.
+func CleanupTree(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = cleanupProcessTree(cmd)
+}
+
 // InterruptOnCancel makes a context cancellation send os.Interrupt and kill
 // only after grace, so the child can run exit handlers such as releasing lock
 // files. Windows cannot deliver os.Interrupt and kills immediately. Call

@@ -170,6 +170,49 @@ func ReadImportArchive(ctx context.Context, root, path string) (ImportArchive, e
 	return a, nil
 }
 
+// ImportTitle reads the conversation's own title from Agy's summary database
+// beside it, read-only and only while that database is closed. Any failure
+// gives "", so the caller keeps its fallback title.
+func ImportTitle(ctx context.Context, root, path string) string {
+	root, rel, err := importPath(root, path)
+	if err != nil {
+		return ""
+	}
+	id := strings.TrimSuffix(filepath.Base(rel), ".db")
+	summaries := filepath.Join(strings.Split(filepath.ToSlash(rel), "/")[0], "conversation_summaries.db")
+	provider, err := os.OpenRoot(root)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = provider.Close() }()
+	if info, err := provider.Lstat(summaries); err != nil || !info.Mode().IsRegular() || info.Size() > maxImportDB {
+		return ""
+	}
+	for _, suffix := range []string{"-wal", "-journal"} {
+		if info, err := provider.Lstat(summaries + suffix); !errors.Is(err, os.ErrNotExist) && (err != nil || info.Size() > 0) {
+			return ""
+		}
+	}
+	name, filesystem, err := vfs.New(provider.FS())
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = filesystem.Close() }()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(summaries)+"?mode=ro&immutable=1&vfs="+name)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var title string
+	if err := db.QueryRowContext(queryCtx, "SELECT title FROM conversation_summaries WHERE conversation_id=? AND length(title)<=4096", id).Scan(&title); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(title)
+}
+
 // readPreparedIdentity checks only what a reopen needs from AO's private DB:
 // one conversation with the expected ID, and its workspace. Agy keeps writing
 // this DB and may migrate it after an update, so the import-time schema,

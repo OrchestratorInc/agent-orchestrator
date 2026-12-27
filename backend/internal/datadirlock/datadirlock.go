@@ -11,7 +11,7 @@
 // Crash recovery is free: the lock lives on the open file descriptor, so the
 // kernel releases it automatically when the holder exits — cleanly or by crash,
 // SIGKILL included. A successor therefore reclaims a stale lock with no
-// PID-liveness bookkeeping. os.OpenFile opens close-on-exec, so tmux servers and
+// PID-liveness bookkeeping. os.OpenFile opens close-on-exec, so terminal and
 // chat hosts that deliberately outlive the daemon never inherit the lock.
 package datadirlock
 

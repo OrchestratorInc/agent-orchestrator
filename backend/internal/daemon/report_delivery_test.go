@@ -155,3 +155,24 @@ func TestReportSemanticDeliveryMarksAHarnessWithoutAcceptanceAsUnsupported(t *te
 		t.Fatalf("Submit error = %v, want an unobserved prompt left as unacknowledged", err)
 	}
 }
+
+type deliveredTurns map[string]string
+
+func (d deliveredTurns) DeliveredTurnID(_ context.Context, _ domain.SessionID, key string) (string, bool, error) {
+	turn, ok := d[key]
+	return turn, ok, nil
+}
+
+// A retry whose wake text changed meets the message an earlier attempt already
+// delivered under the same id: that delivery stands instead of a conflict until
+// the reports expire.
+func TestReportSemanticDeliveryTakesAnEarlierDeliveryOfTheSameID(t *testing.T) {
+	sessions := &reportDeliverySession{sendErr: fmt.Errorf("send: %w", domain.ErrClientMessageConflict)}
+	delivery := reportSemanticDelivery{sessions: sessions, delivered: deliveredTurns{"report-batch:abc123": "turn-3"}}
+	if turnID, err := delivery.Submit(context.Background(), "ao-1", "newer wake text", "report-batch:abc123"); err != nil || turnID != "turn-3" {
+		t.Fatalf("Submit = %q, %v; want the earlier turn", turnID, err)
+	}
+	if _, err := delivery.Submit(context.Background(), "ao-1", "newer wake text", "report-batch:other"); !errors.Is(err, domain.ErrClientMessageConflict) {
+		t.Fatalf("Submit without an earlier delivery = %v, want the conflict", err)
+	}
+}

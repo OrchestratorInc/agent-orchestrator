@@ -51,9 +51,6 @@ type automationSessions struct {
 	manager sessionLifecycle
 }
 
-func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, ownerID string) error {
-	if ownerID == "" {
-		return s.manager.SendWithClientMessageID(ctx, id, message, clientMessageID)
-	}
-	return s.manager.SendBotAutomationPrompt(ctx, id, message, clientMessageID, ownerID)
+func (s automationSessions) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
+	return s.manager.SendAutomationPrompt(ctx, id, message, clientMessageID, automationName, ownerID)
 }

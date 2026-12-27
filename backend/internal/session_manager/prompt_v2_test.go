@@ -55,6 +55,10 @@ func TestV2PromptsNeverSayProject(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			const routineGate = "requires CI to pass on the latest push before reporting done"
+			if !strings.Contains(routine, routineGate) || strings.Contains(prompts["worker"], routineGate) {
+				t.Error("only scheduled workers should require CI before reporting their PR done")
+			}
 			prompts["routine worker"] = routine
 			subagent, err := mgr.subagentSystemPrompt(context.Background(), project, chatTestProject, "mer-1", false)
 			if err != nil {
@@ -149,6 +153,17 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 			}
 		}
 		v1 := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, OrchestratorSessionID: "ao-1", Chat: chat, Project: promptProject{ID: "ao", Repo: "o/r"}})
+		for version, prompt := range []string{v1, v2} {
+			if !strings.Contains(prompt, "wait and recheck in the foreground at intervals") {
+				t.Errorf("chat=%v: V%d worker cannot confirm required results while CI is pending", chat, version+1)
+			}
+			if !strings.Contains(prompt, "unless the user explicitly requests a watcher") {
+				t.Errorf("chat=%v: V%d worker should leave monitoring to Orchestrator by default", chat, version+1)
+			}
+			if !strings.Contains(prompt, "Pending or unknown CI and reviews do not block completion") || strings.Contains(prompt, "When CI passes and your task is complete") {
+				t.Errorf("chat=%v: V%d worker should finish with checks pending", chat, version+1)
+			}
+		}
 		if !strings.Contains(v1, "ao report --checkpoint") || strings.Contains(v1, "ao report --blocked") {
 			t.Errorf("chat=%v: V1 worker prompt changed", chat)
 		}

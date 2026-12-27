@@ -602,7 +602,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		: undefined;
 	const currentSession = currentSessionId
 		? currentProject?.sessions.find((session) => session.id === currentSessionId)
-			?? findSession(workspaces, currentSessionId)?.session
+			?? findSession(workspaces.filter((workspace) => (workspace.hostId ?? "") === (currentHostId ?? "")), currentSessionId)?.session
 		: undefined;
 	const isProjectRestarting = Boolean(currentProject && restartingProjectIds?.has(currentProject.id));
 

@@ -40,7 +40,7 @@ var _ ports.AgentPromptReadinessProvider = (*Plugin)(nil)
 
 // Manifest describes the adapter.
 func (p *Plugin) Manifest() adapters.Manifest {
-	return adapters.Manifest{ID: string(domain.HarnessOpenCodeV2), Name: "OpenCode 2", Description: "Run OpenCode 2 worker sessions.", Version: "0.0.1", Capabilities: []adapters.Capability{adapters.CapabilityAgent}}
+	return adapters.Manifest{ID: string(domain.HarnessOpenCodeV2), Name: "OpenCode", Description: "Run OpenCode 2 worker sessions.", Version: "0.0.1", Capabilities: []adapters.Capability{adapters.CapabilityAgent}}
 }
 
 // EmitsSemanticMessageAcceptance is false: OpenCode 2's prompt hook runs before

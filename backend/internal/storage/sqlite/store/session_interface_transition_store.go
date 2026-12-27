@@ -456,6 +456,33 @@ func (s *Store) ReplaceUnpersistedChatProvider(
 	})
 }
 
+// MoveSessionHarness hands expected to target and renames its provider
+// conversation from to to. A changed owner changes nothing.
+func (s *Store) MoveSessionHarness(ctx context.Context, expected domain.SessionRecord, target domain.AgentHarness, from, to string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "move "+string(expected.ID)+" to "+string(target), func(q *gen.Queries) error {
+		provider := expected.Metadata.ProviderConversationID
+		if provider == from {
+			provider = to
+		}
+		moved, err := q.MoveSessionHarness(ctx, gen.MoveSessionHarnessParams{
+			Harness: target, ProviderConversationID: provider, ID: expected.ID,
+			ExpectedHarness: expected.Harness, ExpectedAgentSessionID: expected.Metadata.AgentSessionID,
+			ExpectedProviderConversationID: expected.Metadata.ProviderConversationID,
+		})
+		if err != nil {
+			return err
+		}
+		if moved != 1 {
+			return errors.New("session owner changed")
+		}
+		return q.ReplaceConversationBranchProvider(ctx, gen.ReplaceConversationBranchProviderParams{
+			ProviderConversationID: to, ExpectedProviderConversationID: from, SessionID: &expected.ID,
+		})
+	})
+}
+
 // EnqueueSessionInterfaceTransitionMessage queues a user message while an interface transition is active.
 func (s *Store) EnqueueSessionInterfaceTransitionMessage(
 	ctx context.Context,
@@ -467,7 +494,8 @@ func (s *Store) EnqueueSessionInterfaceTransitionMessage(
 	defer s.writeMu.Unlock()
 	return s.inTxDB(ctx, "queue interface transition message", func(q *gen.Queries, db gen.DBTX) error {
 		if err := q.EnqueueSessionInterfaceTransitionMessage(ctx, gen.EnqueueSessionInterfaceTransitionMessageParams{
-			SenderSessionID: opts.SenderSessionID, AuthoredByUser: opts.AuthoredByUser,
+			SenderSessionID: opts.SenderSessionID, SenderName: opts.SenderName, AuthoredByUser: opts.AuthoredByUser,
+			SenderHostID: opts.SenderHost.HostID, SenderHostSessionID: opts.SenderHost.SessionID, SenderHostProjectID: opts.SenderHost.ProjectID,
 			TransitionID: transitionID, ClientMessageID: clientMessageID, Message: message, CreatedAt: now,
 		}); err != nil {
 			return err
@@ -496,7 +524,8 @@ func (s *Store) ListPendingSessionInterfaceTransitionMessages(
 	for _, row := range rows {
 		out = append(out, domain.SessionInterfaceTransitionMessage{
 			ID: row.ID, TransitionID: row.TransitionID,
-			SenderSessionID: row.SenderSessionID, AuthoredByUser: row.AuthoredByUser,
+			SenderSessionID: row.SenderSessionID, SenderName: row.SenderName, AuthoredByUser: row.AuthoredByUser,
+			SenderHost:      senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
 			ClientMessageID: row.ClientMessageID, Message: row.Message,
 			CreatedAt: row.CreatedAt, DeliveredAt: nullTimeToTime(row.DeliveredAt),
 		})

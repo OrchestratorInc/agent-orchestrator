@@ -97,7 +97,6 @@ func TestGetSystemRequirements(t *testing.T) {
 		Ready: false,
 		Requirements: []systemcheck.Requirement{
 			{ID: "git", Label: "git", Satisfied: true, Required: true, Detail: "/usr/bin/git"},
-			{ID: "tmux", Label: "tmux", Satisfied: true, Required: true, Detail: "/usr/bin/tmux"},
 			{ID: "gh", Label: "gh", Satisfied: false, Required: false, Detail: "gh was not found on PATH. It lets agent sessions open pull requests and read issues, but AO runs fine without it."},
 		},
 	}}
@@ -110,7 +109,7 @@ func TestGetSystemRequirements(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("GET /system/requirements = %d, body=%s", status, body)
 	}
-	for _, want := range []string{`"ready":false`, `"id":"git"`, `"id":"tmux"`, `"id":"gh"`, `"required":false`} {
+	for _, want := range []string{`"ready":false`, `"id":"git"`, `"id":"gh"`, `"required":false`} {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("body missing %s: %s", want, body)
 		}

@@ -361,6 +361,31 @@ func TestTransferCarriesAStagedEditUndoneOnDisk(t *testing.T) {
 	}
 }
 
+func TestTransferCarriesEditsHiddenFromStatus(t *testing.T) {
+	for _, mode := range []string{"assume-unchanged", "skip-worktree", "untracked"} {
+		t.Run(mode, func(t *testing.T) {
+			git, _, _, repoB, wsA, wsB, info := transferPair(t, "feature/hidden")
+			name := "README.md"
+			if mode == "untracked" {
+				runGit(t, git, info.Path, "config", "status.showUntrackedFiles", "no")
+				name = "new.txt"
+			} else {
+				runGit(t, git, info.Path, "update-index", "--"+mode, name)
+			}
+			writeFile(t, info.Path, name, "only edit\n")
+			flags := gitOutput(t, git, info.Path, "ls-files", "-v", "--", name)
+
+			moved := moveToB(t, wsA, wsB, repoB, info, "refs/ao/preserved/tr12345678")
+			if got, err := os.ReadFile(filepath.Join(moved.Path, name)); err != nil || string(got) != "only edit\n" {
+				t.Fatalf("moved %s = %q, %v", name, got, err)
+			}
+			if got := gitOutput(t, git, info.Path, "ls-files", "-v", "--", name); got != flags {
+				t.Fatalf("source index flags changed from %q to %q", flags, got)
+			}
+		})
+	}
+}
+
 func TestTransferKeepsTrackedFilesGitIgnores(t *testing.T) {
 	git, _, _, repoB, wsA, wsB, info := transferPair(t, "feature/ignored")
 	writeFile(t, info.Path, ".gitignore", "*.log\n")

@@ -408,7 +408,8 @@ func switchOutcomeUnknown(err error) bool {
 
 func (c *commandContext) sendAfterSwitch(ctx context.Context, id, message string) error {
 	return c.retryWhileCode(ctx, []string{"SESSION_COMPOSER_BUSY", "SESSION_STARTUP_PENDING", "CHAT_INTERFACE_TRANSITION"}, func() error {
-		return c.sendMessage(ctx, sendOptions{session: id, message: message})
+		_, err := c.sendMessage(ctx, sendOptions{session: id, message: message})
+		return err
 	})
 }
 

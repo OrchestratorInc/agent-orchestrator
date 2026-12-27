@@ -33,6 +33,7 @@ func TestClaudeNativeQuotaMetadata(t *testing.T) {
 	}{
 		{"timed quota", claudeTimedQuotaResponse, true, true},
 		{"unknown reset", claudeUnknownQuotaResponse, true, true},
+		{"full context", `{"stopReason":"end_turn","_meta":{"jetbrains":{"air":{"version":1,"sessionFailure":{"id":"native-prompt:error","revision":1,"category":"limit","severity":"error","title":"Prompt is too long · automatic compaction failed: You've hit your Opus limit · resets 3:31pm (Asia/Calcutta)","actions":[]}}}}}`, true, true},
 		{"connection failure", `{"stopReason":"end_turn","_meta":{"jetbrains":{"air":{"version":1,"sessionFailure":{"id":"native-prompt:error","revision":1,"category":"connection","severity":"error","title":"The connection to Claude was lost.","actions":["new_session"]}}}}}`, true, false},
 		{"assistant quota prose", `{"stopReason":"end_turn","_meta":{"assistantMessage":"You've hit your session limit · resets 3:31pm (Asia/Calcutta)"}}`, false, false},
 		{"warning", `{"stopReason":"end_turn","_meta":{"jetbrains":{"air":{"version":1,"sessionFailure":{"id":"native-prompt:error","revision":1,"category":"limit","severity":"warning","title":"Usage limit reached","actions":[]}}}}}`, false, false},

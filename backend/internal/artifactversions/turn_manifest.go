@@ -25,7 +25,7 @@ const MaxKeptTurns = 50
 // to version is left out of the list.
 func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, turnIDs []string) error {
 	dir := cmp.Or(sess.Metadata.ArtifactDir, sessionartifacts.Dir(c.dataDir, sess.ID))
-	files, err := sessionartifacts.List(ctx, dir)
+	files, err := c.scanAll(ctx, sess)
 	if err != nil {
 		return err
 	}
@@ -38,7 +38,7 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 	manifest := map[string]string{}
 	var errs []error
 	for _, f := range files {
-		sum, err := c.Snapshot(ctx, sess, f.Path)
+		sum, err := c.snapshotScanned(ctx, sess, f.Path)
 		switch {
 		case err == nil && sum != "":
 			manifest[f.Path] = sum

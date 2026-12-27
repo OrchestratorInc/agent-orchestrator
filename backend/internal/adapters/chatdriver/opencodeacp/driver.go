@@ -4,7 +4,9 @@ package opencodeacp
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -31,7 +33,25 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		DecodeProviderConversationID: func(providerID string) (string, error) {
 			return opencodeidentity.Decode(domain.HarnessOpenCode, providerID)
 		},
+		ResolveVersionError: resolveVersionError,
 	}, log)
+}
+
+var installedVersionPattern = regexp.MustCompile(`\d+\.\d+\.\d+`)
+
+// resolveVersionError reads an OpenCode older than OpenCode 1, the first
+// release whose `opencode acp` AO's Chat supports, as one to update.
+func resolveVersionError(err error) *ports.ChatAgentVersionError {
+	var mismatch *opencode.IncompatibleVersionError
+	if !errors.As(err, &mismatch) || mismatch.FoundMajor >= mismatch.ExpectedMajor {
+		return nil
+	}
+	return &ports.ChatAgentVersionError{
+		Harness:   domain.HarnessOpenCode,
+		Product:   "OpenCode",
+		Installed: installedVersionPattern.FindString(mismatch.FoundVersion),
+		Minimum:   fmt.Sprintf("%d.0.0", mismatch.ExpectedMajor),
+	}
 }
 
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
@@ -80,7 +100,7 @@ func ProbeModelConfigOptions(ctx context.Context, request ports.AgentModelDiscov
 	}
 	launch := acpdriver.Launch{Command: request.Binary, Args: args, Env: env}
 	return acpdriver.ProbeModelConfigOptions(ctx, launch, request.WorkingDir, request.Model,
-		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), log)
+		acpdriver.CommandProbeCleanup(launch, request.WorkingDir, deleteSessionArgs), acpdriver.ProbeSettle{}, log)
 }
 
 func deleteSessionArgs(sessionID string) []string {

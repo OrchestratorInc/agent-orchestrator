@@ -24,7 +24,7 @@ type Config struct {
 }
 
 type sessionSource interface {
-	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
 type outputTypeSink interface {
@@ -84,7 +84,7 @@ func (o *Observer) Poll(ctx context.Context) error {
 	// query, and a poll reads for every session. The loop still stops between
 	// sessions once ctx is cancelled; one in-flight session simply finishes.
 	readCtx := context.WithoutCancel(ctx)
-	sessions, err := o.sessions.ListAllSessions(readCtx)
+	sessions, err := o.sessions.ListLiveSessions(readCtx)
 	if err != nil {
 		return err
 	}

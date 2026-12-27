@@ -2781,8 +2781,8 @@ func truncateUTF8(in string, limit int) (string, bool) {
 // workspaceGitCommand builds the non-interactive, hook-free Git command every
 // workspace read runs, before any output handling.
 func workspaceGitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
-	globalArgs := make([]string, 0, 10+len(args))
-	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "diff.external=", "-c", "core.fsmonitor=false", "-C", root)
+	globalArgs := make([]string, 0, 12+len(args))
+	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "diff.external=", "-c", "diff.suppressBlankEmpty=false", "-c", "core.fsmonitor=false", "-C", root)
 	cmd := aoprocess.CommandContext(ctx, "git", append(globalArgs, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	return cmd

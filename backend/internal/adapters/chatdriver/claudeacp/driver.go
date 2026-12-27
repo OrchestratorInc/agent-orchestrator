@@ -36,6 +36,10 @@ import (
 
 const minimumNodeMajor = 22
 
+// claude-agent-acp hands a session's MCP servers and settings to Claude Code
+// over stdin, which older Claude Code refuses at startup.
+const minimumClaudeChatVersion = "2.1.327"
+
 // claudeTodoToolsEnv switches on Claude Code's to-do tools in SDK sessions.
 const claudeTodoToolsEnv = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
@@ -141,7 +145,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
 				return errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
-			return nil
+			return requireClaudeChatVersion(ctx, claudeBinary)
 		},
 		Launch: func(ctx context.Context, cfg acpdriver.LaunchConfig) (acpdriver.Launch, error) {
 			runtimeLaunch, err := resolveRuntime(ctx)
@@ -154,6 +158,9 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			}
 			if err := validateClaudeACPExecutable(claudeBinary, runtime.GOOS); err != nil {
 				return acpdriver.Launch{}, errors.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
+			}
+			if err := requireClaudeChatVersion(ctx, claudeBinary); err != nil {
+				return acpdriver.Launch{}, err
 			}
 			walled := box.Root(cfg.WorkspacePath) != ""
 			probeDir := cfg.WorkspacePath
@@ -221,6 +228,18 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 		},
 		ReadOnly: claudeReadOnlySession,
 	}, log)}
+}
+
+// requireClaudeChatVersion refuses a Claude Code too old for Chat with an
+// update request. A version AO cannot read leaves the start to decide.
+func requireClaudeChatVersion(ctx context.Context, binary string) error {
+	installed, ok := claudecode.InstalledVersion(ctx, binary)
+	if !ok || !claudecode.VersionOlderThan(installed, minimumClaudeChatVersion) {
+		return nil
+	}
+	return errors.WithStack(&ports.ChatAgentVersionError{
+		Harness: domain.HarnessClaudeCode, Product: "Claude Code", Installed: installed, Minimum: minimumClaudeChatVersion,
+	})
 }
 
 func sharesClaudeHost(cfg acpdriver.LaunchConfig, env map[string]string) bool {

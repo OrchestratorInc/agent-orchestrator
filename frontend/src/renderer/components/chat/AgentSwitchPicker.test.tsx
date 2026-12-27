@@ -9,7 +9,7 @@ import type { AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { forgetLastModels, rememberLastEffort, rememberLastModel } from "../../lib/last-models";
 import { useUiStore } from "../../stores/ui-store";
 import { agentReadiness, type AgentReadinessSnapshot } from "../../test/agent-readiness-fixtures";
-import { AgentModelPicker, autoCompactKind, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
+import { AgentModelPicker, autoCompactKind, hasPendingEffortDiff, type AccountChoice, type PendingAgentSwitch, type PickerSource } from "./AgentSwitchPicker";
 
 const unavailableGet = vi.hoisted(() => vi.fn());
 const readiness = vi.hoisted(() => ({ agents: [] as unknown[] }));
@@ -45,7 +45,7 @@ vi.mock("../../hooks/useAgentModelsQuery", async (importOriginal) => ({
 							{ id: "gemini-3-pro-high", label: "gemini-3-pro-high" },
 							{ id: "gemini-3-pro-low", label: "gemini-3-pro-low", unavailableReason: "Needs a newer AGY" },
 						]
-					: agent === "opencode"
+					: agent === "opencode-v2"
 						? [
 							{ id: "fireworks/accounts/fireworks/models/kimi", label: "kimi" },
 							{ id: "fireworks/accounts/team/models/kimi", label: "team/kimi" },
@@ -1282,18 +1282,27 @@ describe("AgentModelPicker", () => {
 		expect(autoCompactKind("agy")).toBeUndefined();
 	});
 
-	it("has no account switch with only one account", async () => {
+	it("names the only account in the bottom row, with a way to add another", async () => {
 		const user = userEvent.setup();
-		const one = { options: [{ id: "a", label: "me@work" }], value: "a", onPick: vi.fn() };
+		const one = { options: [{ id: "a", label: "me@work", name: "Work", color: "blue" as const }], value: "a", onPick: vi.fn(), disabled: true };
 		open(undefined, false, "claude-code", {}, false, false, undefined, one);
-		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
-		expect(screen.queryByRole("menuitem", { name: /^Account/ })).not.toBeInTheDocument();
-		expect(screen.queryByText("me@work")).not.toBeInTheDocument();
+		const chip = screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
+		expect(within(chip).queryByRole("img", { name: "Work" })).not.toBeInTheDocument();
+		await user.click(chip);
+		await user.click(screen.getByRole("menuitem", { name: "Account: me@work" }));
+		expect(await screen.findByRole("menuitemradio", { name: /me@work/ })).toHaveAttribute("aria-checked", "true");
+		fireEvent.click(screen.getByRole("menuitem", { name: "Add account" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", focusAgentId: "claude-code" }));
 	});
-	it("marks the chip with the account's badge only with two or more accounts", async () => {
-		const one = { options: [{ id: "a", label: "me@work", name: "Work", color: "blue" as const }], value: "a", onPick: vi.fn() };
-		open(undefined, false, "claude-code", {}, false, false, undefined, one);
-		expect(screen.queryByRole("img", { name: "Work" })).not.toBeInTheDocument();
+
+	it("keeps the account switch when the session's account is no longer listed", async () => {
+		const user = userEvent.setup();
+		const gone = { options: [{ id: "b", label: "me@home" }], value: "a", onPick: vi.fn(), disabled: false };
+		open(undefined, false, "claude-code", {}, false, false, undefined, gone);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.click(screen.getByRole("menuitem", { name: "Account: Account unavailable" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /me@home/ }));
+		expect(gone.onPick).toHaveBeenCalledWith("b");
 	});
 
 	it("marks the chip with the account's first letter and switches accounts from the bottom row", async () => {
@@ -1321,5 +1330,51 @@ describe("AgentModelPicker", () => {
 		expect(switcher).toHaveAttribute("title", "Work · me@work");
 		fireEvent.click(home);
 		expect(two.onPick).toHaveBeenCalledWith("b");
+	});
+
+	it("contrasts active running model and pending next model during active execution", async () => {
+		const user = userEvent.setup();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{
+						models: [
+							{ id: "sonnet", label: "Sonnet" },
+							{ id: "opus", label: "Opus" },
+						],
+						modelId: "opus",
+						modelLabel: "Opus",
+						onPickModel: vi.fn(),
+						efforts: [],
+						onPickEffort: vi.fn(),
+					}}
+					agentSwitch={{
+						projectId: "",
+						activeTurn: { harness: "claude-code", modelId: "sonnet", modelLabel: "Sonnet" },
+						onPendingChange: vi.fn(),
+					}}
+				/>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByRole("button", { name: "Running on Sonnet · Next: Opus" });
+		expect(trigger).toHaveTextContent("Sonnet");
+		expect(trigger).toHaveTextContent("Opus");
+		expect(trigger).toHaveTextContent("Next");
+
+		await user.click(trigger);
+		const sonnetRow = await screen.findByRole("menuitemradio", { name: /Sonnet/ });
+		const opusRow = await screen.findByRole("menuitemradio", { name: /Opus/ });
+		expect(sonnetRow).toHaveTextContent("Running");
+		expect(opusRow).toHaveTextContent("Next");
+	});
+
+	it("detects effort changes from an unset active effort without confusing unknown with default", () => {
+		expect(hasPendingEffortDiff(undefined, "high")).toBe(false);
+		expect(hasPendingEffortDiff("", "default")).toBe(false);
+		expect(hasPendingEffortDiff("", undefined)).toBe(false);
+		expect(hasPendingEffortDiff("", "high")).toBe(true);
+		expect(hasPendingEffortDiff("high", "")).toBe(true);
+		expect(hasPendingEffortDiff("low", "high")).toBe(true);
 	});
 });

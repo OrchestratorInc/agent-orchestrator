@@ -102,6 +102,8 @@ func New(d Deps) *Service {
 type Mention struct {
 	ProjectID domain.ProjectID
 	Name      string
+	// Host names the user's other machine the orchestrator runs on; the desktop delivers to it.
+	Host string
 }
 
 // Plan is a checked set of mentions, ready to deliver once the message is accepted.
@@ -131,10 +133,15 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 		return Plan{}, errors.Errorf("list projects: %w", err)
 	}
 	shown := domain.OrchestratorNames(projects)
-	seen := map[domain.ProjectID]bool{}
+	type mentionKey struct {
+		project domain.ProjectID
+		host    string
+	}
+	seen := map[mentionKey]bool{}
 	mentions = slices.DeleteFunc(slices.Clone(mentions), func(m Mention) bool {
-		again := seen[m.ProjectID]
-		seen[m.ProjectID] = true
+		key := mentionKey{m.ProjectID, m.Host}
+		again := seen[key]
+		seen[key] = true
 		return again
 	})
 	if len(mentions) > MaxMentions {
@@ -142,7 +149,14 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 	}
 	plan := Plan{}
 	names := make([]string, 0, len(mentions))
+	var local, remote []string
 	for _, mention := range mentions {
+		if mention.Host != "" {
+			name := senderName(orElse(mention.Name, string(mention.ProjectID))) + " on " + senderName(mention.Host)
+			names = append(names, name)
+			remote = append(remote, name)
+			continue
+		}
 		if mention.ProjectID == session.ProjectID {
 			return Plan{}, apierr.Invalid("BOT_MENTION_SELF", "This chat already is the orchestrator you mentioned. Remove the mention and send again.", nil)
 		}
@@ -152,14 +166,22 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 			return Plan{}, err
 		}
 		names = append(names, name)
+		local = append(local, name)
 		plan.mentions = append(plan.mentions, domain.BotMention{
 			OriginSessionID: origin, OriginProjectID: session.ProjectID, ClientMessageID: clientMessageID,
 			OriginName: senderName(shown[string(session.ProjectID)]), TargetProjectID: mention.ProjectID,
 			TargetSessionID: target.ID, TargetName: name,
 		})
 	}
+	replies := "Their replies, or a notice that it did not reach them, will appear in this chat and be given to you with the user's next message. "
+	if len(remote) > 0 {
+		replies = "An answer from " + strings.Join(remote, ", ") + " arrives in this chat as a message sent from that machine. "
+		if len(local) > 0 {
+			replies = "Replies from " + strings.Join(local, ", ") + ", or a notice that it did not reach them, will appear in this chat and be given to you with the user's next message. " + replies
+		}
+	}
 	plan.OriginNote = "The user mentioned " + strings.Join(names, ", ") + " (their other orchestrators), so AO is also sending this message there. " +
-		"Their replies, or a notice that it did not reach them, will appear in this chat and be given to you with the user's next message. " +
+		replies +
 		"Do not do the same work unless the user also asked you to; if the message was only for them, just say you are passing it on."
 	return plan, nil
 }

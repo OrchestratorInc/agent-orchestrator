@@ -29,6 +29,7 @@ type Info struct {
 	ID         string                `json:"id"`
 	Label      string                `json:"label"`
 	AuthStatus ports.AgentAuthStatus `json:"authStatus,omitempty" enum:"authorized,unauthorized,unknown,configured" description:"Auth probe result. authorized means a provider round-trip accepted the credential; configured means a credential exists locally but was never validated, and must not be presented as ready; spawn remains the authoritative validation point."`
+	BuiltIn    bool                  `json:"builtIn,omitempty" description:"The agent is compiled into Orchestrator, so there is no separate CLI to install."`
 	UsageCount int                   `json:"usageCount,omitempty" description:"Number of retained sessions currently attributed to this agent."`
 	LastUsedAt *time.Time            `json:"lastUsedAt,omitempty" format:"date-time" description:"Creation time of the newest retained session currently attributed to this agent."`
 }
@@ -71,7 +72,38 @@ func (s *Service) ensureReadiness(ctx context.Context, agentIDs []string, purpos
 		}
 		return Readiness{}, err
 	}
+	if purpose == domain.AgentReadinessPurposeLaunch && len(agentIDs) > 0 {
+		s.useInstalledOpenCode(ctx, items, requested)
+	}
 	return s.withReadinessUsage(ctx, items)
+}
+
+func (s *Service) useInstalledOpenCode(ctx context.Context, items []domain.AgentReadinessSnapshot, requested readinessInvalidation) {
+	for i, item := range items {
+		other := domain.OtherOpenCode(domain.AgentHarness(item.ID))
+		if other == "" || item.Installation.State != domain.AgentInstallationNotInstalled {
+			continue
+		}
+		installed, err := s.readiness.ensure(ctx, []string{string(other)}, domain.AgentReadinessPurposeLaunch, requested)
+		if err == nil && installed[0].Installation.State == domain.AgentInstallationInstalled {
+			items[i] = installed[0]
+		}
+	}
+}
+
+func (s *Service) installedAgentID(agentID string) string {
+	other := domain.OtherOpenCode(domain.AgentHarness(agentID))
+	if other == "" || s.readiness == nil {
+		return agentID
+	}
+	states := map[string]domain.AgentInstallationState{}
+	for _, snapshot := range s.readiness.Snapshot() {
+		states[snapshot.ID] = snapshot.Installation.State
+	}
+	if states[agentID] == domain.AgentInstallationNotInstalled && states[string(other)] == domain.AgentInstallationInstalled {
+		return string(other)
+	}
+	return agentID
 }
 
 // EnsureInstallationReadiness refreshes installation observations older than
@@ -266,7 +298,7 @@ func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error
 		return ProbeResult{}, err
 	}
 	snapshot := readiness.Agents[0]
-	if agentID == string(domain.HarnessOpenCodeV2) && snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
+	if snapshot.ID == string(domain.HarnessOpenCodeV2) && snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
 		snapshot.Authentication.State = domain.AgentAuthenticationUnknown
 	}
 	return ProbeResult{
@@ -279,7 +311,14 @@ func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error
 
 func projectInventory(snapshots []domain.AgentReadinessSnapshot) Inventory {
 	inventory := Inventory{Supported: make([]Info, 0, len(snapshots)), Installed: []Info{}, Authorized: []Info{}}
+	installed := map[domain.AgentHarness]bool{}
 	for _, snapshot := range snapshots {
+		installed[domain.AgentHarness(snapshot.ID)] = snapshot.Installation.State == domain.AgentInstallationInstalled
+	}
+	for _, snapshot := range snapshots {
+		if !domain.ListsAgent(domain.AgentHarness(snapshot.ID), installed) {
+			continue
+		}
 		info := readinessInfo(snapshot)
 		inventory.Supported = append(inventory.Supported, info)
 		if snapshot.Installation.State == domain.AgentInstallationInstalled {
@@ -329,6 +368,7 @@ func readinessInfo(snapshot domain.AgentReadinessSnapshot) Info {
 	}
 	return Info{
 		ID: snapshot.ID, Label: snapshot.Label, AuthStatus: status,
+		BuiltIn:    snapshot.BuiltIn,
 		UsageCount: snapshot.UsageCount, LastUsedAt: snapshot.LastUsedAt,
 	}
 }

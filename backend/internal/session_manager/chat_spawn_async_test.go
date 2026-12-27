@@ -150,6 +150,32 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	}
 }
 
+func TestSpawnAsyncChatNamesTheCallingSessionAsTheBriefsSender(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sender domain.SessionID
+		want   ports.PromptSender
+	}{
+		{name: "an orchestrator's ao spawn", sender: "orchestrator-1", want: ports.PromptSender{SessionID: "orchestrator-1", UserTask: true}},
+		{name: "the user's spawn", want: ports.PromptSender{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, _, _ := newChatManager(t, launcher)
+			m.browserCapabilities = browsersvc.NewAuthority()
+			deferredBackground(m)
+			cfg := asyncChatSpawnConfig("do the thing")
+			cfg.SenderSessionID = tc.sender
+			if _, _, _, err := m.Spawn(context.Background(), cfg); err != nil {
+				t.Fatalf("spawn: %v", err)
+			}
+			if got := launcher.queuedSenders; !slices.Equal(got, []ports.PromptSender{tc.want}) {
+				t.Fatalf("queued brief senders = %+v, want [%+v]", got, tc.want)
+			}
+		})
+	}
+}
+
 // A view can open the session the moment its row exists. That first row must
 // already read as starting: a ready row with no controller looks stopped.
 func TestSpawnAsyncChat_FirstRowIsProvisioning(t *testing.T) {

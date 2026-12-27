@@ -17,11 +17,11 @@ func TestStopAgentsForQuitPreservesResumableSession(t *testing.T) {
 				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 				Activity: domain.Activity{State: state},
 				Metadata: domain.SessionMetadata{
-					WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "tmux-mer-1",
+					WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "pane-mer-1",
 					RuntimeLaunchID: "launch-current", AgentSessionID: "native-thread-1",
 				},
 			}
-			runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+			runtime.aliveByHandle = map[string]bool{"pane-mer-1": true}
 			shells := &fakeShellTerminalCloser{}
 			manager.SetShellTerminalCloser(shells)
 			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
@@ -57,7 +57,7 @@ func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
 			rec: domain.SessionRecord{
 				ID: "mer-tui", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
 				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: before}, UpdatedAt: before,
-				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-tui", Branch: "ao/mer-tui", RuntimeHandleID: "tmux-mer-tui", RuntimeLaunchID: "launch-1"},
+				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-tui", Branch: "ao/mer-tui", RuntimeHandleID: "pane-mer-tui", RuntimeLaunchID: "launch-1"},
 			},
 		},
 		{
@@ -74,7 +74,7 @@ func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
 			st := newFakeStore()
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 			st.sessions[tc.rec.ID] = tc.rec
-			rt := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-tui": true}}
+			rt := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-tui": true}}
 			chat := &recordingLauncher{}
 			var got ports.ActivitySignal
 			var recorded bool

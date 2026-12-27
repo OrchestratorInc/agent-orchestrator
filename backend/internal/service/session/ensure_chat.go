@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -168,6 +169,7 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 type orchestratorV1Marker interface {
 	ListProjects(ctx context.Context) ([]domain.ProjectRecord, error)
 	ConversationForSession(ctx context.Context, session domain.SessionID) (domain.ConversationRecord, error)
+	ConversationActivities(ctx context.Context, conversationID string) ([]domain.ConversationActivity, error)
 	UpsertActivity(ctx context.Context, conversationID, providerTurnID string, activity domain.ConversationActivity, now time.Time) error
 	UnmarkProjectOrchestratorV2(ctx context.Context, id string) (bool, error)
 }
@@ -201,15 +203,41 @@ func (s *Service) MarkOrchestratorsV1(ctx context.Context) {
 func (s *Service) markOrchestratorV1(ctx context.Context, marker orchestratorV1Marker, projectID domain.ProjectID) {
 	unlock := s.lockOrchestratorProject(projectID)
 	defer unlock()
-	existing, err := s.activeOrchestrators(ctx, projectID)
-	if err != nil || len(existing) == 0 {
+	if project, err := s.requireProject(ctx, projectID); err != nil || project.Config.Identity == nil || !project.Config.Identity.V2Marked {
 		return
 	}
-	conversation, err := marker.ConversationForSession(ctx, newestSession(existing).ID)
+	existing, err := s.activeOrchestrators(ctx, projectID)
 	if err != nil {
 		return
 	}
-	if conversation.LatestSequence > 0 {
+	if len(existing) == 0 {
+		// An ended orchestrator keeps its conversation, and an ensure-chat restores it.
+		ended := false
+		if existing, err = s.List(ctx, ListFilter{ProjectID: projectID, Active: &ended, OrchestratorOnly: true}); err != nil {
+			return
+		}
+	}
+	if len(existing) == 0 {
+		if _, err := marker.UnmarkProjectOrchestratorV2(ctx, string(projectID)); err != nil && s.logger != nil {
+			s.logger.Warn("orchestrator mode: clear the V1 → V2 marker", "project", projectID, "err", err)
+		}
+		return
+	}
+	conversation, err := marker.ConversationForSession(ctx, newestSession(existing).ID)
+	if err != nil && !errors.Is(err, domain.ErrNoConversation) {
+		return
+	}
+	if err == nil && conversation.LatestSequence > 0 {
+		activities, err := marker.ConversationActivities(ctx, conversation.ID)
+		if err != nil {
+			return
+		}
+		if latestOrchestratorMarkerIsV1(activities) {
+			if _, err := marker.UnmarkProjectOrchestratorV2(ctx, string(projectID)); err != nil && s.logger != nil {
+				s.logger.Warn("orchestrator mode: clear the V1 → V2 marker", "project", projectID, "err", err)
+			}
+			return
+		}
 		detail, _ := json.Marshal(map[string]string{"event": domain.OrchestratorV1Event})
 		if err := marker.UpsertActivity(ctx, conversation.ID, "", domain.ConversationActivity{
 			ID:             uuid.NewString(),
@@ -317,7 +345,7 @@ func (s *Service) restoreEndedOrchestrator(ctx context.Context, project domain.P
 		return domain.Session{}, false
 	}
 	last := newestSession(sessions)
-	if saved := project.Config.Orchestrator.Harness; saved != "" && last.Harness != saved {
+	if saved := project.Config.Orchestrator.Harness; saved != "" && last.Harness != saved && !s.standsInFor(ctx, last.Harness, saved) {
 		return domain.Session{}, false
 	}
 	if mode != "" && domain.NormalizeSessionMode(last.Mode) != domain.NormalizeSessionMode(mode) {
@@ -484,4 +512,17 @@ func (s *Service) chatHarnessFor(ctx context.Context, project domain.ProjectReco
 		}
 	}
 	return ""
+}
+
+func latestOrchestratorMarkerIsV1(activities []domain.ConversationActivity) bool {
+	for i := len(activities) - 1; i >= 0; i-- {
+		id := activities[i].ProviderItemID
+		if strings.HasPrefix(id, domain.OrchestratorV1ProviderItemID+"@") {
+			return true
+		}
+		if strings.HasPrefix(id, domain.OrchestratorV2ProviderItemID+"@") {
+			return false
+		}
+	}
+	return false
 }

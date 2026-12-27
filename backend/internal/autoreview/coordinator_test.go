@@ -30,7 +30,7 @@ func (f *fakeStore) GetSession(context.Context, domain.SessionID) (domain.Sessio
 	}
 	return f.session, true, nil
 }
-func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (f *fakeStore) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
 	if f.missing {
 		return nil, nil
 	}
