@@ -37,6 +37,8 @@ const chatAttachmentCleanupTimeout = 30 * time.Second
 // only after a successful claim, so a file named by accepted history is never
 // deleted before its session.
 type chatAttachmentLeaseStore interface {
+	HoldChatAttachmentLeases(ctx context.Context, id domain.SessionID, texts []string) ([]string, error)
+	SettleChatAttachmentHolds(ctx context.Context, id domain.SessionID, names []string, accepted bool) error
 	LeaseChatAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
 	LeaseDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
 	ReleaseChatAttachmentLeases(ctx context.Context, id domain.SessionID, names []string, now time.Time) error

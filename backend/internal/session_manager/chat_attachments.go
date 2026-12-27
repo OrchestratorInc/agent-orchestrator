@@ -135,7 +135,7 @@ func (m *Manager) stageAttachments(
 		if name == "" {
 			return nil, errors.Errorf("write attachment %d: could not allocate a unique name", i+1)
 		}
-		if !reused && (draft || (a.Fingerprint != "" && rec.Mode == domain.SessionModeChat)) {
+		if !reused && (draft || a.Fingerprint != "") {
 			if leases, ok := m.chatAttachmentLeases(); ok {
 				lease := leases.LeaseChatAttachment
 				if a.Fingerprint != "" {

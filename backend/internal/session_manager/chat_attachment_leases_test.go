@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -26,6 +27,11 @@ type leaseFixture struct {
 
 func newLeaseFixture(t *testing.T) *leaseFixture {
 	t.Helper()
+	return newLeaseFixtureForMode(t, domain.SessionModeChat)
+}
+
+func newLeaseFixtureForMode(t *testing.T, mode domain.SessionMode) *leaseFixture {
+	t.Helper()
 	ctx := context.Background()
 	f := &leaseFixture{dataDir: t.TempDir(), workspace: t.TempDir(), now: time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)}
 	f.store = sqlitetest.MustOpenAt(t, f.dataDir)
@@ -36,7 +42,7 @@ func newLeaseFixture(t *testing.T) *leaseFixture {
 		ProjectID: "lease",
 		Kind:      domain.KindWorker,
 		Harness:   domain.HarnessClaudeCode,
-		Mode:      domain.SessionModeChat,
+		Mode:      mode,
 		Activity:  domain.Activity{State: domain.ActivityActive, LastActivityAt: f.now},
 		Metadata:  domain.SessionMetadata{Branch: "feat/lease", WorkspacePath: f.workspace},
 		CreatedAt: f.now,
@@ -46,6 +52,9 @@ func newLeaseFixture(t *testing.T) *leaseFixture {
 		t.Fatal(err)
 	}
 	f.id = rec.ID
+	if mode == domain.SessionModeTUI {
+		return f
+	}
 	conv, err := f.store.CreateConversation(ctx, "conv-lease", domain.ConversationScopeSession, "lease", rec.ID, f.now)
 	if err != nil {
 		t.Fatal(err)
@@ -261,4 +270,38 @@ func TestAgentFileLeaseReclaimsOnlyUnacceptedCopies(t *testing.T) {
 	}
 	release(stage())
 	f.requirePresent(t, paths[0], true)
+}
+
+func TestAgentFileTerminalLeaseFollowsPaneAttempt(t *testing.T) {
+	f := newLeaseFixtureForMode(t, domain.SessionModeTUI)
+	ctx := t.Context()
+	for _, outcome := range []string{"refused", "uncertain", "accepted"} {
+		msg := &fakeMessenger{}
+		m := New(Deps{
+			Store: f.store, Workspace: &fakeWorkspace{}, DataDir: f.dataDir,
+			Messenger: msg, Agents: singleAgent{fakeAgent{}}, Clock: func() time.Time { return f.now },
+		})
+		switch outcome {
+		case "refused":
+			m.messenger.SetTerminalMessageEncoder(func(domain.SessionRecord, string) (string, error) {
+				return "", errors.New("no paste")
+			})
+		case "uncertain":
+			msg.err = errors.New("lost result")
+		}
+		files := draftFiles(1)
+		files[0].Fingerprint = outcome
+		refs, err := m.StageAttachments(ctx, f.id, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = m.SendWithDeliveryState(ctx, f.id, "Read "+refs[0], nil, ports.MessageDeliveryOptions{ClientMessageID: outcome})
+		if (err == nil) != (outcome == "accepted") || (len(msg.msgs) == 1) != (outcome != "refused") {
+			t.Fatalf("%s: writes %q, err %v", outcome, msg.msgs, err)
+		}
+		if _, err := m.UpdateAttachmentLeases(ctx, f.id, refs, nil); err != nil {
+			t.Fatal(err)
+		}
+		f.requirePresent(t, refs[0], outcome != "refused")
+	}
 }

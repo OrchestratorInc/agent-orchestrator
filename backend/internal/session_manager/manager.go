@@ -7540,6 +7540,9 @@ func (m *Manager) sendWithConfirmationStop(
 		}
 	}
 
+	// The provider envelope may replace a long message with a pointer.
+	// Keep the original file references for the terminal acceptance check.
+	originalMessage := message
 	if receipt != nil && !options.AuthoredByUser {
 		message = domain.WrapSessionDelivery(receipt.DeliveryID, message)
 	} else if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
@@ -7618,6 +7621,8 @@ func (m *Manager) sendWithConfirmationStop(
 	// terminal gate's lastInputAt.
 	inputBaseline := time.Now()
 	var reserve func(context.Context, domain.SessionRecord) error
+	var terminalLeases chatAttachmentLeaseStore
+	var held []string
 	reserved := false
 	if receipt != nil {
 		reserve = func(writeCtx context.Context, rec domain.SessionRecord) error {
@@ -7631,6 +7636,12 @@ func (m *Manager) sendWithConfirmationStop(
 				return errors.Errorf("reserve terminal file delivery: %w", err)
 			}
 			reserved = true
+			if leases, ok := m.chatAttachmentLeases(); ok {
+				terminalLeases = leases
+				var holdErr error
+				held, holdErr = leases.HoldChatAttachmentLeases(writeCtx, id, []string{originalMessage})
+				return holdErr
+			}
 			return nil
 		}
 		prompt := afterWrite
@@ -7646,6 +7657,15 @@ func (m *Manager) sendWithConfirmationStop(
 		}
 	}
 	outcome, err := m.messenger.DeliverWithReservation(ctx, id, message, reserve, composerBusy, afterWrite)
+	// A terminal has no conversation insert to commit its leases. Once
+	// the write was attempted its files must survive even a lost reply.
+	if len(held) > 0 {
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatAttachmentCleanupTimeout)
+		if settleErr := terminalLeases.SettleChatAttachmentHolds(settleCtx, id, held, outcome == sessionguard.Sent); settleErr != nil {
+			m.logger.Warn("could not settle terminal attachment holds", "sessionID", id, "error", settleErr)
+		}
+		cancel()
+	}
 	if reserved && outcome != sessionguard.Sent {
 		if cancelErr := receipt.Cancel(context.WithoutCancel(ctx)); cancelErr != nil {
 			return "", errors.Join(err, errors.Errorf("release terminal file delivery: %w", cancelErr))
