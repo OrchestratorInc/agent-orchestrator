@@ -208,7 +208,10 @@ describe("orchestratorV2Items", () => {
 			}
 			expect(shown([question, wake, before, joined], [turn("t0"), running])).toEqual(ids([question, joined]));
 			expect(orchestratorV2Items([question, wake, before], [turn("t0"), running], true, [question, wake, before, joined]).at(-1)).toMatchObject({ role: "assistant", text: "" });
-			expect(shown([question, wake, before, joined], [turn("t0"), settled])).toEqual(ids([question, before]));
+			for (const state of ["completed", "interrupted"] as const) {
+				expect(shown([question, wake, before, joined], [turn("t0"), turn("t1", { state, hasEventPrompt: true })])).toEqual(ids([question]));
+			}
+			expect(shown([question, wake, before, joined], [turn("t0"), turn("t1", { state: "failed", hasEventPrompt: true })])).toEqual(ids([question, joined]));
 		});
 
 		it("counts from the first of several answers, and only in the wake they joined", () => {
@@ -230,6 +233,8 @@ describe("orchestratorV2Items", () => {
 			const question = ask("q1", "t1");
 			const after = say("Postgres it is.");
 			expect(shown([wake, before, question, answer("q1"), after], [settled])).toEqual(ids([before, question, after]));
+			const older = ask("q0");
+			expect(shown([older, wake, before, question, answer("q1"), after, answer("q0")], [turn("t0"), settled])).toEqual(ids([older, before, question, after]));
 		});
 
 		it("shows the turn an answer opened, and an answer that was edited, failed or cancelled in its own row", () => {

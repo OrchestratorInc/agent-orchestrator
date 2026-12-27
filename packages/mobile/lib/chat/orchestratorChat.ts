@@ -12,7 +12,7 @@ import { automationOf } from "./automationMessages";
 import { botReplyOf } from "./botMentions";
 import { activityStepLabel } from "../../../shared/chat/activity-summary";
 import { workingPhrase, type WorkingPhrase } from "../../../shared/orchestrator/working-phrase";
-import { answeredQuestionRequestId, answersOwnTurn, isHumanSteer } from "./timelineModel";
+import { answeredQuestionRequestId, isHumanSteer } from "./timelineModel";
 import type { ControllerState, ConversationActivity, ConversationItem, ConversationMessage, ConversationTurn } from "./types";
 
 export const ORCHESTRATOR_MESSAGE_EVENT = "orchestrator_message";
@@ -180,11 +180,15 @@ function isYours(item: ConversationItem): boolean {
 
 const isSpoken = (item: ConversationItem) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "";
 
-/** What each wake said before the user's message joined it, unless it ended with nothing said after: then its last words stay. */
+/** What each wake said before the user joined it, unless a message of theirs did and it ended with nothing said after: then its last words stay. */
 function saidBeforeJoining(items: readonly ConversationItem[], daemonTurns: ReadonlySet<string>, turnById: ReadonlyMap<string, ConversationTurn>): ReadonlySet<ConversationItem> {
-	const joined = new Map<string, { before: ConversationItem[]; answered: boolean }>();
+	const joined = new Map<string, { by: ConversationItem; before: ConversationItem[]; answered: boolean; messaged: boolean }>();
+	const yours = new Set<string>();
 	for (const item of items) {
-		if (item.turnId && daemonTurns.has(item.turnId) && !joined.has(item.turnId) && isHumanSteer(item) && !answersOwnTurn(item, items)) joined.set(item.turnId, { before: [], answered: false });
+		if (!item.turnId || !daemonTurns.has(item.turnId)) continue;
+		// An answer given once the turn was already theirs, as after its own question, changes nothing.
+		if (!joined.has(item.turnId) && isHumanSteer(item) && !(yours.has(item.turnId) && answeredQuestionRequestId(item))) joined.set(item.turnId, { by: item, before: [], answered: false, messaged: false });
+		if (isYours(item)) yours.add(item.turnId);
 	}
 	const hidden = new Set<ConversationItem>();
 	if (!joined.size) return hidden;
@@ -192,13 +196,15 @@ function saidBeforeJoining(items: readonly ConversationItem[], daemonTurns: Read
 	for (const item of items) {
 		const turn = item.turnId ? joined.get(item.turnId) : undefined;
 		if (!turn) continue;
-		if (isHumanSteer(item) && !answersOwnTurn(item, items)) reached.add(item.turnId!);
-		else if (reached.has(item.turnId!)) turn.answered ||= (isSpoken(item) && !isDigestReply(item)) || isOrchestratorMessage(item);
+		if (isHumanSteer(item)) {
+			if (item === turn.by) reached.add(item.turnId!);
+			turn.messaged ||= !answeredQuestionRequestId(item);
+		} else if (reached.has(item.turnId!)) turn.answered ||= (isSpoken(item) && !isDigestReply(item)) || isOrchestratorMessage(item);
 		else if (isSpoken(item)) turn.before.push(item);
 	}
-	for (const [turnId, { before, answered }] of joined) {
+	for (const [turnId, { before, answered, messaged }] of joined) {
 		const ended = !["queued", "running"].includes(turnById.get(turnId)?.state ?? "running");
-		const kept = ended && !answered ? before.findLast((item) => !isDigestReply(item)) : undefined;
+		const kept = ended && messaged && !answered ? before.findLast((item) => !isDigestReply(item)) : undefined;
 		for (const item of before) if (item !== kept) hidden.add(item);
 	}
 	return hidden;

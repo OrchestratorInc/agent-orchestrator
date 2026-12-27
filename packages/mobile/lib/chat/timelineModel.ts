@@ -90,12 +90,6 @@ export function answeredQuestionRequestId(item: ConversationItem): string | unde
 	return clientMessageId.slice(INPUT_ANSWER_PREFIX.length).replace(/^retry:\d+:/, "");
 }
 
-/** An answer to a question the same turn asked: it carries that turn on, rather than joining it from outside. */
-export function answersOwnTurn(item: ConversationItem, items: readonly ConversationItem[]): boolean {
-	const answers = answeredQuestionRequestId(item);
-	return answers !== undefined && items.some((other) => other.kind === "activity" && other.activityKind === "user_input" && other.requestId === answers && other.turnId === item.turnId);
-}
-
 /** Request ids of the questions whose answer still waits in the queue behind the running turn. */
 export function queuedAnswerRequestIds(snapshot: ConversationSnapshot, openingTurnId?: string): Set<string> {
 	return new Set(queuedConversationMessages(snapshot, openingTurnId).flatMap(({ message }) => answeredQuestionRequestId(message) ?? []));

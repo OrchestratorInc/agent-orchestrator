@@ -263,7 +263,7 @@ import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motio
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
-import { accountFailure, daemonTurnIds, isHumanSteer, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
+import { accountFailure, daemonTurnIds, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -5806,10 +5806,18 @@ export function Timeline({
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
-		// An answer drawn only under its question still joined its turn: kept until what a wake shows is decided.
+		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot) : undefined;
+		// An answer drawn only under its question still opened its turn, or made a wake the user's: that one is kept until what the wake shows is decided.
 		const waiting = queuedTurnIds(snapshot);
 		const loaded = new Set(timelineItems.map((item) => item.id));
-		const underQuestion = hideWakeTurns ? snapshot.items.filter((item) => answeredQuestionRequestId(item) && !loaded.has(item.id) && !(item.turnId && waiting.has(item.turnId))) : [];
+		const given = hideWakeTurns ? snapshot.items.filter((item) => answeredQuestionRequestId(item) && !loaded.has(item.id) && !(item.turnId && waiting.has(item.turnId))) : [];
+		const running = new Set(controllerStopped ? [] : snapshot.turns.filter((turn) => turn.state === "running").map((turn) => turn.id));
+		const underQuestion = given.filter((item) => {
+			if (item.kind === "message") return true;
+			if (!item.turnId || !daemonTurns?.has(item.turnId)) return false;
+			const turnItems = snapshot.items.filter((other) => other.turnId === item.turnId);
+			return joiningAnswer(turnItems) === item && (running.has(item.turnId) || saidAfter(turnItems, item.sequence));
+		});
 		const answers = new Set(underQuestion.map((item) => item.id));
 		const known = underQuestion.length > 0 ? withAnswers(timelineItems, underQuestion) : timelineItems;
 		const unqueued = queuedInline ? known.map((item) => item.kind === "message" && item.delivery === "queued" ? { ...item, delivery: undefined } : item) : known;
@@ -5840,7 +5848,6 @@ export function Timeline({
 			.map((group) => group.items.some(startsRoutine) ? { ...group, items: group.items.filter((item) => !startsRoutine(item)) } : group)
 			.filter((group) => group.live || group.items.length > 0);
 		const every = drawn;
-		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot) : undefined;
 		// The user waits for their newest message, so a queued one says so rather than the turn before it.
 		const nextPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
 			(group.turnId?.startsWith("local:") || snapshot.turns.some((turn) => turn.id === group.turnId && turn.state === "queued"))) : undefined;
@@ -5850,14 +5857,17 @@ export function Timeline({
 			const chain = new Set<string>();
 			let first = group.turnId;
 			for (let id = first; id && !chain.has(id); id = retried.get(id)) { chain.add(id); first = id; }
-			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : group.items, Boolean(first && daemonTurns?.has(first))];
+			const since = given.filter((item) => item.turnId === group.turnId && item.sequence >= group.anchor && !answers.has(item.id));
+			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : withAnswers(group.items, since), Boolean(first && daemonTurns?.has(first))];
 		};
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
 				const ruled = shownWakeItems(group.items, group.outcome, daemonTurns);
 				const items = ruled.some((item) => answers.has(item.id)) ? ruled.filter((item) => !answers.has(item.id)) : ruled;
 				const awaited = group === nextPrompt || (group.live && !nextPrompt && userAwaits(...awaitedWork(group)));
-				const turn = group === nextPrompt ? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt } : group;
+				const answered = group.live && group.turnId !== undefined && daemonTurns.has(group.turnId) && group.items.length > 0 &&
+					given.some((item) => item.turnId === group.turnId && item.sequence > group.items.at(-1)!.sequence);
+				const turn = group === nextPrompt ? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt } : answered ? { ...group, answered } : group;
 				if (items === group.items) return [awaited ? { ...turn, awaited } : turn];
 				return items.length > 0 || awaited ? [{ ...turn, awaited, items: [...items] }] : [];
 			})
@@ -8530,7 +8540,7 @@ const TurnGroup = memo(function TurnGroup({
 	const typing = Boolean(quiet && tailIsReply && tailItem?.kind === "message" && tailItem.streaming && !rendersNothing(tail!));
 	const showsLiveRow = Boolean(group.live) && (!quiet || typing || Boolean(group.liveStartupLabel || group.liveProviderFailure));
 	const planStep = group.live && !quiet ? group.plan?.steps.find((step) => step.status === "in_progress")?.text?.trim() || undefined : undefined;
-	const replyReplacesStatus = !quiet && bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
+	const replyReplacesStatus = !quiet && !group.answered && bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
 		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
@@ -9217,6 +9227,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		a.turnId === b.turnId &&
 		a.live === b.live &&
 		a.awaited === b.awaited &&
+		a.answered === b.answered &&
 		a.switchReplacesOutcome === b.switchReplacesOutcome &&
 		a.switchPending === b.switchPending &&
 		sameContent(a.responseSwitch, b.responseSwitch) &&
@@ -9549,6 +9560,8 @@ type TimelineGroup = {
 	items: ConversationItem[];
 	/** Orchestrator V2: the user waits for this live turn, so it shows its work. */
 	awaited?: boolean;
+	/** The user answered an earlier question after the last thing this live wake said. */
+	answered?: boolean;
 	outcome?: {
 		/**
 		 * `unknown`: the controller stopped while the turn ran, so nothing reported how it ended.
