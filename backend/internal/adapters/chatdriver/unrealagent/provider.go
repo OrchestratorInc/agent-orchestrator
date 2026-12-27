@@ -59,6 +59,8 @@ type activeTurnState struct {
 	ProviderTurnID string `json:"providerTurnId"`
 	MessageID      string `json:"messageId"`
 	Failed         bool   `json:"failed,omitempty"`
+	stored         bool
+	requested      bool
 }
 
 type providerRuntime struct {
@@ -91,6 +93,8 @@ type turnClient struct {
 func (client turnClient) Respond(ctx context.Context, request llm.Request, options llm.RequestOptions) (llm.Response, error) {
 	if !client.runtime.turnRunning() {
 		<-ctx.Done()
+	}
+	if ctx.Err() != nil {
 		return llm.Response{}, ctx.Err()
 	}
 	response, err := client.providerClient.Respond(ctx, request, options)
@@ -404,6 +408,7 @@ func (runtime *providerRuntime) startCoordinator() error {
 	done := make(chan error, 1)
 	runtime.mu.Lock()
 	runtime.inputs, runtime.done, runtime.cancel, runtime.seenInputs = inputs, done, cancel, seenInputs
+	_, runtime.active.stored = seenInputs[runtime.active.MessageID]
 	runtime.mu.Unlock()
 	go func() { done <- current.Run(runCtx) }()
 	return nil
@@ -427,6 +432,17 @@ func (runtime *providerRuntime) observe(id session.ID, item sessionstore.Item) {
 		return
 	}
 	switch item.Kind {
+	case sessionstore.ItemInput:
+		if input, ok := item.Data.(inbox.Input); ok {
+			runtime.mu.Lock()
+			runtime.active.stored = runtime.active.stored || string(input.ID) == runtime.active.MessageID
+			runtime.mu.Unlock()
+		}
+	case sessionstore.ItemTurn:
+		// The coordinator cancels its previous request before it stores the next one.
+		runtime.mu.Lock()
+		runtime.active.requested = runtime.active.stored
+		runtime.mu.Unlock()
 	case sessionstore.ItemModelResponse:
 		stored, ok := item.Data.(sessionstore.ModelResponse)
 		if !ok {
@@ -542,7 +558,7 @@ func (runtime *providerRuntime) failedTurn() string {
 func (runtime *providerRuntime) turnRunning() bool {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	return runtime.active.ProviderTurnID != "" && !runtime.active.Failed
+	return runtime.active.requested && !runtime.active.Failed
 }
 
 func (runtime *providerRuntime) observeToolStatus(turnID string, status sessionstore.ToolCallStatus) {

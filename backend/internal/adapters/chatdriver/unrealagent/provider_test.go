@@ -215,16 +215,16 @@ func (client *failOnceClient) Respond(ctx context.Context, request llm.Request, 
 }
 
 func TestProviderSettlesFailedModelRequestAndKeepsServing(t *testing.T) {
-	t.Run("no tools", func(t *testing.T) { testProviderSettlesFailedModelRequest(t, nil) })
-	t.Run("command still running", func(t *testing.T) {
-		testProviderSettlesFailedModelRequest(t, []llm.Item{
-			{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "slow", Name: tool.BashName, Arguments: `{"command":"echo $$ > slow.pid; sleep 60"}`}},
-			{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "quick", Name: tool.BashName, Arguments: `{"command":"true"}`}},
-		})
-	})
+	tools := []llm.Item{
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "slow", Name: tool.BashName, Arguments: `{"command":"echo $$ > slow.pid; sleep 60"}`}},
+		{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "quick", Name: tool.BashName, Arguments: `{"command":"true"}`}},
+	}
+	t.Run("no tools", func(t *testing.T) { testProviderSettlesFailedModelRequest(t, nil, 100*time.Millisecond) })
+	t.Run("command still running", func(t *testing.T) { testProviderSettlesFailedModelRequest(t, tools, 100*time.Millisecond) })
+	t.Run("next message at once", func(t *testing.T) { testProviderSettlesFailedModelRequest(t, tools, 0) })
 }
 
-func testProviderSettlesFailedModelRequest(t *testing.T, tools []llm.Item) {
+func testProviderSettlesFailedModelRequest(t *testing.T, tools []llm.Item, idle time.Duration) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	inputReader, inputWriter := io.Pipe()
@@ -297,7 +297,7 @@ func testProviderSettlesFailedModelRequest(t *testing.T, tools []llm.Item) {
 	select {
 	case <-client.request:
 		t.Fatal("the model was called with no active turn")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(idle):
 	}
 	if state, failure = runTurn("turn-2"); state != domain.TurnStateCompleted || failure != "" {
 		t.Fatalf("second turn = (%q, %q), want a completed turn", state, failure)
