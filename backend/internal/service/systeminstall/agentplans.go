@@ -437,7 +437,7 @@ func (s requestPlanner) planKiroInstall() Plan {
 func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Plan {
 	if operation == AgentOperationUpdate && plan.Target == TargetNeovate {
 		plan.Unsupported, plan.Command = true, nil
-		plan.Reason = "Orchestrator supports Neovate Code 0.28.5 only. Reinstall it to get that version back."
+		plan.Reason = "Orchestrator supports Neovate Code 0.28.5 only. To get that version back, run: npm install -g @neovate/code@0.28.5"
 		return plan
 	}
 	if operation == AgentOperationUpdate && plan.Method == "npm" && (plan.daemonRuntimeRejected || plan.daemonPrefixRejected) {
