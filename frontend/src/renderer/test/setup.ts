@@ -376,6 +376,7 @@ if (typeof window !== "undefined") {
 		},
 		artifactSnapshot: {
 			request: async () => false,
+			discard: async () => undefined,
 		},
 		daemon: {
 			getStatus: async () => ({ state: "stopped" }),

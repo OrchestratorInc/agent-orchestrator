@@ -123,6 +123,17 @@ export function parseArtifactSnapshotJob(value: unknown): ArtifactSnapshotJob | 
 	};
 }
 
+/** The file `value` names, whatever its version, or undefined when it names none. */
+export function parseArtifactSnapshotFile(value: unknown): Pick<ArtifactSnapshotJob, "sessionId" | "path" | "hostId" | "cloud"> | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { sessionId, path, hostId, cloud } = value as Record<string, unknown>;
+	const text = (field: unknown): field is string => typeof field === "string" && field !== "" && field.length <= MAX_FIELD;
+	if (!text(sessionId) || !text(path) || (hostId !== undefined && !text(hostId))) return undefined;
+	const orgId = (cloud as { orgId?: unknown } | undefined)?.orgId;
+	if (cloud !== undefined && !text(orgId)) return undefined;
+	return { sessionId, path, hostId, cloud: text(orgId) ? { orgId } : undefined };
+}
+
 /** The URL a card loads the job's cached image from. Main answers 404 when it is not cached yet. */
 export function artifactSnapshotUrl(identity: ArtifactSnapshotIdentity): string {
 	const params = new URLSearchParams({ s: identity.sessionId, p: identity.path, u: identity.updatedAt, t: identity.theme, y: identity.styleTheme });
