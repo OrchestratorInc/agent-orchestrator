@@ -8,7 +8,7 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { cn } from "../../lib/utils";
-import { artifactCommentsHost } from "../../stores/artifact-comments-store";
+import { artifactCommentsHost, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { useUiStore } from "../../stores/ui-store";
 import {
 	ArtifactNotesCards,
@@ -60,7 +60,7 @@ export function sendErrorMessage(error: unknown, t: TFunction): string {
 }
 
 // Kept per session while the app runs: closing the preview or leaving full screen keeps the text.
-type FailedMessage = { text: string; ids: ReadonlySet<string> };
+type FailedMessage = { text: string; restored?: boolean; ids: ReadonlySet<string> };
 type DockDraft = { text: string; status: "idle" | "sending" | "sent" } | { text: string; status: "error"; error: string; uncertain?: boolean; failed?: FailedMessage };
 const emptyDraft: DockDraft = { text: "", status: "idle" };
 const useDockDrafts = create<Record<string, DockDraft>>(() => ({}));
@@ -94,11 +94,12 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 	const sendable = notes.some((entry) => entry.notes.some((note) => !held.has(note.id)));
 	const retryIds = failure?.failed?.ids;
 	const hasFailedNotes = retryIds && notes.some((entry) => entry.notes.some((note) => retryIds.has(note.id)));
-	const alert = failure?.failed && !failure.failed.text && !hasFailedNotes ? undefined : failure;
+	const alert = failure?.failed && (!failure.failed.text || failure.failed.restored) && !hasFailedNotes ? undefined : failure;
 	const failed = alert?.failed;
+	const inInput = failed?.restored === true && failed.text === text;
 	const discard = () => {
 		if (alert?.uncertain && failed && hasFailedNotes) {
-			saveDraft({ ...alert, failed: { ...failed, text: "" } });
+			saveDraft({ ...alert, text: inInput ? "" : text, failed: { ids: failed.ids, text: "" } });
 		} else {
 			saveDraft({ status: "idle", text });
 		}
@@ -108,38 +109,58 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 		if (currentDraft() !== draft || (!retry && !canSend)) return;
 		const submitted = retry?.text ?? text;
 		const typed = submitted.trim();
-		const available = retry?.ids ?? new Set(notes.flatMap((entry) => entry.notes.map((note) => note.id)));
+		const available = retry?.ids ?? new Set(notes.flatMap((entry) => entry.notes.filter((note) => !held.has(note.id)).map((note) => note.id)));
+		const noProgress = (error: string) => {
+			const current = currentDraft().text;
+			const warning = retry && alert?.uncertain ? t("artifactComments.local.maybeSent") : undefined;
+			saveDraft({ text: current, status: "error", failed: retry, uncertain: Boolean(warning), error: warning ? `${warning} ${error}` : error });
+		};
 		const carried = takeSessionArtifactComments(sessionId, hostId, typed, maxBytes, heldArtifactNoteIds(sessionId, hostId), undefined, available);
 		const message = carried?.text ?? typed;
 		if (maxBytes !== undefined && utf8.encode(message).length > maxBytes) {
-			saveDraft({ text, status: "error", error: t("artifactComments.dock.tooLong"), failed: retry });
+			noProgress(t("artifactComments.dock.tooLong"));
 			return;
 		}
-		saveDraft({ status: "sending", text: retry ? text : "" });
+		saveDraft({ status: "sending", text: retry && !inInput ? text : "" });
 		try {
 			if (message) {
 				await send(message);
 			} else {
 				const sent = await sendLongArtifactNotes({ ids: available, held: heldArtifactNoteIds(sessionId, hostId), hostId, maxBytes, send, sessionId });
 				if (sent.length === 0) {
-					saveDraft({ text: currentDraft().text, status: "error", error: t("artifactComments.local.tooLong") });
+					noProgress(t("artifactComments.local.tooLong"));
 					return;
 				}
 			}
 			if (carried) settleCarriedArtifactComments(carried);
 			const current = currentDraft().text;
-			const settled: DockDraft = { text: current, status: current ? "idle" : "sent" };
+			if (retry && alert) {
+				const remaining = new Set(Object.values(useArtifactCommentsStore.getState().pending)
+					.flatMap((entry) => entry.comments.filter((note) => retry.ids.has(note.id)).map((note) => note.id)));
+				if (remaining.size > 0) {
+					saveDraft({ ...alert, text: current, failed: { ids: remaining, text: "" } });
+					return;
+				}
+			}
+			const settled: DockDraft = { text: current, status: "sent" };
 			saveDraft(settled);
-			setAccepted(current ? undefined : settled);
+			setAccepted(settled);
 		} catch (sendError) {
 			if (carried) releaseCarriedArtifactComments(carried);
 			const current = currentDraft().text;
 			const error = carried || !typed ? sendErrorMessage(sendError, t) : apiErrorMessage(sendError, t("remote.sendFailed"));
 			const ids = carried ? new Set(carried.ids) : typed ? new Set<string>() : available;
-			const failed = retry ?? (current ? { text: submitted, ids } : undefined);
 			const uncertain = sendError instanceof MaybeSentError || cloudMaybeSent(sendError);
 			const priorWarning = retry && alert?.uncertain ? alert : undefined;
-			saveDraft({ status: "error", text: failed ? current : submitted, error: priorWarning?.error ?? error, failed, uncertain: uncertain || Boolean(priorWarning) });
+			const restored = !current && (retry ? inInput : uncertain && ids.size > 0);
+			const recovery = retry || current || restored ? { text: submitted, ids: retry?.ids ?? ids, restored } : undefined;
+			saveDraft({
+				status: "error",
+				text: restored || !recovery ? submitted : current,
+				error: priorWarning?.error ?? error,
+				failed: recovery,
+				uncertain: uncertain || Boolean(priorWarning),
+			});
 		}
 	};
 	return (
@@ -185,7 +206,7 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 					<p className="text-error">{alert.error}</p>
 					{failed ? (
 						<>
-							<p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-foreground">{failed.text}</p>
+							{!inInput && failed.text ? <p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-foreground">{failed.text}</p> : null}
 							<div className="flex gap-2">
 								<Button onClick={() => void submit(failed)} size="xs" type="button" variant="secondary">{t("artifactComments.retry")}</Button>
 								{failed.text || !alert.uncertain ? <Button onClick={discard} size="xs" type="button" variant="ghost">{t("files.discardChanges")}</Button> : null}

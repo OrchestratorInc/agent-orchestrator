@@ -29,25 +29,65 @@ describe("ArtifactChatDock", () => {
 	beforeEach(seed);
 	afterEach(() => useArtifactCommentsStore.setState({ pending: {}, sending: [] }));
 
-	it("puts the notes back after a send with no answer, saying they may have reached the agent", async () => {
+	it("blocks ordinary sends of uncertain comments until retry or removal", async () => {
 		const send = vi.fn(async (_message: string) => { throw new MaybeSentError("failed"); });
 		render(<Dock send={send} />);
-		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("They may have reached the agent already: check the session's chat before sending them again.");
-		expect(screen.getByTestId("artifact-notes-card")).toHaveTextContent("plan.md");
+		const input = screen.getByRole("textbox");
+		await userEvent.type(input, "Review this{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		expect(input).toHaveValue("Review this");
+		await userEvent.keyboard("{Enter}");
+		expect(send).toHaveBeenCalledOnce();
+		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Remove all annotations" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+		await userEvent.clear(input);
 	});
 
-	it("warns that a Cloud send with no answer or a server error may have arrived, not one Cloud refused", async () => {
+	it("distinguishes a Cloud refusal from an uncertain send and requires explicit retries", async () => {
 		const send = vi.fn<(message: string) => Promise<void>>()
+			.mockRejectedValueOnce(new CloudCpError("Session is archived", { status: 409 }))
 			.mockRejectedValueOnce(new CloudCpError("Network down", { status: 0 }))
 			.mockRejectedValueOnce(new CloudCpError("Bad gateway", { status: 502 }))
-			.mockRejectedValueOnce(new CloudCpError("Session is archived", { status: 409 }));
+			.mockResolvedValue(undefined);
 		render(<Dock send={send} />);
-		for (const said of ["They may have reached the agent already", "They may have reached the agent already", "Session is archived"]) {
-			await userEvent.click(screen.getByRole("button", { name: "Send message" }));
-			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(said));
+		const submit = screen.getByRole("button", { name: "Send message" });
+		await userEvent.click(submit);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Session is archived");
+		await userEvent.click(submit);
+		for (let attempt = 0; attempt < 2; attempt++) {
+			expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+			expect(submit).toBeDisabled();
+			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		}
-		expect(send).toHaveBeenCalledTimes(3);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("keeps the remaining uncertain note through a partial retry and one that makes no progress", async () => {
+		const first = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+		const store = useArtifactCommentsStore.getState();
+		store.add(KEY, { sessionId: "sess-dock", name: "plan.md", path: "plan.md" }, { place: { kind: "file" }, feedback: "Check title" });
+		const view = render(<Dock maxBytes={4096} send={send} />);
+		await userEvent.type(screen.getByRole("textbox"), "Review this{Enter}Follow up");
+		await act(async () => first.reject(new MaybeSentError("No answer")));
+		act(() => store.update(KEY, "n1", "x".repeat(5000)));
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.comments.map((note) => note.id)).toEqual(["n1"]);
+		expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		view.rerender(<Dock maxBytes={10} send={send} />);
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+		view.rerender(<Dock maxBytes={4096} send={send} />);
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("artifact-notes-card")).not.toBeInTheDocument();
+		expect(send.mock.calls.slice(2).every(([message]) => !/Review this|Check title|Follow up/.test(message))).toBe(true);
+		expect(screen.getByRole("textbox")).toHaveValue("Follow up");
+		await userEvent.clear(screen.getByRole("textbox"));
 	});
 
 	it("sends a note too long for one message as several", async () => {
@@ -90,7 +130,7 @@ describe("ArtifactChatDock", () => {
 		const first = Promise.withResolvers<void>();
 		const retry = Promise.withResolvers<void>();
 		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
-		render(<Dock send={send} />);
+		render(<Dock send={send} onOpenSession={vi.fn()} />);
 		const input = screen.getByRole("textbox", { name: "Message the agent…" });
 		await userEvent.type(input, "Update the plan{Enter}");
 		expect(input).toHaveValue("");
@@ -111,6 +151,7 @@ describe("ArtifactChatDock", () => {
 		await userEvent.type(input, " follow up");
 		await act(async () => retry.resolve());
 		expect(input).toHaveValue("Next draft! follow up");
+		expect(screen.getByRole("button", { name: "Open in session" })).toBeInTheDocument();
 		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
 		await userEvent.clear(input);
 	});
