@@ -165,3 +165,69 @@ it.each([true, false])("withholds the previous list until picker discovery recov
 	page.unmount();
 	client.clear();
 });
+
+it("retries discovery once per picker opening and shares that attempt with manual retry", async () => {
+	const retry = Promise.withResolvers<never>();
+	const list = cp.client.listUserProviderConnections.mockRejectedValueOnce(new Error("offline"))
+		.mockReturnValueOnce(retry.promise).mockResolvedValueOnce({ providerConnections: [] });
+	const models = cp.client.listUserAgentModels.mockResolvedValue({ models: [{ id: "resolved", displayName: "Resolved" }] });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const page = renderHook((open) => {
+		const options = useCloudAgentCatalogOptions("org", open);
+		const first = useQuery({ ...options("codex")!, enabled: open });
+		const second = useQuery({ ...options("agy")!, enabled: open });
+		return { first, second };
+	}, {
+		initialProps: false,
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(page.result.current.first.data?.refreshError).toBeTruthy());
+	// The picker must bound an explicit retry even if the global policy retries.
+	client.setDefaultOptions({ queries: { retry: 3, retryDelay: 0 } });
+	const manual = page.result.current.first.refetch;
+	page.rerender(true);
+	expect(list).toHaveBeenCalledTimes(2);
+	let request!: Promise<unknown>;
+	act(() => { request = manual({ cancelRefetch: false }); });
+	page.rerender(true);
+	expect(list).toHaveBeenCalledTimes(2);
+	await act(async () => {
+		retry.reject(new Error("still offline"));
+		await expect(request).resolves.toMatchObject({ isError: false });
+	});
+	await waitFor(() => expect(page.result.current.second.data?.refreshError).toBeTruthy());
+	expect(models).not.toHaveBeenCalled();
+	expect(list).toHaveBeenCalledTimes(2);
+	page.rerender(false);
+	page.rerender(true);
+	await waitFor(() => expect(page.result.current.first.data?.models[0]?.id).toBe("resolved"));
+	expect(list).toHaveBeenCalledTimes(3);
+	expect(models).toHaveBeenCalledTimes(2);
+	page.unmount();
+	client.clear();
+});
+
+it("drops a late discovery retry after a desktop account switch on the same Cloud URL", async () => {
+	const old = Promise.withResolvers<ReturnType<typeof connections>>();
+	const list = cp.client.listUserProviderConnections.mockRejectedValueOnce(new Error("offline"))
+		.mockReturnValueOnce(old.promise).mockResolvedValueOnce(connections("second"));
+	const models = cp.client.listUserAgentModels.mockResolvedValue({ models: [{ id: "second", displayName: "Second" }] });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const page = renderHook((open) => useQuery({ ...useCloudAgentCatalogOptions("org", open)("codex")!, enabled: open }), {
+		initialProps: false,
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(page.result.current.data?.refreshError).toBeTruthy());
+	page.rerender(true);
+	expect(list).toHaveBeenCalledTimes(2);
+	cp.userId = "b";
+	page.rerender(true);
+	await waitFor(() => expect(page.result.current.data?.models[0]?.id).toBe("second"));
+	expect(list.mock.calls[1][0].signal.aborted).toBe(true);
+	await act(async () => old.resolve(connections("late-a")));
+	expect(client.getQueryData(providerConnectionsKey(cp.baseUrl, "b"))).toEqual(connections("second").providerConnections);
+	expect(models).toHaveBeenCalledOnce();
+	expect(list).toHaveBeenCalledTimes(3);
+	page.unmount();
+	client.clear();
+});

@@ -1,14 +1,14 @@
-import { focusManager, queryOptions, skipToken, useQueries, useQuery, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { focusManager, queryOptions, skipToken, useQueries, useQuery, useQueryClient, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
 import { appI18n } from "../i18n";
 import { cloudModelLabel } from "../lib/agent-model-choices";
 import { CLOUD_AGENT_PROVIDERS, CLOUD_CATALOG_HARNESSES } from "../lib/cloud-agents";
 import type { CloudCpAgentProvider, CloudCpClient, CloudCpProviderConnection } from "../lib/cloud-cp";
 import type { AgentModelCatalog } from "./useAgentModelsQuery";
 import { cloudModelCatalogGap, type CloudModelCatalog, type CloudModelCatalogGap } from "../lib/cloud-model-catalog";
-import { useCloudModelClient } from "./useCloudModelClient";
+import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
-import { useProviderConnections } from "./useProviderConnections";
+import { providerConnectionsOptions, useProviderConnections } from "./useProviderConnections";
 
 /** Every Cloud model list query starts with this. */
 export const CLOUD_MODEL_CATALOG_QUERY = "cloud-agent-models";
@@ -140,9 +140,22 @@ export function unavailableCloudModels(agent: string, catalog: CloudModelCatalog
  * Undefined without an organization (not a Cloud task) or for an agent Cloud
  * lists no models for.
  */
-export function useCloudAgentCatalogOptions(orgId: string | undefined) {
-	const { client, baseUrl, userId } = useCloudModelClient();
-	const { data, isError, refetch } = useProviderConnections();
+export function useCloudAgentCatalogOptions(orgId: string | undefined, open = false) {
+	const { client, baseUrl, userId, ready } = useCloudCp(Boolean(orgId), { bindAccount: true });
+	const { data, isError } = useProviderConnections(Boolean(orgId));
+	const cache = useQueryClient();
+	// Reopening and manual retry share one account-bound request, even
+	// when several harnesses show the same discovery failure.
+	const retryDiscovery = useCallback(async () => {
+		if (!orgId || !ready || data || !isError) return;
+		await cache.prefetchQuery({ ...providerConnectionsOptions(client, baseUrl, userId), retry: false });
+	}, [baseUrl, cache, client, data, isError, orgId, ready, userId]);
+	const wasOpen = useRef(open);
+	useEffect(() => {
+		if (open && !wasOpen.current) void retryDiscovery();
+		wasOpen.current = open;
+	}, [open, retryDiscovery]);
+
 	return useCallback((agent: string) => {
 		if (!orgId || !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent)) return undefined;
 		// Unknown credentials must never read a cached no-default list. Surface
@@ -152,7 +165,7 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined) {
 			return {
 				queryKey: ["cloud-model-discovery", baseUrl, userId, isError],
 				queryFn: isError ? async (): Promise<CloudModelCatalog> => {
-					await refetch({ cancelRefetch: false });
+					await retryDiscovery();
 					return { models: [] };
 				} : skipToken,
 				initialData: isError ? { models: [] } : undefined,
@@ -171,7 +184,7 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined) {
 				return { ...listed, models: [...listed.models, ...unavailableCloudModels(agent, catalog)] };
 			},
 		};
-	}, [baseUrl, client, data, isError, orgId, refetch, userId]);
+	}, [baseUrl, client, data, isError, orgId, retryDiscovery, userId]);
 }
 
 /**
@@ -183,7 +196,7 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined) {
  * focus and while still the release list stays with the pickers showing them.
  */
 export function useWarmCloudModelCatalogs(enabled = true): void {
-	const { client, baseUrl, userId, ready } = useCloudModelClient(enabled);
+	const { client, baseUrl, userId, ready } = useCloudCp(enabled, { bindAccount: true });
 	const { org } = useCloudOrg(enabled);
 	const connections = useProviderConnections(enabled);
 	const orgId = org?.id;
@@ -231,7 +244,7 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 	/** Reads the list again this long after it is first asked, once per entry. */
 	readAgainAfterMs?: readonly number[];
 }): CloudModelCatalogState {
-	const { client, baseUrl, userId } = useCloudModelClient();
+	const { client, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const connections = useProviderConnections();
 	const supported = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent);
 	const active = enabled && supported && Boolean(orgId);
