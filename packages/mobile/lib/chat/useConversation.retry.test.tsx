@@ -135,8 +135,9 @@ it("keeps the staged photo if the chat closes after the miss while storage reads
 	expect(conversation.pendingSends).toMatchObject([{ id: "original", text: stagedText, restored: true }]);
 });
 
-it("restores only the replacement if the chat reopens while its caption is being saved", async () => {
+it.each(["saved", "memory"] as const)("restores only the replacement if the chat reopens while its caption is being saved (%s original)", async (original) => {
 	await mountWithFailedSend({ id: "original", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true });
+	if (original === "memory") stored.delete(key);
 	let finish!: () => void;
 	const wait = new Promise<void>((resolve) => { finish = resolve; });
 	storage.setItem.mockImplementationOnce(async (name, value) => { await wait; stored.set(name, value); });
@@ -214,11 +215,12 @@ it("does not repeat a caption already received with the photo", async () => {
 	await mountWithFailedSend({ id: "arrived", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
 	await act(async () => { expect(await conversation.send("Look at this")).toBe("arrived"); });
 	expect(posts("/messages")).toEqual([]);
-	expect(conversation.pendingSends).toEqual([]);
+	expect(conversation.pendingSends).toMatchObject([{ id: "arrived" }]);
 	expect(request.mock.calls.some(([, path]) => path.includes("/qa-session/conversation?"))).toBe(true);
 	expect(JSON.parse(stored.get(key)!)).toMatchObject({ id: "arrived" });
 	await act(async () => { await conversation.acknowledgeSend("arrived"); });
 	expect(stored.has(key)).toBe(false);
+	expect(conversation.pendingSends).toEqual([]);
 });
 
 it("keeps the original when delivery is uncertain and the composer no longer has the photo", async () => {
@@ -252,6 +254,9 @@ it("does not send the same message twice when the machine already has it", async
 	expect(posts("/attachments")).toEqual([]);
 	expect(posts("/messages")).toEqual([]);
 	expect(JSON.parse(stored.get(key)!)).toMatchObject({ id });
+	storage.removeItem.mockRejectedValueOnce(new Error("storage full"));
+	await act(async () => { await expect(conversation.acknowledgeSend(id)).rejects.toThrow("storage full"); });
+	await act(async () => { expect(await conversation.send("Look at this", images)).toBe(id); });
 	await act(async () => renderer!.unmount());
 	await act(async () => { renderer = create(<Harness />); });
 	await act(async () => { expect(await conversation.send("Look at this", images)).toBe(id); });

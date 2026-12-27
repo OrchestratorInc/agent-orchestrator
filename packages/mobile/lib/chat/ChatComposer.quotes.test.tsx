@@ -202,6 +202,28 @@ it("removes only the photo delivered by Retry after reopening the chat", async (
 	expect(renderer.root.findAllByProps({ accessibilityLabel: "Remove second.png" })).toHaveLength(1);
 });
 
+it("keeps the newer saved draft when a photo finishes in an earlier composer", async () => {
+	vi.useFakeTimers();
+	const stored = new Map<string, string>();
+	storage.getItem.mockImplementation(async (key) => stored.get(key) ?? null);
+	storage.setItem.mockImplementation(async (key, value) => { stored.set(key, value); });
+	storage.removeItem.mockImplementation(async (key) => { stored.delete(key); });
+	let finish!: (id: string) => void;
+	const p = { ...props(), machine: "phone", sessionId: "reopen", onSend: () => new Promise<string>((resolve) => { finish = resolve; }) };
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	act(() => renderer.root.findByType(TextInput).props.onChangeText("Compare"));
+	act(() => paste.handler?.([{ uri: "image", fileName: "photo.png", mimeType: "image/png", fileSize: 5, base64: "aGVsbG8=" }]));
+	await act(async () => { void renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress(); });
+	await act(async () => renderer.unmount());
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	act(() => renderer.root.findByType(TextInput).props.onChangeText("New draft"));
+	await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+	await act(async () => finish("delivered"));
+	await act(async () => renderer.unmount());
+	await act(async () => { renderer = create(<ChatComposer {...p} />); });
+	expect(renderer.root.findByType(TextInput).props.value).toBe("New draft");
+});
+
 it("keeps a photo picked while Android remounts the chat, labelled by its bytes", async () => {
 	const JPEG = "/9j/4AAQSkZJRgAB";
 	let pick!: (result: unknown) => void;

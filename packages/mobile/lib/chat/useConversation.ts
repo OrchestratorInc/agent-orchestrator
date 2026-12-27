@@ -1056,13 +1056,13 @@ export function useMobileConversation(
 		stillHere();
 		if (status === "unknown") throw new Error(conflict ?? "Resolve the previous message before sending without its attachments.");
 		if (status === "missing") return { replace: failed.id };
-		const delivered = !conflict || receivedAsSameMessage(failed, candidate);
-		if (!delivered) await clearPendingSend(pendingKey, failed.id);
-		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== failed.id));
-		if (delivered) {
+		if (!conflict || receivedAsSameMessage(failed, candidate)) {
 			await refresh();
+			stillHere();
 			return { delivered: failed.id };
 		}
+		await clearPendingSend(pendingKey, failed.id);
+		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== failed.id));
 		return {};
 	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor, refresh]);
 
@@ -1176,8 +1176,9 @@ export function useMobileConversation(
 	}, [refresh, sessionId, withConnection]);
 	const acknowledgeSend = useCallback(async (id: string) => {
 		if (pendingKey) await clearPendingSend(pendingKey, id);
+		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== id));
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
-	}, [pendingKey]);
+	}, [pendingKey, setPendingSendsFor]);
 	const steerUntracked = useCallback(async (text: string, requestedId?: string, typed?: string, orSend?: boolean) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		const id = requestedId ?? clientMessageId();

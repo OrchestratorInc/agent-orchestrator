@@ -788,9 +788,9 @@ function Composer({
 				const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;
 				const sentDraft = encodeResponseDraft(text, quotes, references);
 				await afterDraftWrites(draftKey, async () => {
+					if (await AsyncStorage.getItem(draftKey) !== sentDraft) return;
 					if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));
-					// Only the sent copy: a composer opened since may have saved a new draft.
-					if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
+					await AsyncStorage.removeItem(draftKey);
 				});
 			}
 			await onAcknowledgeSend(id);
