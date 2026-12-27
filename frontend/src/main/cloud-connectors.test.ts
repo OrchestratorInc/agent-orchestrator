@@ -45,7 +45,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 	const stateFile = options.stateFile ?? path.join(mkdtempSync(path.join(tmpdir(), "cloud-connectors-")), "cloud-connectors.json");
 	const deps = {
 		desktopToken: "fixture", daemonUrl: () => "http://127.0.0.1:9",
-		controlPlaneUrl: vi.fn(async () => daemonReady ? "https://cp.example.test/" : null),
+		controlPlaneUrl: vi.fn(async (): Promise<string | null> => daemonReady ? "https://cp.example.test/" : null),
 		getCredential: vi.fn(async () => ({ token: `bearer-${user}`, userId: user })),
 		accountId: async () => user,
 		stateFile,
