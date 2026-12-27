@@ -551,7 +551,7 @@ type SessionRecord struct {
 	// MovedTo is set when the session moved to AO Cloud. The session is
 	// archived here and continues there, so it must not run here again.
 	MovedTo *SessionMove `json:"movedTo,omitempty"`
-	// Nil keeps pre-migration and locally created sessions on their original export behavior.
+	// Nil exports nonempty levels only. True also exports a reset, and false omits inherited effort.
 	MoveEffortOverride *bool `json:"-"`
 	// MoveConversationPlaced is set on a session moved here from AO Cloud once
 	// its conversation and the conversation's sidecar folder are placed.

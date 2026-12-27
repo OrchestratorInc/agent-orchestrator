@@ -15,7 +15,7 @@ import (
 // SwitchTUIProvider replaces one terminal provider with another in the same AO
 // session and terminal. The target starts a fresh native thread seeded with the
 // handoff note: native histories cannot be merged across harnesses.
-func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) error {
+func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, result *domain.ProviderSwitchResult) error {
 	target := request.TargetHarness
 	if err := m.beginAgentOperation(ctx, id, agentOperationProviderSwitch); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -45,7 +45,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	explicitEffort := request.Effort != ""
 	if sameAgent && !tuiSettingsChange(rec.Metadata, request) {
 		if explicitEffort && rec.MoveEffortOverride != nil && !*rec.MoveEffortOverride {
-			return m.persistSessionEffort(ctx, id, rec.Metadata.Effort)
+			if err := m.PersistSessionEffort(ctx, id, rec.Metadata.Effort, true); err != nil {
+				return err
+			}
+			result.SettingsUpdated = true
+			return nil
 		}
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
@@ -236,6 +240,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	}
 	m.adoptTUISwitchSettings(ctx, id, request)
 	m.clearHandoffNote(ctx, id)
+	result.SettingsUpdated = sameAgent
+	if request.Force {
+		result.StoppedTurn = rec.Activity.State == domain.ActivityActive
+		result.FailedApprovals = rec.Activity.State == domain.ActivityWaitingInput || rec.Activity.State == domain.ActivityBlocked
+	}
 	return nil
 }
 

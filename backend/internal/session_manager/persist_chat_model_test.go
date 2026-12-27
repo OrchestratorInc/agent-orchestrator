@@ -114,7 +114,7 @@ func TestPersistChatModelPreservesConcurrentLifecycleUpdate(t *testing.T) {
 		got.Metadata.ControllerGeneration != "generation-new" {
 		t.Fatalf("model update overwrote concurrent lifecycle state: %+v", got)
 	}
-	if err := manager.PersistChatEffort(testCtx, created.ID, "high"); err != nil {
+	if err := manager.PersistSessionEffort(testCtx, created.ID, "high", true); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err = base.GetSession(testCtx, created.ID)

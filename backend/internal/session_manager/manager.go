@@ -400,7 +400,7 @@ type Store interface {
 	CommitClientRequestSession(ctx context.Context, id domain.SessionID) error
 	UpdateSession(ctx context.Context, rec domain.SessionRecord) error
 	UpdateSessionModel(ctx context.Context, id domain.SessionID, model string) (bool, error)
-	UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string) (bool, error)
+	UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string, explicit bool) (bool, error)
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	// UpdateSessionArtifactOutput is the only write that changes artifact_dir
 	// and session_output_type on an existing row; UpdateSession leaves them
@@ -2617,7 +2617,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
 	requested := cfg.AgentConfig
 	resolved := mergeSpawnAgentConfig(base, &cfg)
-	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
+	modelChangedWithoutExplicitEffort := resolved.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
 	// Role or project settings may carry a stale Pi, Prime Agent, OMP, Open
 	// Interpreter, OpenCode, or Freebuff effort that the selected model does not
@@ -6010,14 +6010,9 @@ func (m *Manager) PersistChatModel(ctx context.Context, id domain.SessionID, mod
 	return nil
 }
 
-// PersistChatEffort keeps the session's durable selection in sync with the
-// effort chosen for the next Chat turn, including clearing the override.
-func (m *Manager) PersistChatEffort(ctx context.Context, id domain.SessionID, effort string) error {
-	return m.persistSessionEffort(ctx, id, strings.TrimSpace(effort))
-}
-
-func (m *Manager) persistSessionEffort(ctx context.Context, id domain.SessionID, effort string) error {
-	updated, err := m.store.UpdateSessionEffort(ctx, id, effort)
+// PersistSessionEffort records the level and whether the user selected it.
+func (m *Manager) PersistSessionEffort(ctx context.Context, id domain.SessionID, effort string, explicit bool) error {
+	updated, err := m.store.UpdateSessionEffort(ctx, id, strings.TrimSpace(effort), explicit)
 	if err != nil {
 		return errors.Errorf("persist session effort %s: %w", id, err)
 	}
@@ -8569,7 +8564,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		AutoInjectReview:   boolOrTrue(projectConfig.AutoInjectReview),
 		AutoInjectCI:       boolOrTrue(projectConfig.AutoInjectCI),
 	}
-	if cfg.MovedHere {
+	if cfg.MovedHere || cfg.EffortOverride {
 		rec.MoveEffortOverride = new(cfg.EffortOverride)
 	}
 	return rec

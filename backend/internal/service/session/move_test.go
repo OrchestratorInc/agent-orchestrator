@@ -510,7 +510,7 @@ func TestLocalChatEffortClearExportsProviderReset(t *testing.T) {
 	}
 	manager := sessionmanager.New(sessionmanager.Deps{Store: st, DataDir: t.TempDir()})
 	for _, effort := range []string{"high", ""} {
-		if err := manager.PersistChatEffort(ctx, rec.ID, effort); err != nil {
+		if err := manager.PersistSessionEffort(ctx, rec.ID, effort, true); err != nil {
 			t.Fatal(err)
 		}
 		stored, ok, err := st.GetSession(ctx, rec.ID)

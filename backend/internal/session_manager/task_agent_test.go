@@ -1015,3 +1015,31 @@ func TestPreparedAgentNeverSubstitutesAnUnavailableAccount(t *testing.T) {
 		t.Fatal("prepared agent did not recover on the selected account")
 	}
 }
+
+func TestExplicitLaunchResetSurvivesPromotion(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		for _, reset := range []bool{false, true} {
+			m, st, _, token := newTaskAgentManager(t)
+			project := st.projects[string(chatTestProject)]
+			project.Config.Worker = domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Effort: "high"}}
+			st.projects[string(chatTestProject)] = project
+			cfg := asyncChatSpawnConfig("continue")
+			cfg.EffortOverride = reset
+			if prepared {
+				cfg.TaskPreparation = token
+			}
+			rec, _, _, err := m.Spawn(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := st.sessions[rec.ID]
+			if reset {
+				if got.Metadata.Effort != "" || got.MoveEffortOverride == nil || !*got.MoveEffortOverride {
+					t.Fatalf("prepared=%v lost explicit reset: effort=%q override=%v", prepared, got.Metadata.Effort, got.MoveEffortOverride)
+				}
+			} else if got.Metadata.Effort != "high" || got.MoveEffortOverride != nil {
+				t.Fatalf("prepared=%v changed role default: effort=%q override=%v", prepared, got.Metadata.Effort, got.MoveEffortOverride)
+			}
+		}
+	}
+}

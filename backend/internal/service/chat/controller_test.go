@@ -4695,7 +4695,10 @@ func TestSetTurnSettingsPersistsEffortBeforeRouting(t *testing.T) {
 		Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation()}},
 		Log:     slog.New(slog.DiscardHandler),
 		NewID:   func() string { return "persist-effort-id" },
-		OnEffortChanged: func(id domain.SessionID, effort string) {
+		OnEffortChanged: func(id domain.SessionID, effort string, explicit bool) {
+			if !explicit {
+				t.Error("effort change was not marked explicit")
+			}
 			persisted = append(persisted, string(id)+":"+effort)
 		},
 	})

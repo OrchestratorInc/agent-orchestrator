@@ -185,7 +185,7 @@ func TestSessionMoveEffortAfterLocalChanges(t *testing.T) {
 			t.Fatalf("provider fallback changed inheritance, ok=%v err=%v", ok, err)
 		}
 		if viaChat {
-			if ok, err := s.UpdateSessionEffort(ctx, created.ID, ""); err != nil || !ok {
+			if ok, err := s.UpdateSessionEffort(ctx, created.ID, "", true); err != nil || !ok {
 				t.Fatalf("reset in chat: ok=%v err=%v", ok, err)
 			}
 		} else {

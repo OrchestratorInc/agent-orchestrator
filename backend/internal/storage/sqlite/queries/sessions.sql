@@ -78,7 +78,7 @@ WHERE id = sqlc.arg(id);
 
 -- name: UpdateSessionEffort :execrows
 UPDATE sessions
-SET effort = sqlc.arg(effort), move_effort_override = TRUE
+SET effort = sqlc.arg(effort), move_effort_override = sqlc.arg(move_effort_override)
 WHERE id = sqlc.arg(id);
 
 -- name: SetSessionHibernated :execrows
@@ -531,6 +531,7 @@ UPDATE sessions SET
     session_mode = sqlc.arg(session_mode),
     model = sqlc.arg(model),
     effort = sqlc.arg(effort),
+    move_effort_override = sqlc.narg(move_effort_override),
     session_permissions = sqlc.arg(session_permissions),
     requested_output = sqlc.arg(requested_output),
     artifact_dir = sqlc.arg(artifact_dir),

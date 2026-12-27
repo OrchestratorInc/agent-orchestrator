@@ -381,6 +381,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		SessionMode:         domain.NormalizeSessionMode(rec.Mode),
 		Model:               rec.Metadata.Model,
 		Effort:              rec.Metadata.Effort,
+		MoveEffortOverride:  rec.MoveEffortOverride,
 		SessionPermissions:  string(rec.Metadata.Permissions),
 		RequestedOutput:     string(rec.RequestedOutput),
 		ArtifactDir:         rec.Metadata.ArtifactDir,
@@ -609,11 +610,11 @@ func (s *Store) UpdateSessionModel(ctx context.Context, id domain.SessionID, mod
 
 // UpdateSessionEffort changes only the selected effort, leaving concurrent
 // lifecycle and controller ownership updates intact.
-func (s *Store) UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string) (bool, error) {
+func (s *Store) UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string, explicit bool) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.UpdateSessionEffort(ctx, gen.UpdateSessionEffortParams{
-		ID: id, Effort: effort,
+		ID: id, Effort: effort, MoveEffortOverride: new(explicit),
 	})
 	if err != nil {
 		return false, errors.Errorf("update session effort for %s: %w", id, err)

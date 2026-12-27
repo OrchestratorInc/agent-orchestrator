@@ -2395,24 +2395,25 @@ UPDATE sessions SET
     session_mode = ?9,
     model = ?10,
     effort = ?11,
-    session_permissions = ?12,
-    requested_output = ?13,
-    artifact_dir = ?14,
-    session_output_type = ?15,
-    prompt = ?16,
-    branch_naming = ?17,
-    created_at = ?18,
-    updated_at = ?19,
-    auto_inject_review = ?20,
-    auto_inject_ci = ?21,
-    terminate_on_pr_merge = ?22,
-    provision_state = ?23,
+    move_effort_override = ?12,
+    session_permissions = ?13,
+    requested_output = ?14,
+    artifact_dir = ?15,
+    session_output_type = ?16,
+    prompt = ?17,
+    branch_naming = ?18,
+    created_at = ?19,
+    updated_at = ?20,
+    auto_inject_review = ?21,
+    auto_inject_ci = ?22,
+    terminate_on_pr_merge = ?23,
+    provision_state = ?24,
     provision_error = '',
-    client_request_id = ?24,
-    client_request_hash = ?25,
-    started_by_user = ?26,
+    client_request_id = ?25,
+    client_request_hash = ?26,
+    started_by_user = ?27,
     is_task_preparation = 0
-WHERE id = ?27 AND is_task_preparation = 1
+WHERE id = ?28 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
@@ -2427,6 +2428,7 @@ type PromoteTaskPreparationParams struct {
 	SessionMode         domain.SessionMode
 	Model               string
 	Effort              string
+	MoveEffortOverride  *bool
 	SessionPermissions  string
 	RequestedOutput     string
 	ArtifactDir         string
@@ -2460,6 +2462,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.SessionMode,
 		arg.Model,
 		arg.Effort,
+		arg.MoveEffortOverride,
 		arg.SessionPermissions,
 		arg.RequestedOutput,
 		arg.ArtifactDir,
@@ -3396,17 +3399,18 @@ func (q *Queries) UpdateSessionArtifactOutput(ctx context.Context, arg UpdateSes
 
 const updateSessionEffort = `-- name: UpdateSessionEffort :execrows
 UPDATE sessions
-SET effort = ?1, move_effort_override = TRUE
-WHERE id = ?2
+SET effort = ?1, move_effort_override = ?2
+WHERE id = ?3
 `
 
 type UpdateSessionEffortParams struct {
-	Effort string
-	ID     domain.SessionID
+	Effort             string
+	MoveEffortOverride *bool
+	ID                 domain.SessionID
 }
 
 func (q *Queries) UpdateSessionEffort(ctx context.Context, arg UpdateSessionEffortParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, updateSessionEffort, arg.Effort, arg.ID)
+	result, err := q.db.ExecContext(ctx, updateSessionEffort, arg.Effort, arg.MoveEffortOverride, arg.ID)
 	if err != nil {
 		return 0, err
 	}

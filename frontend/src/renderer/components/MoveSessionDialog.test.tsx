@@ -1605,7 +1605,7 @@ describe("moving a Cloud session to this computer", () => {
 
 	it("finishes a mismatched effort import locally without retrying it against another Cloud export", async () => {
 		const exported = await cloud.exportSessionMove();
-		cloud.exportSessionMove.mockResolvedValue({ ...exported, manifest: { ...exported.manifest, effort: "" } });
+		cloud.exportSessionMove.mockResolvedValue({ ...exported, manifest: { ...exported.manifest, interface: "terminal", effort: "" } });
 		daemon.posts = { "/api/v1/sessions/move/import": { data: { session: { id: "local-9", effort: "high" } } } };
 		renderHere();
 		await userEvent.setup().click(await screen.findByRole("button", { name: "Move to this computer" }));

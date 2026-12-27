@@ -62,7 +62,7 @@ func TestTimedOutTerminalSwitchRollbackKeepsEditsMadeDuringIt(t *testing.T) {
 	agent := &recordingAgent{}
 	manager := New(Deps{Runtime: runtime, Agents: singleAgent{agent: agent}, Workspace: &fakeWorkspace{}, Store: store,
 		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
-	err := manager.SwitchTUIProvider(context.Background(), rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, HandoffNote: "handoff"})
+	err := manager.SwitchTUIProvider(context.Background(), rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, HandoffNote: "handoff"}, new(domain.ProviderSwitchResult))
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error=%v, want target timeout", err)
 	}

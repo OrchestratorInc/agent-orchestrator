@@ -1215,7 +1215,7 @@ func (f *fakeSessionLifecycle) SetCodexAccountSwitchObserver(func()) {}
 func (f *fakeSessionLifecycle) PersistChatModel(_ context.Context, _ domain.SessionID, _ string) error {
 	return nil
 }
-func (f *fakeSessionLifecycle) PersistChatEffort(_ context.Context, _ domain.SessionID, _ string) error {
+func (f *fakeSessionLifecycle) PersistSessionEffort(_ context.Context, _ domain.SessionID, _ string, _ bool) error {
 	return nil
 }
 

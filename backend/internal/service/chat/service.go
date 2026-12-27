@@ -87,7 +87,7 @@ type Service struct {
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
 	onModelChanged    func(domain.SessionID, string)
-	onEffortChanged   func(domain.SessionID, string)
+	onEffortChanged   func(domain.SessionID, string, bool)
 	stopProviderHost  func(context.Context, domain.SessionID) error
 	reports           *reportsvc.Coordinator
 	userMessage       OrchestratorUserMessage
@@ -369,7 +369,7 @@ type Options struct {
 	// the next prompt routes. Nil leaves session metadata unchanged.
 	OnModelChanged func(domain.SessionID, string)
 	// OnEffortChanged syncs ChatUI's effort choice to durable session metadata.
-	OnEffortChanged func(domain.SessionID, string)
+	OnEffortChanged func(id domain.SessionID, effort string, explicit bool)
 	// StopProviderHost destroys current ownership on explicit teardown or failed hibernation,
 	// even if its daemon attachment already failed. Never used by StopAll.
 	StopProviderHost func(context.Context, domain.SessionID) error
@@ -3609,11 +3609,13 @@ func (s *Service) setConfigOptionLocked(
 		if err := controller.SetSettings(ctx, settings); err != nil {
 			return nil, err
 		}
-		// The config-options route is how provider-owned pickers (e.g. Claude
-		// Code's model menu) change the model; it must persist the pick the same
-		// way the turn-settings route does.
-		s.persistPickedSelection(id, previous, settings)
 	}
+	// A model pick can also change the provider's effort. Only a direct
+	// effort pick, even of the current level, overrides inheritance.
+	explicitEffort := configID == "effort" || slices.ContainsFunc(options, func(option ports.ChatConfigOption) bool {
+		return option.ID == configID && option.Category == "thought_level"
+	})
+	s.persistPickedSelection(id, previous, settings, explicitEffort)
 	// A mode with no AO setting (Claude's Don't Ask) moves no column the settings trigger watches.
 	if !storedSettingsChanged(previous, settings) {
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
@@ -4103,7 +4105,7 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
 	}
 	if owner.Kind == domain.ConversationOwnerSession {
-		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings)
+		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings, settings.ReasoningEffort != previous.ReasoningEffort)
 	}
 	return controller.Settings(), nil
 }
@@ -4115,14 +4117,14 @@ func storedSettingsChanged(previous, next domain.ConversationSettings) bool {
 
 // persistPickedSelection keeps session metadata in sync with Chat settings,
 // including cleared overrides before a later TUI rebuild.
-func (s *Service) persistPickedSelection(id domain.SessionID, previous, next domain.ConversationSettings) {
+func (s *Service) persistPickedSelection(id domain.SessionID, previous, next domain.ConversationSettings, explicitEffort bool) {
 	model := strings.TrimSpace(next.Model)
 	if model != strings.TrimSpace(previous.Model) && s.onModelChanged != nil {
 		s.onModelChanged(id, model)
 	}
 	effort := strings.TrimSpace(next.ReasoningEffort)
-	if effort != strings.TrimSpace(previous.ReasoningEffort) && s.onEffortChanged != nil {
-		s.onEffortChanged(id, effort)
+	if s.onEffortChanged != nil && (explicitEffort || effort != strings.TrimSpace(previous.ReasoningEffort)) {
+		s.onEffortChanged(id, effort, explicitEffort)
 	}
 }
 

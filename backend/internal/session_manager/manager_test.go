@@ -303,7 +303,7 @@ func (f *fakeStore) UpdateSessionModel(_ context.Context, id domain.SessionID, m
 	f.sessions[id] = rec
 	return true, nil
 }
-func (f *fakeStore) UpdateSessionEffort(_ context.Context, id domain.SessionID, effort string) (bool, error) {
+func (f *fakeStore) UpdateSessionEffort(_ context.Context, id domain.SessionID, effort string, explicit bool) (bool, error) {
 	if f.updateSessionErr != nil {
 		return false, f.updateSessionErr
 	}
@@ -312,6 +312,7 @@ func (f *fakeStore) UpdateSessionEffort(_ context.Context, id domain.SessionID, 
 		return false, nil
 	}
 	rec.Metadata.Effort = effort
+	rec.MoveEffortOverride = new(explicit)
 	f.sessions[id] = rec
 	return true, nil
 }
@@ -6279,14 +6280,14 @@ func TestPersistChatModel(t *testing.T) {
 	if st.sessions["mer-1"].Metadata.Model != "" {
 		t.Fatalf("cleared model = %q, want provider default", st.sessions["mer-1"].Metadata.Model)
 	}
-	if err := m.PersistChatEffort(ctx, "mer-1", "high"); err != nil {
-		t.Fatalf("PersistChatEffort: %v", err)
+	if err := m.PersistSessionEffort(ctx, "mer-1", "high", true); err != nil {
+		t.Fatalf("PersistSessionEffort: %v", err)
 	}
 	if got := st.sessions["mer-1"].Metadata.Effort; got != "high" {
 		t.Fatalf("persisted effort = %q, want high", got)
 	}
-	if err := m.PersistChatEffort(ctx, "mer-1", ""); err != nil {
-		t.Fatalf("PersistChatEffort(empty): %v", err)
+	if err := m.PersistSessionEffort(ctx, "mer-1", "", true); err != nil {
+		t.Fatalf("PersistSessionEffort(empty): %v", err)
 	}
 	if got := st.sessions["mer-1"].Metadata.Effort; got != "" {
 		t.Fatalf("cleared effort = %q, want provider default", got)

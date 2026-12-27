@@ -243,6 +243,7 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	visible := sampleRecord("mer")
 	visible.Harness = domain.HarnessCodex
 	visible.Metadata.Effort = "high"
+	visible.MoveEffortOverride = new(true)
 	visible.StartedByUser = true
 	visible.Metadata.ArtifactDir = "/data/artifacts/mer-1"
 	visible.OutputType = domain.SessionOutputArtifact
@@ -255,7 +256,7 @@ func TestTaskPreparationPromotionPreservesWorkspace(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("get promoted session = %v, %v", ok, err)
 	}
-	if !got.StartedByUser || got.IsTaskPreparation || got.Harness != domain.HarnessCodex || got.Metadata.Effort != "high" ||
+	if !got.StartedByUser || got.IsTaskPreparation || got.Harness != domain.HarnessCodex || got.Metadata.Effort != "high" || got.MoveEffortOverride == nil || !*got.MoveEffortOverride ||
 		got.Metadata.Branch != "ao/mer-1/root" || got.Metadata.WorkspacePath != "/prepared" ||
 		got.Metadata.ArtifactDir != "/data/artifacts/mer-1" || got.OutputType != domain.SessionOutputArtifact ||
 		got.Metadata.Prompt != "implement feature" || !got.BranchNaming {

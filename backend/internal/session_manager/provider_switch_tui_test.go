@@ -124,7 +124,7 @@ func TestSwitchTargetWithoutANativeSessionYetRestoresFromTheHandoff(t *testing.T
 		Workspace: &fakeWorkspace{}, Store: store, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
 		LookPath: func(string) (string, error) { return "/bin/true", nil }})
 	const handoff = "HANDOFF: original task done; the user wants a follow-up"
-	if err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessMuse, HandoffNote: handoff}); err != nil {
+	if err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessMuse, HandoffNote: handoff}, new(domain.ProviderSwitchResult)); err != nil {
 		t.Fatal(err)
 	}
 	// The target stays alive but reports no native session before it exits.
@@ -229,18 +229,25 @@ func TestForcedTUISwitchInterruptsAWorkingAgent(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/bin/true", nil }})
 
 	var refusal *domain.ProviderSwitchError
-	err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessMuse})
+	err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessMuse}, new(domain.ProviderSwitchResult))
 	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalBusy {
 		t.Fatalf("plain switch = %v, want a busy refusal", err)
 	}
-	err = m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
+	err = m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}, new(domain.ProviderSwitchResult))
 	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalAlreadyActive || !errors.Is(err, domain.ErrProviderAlreadyActive) {
 		t.Fatalf("switch to the running agent = %v, want already_active", err)
 	}
-	if err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessMuse, Force: true}); err != nil {
+	rec.Metadata.Effort, rec.MoveEffortOverride = "high", new(false)
+	st.sessions[rec.ID] = rec
+	var result domain.ProviderSwitchResult
+	if err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: rec.Harness, Effort: "high", Force: true}, &result); err != nil || !result.SettingsUpdated || result.StoppedTurn || result.FailedApprovals || len(runtime.interrupts) != 0 {
+		t.Fatalf("same-level pick interrupted a running turn: result=%+v err=%v", result, err)
+	}
+	result = domain.ProviderSwitchResult{}
+	if err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessMuse, Force: true}, &result); err != nil {
 		t.Fatalf("forced switch: %v", err)
 	}
-	if len(runtime.interrupts) != 1 {
+	if len(runtime.interrupts) != 1 || !result.StoppedTurn {
 		t.Fatalf("interrupts = %v, want the working agent interrupted once", runtime.interrupts)
 	}
 	if got := st.sessions[rec.ID].Harness; got != domain.HarnessMuse {
@@ -272,12 +279,12 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 		{ID: "haiku", Efforts: []string{"low"}},
 	}}})
 	same := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "Sonnet", PermissionMode: domain.PermissionModeDefault}
-	if err := m.SwitchTUIProvider(ctx, rec.ID, same); !errors.Is(err, domain.ErrProviderAlreadyActive) {
+	if err := m.SwitchTUIProvider(ctx, rec.ID, same, new(domain.ProviderSwitchResult)); !errors.Is(err, domain.ErrProviderAlreadyActive) {
 		t.Fatalf("unchanged settings = %v, want already_active", err)
 	}
 	if err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessClaudeCode, Model: "opus", Effort: "high", PermissionMode: domain.PermissionModeAcceptEdits,
-	}); err != nil {
+	}, new(domain.ProviderSwitchResult)); err != nil {
 		t.Fatal(err)
 	}
 	got := st.sessions[rec.ID]
@@ -295,11 +302,11 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 	}
 
 	pick := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "haiku", Effort: "high"}
-	if err := m.SwitchTUIProvider(ctx, rec.ID, pick); !errors.Is(err, ports.ErrUnsupportedEffort) || agent.restoreCalls != 1 || st.sessions[rec.ID].Metadata.Model != "opus" {
+	if err := m.SwitchTUIProvider(ctx, rec.ID, pick, new(domain.ProviderSwitchResult)); !errors.Is(err, ports.ErrUnsupportedEffort) || agent.restoreCalls != 1 || st.sessions[rec.ID].Metadata.Model != "opus" {
 		t.Fatalf("unsupported explicit effort changed the running session: %v, restores %d", err, agent.restoreCalls)
 	}
 	pick.Effort = ""
-	if err := m.SwitchTUIProvider(ctx, rec.ID, pick); err != nil {
+	if err := m.SwitchTUIProvider(ctx, rec.ID, pick, new(domain.ProviderSwitchResult)); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.sessions[rec.ID]; got.Metadata.Model != "haiku" || got.Metadata.Effort != "" || agent.lastRestore.Config.Effort != "" || agent.lastRestore.Config.Model != "haiku" {
@@ -310,7 +317,7 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 	fresh.Metadata.AgentSessionID = ""
 	st.sessions[rec.ID] = fresh
 	var refusal *domain.ProviderSwitchError
-	err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "opus"})
+	err := m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Model: "opus"}, new(domain.ProviderSwitchResult))
 	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || agent.restoreCalls != 2 {
 		t.Fatalf("restart with no thread to resume = %v, restores = %d; want a refusal before anything stops", err, agent.restoreCalls)
 	}
@@ -328,7 +335,7 @@ func TestFailedTerminalSwitchRestoresInheritedEffort(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.runtime.createErrSequence = []error{errors.New("target failed")}
-			err := f.manager.SwitchTUIProvider(ctx, f.rec.ID, domain.ProviderSwitchRequest{TargetHarness: target, Effort: "low", HandoffNote: "new task", Force: true})
+			err := f.manager.SwitchTUIProvider(ctx, f.rec.ID, domain.ProviderSwitchRequest{TargetHarness: target, Effort: "low", HandoffNote: "new task", Force: true}, new(domain.ProviderSwitchResult))
 			var failure *domain.ProviderSwitchError
 			if !errors.As(err, &failure) || failure.Kind != domain.ProviderSwitchRefusalUnavailable || len(f.runtime.createErrSequence) != 0 {
 				t.Fatalf("expected a failed target launch and successful recovery, got %v", err)
@@ -338,7 +345,7 @@ func TestFailedTerminalSwitchRestoresInheritedEffort(t *testing.T) {
 				t.Fatalf("rollback harness=%q effort=%q override=%v err=%v", got.Harness, got.Metadata.Effort, got.MoveEffortOverride, err)
 			}
 			created := f.runtime.created
-			if err := f.manager.SwitchTUIProvider(ctx, got.ID, domain.ProviderSwitchRequest{TargetHarness: got.Harness, Effort: "high"}); err != nil {
+			if err := f.manager.SwitchTUIProvider(ctx, got.ID, domain.ProviderSwitchRequest{TargetHarness: got.Harness, Effort: "high"}, new(domain.ProviderSwitchResult)); err != nil {
 				t.Fatal(err)
 			}
 			picked, ok, err := f.store.GetSession(ctx, got.ID)

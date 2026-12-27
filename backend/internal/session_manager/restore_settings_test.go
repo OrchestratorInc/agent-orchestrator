@@ -82,7 +82,7 @@ func spawnTerminatedWorker(t *testing.T, cfg ports.SpawnConfig, role domain.Agen
 		{ID: "fable", Efforts: []string{"low", "high"}},
 		{ID: "opus", Efforts: []string{"low", "high"}},
 		{ID: "haiku", Efforts: []string{"low"}},
-		{ID: "sonnet", Efforts: []string{"low", "high"}},
+		{ID: "sonnet", IsDefault: true, Efforts: []string{"low", "high"}},
 		{ID: "future", RequiresVersion: "99.0.0", UnavailableReason: "needs a newer Claude Code"},
 	}}})
 	cfg.ProjectID, cfg.Kind, cfg.Prompt = "rs", domain.KindWorker, "continue the task"
@@ -115,6 +115,27 @@ func (f restoreSettingsFixture) launched(t *testing.T, mode domain.SessionMode) 
 		return "", "", false
 	}
 	return f.agent.lastConfig.Model, f.agent.lastConfig.Effort, true
+}
+
+func TestRestoreMovedEffortOnDefaultModel(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		for inherited, want := range map[string]string{"max": "", "high": "high"} {
+			t.Run(string(mode)+"/"+inherited, func(t *testing.T) {
+				f := spawnTerminatedWorker(t, ports.SpawnConfig{
+					RequestedMode: mode, Harness: domain.HarnessClaudeCode, MovedHere: true,
+				}, domain.AgentConfig{Model: "opus", Effort: inherited})
+				if f.rec.Metadata.Model != "" || f.rec.Metadata.Effort != want || f.rec.MoveEffortOverride == nil || *f.rec.MoveEffortOverride {
+					t.Fatalf("import model=%q effort=%q want %q override=%v", f.rec.Metadata.Model, f.rec.Metadata.Effort, want, f.rec.MoveEffortOverride)
+				}
+				if _, err := f.manager.RestoreWithMode(t.Context(), f.rec.ID); err != nil {
+					t.Fatal(err)
+				}
+				if model, effort, ok := f.launched(t, mode); !ok || model != "" || effort != want {
+					t.Fatalf("restore launched=%t model=%q effort=%q want %q", ok, model, effort, want)
+				}
+			})
+		}
+	}
 }
 
 func TestRestoreMovedEffort(t *testing.T) {
