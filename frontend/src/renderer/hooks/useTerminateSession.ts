@@ -9,7 +9,7 @@ import {
 	clearOptimisticSessionKill,
 	trackOptimisticSessionKill,
 } from "./optimistic-session-kills";
-import { apiClient, apiErrorCode } from "../lib/api-client";
+import { apiClient } from "../lib/api-client";
 import { evictArtifactFramesForSession } from "../lib/artifact-frame-cache";
 import { captureRendererEvent } from "../lib/telemetry";
 import { createRendererCloudCpClient } from "./useCloudCp";
@@ -101,7 +101,7 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 		params: { path: { sessionId: session.id } },
 		body: session.deleteArtifacts ? deleteArtifactsBody(session) : undefined,
 	});
-	if (error && apiErrorCode(error) !== "SESSION_NOT_FOUND") {
+	if (error) {
 		const fallback = response ? `Failed to terminate session (${response.status})` : "Failed to terminate session";
 		throw apiErrorException(error, fallback);
 	}

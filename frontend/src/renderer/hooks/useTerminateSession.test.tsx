@@ -17,7 +17,6 @@ const { createCloudClientMock, deleteSessionMock, postMock, remotePostMock } = v
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock },
-	apiErrorCode: (error: { code?: string } | undefined) => error?.code,
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 }));
 

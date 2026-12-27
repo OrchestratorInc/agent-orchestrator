@@ -521,6 +521,19 @@ func destructive(t catalogTool) catalogTool {
 	return t
 }
 
+func failsWhenMissing(t catalogTool) catalogTool {
+	call := t.call
+	t.call = func(ctx context.Context, s *server, args map[string]any) (any, error) {
+		out, err := call(ctx, s, args)
+		var result struct{ Missing bool }
+		if raw, ok := out.(json.RawMessage); err == nil && ok && json.Unmarshal(raw, &result) == nil && result.Missing {
+			return nil, daemonStatusError{http.StatusNotFound, agentMessage("Unknown session", "SESSION_NOT_FOUND")}
+		}
+		return out, err
+	}
+	return t
+}
+
 func encodeResult(result any) ([]byte, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
@@ -753,10 +766,10 @@ var catalog = []catalogTool{
 	destructive(onSubagents(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"})))),
-	destructive(onSubagents(otherSession(routed("session_stop", "Stop a session", "Terminates and archives a session, as Archive in the app does. Its history and any uncommitted changes stay, and session_restore can bring it back.", true,
+	destructive(onSubagents(otherSession(failsWhenMissing(routed("session_stop", "Stop a session", "Terminates and archives a session, as Archive in the app does. Its history and any uncommitted changes stay, and session_restore can bring it back.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/kill",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"callerSessionId": caller} }})))),
+			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"callerSessionId": caller} }}))))),
 	{
 		name: "session_restore", title: "Restore a session", act: true, notSelf: true,
 		desc:     "Restores a terminated session, or resumes an agent that exited.",

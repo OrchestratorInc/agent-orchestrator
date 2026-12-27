@@ -2049,11 +2049,7 @@ export async function loadPRDetails(cfg: ServerConfig, pr: { number: number; url
 // ---- Writes / actions -------------------------------------------------------
 
 export async function killSession(cfg: ServerConfig, id: string): Promise<void> {
-	try {
-		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/kill`, { method: "POST" });
-	} catch (error) {
-		if (!(error instanceof ApiError && error.code === "SESSION_NOT_FOUND")) throw error;
-	}
+	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/kill`, { method: "POST" });
 }
 
 /** Rename the worker shown on the board without changing its conversation history. */
