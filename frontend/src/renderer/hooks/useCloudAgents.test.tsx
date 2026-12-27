@@ -1,18 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import { CloudCpError } from "../lib/cloud-cp";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentAvailability } from "../../../../packages/cloud-client/src/types";
+import { CloudCpError, type CloudCpAgentProfileEntry } from "../lib/cloud-cp";
 import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
 import { offeredCloudAgents, useCloudAgents } from "./useCloudAgents";
 
 const listCloudAgents = vi.hoisted(() => vi.fn());
-vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ ready: true, client: { listCloudAgents } }) }));
+const cp = vi.hoisted(() => ({ baseUrl: "https://one.example.test" }));
+vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ ready: true, baseUrl: cp.baseUrl, userId: "user-1", client: { listCloudAgents } }) }));
 
-const profile = (id: string, organizationPolicy = "allowed") => ({
+const profile = (id: string, organizationPolicy: AgentAvailability["organizationPolicy"] = "allowed", availability: Partial<AgentAvailability> = {}): CloudCpAgentProfileEntry => ({
 	id,
 	label: id,
 	capabilities: [],
-	availability: { available: organizationPolicy !== "denied", installation: "not_applicable", authentication: "unknown", organizationPolicy },
+	availability: { available: organizationPolicy !== "denied", installation: "not_applicable", authentication: "unknown", organizationPolicy, ...availability },
 });
 
 function Probe({ onState }: { onState: (state: ReturnType<typeof useCloudAgents>) => void }) {
@@ -29,11 +31,27 @@ function run(queryClient = new QueryClient()) {
 describe("offeredCloudAgents", () => {
 	it("keeps the server's order and drops unknown, repeated and org-denied agents", () => {
 		const agents = [profile("codex"), profile("future-agent"), profile("claude-code", "denied"), profile("codex"), profile("agy")];
-		expect(offeredCloudAgents(agents as never)).toEqual(["codex", "agy"]);
+		expect(offeredCloudAgents(agents)).toEqual({ agents: ["codex", "agy"], unavailable: {} });
+	});
+
+	it("marks an agent Cloud cannot run, but not one that is only signed out", () => {
+		const agents = [
+			profile("codex", "allowed", { available: false, installation: "not_installed", authentication: "authorized", reason: "Codex is being updated." }),
+			profile("claude-code", "allowed", { available: false, installation: "installed", authentication: "unauthorized" }),
+			profile("cursor", "allowed", { available: false, installation: "not_installed", authentication: "unauthorized" }),
+		];
+		expect(offeredCloudAgents(agents)).toEqual({ agents: ["codex", "claude-code", "cursor"], unavailable: { codex: "Codex is being updated.", cursor: "" } });
 	});
 });
 
 describe("useCloudAgents", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		listCloudAgents.mockReset();
+		cp.baseUrl = "https://one.example.test";
+	});
+
 	it("is undefined while pending, then the server's list", async () => {
 		listCloudAgents.mockResolvedValueOnce({ agents: [profile("agy"), profile("codex")] });
 		const states = run();
@@ -71,7 +89,55 @@ describe("useCloudAgents", () => {
 			await queryClient.refetchQueries({ queryKey: ["cloud-agents"] });
 			await new Promise((resolve) => setTimeout(resolve, 0));
 		});
-		expect(queryClient.getQueryState(["cloud-agents", "org-1"])?.status).toBe("error");
-		expect(states.at(-1)).toEqual({ agents: ["codex"], error: null });
+		expect(queryClient.getQueryState(["cloud-agents", "https://one.example.test", "user-1", "org-1"])?.status).toBe("error");
+		expect(states.at(-1)).toEqual({ agents: ["codex"], unavailable: {}, error: null });
+	});
+
+	it("keeps the last list, even an empty one, when a refresh finds no route", async () => {
+		listCloudAgents.mockResolvedValueOnce({ agents: [] }).mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
+		const queryClient = new QueryClient();
+		const states = run(queryClient);
+		await waitFor(() => expect(states.at(-1)?.agents).toEqual([]));
+		await act(() => queryClient.refetchQueries({ queryKey: ["cloud-agents"] }));
+		expect(listCloudAgents).toHaveBeenCalledTimes(2);
+		expect(states.at(-1)?.agents).toEqual([]);
+	});
+
+	it("gives both attempts one 10-second limit, then keeps the built-in list through a refetch", async () => {
+		vi.useFakeTimers();
+		vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+			const controller = new AbortController();
+			setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), ms);
+			return controller.signal;
+		});
+		const stall = (_orgId: string, { signal }: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		});
+		listCloudAgents.mockRejectedValueOnce(new CloudCpError("unavailable", { status: 503 })).mockImplementation(stall);
+		const queryClient = new QueryClient();
+		const states = run(queryClient);
+		await act(() => vi.advanceTimersByTimeAsync(9_900));
+		expect(listCloudAgents).toHaveBeenCalledTimes(2);
+		expect(states.at(-1)?.agents).toBeUndefined();
+		await act(() => vi.advanceTimersByTimeAsync(200));
+		expect(states.at(-1)).toMatchObject({ agents: CLOUD_AGENT_PROVIDERS, error: { name: "TimeoutError" } });
+		await act(() => vi.advanceTimersByTimeAsync(30_000));
+		expect(listCloudAgents).toHaveBeenCalledTimes(2);
+
+		void queryClient.refetchQueries({ queryKey: ["cloud-agents"] });
+		await act(() => vi.advanceTimersByTimeAsync(5_000));
+		expect(listCloudAgents).toHaveBeenCalledTimes(3);
+		expect(states.at(-1)?.agents).toEqual(CLOUD_AGENT_PROVIDERS);
+	});
+
+	it("does not reuse one Cloud endpoint's list for another", async () => {
+		listCloudAgents.mockRejectedValueOnce(new CloudCpError("not found", { status: 404 })).mockResolvedValueOnce({ agents: [profile("codex")] });
+		const queryClient = new QueryClient();
+		const first = run(queryClient);
+		await waitFor(() => expect(first.at(-1)?.agents).toEqual(CLOUD_AGENT_PROVIDERS));
+		cp.baseUrl = "https://two.example.test";
+		const second = run(queryClient);
+		expect(second[0]?.agents).toBeUndefined();
+		await waitFor(() => expect(second.at(-1)?.agents).toEqual(["codex"]));
 	});
 });

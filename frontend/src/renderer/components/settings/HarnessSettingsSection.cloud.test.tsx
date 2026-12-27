@@ -35,13 +35,13 @@ const deleteUserAgentConnection = vi.hoisted(() => vi.fn(async (): Promise<void>
 const listAgentAccounts = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ agentAccounts: [] })));
 const me = vi.hoisted(() => vi.fn(async (): Promise<unknown> => new Promise(() => {})));
 // The agents Cloud lists for the org; its own hook is covered in useCloudAgents.test.tsx.
-const cloudAgentsState = vi.hoisted(() => ({ pending: false, agents: undefined as readonly string[] | undefined, error: null as Error | null, changed: () => {} }));
+const cloudAgentsState = vi.hoisted(() => ({ pending: false, agents: undefined as readonly string[] | undefined, unavailable: {} as Record<string, string>, error: null as Error | null, changed: () => {} }));
 vi.mock("../../hooks/useCloudAgents", async () => {
 	const { CLOUD_AGENT_PROVIDERS } = await import("../../lib/cloud-agents");
 	const { useSyncExternalStore } = await import("react");
 	return { useCloudAgents: () => {
 		const agents = useSyncExternalStore((changed) => { cloudAgentsState.changed = changed; return () => {}; }, () => cloudAgentsState.agents);
-		return { agents: cloudAgentsState.pending ? undefined : agents ?? CLOUD_AGENT_PROVIDERS, error: cloudAgentsState.error };
+		return { agents: cloudAgentsState.pending ? undefined : agents ?? CLOUD_AGENT_PROVIDERS, unavailable: cloudAgentsState.unavailable, error: cloudAgentsState.error };
 	} };
 });
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
@@ -168,6 +168,7 @@ describe("Cloud harness tab", () => {
 		layout.wide = false;
 		cloudAgentsState.pending = false;
 		cloudAgentsState.agents = undefined;
+		cloudAgentsState.unavailable = {};
 		cloudAgentsState.error = null;
 	});
 	afterEach(() => cleanup());
@@ -203,6 +204,33 @@ describe("Cloud harness tab", () => {
 		});
 		await waitFor(() => expect(document.querySelector("#harness-agent-codex")).toBeNull());
 		expect(document.querySelector('button[data-agent="claude-code"]')).not.toBeNull();
+	});
+
+	it("says a connected harness is unavailable in Cloud, with Cloud's reason, and keeps its login", async () => {
+		providerConnections.value = [{ id: "c-1", provider: "codex", label: "default", validationState: "valid" }];
+		cloudAgentsState.unavailable = { codex: "Codex is being updated." };
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+		await waitFor(() => expect(document.getElementById("cloud-harness-list-status-codex")).toHaveTextContent("Unavailable Codex is being updated."));
+		expect(document.getElementById("cloud-harness-list-status-claude-code")).toHaveTextContent("Not connected");
+		const page = await openHarness("codex");
+		expect(page).toHaveTextContent("Codex can't run in Cloud right now. Codex is being updated.");
+		expect(within(page).getByRole("button", { name: "Log in again" })).toBeInTheDocument();
+	});
+
+	it("uses up a focus request for a harness Cloud does not list, so a later list cannot close a login", async () => {
+		cloudAgentsState.agents = ["claude-code"];
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" focusAgentId="codex" /></TooltipProvider></QueryClientProvider>);
+		expect(await screen.findByText("Cloud doesn't offer Codex for this organization.")).toBeInTheDocument();
+		const page = await openHarness("claude-code");
+		expect(screen.queryByText("Cloud doesn't offer Codex for this organization.")).toBeNull();
+		fireEvent.click(within(page).getByRole("button", { name: "Login" }));
+		await waitFor(() => expect(within(page).queryByRole("button", { name: "Login" })).toBeNull());
+		act(() => {
+			cloudAgentsState.agents = ["claude-code", "codex"];
+			cloudAgentsState.changed();
+		});
+		expect(document.querySelector("#harness-agent-claude-code")).not.toBeNull();
+		expect(within(page).queryByRole("button", { name: "Login" })).toBeNull();
 	});
 
 	it("shows a harness with a saved base URL ready on its endpoint, not as not connected", async () => {

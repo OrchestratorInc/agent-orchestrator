@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
 import { CLOUD_VERSIONED_HARNESSES, cloudHarnessVersion, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
-import { useCloudAgents } from "../../../hooks/useCloudAgents";
+import { useCloudAgents, type CloudAgentList } from "../../../hooks/useCloudAgents";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { CLOUD_ENDPOINT_PROTOCOLS, CUSTOM_MODEL_ENDPOINTS_FEATURE, CUSTOM_MODEL_SESSIONS_FEATURE, endpointReadyHarnesses, useCloudCustomModels } from "../../../hooks/useCloudCustomModels";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
@@ -14,6 +14,7 @@ import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud
 import { agentLabel } from "../../../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
 import { cloudMeQueryKey } from "../../../lib/cloud-offering";
+import { isCloudAgent } from "../../../../../../packages/shared/cloud/agents";
 import { Button } from "../../ui/button";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { SettingsRow } from "../SettingsRow";
@@ -43,13 +44,14 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	return <>
 		{/* Mounted once connections and agents are known, so the layout measures its width on mount. */}
 		{cloudAgents.error ? <p className="shrink-0 px-3 pb-3 text-sm text-error" role="alert">{t("settings.harness.cloud.listFailed")}</p> : null}
-		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} connections={connections.data} focusAgentId={focusAgentId} focusHandledRef={focusHandledRef} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		<CloudHarnessPages key={org.id} agents={cloudAgents.agents} unavailable={cloudAgents.unavailable} connections={connections.data} focusAgentId={focusAgentId} focusHandledRef={focusHandledRef} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
 
-function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef, onDetailChange, orgId, search }: {
+function CloudHarnessPages({ agents, unavailable, connections, focusAgentId, focusHandledRef, onDetailChange, orgId, search }: {
 	agents: readonly CloudHarness[];
+	unavailable: CloudAgentList["unavailable"];
 	connections: CloudCpProviderConnection[] | undefined;
 	focusAgentId?: string;
 	focusHandledRef: { current: boolean };
@@ -90,6 +92,7 @@ function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef,
 	// Until Cloud says whether it offers the agent, and which account API it takes, its login stays as it is.
 	const unresolved = (agentId: CloudHarness) => source === undefined && !offered(agentId) && !loginOpen(agentId);
 	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
+	const [focusMissing, setFocusMissing] = useState(false);
 	// A harness with its login open stays listed, as on the local side, so a
 	// search never closes a login (and abandons a browser sign-in) mid-way.
 	const rows = listed.filter((agentId) =>
@@ -119,12 +122,17 @@ function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef,
 		else if (selectedAgentId !== null) closeDetail();
 	});
 	useEffect(() => {
-		if (focusHandledRef.current || !targetAgentId) return;
+		if (focusHandledRef.current || !focusAgentId) return;
 		focusHandledRef.current = true;
+		if (!targetAgentId) {
+			// Used up here: opening it once a later list has it could cancel a login started meanwhile.
+			setFocusMissing(isCloudAgent(focusAgentId));
+			return;
+		}
 		focusPrimaryAction(targetAgentId);
 		openDetail(targetAgentId);
 		highlight(targetAgentId);
-	}, [targetAgentId]);
+	}, [focusAgentId, targetAgentId]);
 
 	const selectedConnected = selected ? isCloudHarnessConnected(connections, selected) : false;
 	const selectedOnEndpoint = selected ? !selectedConnected && endpointHarnesses.has(selected) : false;
@@ -175,32 +183,41 @@ function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef,
 		return takesEndpoint(agentId) ? <CloudEndpointModels key={agentId} agentId={agentId} orgId={orgId} fallback={cloudModels} /> : cloudModels;
 	};
 
-	return <HarnessPages
-		pages={pages}
-		agentIds={rows}
-		emptyText={listed.length === 0 ? t("settings.harness.cloud.noneOffered") : undefined}
-		row={(agentId) => {
-			const loggedIn = isCloudHarnessConnected(connections, agentId);
-			const onEndpoint = !loggedIn && endpointHarnesses.has(agentId);
-			const connected = loggedIn || onEndpoint;
-			return {
-				statusId: `cloud-harness-list-status-${agentId}`,
-				status: t(loggedIn ? "settings.harness.loggedIn" : onEndpoint ? "settings.harness.cloudEndpointReady" : "settings.harness.cloudNotConnected"),
-				// Harnesses with no Cloud login or endpoint stay in place but recede, like uninstalled local ones.
-				avatarClassName: !connected && "opacity-45 grayscale",
-				muted: !connected,
-			};
-		}}
-		selectedAgentId={selected}
-		onOpen={openDetail}
-		onBack={closeDetail}
-		tabs={selected ? [
-			{ value: "account", label: t("settings.harness.tabAccount"), content: accountTab(selected) },
-			{ value: "models", label: t("settings.harness.tabModels"), fill: true, content: modelsTab(selected) },
-		] : []}
-		tab={detailTab}
-		onTabChange={(value) => { if (value !== "account") setLoginAgent(null); setDetailTab(value); }}
-	/>;
+	return <>
+		{focusMissing && focusAgentId && !targetAgentId ? <p className="shrink-0 px-3 pb-3 text-sm text-settings-muted" role="status">{t("settings.harness.cloud.focusMissing", { agent: agentLabel(focusAgentId) })}</p> : null}
+		<HarnessPages
+			pages={pages}
+			agentIds={rows}
+			emptyText={listed.length === 0 ? t("settings.harness.cloud.noneOffered") : undefined}
+			row={(agentId) => {
+				const loggedIn = isCloudHarnessConnected(connections, agentId);
+				const onEndpoint = !loggedIn && endpointHarnesses.has(agentId);
+				const unavailableReason = unavailable[agentId];
+				const isUnavailable = unavailableReason !== undefined;
+				const connected = (loggedIn || onEndpoint) && !isUnavailable;
+				return {
+					statusId: `cloud-harness-list-status-${agentId}`,
+					status: isUnavailable ? `${t("settings.harness.cloud.unavailable")} ${unavailableReason}`.trim() : t(loggedIn ? "settings.harness.loggedIn" : onEndpoint ? "settings.harness.cloudEndpointReady" : "settings.harness.cloudNotConnected"),
+					// Harnesses with no Cloud login or endpoint stay in place but recede, like uninstalled local ones.
+					avatarClassName: !connected && "opacity-45 grayscale",
+					muted: !connected,
+					mark: isUnavailable ? <span className="shrink-0 text-caption text-settings-muted" aria-hidden="true">{t("settings.harness.cloud.unavailable")}</span> : null,
+				};
+			}}
+			selectedAgentId={selected}
+			onOpen={(agentId) => { setFocusMissing(false); openDetail(agentId); }}
+			onBack={closeDetail}
+			notice={selected && unavailable[selected] !== undefined ? <p className="shrink-0 text-sm text-settings-muted" data-harness-unavailable="">
+				{t("settings.harness.cloud.unavailableDetail", { agent: agentLabel(selected) })} {unavailable[selected]}
+			</p> : null}
+			tabs={selected ? [
+				{ value: "account", label: t("settings.harness.tabAccount"), content: accountTab(selected) },
+				{ value: "models", label: t("settings.harness.tabModels"), fill: true, content: modelsTab(selected) },
+			] : []}
+			tab={detailTab}
+			onTabChange={(value) => { if (value !== "account") setLoginAgent(null); setDetailTab(value); }}
+		/>
+	</>;
 }
 
 /** A saved login while Cloud has not said whether it still offers the agent: shown, not changeable. */
