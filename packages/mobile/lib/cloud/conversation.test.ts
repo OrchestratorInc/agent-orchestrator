@@ -369,6 +369,17 @@ describe("cloud conversation projection", () => {
 		expect(snapshot.items[1]).not.toHaveProperty("pullRequestEvent");
 	});
 
+ it("keeps the active setup command when later steps have not arrived", () => {
+  sequence = 0;
+  const snapshot = cloudConversationSnapshot(session(), [event("workspace.script.step", { runId: "r", phase: "setup", step: 1, total: 2, status: "running", command: "npm ci", output: "Installing" })]);
+  expect(snapshot.items).toMatchObject([{ activityKind: "command", summary: "Setup running (1/2)", detail: { command: "npm ci", output: "Installing" } }]);
+ });
+ it("keeps an automation message when its display text is empty", () => {
+  sequence = 0;
+  const snapshot = cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t", origin: "automation", text: "Automation context", displayText: "" })]);
+  expect(snapshot.items).toMatchObject([{ text: "Automation context" }]);
+ });
+
 	it("folds setup step events into one row", () => {
 		sequence = 0;
 		const snapshot = cloudConversationSnapshot(session(), [
@@ -661,6 +672,7 @@ for (const harness of ["claude-code", "codex", "opencode"]) {
 		it(`shared Cloud replay: ${harness}: ${replay.name}`, () => {
 			const snapshot = cloudConversationSnapshot(session({ id: "shared-chat", harness }), replay.events);
 			expect(snapshot.items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [item.text] : []))).toEqual(replay.texts);
+			if ("itemCount" in replay) expect(snapshot.items).toHaveLength(replay.itemCount);
 			if (replay.activity) {
 				const activity = snapshot.items.find((item) => item.kind === "activity" && item.providerItemId);
 				expect(activity).toMatchObject({ status: replay.activity.status });

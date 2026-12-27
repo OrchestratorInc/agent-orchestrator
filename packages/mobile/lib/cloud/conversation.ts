@@ -64,12 +64,19 @@ function settingNotice(event: string, payload: Payload, session: CloudSession): 
 	};
 }
 
-function scriptActivity(item: ConversationActivity, run: ScriptRun): ConversationActivity {
+function scriptActivity(item: ConversationActivity, run: ScriptRun, events: readonly CloudClientEvent[]): ConversationActivity {
 	const phase = run.phase === "cleanup" ? "Cleanup" : "Setup";
-	const last = run.steps.at(-1);
+	let command: string | undefined;
+	let output: string | undefined;
+	for (const event of events) {
+		const payload = event.payload as Payload | undefined;
+		if (event.type !== "workspace.script.step" || payload?.runId !== run.runId) continue;
+		if (typeof payload.command === "string" && payload.command) command = payload.command;
+		if (typeof payload.output === "string" && payload.output.trim()) output = payload.output;
+	}
 	const summary =
 		run.status === "running"
-			? `${phase} running (${run.steps.filter((step) => step.status !== "pending").length}/${run.total})`
+			? `${phase} running (${run.steps.reduce((max, step) => (step.status === "pending" ? max : Math.max(max, step.step)), 0)}/${run.total})`
 			: run.status === "failed"
 				? `${phase} failed`
 				: run.status === "succeeded"
@@ -79,7 +86,7 @@ function scriptActivity(item: ConversationActivity, run: ScriptRun): Conversatio
 		...item,
 		activityKind: "command",
 		summary,
-		detail: { command: last?.command, output: [...run.steps].reverse().find((step) => step.output.trim())?.output, event: "workspace.script.run" },
+		detail: { command, output, event: "workspace.script.run" },
 	};
 }
 
@@ -105,6 +112,10 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 				raw.text = typeof payload?.displayText === "string" ? payload.displayText : typeof payload?.text === "string" ? payload.text : raw.text;
 			}
 		}
+		if (raw.origin === "automation" && !raw.text) {
+			const payload = events.find((event) => event.sequence === raw.sequence)?.payload as Payload | undefined;
+			if (typeof payload?.text === "string") raw.text = payload.text;
+		}
 		return raw;
 	}
 	const detail = item.detail;
@@ -120,12 +131,16 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 		delete detail.mentions;
 		delete detail.asideId;
 	}
-	if (detail.event === "workspace.script.run" && detail.scriptRun) return scriptActivity(item, detail.scriptRun as ScriptRun);
+	if (detail.event === "workspace.script.run" && detail.scriptRun) return scriptActivity(item, detail.scriptRun as ScriptRun, events);
 	if (detail.event === "render") {
 		const render = readCloudRenderRef(detail, session.orgId, session.id);
 		return render ? { ...item, summary: render.title, detail: { event: "render", render } } : undefined;
 	}
 	if (detail.event?.startsWith("session.") && detail.payload) return { ...item, ...settingNotice(detail.event, detail.payload as Payload, session) };
+	if (Array.isArray(detail.files))
+		detail.files = detail.files.flatMap((file) =>
+			typeof file === "object" && file && "path" in file ? [{ path: file.path, status: file.status, additions: file.additions, deletions: file.deletions, patch: file.patch }] : [],
+		);
 	if (item.activityKind === "approval") {
 		item.decisions = item.decisions?.map(({ id, label, kind }) => (typeof kind === "string" && kind ? { id, label, kind } : { id, label }));
 		if (item.status === "completed") item.status = "resolved";

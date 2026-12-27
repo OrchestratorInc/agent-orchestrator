@@ -6772,6 +6772,7 @@ for (const harness of ["claude-code", "codex", "opencode"] as const) {
 		it(`shared Cloud replay: ${harness}: ${replay.name}`, () => {
 			const snapshot = toSnapshot({ ...session, id: "shared-chat", provider: harness }, replay.events);
 			expect(snapshot.items.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [item.text] : []))).toEqual(replay.texts);
+			if ("itemCount" in replay) expect(snapshot.items).toHaveLength(replay.itemCount);
 			if (replay.activity) {
 				const activity = snapshot.items.find((item) => item.kind === "activity" && item.providerItemId);
 				expect(activity).toMatchObject({ status: replay.activity.status });
@@ -6780,3 +6781,26 @@ for (const harness of ["claude-code", "codex", "opencode"] as const) {
 		});
 	}
 }
+
+it("preserves valid native file details for renamed and whole-file changes", () => {
+	const event = (sequence: number, type: string, payload: unknown): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, payload, createdAt: "2026-12-28T00:00:00Z" });
+	const files = [
+		{
+			path: "renamed.ts",
+			oldPath: "old.ts",
+			status: "renamed",
+			additions: 1,
+			deletions: 1,
+			oldText: "before",
+			newText: "after",
+			patch: "after",
+			wholeFile: true,
+			patchTruncated: true,
+		},
+	];
+	const snapshot = toSnapshot(session, [
+		event(1, "chat.turn_started", { turnId: "t" }),
+		event(2, "chat.activity", { turnId: "t", activity: { id: "edit", kind: "file_change", status: "completed", detail: { files } } }),
+	]);
+	expect(snapshot.items).toContainEqual(expect.objectContaining({ activityKind: "file_change", detail: expect.objectContaining({ files }) }));
+});

@@ -1,3 +1,4 @@
+import { fromAsideOf, parseEventMentions, isExcerptSnapshot } from "./conversation-content";
 import type {
 	ActivityKind,
 	ActivityDetail,
@@ -15,9 +16,6 @@ import type {
 	CloudClientEvent,
 	CloudAttachment,
 	ConversationContentSummary,
-	ExcerptSnapshot,
-	FromAside,
-	TimelineMention,
 	SessionEndedBy,
 	TurnStoppedBy,
 } from "./conversation-types";
@@ -35,13 +33,7 @@ type OrchestratorMessageDetail = {
 	detail?: string;
 	items?: string[];
 };
-type CloudCpFromAside = FromAside;
-type ChatExcerptSnapshot = ExcerptSnapshot;
-type ChatExcerptRange = {
-	start: number;
-	end: number;
-	offsetUnit: "utf-16";
-};
+
 type ChatFileReference = {
 	path: string;
 };
@@ -91,80 +83,7 @@ function asideIdOf(event: CloudClientEvent): string | undefined {
 export function unfinishedCloudActivityStatus(state: ConversationTurn["state"] | undefined): ConversationActivity["status"] {
 	return state === "interrupted" ? "cancelled" : "recovered";
 }
-export function fromAsideOf(payload: Record<string, unknown> | null | undefined): CloudCpFromAside | undefined {
-	const value = payload?.fromAside;
-	if (!value || typeof value !== "object") return undefined;
-	const raw = value as Record<string, unknown>;
-	if (typeof raw.asideId !== "string" || !Array.isArray(raw.comments)) return undefined;
-	const comments = raw.comments.flatMap((comment) => {
-		if (!comment || typeof comment !== "object") return [];
-		const { authorUserId, authorName, text, createdAt } = comment as Record<string, unknown>;
-		return typeof authorName === "string" && typeof text === "string"
-			? [{ ...(typeof authorUserId === "string" ? { authorUserId } : {}), authorName, text, ...(typeof createdAt === "string" ? { createdAt } : {}) }]
-			: [];
-	});
-	const kind = raw.anchorKind;
-	const count = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined);
-	const commentCount = count(raw.commentCount);
-	const omittedComments = count(raw.omittedComments);
-	return {
-		asideId: raw.asideId,
-		...(typeof raw.quote === "string" && raw.quote !== "" ? { quote: raw.quote } : {}),
-		...(kind === "user_message" || kind === "steer" || kind === "agent_message" ? { anchorKind: kind } : {}),
-		...(typeof raw.anchorExcerpt === "string" && raw.anchorExcerpt !== "" ? { anchorExcerpt: raw.anchorExcerpt } : {}),
-		...(typeof raw.requestText === "string" && raw.requestText !== "" ? { requestText: raw.requestText } : {}),
-		...(raw.sinceSent === true ? { sinceSent: true } : {}),
-		...(typeof raw.previouslySentAt === "string" ? { previouslySentAt: raw.previouslySentAt } : {}),
-		...(commentCount !== undefined ? { commentCount } : {}),
-		...(omittedComments ? { omittedComments } : {}),
-		comments,
-	};
-}
-export function parseEventMentions(value: unknown): TimelineMention[] {
-	if (!Array.isArray(value)) return [];
-	return value.flatMap((entry): TimelineMention[] => {
-		if (!entry || typeof entry !== "object") return [];
-		const mention = entry as Record<string, unknown>;
-		if (mention.kind !== "person" && mention.kind !== "team") return [];
-		if (typeof mention.id !== "string" || mention.id === "") return [];
-		if (typeof mention.name !== "string" || mention.name === "") return [];
-		return [{ kind: mention.kind, id: mention.id, name: mention.name }];
-	});
-}
-export function isExcerptSnapshot(value: unknown): value is ChatExcerptSnapshot {
-	if (!value || typeof value !== "object") return false;
-	const s = value as ChatExcerptSnapshot;
-	const validRange = (r: ChatExcerptRange | undefined) =>
-		r === undefined || (r !== null && r.offsetUnit === "utf-16" && Number.isSafeInteger(r.start) && Number.isSafeInteger(r.end) && r.start >= 0 && r.end > r.start);
-	return (
-		s.version === 1 &&
-		typeof s.rawText === "string" &&
-		["exact", "block", "legacy"].includes(s.captureMode) &&
-		(s.referenceFormat === undefined || s.referenceFormat === "numbered-v1") &&
-		(s.containsFlowchart === undefined || typeof s.containsFlowchart === "boolean") &&
-		(s.sourceTurnId === undefined || typeof s.sourceTurnId === "string") &&
-		(s.contextOmitted === undefined || typeof s.contextOmitted === "boolean") &&
-		(s.badgeOnly === undefined || (typeof s.badgeOnly === "boolean" && (!s.badgeOnly || isFlowchartOnlySnapshot(s)))) &&
-		(s.rawText.length > 0 || s.captureMode === "legacy") &&
-		validRange(s.sourceRange) &&
-		validRange(s.renderedRange) &&
-		validRange(s.diagramRange) &&
-		(!s.diagramRange || (s.containsFlowchart === true && s.sourceRange !== undefined && s.diagramRange.start >= s.sourceRange.start && s.diagramRange.end <= s.sourceRange.end)) &&
-		(!s.sourceRange || s.sourceRange.end - s.sourceRange.start === s.rawText.length) &&
-		[s.prefix, s.suffix].every((text) => text === undefined || (typeof text === "string" && Array.from(text).length <= 64)) &&
-		(s.turn === undefined ||
-			(s.turn !== null &&
-				typeof s.turn.id === "string" &&
-				s.turn.id.length > 0 &&
-				s.turn.id === s.sourceTurnId &&
-				(s.turn.truncated === undefined || typeof s.turn.truncated === "boolean") &&
-				Array.isArray(s.turn.messages) &&
-				s.turn.messages.length > 0 &&
-				s.turn.messages.length <= 128 &&
-				s.turn.messages.every((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string") &&
-				["user", "assistant"].every((role) => s.turn!.messages.filter((m) => m.role === role).reduce((n, m) => n + utf8Bytes(m.text), 0) <= EXCERPT_TURN_BYTES + 12)))
-	);
-}
+
 function safeDetail(raw: Payload): ActivityDetail {
 	const detail: ActivityDetail = { ...raw };
 	for (const key in detail) if (STRING_FIELDS.has(key) && detail[key] !== undefined && typeof detail[key] !== "string") delete detail[key];
@@ -187,6 +106,11 @@ function safeDetail(raw: Payload): ActivityDetail {
 				{
 					path: value.path as string,
 					status,
+					...(typeof value.oldPath === "string" ? { oldPath: value.oldPath } : {}),
+					...(typeof value.oldText === "string" ? { oldText: value.oldText } : {}),
+					...(typeof value.newText === "string" ? { newText: value.newText } : {}),
+					...(typeof value.wholeFile === "boolean" ? { wholeFile: value.wholeFile } : {}),
+					...(typeof value.patchTruncated === "boolean" ? { patchTruncated: value.patchTruncated } : {}),
 					additions: typeof value.additions === "number" && Number.isFinite(value.additions) ? value.additions : 0,
 					deletions: typeof value.deletions === "number" && Number.isFinite(value.deletions) ? value.deletions : 0,
 					patch: typeof value.patch === "string" ? value.patch : undefined,
@@ -787,7 +711,7 @@ export function cloudConversationSnapshot(
 			if (epoch !== undefined) agentEpochs.add(epoch);
 		}
 		if (event.type === "chat.assistant_delta") {
-			const text = eventText(event);
+			const text = typeof payload.text === "string" && payload.text !== "" ? payload.text : undefined;
 			if (!text) continue;
 			if (session.harness === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 			const { itemId: itemID, attempt } = payload;
@@ -1189,8 +1113,6 @@ export function cloudConversationSnapshot(
 		if (!text && attachments.length === 0) continue;
 		if (event.type === "chat.user_message") {
 			const automation = payload.origin === "automation";
-			const sentId = undefined;
-			const unsent = false;
 			const content = automation ? undefined : eventContent(payload);
 			const senderSessionId = automation && typeof payload.senderSessionId === "string" ? payload.senderSessionId : undefined;
 			const senderProjectId = automation && typeof payload.senderProjectId === "string" ? payload.senderProjectId : undefined;
@@ -1198,7 +1120,7 @@ export function cloudConversationSnapshot(
 			const pullRequestEvent = automation ? cloudPullRequestAutomation(payload.automation) : undefined;
 			const message: ConversationMessage = {
 				kind: "message",
-				id: unsent ? turnID! : `cloud-event-${event.sequence}`,
+				id: `cloud-event-${event.sequence}`,
 				sequence: event.sequence,
 				revision: 1,
 				turnId: turnID,
@@ -1219,14 +1141,13 @@ export function cloudConversationSnapshot(
 				senderProjectId,
 				senderDisplayName,
 				...(automation && typeof payload.clientMessageId === "string" ? { clientMessageId: payload.clientMessageId } : {}),
-				...(!automation && sentId ? { clientMessageId: sentId } : {}),
 				...(automation ? {} : mentionsOf(payload)),
 				...(automation ? {} : fromAsideItem(payload)),
 				...(pullRequestEvent ? { pullRequestEvent } : {}),
 				...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 				...(payload.continuation === true ? { continuation: true } : {}),
 				streaming: false,
-				delivery: unsent ? "sending" : "accepted",
+				delivery: "accepted",
 				createdAt: event.createdAt,
 			};
 			items.push(message);
@@ -1242,11 +1163,10 @@ export function cloudConversationSnapshot(
 			const steerMentions = mentionsOf(payload);
 			const steerText = attachments.length > 0 && payload.displayText === "" ? "" : (text ?? "");
 			const queuedTurnID = queuedSteerTurnID(event);
-			const sentId = undefined;
 			const steerAside = steerMentions.asideId ?? (typeof clientMessageID === "string" ? steerAsides.get(clientMessageID) : undefined);
 			items.push({
 				kind: "activity",
-				id: `cloud-steer-${sentId ?? steer ?? event.sequence}`,
+				id: `cloud-steer-${steer ?? event.sequence}`,
 				turnId: turnID,
 				sequence: event.sequence,
 				revision: 1,
@@ -1259,7 +1179,7 @@ export function cloudConversationSnapshot(
 					text: steerText,
 					...(attachments.length > 0 ? { cloudAttachments: attachments } : {}),
 					...steerOrigin(payload),
-					clientMessageId: sentId ?? (typeof clientMessageID === "string" ? clientMessageID : undefined),
+					clientMessageId: typeof clientMessageID === "string" ? clientMessageID : undefined,
 					...(payload.deleteRequested === true ? { deliveredBeforeDelete: true } : {}),
 					...steerMentions,
 					...(steerAside ? { asideId: steerAside } : {}),
@@ -1403,17 +1323,7 @@ export function cloudConversationSnapshot(
 		...(compactedAt ? { compactedAt } : {}),
 	};
 }
-const EXCERPT_TURN_BYTES = 16 * 1024;
-const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
-function isFlowchartOnlySnapshot(snapshot: ExcerptSnapshot | undefined): boolean {
-	return (
-		snapshot?.badgeOnly === true &&
-		snapshot.containsFlowchart === true &&
-		snapshot.captureMode === "block" &&
-		typeof snapshot.rawText === "string" &&
-		snapshot.rawText.trim().length > 0
-	);
-}
+
 export function cloudContinueTurnId(turns: readonly Pick<ConversationTurn, "id" | "state" | "startedAt">[], turnEnds: ReadonlyMap<string, number>): string {
 	if (turns.some((turn) => turn.state === "queued" || turn.state === "running")) return "";
 	let latest: (typeof turns)[number] | undefined;

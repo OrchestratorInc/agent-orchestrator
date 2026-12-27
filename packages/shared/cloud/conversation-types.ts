@@ -137,6 +137,9 @@ export type DecisionOption = {
 	kind?: string;
 };
 export type FileChange = DiffFile & {
+	oldText?: string;
+	newText?: string;
+	wholeFile?: boolean;
 	patch?: string;
 	patchTruncated?: boolean;
 };

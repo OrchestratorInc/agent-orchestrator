@@ -15,6 +15,20 @@ const start: Array<[string, Record<string, unknown>]> = [
 
 export const cloudConversationReplayCases = [
 	{
+		name: "whitespace in streamed prose and code",
+		events: events([
+			...start,
+			["chat.user_message", { turnId: "turn", text: " \n" }],
+			["chat.turn_steered", { turnId: "turn", text: " \n" }],
+			...["Hello", " ", "world", "\n", "```ts\nconst", " ", "answer = 42;", "\n", "```"].map(
+				(text) => ["chat.assistant_delta", { turnId: "turn", itemId: "reply", text }] as [string, Record<string, unknown>],
+			),
+			["chat.turn_completed", { turnId: "turn" }],
+		]),
+		texts: ["Hello world\n```ts\nconst answer = 42;\n```"],
+		itemCount: 2,
+	},
+	{
 		name: "whole subagent reply",
 		events: events([
 			...start,
