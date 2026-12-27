@@ -8,7 +8,7 @@ import (
 )
 
 // ErrNoUsageLimitedTurn is a chat whose latest request did not stop at a usage limit.
-var ErrNoUsageLimitedTurn = errors.New("the chat's latest request did not stop at a usage limit")
+var ErrNoUsageLimitedTurn = errors.New("no request of this chat waits at a usage limit. It may have been resumed already: check the chat before sending it again")
 
 // ResumeSwitchPrompt goes with a usage-limited request resumed on another agent
 // when its sender wrote nothing of their own. The handoff note marks each request the
