@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { readCachedAgentModels } from "../lib/agent-model-cache";
-import { useAgentAccountActions, useAgentAccounts } from "./useAgentAccounts";
+import { agentAccountsQueryKeyFor, useAgentAccountActions, useAgentAccounts } from "./useAgentAccounts";
 import { agentModelsQueryKey, refreshAgentModels } from "./useAgentModelsQuery";
 
 const GET = vi.hoisted(() => vi.fn());
@@ -42,6 +42,31 @@ it.each(["makeDefault", "replaceApiKey", "startLogin", "signInAgain", "verifyLog
 	expect((await first)[0]).toMatchObject({ status: "rejected", reason: { name: "AbortError" } });
 	expect(client.getQueryData(key)).toMatchObject(catalog("B").data);
 	expect(readCachedAgentModels("codex", "", host)).toMatchObject(catalog("B").data);
+	view.unmount();
+	client.clear();
+	window.localStorage.clear();
+});
+
+it("keeps an active model refresh when adding a secondary key without a cached account list", async () => {
+	const client = new QueryClient();
+	const view = renderHook(() => useAgentAccountActions(), {
+		wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+	});
+	const accounts = [
+		{ id: "existing", provider: "claude", default: true },
+		{ id: "secondary", provider: "claude", default: false, kind: "api_key" },
+	];
+	const pending = Promise.withResolvers<unknown>();
+	POST.mockReset().mockImplementation((path) => path === "/api/v1/agents/accounts/api-keys"
+		? Promise.resolve({ data: { accounts } }) : pending.promise);
+	const refresh = refreshAgentModels("claude-code", "");
+	await view.result.current.addApiKey("claude", "Secondary", "fixture");
+	const joined = refreshAgentModels("claude-code", "");
+	pending.resolve({ data: { ...catalog("current").data, agentId: "claude-code" } });
+	await Promise.all([refresh, joined]);
+	expect(POST).toHaveBeenCalledTimes(2);
+	expect(client.getQueryData(agentAccountsQueryKeyFor())).toEqual(accounts);
+	expect(readCachedAgentModels("claude-code", "")?.models[0]?.id).toBe("current");
 	view.unmount();
 	client.clear();
 	window.localStorage.clear();
