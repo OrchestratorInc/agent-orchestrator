@@ -60,9 +60,12 @@ export function followUpCondition(f: OrchestratorFollowUp, t: TFunction): string
 	return key ? t(key) : "";
 }
 
-/** The quiet line's words: "Watching #412 until CI finishes", "Reminder set · Tomorrow 9:00". */
+/** The quiet line's words: "Watching #412 until CI finishes", "Reminder set · Tomorrow 9:00 · Call the bank". */
 export function followUpLineText(f: OrchestratorFollowUp, t: TFunction, language: string | undefined, workerName?: string): string {
-	if (isReminder(f)) return f.dueAt ? t("followUps.line.reminderAt", { time: followUpTimeText(f.dueAt, language) }) : t("followUps.line.reminder");
+	if (isReminder(f)) {
+		const set = f.dueAt ? t("followUps.line.reminderAt", { time: followUpTimeText(f.dueAt, language) }) : t("followUps.line.reminder");
+		return `${set} · ${f.instruction}`;
+	}
 	const condition = followUpCondition(f, t);
 	if (f.target === "pr") return t("followUps.line.watching", { what: shortPr(f.pr ?? ""), condition });
 	if (f.target === "user") return condition || t("followUps.line.waitingOnYou");
