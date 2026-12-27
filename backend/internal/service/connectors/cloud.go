@@ -159,6 +159,7 @@ func (s *Service) cloudTargets(ctx context.Context, records []record, resolve bo
 func cloudAddress(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	return addr.IsGlobalUnicast() && !addr.IsPrivate() &&
+		!netip.MustParsePrefix("0.0.0.0/8").Contains(addr) &&
 		!netip.MustParsePrefix("100.64.0.0/10").Contains(addr) &&
 		!netip.MustParsePrefix("198.18.0.0/15").Contains(addr)
 }

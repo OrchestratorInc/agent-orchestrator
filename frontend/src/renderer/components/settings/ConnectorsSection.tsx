@@ -203,56 +203,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 				{act.error && !removing ? <div className="settings-row-bar text-caption text-error" role="alert">{act.error.message}</div> : null}
 			</SettingsSection>
 			<p className="px-(--settings-row-inset) text-control leading-4 text-settings-muted">{t("settings.connectors.note")}</p>
-			{cloud.visible ? (
-				<SettingsSection title={t("settings.connectors.cloud.title")} grouped>
-					{cloud.hasActiveWorkspace ? (
-						<>
-							<SettingsRow activatesControl={false} label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })} description={t("settings.connectors.cloud.useBody")}>
-								<Switch
-									aria-label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })}
-									checked={cloud.change.isPending ? cloud.change.variables : cloud.sending || cloud.removalPending}
-									disabled={cloud.change.isPending || ((!cloud.ready || cloud.otherDesktop) && !cloud.sending && !cloud.removalPending)}
-									onCheckedChange={(on) => cloud.change.mutate(on)}
-								/>
-							</SettingsRow>
-							{cloud.failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t("settings.connectors.cloud.failed")}</div> : null}
-							{cloud.otherDesktop || cloud.unsupported || cloud.revoked || (!cloud.ready && !cloud.failed) ? (
-								<div className="settings-row-bar text-caption text-settings-muted" role="status">
-									{t(cloud.otherDesktop ? "settings.connectors.cloud.otherDesktop" : cloud.unsupported ? "settings.connectors.cloud.unsupported" : cloud.revoked ? "settings.connectors.cloud.unavailable.revoked" : "common.loading")}
-								</div>
-							) : null}
-							{cloud.uploadPending && !cloud.change.isPending ? (
-								<div className="settings-row-bar text-caption text-warning" role="status">{t("settings.connectors.cloud.uploadPending")}</div>
-							) : null}
-							{cloud.removalPending && !cloud.change.isPending ? (
-								<div className="settings-row-bar text-caption text-warning" role="status" data-cloud-removal-pending>{t("settings.connectors.cloud.removalPending")}</div>
-							) : null}
-						</>
-					) : null}
-					{cloud.otherWorkspaces.map(workspace => {
-						const label = t("settings.connectors.cloud.use", { workspace: workspace.name });
-						const stopping = cloud.stopOther.variables === workspace.orgId;
-						const failed = workspace.failed || (stopping && cloud.stopOther.isError);
-						return (
-							<div key={workspace.orgId}>
-								<SettingsRow
-									activatesControl={false}
-									label={label}
-									description={workspace.removalPending ? t("settings.connectors.cloud.removalPending") : undefined}
-								>
-									<Switch
-										aria-label={label}
-										checked
-										disabled={stopping && cloud.stopOther.isPending}
-										onCheckedChange={() => cloud.stopOther.mutate(workspace.orgId)}
-									/>
-								</SettingsRow>
-								{failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t("settings.connectors.cloud.failed")}</div> : null}
-							</div>
-						);
-					})}
-				</SettingsSection>
-			) : null}
+			{cloud.visible ? <CloudSyncSection cloud={cloud} /> : null}
 			{connectorShelves.map((shelf) => {
 				const presets = offered.filter((preset) => preset.shelf === shelf);
 				if (presets.length === 0) return null;
@@ -317,5 +268,66 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 				}}
 			/>
 		</>
+	);
+}
+
+// Keep revocation available outside Developer mode without exposing local
+// connector editing or enabling new uploads.
+export function CloudConnectorStops() {
+	const cloud = useCloudConnectors();
+	return <CloudSyncSection cloud={cloud} stopOnly />;
+}
+
+function CloudSyncSection({ cloud, stopOnly = false }: { cloud: ReturnType<typeof useCloudConnectors>; stopOnly?: boolean }) {
+	const { t } = useTranslation();
+	return (
+		<SettingsSection title={t("settings.connectors.cloud.title")} grouped>
+			{cloud.hasActiveWorkspace ? (
+				<>
+					<SettingsRow activatesControl={false} label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })} description={t("settings.connectors.cloud.useBody")}>
+						<Switch
+							aria-label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })}
+							checked={cloud.change.isPending ? cloud.change.variables : cloud.sending || cloud.removalPending}
+							disabled={cloud.change.isPending || ((stopOnly || !cloud.ready || cloud.otherDesktop) && !cloud.sending && !cloud.removalPending)}
+							onCheckedChange={(on) => cloud.change.mutate(on)}
+						/>
+					</SettingsRow>
+					{cloud.failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t("settings.connectors.cloud.failed")}</div> : null}
+					{cloud.otherDesktop || cloud.unsupported || cloud.revoked || (!cloud.ready && !cloud.failed) ? (
+						<div className="settings-row-bar text-caption text-settings-muted" role="status">
+							{t(cloud.otherDesktop ? "settings.connectors.cloud.otherDesktop" : cloud.unsupported ? "settings.connectors.cloud.unsupported" : cloud.revoked ? "settings.connectors.cloud.unavailable.revoked" : "common.loading")}
+						</div>
+					) : null}
+					{cloud.uploadPending && !cloud.change.isPending ? (
+						<div className="settings-row-bar text-caption text-warning" role="status">{t("settings.connectors.cloud.uploadPending")}</div>
+					) : null}
+					{cloud.removalPending && !cloud.change.isPending ? (
+						<div className="settings-row-bar text-caption text-warning" role="status" data-cloud-removal-pending>{t("settings.connectors.cloud.removalPending")}</div>
+					) : null}
+				</>
+			) : null}
+			{cloud.otherWorkspaces.map(workspace => {
+				const label = t("settings.connectors.cloud.use", { workspace: workspace.name });
+				const stopping = cloud.stopOther.variables === workspace.orgId;
+				const failed = workspace.failed || (stopping && cloud.stopOther.isError);
+				return (
+					<div key={workspace.orgId}>
+						<SettingsRow
+							activatesControl={false}
+							label={label}
+							description={workspace.removalPending ? t("settings.connectors.cloud.removalPending") : undefined}
+						>
+							<Switch
+								aria-label={label}
+								checked
+								disabled={stopping && cloud.stopOther.isPending}
+								onCheckedChange={() => cloud.stopOther.mutate(workspace.orgId)}
+							/>
+						</SettingsRow>
+						{failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t("settings.connectors.cloud.failed")}</div> : null}
+					</div>
+				);
+			})}
+		</SettingsSection>
 	);
 }
