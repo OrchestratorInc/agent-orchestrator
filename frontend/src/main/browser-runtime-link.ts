@@ -6,6 +6,7 @@ import type { BrowserRuntimeState } from "./browser-view-host";
 
 // v3 answers broker liveness pings. v4 adds the `run` command.
 const PROTOCOL_VERSION = 4;
+const FALLBACK_PROTOCOL_VERSION = 3;
 const BACKOFF_INIT_MS = 200;
 const BACKOFF_MAX_MS = 2_000;
 const MAX_COMMAND_BYTES = 1 << 20;
@@ -125,6 +126,7 @@ export function connectBrowserRuntime(
 	let buffer = "";
 	let decoder = new StringDecoder("utf8");
 	let connectionEpoch = 0;
+	let helloVersion = PROTOCOL_VERSION;
 	// The head keeps the lane until execute actually settles, even after
 	// cancellation or reconnection. Waiting entries can be removed in O(1).
 	const lanes = new Map<string, { jobs: Set<CommandJob>; closing: boolean }>();
@@ -444,6 +446,7 @@ export function connectBrowserRuntime(
 		let opened = false;
 		let accepted = false;
 		let refused = false;
+		let downgraded = false;
 		// A TCP connect is not an accepted link: only the daemon's answer to the
 		// hello settles the handshake. Treating connect as success flipped the state
 		// and reset the backoff on every refused attempt (#6466).
@@ -458,6 +461,13 @@ export function connectBrowserRuntime(
 			},
 			refuse: (error) => {
 				if (accepted || refused || socket !== next || connectionEpoch !== epoch) return;
+				if (error?.code === "BROWSER_RUNTIME_PROTOCOL_MISMATCH" && helloVersion === PROTOCOL_VERSION) {
+					helloVersion = FALLBACK_PROTOCOL_VERSION;
+					downgraded = true;
+					log(`browser-runtime-link: ${error.message}; retrying as v${FALLBACK_PROTOCOL_VERSION}`);
+					next.destroy();
+					return;
+				}
 				refused = true;
 				// Keep the daemon's reason: a stale token, a protocol mismatch and a
 				// malformed hello are all refusals, with different causes.
@@ -479,7 +489,7 @@ export function connectBrowserRuntime(
 			}
 			opened = true;
 			const rows = options.rows?.();
-			void send({ type: "hello", version: PROTOCOL_VERSION, token: options.token, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
+			void send({ type: "hello", version: helloVersion, token: options.token, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
 				log(`browser-runtime-link: hello failed: ${String(error)}`);
 				next.destroy();
 			});
@@ -498,6 +508,12 @@ export function connectBrowserRuntime(
 			// The same token would be refused again. Stay down until the user asks to
 			// reconnect or the daemon changes, both of which build a new link.
 			if (refused) return;
+			if (downgraded) {
+				scheduleReconnect();
+				return;
+			}
+			// The next dial may reach an upgraded daemon.
+			helloVersion = PROTOCOL_VERSION;
 			if (accepted) {
 				// A daemon restart or replaced link. Redial at once, and report a
 				// disconnect only if that attempt fails too.

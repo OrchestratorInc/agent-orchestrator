@@ -526,6 +526,71 @@ describe("browser runtime link", () => {
 		]);
 	});
 
+	it("says hello as v3 to a daemon that refuses v4, and as v4 again after that link drops", async () => {
+		useBackoffTimers();
+		const versions: number[] = [];
+		const reasons: string[] = [];
+		const states: BrowserRuntimeState[] = [];
+		let supported = 3;
+		let serverSocket: net.Socket | null = null;
+		const address = await listen(
+			net.createServer((socket) => {
+				serverSocket = socket;
+				socket.once("data", (chunk) => {
+					const { version } = JSON.parse(chunk.toString("utf8")) as { version: number };
+					versions.push(version);
+					if (version <= supported) socket.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
+					else socket.end(`${JSON.stringify({ type: "hello-rejected", error: { code: "BROWSER_RUNTIME_PROTOCOL_MISMATCH", message: "daemon speaks 2-3" } })}\n`);
+				});
+			}),
+		);
+		const handle = connectBrowserRuntime(address, {
+			execute: async () => ({}),
+			onStateChange: (state) => states.push(state),
+			onHandshakeRejected: (reason) => reasons.push(reason),
+		});
+		handles.push(handle);
+		await until(() => versions.length === 1 && vi.getTimerCount() === 1, "the v4 refusal");
+		await vi.advanceTimersByTimeAsync(200);
+		await until(() => handle.state.connected, "the v3 hello");
+		expect(versions).toEqual([4, 3]);
+		expect(states).toEqual([CONNECTING, CONNECTED]);
+
+		supported = 4;
+		serverSocket!.destroy();
+		await until(() => handle.state.connecting, "the drop");
+		await vi.advanceTimersByTimeAsync(200);
+		await until(() => handle.state.connected, "the upgraded daemon");
+		expect(versions).toEqual([4, 3, 4]);
+		expect(reasons).toEqual([]);
+	});
+
+	it("stops when the daemon refuses v3 too", async () => {
+		useBackoffTimers();
+		let connections = 0;
+		const reasons: string[] = [];
+		const address = await listen(
+			net.createServer((socket) => {
+				connections += 1;
+				socket.once("data", () => {
+					socket.end(`${JSON.stringify({ type: "hello-rejected", error: { code: "BROWSER_RUNTIME_PROTOCOL_MISMATCH", message: "daemon speaks 2-2" } })}\n`);
+				});
+			}),
+		);
+		const handle = connectBrowserRuntime(address, {
+			execute: async () => ({}),
+			onHandshakeRejected: (reason) => reasons.push(reason),
+		});
+		handles.push(handle);
+		await until(() => connections === 1 && vi.getTimerCount() === 1, "the v4 refusal");
+		await vi.advanceTimersByTimeAsync(200);
+		await until(() => handle.state.rejected, "the v3 refusal");
+		await vi.advanceTimersByTimeAsync(60_000);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(connections).toBe(2);
+		expect(reasons).toEqual(["BROWSER_RUNTIME_PROTOCOL_MISMATCH"]);
+	});
+
 	it("backs off without claiming a refusal when the link closes before the daemon answers", async () => {
 		useBackoffTimers();
 		let connections = 0;
