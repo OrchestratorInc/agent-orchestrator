@@ -2,6 +2,7 @@ package prwatch
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	rules "github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch/prwatchtest"
 )
 
 type fakeStore struct{ watches []domain.OrchestratorFollowUp }
@@ -39,9 +42,9 @@ func (s *fakeStore) SetPRWatchSeen(_ context.Context, id, seen string) error {
 	return nil
 }
 
-func (s *fakeStore) MatchPRWatch(_ context.Context, id, outcome, _ string, at time.Time) (bool, error) {
+func (s *fakeStore) MatchPRWatch(_ context.Context, id, outcome, seen string, at time.Time) (bool, error) {
 	f := s.find(id)
-	f.DueAt, f.Outcome = at, outcome
+	f.DueAt, f.Outcome, f.PRSeen = at, outcome, seen
 	return true, nil
 }
 
@@ -183,7 +186,7 @@ func TestAMissingPRIsReported(t *testing.T) {
 	if f.store.find("typo").Outcome == "" || f.store.find("blocked").Outcome != "" {
 		t.Fatalf("after one look: %+v", f.store.watches)
 	}
-	for range maxMisses - 1 {
+	for range rules.MaxMisses - 1 {
 		f.pass(Interval)
 	}
 	if f.store.find("blocked").Outcome == "" {
@@ -365,11 +368,11 @@ func TestACIWatchFinishesOnAPRWithoutChecks(t *testing.T) {
 	// A new head starts the wait again.
 	noChecks.HeadSHA = "b"
 	f.provider.prs[key] = noChecks
-	f.pass(noChecksGrace)
+	f.pass(rules.NoChecksGrace)
 	if f.matched != 0 {
 		t.Fatal("a new head without checks finished at once")
 	}
-	f.pass(noChecksGrace)
+	f.pass(rules.NoChecksGrace)
 	if got := f.store.find("w"); f.matched != 1 || !strings.Contains(got.Outcome, "No CI checks ran") {
 		t.Fatalf("outcome = %q, matched %d", got.Outcome, f.matched)
 	}
@@ -437,4 +440,30 @@ func TestAddressedFiresOnlyForThreadsOpenSinceTheWatch(t *testing.T) {
 			t.Fatalf("missed comments answered before the first look: %q", f.store.find("w").Outcome)
 		}
 	})
+}
+
+func TestSharedPRWatchCases(t *testing.T) {
+	for _, c := range prwatchtest.Cases() {
+		t.Run(c.Name, func(t *testing.T) {
+			f := newFixture(t)
+			f.watch("watch", "owner/repo#1", domain.FollowUpEvent(c.Event))
+			_, err := f.watcher.judge(context.Background(), watch{OrchestratorFollowUp: f.store.watches[0], seen: c.Before}, c.PR, c.Threads, c.ThreadsRead, c.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := f.store.watches[0]
+			if got.Outcome != c.Outcome || (got.Status == domain.FollowUpSatisfied) != c.Satisfied {
+				t.Fatalf("outcome = %q, satisfied = %v; want %q, %v", got.Outcome, got.Status == domain.FollowUpSatisfied, c.Outcome, c.Satisfied)
+			}
+			if c.Outcome != "" && c.Event == rules.PRWatchCIFinished {
+				var seen rules.Seen
+				if err := json.Unmarshal([]byte(got.PRSeen), &seen); err != nil {
+					t.Fatal(err)
+				}
+				if again := rules.Judge(c.Event, seen, c.PR, c.Threads, c.ThreadsRead, c.Now); again.Outcome != "" {
+					t.Fatalf("same CI reported again: %q", again.Outcome)
+				}
+			}
+		})
+	}
 }
