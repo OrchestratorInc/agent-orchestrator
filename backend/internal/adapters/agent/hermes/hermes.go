@@ -468,14 +468,14 @@ func rememberIdentity(path string) {
 	}
 }
 
-// launcherBanners holds the last qualified release banner each launcher printed.
-var launcherBanners sync.Map
+// launcherReleases holds the release each launcher was last qualified as.
+var launcherReleases sync.Map
 
 // titledLaunchTakesOverrides reports a release from before Hermes created sessions in its gateway
 // (0.22.1, reverted in 0.22.2, final from 0.22.3), where a new titled session kept the overrides.
 func titledLaunchTakesOverrides(launcher string) bool {
-	banner, _ := launcherBanners.Load(launcher)
-	line, _ := banner.(string)
+	release, _ := launcherReleases.Load(launcher)
+	line, _ := release.(string)
 	m := nativeVersionLine.FindStringSubmatch(line)
 	if m == nil {
 		return false
@@ -509,13 +509,15 @@ func probeNativeVersion(ctx context.Context, path string) (ok bool, reason strin
 		if root := launcherSourceRoot(path); root != "" && !sourceUnmodified(ctx, root) {
 			return false, fmt.Sprintf("source checkout %s is modified or its state could not be verified with git; Orchestrator qualifies only unmodified releases", root), false
 		}
-		launcherBanners.Store(path, firstLine)
+		launcherReleases.Store(path, firstLine)
 		return true, "", false
 	}
 	if err == nil && qualifiedSourceCheckout(ctx, path, firstLine) {
+		launcherReleases.Store(path, "Hermes Agent "+SourceReleaseTag(ctx, path, firstLine))
 		return true, "", false
 	}
 	if err == nil && qualifiedHomebrewKeg(path, firstLine) {
+		launcherReleases.Store(path, "Hermes Agent v"+homebrewKegVersion(path))
 		return true, "", false
 	}
 	if len(firstLine) > 120 {
@@ -1665,6 +1667,25 @@ JOIN state_meta m ON m.key = 'gateway.local_policy.v1:' || s.id
 WHERE json_extract(json_extract(m.value, '$.policy.client_env_json'), '$.` + launchMarkerEnv + `') = ?
 ORDER BY s.started_at LIMIT 1`
 
+func markedSessionID(ctx context.Context, db *sql.DB, title string) (string, error) {
+	var nativeID string
+	if known, ok := markedSessions.Load(title); ok {
+		err := db.QueryRowContext(ctx, "SELECT id FROM sessions WHERE id=?", known).Scan(&nativeID)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nativeID, err
+		}
+		markedSessions.Delete(title)
+	}
+	if err := db.QueryRowContext(ctx, markedSessionQuery, title).Scan(&nativeID); err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return "", sql.ErrNoRows
+		}
+		return "", err
+	}
+	markedSessions.Store(title, nativeID)
+	return nativeID, nil
+}
+
 // titledSessionID reads the native conversation AO titled for a session.
 // Compression continuations keep the root's lineage, which Hermes resolves on
 // resume; the root ID is the stable identity AO reports.
@@ -1681,14 +1702,9 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 	var nativeID string
 	err = db.QueryRowContext(ctx, "SELECT id FROM sessions WHERE title=? ORDER BY started_at LIMIT 1", title).Scan(&nativeID)
 	if errors.Is(err, sql.ErrNoRows) {
-		known, _ := markedSessions.Load(title)
-		if nativeID, _ = known.(string); nativeID != "" {
-			return nativeID, nil
-		}
-		if db.QueryRowContext(ctx, markedSessionQuery, title).Scan(&nativeID) == nil {
-			markedSessions.Store(title, nativeID)
-			return nativeID, nil
-		}
+		nativeID, err = markedSessionID(ctx, db, title)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", errors.Errorf("hermes: native conversation %q not found; it may have been renamed or deleted in Hermes", title)
 	}
 	if err != nil {

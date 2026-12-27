@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -103,5 +104,31 @@ INSERT INTO state_meta VALUES
 	}
 	if want := []string{binary, "chat", "--cli", "--in", "/workspace", "--continue", "mine"}; !slices.Equal(restore, want) {
 		t.Fatalf("restore = %v, want %v", restore, want)
+	}
+
+	if _, err := db.Exec("DELETE FROM sessions WHERE id IN ('mine', 'later')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := New().GetRestoreCommand(t.Context(), ports.RestoreConfig{Config: cfg.Config, DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"}}); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("restore of a conversation deleted in Hermes = %v, want not found", err)
+	}
+}
+
+// Hermes from before the gateway can't store the launch marker, so losing the
+// title there would make the session impossible to restore.
+func TestPreGatewayHomebrewLaunchWithModelKeepsTitle(t *testing.T) {
+	if err := os.Remove(fakeNativeBinary(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"0.21.6", "0.22.0", "0.22.2"} {
+		launcher := writeHomebrewKeg(t, "hermes-agent", version, version, "Hermes Agent vunknown (2026.9.24)")
+		systemLaunchers = []string{launcher}
+		launch, err := New().GetLaunchCommand(t.Context(), ports.LaunchConfig{DataDir: t.TempDir(), SessionID: "ao-1", WorkspacePath: "/workspace", Config: ports.AgentConfig{Model: "m"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if launch[0] != launcher || !slices.Contains(launch, "--continue") || !slices.Contains(launch, "--model") {
+			t.Fatalf("%s launch = %v, want a titled launch with the model", version, launch)
+		}
 	}
 }
