@@ -364,3 +364,17 @@ func TestARemoteClientCannotAimAConnectorAtTheMachineItself(t *testing.T) {
 		t.Errorf("an address that cannot be read, from another machine = %d %s", status, body)
 	}
 }
+
+func TestCloudConnectorExportIsDesktopOnly(t *testing.T) {
+	const path = "/api/v1/desktop/connectors/cloud"
+	desktop := newConnectorTestServer(t, false)
+	if status, _ := connectorCall(t, desktop, http.MethodGet, path, ""); status != http.StatusOK {
+		t.Fatalf("desktop export returned %d", status)
+	}
+	if status, _ := connectorCall(t, desktop, http.MethodGet, path+"#from-another-site", ""); status < 400 {
+		t.Fatalf("browser export returned %d", status)
+	}
+	if status, _ := connectorCall(t, newConnectorTestServer(t, true), http.MethodGet, path, ""); status < 400 {
+		t.Fatalf("LAN export returned %d", status)
+	}
+}

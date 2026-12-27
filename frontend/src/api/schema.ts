@@ -2166,6 +2166,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/desktop/connectors/cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export the enabled connectors with their values for the loopback desktop supervisor to send to AO Cloud */
+        get: operations["exportCloudConnectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/desktop/sessions/{sessionId}/artifacts": {
         parameters: {
             query?: never;
@@ -9354,6 +9371,26 @@ export interface components {
             signals?: components["schemas"]["CloudSuggestionSignals"];
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
+        };
+        CloudConnectorExport: {
+            /** Format: date-time */
+            expiresAt?: null | string;
+            headers?: {
+                [key: string]: string;
+            };
+            key: string;
+            localAddress?: boolean;
+            name: string;
+            projectScoped?: boolean;
+            signInMissing?: boolean;
+            /** @description Over AO Cloud's connector limits, or past the first 64 connectors with values; sent without values. */
+            tooLarge?: boolean;
+            /** @enum {string} */
+            transport: "http" | "stdio";
+            url?: string;
+        };
+        CloudConnectorsExportResponse: {
+            connectors: components["schemas"]["CloudConnectorExport"][];
         };
         CloudSpawnOrigin: {
             name: string;
@@ -23921,6 +23958,53 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    exportCloudConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectorsExportResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
