@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 // Capture buildForge's args without pulling in electron-builder's real machinery.
-const buildForge = vi.fn<(forge: { dir: string }, options: any) => Promise<string[]>>(async () => [
-	"/out/make/Agent Orchestrator Setup.exe",
-]);
+let lastIncludeSource = "";
+let lastIncludedSources: string[] = [];
+const buildForge = vi.fn<(forge: { dir: string }, options: any) => Promise<string[]>>(async (_forge, options) => {
+	lastIncludeSource = readFileSync(options.config.nsis.include, "utf8");
+	lastIncludedSources = [...lastIncludeSource.matchAll(/^!include "([^"]+)"$/gm)].map(([, includePath]) =>
+		readFileSync(includePath, "utf8"),
+	);
+	return ["/out/make/Agent Orchestrator Setup.exe"];
+});
 vi.mock("app-builder-lib", () => ({ buildForge }));
 
 import MakerNSIS from "./maker-nsis";
@@ -47,7 +54,7 @@ describe("MakerNSIS", () => {
 		// A real installer: not Squirrel's silent one-click per-user drop.
 		expect(options.config.nsis.oneClick).toBe(false);
 		expect(options.config.nsis.allowToChangeInstallationDirectory).toBe(true);
-		expect(options.config.nsis.include).toBe(path.resolve("makers/nsis-shortcut-recovery.nsh"));
+		expect(lastIncludeSource).toContain(`!include "${path.resolve("makers/nsis-shortcut-recovery.nsh")}"`);
 	});
 
 	it("runs shortcut recovery before the NSIS installer relaunches the app", async () => {
@@ -55,20 +62,51 @@ describe("MakerNSIS", () => {
 		await maker.prepareConfig(makeOptions.targetArch);
 		await maker.make(makeOptions);
 
-		const [, options] = buildForge.mock.calls.at(-1)!;
-		const includePath = options.config.nsis.include as string;
-		const include = readFileSync(includePath, "utf8");
-		const scriptPath = path.join(path.dirname(includePath), "nsis-shortcut-recovery.ps1");
+		const scriptPath = path.resolve("makers/nsis-shortcut-recovery.ps1");
 		const installerTemplate = readFileSync(path.resolve("node_modules/app-builder-lib/templates/nsis/installSection.nsh"), "utf8");
 
 		expect(existsSync(scriptPath)).toBe(true);
-		expect(include).toContain("SetOutPath $PLUGINSDIR");
-		expect(include).toContain("File /oname=ao-repair-shortcuts.ps1");
-		expect(include).toContain("!macro customInstall");
-		expect(include).toContain("StrCpy $launchLink \"$appExe\"");
-		expect(readFileSync(scriptPath, "utf8")).toContain("old-install");
-		expect(readFileSync(scriptPath, "utf8")).toContain("$TempRoot");
-		expect(installerTemplate.indexOf("!insertmacro customInstall")).toBeLessThan(installerTemplate.indexOf("!insertmacro doStartApp"));
+		const recoveryInclude = readFileSync(scriptPath.replace(".ps1", ".nsh"), "utf8");
+		expect(recoveryInclude).toContain("SetOutPath $PLUGINSDIR");
+		expect(recoveryInclude).toContain("File /oname=ao-repair-shortcuts.ps1");
+		expect(recoveryInclude).toContain("!macro AOShortcutRecoveryInstall");
+		expect(recoveryInclude).toContain("StrCpy $launchLink \"$appExe\"");
+		expect(lastIncludeSource).toContain("!macro customInstall");
+		expect(lastIncludeSource).toContain("!insertmacro AOShortcutRecoveryInstall");
+		const recoveryScript = readFileSync(scriptPath, "utf8");
+		expect(recoveryScript).toContain("old-install");
+		expect(recoveryScript).toContain("$TempRoot");
+		expect(recoveryScript).not.toContain("Test-Path -LiteralPath $currentTarget");
+		expect(recoveryScript).toContain("$startMenuLaunchesApp = Repair-ShortcutTarget $StartMenuLink");
+		expect(recoveryScript).toContain("[void](Repair-ShortcutTarget $DesktopLink)");
+		expect(recoveryScript).toContain("if ($startMenuLaunchesApp -ne 'app')");
+		const customInstallPosition = installerTemplate.indexOf("!insertmacro customInstall");
+		const doStartAppPosition = installerTemplate.indexOf("!insertmacro doStartApp");
+		expect(customInstallPosition).toBeGreaterThanOrEqual(0);
+		expect(doStartAppPosition).toBeGreaterThanOrEqual(0);
+		expect(customInstallPosition).toBeLessThan(doStartAppPosition);
+	});
+
+	it("composes a configured NSIS include with shortcut recovery", async () => {
+		const fixtureDir = mkdtempSync(path.join(tmpdir(), "ao-nsis-caller-"));
+		const customInclude = path.join(fixtureDir, "caller.nsh");
+		writeFileSync(
+			customInclude,
+			'!macro customInstall\n  StrCpy $0 "caller hook"\n!macroend\nStrCpy $1 "${__FILEDIR__}\\assets"\n',
+		);
+		try {
+			const maker = new MakerNSIS({ nsis: { include: customInclude } }, ["win32"]);
+			await maker.prepareConfig(makeOptions.targetArch);
+			await maker.make(makeOptions);
+
+			expect(lastIncludeSource).toContain('!macro customInstall');
+			expect(lastIncludeSource).toContain("!insertmacro AOUserCustomInstall");
+			expect(lastIncludeSource).toContain("!insertmacro AOShortcutRecoveryInstall");
+			expect(lastIncludedSources.some((source) => source.includes("!macro AOUserCustomInstall"))).toBe(true);
+			expect(lastIncludedSources.some((source) => source.includes(`${fixtureDir}\\assets`))).toBe(true);
+		} finally {
+			rmSync(fixtureDir, { recursive: true, force: true });
+		}
 	});
 
 	it("keeps the x64 installer name unchanged", async () => {
