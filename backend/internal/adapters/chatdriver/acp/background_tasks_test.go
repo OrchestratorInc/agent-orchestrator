@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -439,6 +440,14 @@ func TestBackgroundTasksAsyncReplayDoesNotReportOldOutcomes(t *testing.T) {
 	}
 	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 0 {
 		t.Fatalf("a failure from 22 hours ago came back after the chat reopened: %+v", tasks)
+	}
+	conv.observeAsyncTaskNotification(spawn)
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 0 {
+		t.Fatalf("a repeated spawn listed the settled run as running: %+v", tasks)
+	}
+	conv.observeAsyncTaskNotification([]byte(strings.Replace(string(spawn), `"launch"`, `"relaunch"`, 1)))
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 1 || tasks[0].RunID != "relaunch" || tasks[0].State != "running" {
+		t.Fatalf("tasks after a new run = %+v, want it running", tasks)
 	}
 
 	conv = replayConversation()
