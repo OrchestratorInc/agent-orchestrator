@@ -133,7 +133,7 @@ type Service struct {
 	wakeRuns           map[domain.SessionID]*wakeRun
 	backgroundWakes    map[domain.SessionID]*backgroundWake
 	autoResumeMu       sync.Mutex
-	autoResumeRetryAt  map[string]time.Time
+	autoResumeRetry    map[string]usageLimitRetry
 	autoResumeInFlight map[string]bool
 	autoResumeScanning bool
 	// autoResumeIdle is set when the last scan found no armed turn; the daemon's

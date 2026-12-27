@@ -494,7 +494,7 @@ func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source d
 			err = s.SetTurnAutoResume(ctx, source.HandledBySessionID, source.ID, true)
 		}
 	}
-	if errors.Is(err, errResetAccountUnverified) {
+	if errors.Is(err, ports.ErrAgentAccountLimitsUnverified) {
 		h.awaitingReset = true
 		return s.giveUpAfter(h, err)
 	}

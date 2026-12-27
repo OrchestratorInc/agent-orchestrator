@@ -1010,10 +1010,12 @@ func TestAccountHandoffAgyFallbackWaitsForVerifiedLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name, account string
 		rebind        bool
+		probeErr      error
 	}{
-		{"original login recovers", handoffSource, false},
-		{"wrong account reading", handoffTarget, false},
-		{"binding changes during recovery", handoffSource, true},
+		{"original login recovers", handoffSource, false, ports.ErrAgentAccountLimitsUnverified},
+		{"wrong account reading", handoffTarget, false, ports.ErrAgentAccountLimitsUnverified},
+		{"binding changes during recovery", handoffSource, true, ports.ErrAgentAccountLimitsUnverified},
+		{"login changed", handoffSource, false, ports.ErrAgentAccountChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -1027,7 +1029,7 @@ func TestAccountHandoffAgyFallbackWaitsForVerifiedLimits(t *testing.T) {
 			verified := false
 			svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(ctx context.Context, id domain.SessionID, _ domain.AgentHarness, _ bool) (string, domain.AgentAccountLimits, error) {
 				if !verified {
-					return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &wrong}, fmt.Errorf("probe: %w", ports.ErrAgentAccountChanged)
+					return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &wrong}, fmt.Errorf("probe: %w", tc.probeErr)
 				}
 				if tc.rebind {
 					if err := hh.st.BindSessionAgentAccount(ctx, id, hh.provider, handoffTarget, hh.now()); err != nil {
@@ -1045,7 +1047,15 @@ func TestAccountHandoffAgyFallbackWaitsForVerifiedLimits(t *testing.T) {
 					t.Fatalf("want armed=%t, got %+v, moves=%v, err=%v", armed, got.UsageLimit, hh.mover.moves(), err)
 				}
 			}
-			if err := svc.HandoffUsageLimitedTurns(ctx); !errors.Is(err, ports.ErrAgentAccountChanged) || svc.AccountHandoffIdle() {
+			err := svc.HandoffUsageLimitedTurns(ctx)
+			if !errors.Is(tc.probeErr, ports.ErrAgentAccountLimitsUnverified) {
+				if err != nil || !svc.AccountHandoffIdle() {
+					t.Fatalf("changed login kept fallback pending: %v", err)
+				}
+				check(false)
+				return
+			}
+			if !errors.Is(err, ports.ErrAgentAccountLimitsUnverified) || svc.AccountHandoffIdle() {
 				t.Fatalf("lost pending fallback: %v", err)
 			}
 			check(false)
