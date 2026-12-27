@@ -17,7 +17,7 @@ import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TOOL_SIGN_INS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -110,6 +110,7 @@ import { approvalStepDown, CLOUD_SETTINGS_WAIT_MS, cloudSettingsReady, lastSentA
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { SharedComposerStrip, SharedDraftReader } from "./SharedComposerStrip";
+import { ToolSignInRequests } from "./ToolSignInRequests";
 import { useSharedComposer } from "./useSharedComposer";
 import type { SharedPerson } from "../../lib/person-color";
 import { flushSync } from "react-dom";
@@ -3631,6 +3632,9 @@ export function CloudSessionChatSurface({
 				<>
 					<CloudBackgroundTasks client={client} orgId={cloud?.orgId} sessionId={session.id} live={live} />
 					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
+					{cloud && !readOnly && session.isTerminated !== true && offering.features.includes(TOOL_SIGN_INS_FEATURE)
+						? <ToolSignInRequests key={`tool-sign-ins-${session.id}`} orgId={cloud.orgId} projectId={session.workspaceId} sessionId={session.id} version={live?.toolSignInRequestsVersion} />
+						: null}
 					{switchError ? (
 						<ComposerErrorNotice
 							title={appI18n.t("agentSwitch.couldNotSwitch")}

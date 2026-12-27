@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, Check, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, Slack, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, Check, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, Slack, SquareTerminal, TriangleAlert, Wrench } from "@/components/app-icons";
 import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
@@ -16,7 +16,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { CODER_PROVIDER, OWN_CODER_NEEDS_PLAN_FEATURE, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, SLACK_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { TOOL_SIGN_INS_FEATURE, CODER_PROVIDER, OWN_CODER_NEEDS_PLAN_FEATURE, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, SLACK_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { COMPOSER_SELECTOR, useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { queryShown } from "../lib/dom-selectors";
 import { useSectionHistory } from "../hooks/useSectionHistory";
@@ -32,6 +32,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { isCloudWorkspaceProject, normalizeWorkingDirectory, projectConfigText } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
 import { SecretsSection } from "./settings/SecretsSection";
+import { ToolSignInsSection } from "./settings/ToolSignInsSection";
 import { ComputerSlackSection, SlackSection } from "./settings/SlackSection";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
@@ -98,6 +99,7 @@ function useSettingsLayer(
 	const signedOut = useCloudSession().status === "unauthenticated";
 	const apiKeys = offering.features?.includes(SERVICE_KEYS_FEATURE) === true;
 	const secrets = offering.features?.includes(SECRETS_FEATURE) === true;
+	const toolSignIns = offering.features?.includes(TOOL_SIGN_INS_FEATURE) === true;
 	const slack = offering.features?.includes(SLACK_FEATURE) === true;
 	// Compute connections are for the org's owners and admins; a role the
 	// renderer does not know leaves the decision to the control plane.
@@ -131,7 +133,7 @@ function useSettingsLayer(
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, slack });
+	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, toolSignIns, slack });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -170,6 +172,7 @@ function useSettingsLayer(
 	});
 	const projectOffering = useCloudOffering(isCloudProjectSettings, cloudOrgId);
 	const projectSecrets = isCloudProjectSettings && projectOffering.features?.includes(SECRETS_FEATURE) === true;
+	const projectToolSignIns = isCloudProjectSettings && projectOffering.features?.includes(TOOL_SIGN_INS_FEATURE) === true;
 	const isProjectSettings = displaySettings?.scope === "project";
 	// Only a local or self-hosted project shows as an orchestrator, so only its
 	// settings read the mode; a Cloud project's never ask the daemon for it, and
@@ -239,6 +242,7 @@ function useSettingsLayer(
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
 	if (projectSecrets) projectSections.push({ id: "secrets", label: t("settings.secrets.title"), icon: Lock });
+	if (projectToolSignIns) projectSections.push({ id: "tools", label: t("toolSignIn.title"), icon: SquareTerminal });
 	if (projectSlack) projectSections.push({ id: "slack", label: t("settings.slack.title"), icon: Slack });
 	// Sharing the whole project, as a session's Share does: only the project's
 	// own organization shares it, and only once WorkOS enables sharing for it.
@@ -268,7 +272,7 @@ function useSettingsLayer(
 
 	const activeLabel = !settingsModal ? "" : isProjectSettings
 		? (projectSections.find((s) => s.id === activeProjectSection)?.label ?? t("settings.project.general"))
-		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, slack }).label(t);
+		: globalSettingsItem(activeSection, { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, toolSignIns, slack }).label(t);
 
 	const closeSettingsDialog = (afterClose?: () => void) => {
 		if (!settingsModal) return;
@@ -342,12 +346,12 @@ function useSettingsLayer(
 	// it once the offering allows it.
 	useEffect(() => {
 		if (settingsModal?.scope === "global") {
-			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, slack }).id;
+			const section = globalSettingsItem(settingsModal.section ?? "general", { cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, toolSignIns, slack }).id;
 			if (globalRequestRef.current?.modal !== settingsModal) globalHistory.reset(section);
 			else if (globalRequestRef.current.section !== section) globalHistory.visit(section);
 			globalRequestRef.current = { modal: settingsModal, section };
 		}
-	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, slack, settingsModal, globalHistory.reset, globalHistory.visit]);
+	}, [cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, toolSignIns, slack, settingsModal, globalHistory.reset, globalHistory.visit]);
 	// Project scope resets only when a project is opened, never when a gate
 	// settles, so a reported save state survives the offering loading.
 	useEffect(() => {
@@ -517,6 +521,9 @@ function useSettingsLayer(
 			if (displaySettings?.scope === "project" && projectSecrets && cloudOrgId !== undefined && activeProjectSection === "secrets") {
 				return <SecretsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
 			}
+			if (displaySettings?.scope === "project" && projectToolSignIns && cloudOrgId !== undefined && activeProjectSection === "tools") {
+				return <ToolSignInsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
+			}
 			if (displaySettings?.scope === "project" && projectSlack && activeProjectSection === "slack") {
 				return cloudOrgId !== undefined
 					? <SlackSection orgId={cloudOrgId} orchestrator={{ name: cloudSettingsProject?.identity?.name ?? cloudSettingsProject?.displayName ?? "", place: { projectId: displaySettings.projectId } }} />
@@ -531,7 +538,7 @@ function useSettingsLayer(
 				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" || activeProjectSection === "pullRequests" ? activeProjectSection : "general";
 				return <ProjectSettingsForm projectId={displaySettings.projectId} hostId={remoteHostId} cloudOrgId={cloudOrgId} section={formSection} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
-			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} signedOut={signedOut} teams={teams} notifications={notifications} apiKeys={apiKeys} secrets={secrets} slack={slack} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
+			return <GlobalSettingsForm cloudEnabled={cloudEnabled} customCoder={customCoder} byoCompute={byoCompute} selfServeBilling={selfServeBilling} signedOut={signedOut} teams={teams} notifications={notifications} apiKeys={apiKeys} secrets={secrets} toolSignIns={toolSignIns} slack={slack} focusAgentId={focusAgentId} hostId={displaySettings?.scope === "global" ? displaySettings.hostId : undefined} harnessView={harnessView} onHarnessViewChange={pickHarnessView} startLogin={startLogin} showDiagnostics={showDiagnostics} section={activeSection} />;
 		},
 	};
 }
