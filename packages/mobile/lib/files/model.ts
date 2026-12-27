@@ -163,7 +163,7 @@ export function plural(count: number, noun: string): string {
 
 // ---- File kinds --------------------------------------------------------------
 
-const NAMED_LANGUAGES: Record<string, string> = { dockerfile: "shell", makefile: "shell", ".bashrc": "shell", ".zshrc": "shell" };
+const NAMED_LANGUAGES: Record<string, string> = { dockerfile: "shell", containerfile: "shell", makefile: "shell", ".bashrc": "shell", ".zshrc": "shell" };
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "heic"]);
 
 function extension(path: string): string {

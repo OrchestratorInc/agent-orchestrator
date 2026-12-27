@@ -6,9 +6,18 @@ import {
 	type SupportedLanguages,
 } from "@pierre/diffs";
 import { PIERRE_HIGHLIGHTER } from "../components/diffs/pierreTheme";
+import { filePathBasename } from "../../shared/local-file";
 
 const PIERRE_FILE_THEMES = { dark: "github-dark", light: "github-light" } as const;
 const PIERRE_FILE_THEME_NAMES = [PIERRE_FILE_THEMES.dark, PIERRE_FILE_THEMES.light] as const;
+
+export function pierreFileLanguage(path: string): SupportedLanguages {
+	const detected = getFiletypeFromFileName(path);
+	if (detected !== "text") return detected;
+	const base = filePathBasename(path).toLowerCase();
+	if (base === "containerfile" || base.startsWith("containerfile.")) return "dockerfile";
+	return detected;
+}
 
 /**
  * Starts resolving the selected file's Shiki grammar while its contents are
@@ -17,7 +26,7 @@ const PIERRE_FILE_THEME_NAMES = [PIERRE_FILE_THEMES.dark, PIERRE_FILE_THEMES.lig
  * A failed grammar load still settles so unsupported files remain readable.
  */
 export function usePierreFileHighlightReady(path: string | null): boolean {
-	const language: SupportedLanguages | null = path ? getFiletypeFromFileName(path) : null;
+	const language: SupportedLanguages | null = path ? pierreFileLanguage(path) : null;
 	const [settledLanguage, setSettledLanguage] = useState<SupportedLanguages | null>(null);
 	const loaded = language == null || getHighlighterIfLoaded({ lang: language, theme: PIERRE_FILE_THEMES }) != null;
 	const ready = loaded || settledLanguage === language;
