@@ -13,7 +13,7 @@ import { type SideChatTabs, useSideChatsAvailable, useSideChatTab } from "../../
 import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
-import type { ArtifactOpenRequest } from "../SessionArtifactsView";
+import { useFullscreenArtifact, type ArtifactOpenRequest } from "../SessionArtifactsView";
 import { SessionFiles } from "../SessionFiles";
 import { SessionInspector, subagentTabId, subagentTabView } from "../SessionInspector";
 import {
@@ -164,6 +164,11 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		useUiStore.getState().setFilesChangedOnly(uiKey, true);
 		openView("files");
 	}, [openView, uiKey]);
+	const toggleFiles = useCallback(() => {
+		const current = useUiStore.getState().inspectorSessions[uiKey];
+		if (panelOpen && current?.view === "files" && (current.filesChangedOnly ?? true)) panelOpenChange.current(false);
+		else openFiles();
+	}, [openFiles, panelOpen, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	const [connectorsContainer, setConnectorsContainer] = useState<HTMLDivElement | null>(null);
@@ -174,10 +179,15 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 
 	// An artifact opened from Summary or the card opens in the Artifacts tab.
 	const [artifactRequests, setArtifactRequests] = useState<Record<string, ArtifactOpenRequest>>({});
-	const openArtifact = useCallback((target: { feedback?: boolean; path: string }) => {
+	const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(home, hostId);
+	const openArtifact = useCallback((target: { feedback?: boolean; fullscreen?: boolean; path: string }) => {
+		if (target.fullscreen) {
+			openFullscreenArtifact(target.path);
+			return;
+		}
 		setArtifactRequests((current) => ({ ...current, [uiKey]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() } }));
 		openView("artifacts");
-	}, [openView, uiKey]);
+	}, [openFullscreenArtifact, openView, uiKey]);
 
 	// A card with only the bot's name says nothing: it shows once there is something to list.
 	const cardHasRows = botSessions.length > 0 || Boolean(subagents?.length) || Boolean(botRoutines?.length)
@@ -194,6 +204,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		enabled: true as const,
 		openSessionInPanel,
 		revealFollowUps,
+		toggleFiles,
+		fullscreenArtifact,
 		// Beside the panel toggle while the rail is closed, as on a session's page.
 		trigger: panelOpen || setupActive || !cardHasRows ? null : (
 			<SessionQuickDetailsTrigger isOpen={quickDetailsShown} onToggle={() => useUiStore.getState().toggleQuickDetails(uiKey, { closeInspector: true })} />

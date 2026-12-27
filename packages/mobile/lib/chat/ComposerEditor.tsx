@@ -18,6 +18,7 @@ import { font, iconSize, radius, space, stateOpacity, touchTarget, type } from "
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { composerDraftFromComposer, hiddenEdges } from "./composerLayout";
 import { COMPOSER_CORNER_COLUMN, COMPOSER_DISC, COMPOSER_FONT_SCALE_CAP, COMPOSER_LINE_HEIGHT, COMPOSER_OPEN_FIELD_INSET, COMPOSER_RADIUS } from "./composerStyles";
+import { COMPOSER_MAX_CHARS } from "./longPaste";
 import { useSettledField } from "./useSettledField";
 
 /** Where the composer's pill sits, in window points. */
@@ -373,7 +374,7 @@ export function ComposerEditor({
 						maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 						{...textSelectionColors(t)}
 						style={styles.input}
-						maxLength={40_000}
+						maxLength={COMPOSER_MAX_CHARS}
 					/>
 					{CARD_GLASS ? null : <EdgeFade edge="top" color={cardFill(t)} shown={fadeAbove} />}
 					{CARD_GLASS ? null : <EdgeFade edge="bottom" color={cardFill(t)} shown={fadeBelow} />}

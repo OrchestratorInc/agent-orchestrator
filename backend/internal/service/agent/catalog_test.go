@@ -650,7 +650,8 @@ func (a fixedBinaryAgent) ResolveBinary(context.Context) (string, error) { retur
 // The migration test launches this test binary as the OpenCode ACP provider.
 func TestMain(m *testing.M) {
 	if wantHome := os.Getenv("AO_TEST_OPENCODE_CATALOG_HOME"); wantHome != "" {
-		if len(os.Args) != 2 || os.Args[1] != "acp" || os.Getenv("XDG_DATA_HOME") != wantHome {
+		if len(os.Args) != 2 || os.Args[1] != "acp" || os.Getenv("XDG_DATA_HOME") != filepath.Dir(wantHome) ||
+			os.Getenv("OPENCODE_DB") != filepath.Join(wantHome, "opencode", "opencode.db") {
 			fmt.Fprintln(os.Stderr, "expected an ACP probe in the migrated data home")
 			os.Exit(1)
 		}
