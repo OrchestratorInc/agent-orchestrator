@@ -97,7 +97,7 @@ describe("withBrowserPreferences", () => {
 		// The session create's own fallback would drop the interface: it must not be reached.
 		await createCloudSession(wrapped, "org", chat, options);
 		await wrapped.createStandaloneAgent("org", agent, options);
-		await wrapped.ensureChatOrchestrator("org", "p1", { harness: "codex" }, options);
+		await wrapped.ensureChatOrchestrator("org", "p1", { harness: "codex" });
 		expect(createSession.mock.calls).toStrictEqual([
 			["org", { ...chat, browserPreferences: prefs }, options],
 			["org", chat, options],
@@ -107,8 +107,8 @@ describe("withBrowserPreferences", () => {
 			["org", agent, options],
 		]);
 		expect(ensureChatOrchestrator.mock.calls).toStrictEqual([
-			["org", "p1", { harness: "codex", browserPreferences: prefs }, options],
-			["org", "p1", { harness: "codex" }, options],
+			["org", "p1", { harness: "codex", browserPreferences: prefs }, undefined],
+			["org", "p1", { harness: "codex" }, undefined],
 		]);
 		expect(outdated).toHaveBeenCalledTimes(3);
 	});
