@@ -62,17 +62,21 @@ ao session cleanup --dry-run
 </Step>
 <Step>
 
-**Missing from the preview?** Inspect `ao session get <id> --json`.
+**Check the session** with `ao session get <id> --json`.
 
 - `session.isTerminated` must be true. An agent exiting on its own keeps its worktree.
-- Check `session.workspaceCleanup`. Released workspaces (`removed`) and sessions without one (`not_applicable`) drop out. A worktree marked `preserved_dirty` can reappear.
+- Check `session.workspaceCleanup`. Released workspaces (`removed`) and sessions without one (`not_applicable`) drop out of the preview. A worktree marked `preserved_dirty` can reappear.
 
 **Already gone** means the folder was missing, so cleanup freed no space.
 
 </Step>
 <Step>
 
-**Keep or retry?** If you need the worktree, stop here. Before retrying, save your changes and review every candidate in scope. Another live session or a failed [Cleanup step](/configuration/projects#setup-and-rules) can block even a clean, unlocked worktree.
+**Could cleanup still run?** If `session.workspaceCleanup` is `pending`, the daemon retries automatically, even after a skip such as `in_use_by_live_session` or `worktree_busy`.
+
+**Save any files you need elsewhere before clearing the blocker.** Once it clears, the daemon can remove a clean worktree without another command or restart.
+
+If you're only previewing and still need the worktree, stop before requesting cleanup. Before a manual retry, review every candidate in scope and address any failed [Cleanup step](/configuration/projects#setup-and-rules).
 
 </Step>
 </Steps>
@@ -83,7 +87,7 @@ Scripts can match the stable `skipped[].code` in cleanup's JSON output or the `/
 
 Archiving (`ao session kill`) stops the runtime and requests cleanup. A later `ao session cleanup` can retry eligible terminated sessions. Neither forces removal of a dirty registered worktree.
 
-In the background, Orchestrator can resume an interrupted cleanup it already accepted. Otherwise, it only prunes stale Git registrations and records the release of worktrees already gone from disk.
+In the background, Orchestrator retries pending cleanup and resumes interrupted requests. Without an accepted request, it only prunes stale Git registrations and records the release of worktrees already gone from disk.
 
 ### After a pull request merges
 
