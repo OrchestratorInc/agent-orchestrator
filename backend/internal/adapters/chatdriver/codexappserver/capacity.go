@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -329,4 +330,16 @@ func usageObservationFromResponse(response codexproto.GetAccountTokenUsageRespon
 		CurrentStreakDays:         currentStreakDays, LongestStreakDays: longestStreakDays,
 		ObservedAt: observedAt.UTC(),
 	}
+}
+
+func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
+	if n.Method != codexproto.MethodAccountRateLimitsUpdated {
+		return codexreader.Normalize(n)
+	}
+	var p capacityReadEnvelope
+	if err := json.Unmarshal(n.Params, &p); err != nil {
+		return nil
+	}
+	limits := chatRateLimitsFromCapacity(capacityObservationFromEnvelope(p, now.UTC(), true), now)
+	return []ports.ChatEvent{{Kind: ports.ChatEventRateLimits, RateLimits: &limits}}
 }

@@ -78,9 +78,8 @@ import { apiErrorMessage } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, type ChatRetryControl } from "./ChatWorkspace";
 import { HiddenWorkerReportsContext, useWorkerUpdateIndex } from "./WorkerUpdates";
-import { createPortal } from "react-dom";
 import { useIndependentSideChats } from "./IndependentSideChats";
-import { useAttachSelectionToSide } from "./sideChatSelection";
+import { useSideChatSurface } from "./sideChatSelection";
 import type { SideChatSendRequest } from "./sideChatBackend";
 import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
 import { cloudAttachmentIdOf, cloudSideChatBackend, cloudSideChatsHeld, cloudSideChatsKey } from "../../lib/cloud-side-chats";
@@ -3058,7 +3057,6 @@ export function CloudSessionChatSurface({
 	// A guest's grant is per session, so their chat box opens only once the
 	// server has said which role this session gives them.
 	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
-	const [sideWork, setSideWork] = useState(false);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
@@ -3553,13 +3551,6 @@ export function CloudSessionChatSurface({
 	const promptSuggestion = useCloudPromptSuggestion(session, snapshot,
 		chatInFront && !send.isPending && !sendAwaitingTurn && !activeTurn && !startFailed && !readOnly && !lease.locked && !newWorkDisabled && !controllerTransitioning);
 	const queuedTurnCount = snapshot.turns.filter((turn) => turn.state === "queued").length;
-	useEffect(() => {
-		onConversationWorkChange?.({
-			controllerBusy: snapshot.controller.state === "busy" || sideWork,
-			hasRunningTurn: Boolean(activeTurn) || sideWork,
-			queuedTurnCount,
-		});
-	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state, sideWork]);
 	const [stoppedTurnId, setStoppedTurnId] = useState<string>();
 	const openPullRequestLink = usePullRequestLinkOpen(session);
 	const interrupt = useMutation({
@@ -4008,11 +3999,6 @@ export function CloudSessionChatSurface({
 	const sideChatTab = panelTabId("sideChat");
 	const mainViewVisible = useMainViewVisible();
 	const sideChatShown = mainViewVisible && !filesMaximized && (dockedTabs.includes(sideChatTab) ? activeDockedTab === sideChatTab : sidebarShowsSideChat);
-	const openSideInspector = useCallback(() => {
-		const ui = useUiStore.getState();
-		ui.setInspectorView(sideUiSessionId, "sideChat");
-		ui.setInspectorOpen(sideUiSessionId, true);
-	}, [sideUiSessionId]);
 	const sideComposerOptions = useMemo(() => ({
 		filePaths: filesQuery.data?.paths,
 		onFileQuery: (query: string | undefined) => setFileQuery(query === undefined ? undefined : { query }),
@@ -4035,7 +4021,7 @@ export function CloudSessionChatSurface({
 			onSelectChat?.();
 			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
 		},
-		() => useUiStore.getState().setInspectorOpen(sideUiSessionId, false),
+		undefined,
 		Boolean(sideEnabled && sideBackend),
 		undefined,
 		sideBackend,
@@ -4045,25 +4031,19 @@ export function CloudSessionChatSurface({
 		onSideChatTabsChange,
 		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),
 	);
-	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);
-	const sideChatsPresent = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
-	// The inspector hides its Side chat tab while this surface will not host side
-	// chats, such as when a shared session's role turns to viewer.
-	const sideHosted = Boolean(sideEnabled && sideBackend);
-	const reportedSideState = useRef<SideChatsState | undefined>(undefined);
+	const { attachToSide, openSideInspector, panel: sideChatPanel, working: sideWork } = useSideChatSurface(
+		sideUiSessionId, session.id, sideChats, {
+			container: sideChatContainer, onTabsChange: onSideChatTabsChange, onStateChange: onSideChatsChange,
+			unavailable: !sideEnabled || !sideBackend,
+		},
+	);
 	useEffect(() => {
-		if (!sideHosted) {
-			reportedSideState.current = { present: false, creating: false, unavailable: true };
-			onSideChatsChange?.(reportedSideState.current);
-			return;
-		}
-		// Coming back, clear the hidden state before the list has reloaded.
-		if (sideChatsPresent === undefined && !reportedSideState.current?.unavailable) return;
-		reportedSideState.current = { present: sideChatsPresent, creating: sideChats.pending };
-		onSideChatsChange?.(reportedSideState.current);
-	}, [onSideChatsChange, sideChats.pending, sideChatsPresent, sideHosted]);
-	useEffect(() => setSideWork(sideChats.sides.some((side) => side.hasWork)), [sideChats.sides]);
-	const attachToSide = useAttachSelectionToSide(sideUiSessionId, session.id, sideChats, openSideInspector);
+		onConversationWorkChange?.({
+			controllerBusy: snapshot.controller.state === "busy" || sideWork,
+			hasRunningTurn: Boolean(activeTurn) || sideWork,
+			queuedTurnCount,
+		});
+	}, [activeTurn, onConversationWorkChange, queuedTurnCount, snapshot.controller.state, sideWork]);
 	// The row a mention opens at: the message, or the steer its event asked for.
 	const mentionFocusItemId = useMemo(() => {
 		if (!mentionFocus || mentionFocus.sequence === undefined) return undefined;
@@ -4297,7 +4277,7 @@ export function CloudSessionChatSurface({
 		<AdaptiveStreamPacingContext.Provider value>
 		<PendingSteerDelete.Provider value={pendingSteerDelete}>
 		{accountSwitch.dialog}
-		{sideChatContainer && sideEnabled ? createPortal(sideChats.panel, sideChatContainer) : onSideChatTabsChange ? sideChats.closeDialog : null}
+		{sideChatPanel}
 		<ForkSessionContext.Provider value={session}>
 		<SubagentSourceContext.Provider value={subagentSource}>
 		<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>
