@@ -111,10 +111,13 @@ export function SessionsBoard({ projectId, hostId, cloudScope }: SessionsBoardPr
 		: projectId ? all.filter((candidate) => candidate.id === projectId
 			&& (cloudScope === undefined || (candidate.kind === CLOUD_PROJECT_KIND) === cloudScope)) : all;
 	const workspace = projectId ? workspaces[0] : undefined;
+	const projectUnlisted = Boolean(projectId) && !workspace;
+	const hostReading = Boolean(hostId) && !hostOffline && (remoteProjectQuery.isPending || remoteProjectQuery.isFetching);
 	const leaving = useLeaveMissingPlace(
-		Boolean(projectId) && !workspace && (hostId ? hostOffline || !(remoteProjectQuery.isPending || remoteProjectQuery.isFetching) : localWorkspaceQuery.isSuccess),
+		projectUnlisted && (hostId ? !hostReading : localWorkspaceQuery.isSuccess),
 		projectId ?? "",
 		hostId,
+		projectUnlisted && hostReading,
 	);
 	const workerLabels = Boolean(workspace && isProjectBotWorkspace(workspace));
 	// A Freestyle or boat cloud project's orchestrator starts in place (see

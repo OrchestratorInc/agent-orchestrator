@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readRecentPlaces, writeRecentPlaces } from "../../main/recent-places";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "./bridge";
-import { lastPlaceIndex, leaveMissingPlace, restoreRecentPlaces, trackRecentPlaces } from "./recent-places";
+import { lastPlaceIndex, leaveMissingPlace, onRestoredPlace, restoreRecentPlaces, trackRecentPlaces } from "./recent-places";
 
 const ONE = "/projects/shop/sessions/one";
 const TWO = "/projects/shop/sessions/two";
@@ -17,6 +17,7 @@ let history: RouterHistory;
 let stop: (() => void) | undefined;
 
 async function relaunch() {
+	await Promise.resolve();
 	stop?.();
 	history?.destroy();
 	window.history.pushState(null, "", "/");
@@ -47,7 +48,8 @@ beforeEach(async () => {
 	await relaunch();
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await Promise.resolve();
 	stop?.();
 	stop = undefined;
 	history.destroy();
@@ -68,6 +70,8 @@ it("reopens the open page with the same places behind and ahead of it", async ()
 	expect(history.location.href).toBe(REMOTE);
 	expect(lastPlaceIndex()).toBe(4);
 	expect(useUiStore.getState().inspectorSessions["remote:h1:three"]).toMatchObject({ isOpen: true, view: "files" });
+	useUiStore.getState().initializeInspectorSession("remote:h1:three", false, true);
+	expect(readRecentPlaces(dir)?.panel).toBe("files");
 	expect(await travel(() => history.forward())).toBe("/usage?view=spend");
 	expect(await travel(() => history.forward())).toBe(TWO);
 	expect(await travel(() => history.go(-3))).toBe(ONE);
@@ -83,6 +87,9 @@ it("saves a short list of ids, never other text, and ignores a damaged file", as
 
 	await relaunch();
 	expect(history.location.href).toBe("/new?project=shop");
+	expect(onRestoredPlace("shop")).toBe(true);
+	history.replace("/new?project=other");
+	expect(onRestoredPlace("other")).toBe(false);
 
 	writeFileSync(file, '{"at":0,"places":[{"at":0,"href":"//evil"}');
 	await relaunch();
@@ -108,6 +115,26 @@ it("skips restored pages that are gone, and goes Home when none is left", async 
 	await relaunch();
 	expect(leaveMissingPlace("gone")).toBe(true);
 	expect(history.location.href).toBe("/");
+});
+
+it("reopens a page reached by going back past the kept list", async () => {
+	await visit(...Array.from({ length: 60 }, (_, i) => `/sessions/s${i}`));
+	await travel(() => history.go(-55));
+	await relaunch();
+	expect(history.location.href).toBe("/sessions/s4");
+});
+
+it("skips the same missing page under several addresses, and keeps an unreachable one", async () => {
+	await visit(ONE, "/projects/shop/sessions/gone", "/sessions/gone");
+	await relaunch();
+	await travel(() => leaveMissingPlace("gone"));
+	await vi.waitFor(() => expect(history.location.href).toBe(ONE));
+
+	writeRecentPlaces(dir, { at: 0, places: [{ at: 0, href: REMOTE }] });
+	await relaunch();
+	expect(leaveMissingPlace("three", true)).toBe(true);
+	expect(history.location.href).toBe("/");
+	expect(readRecentPlaces(dir)?.places.map((place) => place.href)).toEqual([REMOTE, "/"]);
 });
 
 it("leaves a first run on its own start page", async () => {

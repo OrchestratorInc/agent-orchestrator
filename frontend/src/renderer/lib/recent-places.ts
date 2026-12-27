@@ -1,5 +1,5 @@
 import type { RouterHistory } from "@tanstack/react-router";
-import { recentPlacesPanel, type RecentPlace, type RecentPlacesPanel } from "../../shared/recent-places";
+import { recentPlacesPanel, type RecentPlace, type RecentPlaces, type RecentPlacesPanel } from "../../shared/recent-places";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "./bridge";
 import { sessionUiKey } from "./hosts";
@@ -12,9 +12,10 @@ let current = 0;
 let restored = new Set<number>();
 let heading: -1 | 1 = -1;
 let cameFrom: number | undefined;
-let leaving = false;
+let leaving: { id: string; keep: boolean } | undefined;
 let lastSaved = "";
 let tracked: RouterHistory | undefined;
+const placeListeners = new Set<() => void>();
 
 function sessionKeyOf(href: string): string | undefined {
 	const path = href.split("?")[0] ?? "";
@@ -26,6 +27,21 @@ function sessionKeyOf(href: string): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+function hostOf(href: string): string | undefined {
+	return /^\/host\/([^/?]+)|[?&]host=([^&]+)/.exec(href)?.slice(1).find(Boolean);
+}
+
+/** The page an address shows, without the parameters that only change how it looks. */
+function pageOf(href: string): string {
+	const [path = "", search] = href.split("?");
+	const project = new URLSearchParams(search).get("project") ?? "";
+	return [path, project, hostOf(href) ?? ""].join("?");
+}
+
+function isAbout(href: string, id: string): boolean {
+	return href.split(/[/?&=]/).includes(encodeURIComponent(id));
 }
 
 function hrefAt(at: number): string | undefined {
@@ -48,9 +64,17 @@ function save(): void {
 }
 
 function visit(at: number, href: string): void {
-	const samePage = hrefAt(at)?.split("?")[0] === href.split("?")[0];
-	if (!samePage) restored.delete(at);
+	const before = hrefAt(at);
+	if (before === undefined || pageOf(before) !== pageOf(href)) restored.delete(at);
 	places = [...places.filter((place) => place.at !== at), { at, href }].sort((a, b) => a.at - b.at);
+}
+
+function restorePanel({ panel }: RecentPlaces, href: string): void {
+	const key = sessionKeyOf(href);
+	if (!panel || !key) return;
+	useUiStore.setState((state) => ({
+		inspectorSessions: { ...state.inspectorSessions, [key]: { isOpen: true, view: panel, openTabs: [panel], restored: true } },
+	}));
 }
 
 /** Rebuilds the last run's Back/Forward list before the router reads the URL, so the first page painted is the saved one. */
@@ -58,10 +82,11 @@ export async function restoreRecentPlaces(): Promise<void> {
 	if (useUiStore.getState().firstRunLaunch) return;
 	const saved = aoBridge.recentPlaces?.read();
 	if (!saved) return;
-	const reloaded = Boolean((window.history.state as { __TSR_key?: string } | null)?.__TSR_key);
-	if (reloaded) {
+	const native = window.history.state as { __TSR_key?: string; __TSR_index?: number } | null;
+	if (native?.__TSR_key) {
 		places = saved.places;
 		restored = new Set(places.map((place) => place.at));
+		if (native.__TSR_index === saved.at) restorePanel(saved, hrefAt(saved.at) ?? "");
 		return;
 	}
 	if (window.location.hash.length > 2) return;
@@ -75,13 +100,7 @@ export async function restoreRecentPlaces(): Promise<void> {
 		if (at === 0) window.history.replaceState(state, "", `${base}#${href}`);
 		else window.history.pushState(state, "", `${base}#${href}`);
 	}
-	const sessionKey = sessionKeyOf(places[open]!.href);
-	if (saved.panel && sessionKey) {
-		const view = saved.panel;
-		useUiStore.setState((state) => ({
-			inspectorSessions: { ...state.inspectorSessions, [sessionKey]: { isOpen: true, view, openTabs: [view] } },
-		}));
-	}
+	restorePanel(saved, places[open]!.href);
 	const ahead = places.length - 1 - open;
 	if (!ahead) return;
 	await new Promise<void>((resolve) => {
@@ -104,21 +123,24 @@ export function trackRecentPlaces(history: RouterHistory): () => void {
 	save();
 	const stopHistory = history.subscribe(({ location, action }) => {
 		const next = location.state.__TSR_index;
+		const left = leaving;
+		leaving = undefined;
 		if (action.type === "PUSH" || action.type === "REPLACE") {
 			if (action.type === "PUSH") {
 				places = places.filter((place) => place.at < next).slice(1 - MAX_TRACKED);
 				restored.delete(next);
 			}
-			leaving = false;
-			visit(next, location.href);
-		} else if (leaving) {
-			leaving = false;
-		} else if (next !== current) {
+		} else if (!left && next !== current) {
 			heading = next < current ? -1 : 1;
 			cameFrom = current;
 		}
+		const from = hrefAt(current) ?? "";
+		visit(next, location.href);
 		current = next;
 		save();
+		// The next place can be the same missing page under another address, which mounts nothing new to notice it.
+		if (left && onRestoredPlace(left.id) && hostOf(from) === hostOf(location.href)) queueMicrotask(() => leaveMissingPlace(left.id, left.keep));
+		for (const listener of placeListeners) listener();
 	});
 	const stopPanel = useUiStore.subscribe((now, before) => {
 		if (now.inspectorSessions !== before.inspectorSessions) save();
@@ -131,7 +153,7 @@ export function trackRecentPlaces(history: RouterHistory): () => void {
 		restored = new Set();
 		heading = -1;
 		cameFrom = undefined;
-		leaving = false;
+		leaving = undefined;
 		lastSaved = "";
 	};
 }
@@ -142,11 +164,25 @@ export function lastPlaceIndex(): number {
 
 /** Whether the open page came from the last run and is the one for this session, project or host id. */
 export function onRestoredPlace(id: string): boolean {
-	return restored.has(current) && (hrefAt(current) ?? "").split(/[/?&=]/).includes(encodeURIComponent(id));
+	return restored.has(current) && isAbout(hrefAt(current) ?? "", id);
 }
 
-/** Steps off a restored page that no longer exists: on in the same direction, else back to where the person was, else Home. */
-export function leaveMissingPlace(id: string): boolean {
+export function subscribeToPlace(listener: () => void): () => void {
+	placeListeners.add(listener);
+	return () => placeListeners.delete(listener);
+}
+
+/** Whether the open page is this id's and came from the last run, is this id's and was opened in this one, or is another page. */
+export function placeOf(id: string): "restored" | "opened" | "elsewhere" {
+	if (!isAbout(hrefAt(current) ?? "", id)) return "elsewhere";
+	return restored.has(current) ? "restored" : "opened";
+}
+
+/**
+ * Steps off a restored page that cannot be shown: on in the same direction, else back to where the person was, else Home.
+ * `keep` leaves it in the list, for a page that may only be out of reach for now.
+ */
+export function leaveMissingPlace(id: string, keep = false): boolean {
 	if (!tracked || !onRestoredPlace(id)) return false;
 	if (leaving) return true;
 	let target = heading < 0
@@ -158,10 +194,11 @@ export function leaveMissingPlace(id: string): boolean {
 		heading = heading < 0 ? 1 : -1;
 	}
 	if (target === undefined) {
-		tracked.replace("/");
+		if (keep) tracked.push("/");
+		else tracked.replace("/");
 		return true;
 	}
-	leaving = true;
+	leaving = { id, keep };
 	tracked.go(target - current);
 	return true;
 }

@@ -4450,7 +4450,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 	// A session that just moved here is missing from the list read before it arrived; wait for the first read after that.
 	const remoteListSettled = !remoteSessionQuery.isFetching || remoteSessionQuery.isFetchedAfterMount;
 	const sessionMissing = !session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving);
-	const leaving = useLeaveMissingPlace(sessionMissing && (Boolean(hostId) || workspaceQuery.isSuccess), sessionId, hostId);
+	const leaving = useLeaveMissingPlace(sessionMissing && (Boolean(hostId) || workspaceQuery.isSuccess), sessionId, hostId,
+		!session && !sessionMissing && (Boolean(hostId) || (cloudSessionResolving && workspaceQuery.isSuccess)));
 	if (sessionMissing) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"

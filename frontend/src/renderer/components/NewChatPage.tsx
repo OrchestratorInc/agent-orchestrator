@@ -6,10 +6,10 @@ import { Cloud, Folder, FolderPlus, Monitor, Plus, Smartphone, StickyNote } from
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useRemoteHostWorkspacesQuery, useRemoteProjectQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
-import { usePlaceLookupPending } from "../hooks/useLeaveMissingPlace";
+import { usePlaceLookup } from "../hooks/useLeaveMissingPlace";
 import { onRestoredPlace } from "../lib/recent-places";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
@@ -345,9 +345,12 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			replace: true,
 		});
 	}, [agentWorkspace, navigate, pagePath, pendingLaunch, report]);
-	const projectMissing = !hostId && projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID
-		&& listedWorkspaces !== undefined && !listedWorkspaces.some((workspace) => workspace.id === projectId);
-	const projectLookupPending = usePlaceLookupPending(projectMissing);
+	const restoredHost = hostId && onRestoredPlace(projectId) ? hostId : "";
+	const hostProject = useRemoteProjectQuery(restoredHost, projectId);
+	const projectMissing = projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID
+		&& (hostId ? hostProject.isFetched && !hostProject.isFetching && !hostProject.data
+			: listedWorkspaces !== undefined && !listedWorkspaces.some((workspace) => workspace.id === projectId));
+	const { pending: projectLookupPending } = usePlaceLookup(projectMissing, projectId, hostId);
 	useEffect(() => {
 		if (!projectMissing || projectLookupPending || pendingLaunch || !onRestoredPlace(projectId)) return;
 		void navigate({ to: pagePath, search: {}, replace: true });
