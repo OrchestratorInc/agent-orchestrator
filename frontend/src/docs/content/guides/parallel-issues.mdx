@@ -47,7 +47,7 @@ The example uses `--branch` to match the diagram. Without an explicit branch, Or
 
 - **Each worker** has its own files, branch, and Chat conversation or Terminal UI.
 - **Both workers** share Git history. Pushes, pull requests, CI runs, and reviews are visible on the repository host.
-- **Browser sign-ins** are shared by default in the built-in browser. For separate logins, pass `--temporary-browser` to each `ao spawn` command. If the desktop app can't read that setting, it falls back to the default profile. Before signing in, have each worker run `ao browser status` and confirm the profile is `not persistent`.
+- **Browser sign-ins** are shared by default in the built-in browser. For separate logins, pass `--temporary-browser` to each `ao spawn` command. If the desktop app can't read that setting, it falls back to the default profile. Have each worker open a blank tab with `ao browser tab new`, then run `ao browser status`. Visit the sign-in page only if the live profile shows `not persistent`.
 
 [Scratch and standalone sessions](/configuration/projects#choose-a-workspace-or-standalone-directory) use plain directories without Git branches.
 
