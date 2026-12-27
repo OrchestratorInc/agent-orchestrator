@@ -5647,8 +5647,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 
 :root:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) .chat-human-fold + button,
 :root:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised .chat-human-fold + button {
-	--bridge-interactive-hover: color-mix(in oklch, currentColor 7%, transparent);
-	--bridge-interactive-active: color-mix(in oklch, currentColor 11%, transparent);
+	--bridge-interactive-hover: color-mix(in oklch, currentColor 5%, transparent);
+	--bridge-interactive-active: color-mix(in oklch, currentColor 8%, transparent);
 	color: inherit;
 }
 
