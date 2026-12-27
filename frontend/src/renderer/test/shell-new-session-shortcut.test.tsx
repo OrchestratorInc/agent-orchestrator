@@ -1078,7 +1078,27 @@ describe("shell workspace startup", () => {
 		expect(screen.getByTestId("sidebar-provider")).toBeInTheDocument();
 	});
 
-	it("forces a confirmed fetch and preserves a collapsed sidebar preference", async () => {
+	it("keeps the saved sidebar on screen from before the daemon answers until the shell is ready", async () => {
+		localStorage.clear();
+		shellMocks.state.cloudSessionStatus = "authenticated";
+		localStorage.setItem(`ao.sidebar.saved:${JSON.stringify(["", "test-user"])}`, JSON.stringify({ version: 1, workspaces, remoteWorkspaces: [], hosts: [] }));
+		shellMocks.state.daemonStatus = { state: "starting" };
+		shellMocks.queryClient.fetchQuery.mockResolvedValue(workspaces);
+		const view = await renderShell();
+		const sidebar = screen.getByTestId("sidebar");
+		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
+		expect(shellMocks.queryClient.fetchQuery).not.toHaveBeenCalled();
+
+		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
+		view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>);
+		await waitFor(() => expect(screen.queryByTestId("daemon-startup-loader")).not.toBeInTheDocument());
+		expect(screen.getByTestId("sidebar")).toBe(sidebar);
+		view.unmount();
+		localStorage.clear();
+	});
+
+	it("waits for the first read and preserves a collapsed sidebar preference", async () => {
+		localStorage.clear();
 		let resolveFetch: ((value: WorkspaceSummary[]) => void) | undefined;
 		useUiStore.setState({ isSidebarOpen: false });
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
@@ -1098,7 +1118,6 @@ describe("shell workspace startup", () => {
 		const view = await renderShell();
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 		expect(screen.queryByTestId("sidebar-provider")).not.toBeInTheDocument();
-		expect(shellMocks.queryClient.fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 }));
 
 		await act(async () => resolveFetch?.(workspaces));
 
@@ -1121,13 +1140,19 @@ describe("shell workspace startup", () => {
 
 		await renderShell();
 
-		await waitFor(() =>
-			expect(shellMocks.queryClient.fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 })),
-		);
+		await waitFor(() => expect(shellMocks.queryClient.fetchQuery).toHaveBeenCalled());
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 	});
 
 	it("forces a workspace fetch when a daemon returns ready on the same port", async () => {
+		const show = (state: "starting" | "ready") => {
+			shellMocks.state.daemonStatus = { state, port: 4777 };
+			view.rerender(
+				<Suspense fallback={null}>
+					<ShellRoute />
+				</Suspense>,
+			);
+		};
 		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
 		shellMocks.queryClient.fetchQuery.mockResolvedValue(workspaces);
 
@@ -1135,12 +1160,10 @@ describe("shell workspace startup", () => {
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 		expect(shellMocks.queryClient.fetchQuery).not.toHaveBeenCalled();
 
-		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
-		view.rerender(
-			<Suspense fallback={null}>
-				<ShellRoute />
-			</Suspense>,
-		);
+		show("ready");
+		await waitFor(() => expect(shellMocks.state.shellValue?.workspaceStartupState).toBe("ready"));
+		show("starting");
+		show("ready");
 
 		await waitFor(() =>
 			expect(shellMocks.queryClient.fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 })),
@@ -1189,14 +1212,19 @@ describe("shell route loader", () => {
 
 	it("treats a workspace fetch cancelled by a newer refetch as warmed, not a shell error", async () => {
 		const fetchQuery = vi.fn(() => Promise.reject(new CancelledError()));
-		await expect(loader({ context: { queryClient: { fetchQuery } as unknown as QueryClient } })).resolves.toBeUndefined();
+		await expect(loader({ context: { queryClient: { fetchQuery, getQueryData: () => workspaces } as unknown as QueryClient } })).resolves.toBeUndefined();
 		expect(fetchQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("still fails the shell on a real workspace fetch error", async () => {
 		const failure = new Error("daemon down");
 		const fetchQuery = vi.fn(() => Promise.reject(failure));
-		await expect(loader({ context: { queryClient: { fetchQuery } as unknown as QueryClient } })).rejects.toBe(failure);
+		await expect(loader({ context: { queryClient: { fetchQuery, getQueryData: () => workspaces } as unknown as QueryClient } })).rejects.toBe(failure);
+	});
+
+	it("does not hold the shell back for the first read of the workspaces", () => {
+		const fetchQuery = vi.fn(() => new Promise(() => undefined));
+		expect(loader({ context: { queryClient: { fetchQuery, getQueryData: () => undefined } as unknown as QueryClient } })).toBeUndefined();
 	});
 
 	it("skips daemon IPC and workspace fetch when daemon is ready, SSE is connected, and workspaces are cached", async () => {
@@ -1231,7 +1259,6 @@ describe("shell route loader", () => {
 			}),
 		).resolves.toBe(freshWorkspaces);
 		expect(refreshDaemonStatus).not.toHaveBeenCalled();
-		expect(getQueryData).not.toHaveBeenCalled();
 		expect(fetchQuery).toHaveBeenCalledTimes(1);
 		expect(fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 }));
 	});

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useCloudSession } from "../lib/cloud-session";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
-import { composeSidebar, keepOnlySidebarSnapshot, publishSavedRows, readSidebarSnapshot, refreshInPlace, sidebarScope, writeSidebarSnapshot, type SidebarLists, type SourceState } from "../lib/sidebar-snapshot";
+import { composeSidebar, keepOnlySidebarSnapshot, publishSavedRows, readSidebarSnapshot, refreshInPlace, savedSidebarScope, sidebarScope, writeSidebarSnapshot, type SidebarLists, type SourceState } from "../lib/sidebar-snapshot";
 import type { WorkspaceSummary } from "../types/workspace";
 import { applyOptimisticProjectRemovals, optimisticProjectRemovalsVersion, subscribeOptimisticProjectRemovals } from "./optimistic-project-removals";
 import { useOptimisticRenamesVersion } from "./optimistic-renames";
@@ -57,7 +57,10 @@ export function useSidebarLists(input: SidebarInput) {
 	const { status, session } = useCloudSession();
 	const { settings, error: settingsError } = useSettings();
 	const userId = session?.user.id ?? "";
-	const scope = status === "loading" || (status === "authenticated" && !settings) ? undefined : sidebarScope(settings?.cloudControlPlaneUrl ?? "", userId);
+	const readScope = status === "loading" || (status === "authenticated" && !settings) ? undefined : sidebarScope(settings?.cloudControlPlaneUrl ?? "", userId);
+	// The daemon says which environment it uses; until it does, this account's saved list shows.
+	const guessedScope = useMemo(() => (status === "authenticated" ? savedSidebarScope(userId) : undefined), [status, userId]);
+	const scope = readScope ?? guessedScope;
 	const saved = useMemo(() => (scope === undefined ? undefined : readSidebarSnapshot(scope)), [scope]);
 
 	const lastUserId = useRef(userId);
@@ -102,13 +105,13 @@ export function useSidebarLists(input: SidebarInput) {
 	// An account's own and shared projects land together, also after a sign-in while the app runs.
 	const [cloudWaitedScope, setCloudWaitedScope] = useState<string>();
 	useEffect(() => {
-		if (scope === undefined) return;
-		const timer = setTimeout(() => setCloudWaitedScope(scope), SIDEBAR_WAIT_MS);
+		if (readScope === undefined) return;
+		const timer = setTimeout(() => setCloudWaitedScope(readScope), SIDEBAR_WAIT_MS);
 		return () => {
 			clearTimeout(timer);
 			setCloudWaitedScope(undefined);
 		};
-	}, [scope]);
+	}, [readScope]);
 	const cloudHeld = cloudWaitedScope !== scope && (states.get("cloud") === "pending" || states.get("shared") === "pending");
 	const settingsRead = usesPreviewWorkspaceData || settings !== undefined || settingsError !== undefined;
 	const allAnswered = settingsRead && remoteHostsSettled && [...states.values()].every((state) => state !== "pending");
@@ -152,17 +155,17 @@ export function useSidebarLists(input: SidebarInput) {
 	}, [live, localFailed, saved, scope, states]);
 
 	const latest = useRef<(() => void) | undefined>(undefined);
-	latest.current = scope !== undefined && shown && settingsRead && !otherAccount && !cloudHeld
-		? () => writeSidebarSnapshot(scope, { ...lists, hosts: hosts.map(({ hostId, label, url }) => ({ hostId, label, url })) })
+	latest.current = readScope !== undefined && shown && settingsRead && !otherAccount && !cloudHeld
+		? () => writeSidebarSnapshot(readScope, { ...lists, hosts: hosts.map(({ hostId, label, url }) => ({ hostId, label, url })) })
 		: undefined;
 	useEffect(() => {
-		if (scope !== undefined) keepOnlySidebarSnapshot(scope);
-	}, [scope]);
+		if (readScope !== undefined) keepOnlySidebarSnapshot(readScope);
+	}, [readScope]);
 	useEffect(() => {
 		if (!shown) return;
 		const timer = setTimeout(() => latest.current?.(), SAVE_DELAY_MS);
 		return () => clearTimeout(timer);
-	}, [hosts, lists, scope, shown]);
+	}, [hosts, lists, readScope, shown]);
 	useEffect(() => {
 		const save = () => latest.current?.();
 		window.addEventListener("pagehide", save);
@@ -183,5 +186,5 @@ export function useSidebarLists(input: SidebarInput) {
 		return found;
 	}, [cloudError, hosts, shown, states]);
 
-	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, notices };
+	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, saved: saved !== undefined, notices };
 }

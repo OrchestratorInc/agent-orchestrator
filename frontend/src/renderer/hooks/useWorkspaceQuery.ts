@@ -1227,8 +1227,9 @@ async function withSharedArtifactFiles(
 export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOptions = {}) {
 	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
+	const queryKey = [...sharedCloudWorkspacesQueryKey, baseUrl, userId];
 	return useQuery({
-		queryKey: [...sharedCloudWorkspacesQueryKey, baseUrl, userId],
+		queryKey,
 		enabled: options.enabled !== false && ready,
 		subscribed: options.subscribed,
 		retry: 1,
@@ -1244,10 +1245,15 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 				const key = `${item.project.orgId}/${item.project.id}`;
 				byProject.set(key, [...(byProject.get(key) ?? []), item]);
 			}
+			// The first list does not wait for artifact files: one slow read held back every shared project.
+			const first = queryClient.getQueryData(queryKey) === undefined;
+			const reads: Promise<CloudCpSession>[] = [];
 			const workspaces = await Promise.all([...byProject.values()].map(async (items) => {
 				const item = items[0]!;
 				const { sessions } = await client.listSharedProjectSessions(item.project.orgId, item.project.id);
-				const withFiles = await Promise.all(sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, session)));
+				const files = sessions.map((session) => withSharedArtifactFiles(queryClient, client, baseUrl, session));
+				if (first) reads.push(...files.filter((_, index) => (sessions[index]?.artifactCount ?? 0) > 0));
+				const withFiles = first ? sessions : await Promise.all(files);
 				const workspace = toCloudWorkspace(item.project, withFiles, item.project.orgId);
 				const share = workspaceShareOf(items);
 				return {
@@ -1261,6 +1267,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 				};
 			}));
 			rememberSharedSessions(baseUrl, userId, workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)));
+			if (reads.length > 0) void Promise.all(reads).then(() => queryClient.invalidateQueries({ queryKey, exact: true }));
 			return workspaces;
 		},
 	});

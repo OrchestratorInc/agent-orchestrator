@@ -6,10 +6,10 @@ import type { RemoteHost } from "./useRemoteHosts";
 import { SIDEBAR_WAIT_MS, useSidebarLists } from "./useSidebarLists";
 
 const account = vi.hoisted(() => ({ status: "authenticated", userId: "user-1" }));
-const settings = vi.hoisted(() => ({ cloudControlPlaneUrl: "https://cloud.test" }));
+const daemon = vi.hoisted(() => ({ settings: { cloudControlPlaneUrl: "https://cloud.test" } as { cloudControlPlaneUrl: string } | undefined }));
 vi.mock("../lib/preview-mode", () => ({ usesPreviewWorkspaceData: false }));
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, session: account.status === "authenticated" ? { user: { id: account.userId } } : null }) }));
-vi.mock("./useSettings", () => ({ useSettings: () => ({ settings, error: undefined }) }));
+vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: daemon.settings, error: undefined }) }));
 
 type Input = Parameters<typeof useSidebarLists>[0];
 
@@ -61,6 +61,7 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	localStorage.clear();
 	Object.assign(account, { status: "authenticated", userId: "user-1" });
+	daemon.settings = { cloudControlPlaneUrl: "https://cloud.test" };
 });
 afterEach(() => vi.useRealTimers());
 
@@ -113,6 +114,23 @@ describe("useSidebarLists", () => {
 		rerender({ ...everything, remoteWorkspaces: [infra("infra-2")] });
 		rerender({ ...everything, remoteWorkspaces: [infra("infra-2")], remoteHosts: [mini("offline")], remoteLoadedProjectHostIds: [], remoteLoadedSessionHostIds: [] });
 		expect(result.current.remoteWorkspaces[0].sessions.map((entry) => entry.id)).toEqual(["infra-2"]);
+	});
+
+	it("shows this account's saved list before the daemon answers, and drops it if the daemon is on another environment", () => {
+		savedBy(everything);
+		daemon.settings = undefined;
+		const { rerender, result } = open(nothing);
+		expect(rows(result.current)).toBe(ALL_ROWS);
+		account.userId = "user-2";
+		const other = open(nothing);
+		expect(rows(other.result.current)).toBe("");
+		other.unmount();
+
+		account.userId = "user-1";
+		daemon.settings = { cloudControlPlaneUrl: "https://staging.test" };
+		rerender(localOnly);
+		expect(rows(result.current)).toBe("");
+		expect(stored()).not.toContain("growth");
 	});
 
 	it("never shows one account's saved projects to another, and forgets them on sign-out", () => {

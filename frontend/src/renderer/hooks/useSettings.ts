@@ -173,20 +173,20 @@ export function useSettings(hostId?: string, enabled = true) {
 }
 
 /**
- * Drives the local settings poll from one place. Mounted once by the shell; it
+ * Drives the local settings poll from one place. Mounted once at the root; it
  * never re-renders its host (notifyOnChangeProps: []), it only keeps the timer.
  */
 export function useSettingsPolling() {
 	const queryClient = useQueryClient();
 	useEffect(() => {
-		// A read from before the daemon answered waits out its retries, up to 16 s: read again once it does.
-		const readNow = () => {
+		// A read from before the daemon's address was known waits out its retries, up to 16 s: read again once it is.
+		const readNow = (addressChanged: boolean) => {
 			const state = queryClient.getQueryState(settingsQueryKey);
-			if (!hasTrustedApiBaseUrl() || !state || state.data !== undefined || state.fetchFailureCount === 0) return;
+			if (!hasTrustedApiBaseUrl() || !state || state.data !== undefined || (!addressChanged && state.fetchFailureCount === 0)) return;
 			void queryClient.cancelQueries({ queryKey: settingsQueryKey, exact: true }).then(() => queryClient.refetchQueries({ queryKey: settingsQueryKey, exact: true }));
 		};
-		readNow();
-		return subscribeApiBaseUrl(readNow);
+		readNow(false);
+		return subscribeApiBaseUrl(() => readNow(true));
 	}, [queryClient]);
 	useQuery({ ...settingsQueryOptions(), refetchInterval: settingsRefetchInterval, notifyOnChangeProps: [] });
 }

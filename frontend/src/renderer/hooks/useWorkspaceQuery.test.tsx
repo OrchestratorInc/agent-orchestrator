@@ -122,12 +122,23 @@ describe("cloud sessions shared with this person", () => {
 		const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
 
 		await waitFor(() => expect(result.current.data).toBeDefined());
+		await waitFor(() => expect(result.current.data![0]!.sessions.find((session) => session.id === "with-files")?.artifactFiles?.map((file) => file.path)).toEqual(["plan.md"]));
 		const sessions = result.current.data![0]!.sessions;
-		expect(sessions.find((session) => session.id === "with-files")?.artifactFiles?.map((file) => file.path)).toEqual(["plan.md"]);
 		expect(sessions.find((session) => session.id === "with-files")?.cloud?.shared).toBe(true);
 		expect(sessions.find((session) => session.id === "no-files")?.artifactFiles).toBeUndefined();
 		expect(listSessionArtifactsMock).toHaveBeenCalledTimes(1);
 		expect(listSessionArtifactsMock).toHaveBeenCalledWith("org-owner", "with-files", expect.anything());
+	});
+
+	it("lists shared projects without waiting for their artifact files, and adds the files once read", async () => {
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("with-files", 1)] });
+		let answer: (value: unknown) => void = () => undefined;
+		listSessionArtifactsMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		const { result } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data?.[0]?.sessions).toHaveLength(1));
+		expect(result.current.data![0]!.sessions[0]!.artifactFiles).toBeUndefined();
+		answer({ artifacts: [artifact("plan.md")] });
+		await waitFor(() => expect(result.current.data![0]!.sessions[0]!.artifactFiles).toHaveLength(1));
 	});
 
 	it("reads a missing shared list as nothing shared, but one project's 404 as a failure", async () => {

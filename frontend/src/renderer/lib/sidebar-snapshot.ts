@@ -20,6 +20,17 @@ export function sidebarScope(baseUrl: string, userId: string): string {
 	return JSON.stringify(userId ? [baseUrl, userId] : ["", ""]);
 }
 
+/** The saved sidebar of this account, whichever environment it was on; only one is ever kept. */
+export function savedSidebarScope(userId: string): string | undefined {
+	try {
+		const scopes = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "")
+			.filter((key) => key.startsWith(STORAGE_PREFIX)).map((key) => key.slice(STORAGE_PREFIX.length));
+		return scopes.find((scope) => (JSON.parse(scope) as string[])[1] === userId);
+	} catch {
+		return undefined;
+	}
+}
+
 export function readSidebarSnapshot(scope: string): SidebarSnapshot | undefined {
 	try {
 		const saved = JSON.parse(localStorage.getItem(STORAGE_PREFIX + scope) ?? "null") as (SidebarSnapshot & { version: number }) | null;

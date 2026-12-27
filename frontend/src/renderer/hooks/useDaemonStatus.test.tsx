@@ -35,6 +35,7 @@ vi.mock("../lib/event-transport", () => ({
 }));
 
 vi.mock("../lib/api-client", () => ({
+	getApiDaemonStatus: () => ({ state: "stopped" }),
 	setApiBaseUrl: setApiBaseUrlMock,
 	setApiDaemonStatus: setApiDaemonStatusMock,
 }));

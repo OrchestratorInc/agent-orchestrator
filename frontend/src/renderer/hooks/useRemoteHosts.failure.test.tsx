@@ -67,11 +67,27 @@ it("keeps a rejected password as its own reason, with no extra error text", asyn
 	expect(result.current.hosts[0].unreachable).toBeUndefined();
 });
 
+it("connects a saved host while the account's list is read, once, and drops one the account no longer has", async () => {
+	const gone = { hostId: "h_gone", label: "Old", url: "https://gone.example.test:443" };
+	let synced: () => void = () => undefined;
+	mocks.remotes.list.mockResolvedValueOnce([mocks.host, gone]);
+	mocks.remotes.syncAccountHosts.mockReturnValueOnce(new Promise<undefined>((resolve) => { synced = () => resolve(undefined); }));
+	mocks.remotes.connect.mockImplementation(async (url: string, hostId?: string) => ({ hostId, label: "x", url, base: "http://127.0.0.1:4999" }));
+	const { result } = renderHook(() => useRemoteHosts());
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
+	expect(result.current.settled).toBe(false);
+	await act(async () => synced());
+	await waitFor(() => expect(result.current.settled).toBe(true));
+	expect(result.current.hosts).toEqual([{ ...mocks.host, status: "connected" }]);
+	expect(mocks.remotes.disconnect).toHaveBeenCalledWith(gone.url);
+	expect(mocks.remotes.connect).toHaveBeenCalledTimes(2);
+});
+
 it("drops the old reason once the host connects", async () => {
-	mocks.remotes.connect.mockRejectedValueOnce(ipcError(`host ${mocks.host.url} is offline`));
-	mocks.remotes.connect.mockResolvedValue({ ...mocks.host, base: "http://127.0.0.1:4999" });
+	mocks.remotes.connect.mockRejectedValue(ipcError(`host ${mocks.host.url} is offline`));
 	const { result } = renderHook(() => useRemoteHosts());
 	await waitFor(() => expect(result.current.hosts[0]).toMatchObject({ status: "offline", unreachable: true }));
+	mocks.remotes.connect.mockResolvedValue({ ...mocks.host, base: "http://127.0.0.1:4999" });
 	await act(async () => { await result.current.retryNow(); });
 	await waitFor(() => expect(result.current.hosts[0].status).toBe("connected"));
 	expect(result.current.hosts[0].unreachable).toBeUndefined();
