@@ -75,7 +75,7 @@ import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
 import { mentionRefused, type BotMention } from "./botMentions";
 import { legacyPasteIds, rememberSubmittedAttachments, submittedPasteIds } from "./composerAttachments";
-import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSends, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
+import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSends, reservePendingSend, retriedDraft, savePendingPasteIds, type PendingSendRecord } from "./pendingSend";
 
 /**
  * How long after a read the machine did not answer, with the transcript shown,
@@ -379,6 +379,7 @@ export function useMobileConversation(
 		if (pendingKeyRef.current === key) setPendingSends(update);
 	}, []);
 	const [completedRetry, setCompletedRetry] = useState<MobileConversation["completedRetry"]>();
+	const awaitingDraft = useRef<string | undefined>(undefined);
 	const [discardedSend, setDiscardedSend] = useState<{ id: string; text: string }>();
 	const [pendingActions, setPendingActions] = useState<ConversationAction[]>([]);
 	const [actionError, setActionError] = useState<string>();
@@ -684,6 +685,7 @@ export function useMobileConversation(
 	useEffect(() => {
 		pendingVisit.current++;
 		setPendingSends([]);
+		awaitingDraft.current = undefined;
 		setCompletedRetry(undefined);
 		setDiscardedSend(undefined);
 		// Another conversation's actions (busy, failed) are not this one's.
@@ -1154,31 +1156,36 @@ export function useMobileConversation(
 		(id: string) => withFailedSendClaim(async () => {
 			const pending = pendingSendsRef.current.find((item) => item.id === id && item.state === "failed");
 			if (pending) {
+				if (awaitingDraft.current) throw new Error("Finish saving the previous draft first.");
 				const key = pendingKey;
 				const stillHere = sameVisit();
 				let pastedIds = pending.pastedIds;
 				if (!pastedIds && pending.restored && pending.attachmentsKey && !pending.attachmentsStaged && !options?.reviewId) {
 					try {
 						pastedIds = await legacyPasteIds(`${machine}.${sessionId}`, pending.attachmentsKey);
+						stillHere();
+						if (pastedIds?.length) await savePendingPasteIds(key, id, pending.attachmentsKey, pastedIds);
 					} catch (cause) {
 						stillHere();
-						setActionError(conversationActionError(cause));
+						setPendingSendsFor(key, (old) => upsertPending(old, { ...pending, error: conversationActionError(cause) }));
 						throw cause;
 					}
 					stillHere();
 				}
-				await (options?.reviewId ? deliver(pending) : trackMessageSent("chat", () => deliver(pending)));
+				const retry = pastedIds?.length ? { ...pending, pastedIds } : pending;
+				await (options?.reviewId ? deliver(retry) : trackMessageSent("chat", () => deliver(retry)));
 				try {
 					stillHere();
 				} catch {
 					// Only the composer can confirm it removed a persisted paste.
-					if (key && !pastedIds?.length) await clearPendingSend(key, id);
+					if (key && !pastedIds) await clearPendingSend(key, id);
 					return;
 				}
+				awaitingDraft.current = id;
 				setCompletedRetry({ id, draftText: retriedDraft(pending), pastedIds, ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		}, id),
-		[deliver, machine, sessionId, options?.reviewId, pendingKey, sameVisit, withFailedSendClaim],
+		[deliver, machine, sessionId, options?.reviewId, pendingKey, sameVisit, setPendingSendsFor, withFailedSendClaim],
 	);
 
 	const discardSend = useCallback((id: string) => withFailedSendClaim(async () => {
@@ -1195,6 +1202,7 @@ export function useMobileConversation(
 	const acknowledgeSend = useCallback(async (id: string) => {
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== id));
+		if (awaitingDraft.current === id) awaitingDraft.current = undefined;
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
 	}, [pendingKey, setPendingSendsFor]);
 	const steerUntracked = useCallback(async (text: string, requestedId?: string, typed?: string, orSend?: boolean) => {

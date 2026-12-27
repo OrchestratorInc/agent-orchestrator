@@ -459,6 +459,8 @@ function Composer({
 	const [cleanup, setCleanup] = useState<{ id: string; attempt: number; failed: boolean }>();
 	const savingDraft = cleanup && cleanup.id === completedRetry?.id ? cleanup : undefined;
 	const cleanupAttempt = savingDraft?.attempt ?? 0;
+	// An empty match means there are restored pastes but the old send also had other files.
+	const checkPastes = completedRetry?.pastedIds?.length === 0 && !cleanupAttempt;
 	const [submitting, setSubmitting] = useState(false);
 	const [focused, setFocused] = useState(false);
 	// Three lines or more: the pill offers the full-screen editor.
@@ -659,7 +661,7 @@ function Composer({
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);
 	useEffect(() => {
-		if (!completedRetry || (draftKey && !draftLoaded)) return;
+		if (!completedRetry || checkPastes || (draftKey && !draftLoaded)) return;
 		const savingPastes = forgetRetriedAttachments(attachmentKey, completedRetry.id, completedRetry.pastedIds);
 		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
 		if (!cleanupAttempt && completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
@@ -682,7 +684,7 @@ function Composer({
 			]);
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch(() => setCleanup({ id: completedRetry.id, attempt: cleanupAttempt, failed: true }));
-	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, attachmentKey, cleanupAttempt]);
+	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, attachmentKey, cleanupAttempt, checkPastes]);
 	// Discarding an uncertain send from its banner gives its text back to edit,
 	// unless something was typed since.
 	const restoredDiscard = useRef<string | undefined>(undefined);
@@ -1384,7 +1386,14 @@ function Composer({
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
-			{savingDraft ? (
+			{checkPastes && completedRetry ? (
+				<InlineBanner
+					inComposer tone="warning" icon="warning" title="Message delivered"
+					body="Some pasted files may have been sent. Remove any you don’t want to keep in your draft."
+					action="Keep draft" actionLabel="Confirm the files in the draft"
+					onPress={() => setCleanup({ id: completedRetry.id, attempt: 1, failed: false })}
+				/>
+			) : savingDraft ? (
 				<InlineBanner
 					inComposer tone={savingDraft.failed ? "warning" : "muted"} icon={savingDraft.failed ? "warning" : "busy"}
 					title={savingDraft.failed ? "Message delivered" : "Saving draft…"}

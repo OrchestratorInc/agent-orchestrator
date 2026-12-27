@@ -72,7 +72,9 @@ export async function legacyPasteIds(key: string, fingerprint: string): Promise<
 	await restorePastedText(key);
 	const items = pastedOf(readComposerAttachments(key)).filter((item) => restoredPastes.has(item));
 	const resources = items.flatMap((item) => item.kind === "resource" ? [item.resource] : []);
-	if (resources.length && await attachmentFingerprint(undefined, resources) === fingerprint) return items.map((item) => item.id);
+	if (!resources.length) return undefined;
+	// With photos in the old message the fingerprint cannot be rebuilt. Ask the user to check the tray.
+	return await attachmentFingerprint(undefined, resources) === fingerprint ? items.map((item) => item.id) : [];
 }
 
 export function rememberSubmittedAttachments(id: string, images?: ChatImage[], resources?: ChatResource[]): void {
@@ -137,7 +139,7 @@ export function forgetRetriedAttachments(key: string, id: string, pastedIds?: st
 	const sent = (item: ComposerAttachment) => submitted.get(item.kind === "image" ? item.image : item.resource) === id ||
 		(item.id.startsWith(PASTED_TEXT_ID) && Boolean(pastedIds?.includes(item.id)));
 	const saving = dropSubmitted(key, sent);
-	if (saving || !pastedIds?.length) return saving;
+	if (saving || !pastedIds) return saving;
 	// A prior read or removal may have failed. An empty tray alone cannot prove the paste is gone.
 	return restorePastedText(key).then(() => dropSubmitted(key, sent) ?? savePasted(key));
 }

@@ -157,6 +157,23 @@ it.each(["send", "steer"] as const)("restores both actions after reconnect until
 	expect(posted("/steer")).toHaveLength(1);
 });
 
+it("keeps a second retry from replacing a delivered message before draft cleanup", async () => {
+	const key = "ao.chat.pending." + encodeURIComponent(JSON.stringify(["host.a", "resume"]));
+	const message = { id: "one", draftText: "Message", text: "Message", hasAttachments: false };
+	fixture.stored.set(key, JSON.stringify(message));
+	fixture.stored.set(key + ".concurrent", JSON.stringify({ ...message, id: "two", kind: "steer" }));
+	await act(async () => { renderer = create(<Harness cfg={tunnel} machine="host.a" />); });
+	const retry = conversation.retrySend;
+	await act(async () => { await retry("one"); });
+	await act(async () => { await expect(retry("two")).rejects.toThrow("draft"); });
+	expect(conversation.completedRetry?.id).toBe("one");
+	expect(posted("/steer")).toHaveLength(0);
+	await act(async () => { await conversation.acknowledgeSend("one"); });
+	await act(async () => { await conversation.retrySend("two"); });
+	expect(conversation.completedRetry?.id).toBe("two");
+	expect(posted("/steer")).toHaveLength(1);
+});
+
 // A machine whose check settles without an answer fails the waiting send, and
 // leaves nothing reserved: the composer puts the text back, and a reserved
 // record would block the next send with "Resolve the previous message".

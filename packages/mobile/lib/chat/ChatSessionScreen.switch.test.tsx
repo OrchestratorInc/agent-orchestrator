@@ -306,7 +306,10 @@ it("replaces Retry and Discard with progress while Send checks the same failed m
 	expect(composer().props.resolvingSend).toBe(true);
 	expect(find("InlineBanner")[0]?.props.icon).toBe("busy");
 	fixtures.conversation.pendingSends = failed;
-	Object.assign(fixtures.conversation, { resolvingSendId: undefined });
+	Object.assign(fixtures.conversation, { resolvingSendId: undefined, completedRetry: { id: "other", draftText: "Other" } });
+	await rerender();
+	expect(find("InlineBanner")).toHaveLength(0);
+	Object.assign(fixtures.conversation, { completedRetry: undefined });
 	await rerender();
 	expect(find("InlineBanner")[0].props).toMatchObject({ action: "Retry", secondary: "Discard" });
 });

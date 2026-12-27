@@ -4,10 +4,11 @@ import { failedSendBanner } from "./pendingSend";
 import type { MobileConversation } from "./useConversation";
 
 export function DeliveryNotice({ conversation, reviewer }: {
-	conversation: Pick<MobileConversation, "pendingSends" | "resolvingSendId" | "retrySend" | "discardSend">;
+	conversation: Pick<MobileConversation, "pendingSends" | "completedRetry" | "resolvingSendId" | "retrySend" | "discardSend">;
 	reviewer?: Pick<ReturnType<typeof useRefreshActions>, "retry" | "retrying">;
 }) {
 	const { resolvingSendId, pendingSends } = conversation;
+	if (conversation.completedRetry) return null;
 	if (resolvingSendId && !pendingSends.some((pending) => pending.id === resolvingSendId)) {
 		const sending = pendingSends.some((pending) => pending.state === "sending");
 		return <InlineBanner tone="muted" icon="busy" title={sending ? "Sending message…" : "Refreshing conversation…"} accessibilityRole="alert" />;

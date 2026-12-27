@@ -26,7 +26,8 @@ vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimat
 vi.mock("expo-router", () => ({ useIsFocused: () => true }));
 // The full-screen editor opens over the window, outside what these tests draw.
 vi.mock("./ComposerEditor", () => ({ ComposerEditorHost: () => null }));
-vi.mock("expo-crypto", () => ({ CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async () => "digest" }));
+const digest = vi.hoisted(() => vi.fn(async (_algorithm: string, value: string) => (await import("node:crypto")).createHash("sha256").update(value).digest("hex")));
+vi.mock("expo-crypto", () => ({ CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: digest }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: vi.fn() }));
@@ -554,6 +555,7 @@ it("offers the switch's own Fast mode while a switch is picked, never the runnin
 it.each([
 	[false, "delivered"], [true, "delivered"], [false, "reopen"], [true, "reopen"],
 	[false, "retry save"], [true, "retry save"], [false, "upgrade"], [true, "upgrade"], [false, "other file"],
+	[true, "upgrade reopen"], [false, "lookup"], [false, "mixed"],
 ] as const)("clears only a delivered paste after a restart (new paste added: %s, %s)", async (addPaste, scenario) => {
 	const stored = new Map<string, string>();
 	storage.getItem.mockImplementation(async (key) => stored.get(key) ?? null);
@@ -584,9 +586,14 @@ it.each([
 	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
 	await act(async () => renderer.unmount());
 	const pending = [...stored.keys()].find((key) => key.startsWith("ao.chat.pending."))!;
-	if (scenario === "upgrade" || scenario === "other file") {
+	if (["upgrade", "upgrade reopen", "lookup", "mixed", "other file"].includes(scenario)) {
 		const record = JSON.parse(stored.get(pending)!);
 		delete record.pastedIds;
+		if (scenario === "mixed") {
+			const [{ resource }] = JSON.parse(stored.get("ao.chat.draft." + p.machine + "." + p.sessionId + ".pasted")!);
+			const { attachmentFingerprint } = await import("./pendingSend");
+			record.attachmentsKey = await attachmentFingerprint([{ mimeType: "image/png", data: "aGVsbG8=" }], [resource]);
+		}
 		if (scenario === "other file") record.attachmentsKey = "different fingerprint";
 		stored.set(pending, JSON.stringify(record));
 	}
@@ -599,13 +606,22 @@ it.each([
 		await afterDraftWrites("ao.chat.draft." + p.machine + "." + p.sessionId, async () => {});
 	}
 	const id = conversation.pendingSends[0].id;
-	if (scenario === "reopen" || scenario === "retry save") {
-		const write = addPaste ? storage.setItem : storage.removeItem;
-		write.mockRejectedValueOnce(new Error("Cannot save the tray"));
+	if (scenario === "lookup") {
+		digest.mockRejectedValueOnce(new Error("Could not check the saved paste"));
+		await act(async () => { await expect(conversation.retrySend(id)).rejects.toThrow("saved paste"); });
+		expect(conversation.pendingSends[0].error).toContain("saved paste");
+	}
+	if (scenario === "reopen" || scenario === "retry save" || scenario === "upgrade reopen") {
+		let fail = true;
+		storage.setItem.mockImplementation(async (key, value) => {
+			if (fail && key.endsWith(".pasted")) { fail = false; throw new Error("Cannot save the tray"); }
+			stored.set(key, value);
+		});
+		if (!addPaste) storage.removeItem.mockRejectedValueOnce(new Error("Cannot save the tray"));
 		await act(async () => { await conversation.retrySend(id); });
 		expect(JSON.parse(stored.get(pending) ?? "null")).toMatchObject({ id });
 	}
-	if (scenario === "reopen") {
+	if (scenario === "reopen" || scenario === "upgrade reopen") {
 		await act(async () => renderer.unmount());
 		vi.resetModules();
 		await open();
@@ -621,10 +637,17 @@ it.each([
 	} else {
 		await act(async () => { await conversation.retrySend(id); });
 	}
+	if (scenario === "mixed" || scenario === "other file") {
+		expect(stored.has(pending)).toBe(true);
+		expect(count("Original")).toBe(1);
+		if (scenario === "mixed") act(() => renderer.root.findByProps({ accessibilityLabel: "Remove Original.txt" }).props.onPress());
+		await act(async () => renderer.root.findByProps({ accessibilityLabel: "Confirm the files in the draft" }).props.onPress());
+	}
+	expect(conversation.actionError).toBeUndefined();
 	expect(stored.has(pending)).toBe(false);
 	expect(count("Original")).toBe(scenario === "other file" ? 1 : 0);
 	expect(count("Another")).toBe(addPaste ? 1 : 0);
-	expect(renderer.root.findByType(TextInput).props.value).toBe(addPaste || scenario === "retry save" || scenario === "other file" ? "Compare" : "");
+	expect(renderer.root.findByType(TextInput).props.value).toBe(addPaste || scenario === "retry save" || scenario === "other file" || scenario === "mixed" ? "Compare" : "");
 	const pastes = stored.get("ao.chat.draft." + p.machine + "." + p.sessionId + ".pasted");
 	if (addPaste) expect(JSON.parse(pastes!)).toMatchObject([{ name: "Another.txt" }]);
 	else if (scenario === "other file") expect(JSON.parse(pastes!)).toMatchObject([{ name: "Original.txt" }]);

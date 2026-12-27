@@ -222,6 +222,15 @@ export function receivedAsSameMessage(
 	return Boolean(failed.attachmentsKey) && failed.attachmentsKey === candidate.attachmentsKey;
 }
 
+/** Preserve a legacy match before cleanup can change the set of saved pastes. */
+export function savePendingPasteIds(key: string, id: string, fingerprint: string, pastedIds: string[]): Promise<void> {
+	return afterDraftWrites(key, async () => {
+		const entry = (await loadPendingSends(key)).find(({ record }) => record.id === id && record.attachmentsKey === fingerprint);
+		if (!entry) throw new Error("The saved message changed. Reopen this chat.");
+		await AsyncStorage.setItem(entry.slot, JSON.stringify({ ...entry.record, pastedIds }));
+	});
+}
+
 export async function clearPendingSend(key: string, id: string): Promise<void> {
 	await afterDraftWrites(key, async () => {
 		const records = await loadPendingSends(key);
