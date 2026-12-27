@@ -342,10 +342,23 @@ func (p *Plugin) PrepareInterfaceHandoffStorage(
 	if from != domain.SessionModeTUI || to != domain.SessionModeChat {
 		return nil
 	}
-	state := bridgestate.NativeSessionState{
-		ID: nativeConversationID, Cwd: session.WorkspacePath, NativeID: nativeConversationID,
-		NativeModel:  strings.TrimSpace(session.Metadata[metadataKeySessionModel]),
-		NativeEffort: strings.TrimSpace(session.Metadata[metadataKeySessionEffort]),
+	state := bridgestate.NativeSessionState{ID: nativeConversationID, Cwd: session.WorkspacePath, NativeID: nativeConversationID}
+	saved, hasSaved, err := bridgestate.SavedNativeSessionState(stateDir, nativeConversationID, session.WorkspacePath)
+	if err != nil {
+		return err
+	}
+	if hasSaved {
+		state.NativeModel, state.NativeEffort = saved.NativeModel, saved.NativeEffort
+	} else {
+		state.NativeModel = strings.TrimSpace(session.Metadata[metadataKeySessionModel])
+		state.NativeEffort = strings.TrimSpace(session.Metadata[metadataKeySessionEffort])
+	}
+	if rows, complete := terminalTranscriptRows(env, nativeConversationID); len(rows) > 0 {
+		state.Transcript = rows
+		if complete {
+			return bridgestate.ReplaceNativeSessionTranscript(stateDir, state)
+		}
+		return bridgestate.PrepareNativeSessionState(stateDir, state)
 	}
 	if prompt := strings.TrimSpace(session.Metadata[metadataKeyLatestUserPrompt]); prompt != "" {
 		state.Transcript = append(state.Transcript, bridgestate.TranscriptRow{Role: "user", Text: prompt})
@@ -354,16 +367,46 @@ func (p *Plugin) PrepareInterfaceHandoffStorage(
 		state.Transcript = append(state.Transcript, bridgestate.TranscriptRow{Role: "agent", Text: response})
 	}
 	if len(state.Transcript) == 0 {
-		saved, ok, err := bridgestate.SavedNativeSessionState(stateDir, nativeConversationID, session.WorkspacePath)
-		if err != nil {
-			return err
-		}
-		if !ok {
+		if !hasSaved {
 			return errors.Errorf("Perplexity has no settled Terminal checkpoint to replay in Chat")
 		}
 		state.Transcript = saved.Transcript
 	}
 	return bridgestate.PrepareNativeSessionState(stateDir, state)
+}
+
+func terminalTranscriptRows(env map[string]string, nativeID string) ([]bridgestate.TranscriptRow, bool) {
+	nativeID = strings.TrimSpace(nativeID)
+	if !sessionIDPattern.MatchString(nativeID) {
+		return nil, false
+	}
+	files, err := runtimeFiles(env, "transcripts", nativeID+".jsonl")
+	if err != nil {
+		return nil, false
+	}
+	path := ""
+	var newest time.Time
+	complete := false
+	for _, file := range files {
+		info, statErr := os.Stat(file)
+		if statErr != nil || (path != "" && !info.ModTime().After(newest)) {
+			continue
+		}
+		path, newest, complete = file, info.ModTime(), info.Size() <= maxTranscriptTail
+	}
+	entries := readTranscript(path)
+	if len(entries) == 0 {
+		return nil, false
+	}
+	rows := make([]bridgestate.TranscriptRow, 0, len(entries))
+	for _, entry := range entries {
+		role := "user"
+		if entry.Assistant {
+			role = "agent"
+		}
+		rows = append(rows, bridgestate.TranscriptRow{Role: role, Text: entry.Text, ID: entry.ID})
+	}
+	return rows, complete
 }
 
 func chatStateDir(env map[string]string) (string, error) {

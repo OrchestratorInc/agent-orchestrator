@@ -107,3 +107,54 @@ func TestPrepareSessionStateRefreshesLegacyDirectoryInPlace(t *testing.T) {
 		t.Fatalf("legacy refresh created a hashed checkpoint: %v", err)
 	}
 }
+
+func TestReplaceNativeSessionTranscriptDropsRowsTheTranscriptDoesNotHave(t *testing.T) {
+	stateDir, workspace := t.TempDir(), t.TempDir()
+	stale := NativeSessionState{
+		ID: handoffTestNativeID, Cwd: workspace, NativeID: handoffTestNativeID,
+		Transcript: []TranscriptRow{{Role: "user", Text: "dropped prompt"}, {Role: "agent", Text: "dropped answer"}},
+	}
+	if err := PrepareNativeSessionState(stateDir, stale); err != nil {
+		t.Fatal(err)
+	}
+	whole := NativeSessionState{
+		ID: handoffTestNativeID, Cwd: workspace, NativeID: handoffTestNativeID,
+		Transcript: []TranscriptRow{{Role: "user", Text: "kept prompt", ID: "turn-1"}, {Role: "agent", Text: "kept answer", ID: "answer-1"}},
+	}
+	if err := ReplaceNativeSessionTranscript(stateDir, whole); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHandoffState(stateDir, handoffTestNativeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Transcript, whole.Transcript) {
+		t.Fatalf("replaced transcript = %+v, want %+v", got.Transcript, whole.Transcript)
+	}
+}
+
+func TestPrepareSessionStateKeepsRepeatedTextWithDistinctTurnIDs(t *testing.T) {
+	stateDir, workspace := t.TempDir(), t.TempDir()
+	first := NativeSessionState{
+		ID: handoffTestNativeID, Cwd: workspace, NativeID: handoffTestNativeID,
+		Transcript: []TranscriptRow{{Role: "user", Text: "run the tests", ID: "turn-1"}, {Role: "agent", Text: "they pass", ID: "answer-1"}},
+	}
+	if err := PrepareNativeSessionState(stateDir, first); err != nil {
+		t.Fatal(err)
+	}
+	repeat := NativeSessionState{
+		ID: handoffTestNativeID, Cwd: workspace, NativeID: handoffTestNativeID,
+		Transcript: []TranscriptRow{{Role: "user", Text: "run the tests", ID: "turn-1"}, {Role: "agent", Text: "they pass", ID: "answer-1"},
+			{Role: "user", Text: "run the tests", ID: "turn-2"}, {Role: "agent", Text: "they pass", ID: "answer-2"}},
+	}
+	if err := PrepareNativeSessionState(stateDir, repeat); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readHandoffState(stateDir, handoffTestNativeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Transcript, repeat.Transcript) {
+		t.Fatalf("merged transcript = %+v, want %+v", got.Transcript, repeat.Transcript)
+	}
+}

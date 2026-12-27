@@ -82,6 +82,25 @@ func (*Plugin) ObserveNativeSessions(ctx context.Context, _ string) ([]ports.Nat
 }
 
 func readMessages(path string) []ports.NativeMessage {
+	entries := readTranscript(path)
+	if len(entries) == 0 {
+		return nil
+	}
+	messages := make([]ports.NativeMessage, 0, len(entries))
+	for _, entry := range entries {
+		messages = append(messages, ports.NativeMessage{Assistant: entry.Assistant, Text: entry.Text, At: entry.At})
+	}
+	return messages
+}
+
+type transcriptEntry struct {
+	ID        string
+	Assistant bool
+	Text      string
+	At        time.Time
+}
+
+func readTranscript(path string) []transcriptEntry {
 	file, err := os.Open(path) //nolint:gosec // built from a validated session id
 	if err != nil {
 		return nil
@@ -95,7 +114,7 @@ func readMessages(path string) []ports.NativeMessage {
 	if err != nil {
 		return nil
 	}
-	var messages []ports.NativeMessage
+	var entries []transcriptEntry
 	seen := map[string]int{}
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
 		if !bytes.Contains(line, []byte(`"user_message"`)) && !bytes.Contains(line, []byte(`"answer_markdown"`)) {
@@ -115,29 +134,29 @@ func readMessages(path string) []ports.NativeMessage {
 			continue
 		}
 		item := record.Item
-		message := ports.NativeMessage{At: record.At}
+		entry := transcriptEntry{ID: item.ID, At: record.At}
 		switch item.Kind {
 		case "user_message":
-			message.Text = strings.TrimSpace(strings.TrimPrefix(item.Text, "/"+instructionsSkill+" "))
+			entry.Text = strings.TrimSpace(strings.TrimPrefix(item.Text, "/"+instructionsSkill+" "))
 			// Perplexity rewrites old prompts when a session resumes; only the creation time stays the same.
 			if !item.CreatedAt.IsZero() {
-				message.At = item.CreatedAt
+				entry.At = item.CreatedAt
 			}
 		case "answer_markdown":
-			message.Assistant, message.Text = true, item.Markdown
+			entry.Assistant, entry.Text = true, item.Markdown
 		}
-		if message.Text == "" {
+		if entry.Text == "" {
 			continue
 		}
 		if at, logged := seen[item.ID]; logged {
 			// An answer can be logged while it is still growing.
-			if message.Assistant {
-				messages[at].Text = message.Text
+			if entry.Assistant {
+				entries[at].Text = entry.Text
 			}
 			continue
 		}
-		seen[item.ID] = len(messages)
-		messages = append(messages, message)
+		seen[item.ID] = len(entries)
+		entries = append(entries, entry)
 	}
-	return messages
+	return entries
 }

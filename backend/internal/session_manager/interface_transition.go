@@ -1340,14 +1340,17 @@ func (m *Manager) prepareSourceHandoff(
 			if !found {
 				return ErrNotFound
 			}
-			if current.Activity.State == domain.ActivityExited || tuiIdleAfterInput(current, lastTerminalInputAt) {
+			if current.Activity.State == domain.ActivityExited {
 				return nil
+			}
+			if tuiIdleAfterInput(current, lastTerminalInputAt) {
+				return m.terminateInterruptedTerminal(ctx, current)
 			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-deadline.C:
-				return nil
+				return m.terminateInterruptedTerminal(ctx, current)
 			case <-ticker.C:
 			}
 		}
@@ -1521,6 +1524,14 @@ func tuiIdleAfterInput(rec domain.SessionRecord, lastInputAt time.Time) bool {
 		return false
 	}
 	return lastInputAt.IsZero() || !rec.Activity.LastActivityAt.Before(lastInputAt)
+}
+
+// terminateInterruptedTerminal stops the native session an interrupt switch left running:
+// cancelling the turn does not end a shell command it already started.
+func (m *Manager) terminateInterruptedTerminal(ctx context.Context, rec domain.SessionRecord) error {
+	ctx, cancel := context.WithTimeout(ctx, interfaceTransitionStopLimit)
+	defer cancel()
+	return m.terminateNativeSession(ctx, rec)
 }
 
 func (m *Manager) abortSourceHandoff(transition domain.SessionInterfaceTransition) {

@@ -307,7 +307,7 @@ func readNativeState(t *testing.T, stateDir, id string) bridgestate.NativeSessio
 	return state
 }
 
-func TestTerminalHandoffReusesClonedCheckpointWithoutTerminalWork(t *testing.T) {
+func TestTerminalHandoffKeepsResumedModelFromCheckpoint(t *testing.T) {
 	p := New()
 	dataDir, workspace := t.TempDir(), t.TempDir()
 	stateDir := filepath.Join(dataDir, "chat-bridge", "perplexity")
@@ -319,8 +319,8 @@ func TestTerminalHandoffReusesClonedCheckpointWithoutTerminalWork(t *testing.T) 
 		t.Fatalf("return without Terminal work = %v", err)
 	}
 	got := readNativeState(t, stateDir, firstID)
-	if got.NativeModel != "model-two" || got.NativeEffort != "low" || got.Cwd != workspace || !slices.Equal(got.Transcript, initial.Transcript) {
-		t.Fatalf("reused checkpoint = %+v, want transcript %+v with refreshed settings", got, initial.Transcript)
+	if got.NativeModel != "model-one" || got.NativeEffort != "high" || got.Cwd != workspace || !slices.Equal(got.Transcript, initial.Transcript) {
+		t.Fatalf("reused checkpoint = %+v, want transcript %+v with the resumed model-one/high", got, initial.Transcript)
 	}
 }
 
@@ -340,8 +340,56 @@ func TestTerminalHandoffAppendsTerminalTurnToClonedCheckpoint(t *testing.T) {
 	want := append(slices.Clone(initial.Transcript),
 		bridgestate.TranscriptRow{Role: "user", Text: "marker from terminal"},
 		bridgestate.TranscriptRow{Role: "agent", Text: "terminal answer"})
-	if got.NativeModel != "model-two" || got.NativeEffort != "low" || !slices.Equal(got.Transcript, want) {
-		t.Fatalf("updated checkpoint = %+v, want transcript %+v with model-two/low", got, want)
+	if got.NativeModel != "model-one" || got.NativeEffort != "high" || !slices.Equal(got.Transcript, want) {
+		t.Fatalf("updated checkpoint = %+v, want transcript %+v with the resumed model-one/high", got, want)
+	}
+}
+
+func TestTerminalHandoffReplaysEveryTranscriptTurn(t *testing.T) {
+	p := New()
+	dataDir, workspace, home := t.TempDir(), t.TempDir(), t.TempDir()
+	stateDir := filepath.Join(dataDir, "chat-bridge", "perplexity")
+	writeTerminalTranscript(t, home, firstID, [][2]string{
+		{"run the tests", "they pass"},
+		{"run the tests", "they pass"},
+		{"and the linter", "it is clean"},
+	})
+	ref := ports.SessionRef{ID: "ao-session", WorkspacePath: workspace, Metadata: map[string]string{
+		metadataKeyLatestUserPrompt: "and the linter", metadataKeyLatestAssistantUpdate: "it is clean",
+	}}
+	env := map[string]string{"AO_DATA_DIR": dataDir, homeEnv: home}
+	if err := p.PrepareInterfaceHandoffStorage(context.Background(), ref, domain.SessionModeTUI, domain.SessionModeChat, firstID, env); err != nil {
+		t.Fatal(err)
+	}
+	got := readNativeState(t, stateDir, firstID)
+	want := []bridgestate.TranscriptRow{
+		{Role: "user", Text: "run the tests", ID: "turn-1"},
+		{Role: "agent", Text: "they pass", ID: "answer-1"},
+		{Role: "user", Text: "run the tests", ID: "turn-2"},
+		{Role: "agent", Text: "they pass", ID: "answer-2"},
+		{Role: "user", Text: "and the linter", ID: "turn-3"},
+		{Role: "agent", Text: "it is clean", ID: "answer-3"},
+	}
+	if !slices.Equal(got.Transcript, want) {
+		t.Fatalf("replayed transcript = %+v, want %+v", got.Transcript, want)
+	}
+}
+
+func writeTerminalTranscript(t *testing.T, home, sessionID string, turns [][2]string) {
+	t.Helper()
+	dir := filepath.Join(home, ".perplexity", "computer", "runtime", "prod", "transcripts")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := make([]string, 0, len(turns)*2)
+	for i, turn := range turns {
+		at := fmt.Sprintf("2026-01-02T03:%02d:00Z", i)
+		lines = append(lines,
+			fmt.Sprintf(`{"ts":%q,"item":{"id":"turn-%d","kind":"user_message","text":%q,"created_at":%q}}`, at, i+1, turn[0], at),
+			fmt.Sprintf(`{"ts":%q,"item":{"id":"answer-%d","kind":"answer_markdown","markdown":%q}}`, at, i+1, turn[1]))
+	}
+	if err := os.WriteFile(filepath.Join(dir, sessionID+".jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
