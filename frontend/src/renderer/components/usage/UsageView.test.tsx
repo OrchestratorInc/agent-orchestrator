@@ -464,6 +464,37 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
+	it("recovers a Cloud failure on reopen only for the sign-in that requested it", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		mocks.cloudAvailable = true;
+		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json" }];
+		mocks.cloudLimits = [{ accountId: "work", observedAt: "2026-12-01T10:00:00Z" }];
+		const read = Promise.withResolvers<void>();
+		mocks.cloudRefreshLimits.mockReturnValueOnce(read.promise);
+		const first = renderView({ initialScope: "cloud" }, client);
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		await act(async () => read.reject(new Error("Cloud unavailable")));
+		await waitFor(() => expect(client.isMutating()).toBe(0));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		first.unmount();
+		expect(useUiStore.getState().globalToasts).toEqual([]);
+		for (const field of ["userId", "baseUrl"] as const) {
+			const original = mocks[field];
+			mocks[field] = field === "userId" ? "second" : "https://other.example.org";
+			const other = renderView({ initialScope: "cloud" }, client);
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+			other.unmount();
+			mocks[field] = original;
+		}
+		renderView({ initialScope: "cloud" }, client);
+		expect(screen.getByRole("alert")).toHaveTextContent("Cloud unavailable");
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(2);
+	});
+
 	it("shows a late Local failure only in Local after reopening Usage and clears it on retry", async () => {
 		const user = userEvent.setup();
 		const client = new QueryClient();

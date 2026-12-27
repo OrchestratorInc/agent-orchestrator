@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Filter, Gauge, RefreshCw } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
 import { hashKey, isCancelledError, useIsFetching, useMutation, useMutationState, useQueryClient, type MutationState, type QueryKey } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -55,8 +55,7 @@ const PERIODS = [
 ] as const;
 
 type ReadingTimes = Map<string, string | undefined>;
-type LimitSnapshot = { owner: string; times: ReadingTimes };
-const localRefreshKey = ["usage-refresh", ...agentAccountsQueryKey] as const;
+type LimitSnapshot = { owner: string; viewId: string; times: ReadingTimes };
 
 // Cache polls advance dataUpdatedAt even when nothing changed. Subscriptions
 // covered by the request need a newer reading or their first one.
@@ -77,19 +76,25 @@ function useLimitRefresh(
 	key: QueryKey,
 	refresh: () => Promise<unknown>,
 	readingTimes: () => ReadingTimes,
-	latest?: MutationState<void, Error, LimitSnapshot>,
 ) {
+	const viewId = useId();
 	const owner = hashKey(key);
+	const mutationKey = ["usage-refresh", ...key];
 	const mutation = useMutation({
-		mutationKey: key,
+		mutationKey,
 		mutationFn: async (_snapshot: LimitSnapshot) => { await refresh(); },
 	});
-	// The observer resets on a key change after render. Guard that first frame too.
-	const { variables: snapshot, error } = latest ?? mutation;
+	// Reopening Usage loses the observer, but the latest result for this
+	// source is still cached. Within one view, respect the observer's reset
+	// on sign-in changes. Pending state belongs to the initiating view.
+	const latest = useMutationState<MutationState<void, Error, LimitSnapshot>>({
+		filters: { mutationKey, exact: true },
+	}).at(-1);
+	const { variables: snapshot, error } = latest && latest.variables?.viewId !== viewId ? latest : mutation;
 	const active = snapshot?.owner === owner;
 	return {
-		start: () => mutation.mutate({ owner, times: readingTimes() }),
-		pending: active && mutation.isPending,
+		start: () => mutation.mutate({ owner, viewId, times: readingTimes() }),
+		pending: mutation.variables?.owner === owner && mutation.isPending,
 		error: active && error && !isCancelledError(error) && !readingsSuperseded(snapshot.times, readingTimes())
 			? error : null,
 	};
@@ -146,13 +151,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudActions = useCloudAgentAccountActions();
 
 	const { baseUrl, userId } = useCloudCp(false);
-	// A Local action can reject after navigating away. Recover its latest
-	// result on remount, but leave pending state with the initiating view.
-	// Cloud actions are bound to the mounted sign-in and discard late results.
-	const latestLocal = useMutationState<MutationState<void, Error, LimitSnapshot>>({
-		filters: { mutationKey: localRefreshKey, exact: true },
-	}).at(-1);
-	const localRefresh = useLimitRefresh(localRefreshKey, accountActions.refresh, () => {
+	const localRefresh = useLimitRefresh(agentAccountsQueryKey, accountActions.refresh, () => {
 		const times: ReadingTimes = new Map();
 		for (const group of groupAccounts(accounts.data ?? [])) {
 			for (const account of group.accounts) {
@@ -162,7 +161,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			}
 		}
 		return times;
-	}, latestLocal);
+	});
 	const cloudRefresh = useLimitRefresh(cloudAgentAccountLimitsQueryKey(baseUrl, userId), cloudActions.refreshLimits, () => {
 		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
 		return new Map(groupCloudLimitAccounts(cloudAccounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, readings.get(account.id)] as const)));
