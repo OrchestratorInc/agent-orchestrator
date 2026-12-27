@@ -411,6 +411,17 @@ async function run(): Promise<void> {
 	const ipcHandlers = new Map<string, (...args: unknown[]) => unknown>();
 	const ipcEvents = new Map<string, (...args: unknown[]) => unknown>();
 	const hostOptions = {
+		readBrowserCookies: async () => ({
+			cookies: [
+				{ url: "https://google.com/", domain: ".google.com", name: "SID", value: "synthetic" },
+				{ url: "https://mail.google.com/", name: "__Host-id", secure: true, path: "/", value: "synthetic" },
+				{ url: "https://google.com/", name: "__Host-invalid", secure: false, value: "synthetic" },
+				{ url: "https://work.test/", name: "other", value: "synthetic" },
+				{ url: "https://intranet/", name: "internal", value: "synthetic" },
+				{ url: "https://github.io/", name: "suffix", value: "synthetic" },
+			],
+			warnings: [],
+		}),
 		mainWindow: {
 			contentView: window.contentView,
 			getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
@@ -515,7 +526,7 @@ async function run(): Promise<void> {
 		const selectTab = ipcHandlers.get("browser:selectTab");
 		const getTabs = ipcHandlers.get("browser:getTabs");
 		assert.ok(ensure && openTab && selectTab && getTabs);
-		const sender = { sender: shellWebContents };
+		const sender = { sender: shellWebContents, senderFrame: { parent: null } };
 		const { viewId } = await ensure(sender, "integration-session") as { viewId: string };
 		const { activeTabId: openerTabId } = getTabs(sender, viewId) as BrowserTabsState;
 		const { activeTabId: unrelatedTabId } = await openTab(sender, { viewId, url: dragURL }) as BrowserTabsState;
@@ -593,6 +604,27 @@ async function run(): Promise<void> {
 		await ipcHandlers.get("browser:clearSiteCookies")!(sender, target);
 		assert.equal((await cookies.get({ url: fixtureURL, name: "local" })).length, 0);
 		assert.equal((await cookies.get({ url: popupURL, name: "popup" })).length, 1);
+
+		await cookies.set({ url: "https://docs.google.com/", name: "old", value: "previous" });
+		await cookies.set({ url: "https://work.test/", name: "other", value: "previous" });
+		const prepare = ipcHandlers.get("browser:prepareLocalSignins")!;
+		const apply = ipcHandlers.get("browser:importLocalSignins")!;
+		const prepared = await prepare(sender, { viewId, profileId: null, sourceId: "test", profileIds: ["test"] }) as { token: string; sites: { site: string }[] };
+		assert.deepEqual(prepared.sites.map(({ site }) => site), ["google.com", "work.test"]);
+		assert.ok(!JSON.stringify(prepared).includes("synthetic"));
+		const input = { viewId, token: prepared.token, sites: ["google.com"] };
+		await assert.rejects(async () => apply(sender, { ...input, sites: ["unknown.test"] }), /Tick at least/);
+		await selectTab(sender, { viewId, tabId: unrelatedTabId });
+		await assert.rejects(async () => apply(sender, input), /tab or profile changed/);
+		await selectTab(sender, { viewId, tabId: openerTabId });
+		assert.equal((await cookies.get({ name: "old" })).length, 1);
+		assert.deepEqual(await apply(sender, input), { sites: 1, failed: 1 });
+		assert.equal((await cookies.get({ name: "old" })).length, 0);
+		assert.equal((await cookies.get({ url: "https://mail.google.com/", name: "SID" }))[0]?.value, "synthetic");
+		assert.equal((await cookies.get({ name: "__Host-id" }))[0]?.hostOnly, true);
+		assert.equal((await cookies.get({ url: "https://work.test/", name: "other" }))[0]?.value, "previous");
+		await assert.rejects(async () => apply(sender, input), /tab or profile changed/);
+		process.stdout.write("local sign-in selection, tab binding and cookie replacement passed\n");
 
 		host.destroyAll();
 		const opened: string[] = [];

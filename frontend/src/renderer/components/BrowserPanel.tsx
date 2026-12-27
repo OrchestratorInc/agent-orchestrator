@@ -109,7 +109,7 @@ import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
-import { bridgeErrorMessage, CloudSigninsDialog } from "./CloudSigninsDialog";
+import { bridgeErrorMessage, BrowserSigninsDialog } from "./CloudSigninsDialog";
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -766,13 +766,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const signinsTarget = session?.cloud && !session.cloud.shared && session.workspaceId
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
+	const localSignins = hasNativeBrowser && viewId && !session?.cloud && !onAgentTab
+		? { viewId, profileId: profileState.profileId, profile: profileState.profileName ?? t("browser.profile.temporary") }
+		: null;
+	const signinDestination = signinsTarget ?? localSignins;
+	const importTabId = localSignins ? activeTabId : null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
 	const queryClient = useQueryClient();
 	const refreshSignins = useCallback(() => {
 		const queryKey = ["cloud-browser-signins"];
 		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
 	}, [queryClient]);
-	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
+	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId, localSignins?.viewId, localSignins?.profileId, importTabId]);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
@@ -1827,6 +1832,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<Download aria-hidden="true" className="size-icon-md shrink-0" />
 									<span className="flex-1">{t("browser.downloads.title")}</span>
 								</DropdownMenuItem>
+								{localSignins ? (
+									<DropdownMenuItem disabled={agentBrowserActive} onSelect={() => setSigninsOpen(true)}>
+										<Cookie aria-hidden="true" className="size-icon-md shrink-0" />
+										<span className="flex-1">{t("browser.signins.import")}</span>
+									</DropdownMenuItem>
+								) : null}
 								{hasNativeBrowser && viewId && !onAgentTab && canOpenElsewhere ? (
 									<DropdownMenuItem disabled={agentBrowserActive} onSelect={() => void requestCookieClear()}>
 										<Cookie aria-hidden="true" className="size-icon-md shrink-0" />
@@ -1855,17 +1866,23 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						)}
 					</DropdownMenuContent>
 				</DropdownMenu>
-				{signinsTarget ? (
-					<CloudSigninsDialog
+				{signinDestination ? (
+					<BrowserSigninsDialog
 						onOpenChange={setSigninsOpen}
 						onSent={(sites, failed) => {
+							if (localSignins) {
+								const message = failed > 0
+									? t("settings.browserImport.warning.cookie-write-failed", { count: failed })
+									: t("browser.signins.imported", { profile: localSignins.profile });
+								showGlobalToast(message, undefined, "top-center");
+								return;
+							}
 							refreshSignins();
 							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
 							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
 						}}
 						open={signinsOpen}
-						orgId={signinsTarget.orgId}
-						projectId={signinsTarget.projectId}
+						target={signinDestination}
 					/>
 				) : null}
 		</>

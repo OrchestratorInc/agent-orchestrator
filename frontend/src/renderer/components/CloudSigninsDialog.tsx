@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { AoBridge } from "../../preload";
 import type { BrowserImportSource } from "../../shared/browser-profile-import";
 import { aoBridge } from "../lib/bridge";
+import { useUiStore } from "../stores/ui-store";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import {
@@ -43,21 +44,20 @@ function profileChoices(sources: BrowserImportSource[]): Choice[] {
 			})));
 }
 
-export function CloudSigninsDialog({
+export function BrowserSigninsDialog({
 	open,
 	onOpenChange,
-	orgId,
-	projectId,
+	target,
 	onSent,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
-	orgId: string;
-	projectId: string;
+	target: { orgId: string; projectId: string } | { viewId: string; profileId: string | null; profile: string };
 	onSent: (sites: number, failed: number) => void;
 }) {
 	const { t } = useTranslation();
 	const bridge = aoBridge as Bridge;
+	const local = "viewId" in target;
 	const [choices, setChoices] = useState<Choice[]>([]);
 	const [choice, setChoice] = useState("");
 	const [busy, setBusy] = useState<"" | "discover" | "read" | "send">("");
@@ -86,8 +86,12 @@ export function CloudSigninsDialog({
 			},
 			(reason) => live() && setError(bridgeErrorMessage(reason)),
 		).finally(() => live() && setBusy(""));
-		return () => void bridge.cloud?.discardBrowserSignins();
-	}, [bridge, open, t]);
+		return () => {
+			generation.current = opened + 1;
+			if (local) void bridge.browser?.discardLocalSignins();
+			else void bridge.cloud?.discardBrowserSignins();
+		};
+	}, [bridge, local, open, t]);
 
 	const shown = useMemo(() => {
 		const needle = query.trim().toLowerCase();
@@ -125,16 +129,19 @@ export function CloudSigninsDialog({
 
 	async function readSignins(): Promise<void> {
 		const picked = choices.find((candidate) => candidate.key === choice);
-		if (!picked?.profileId || !bridge.cloud) return;
+		if (!picked?.profileId) return;
 		const mine = generation.current;
 		setBusy("read");
 		setError("");
 		setRead(null);
 		try {
-			const prepared = await bridge.cloud.prepareBrowserSignins({ sourceId: picked.sourceId, profileIds: [picked.profileId] });
+			const input = { sourceId: picked.sourceId, profileIds: [picked.profileId] };
+			const prepared = local
+				? await aoBridge.browser.prepareLocalSignins({ ...input, viewId: target.viewId, profileId: target.profileId })
+				: await aoBridge.cloud.prepareBrowserSignins(input);
 			if (generation.current !== mine) return;
 			setRead(prepared);
-			setUnticked(new Set());
+			setUnticked(new Set(local ? prepared.sites.map(({ site }) => site) : []));
 		} catch (reason) {
 			if (generation.current === mine) setError(bridgeErrorMessage(reason));
 		} finally {
@@ -143,16 +150,21 @@ export function CloudSigninsDialog({
 	}
 
 	async function send(): Promise<void> {
-		if (!read || !bridge.cloud) return;
+		if (!read) return;
 		const sent = generation.current;
 		setBusy("send");
 		setError("");
 		try {
-			const saved = await bridge.cloud.sendBrowserSignins({ token: read.token, sites: ticked.map((site) => site.site), orgId, projectId });
+			const input = { token: read.token, sites: ticked.map((site) => site.site) };
+			const saved = local
+				? await aoBridge.browser.importLocalSignins({ ...input, viewId: target.viewId })
+				: await aoBridge.cloud.sendBrowserSignins({ ...input, ...target });
 			if (generation.current === sent) onOpenChange(false);
 			onSent(saved.sites, saved.failed);
 		} catch (reason) {
-			if (generation.current === sent) setError(bridgeErrorMessage(reason));
+			const message = bridgeErrorMessage(reason);
+			if (generation.current === sent) setError(message);
+			else useUiStore.getState().showGlobalToast(message, undefined, "top-center");
 		} finally {
 			if (generation.current === sent) setBusy("");
 		}
@@ -171,8 +183,8 @@ export function CloudSigninsDialog({
 		<Dialog open={open} onOpenChange={(next) => busy !== "send" && onOpenChange(next)}>
 			<DialogContent className={settingsDialogContentClass} showCloseButton={false}>
 				<div className={settingsDialogHeaderClass}>
-					<DialogTitle className="settings-dialog-title">{t("browser.signins.title")}</DialogTitle>
-					<DialogDescription>{t("browser.signins.description")}</DialogDescription>
+					<DialogTitle className="settings-dialog-title">{local ? t("browser.signins.import") : t("browser.signins.title")}</DialogTitle>
+					<DialogDescription>{local ? t("browser.signins.replace", { profile: target.profile }) : t("browser.signins.description")}</DialogDescription>
 				</div>
 				<div className={settingsDialogBodyClass}>
 					{error ? <p className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{error}</p> : null}
@@ -194,9 +206,11 @@ export function CloudSigninsDialog({
 						<div className="flex min-h-0 flex-col gap-2">
 							<div className="flex items-center gap-2">
 								<Input aria-label={t("browser.signins.search", { count: read.sites.length })} className="flex-1" onChange={(event) => setQuery(event.target.value)} placeholder={t("browser.signins.search", { count: read.sites.length })} value={query} />
-								<Button onClick={() => setUnticked(ticked.length === 0 ? new Set() : new Set(read.sites.map((site) => site.site)))} type="button" variant="ghost">
-									{t(ticked.length === 0 ? "browser.signins.tickAll" : "browser.signins.untickAll")}
-								</Button>
+								{!local || !query.trim() ? (
+									<Button onClick={() => setUnticked(ticked.length === 0 ? new Set() : new Set(read.sites.map((site) => site.site)))} type="button" variant="ghost">
+										{t(ticked.length === 0 ? "browser.signins.tickAll" : "browser.signins.untickAll")}
+									</Button>
+								) : null}
 							</div>
 							<ul className="max-h-72 overflow-y-auto rounded-lg border border-border">
 								{shown.map((site) => (
@@ -210,8 +224,10 @@ export function CloudSigninsDialog({
 								))}
 							</ul>
 							{read.warnings.map((warning) => <p className="text-xs text-muted-foreground" key={warning.code}>{warningText(warning)}</p>)}
-							<p className="text-xs text-muted-foreground">{t("browser.signins.warning")}</p>
-							<p className="text-xs text-muted-foreground">{t("browser.signins.sharedNote")}</p>
+							{!local && <>
+								<p className="text-xs text-muted-foreground">{t("browser.signins.warning")}</p>
+								<p className="text-xs text-muted-foreground">{t("browser.signins.sharedNote")}</p>
+							</>}
 						</div>
 					) : null}
 				</div>
@@ -220,8 +236,8 @@ export function CloudSigninsDialog({
 					<DialogClose asChild>
 						<Button disabled={busy === "send"} type="button" variant="secondary">{t("confirm.cancel")}</Button>
 					</DialogClose>
-					<Button loading={busy === "send"} loadingLabel={t("browser.sending")} disabled={busy !== "" || ticked.length === 0} onClick={() => void send()} type="button" variant="primary">
-						{t("browser.signins.send", { count: ticked.length })}
+					<Button loading={busy === "send"} loadingLabel={t(local ? "common.loading" : "browser.sending")} disabled={busy !== "" || ticked.length === 0} onClick={() => void send()} type="button" variant="primary">
+						{local ? t("browser.signins.import") : t("browser.signins.send", { count: ticked.length })}
 					</Button>
 				</div>
 			</DialogContent>

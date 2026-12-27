@@ -5,6 +5,7 @@ import type {
   WebContents,
 } from "electron";
 import { getDomain } from "tldts";
+import { createSigninSelection } from "../browser-signins";
 import type {
   BrowserAnnotationActionInput,
   BrowserAnnotationCompleteInput,
@@ -306,22 +307,37 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       ? invokeNav(viewId, "stop", true)
       : emptyNavState(viewId),
   );
-  function cookieTarget(event: IpcMainInvokeEvent, viewId: string) {
+  function cookieContext(event: IpcMainInvokeEvent, viewId: string) {
     const session = isRendererOwned(event, viewId) ? entries.get(viewId) : undefined;
     const tab = session?.tabs.get(session.activeTabId);
     const contents = tab?.view.webContents;
-    const origin = originOf(contents?.getURL() ?? "");
-    if (!session || !tab || tab.agentTab !== undefined || !contents?.session ||
-        session.profileSwitching || !origin || !canOpenInUserBrowser(origin)) {
-      throw browserError("BROWSER_URL_FORBIDDEN", "Cannot clear cookies for this tab.");
+    if (!session || !tab || tab.agentTab !== undefined || !contents?.session || session.profileSwitching) {
+      throw browserError("BROWSER_URL_FORBIDDEN", "Cannot change cookies for this tab.");
     }
     if (clearingCookiePartitions.has(session.profilePartition) || ctx.isPartitionBusy(session.profilePartition)) {
       throw browserError("BROWSER_PROFILE_ACTIVE", "This browser profile is busy.");
     }
+    return { session, tab, contents, partition: contents.session };
+  }
+  async function changeCookies<T>(session: BrowserSessionEntry, operation: () => Promise<T>) {
+    const { profilePartition } = session;
+    clearingCookiePartitions.add(profilePartition);
+    try {
+      return await withBrowserOperation(session, operation);
+    } finally {
+      clearingCookiePartitions.delete(profilePartition);
+    }
+  }
+  function cookieTarget(event: IpcMainInvokeEvent, viewId: string) {
+    const { session, tab, contents, partition } = cookieContext(event, viewId);
+    const origin = originOf(contents.getURL());
+    if (!origin || !canOpenInUserBrowser(origin)) {
+      throw browserError("BROWSER_URL_FORBIDDEN", "Cannot clear cookies for this tab.");
+    }
     const host = new URL(origin).hostname;
     const site = getDomain(host, { allowPrivateDomains: true }) ?? host;
     const target: BrowserCookieTarget = { viewId, webContentsId: contents.id, tabId: tab.tabId, profileId: session.profileId, site };
-    return { target, session, partition: contents.session, origin };
+    return { target, session, partition, origin };
   }
   handle("browser:cookieTarget", (event, viewId: string) => cookieTarget(event, viewId).target);
   handle("browser:clearSiteCookies", async (event, input: BrowserCookieTarget) => {
@@ -330,16 +346,54 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
         target.profileId !== input.profileId || target.site !== input.site) {
       throw browserError("BROWSER_URL_FORBIDDEN", "The browser tab, site or profile changed.");
     }
-    const { profilePartition } = session;
-    clearingCookiePartitions.add(profilePartition);
-    try {
-      await withBrowserOperation(session, () => partition.clearData({
-        dataTypes: ["cookies"], origins: [origin], originMatchingMode: "origin-in-all-contexts",
-      }));
-    } finally {
-      clearingCookiePartitions.delete(profilePartition);
-    }
+    await changeCookies(session, () => partition.clearData({
+      dataTypes: ["cookies"], origins: [origin], originMatchingMode: "origin-in-all-contexts",
+    }));
   });
+  if (options.readBrowserCookies) {
+    const selection = createSigninSelection(options.readBrowserCookies);
+    let destination: number | undefined;
+    const discard = () => {
+      destination = undefined;
+      selection.discard();
+    };
+    ipcDisposers.push(discard);
+    handle("browser:discardLocalSignins", (event) => {
+      if (event.sender.id === shellWebContents.id && event.senderFrame?.parent === null) discard();
+    });
+    handle("browser:prepareLocalSignins", (event, input: { viewId: string; profileId: string | null }) => {
+      const { session, contents } = cookieContext(event, input.viewId);
+      if (event.sender.id !== shellWebContents.id || event.senderFrame?.parent !== null || session.profileId !== input.profileId) {
+        throw browserError("BROWSER_URL_FORBIDDEN", "Cannot import into this profile.");
+      }
+      destination = contents.id;
+      return selection.prepare(input, (site) => {
+        const url = "https://" + site;
+        return getDomain(site, { allowPrivateDomains: true }) === site && URL.canParse(url) && new URL(url).hostname === site;
+      });
+    });
+    handle("browser:importLocalSignins", (event, input: { viewId: string }) => {
+      const { session, contents, partition } = cookieContext(event, input.viewId);
+      if (event.sender.id !== shellWebContents.id || event.senderFrame?.parent !== null || destination !== contents.id) {
+        throw browserError("BROWSER_URL_FORBIDDEN", "The browser tab or profile changed.");
+      }
+      const { sites, cookies } = selection.select(input);
+      const origins = sites.map((site) => "https://" + site);
+      discard();
+      return changeCookies(session, async () => {
+        await partition.clearData({ dataTypes: ["cookies"], origins, originMatchingMode: "origin-in-all-contexts" });
+        let failed = 0;
+        for (const cookie of cookies) {
+          try {
+            await partition.cookies.set(cookie);
+          } catch {
+            failed++;
+          }
+        }
+        return { sites: sites.length, failed };
+      });
+    });
+  }
   handle("browser:userBrowser", async () => (await options.describeUserBrowser?.()) ?? null);
   // The page comes from the tab itself, never from the renderer.
   handle("browser:openInUserBrowser", async (event, viewId: string): Promise<UserBrowser> => {
