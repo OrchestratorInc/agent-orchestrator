@@ -70,6 +70,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 // `auth status` never reads, from reading as signed out. AO cannot verify it without the Stakpak API, so it is only configured.
 func withEnvironmentKey(ctx context.Context, status ports.AgentAuthStatus, err error) (ports.AgentAuthStatus, error) {
 	if status == ports.AgentAuthStatusUnauthorized && strings.TrimSpace(authprobe.Getenv(ctx, "STAKPAK_API_KEY")) != "" {
+		ports.RecordAuthEvidence(ctx, domain.EnvironmentSource("STAKPAK_API_KEY").WithMethod(domain.AgentAccountMethodAPIKey))
 		return ports.AgentAuthStatusConfigured, nil
 	}
 	return status, err
