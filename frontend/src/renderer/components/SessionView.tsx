@@ -116,6 +116,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { parseChatDraftBoundaryKinds, type ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
+import { CloudFilesWake } from "./CloudFilesWake";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
 import { sessionPreviewUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
@@ -4850,6 +4851,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 													source={request?.source} annotationRange={request?.annotationRange}
 													previousPath={request?.previousPath}
 													annotation={fileAnnotation}
+													notice={session?.cloud ? <CloudFilesWake path={request?.path ?? fileKey} session={session} shown={visible && !filesPoppedOut} /> : undefined}
 													commitSha={request?.commitSha}
 													initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
 													initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}

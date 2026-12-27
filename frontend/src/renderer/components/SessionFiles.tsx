@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type ComponentProps } from "react";
+import { useContext, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -9,7 +9,9 @@ import { refreshCloudSessionLifecycle } from "../hooks/useWorkspaceQuery";
 import { cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, retryCloudSessionStartup } from "../lib/cloud-lifecycle";
 import { cloudHostId } from "../lib/hosts";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
+import { CloudFilesWake } from "./CloudFilesWake";
 import { startupRetryErrorText } from "./CloudSessionStartupError";
+import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 
@@ -27,6 +29,7 @@ function CloudSessionFiles({ orgId, session, ...props }: SessionFilesProps & { o
 	const { client, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const hostId = cloudHostId(orgId);
+	const shown = useContext(InspectorPanelVisibleContext);
 	const workspaceReady = useCloudWorkspaceReady(session);
 	const loaded = useCachedQueryData(sessionWorkspaceFilesQueryKey(session.id, hostId), true) !== undefined;
 	const restarting = useCloudSessionStartRequestInFlight(orgId, session.id);
@@ -50,5 +53,10 @@ function CloudSessionFiles({ orgId, session, ...props }: SessionFilesProps & { o
 			</PanelMessage>
 		);
 	}
-	return <SessionFileExplorer {...props} checkedOutBranch={session.branch} hostId={hostId} projectKind="single_repo" session={session} sessionId={session.id} workspaceReady={workspaceReady} />;
+	return (
+		<div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+			<CloudFilesWake key={session.id} session={session} shown={shown} />
+			<SessionFileExplorer {...props} checkedOutBranch={session.branch} hostId={hostId} projectKind="single_repo" session={session} sessionId={session.id} workspaceReady={workspaceReady} />
+		</div>
+	);
 }
