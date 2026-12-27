@@ -6184,6 +6184,22 @@ describe("what this device sends, from the keypress", () => {
 		shown();
 	});
 
+	it("steers a reply with its quote as a message steered in from the queue, as a local chat steers it", async () => {
+		await mount(busy);
+		expect(props().snapshot.supportsSteerExcerpts).toBe(true);
+		const sent = answers<unknown>(cloudMocks.sendSessionMessage);
+		const excerpt = { id: "ex-1", order: 0, conversationId: `cloud:${session.id}`, messageId: "m-1", revision: 1, text: "the cache", role: "assistant" as const };
+		const { outcome } = await run(() => props().onSteer("Explain this", undefined, "client-1", false, undefined, [excerpt]));
+		await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1));
+		const [, , body, options] = cloudMocks.sendSessionMessage.mock.calls[0];
+		expect(body.text).toContain("Selected text:\n---\nthe cache");
+		expect(body).toMatchObject({ displayText: "Explain this", content: [expect.objectContaining({ type: "excerpt", text: "the cache" })] });
+		expect(options).toEqual({ idempotencyKey: "client-1" });
+		expect(cloudMocks.steerTurn).not.toHaveBeenCalled();
+		await act(async () => { sent[0].resolve({ event: message(4, "turn-2", "Explain this") }); });
+		expect(await outcome).toEqual({ status: "accepted", queuedTurnId: "turn-2" });
+	});
+
 	it("shows a message whose files are still uploading, and takes it back if they fail", async () => {
 		await mount(busy);
 		let drop: () => void = () => {};
