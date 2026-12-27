@@ -551,7 +551,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Where it runs, and the moves to the other places */}
 			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
 
-			{summaryGone ? <QuickAccountRow hostId={hostId} session={session} /> : null}
+			{summaryGone || botSessions ? <QuickAccountRow hostId={hostId} session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
