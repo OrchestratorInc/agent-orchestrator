@@ -134,6 +134,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 
 ## PR hygiene
 
+- Before you mark a PR ready, and before you push review fixes, follow the [pre-PR check](.agents/skills/pre-pr-check/SKILL.md) and fix what it finds.
 - For every PR, including API submissions, read the [PR description guide](.agents/skills/pr-description/SKILL.md). Give reviewers the decision, trade-off and proof in the first 30 seconds.
 - Open PRs as drafts while you are still working on them. CI and AI review feedback on unfinished work mostly tells you things you already know, which clutters your context and spends shared runner time and review budget. Moving a PR to ready is your own call, with no need to ask: do it once you are satisfied the work is complete and outside feedback would tell you something new. If that feedback leads to major rework, the PR can go back to draft.
 - Before handing over a PR, run the CI jobs for the areas you touched locally, with the workflow's commands, pinned runtimes and complete suites, not only focused tests. Fix failures and rerun the affected suites, then address remote failures when reported. If a job cannot run locally (another OS, Docker, credentials), say exactly which one and leave verification to CI. Never label it locally passed. Never run publishing or a production deployment as a validation step.
