@@ -109,6 +109,26 @@ describe("UsageLimitNotice", () => {
 		expect(value.resume).not.toHaveBeenCalled();
 	});
 
+	it("can cancel an armed schedule while manual Resume is preparing", async () => {
+		const manual = Promise.withResolvers<void>();
+		const cancel = Promise.withResolvers<void>();
+		const value = recovery({ resumeOn: "Codex", resume: () => manual.promise, setAutoResume: vi.fn(() => cancel.promise) });
+		const root = render(<UsageLimitNotice turn={turn({ autoResume: true, resetsAt: RESET })} />, value);
+		const resume = () => root.findByProps({ title: "Resume on Codex" }).props;
+		const stop = () => root.findByProps({ title: "Cancel auto-resume" }).props;
+		act(() => resume().onPress());
+		expect(stop().disabled).toBe(false);
+		act(() => stop().onPress());
+		expect(value.setAutoResume).toHaveBeenCalledExactlyOnceWith("t1", false);
+		expect(resume().loading).toBe(true);
+		expect(stop().loading).toBe(true);
+		await act(async () => cancel.reject(new Error("Cancellation failed")));
+		expect(resume().loading).toBe(true);
+		expect(stop().disabled).toBe(false);
+		await act(async () => manual.resolve());
+		expect(texts(root)).toContain("Cancellation failed");
+	});
+
 	it("offers cancelling while armed", async () => {
 		const value = recovery();
 		const root = render(<UsageLimitNotice turn={turn({ autoResume: true, resetsAt: RESET })} />, value);

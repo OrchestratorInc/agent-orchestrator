@@ -425,12 +425,19 @@ describe("resuming the held Cloud turn", () => {
 	});
 	afterEach(() => { act(() => renderer.unmount()); vi.unstubAllGlobals(); });
 
-	it("resumes on the session without publishing a restored phone preference", async () => {
+	it("checks the session choice before resuming a restored turn", async () => {
 		act(() => { renderer = create(<Held restored />); });
 		expect(recovery?.useSessionSettings).toBe(true);
 		await recovery!.resume("turn");
-		expect(shareModel).not.toHaveBeenCalled();
+		expect(shareModel).toHaveBeenCalledOnce();
 		expect(client.resumeAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org", "s1", "turn");
+	});
+
+	it("keeps a restored turn held when its session model is unavailable", async () => {
+		act(() => { renderer = create(<Held restored />); });
+		shareModel.mockRejectedValueOnce(new Error("Choose another model"));
+		await expect(recovery!.resume("turn")).rejects.toThrow("Choose another model");
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
 	});
 
 	it("waits for the picked harness to take over and resumes the same turn once", async () => {

@@ -63,7 +63,7 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 					});
 					if (!current()) return;
 					if (target !== pick.harness) throw new AoError("CLOUD_AGENT_SWITCH_FAILED", "Couldn’t confirm the new agent. The turn is still paused.");
-				} else if (!useSessionSettings) {
+				} else {
 					await shareModel();
 				}
 				if (!current()) return;

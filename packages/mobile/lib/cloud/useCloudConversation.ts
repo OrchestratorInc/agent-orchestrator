@@ -1111,6 +1111,13 @@ export function useCloudConversation(input: {
 		return done;
 	}, [orgId, sessionId, settingsScope]);
 	const shareModelForResume = useCallback(async () => {
+		if (useSessionSettings && session) {
+			const model = cloudSessionModel(session) ?? live?.chatSettings?.model ?? models.find((item) => item.default)?.id;
+			if (models.some((item) => item.id === model && item.unavailableReason)) {
+				throw new AoError("CLOUD_MODEL_UNAVAILABLE", "The session model is unavailable. Choose another model and try again.");
+			}
+			return;
+		}
 		if (lockedSettings || !ownSettings.model) return;
 		if (conflictingModel && !unavailableModel) {
 			throw new AoError("CLOUD_MODEL_CHANGED", "The shared model changed. Choose a model before resuming.");
@@ -1130,7 +1137,7 @@ export function useCloudConversation(input: {
 			setUnshared((pending) => pending === unshared ? undefined : pending);
 			setSettingsShareError(undefined);
 		}
-	}, [choice, client, conflictingModel, live?.chatSettings, lockedSettings, orgId, ownSettings, queueSettings, sessionId, settingsScope, shareable, unavailableModel, unshared]);
+	}, [choice, client, conflictingModel, live?.chatSettings, lockedSettings, models, orgId, ownSettings, queueSettings, session, sessionId, settingsScope, shareable, unavailableModel, unshared, useSessionSettings]);
 
 	const liveRef = useRef({ live, settings: cloudSettings });
 	liveRef.current = { live, settings: cloudSettings };

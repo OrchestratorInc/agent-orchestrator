@@ -58,19 +58,23 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 	const styles = useThemedStyles(makeStyles);
 	const recovery = useTurnRecovery();
 	const now = useNowUntil(usageLimitResetAt(turn.usageLimit));
-	const [pending, setPending] = useState<"resume" | "autoResume">();
+	const [resuming, setResuming] = useState(false);
+	const [changingSchedule, setChangingSchedule] = useState(false);
 	const [error, setError] = useState<string>();
 	const actionable = Boolean(recovery && recovery.limitedTurnId === turn.id);
 	const view = usageLimitNoticeView(turn.usageLimit, now, Boolean(recovery?.resumeOn));
 	const shownError = actionable ? error ?? turn.usageLimit.resumeError : undefined;
 
+	const resumeDisabled = resuming || changingSchedule;
+	const scheduleDisabled = changingSchedule || (resuming && !view.scheduled);
 	const run = (kind: "resume" | "autoResume", action: () => Promise<void>) => {
-		if (pending) return;
-		setPending(kind);
+		if (kind === "resume" ? resumeDisabled : scheduleDisabled) return;
+		const setPending = kind === "resume" ? setResuming : setChangingSchedule;
+		setPending(true);
 		setError(undefined);
 		action()
 			.catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
-			.finally(() => setPending(undefined));
+			.finally(() => setPending(false));
 	};
 
 	return (
@@ -86,8 +90,8 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 							<Button
 								title={recovery.resumeOn ? `Resume on ${recovery.resumeOn}` : recovery.useSessionSettings ? "Resume with session settings" : "Resume"}
 								icon="play"
-								loading={pending === "resume"}
-								disabled={Boolean(pending)}
+								loading={resuming}
+								disabled={resumeDisabled}
 								onPress={() => run("resume", () => recovery.resume(turn.id))}
 							/>
 						) : null}
@@ -96,8 +100,8 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 								title={view.scheduled ? "Cancel auto-resume" : "Auto-resume at reset"}
 								icon={view.scheduled ? undefined : "timer"}
 								variant={view.scheduled ? "ghost" : "secondary"}
-								loading={pending === "autoResume"}
-								disabled={Boolean(pending)}
+								loading={changingSchedule}
+								disabled={scheduleDisabled}
 								onPress={() => run("autoResume", () => recovery.setAutoResume(turn.id, !view.scheduled))}
 							/>
 						) : null}
