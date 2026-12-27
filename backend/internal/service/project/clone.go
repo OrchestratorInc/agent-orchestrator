@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -148,7 +149,11 @@ func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bo
 	if want[0] == "" || !slices.Equal(have, want) {
 		return Project{}, false, nil
 	}
-	return m.projectFromRow(ctx, row), true, nil
+	project := m.projectFromRow(ctx, row)
+	if project.FolderMissing {
+		return Project{}, false, apierr.Conflict("PROJECT_PATH_MISSING", row.Path+" is a project here, but its folder is missing. Restore the folder or remove the project, then try again.", map[string]any{"path": row.Path})
+	}
+	return project, true, nil
 }
 
 func (m *Service) clone(ctx context.Context, in CloneInput, onProgress func(repository int, progress CloneProgress)) (Project, error) {
@@ -195,8 +200,10 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput, onProgress 
 		return Project{}, err
 	}
 	// A concurrent request that reuses these checkouts must not lose them to this one's rollback.
-	m.workspaceCloneMu.Lock()
-	defer m.workspaceCloneMu.Unlock()
+	value, _ := m.workspaceClones.LoadOrStore(strings.ToLower(root), &sync.Mutex{})
+	cloning, _ := value.(*sync.Mutex)
+	cloning.Lock()
+	defer cloning.Unlock()
 	projects, err := m.store.ListProjects(ctx)
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")

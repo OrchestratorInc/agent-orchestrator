@@ -1,3 +1,4 @@
+import { appI18n } from "../i18n";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage } from "./api-client";
 import { clipCodeUnits } from "./clip-code-units";
 import { CloudCpError, type CloudCpClient, type CloudCpCreateGitHubProjectRequest, type CloudCpCreateProjectRequest, type CloudCpMoveExportResponse, type CloudCpMoveExportResult, type CloudCpMoveExportRunning } from "./cloud-cp";
@@ -1059,7 +1060,7 @@ async function runClone({ daemon, wait = pause }: Pick<MoveHereDeps, "daemon" | 
 		if (!answer.data) return { error: answer.error };
 		if (answer.data.projectId) return { projectId: answer.data.projectId };
 	}
-	throw new MoveError("This computer's Orchestrator did not answer.", "clone", undefined, true);
+	throw new MoveError(appI18n.t("moveHere.noAnswer"), "clone", undefined, true);
 }
 
 /** Said when a session may already run here under this move: Cloud's agent stays stopped. */

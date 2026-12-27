@@ -7397,6 +7397,7 @@
 	"move.progress.repository": "{{repo}} ({{index}} de {{total}}): {{state}}",
 	"move.gitStalled": "O servidor Git parou de responder. Verifique sua conexão e se há uma janela pedindo uma senha ou chave SSH e tente novamente.",
 	"move.gitTimedOut": "Mover o código demorou demais e foi interrompido. Verifique sua conexão e tente novamente.",
+	"moveHere.noAnswer": "O Orchestrator neste computador não respondeu. Tente de novo em instantes.",
 	"moveHere.artifactsLeft_one": "{{count}} arquivo de artefato ({{size}}) não chegou aqui. A sessão na nuvem é mantida, com o agente parado, porque ela tem o arquivo.",
 	"moveHere.artifactsLeft_many": "{{count}} arquivos de artefatos ({{size}}) não chegaram aqui. A sessão na nuvem é mantida, com o agente parado, porque ela tem os arquivos.",
 	"moveHere.artifactsLeft_other": "{{count}} arquivos de artefatos ({{size}}) não chegaram aqui. A sessão na nuvem é mantida, com o agente parado, porque ela tem os arquivos.",

@@ -21,7 +21,7 @@ var ErrStalled = errors.New("the remote stopped answering")
 // How long EndSilent allows silence. Tests shorten them.
 var (
 	StallLimit = time.Minute
-	// SettleLimit applies once a step is complete: checking commits or a remote hook writes nothing.
+	// SettleLimit applies once the data has arrived: resolving a delta, checking commits or a remote hook can write nothing.
 	SettleLimit = 5 * time.Minute
 )
 
@@ -55,7 +55,7 @@ func Run(ctx context.Context, c Command) (stdout, stderr string, err error) {
 	watch := &watcher{last: time.Now(), size: -1, stall: StallLimit, settle: SettleLimit}
 	var out bytes.Buffer
 	lines := progressWriter{sizes: c.Sizes, report: func(p Progress) {
-		watch.settled = p.complete()
+		watch.settled = p.settled()
 		if c.OnProgress != nil {
 			c.OnProgress(p)
 		}

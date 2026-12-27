@@ -7135,6 +7135,7 @@
 	"move.progress.repository": "{{repo}}（第 {{index}} 个，共 {{total}} 个）：{{state}}",
 	"move.gitStalled": "Git 服务器停止响应。请检查网络连接，并查看是否有窗口在请求密码或 SSH 密钥，然后重试。",
 	"move.gitTimedOut": "移动代码耗时过长，已停止。请检查网络连接，然后重试。",
+	"moveHere.noAnswer": "此电脑上的 Orchestrator 没有响应。请稍后再试。",
 	"moveHere.artifactsLeft_one": "{{count}} 个制品文件（{{size}}）没有复制到这里。云端会话仍有这些文件，因此予以保留，其代理保持停止。",
 	"moveHere.artifactsLeft_other": "{{count}} 个制品文件（{{size}}）没有复制到这里。云端会话仍有这些文件，因此予以保留，其代理保持停止。",
 	"moveHere.artifactsUnconfirmed": "Orchestrator Cloud 无法确认这里的制品文件是否为最新。云端会话予以保留，其代理保持停止。归档前请检查其中的文件。",

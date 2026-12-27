@@ -100,12 +100,17 @@ func (s *Service) SetMoveCloner(c MoveCloner) { s.cloudMoves.cloner = c }
 // moveCloneAnswer is how long a request waits for a running clone. Tests shorten it.
 var moveCloneAnswer = 25 * time.Second
 
-// moveCloneLimit ends a clone that never goes quiet but gets nowhere.
-const moveCloneLimit = 6 * time.Hour
+const (
+	// moveCloneLimit ends a clone that never goes quiet but gets nowhere.
+	moveCloneLimit = 6 * time.Hour
+	// moveCloneKept is how long a failure no request was told of waits for the next one.
+	moveCloneKept = time.Minute
+)
 
 type moveClone struct {
 	run     *moveRun
 	ended   chan struct{}
+	endedAt time.Time
 	project projectsvc.Project
 	err     error
 }
@@ -118,11 +123,14 @@ func (s *Service) CloneForMove(ctx context.Context, moveID string, in projectsvc
 	if s.cloudMoves.cloner == nil {
 		return projectsvc.Project{}, false, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot clone for a move")
 	}
-	clone := s.moveCloneOf(moveID, in)
+	key, clone := s.moveCloneOf(moveID, in)
 	answer := time.NewTimer(moveCloneAnswer)
 	defer answer.Stop()
 	select {
 	case <-clone.ended:
+		if ctx.Err() == nil {
+			s.forgetMoveClone(key, clone)
+		}
 		return clone.project, true, clone.err
 	case <-answer.C:
 		return projectsvc.Project{}, false, nil
@@ -131,16 +139,24 @@ func (s *Service) CloneForMove(ctx context.Context, moveID string, in projectsvc
 	}
 }
 
-func (s *Service) moveCloneOf(moveID string, in projectsvc.CloneInput) *moveClone {
+func (s *Service) forgetMoveClone(key string, clone *moveClone) {
+	s.cloudMoves.mu.Lock()
+	defer s.cloudMoves.mu.Unlock()
+	if s.cloudMoves.clones[key] == clone {
+		delete(s.cloudMoves.clones, key)
+	}
+}
+
+func (s *Service) moveCloneOf(moveID string, in projectsvc.CloneInput) (key string, clone *moveClone) {
 	remoteURLs := append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...)
-	key := in.DestinationParent + "\x00" + strings.Join(remoteURLs, "\x00")
+	key = in.DestinationParent + "\x00" + strings.Join(remoteURLs, "\x00")
 	if in.Name != nil {
 		key += "\x00\x00" + *in.Name
 	}
 	s.cloudMoves.mu.Lock()
 	defer s.cloudMoves.mu.Unlock()
-	clone, running := s.cloudMoves.clones[key]
-	if !running {
+	clone = s.cloudMoves.clones[key]
+	if clone == nil || (!clone.endedAt.IsZero() && s.clock().Sub(clone.endedAt) > moveCloneKept) {
 		labels := make([]string, len(remoteURLs))
 		for i, remoteURL := range remoteURLs {
 			labels[i] = repositoryLabel(remoteURL)
@@ -152,8 +168,10 @@ func (s *Service) moveCloneOf(moveID string, in projectsvc.CloneInput) *moveClon
 		s.cloudMoves.clones[key] = clone
 		go s.runMoveClone(key, clone, in)
 	}
-	s.cloudMoves.runs.Store(moveID, clone.run)
-	return clone
+	if clone.endedAt.IsZero() {
+		s.cloudMoves.runs.Store(moveID, clone.run)
+	}
+	return key, clone
 }
 
 func (s *Service) runMoveClone(key string, clone *moveClone, in projectsvc.CloneInput) {
@@ -172,7 +190,10 @@ func (s *Service) runMoveClone(key string, clone *moveClone, in projectsvc.Clone
 	}
 	s.cloudMoves.mu.Lock()
 	defer s.cloudMoves.mu.Unlock()
-	delete(s.cloudMoves.clones, key)
+	clone.endedAt = s.clock()
+	if clone.err == nil {
+		delete(s.cloudMoves.clones, key)
+	}
 	s.cloudMoves.runs.Range(func(moveID, run any) bool {
 		if run == clone.run {
 			s.cloudMoves.runs.CompareAndDelete(moveID, run)

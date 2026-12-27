@@ -20,7 +20,13 @@ const PHASE_TEXT: Record<NonNullable<RepositoryProgress["phase"]>, MessageKey> =
 	retrying: "move.progress.retrying",
 };
 
-export function useMoveProgress(moveId: string, running: boolean, hostId?: HostId): string | undefined {
+/** What a move does now; announced leaves out the numbers, which change every second. */
+export interface MoveProgressText {
+	text: string;
+	announced: string;
+}
+
+export function useMoveProgress(moveId: string, running: boolean, hostId?: HostId): MoveProgressText | undefined {
 	const { t, i18n } = useTranslation();
 	const { data } = useQuery({
 		queryKey: ["move-progress", hostId, moveId],
@@ -36,9 +42,11 @@ export function useMoveProgress(moveId: string, running: boolean, hostId?: HostI
 	const index = running && data ? data.findIndex((repo) => !repo.done) : -1;
 	if (!data || index < 0) return undefined;
 	const { repository, phase, percent, bytes, attempt } = data[index];
-	const text = phase ? PHASE_TEXT[phase] : "move.progress.connecting";
-	const state = percent == null || text === "move.progress.preparing"
-		? t(text, { attempt })
-		: `${t(text)} ${new Intl.NumberFormat(i18n.language, { style: "percent" }).format(percent / 100)}${bytes ? ` · ${formatBytes(bytes)}` : ""}`;
-	return data.length > 1 ? t("move.progress.repository", { repo: repository, index: index + 1, total: data.length, state }) : state;
+	const key = phase ? PHASE_TEXT[phase] : "move.progress.connecting";
+	const announced = t(key, { attempt });
+	const text = percent == null || key === "move.progress.preparing"
+		? announced
+		: `${announced} ${new Intl.NumberFormat(i18n.language, { style: "percent" }).format(percent / 100)}${bytes ? ` · ${formatBytes(bytes)}` : ""}`;
+	const ofRepository = (state: string) => data.length > 1 ? t("move.progress.repository", { repo: repository, index: index + 1, total: data.length, state }) : state;
+	return { text: ofRepository(text), announced: ofRepository(announced) };
 }

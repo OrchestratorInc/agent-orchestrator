@@ -246,7 +246,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 							? t("move.step.project", { repo: move.repoName })
 							: move.step === "clone"
 								? t("move.moving")
-								: [t(`move.step.${move.step}`, { branch: move.branch }), move.progress].filter(Boolean).join(" · ")
+								: [t(`move.step.${move.step}`, { branch: move.branch }), move.progress?.text].filter(Boolean).join(" · ")
 						: t("move.moving")
 					: status === "moved"
 						? completeFailed ? t("move.completeFailed") : t("move.done")

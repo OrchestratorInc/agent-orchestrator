@@ -184,7 +184,6 @@ func (c *SessionMovesController) clone(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/move/clone")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxMoveRequestBodyBytes)
 	var in MoveCloneRequest
 	if err := decodeJSON(r, &in); err != nil {
 		writeInvalidJSON(w, r)

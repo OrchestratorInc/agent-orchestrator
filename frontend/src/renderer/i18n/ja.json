@@ -7153,6 +7153,7 @@
 	"move.progress.repository": "{{repo}} ({{total}} 件中 {{index}} 件目): {{state}}",
 	"move.gitStalled": "Git サーバーから応答がなくなりました。接続を確認し、パスワードや SSH 鍵を求めるウィンドウが開いていないか確認してから、もう一度お試しください。",
 	"move.gitTimedOut": "コードの移動に時間がかかりすぎたため停止しました。接続を確認してから、もう一度お試しください。",
+	"moveHere.noAnswer": "このコンピュータの Orchestrator から応答がありません。少ししてからもう一度お試しください。",
 	"moveHere.artifactsLeft_one": "アーティファクトのファイル {{count}} 件（{{size}}）がここに届きませんでした。ファイルはクラウドのセッションにあるため、エージェントを停止したまま残します。",
 	"moveHere.artifactsLeft_other": "アーティファクトのファイル {{count}} 件（{{size}}）がここに届きませんでした。ファイルはクラウドのセッションにあるため、エージェントを停止したまま残します。",
 	"moveHere.artifactsUnconfirmed": "ここにあるアーティファクトのファイルが最新かどうか、Orchestrator Cloud は確認できませんでした。クラウドのセッションはエージェントを停止したまま残します。アーカイブする前にファイルを確認してください。",

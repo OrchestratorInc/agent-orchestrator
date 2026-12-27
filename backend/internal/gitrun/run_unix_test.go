@@ -32,6 +32,7 @@ prepared) echo 'Counting objects: 100% (1/1), done.' >&2; sleep 30 ;;
 moving) for i in 1 2 3 4 5 6; do printf 'Receiving objects:  %s%% (1/9)\r' $i >&2; sleep 0.3; done ;;
 writing) for i in 1 2 3 4 5 6; do echo more >> "$2/lfs"; sleep 0.3; done ;;
 checking) echo 'Receiving objects: 100% (9/9), done.' >&2; sleep 2 ;;
+resolving) printf 'Receiving objects: 100%% (9/9), done.\nResolving deltas:  10%% (1/9)\r' >&2; sleep 2 ;;
 esac`)
 	for _, tc := range []struct {
 		command string
@@ -43,6 +44,7 @@ esac`)
 		{command: "moving"},
 		{command: "writing", folder: folder},
 		{command: "checking"},
+		{command: "resolving"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			t.Parallel()

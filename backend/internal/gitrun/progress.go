@@ -30,10 +30,13 @@ type Progress struct {
 	Bytes int64
 }
 
-func (p Progress) complete() bool {
+// settled reports that the data has arrived, so git may work in silence.
+func (p Progress) settled() bool {
 	switch p.Phase {
 	case PhaseEnumeratingObjects, PhaseCountingObjects, PhaseCompressingObjects:
 		return false
+	case PhaseResolvingDeltas, PhaseUpdatingFiles:
+		return true
 	}
 	return p.Percent != nil && *p.Percent == 100
 }

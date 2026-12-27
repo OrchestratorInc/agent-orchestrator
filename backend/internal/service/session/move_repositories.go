@@ -198,6 +198,8 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 			return
 		}
 		if failures[i] = sessionmove.RefuseUnpushedBranch(ctx, repo.worktree, branch); failures[i] == nil {
+			run.set(i, func(repo *MoveRepositoryProgress) { *repo = MoveRepositoryProgress{Repository: repo.Repository} })
+			defer run.done(i)
 			failures[i] = sessionmove.RefuseOriginAhead(ctx, repo.worktree, branch, repo.tip)
 		}
 	})

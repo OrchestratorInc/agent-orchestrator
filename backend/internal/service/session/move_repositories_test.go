@@ -774,7 +774,7 @@ func TestCloneForMoveOutlivesItsRequest(t *testing.T) {
 	moveCloneAnswer = 20 * time.Millisecond
 	t.Cleanup(func() { moveCloneAnswer = prev })
 	percent := 40
-	calls, finish := make(chan context.Context, 2), make(chan error)
+	calls, finish := make(chan context.Context, 8), make(chan error)
 	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: newFakeStore()}})
 	svc.SetMoveCloner(moveCloner(func(ctx context.Context, _ projectsvc.CloneInput, onProgress func(int, projectsvc.CloneProgress)) (projectsvc.Project, error) {
 		onProgress(1, projectsvc.CloneProgress{Phase: projectsvc.ClonePhaseReceivingObjects, Attempt: 1, Percent: &percent})
@@ -820,4 +820,20 @@ func TestCloneForMoveOutlivesItsRequest(t *testing.T) {
 	if project, ended, err := ask(t.Context(), "m-2"); !ended || err != nil || project.ID != "shop" {
 		t.Fatalf("tried again = %q, ended %v, %v", project.ID, ended, err)
 	}
+
+	moveCloneAnswer = 20 * time.Millisecond
+	if _, ended, err := ask(t.Context(), "m-2"); ended || err != nil {
+		t.Fatalf("while it clones: ended %v, %v", ended, err)
+	}
+	finish <- apierr.Unavailable("GIT_CLONE_STALLED", "quiet")
+	for svc.MoveProgress("m-2") != nil {
+		time.Sleep(time.Millisecond)
+	}
+	if _, ended, err := ask(t.Context(), "m-2"); !ended || moveRefusal(t, err).Code != "GIT_CLONE_STALLED" {
+		t.Fatalf("a failure between two requests: ended %v, %v", ended, err)
+	}
+	if _, ended, err := ask(t.Context(), "m-2"); ended || err != nil {
+		t.Fatalf("tried again after it: ended %v, %v", ended, err)
+	}
+	finish <- nil
 }

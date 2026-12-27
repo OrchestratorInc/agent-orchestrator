@@ -7229,6 +7229,7 @@
 	"move.progress.repository": "{{repo}} ({{index}} of {{total}}): {{state}}",
 	"move.gitStalled": "The Git server stopped answering. Check your connection, and look for a window asking for a password or SSH key, then try again.",
 	"move.gitTimedOut": "Moving the code took too long and was stopped. Check your connection, then try again.",
+	"moveHere.noAnswer": "Orchestrator on this computer didn't answer. Try again in a moment.",
 	"moveHere.artifactsLeft_one": "{{count}} artifact file ({{size}}) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the file.",
 	"moveHere.artifactsLeft_other": "{{count}} artifact files ({{size}}) didn't arrive here. The Cloud session is kept, with its agent stopped, because it has the files.",
 	"moveHere.artifactsUnconfirmed": "Orchestrator Cloud couldn't confirm that the artifact files here are the latest. The Cloud session is kept, with its agent stopped. Check its files before you archive it.",

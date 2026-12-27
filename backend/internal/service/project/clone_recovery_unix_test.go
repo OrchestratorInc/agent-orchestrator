@@ -176,6 +176,11 @@ func TestCloneForMoveReturnsTheProjectAnEarlierRequestMade(t *testing.T) {
 	}
 	_, err := m.CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: remote("other/app"), DestinationParent: parent}, func(int, projectsvc.CloneProgress) {})
 	wantCode(t, err, "CLONE_DESTINATION_EXISTS")
+	if err := os.RemoveAll(filepath.Join(parent, "app")); err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: server.URL + "/acme/app.git", DestinationParent: parent}, func(int, projectsvc.CloneProgress) {})
+	wantCode(t, err, "PROJECT_PATH_MISSING")
 }
 
 func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {

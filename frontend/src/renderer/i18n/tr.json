@@ -7077,6 +7077,7 @@
 	"move.progress.repository": "{{repo}} ({{index}} / {{total}}): {{state}}",
 	"move.gitStalled": "Git sunucusu yanıt vermeyi kesti. Bağlantınızı ve parola ya da SSH anahtarı isteyen bir pencere olup olmadığını kontrol edip yeniden deneyin.",
 	"move.gitTimedOut": "Kodun taşınması çok uzun sürdü ve durduruldu. Bağlantınızı kontrol edip yeniden deneyin.",
+	"moveHere.noAnswer": "Bu bilgisayardaki Orchestrator yanıt vermedi. Birazdan yeniden deneyin.",
 	"moveHere.artifactsLeft_one": "{{count}} çıktı dosyası ({{size}}) buraya ulaşmadı. Dosyalar bulut oturumunda olduğu için oturum, agent'ı durdurulmuş olarak korunur.",
 	"moveHere.artifactsLeft_other": "{{count}} çıktı dosyası ({{size}}) buraya ulaşmadı. Dosyalar bulut oturumunda olduğu için oturum, agent'ı durdurulmuş olarak korunur.",
 	"moveHere.artifactsUnconfirmed": "Orchestrator Cloud, buradaki çıktı dosyalarının en güncel olduğunu doğrulayamadı. Bulut oturumu, agent'ı durdurulmuş olarak korunur. Arşivlemeden önce dosyalarını kontrol et.",

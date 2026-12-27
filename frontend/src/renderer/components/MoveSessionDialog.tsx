@@ -4,7 +4,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
-import { useMoveProgress } from "../hooks/useMoveProgress";
+import { useMoveProgress, type MoveProgressText } from "../hooks/useMoveProgress";
 import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove";
 
 export { moveNeedsPlan } from "../hooks/useSessionMove";
@@ -390,7 +390,7 @@ function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifa
 	finished: boolean;
 	lastFailed: boolean;
 	artifactsProgress?: { doneBytes: number; totalBytes: number };
-	progress?: string;
+	progress?: MoveProgressText;
 	label: (step: MoveStep) => string;
 }) {
 	const { t } = useTranslation();
@@ -427,7 +427,10 @@ function MoveStepList({ steps = STEPS, step, error, finished, lastFailed, artifa
 							) : null}
 						</div>
 						{state === "running" && progress ? (
-							<p aria-live="off" className="pl-6 text-control break-words text-settings-muted tabular-nums" data-testid="move-progress">{progress}</p>
+							<>
+								<span className="sr-only">{progress.announced}</span>
+								<p aria-live="off" className="pl-6 text-control break-words text-settings-muted tabular-nums" data-testid="move-progress">{progress.text}</p>
+							</>
 						) : null}
 					</li>
 				);
