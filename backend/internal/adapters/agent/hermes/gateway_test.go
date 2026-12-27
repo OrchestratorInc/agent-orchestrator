@@ -44,6 +44,8 @@ func TestReplaceStaleGateway(t *testing.T) {
 		{name: "busy gateway is not interrupted", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", stopRefused: true, wantErr: true},
 		{name: "gateway the user started", gatewayEnv: []string{"ANTHROPIC_API_KEY=old"}, launchKey: "new"},
 		{name: "key from Hermes's own .env", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, dotenv: "ANTHROPIC_API_KEY=old\n"},
+		{name: "changed key that Hermes's own .env refers to", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", dotenv: "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}\n", wantStopped: true},
+		{name: "same key that Hermes's own .env refers to", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "old", dotenv: "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}\n"},
 		{name: "key from a Hermes secret source", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, config: "secrets:\n  command:\n    enabled: true\n    override_existing: false\n"},
 		{name: "changed key beside a Hermes secret source", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", config: "secrets:\n  command:\n    enabled: true\n    override_existing: false\n", wantStopped: true},
 		{name: "secret source that replaces keys", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", config: "secrets:\n  command:\n    enabled: true\n    override_existing: true\n"},

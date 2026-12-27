@@ -129,7 +129,14 @@ func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool 
 	if started["AO_SESSION_ID"] == "" && started["AO_DATA_DIR"] == "" {
 		return false
 	}
-	assigned, known := overridingAssignments(home)
+	before, known := overridingAssignments(home, func(name string) (string, bool) {
+		value, ok := started[name]
+		return value, ok
+	})
+	if !known {
+		return false
+	}
+	after, known := overridingAssignments(home, lookup)
 	if !known {
 		return false
 	}
@@ -139,10 +146,14 @@ func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool 
 	}
 	return slices.ContainsFunc(gatewayCredentialEnv, func(name string) bool {
 		// GITHUB_TOKEN is usually a short-lived git credential, not a chosen provider key.
-		if _, ok := assigned[processEnvName(name)]; ok || name == "GITHUB_TOKEN" {
+		if name == "GITHUB_TOKEN" {
 			return false
 		}
+		had := started[name]
 		want, _ := lookup(name)
-		return started[name] != want && (want != "" || !filled)
+		if value, ok := after[processEnvName(name)]; ok {
+			had, want = before[processEnvName(name)], value
+		}
+		return had != want && (want != "" || !filled)
 	})
 }
