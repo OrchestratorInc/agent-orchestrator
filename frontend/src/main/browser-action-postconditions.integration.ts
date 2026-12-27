@@ -156,8 +156,9 @@ async function testVisibilityCheckInSkippedContainer(): Promise<void> {
 			});
 			children.forEach(child => child.checkVisibility());
 			document.body.style.fontSize = "14px";
-			children.forEach(child => child.checkVisibility());
+			window.visibility = children.map(child => child.checkVisibility());
 		</script>`)}`);
+		assert.deepEqual(await window.webContents.executeJavaScript("window.visibility"), [true, true, true]);
 		process.stdout.write("visibility checks inside skipped size containers keep the page alive\n");
 	} finally {
 		window.destroy();
