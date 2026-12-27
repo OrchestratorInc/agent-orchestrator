@@ -10,8 +10,8 @@ export const TYPING_IDLE_MS = 5_000;
 /** How often an open draft is shared again; the server drops one after a minute. */
 export const DRAFT_KEEP_MS = 20_000;
 const READ_RETRY_MS = 2_000;
-/** A longer text found in a composer this window has not seen written may hold a paste. */
-const UNSEEN_DRAFT_CHARS = 8;
+/** Typing starts with one character: a longer text this window has not seen written was restored, and may hold a paste. */
+const UNSEEN_DRAFT_CHARS = 1;
 const HIDDEN_KEY = "ao.shared-draft.hidden";
 
 type DraftClient = Pick<CloudCpClient, "publishSessionDraft" | "readSessionDraft">;
@@ -77,30 +77,23 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 		publishTimer.current = undefined;
 	}
 	const mounted = useRef(false);
-	useEffect(() => {
-		const publication = publicationOf(sessionId);
-		publication.open += 1;
-		mounted.current = true;
-		return () => {
-			publication.open -= 1;
-			mounted.current = false;
-		};
-	}, [sessionId]);
 	const [hidden, setHiddenState] = useState(readHidden);
 	const now = useRef({ active, hidden });
 	now.current = { active, hidden };
 
 	const publish = useCallback(async () => {
-		window.clearTimeout(publishTimer.current);
-		publishTimer.current = undefined;
+		// The refs hold the draft on screen: for one left meanwhile only a removal is right, or nothing while another composer has it.
+		const left = !mounted.current || shownSession.current !== sessionId;
+		if (!left) {
+			window.clearTimeout(publishTimer.current);
+			publishTimer.current = undefined;
+		}
 		if (!orgId) return;
 		const publication = publicationOf(sessionId);
 		if (publication.busy) {
 			publication.again = () => void publish();
 			return;
 		}
-		// The refs hold the draft on screen: for one left meanwhile only a removal is right, or nothing while another composer has it.
-		const left = !mounted.current || shownSession.current !== sessionId;
 		if (left && publication.open > 0) return;
 		const { text, cursor } = readableDraft(draft.current, caret.current);
 		const has = !left && text.trim() !== "" && now.current.active;
@@ -124,6 +117,16 @@ export function useSharedDraft({ client, orgId, sessionId, active }: {
 			next?.();
 		}
 	}, [client, orgId, sessionId]);
+	useEffect(() => {
+		const publication = publicationOf(sessionId);
+		publication.open += 1;
+		mounted.current = true;
+		return () => {
+			publication.open -= 1;
+			mounted.current = false;
+			window.setTimeout(() => { if (publication.open === 0) void publish(); });
+		};
+	}, [publish, sessionId]);
 
 	const noteDraft = useCallback((full: string, position?: number) => {
 		const text = splitCloudAttachmentReferences(full).text;

@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpClientEvent, CloudCpSessionLive, CloudCpSessionViewer } from "../../lib/cloud-cp";
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import type { ComposerLeaseState } from "../../hooks/useComposerLease";
 import { DRAFT_KEEP_MS, DRAFT_PUBLISH_MS, useSharedDraft } from "../../hooks/useSharedDraft";
+import { PASTED_MARK } from "../../lib/shared-draft";
 import type { ConversationActivity, ConversationItem } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { CLOUD_SETTINGS_SHARE_RETRY_MS, CloudSessionChatSurface, fromSessionChatSettings, toSessionChatSettings, toSnapshot } from "./CloudSessionChatSurface";
@@ -397,23 +398,27 @@ describe("useSharedDraft", () => {
 		vi.useFakeTimers();
 		publishSessionDraft.mockReset().mockResolvedValue(undefined);
 	});
-	afterEach(() => { vi.useRealTimers(); });
+	afterEach(() => {
+		cleanup();
+		vi.runOnlyPendingTimers();
+		vi.useRealTimers();
+	});
 
 	it("never sends one session's draft to the people of another", async () => {
 		let finish = () => {};
 		publishSessionDraft.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
 		const { result, rerender } = open("draft-a");
-		await act(async () => { result.current.noteDraft("for a"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("f"); result.current.noteDraft("for a"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		await act(async () => { result.current.noteDraft("for a!"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		rerender({ sessionId: "draft-b" });
-		await act(async () => { result.current.noteDraft("for b"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("f"); result.current.noteDraft("for b"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		await act(async () => { finish(); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		expect(sent()).toEqual([["draft-a", "for a"], ["draft-b", "for b"], ["draft-a", ""]]);
 	});
 
 	it("removes a deleted draft again until the server has it gone, also after the chat was closed", async () => {
 		const { result, unmount } = open("draft-c");
-		await act(async () => { result.current.noteDraft("secret"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("s"); result.current.noteDraft("secret"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		publishSessionDraft.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
 		await act(async () => { result.current.clear(); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
@@ -423,12 +428,21 @@ describe("useSharedDraft", () => {
 		expect(sent().map(([, text]) => text)).toEqual(["secret", "", "", ""]);
 	});
 
+	it("hides a short draft restored from before this window opened, and removes it when the chat closes", async () => {
+		const { result, unmount } = open("draft-restored");
+		await act(async () => { result.current.noteDraft("481-905"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("481-905 ok"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		unmount();
+		await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+		expect(sent().map(([, text]) => text)).toEqual([PASTED_MARK, `${PASTED_MARK} ok`, ""]);
+	});
+
 	it.each([["removes it", false, ""], ["leaves it to the chat opened since", true, "typed more"]])("shares nothing more of a draft closed while an update was on its way: %s", async (name, reopened, last) => {
 		const session = `draft-${name}`;
 		let finish = () => {};
 		publishSessionDraft.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
 		const { result, unmount } = open(session);
-		await act(async () => { result.current.noteDraft("typed"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
+		await act(async () => { result.current.noteDraft("t"); result.current.noteDraft("typed"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		await act(async () => { result.current.noteDraft("typed more"); await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 		unmount();
 		if (reopened) open(session);

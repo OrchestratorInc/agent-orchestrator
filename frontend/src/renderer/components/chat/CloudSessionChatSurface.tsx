@@ -1,7 +1,7 @@
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, isExcerptSnapshot, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
 import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { SessionOpenOptions } from "../../lib/session-panel";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -3489,25 +3489,26 @@ export function CloudSessionChatSurface({
 		? [activeTurn?.id, ...snapshot.items.map((item) => item.kind === "activity" && item.status === "pending" ? item.detail?.askedInTurnId : undefined)]
 			.filter((turnId, index, all): turnId is string => Boolean(turnId) && all.indexOf(turnId) === index && !eventsQuery.data?.some((event) => event.type === "chat.user_message" && eventTurnID(event) === turnId))
 		: [];
-	const earlierPrompts = useQuery({
-		queryKey: ["cloud-turn-prompts", cloud?.orgId ?? "", session.id, authorlessTurns],
-		enabled: Boolean(cloud && ready && authorlessTurns.length > 0),
-		staleTime: Infinity,
-		queryFn: async ({ signal }) => {
-			const prompts: CloudCpClientEvent[] = [];
-			const missing = new Set(authorlessTurns);
-			for (let before = firstLoaded; before !== undefined && missing.size > 0;) {
-				const page = await client.listChatEvents(cloud!.orgId, session.id, { before, limit: 100, types: ["chat.user_message"] }, { signal });
-				for (const event of page.events) missing.delete(eventTurnID(event) ?? "");
-				prompts.push(...page.events);
-				const older: number | undefined = page.hasOlder ? page.nextBefore ?? page.events[0]?.sequence : undefined;
-				before = older !== undefined && older < before ? older : undefined;
-			}
-			return prompts;
-		},
-	}).data;
-	const earlierOwnTurns = useMemo(() => ownMessageTurns(earlierPrompts, me), [earlierPrompts, me]);
-	const directsTurn = useCallback((turnId: string | undefined) => directsEveryTurn || Boolean(turnId && (ownTurns.has(turnId) || earlierOwnTurns.has(turnId))), [directsEveryTurn, earlierOwnTurns, ownTurns]);
+	// One lookup per turn, so what is known of one outlasts changes to the others.
+	const earlierOwnTurns = useQueries({
+		queries: authorlessTurns.map((turnId) => ({
+			queryKey: ["cloud-turn-author", cloud?.orgId ?? "", session.id, turnId],
+			enabled: Boolean(cloud && ready),
+			staleTime: Infinity,
+			queryFn: async ({ signal }: { signal: AbortSignal }) => {
+				for (let before = firstLoaded; before !== undefined;) {
+					const page = await client.listChatEvents(cloud!.orgId, session.id, { before, limit: 100, types: ["chat.user_message"] }, { signal });
+					const prompt = page.events.find((event) => event.type === "chat.user_message" && eventTurnID(event) === turnId);
+					if (prompt) return { turnId, author: eventPayload(prompt).authorUserId };
+					const older: number | undefined = page.hasOlder ? page.nextBefore ?? page.events[0]?.sequence : undefined;
+					before = older !== undefined && older < before ? older : undefined;
+				}
+				return { turnId, author: undefined };
+			},
+		})),
+		combine: useCallback((turns: { data?: { turnId: string; author: unknown } }[]) => turns.flatMap(({ data }) => data && me && data.author === me ? [data.turnId] : []), [me]),
+	});
+	const directsTurn = useCallback((turnId: string | undefined) => directsEveryTurn || Boolean(turnId && (ownTurns.has(turnId) || earlierOwnTurns.includes(turnId))), [directsEveryTurn, earlierOwnTurns, ownTurns]);
 	const directsRequest = useCallback((request: ConversationActivity) => directsTurn(request.turnId ?? request.detail?.askedInTurnId), [directsTurn]);
 	const waitingInChat = Boolean(collaboration) && (together.metOthers || snapshot.turns.some((turn) => turn.state === "queued" && !ownTurns.has(turn.id)));
 	const request = collaboration && activeTurn
