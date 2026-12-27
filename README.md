@@ -1,13 +1,14 @@
 <div align="center">
 
-<img src="docs/assets/readme/logo.png" alt="Orchestrator.inc logo" width="96" height="96" />
+<a href="https://orchestrator.inc"><img src="docs/assets/readme/logo.png" alt="Orchestrator.inc logo" width="96" height="96" /></a>
 
 ### Orchestrator.inc
 
-<h4>Stop babysitting agents. Start merging real work.</h4>
+<h4>Run coding agents in parallel from one desktop app.</h4>
 
 <p>
-  Run a fleet of coding agents while keeping branches, reviews, and CI failures manageable.
+  In a Git project, each worker gets its own branch and worktree. One board shows which agents need your input,
+  which pull requests have failing checks, and what’s ready to merge.
 </p>
 
 [![GitHub stars](https://img.shields.io/github/stars/OrchestratorInc/agent-orchestrator?style=flat&logo=github&color=1A9BF0)](https://github.com/OrchestratorInc/agent-orchestrator/stargazers)
@@ -19,7 +20,7 @@
 
 <br />
 
-[**Get Orchestrator.inc**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [Documentation](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Contributing](CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Download the desktop app**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [Quickstart](#quickstart) &nbsp;&bull;&nbsp; [Documentation](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Contributing](CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 **English** · [简体中文](translations/README.zh-CN.md) · [日本語](translations/README.ja.md) · [한국어](translations/README.ko.md) · [Español](translations/README.es.md) · [Français](translations/README.fr.md) · [Deutsch](translations/README.de.md) · [Português (Brasil)](translations/README.pt-BR.md)
 
@@ -33,7 +34,22 @@
 
 ## Why Orchestrator.inc
 
-One coding agent can handle a task. Running several means splitting the work, keeping branches from colliding, and following every change through CI, review, and merge. Orchestrator.inc is a local desktop workspace for that: every task gets its own agent, branch, and worktree, and your code stays on your machine.
+Let Claude Code fix a flaky checkout test while Codex updates the API docs in the same repository. You can keep working in your editor without switching branches. If CI fails, open the worker’s session from the board, inspect the diff, and ask for a fix.
+
+## Quickstart
+
+Start one local worker and review its first diff. You’ll need Git 2.25 or newer and a local clone with `README.md` on the default branch.
+
+1. **[Download the desktop app](https://orchestrator.inc/download/)** for macOS, Windows, or Linux, then install and open Orchestrator. The app starts the local daemon, so you don’t need the `ao` CLI.
+2. **Connect a coding agent.** Install and sign in to a [supported agent](#supported-agents) such as Claude Code or Codex under **Harnesses** during setup or in **Settings → Agents**. For GitHub projects, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`.
+3. **Add your repository.** Choose **New project**, then **On this computer** if prompted. Click **Open a local folder**, select your clone, and click **Create and start**.
+4. **Start a worker.** On the project board, click **New task** (**+ Task** in the header), select your agent, and send this prompt.
+
+   > Add one sentence near the top of README.md explaining what this project does. Change only that file. Do not commit, push, or open a pull request.
+
+5. **Check the diff.** In the worker’s session, open **Files → Changes** and select `README.md`. The diff should show one new sentence. Your original checkout should be unchanged.
+
+See [Install](#install) for direct downloads or follow the [full quickstart](https://docs.orchestrator.inc/quickstart/) to take a task through pull request review.
 
 ## Features
 
@@ -174,7 +190,7 @@ Run Orchestrator on your own Linux VM and use it from the desktop and mobile app
 
 ## Install
 
-Download from [orchestrator.inc/download](https://orchestrator.inc/download/) or [GitHub Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest). The app updates itself.
+Get the auto-updating desktop app from [orchestrator.inc/download](https://orchestrator.inc/download/) or [GitHub Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest).
 
 | Platform | Download |
 | :-- | :-- |
@@ -185,13 +201,11 @@ Download from [orchestrator.inc/download](https://orchestrator.inc/download/) or
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Open Orchestrator.inc and point it at the repository you want it to manage. The desktop app runs the daemon for you, so no CLI is required. See the [installation guide](https://docs.orchestrator.inc/installation) for agent CLI setup and troubleshooting.
+Once the app is open, [start your first worker](#quickstart). The [installation guide](https://docs.orchestrator.inc/installation/) covers agent setup and troubleshooting.
 
-### Install with your coding agent
+### Install with a package manager
 
-Ask your coding agent to "set up Orchestrator" and point it at [orchestrator.inc/install.md](https://orchestrator.inc/install.md), or at [Use Orchestrator from your coding agent](https://docs.orchestrator.inc/agent-setup) in the docs. Both walk through the install, adding a repository, and starting a worker with the `ao` CLI. The docs page leads with the one-command path (`ao setup --json`, then `ao task start "<brief>" --wait`); `install.md` still walks the manual `ao project add` and `ao spawn` steps.
-
-Install from a terminal:
+These commands install the same desktop app.
 
 ```bash
 # macOS: installs the app and puts `ao` on your PATH
@@ -203,7 +217,13 @@ brew install --cask agent-orchestrator
 winget install --id OrchestratorInc.AgentOrchestrator -e
 ```
 
-The app bundles the `ao` CLI and links it onto your `PATH` on first launch when it can; otherwise, on macOS it is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`. Signing in to a coding agent and to GitHub (`gh auth login`) still needs a person.
+### Install with your coding agent
+
+For CLI setup, ask your coding agent to “set up Orchestrator” and give it [orchestrator.inc/install.md](https://orchestrator.inc/install.md) or the [agent setup guide](https://docs.orchestrator.inc/agent-setup/). You’ll need to complete any sign-in prompts yourself.
+
+The desktop app bundles the `ao` CLI and links it to your `PATH` on first launch when it can. On macOS, the bundled executable is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` if you installed the app in Applications. See [where to find `ao`](https://docs.orchestrator.inc/installation/#where-ao-is) for other installs.
+
+From your repository, `ao setup --json` checks your tools and registers the project. After setup succeeds, replace `<brief>` in `ao task start "<brief>" --wait` with your task. This sends it to the project’s orchestrator and waits for it to start.
 
 ## Documentation
 
