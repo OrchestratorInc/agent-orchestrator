@@ -6,6 +6,7 @@ import (
 	"context"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -209,6 +210,25 @@ func versionError(output string) error {
 		return errors.Errorf("MiniMax Code reported no recognized version; %s or newer is required", minimumVersion)
 	}
 	return errors.WithStack(&ports.AgentVersionUnsupportedError{Harness: domain.HarnessMiniMaxCode, Installed: installed, Minimum: minimumVersion})
+}
+
+// removeAPIKeyVersion is the first release that takes removeAPIKeyArgs.
+const removeAPIKeyVersion = "0.6.12"
+
+// CheckLogout reports an installed MiniMax Code too old for the logout command
+// argv, whose key would stay in use.
+func CheckLogout(ctx context.Context, argv []string) error {
+	if !slices.Equal(argv[1:], removeAPIKeyArgs) {
+		return nil
+	}
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	version, err := runVersionProbe(probe, argv[0])
+	installed := strings.TrimSpace(string(version))
+	if _, known := parseVersion(installed); err != nil || !known || versionAtLeast(installed, removeAPIKeyVersion) {
+		return nil //nolint:nilerr // The command itself reports a CLI that cannot run.
+	}
+	return errors.WithStack(&ports.AgentVersionUnsupportedError{Harness: domain.HarnessMiniMaxCode, Installed: installed, Minimum: removeAPIKeyVersion})
 }
 
 // ResolveBinary requires a qualified MiniMax release.

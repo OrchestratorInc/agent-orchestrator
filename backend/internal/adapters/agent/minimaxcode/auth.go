@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -70,24 +68,6 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 // removeAPIKeyArgs removes the user's MiniMax key. The minimax_api argument is
 // not in the command's help; removeAPIKeyVersion is the first release to take it.
 var removeAPIKeyArgs = []string{"provider", "remove", "minimax_api", "--yes"}
-
-const removeAPIKeyVersion = "0.6.12"
-
-// CheckLogout reports an installed MiniMax Code too old for the logout command
-// argv, whose key would stay in use.
-func CheckLogout(ctx context.Context, argv []string) error {
-	if !slices.Equal(argv[1:], removeAPIKeyArgs) {
-		return nil
-	}
-	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	version, err := runVersionProbe(probe, argv[0])
-	installed := strings.TrimSpace(string(version))
-	if _, known := parseVersion(installed); err != nil || !known || versionAtLeast(installed, removeAPIKeyVersion) {
-		return nil //nolint:nilerr // The command itself reports a CLI that cannot run.
-	}
-	return errors.WithStack(&ports.AgentVersionUnsupportedError{Harness: domain.HarnessMiniMaxCode, Installed: installed, Minimum: removeAPIKeyVersion})
-}
 
 // LogoutArgs is the mcode subcommand that signs out of the credential the
 // user's profile is using. `mcode logout` only ends an account sign-in, so an
