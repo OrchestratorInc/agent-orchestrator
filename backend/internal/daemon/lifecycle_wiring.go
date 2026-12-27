@@ -865,6 +865,7 @@ var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ sessionmanager.ChatLaunchRestarter = chatLauncher{}
 var _ sessionmanager.ChatUsageLimitMover = chatLauncher{}
 var _ sessionmanager.ChatSettler = chatLauncher{}
+var _ sessionmanager.ChatMover = chatLauncher{}
 var _ sessionmanager.ChatSendHolder = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)
@@ -1004,6 +1005,29 @@ func (c chatLauncher) OpenChats() []domain.SessionID {
 
 func (c chatLauncher) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.ChatSettled(ctx, id)
+}
+
+func (c chatLauncher) ChatMidTurn(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.ChatMidTurn(ctx, id)
+}
+
+func (c chatLauncher) HoldChatForMove(ctx context.Context, id domain.SessionID, stopTurn bool, keep func([]domain.SessionTransferMessage) error) error {
+	err := c.svc.HoldChatForMove(ctx, id, stopTurn, keep)
+	switch {
+	case errors.Is(err, chatsvc.ErrTurnRunning), errors.Is(err, chatsvc.ErrControllerHandoff) && !stopTurn:
+		return sessionmanager.ErrTransferAgentBusy
+	case errors.Is(err, chatsvc.ErrControllerHandoff):
+		return sessionmanager.ErrInterfaceTransitionInProgress
+	}
+	return err
+}
+
+func (c chatLauncher) HasChatMessage(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, error) {
+	return c.svc.HasChatMessage(ctx, id, clientMessageID)
+}
+
+func (c chatLauncher) NoteUnsentForMove(ctx context.Context, id domain.SessionID, key string, message domain.SessionTransferMessage) error {
+	return c.svc.NoteUnsentForMove(ctx, id, key, message)
 }
 
 func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {

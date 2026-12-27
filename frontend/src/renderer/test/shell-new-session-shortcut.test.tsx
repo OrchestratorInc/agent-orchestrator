@@ -219,7 +219,7 @@ vi.mock("../lib/bridge", () => ({
 		window: {},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		remotes: { list: shellMocks.listRemoteHosts },
 		updates: { shellShown: shellMocks.shellShown },
@@ -260,11 +260,15 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 
 vi.mock("../lib/host-clients", () => {
 	const noHosts: string[] = [];
+	const noLabels = new Map<string, string>();
 	return {
+		adoptHostLabel: vi.fn(),
 		clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
 		connectHost: vi.fn(),
 		connectedHosts: () => noHosts,
 		disconnectHost: vi.fn(),
+		showHostLabel: vi.fn(),
+		shownHostLabels: () => noLabels,
 		subscribeConnectedHosts: () => () => undefined,
 	};
 });
@@ -328,6 +332,11 @@ vi.mock("../hooks/useCloudCp", () => ({
 		useShellMockState();
 		return { client: shellMocks.state.cloudClient, ready: shellMocks.state.cloudReady, baseUrl: "", userId: "test-user" };
 	},
+}));
+
+vi.mock("../hooks/useAgentAccounts", async (original) => ({
+	...await original<typeof import("../hooks/useAgentAccounts")>(),
+	useSessionAgentAccounts: () => ({ data: undefined, isPending: false, fetchStatus: "idle" }),
 }));
 
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined }));

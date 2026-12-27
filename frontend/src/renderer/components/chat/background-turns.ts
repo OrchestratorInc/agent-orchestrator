@@ -1,4 +1,4 @@
-import { activityPlan, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
+import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -178,13 +178,25 @@ export function userAwaits(items: readonly ConversationItem[], openedByDaemon: b
 		((isSpoken(item) && !(item as ConversationMessage).streaming && !isDigestReply(item)) || isOrchestratorMessage(item)));
 }
 
-/** A wake the user's message joined speaks to the user only from there; what it said before stays hidden, unless nothing followed. */
+/** The answer to an earlier question that made a wake the user's. One given once the turn was theirs, as after its own question, changes nothing. */
+export function joiningAnswer(items: readonly ConversationItem[]): ConversationActivity | undefined {
+	const first = items.find(isYours);
+	return first && isHumanSteer(first) && answeredQuestionRequestId(first) ? first : undefined;
+}
+
+/** Whether the turn said anything to the user after `from`. */
+export const saidAfter = (items: readonly ConversationItem[], from: number) =>
+	items.some((item) => item.sequence > from && ((isSpoken(item) && !isDigestReply(item)) || isOrchestratorMessage(item)));
+
+/** A wake the user's message joined speaks to the user only from there; what it said before stays hidden, unless nothing followed a message of theirs. */
 function fromUserSteer(said: readonly ConversationItem[], items: readonly ConversationItem[], outcome: Outcome | undefined): readonly ConversationItem[] {
-	const steer = said.find(isHumanSteer);
+	const typed = (item: ConversationItem) => isHumanSteer(item) && !answeredQuestionRequestId(item);
+	const joining = joiningAnswer(said);
+	const steer = said.find((item) => item === joining || typed(item));
 	if (!steer) return said;
 	const from = steer.sequence;
 	const answered = items.some((item) => item.sequence > from && (isSpoken(item) || isOrchestratorMessage(item)));
-	const kept = outcome && !answered ? said.findLast(isSpoken) : undefined;
+	const kept = outcome && said.some(typed) && !answered ? said.findLast(isSpoken) : undefined;
 	return said.filter((item) => item === kept || item.sequence > from || !isSpoken(item));
 }
 
