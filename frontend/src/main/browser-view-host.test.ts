@@ -7520,10 +7520,10 @@ describe("browser:setBounds", () => {
 		const { invoke, sent, views } = setupTabHost();
 		const { viewId } = await invoke("browser:ensure", "sess-1") as { viewId: string };
 		await invoke("browser:navigate", { viewId, url: "https://example.test/first" });
-		const { listeners, webContents } = views[0]!;
+		const { listeners } = views[0]!;
 		listeners.get("render-process-gone")?.({} as never, { reason: "crashed" } as never);
 		const url = "https://example.test/down";
-		await webContents.loadURL(url);
+		await invoke("browser:navigate", { viewId, url });
 		listeners.get("did-fail-load")?.({} as never, -324 as never, "ERR_EMPTY_RESPONSE" as never, url as never, true as never);
 		const nav = () => sent.filter(({ channel }) => channel === "browser:navState").at(-1)?.payload;
 		expect(nav()).toMatchObject({ url, error: "ERR_EMPTY_RESPONSE" });
