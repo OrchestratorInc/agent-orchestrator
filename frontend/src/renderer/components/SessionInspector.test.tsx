@@ -7900,7 +7900,7 @@ describe("SessionInspector Cloud reviews", () => {
     };
     const open = async (runtimeConnected = false) => {
       cloudCpMock.listSessionPullRequests.mockResolvedValue({
-        sessionId: "sess-1", pullRequests: [{ url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" }],
+        sessionId: "sess-1", pullRequests: [listedCloudPR({ url, number: 7, state: "open", updatedAt: "2026-06-15T00:00:00Z" })],
       });
       const view = renderWithQuery(<SessionInspector session={session([], { cloud: { orgId: "org-1" }, runtimeConnected })} />);
       await openPanel("reviews");
