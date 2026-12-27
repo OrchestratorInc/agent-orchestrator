@@ -1,6 +1,7 @@
 package agentauth
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -59,6 +60,7 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	if yaml.Unmarshal(original, &doc) != nil {
 		return nil, invalid
 	}
+	onlyComments := doc.Kind == 0
 	root, err := mappingRoot(&doc)
 	if err != nil {
 		return nil, invalid
@@ -69,14 +71,13 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	}
 	settings := []setting{{root, "GOOSE_PROVIDER", provider}, {root, "GOOSE_MODEL", modelID}}
 	// Newer Goose versions keep the choice here, where it beats the two above.
-	if yamlMappingValue(root, "active_provider") != nil {
+	if yamlMappingValue(root, "active_provider") != nil || yamlMappingValue(root, "providers") != nil {
 		entry := yamlChildMapping(yamlChildMapping(root, "providers"), provider)
 		if entry == nil {
 			return nil, invalid
 		}
-		if yamlMappingValue(entry, "enabled") == nil {
-			appendYAMLBool(entry, "enabled", true)
-		}
+		setYAMLBool(entry, "enabled", true)
+		setYAMLBool(entry, "configured", true)
 		settings = append(settings, setting{root, "active_provider", provider}, setting{entry, "model", modelID})
 	}
 	for _, change := range settings {
@@ -87,11 +88,14 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	// Until this is set, Goose's terminal opens with a question about sharing
 	// usage data, and the first task would answer it with yes.
 	if yamlMappingValue(root, "GOOSE_TELEMETRY_ENABLED") == nil {
-		appendYAMLBool(root, "GOOSE_TELEMETRY_ENABLED", false)
+		setYAMLBool(root, "GOOSE_TELEMETRY_ENABLED", false)
 	}
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {
 		return nil, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "Goose's configuration could not be encoded.")
+	}
+	if onlyComments && len(original) > 0 {
+		encoded = append(append(bytes.Clone(original), '\n'), encoded...)
 	}
 	if err := atomicConfigWrite(ctx, dir, path, encoded); err != nil {
 		return nil, err
@@ -103,7 +107,9 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 			_ = os.Remove(path)
 			return
 		}
-		_ = atomicConfigWrite(restoreCtx, dir, path, original)
+		if atomicConfigWrite(restoreCtx, dir, path, original) == nil {
+			_ = os.Chmod(path, info.Mode().Perm())
+		}
 	}, nil
 }
 
@@ -132,13 +138,16 @@ func yamlMappingValue(mapping *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// yamlChildMapping returns the mapping under key, creating it when absent, or
+// yamlChildMapping returns the mapping under key, creating it when empty, or
 // nil when parent or the existing value is not a mapping.
 func yamlChildMapping(parent *yaml.Node, key string) *yaml.Node {
 	if parent == nil {
 		return nil
 	}
 	child := yamlMappingValue(parent, key)
+	if child != nil && child.Tag == "!!null" {
+		*child = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	}
 	if child == nil {
 		child = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		parent.Content = append(parent.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, child)
@@ -149,8 +158,15 @@ func yamlChildMapping(parent *yaml.Node, key string) *yaml.Node {
 	return child
 }
 
-func appendYAMLBool(mapping *yaml.Node, key string, value bool) {
-	mapping.Content = append(mapping.Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(value)})
+func setYAMLBool(mapping *yaml.Node, key string, value bool) {
+	node := yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(value)}
+	if existing := yamlMappingValue(mapping, key); existing != nil {
+		if existing.Kind == yaml.ScalarNode {
+			existing.Tag, existing.Value, existing.Style = node.Tag, node.Value, 0
+		} else {
+			*existing = node
+		}
+		return
+	}
+	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &node)
 }

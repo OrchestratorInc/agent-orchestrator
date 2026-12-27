@@ -75,11 +75,16 @@ func TestEnvironmentLoginPersistsWithoutStartingCLI(t *testing.T) {
 
 func TestEnvironmentLoginReportsDevicePublicationFailure(t *testing.T) {
 	previous := publishProviderKey
-	publishProviderKey = func(context.Context, string, string, string) error { return errors.New("device unavailable") }
+	called := false
+	publishProviderKey = func(context.Context, string, string, string) error {
+		called = true
+		return errors.New("device unavailable")
+	}
 	t.Cleanup(func() { publishProviderKey = previous })
+	allowDeviceEnvironment(t)
 	dir := t.TempDir()
 	svc := NewWithAgentResolver(foundExecutable("omp"), nil, nil, dir)
-	if _, err := svc.StartLoginWithOptions(t.Context(), "goose", "env_OPENAI_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err == nil {
+	if _, err := svc.StartLoginWithOptions(t.Context(), "omp", "env_OPENAI_API_KEY", "test-secret", LoginOptions{Device: new(true)}); err == nil || !called {
 		t.Fatal("reported success without publishing to the device environment")
 	}
 	keys, err := providerkeys.Load(dir)

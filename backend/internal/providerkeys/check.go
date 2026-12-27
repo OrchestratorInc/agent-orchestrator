@@ -47,16 +47,19 @@ type checkEndpoint struct {
 
 func bearer(req *http.Request, key string) { req.Header.Set("Authorization", "Bearer "+key) }
 
+var googleEndpoint = checkEndpoint{url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", prefix: "models/", rejectsWith400: true, authorize: func(req *http.Request, key string) {
+	req.Header.Set("x-goog-api-key", key)
+}}
+
 // checkEndpoints is a package variable so tests can point it at a local server.
 var checkEndpoints = map[string]checkEndpoint{
 	"ANTHROPIC_API_KEY": {url: "https://api.anthropic.com/v1/models?limit=1000", authorize: func(req *http.Request, key string) {
 		req.Header.Set("x-api-key", key)
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}},
-	"OPENAI_API_KEY": {url: "https://api.openai.com/v1/models", authorize: bearer},
-	"GEMINI_API_KEY": {url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", prefix: "models/", rejectsWith400: true, authorize: func(req *http.Request, key string) {
-		req.Header.Set("x-goog-api-key", key)
-	}},
+	"OPENAI_API_KEY":     {url: "https://api.openai.com/v1/models", authorize: bearer},
+	"GEMINI_API_KEY":     googleEndpoint,
+	"GOOGLE_API_KEY":     googleEndpoint,
 	"OPENROUTER_API_KEY": {url: "https://openrouter.ai/api/v1/models", validateURL: "https://openrouter.ai/api/v1/key", authorize: bearer},
 	"DEEPSEEK_API_KEY":   {url: "https://api.deepseek.com/models", authorize: bearer},
 	"GROQ_API_KEY":       {url: "https://api.groq.com/openai/v1/models", authorize: bearer},
