@@ -26,6 +26,7 @@ import { readSignals, type SignalCache } from "../../lib/cloud-suggestions/signa
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { skipIntroScreens } from "../../lib/skip-intro-screens";
 import { isMacPlatform } from "../../lib/platform";
+import { resourceStopsQueryKey, resourceStopsQueryOptions } from "../../lib/resource-stops";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
 import { MoveSessionsDialog } from "./MoveSessionsDialog";
@@ -189,6 +190,14 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		staleTime: 0,
 	});
 
+	const resourceStops = useQuery({ ...resourceStopsQueryOptions, notifyOnChangeProps: ["data"] });
+	// A session that just changed may have stopped for lack of disk space or memory: ask now rather than at the next poll.
+	useEffect(() => {
+		if (!sessionSignature) return;
+		const timer = window.setTimeout(() => void queryClient.invalidateQueries({ queryKey: resourceStopsQueryKey }), 500);
+		return () => window.clearTimeout(timer);
+	}, [queryClient, sessionSignature]);
+
 	const movingSessionIds = useMemo(() => {
 		const ids = new Set<string>();
 		if (moveTarget) ids.add(moveTarget.id);
@@ -202,6 +211,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	const readsLoad = !idle && anyLocalRunning && cloudSuggestionsConfigFor(offering.org?.offering, signedIn).enabled;
 	const env: SignalEnvironment = {
 		...(readsLoad ? { readSystemLoad, readBattery } : {}),
+		disk: resourceStops.data?.disk,
 		workspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey),
 		projectRepos,
 		movingSessionIds,

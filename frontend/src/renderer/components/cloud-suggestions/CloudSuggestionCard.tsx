@@ -29,7 +29,7 @@ function SuggestionCard({ suggestion }: { suggestion: CloudSuggestion }) {
 			className="cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
 		>
 			<p className="text-sm font-medium leading-[1.4] text-foreground">{copy.title}</p>
-			<p className="mt-0.5 text-xs leading-snug text-muted-foreground">{copy.reason}</p>
+			{copy.reason ? <p className="mt-0.5 text-xs leading-snug text-muted-foreground">{copy.reason}</p> : null}
 			{copy.price ? (
 				<p className="mt-1 text-xs tabular-nums text-muted-foreground" data-testid="cloud-suggestion-price">
 					{copy.price}

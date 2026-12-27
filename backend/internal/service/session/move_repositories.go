@@ -52,6 +52,10 @@ func (r workspaceRepo) label() string {
 	return r.directory
 }
 
+func (r workspaceRepo) capture(worktree string, temporary bool) sessionmove.CaptureOptions {
+	return sessionmove.CaptureOptions{Worktree: worktree, Exclude: r.exclude, AllowDetached: true, Temporary: temporary}
+}
+
 func (s *Service) workspaceRepos(ctx context.Context, project domain.ProjectRecord) ([]workspaceRepo, error) {
 	rows, err := s.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
@@ -113,7 +117,14 @@ func (r plannedRepo) branch() string {
 	return ""
 }
 
-func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) ([]plannedRepo, string, error) {
+func discardCaptures(repos []plannedRepo) {
+	for _, repo := range repos {
+		repo.state.Capture.Discard()
+	}
+}
+
+// planWorkspaceMove checks every repository. The caller of a temporary plan ends it with discardCaptures.
+func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, temporary bool) (_ []plannedRepo, _ string, err error) {
 	repos, err := s.workspaceRepos(ctx, project)
 	if err != nil {
 		return nil, "", err
@@ -138,8 +149,17 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 	if len(worktrees) == 0 {
 		return nil, "", apierr.Conflict("MOVE_NO_WORKSPACE", "The session has no worktree to move.", nil)
 	}
+	var captures []sessionmove.CaptureOptions
+	for _, repo := range repos {
+		if worktree := worktrees[repo.name].WorktreePath; worktree != "" {
+			captures = append(captures, repo.capture(worktree, temporary))
+		}
+	}
+	if err := s.moveSpaceRefusal(ctx, captures...); err != nil {
+		return nil, "", err
+	}
 	if err := sessionmove.CheckWorkspaceRoot(ctx, rec.Metadata.WorkspacePath, rec.Metadata.Branch, rootBase, project.Config.Symlinks); err != nil {
-		return nil, "", s.moveAPIError(ctx, err)
+		return nil, "", s.moveCaptureError(ctx, err, captures...)
 	}
 
 	left := maps.Clone(worktrees)
@@ -147,17 +167,27 @@ func (s *Service) planWorkspaceMove(ctx context.Context, rec domain.SessionRecor
 		delete(left, repo.name)
 	}
 	for _, name := range slices.Sorted(maps.Keys(left)) {
-		if err := refuseLeftBehind(ctx, name, left[name]); err != nil {
+		if err := refuseLeftBehind(ctx, name, left[name]); sessionmove.NoSpace(err) {
+			return nil, "", s.moveCaptureError(ctx, err, captures...)
+		} else if err != nil {
 			return nil, "", err
 		}
 	}
 
 	planned := make([]plannedRepo, len(repos))
+	defer func() {
+		if err != nil {
+			discardCaptures(planned)
+		}
+	}()
 	failures := make([]error, len(repos))
 	inEachRepository(len(repos), func(i int) {
-		planned[i], failures[i] = s.planRepository(ctx, repos[i], worktrees[repos[i].name])
+		planned[i], failures[i] = s.planRepository(ctx, repos[i], worktrees[repos[i].name], temporary)
 	})
 	for i, err := range failures {
+		if sessionmove.NoSpace(err) {
+			return nil, "", s.moveCaptureError(ctx, err, captures...)
+		}
 		if err != nil {
 			return nil, "", s.moveRepositoryError(ctx, repos[i], err)
 		}
@@ -209,14 +239,18 @@ func refuseLeftBehind(ctx context.Context, name string, row domain.SessionWorktr
 	if _, err := os.Stat(row.WorktreePath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if state, err := sessionmove.InspectRepository(ctx, row.WorktreePath, nil); err == nil && state.Published &&
-		sessionmove.RefuseUnpushedBranch(ctx, row.WorktreePath, row.Branch) == nil {
+	state, err := sessionmove.InspectRepository(ctx, sessionmove.CaptureOptions{Worktree: row.WorktreePath, Temporary: true})
+	state.Capture.Discard()
+	if sessionmove.NoSpace(err) {
+		return err
+	}
+	if err == nil && state.Published && sessionmove.RefuseUnpushedBranch(ctx, row.WorktreePath, row.Branch) == nil {
 		return nil
 	}
 	return apierr.Conflict("MOVE_REPOSITORY_REMOVED", name+" has work in this session, but the project no longer has that repository. Add it back to the project, then try again.", nil)
 }
 
-func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, row domain.SessionWorktreeRecord) (plannedRepo, error) {
+func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, row domain.SessionWorktreeRecord, temporary bool) (plannedRepo, error) {
 	worktree := row.WorktreePath
 	out := plannedRepo{workspaceRepo: s.currentRepository(ctx, repo), worktree: worktree}
 	if worktree == "" {
@@ -228,7 +262,7 @@ func (s *Service) planRepository(ctx context.Context, repo workspaceRepo, row do
 		return out, apierr.Conflict("MOVE_NO_WORKSPACE", "The session's checkout is missing.", nil)
 	}
 	var err error
-	if out.state, err = sessionmove.InspectRepository(ctx, worktree, repo.exclude); err != nil {
+	if out.state, err = sessionmove.InspectRepository(ctx, repo.capture(worktree, temporary)); err != nil {
 		return out, err
 	}
 	out.tip = out.state.Capture.Tip()
@@ -251,10 +285,11 @@ func (s *Service) currentRepository(ctx context.Context, repo workspaceRepo) wor
 }
 
 func (s *Service) previewWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord) (MovePreview, error) {
-	repos, branch, err := s.planWorkspaceMove(ctx, rec, project)
+	repos, branch, err := s.planWorkspaceMove(ctx, rec, project, true)
 	if err != nil {
 		return MovePreview{}, err
 	}
+	defer discardCaptures(repos)
 	out := MovePreview{Branch: branch, Transcript: s.moveTranscriptInfo(ctx, rec, project), Artifacts: s.artifactTotals(ctx, rec)}
 	for i, repo := range repos {
 		out.Repositories = append(out.Repositories, MovePreviewRepository{
@@ -269,7 +304,7 @@ func (s *Service) previewWorkspaceMove(ctx context.Context, rec domain.SessionRe
 }
 
 func (s *Service) exportWorkspaceMove(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, label string, in MoveExportInput) (MoveExport, error) {
-	repos, branch, err := s.planWorkspaceMove(ctx, rec, project)
+	repos, branch, err := s.planWorkspaceMove(ctx, rec, project, false)
 	if err != nil {
 		return MoveExport{}, err
 	}
@@ -307,7 +342,7 @@ func (s *Service) exportWorkspaceMove(ctx context.Context, rec domain.SessionRec
 			continue
 		}
 		if err := sessionmove.PushBranch(ctx, repo.worktree, repo.state.Capture, sessionmove.GitHubFileLimit); err != nil {
-			return MoveExport{}, s.moveRepositoryError(ctx, repo.workspaceRepo, err)
+			return MoveExport{}, s.moveRepositoryError(ctx, repo.workspaceRepo, s.movePushError(ctx, err, repo.capture(repo.worktree, false)))
 		}
 	}
 	return out, nil

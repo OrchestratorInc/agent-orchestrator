@@ -133,6 +133,8 @@ type APIDeps struct {
 	Panes controllers.PaneService
 	// CloudSuggestions relays cloud suggestions between agents and the desktop app.
 	CloudSuggestions controllers.CloudSuggestionService
+	// ResourceStops says which local agents stopped because this computer ran out of disk space or memory.
+	ResourceStops controllers.ResourceStopService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
@@ -263,6 +265,7 @@ type API struct {
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
 	cloudSuggest  *controllers.CloudSuggestionsController
+	resourceStops *controllers.ResourceStopsController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
@@ -351,6 +354,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		storage:       &controllers.StorageController{Svc: deps.Storage},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		resourceStops: &controllers.ResourceStopsController{Svc: deps.ResourceStops},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
@@ -626,6 +630,7 @@ func (a *API) Register(root chi.Router) {
 			a.storage.Register(r)
 			a.panes.Register(r)
 			a.cloudSuggest.Register(r)
+			a.resourceStops.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)

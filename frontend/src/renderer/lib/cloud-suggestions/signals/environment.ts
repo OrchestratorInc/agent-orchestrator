@@ -22,6 +22,8 @@ export interface SignalEnvironment {
 	readSystemLoad?: () => Promise<SystemLoadReading | undefined>;
 	/** Renderer: the Battery API. */
 	readBattery?: () => Promise<BatteryReading | undefined>;
+	/** Daemon: the tightest disk local agents use; absent when unread, or from a daemon that does not say. */
+	disk?: { freeBytes: number; totalBytes: number };
 	/** Daemon: the local daemon's projects with their sessions; undefined while loading. */
 	workspaces?: readonly WorkspaceSummary[];
 	/** Daemon: each local project's origin URL ("" when it has none); a project absent here is not known yet. */
@@ -42,7 +44,7 @@ export interface SignalEnvironment {
 		/** Signed out: the deployment's public free-hour offer (GET /public/free-cloud), when known. */
 		publicFreeCloud?: PublicFreeCloudOffer;
 	};
-	/** The user's switch: Suggest Orchestrator Cloud when this Mac is busy. */
+	/** Off only when the user chose "Do nothing" for when this computer is busy (Settings, General, Cloud). */
 	userEnabled: boolean;
 	/** A remote host's page is in view. */
 	remoteHostInView: boolean;

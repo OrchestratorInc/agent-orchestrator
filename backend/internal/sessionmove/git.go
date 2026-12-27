@@ -40,8 +40,8 @@ func runGit(ctx context.Context, dir string, env []string, stdin io.Reader, args
 }
 
 // runGitEndingTree is runGit whose cancellation also ends git's helpers (git-remote-http), which would hold its output open.
-func runGitEndingTree(ctx context.Context, dir string, args ...string) (string, error) {
-	return runGitCmd(ctx, dir, nil, nil, true, args...)
+func runGitEndingTree(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	return runGitCmd(ctx, dir, env, nil, true, args...)
 }
 
 func runGitCmd(ctx context.Context, dir string, env []string, stdin io.Reader, endTree bool, args ...string) (string, error) {
@@ -81,8 +81,8 @@ type Blob struct {
 // unpushedBlobs lists, among the files in commits reachable from tip that
 // origin does not have, those over limit, largest first, and the Git LFS
 // pointers, whose objects a push without the LFS hook would leave behind.
-func unpushedBlobs(ctx context.Context, dir, tip string, limit int64) ([]Blob, []string, error) {
-	out, err := runGit(ctx, dir, nil, nil, "rev-list", "--objects", tip, "--not", "--remotes=origin")
+func unpushedBlobs(ctx context.Context, dir string, env []string, tip string, limit int64) ([]Blob, []string, error) {
+	out, err := runGit(ctx, dir, env, nil, "rev-list", "--objects", tip, "--not", "--remotes=origin")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -98,7 +98,7 @@ func unpushedBlobs(ctx context.Context, dir, tip string, limit int64) ([]Blob, [
 			ids = append(ids, id)
 		}
 	}
-	sizes, err := objectSizes(ctx, dir, ids)
+	sizes, err := objectSizes(ctx, dir, env, ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -114,7 +114,7 @@ func unpushedBlobs(ctx context.Context, dir, tip string, limit int64) ([]Blob, [
 		blobs = append(blobs, Blob{Path: paths[id], Size: sizes[i]})
 	}
 	slices.SortFunc(blobs, func(a, b Blob) int { return cmp.Compare(b.Size, a.Size) })
-	contents, err := blobContents(ctx, dir, small)
+	contents, err := blobContents(ctx, dir, env, small)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -129,11 +129,11 @@ func unpushedBlobs(ctx context.Context, dir, tip string, limit int64) ([]Blob, [
 }
 
 // objectSizes returns each object's size, or -1 for anything that is not a blob.
-func objectSizes(ctx context.Context, dir string, ids []string) ([]int64, error) {
+func objectSizes(ctx context.Context, dir string, env, ids []string) ([]int64, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	out, err := runGit(ctx, dir, nil, strings.NewReader(strings.Join(ids, "\n")+"\n"),
+	out, err := runGit(ctx, dir, env, strings.NewReader(strings.Join(ids, "\n")+"\n"),
 		"cat-file", "--batch-check=%(objecttype) %(objectsize)")
 	if err != nil {
 		return nil, err
@@ -157,11 +157,11 @@ func objectSizes(ctx context.Context, dir string, ids []string) ([]int64, error)
 }
 
 // blobContents reads small blobs in one cat-file call.
-func blobContents(ctx context.Context, dir string, ids []string) (map[string][]byte, error) {
+func blobContents(ctx context.Context, dir string, env, ids []string) (map[string][]byte, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	out, err := runGit(ctx, dir, nil, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch")
+	out, err := runGit(ctx, dir, env, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch")
 	if err != nil {
 		return nil, err
 	}

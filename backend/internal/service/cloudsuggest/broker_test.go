@@ -217,6 +217,8 @@ func TestAdviceRecommends(t *testing.T) {
 		{name: "calm Mac", session: "aa-orchestrator", workers: 3},
 		{name: "memory strained, big plan", session: "aa-orchestrator", workers: 4, recommend: true, reasons: []string{ReasonMemoryHigh},
 			edit: func(r *Report) { r.Signals.Strained, r.Signals.StrainMemory = true, true }},
+		{name: "disk strained, big plan", session: "aa-orchestrator", workers: 4, recommend: true, reasons: []string{ReasonDiskLow},
+			edit: func(r *Report) { r.Signals.Strained, r.Signals.StrainDisk = true, true }},
 		{name: "memory strained, small plan", session: "aa-orchestrator", workers: 2, reasons: []string{ReasonMemoryHigh},
 			edit: func(r *Report) { r.Signals.Strained, r.Signals.StrainMemory = true, true }},
 		{name: "battery strained, one long task", session: "aa-orchestrator", workers: 0, recommend: true, reasons: []string{ReasonOnBattery},

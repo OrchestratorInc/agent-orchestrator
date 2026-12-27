@@ -14,7 +14,8 @@ signals/*  ->  readSignals()  ->  rules/*  ->  gates.ts  ->  engine.ts  ->  stor
 
 - **Signals** (`signals/`): one typed fact each, read from the main process
   (`systemLoad:read` IPC: memory, power, heat), the renderer (Battery API),
-  the daemon (sessions, projects, the lid-closed setting, agent requests),
+  the daemon (sessions, projects, free disk space, the lid-closed setting,
+  agent requests),
   the control plane (sign-in, offering, billing, `useFreeCloud`) or settings
   storage (the switch, the history). `readSignals` reads them in registry
   order, reuses a reading while it is fresh, and leaves a signal out when its
@@ -45,6 +46,14 @@ signals/*  ->  readSignals()  ->  rules/*  ->  gates.ts  ->  engine.ts  ->  stor
 
 Thresholds come from the server (`offering.cloudSuggestions`, parsed in
 `config.ts` field by field over the defaults).
+
+## Agents that already stopped
+
+An agent that stopped because the computer ran out of disk space or memory is a
+fact from the daemon (`lib/resource-stops.ts`), not a suggestion: its notice
+(`components/ResourceStopNotice.tsx`) always shows. Only its "Move to cloud"
+goes through gates (`stoppedAgentTargets` in `gates.ts`): the person's choice
+and whether the move can work, never snoozes or caps.
 
 ## Add a rule
 

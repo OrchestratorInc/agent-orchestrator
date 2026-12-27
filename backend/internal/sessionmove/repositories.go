@@ -90,14 +90,22 @@ type RepositoryState struct {
 }
 
 // InspectRepository checks that a move can carry a checkout, writing nothing to it or to origin.
-func InspectRepository(ctx context.Context, worktree string, exclude []string) (RepositoryState, error) {
+// The caller discards the state's capture when opts.Temporary is set.
+func InspectRepository(ctx context.Context, opts CaptureOptions) (_ RepositoryState, err error) {
+	worktree := opts.Worktree
 	if err := FetchOrigin(ctx, worktree); err != nil {
 		return RepositoryState{}, err
 	}
-	c, err := CaptureWorktree(ctx, CaptureOptions{Worktree: worktree, Exclude: exclude, AllowDetached: true})
+	opts.AllowDetached = true
+	c, err := CaptureWorktree(ctx, opts)
 	if err != nil {
 		return RepositoryState{}, err
 	}
+	defer func() {
+		if err != nil {
+			c.Discard()
+		}
+	}()
 	st := RepositoryState{Capture: c, WIP: c.Commit != ""}
 	// A fetch does not refresh the cached default branch.
 	if st.DefaultBranch, err = advertisedDefaultBranch(ctx, worktree); err != nil {
@@ -182,10 +190,11 @@ func OriginDefaultTip(ctx context.Context, repo string) (branch, tip string, err
 
 // CheckWorkspaceRoot refuses a workspace root that holds work, as it has no origin to travel by.
 func CheckWorkspaceRoot(ctx context.Context, worktree, branch, base string, exclude []string) error {
-	c, err := CaptureWorktree(ctx, CaptureOptions{Worktree: worktree, Exclude: exclude, AllowDetached: true})
+	c, err := CaptureWorktree(ctx, CaptureOptions{Worktree: worktree, Exclude: exclude, AllowDetached: true, Temporary: true})
 	if err != nil {
 		return err
 	}
+	defer c.Discard()
 	if len(c.Changes) > 0 {
 		paths := make([]string, 0, len(c.Changes))
 		for _, ch := range c.Changes {

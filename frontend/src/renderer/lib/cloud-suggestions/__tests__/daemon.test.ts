@@ -47,7 +47,7 @@ describe("daemon relay", () => {
 		await reportRequestOutcome("r2", "accepted");
 		expect(api.POST).toHaveBeenLastCalledWith("/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome", { params: { path: { requestId: "r2" } }, body: { outcome: "accepted" } });
 		api.PUT.mockRejectedValue(new Error("down"));
-		const report = { signals: { runningLocalSessions: 0, signedIn: false, strained: false, strainMemory: false, strainBattery: false }, config: {} as never, sessions: [] };
+		const report = { signals: { runningLocalSessions: 0, signedIn: false, strained: false, strainMemory: false, strainBattery: false, strainDisk: false }, config: {} as never, sessions: [] };
 		await expect(reportState(report)).resolves.toBeUndefined();
 		expect(api.PUT).toHaveBeenCalledWith("/api/v1/desktop/cloud-suggestions/state", { body: report });
 	});

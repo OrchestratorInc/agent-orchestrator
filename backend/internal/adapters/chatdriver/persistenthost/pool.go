@@ -10,10 +10,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentexit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -88,6 +90,8 @@ type providerPool struct {
 	next     int64
 	cleanup  sync.WaitGroup
 	closing  bool
+	// failed hears of a session closed because this host could not keep its events.
+	failed func(agentexit.Report)
 }
 
 type pooledSession struct {
@@ -100,6 +104,7 @@ type pooledSession struct {
 	queue   [][]byte
 	queued  int
 	drained chan struct{}
+	id      string
 }
 
 func newProviderPool(owner *host, dir string, d Descriptor) *providerPool {
@@ -169,7 +174,7 @@ func (p *providerPool) session(req hello) (*host, error) {
 	ctx, cancel := context.WithCancel(p.owner.ctx)
 	h := &host{ctx: ctx, token: token, pendingRequests: make(map[string]*pendingRequest), shutdown: make(chan struct{})}
 	s := &pooledSession{
-		pool: p, host: h, ready: make(chan struct{}, 1), drained: make(chan struct{}, 1),
+		id: id, pool: p, host: h, ready: make(chan struct{}, 1), drained: make(chan struct{}, 1),
 		release: func() {
 			if current, err := readDescriptor(p.dir, id); err == nil && current.Token == token {
 				_ = os.Remove(path)
@@ -220,6 +225,9 @@ func (s *pooledSession) run() {
 				s.queued -= len(frame)
 				s.pool.mu.Unlock()
 				if err := h.receive(frame); err != nil {
+					if s.pool.failed != nil {
+						s.pool.failed(agentexit.Failed(s.id, err))
+					}
 					_ = s.Close()
 					return
 				}
@@ -285,6 +293,22 @@ func (s *pooledSession) finish() {
 func (p *providerPool) stop() {
 	p.closing = true
 	p.owner.shutdownOnce.Do(func() { close(p.owner.shutdown) })
+}
+
+// liveSessionIDs names the sessions still using the provider.
+func (p *providerPool) liveSessionIDs() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var ids []string
+	for _, s := range p.sessions {
+		select {
+		case <-s.host.shutdown:
+		default:
+			ids = append(ids, s.id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func (p *providerPool) hasLiveClaudeSession() bool {

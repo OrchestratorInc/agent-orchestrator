@@ -6,6 +6,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -28,6 +30,7 @@ type SettingsService interface {
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
 	SetAccountHandoff(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetArchiveOnMerge(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetCloudOffload(ctx context.Context, change settingssvc.CloudOffloadChange) (settingssvc.Snapshot, error)
 	ChatHarnesses(candidates []domain.AgentHarness) []domain.AgentHarness
 	Offering() settingssvc.Offering
 }
@@ -73,6 +76,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
+	r.Patch("/settings/cloud-offload", c.setCloudOffload)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
 	r.Put("/settings/standalone-default", c.setStandaloneDefault)
 }
@@ -501,6 +505,45 @@ func (c *SettingsController) setArchiveOnMerge(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
+func (c *SettingsController) setCloudOffload(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/cloud-offload")
+		return
+	}
+	var req UpdateCloudOffloadRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	source := req.Source
+	if source != settingssvc.CloudOffloadSourceApp && source != settingssvc.CloudOffloadSourceCLI {
+		source = settingssvc.CloudOffloadSourceOther
+	}
+	snapshot, err := c.Svc.SetCloudOffload(r.Context(), settingssvc.CloudOffloadChange{
+		Enabled:         req.Enabled,
+		MaxWorkers:      req.MaxCloudWorkers,
+		ClearMaxWorkers: req.clearMaxCloudWorkers,
+		FromAgent:       fromAgent(r) || r.Header.Get(caller.AgentHeader) != "" || access.CallerFrom(r.Context()).Kind == access.CallerToken,
+		Source:          source,
+	})
+	if errors.Is(err, settingssvc.ErrCloudOffloadUnsupported) {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/cloud-offload")
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func cloudOffloadSettings(value settingssvc.CloudOffload) CloudOffloadSettings {
+	out := CloudOffloadSettings{Enabled: value.Enabled}
+	if value.MaxWorkers > 0 {
+		out.MaxCloudWorkers = &value.MaxWorkers
+	}
+	return out
+}
+
 func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsResponse {
 	// Reported so the client can warn that choosing chat narrows which agents are
 	// available, instead of letting the user discover it at spawn time.
@@ -534,6 +577,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		CloudEnabled:         offering.CloudEnabled(),
 		AccountHandoff:       snapshot.AccountHandoff,
 		ArchiveOnMerge:       snapshot.ArchiveOnMerge,
+		CloudOffload:         cloudOffloadSettings(snapshot.CloudOffload),
 		CloudControlPlaneURL: offering.CloudControlPlaneURL,
 		TrackerIntakeEnabled: offering.TrackerIntakeEnabled,
 	}

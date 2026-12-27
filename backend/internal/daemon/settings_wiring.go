@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -45,6 +46,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		AccountHandoff:            row.AccountHandoff,
 		ArchiveOnMerge:            row.ArchiveOnMerge,
 		StandaloneDefault:         row.StandaloneDefault,
+		CloudOffload:              settingssvc.CloudOffload{Enabled: row.CloudOffload, MaxWorkers: row.CloudOffloadMaxWorkers},
 		UpdatedAt:                 row.UpdatedAt,
 	}, nil
 }
@@ -75,6 +77,10 @@ func (s settingsStore) SetCommitAttribution(ctx context.Context, enabled bool, n
 
 func (s settingsStore) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetArchiveOnMerge(ctx, enabled, now)
+}
+
+func (s settingsStore) SetCloudOffload(ctx context.Context, enabled bool, maxWorkers int, now time.Time) error {
+	return s.store.SetCloudOffload(ctx, enabled, maxWorkers, now)
 }
 
 func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {
@@ -125,3 +131,21 @@ func (s settingsStore) SetStandaloneDefault(ctx context.Context, value domain.St
 // The session manager reads default models through its SessionModeDefaults,
 // which is the settings service; this keeps that optional reader wired.
 var _ sessionmanager.SavedModelDefaults = (*settingssvc.Service)(nil)
+
+// emitCloudOffloadChanged reports a saved cloud offload change: on or off, the limit, and where it was made.
+func emitCloudOffloadChanged(sink ports.EventSink, value settingssvc.CloudOffload, source string) {
+	if sink == nil {
+		return
+	}
+	sink.Emit(context.Background(), ports.TelemetryEvent{
+		Name:       "ao.orchestrators.cloud_offload_changed",
+		Source:     "daemon",
+		OccurredAt: time.Now().UTC(),
+		Level:      ports.TelemetryLevelInfo,
+		Payload: map[string]any{
+			"enabled":           value.Enabled,
+			"max_cloud_workers": value.MaxWorkers,
+			"source":            source,
+		},
+	})
+}

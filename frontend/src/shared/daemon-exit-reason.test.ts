@@ -11,6 +11,7 @@ describe("daemonExitReason", () => {
 		expect(daemonExitReason(`${logs}daemon working directory: create /Users/me/.ao: permission denied`, 1)).toBe("working_dir_failed");
 		expect(daemonExitReason(`${logs}listen tcp 127.0.0.1:3001: bind: address already in use`, 1)).toBe("port_in_use");
 		expect(daemonExitReason(`${logs}write /Users/me/.ao/ao.db-wal: no space left on device`, 1)).toBe("disk_full");
+		expect(daemonExitReason(`${logs}open store: migrate: database or disk is full (13)`, 1)).toBe("disk_full");
 		expect(daemonExitReason(`${logs}open /Users/me/.ao/token: operation not permitted`, 1)).toBe("permission_denied");
 		expect(daemonExitReason(`${logs}listen tcp 127.0.0.1:80: bind: permission denied`, 1)).toBe("permission_denied");
 	});

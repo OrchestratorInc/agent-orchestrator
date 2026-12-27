@@ -55,6 +55,15 @@ describe("DaemonFailureBanner", () => {
 		expect(screen.getByText("open store: database schema is newer than this AO build")).toBeInTheDocument();
 	});
 
+	it("says the disk is full instead of an exit code, and offers the restart", () => {
+		render(<DaemonFailureBanner status={{ state: "stopped", code: "exited", message: "Daemon exited with code 1", exitCode: 1, exitReason: "disk_full" }} />);
+
+		expect(screen.getByRole("alert")).toHaveTextContent(/is out of disk space/);
+		expect(screen.getByRole("alert")).toHaveTextContent("Free up space, then restart the daemon.");
+		expect(screen.getByRole("alert")).not.toHaveTextContent("code 1");
+		expect(screen.getByRole("button", { name: "Restart daemon" })).toBeInTheDocument();
+	});
+
 	it("resets copy feedback when failure details change", async () => {
 		const { rerender } = render(
 			<DaemonFailureBanner status={{ state: "stopped", code: "exited", details: "first failure" }} />,

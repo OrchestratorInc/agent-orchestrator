@@ -4,7 +4,6 @@
 import type { TFunction } from "i18next";
 import { formatMoney } from "../cloud-billing-format";
 import { freeCloudRunning } from "../cloud-free";
-import { AGENT_REQUESTED } from "./rules/agent-requested";
 import { LID_CLOSED } from "./rules/lid-closed";
 import { LONG_TASK_LOW_BATTERY } from "./rules/long-task-low-battery";
 import { PARALLEL_SESSIONS } from "./rules/parallel-sessions";
@@ -44,14 +43,6 @@ export function priceLine(entitlement: EntitlementSignal | undefined, t: TFuncti
 	}
 	if (!plan) return "";
 	return offer?.trialDays ? t("cloudSuggest.price.trialThenPlan", { days: offer.trialDays, plan }) : plan;
-}
-
-function strainReason(suggestion: CloudSuggestion, t: TFunction, mac: boolean): string {
-	const { memoryUsedPct, onBattery } = suggestion.reason;
-	if (memoryUsedPct !== undefined && onBattery) return mac ? t("cloudSuggest.reason.memoryAndBattery.mac", { pct: memoryUsedPct }) : t("cloudSuggest.reason.memoryAndBattery.other", { pct: memoryUsedPct });
-	if (memoryUsedPct !== undefined) return mac ? t("cloudSuggest.reason.memory.mac", { pct: memoryUsedPct }) : t("cloudSuggest.reason.memory.other", { pct: memoryUsedPct });
-	if (onBattery) return mac ? t("cloudSuggest.reason.battery.mac") : t("cloudSuggest.reason.battery.other");
-	return "";
 }
 
 /**
@@ -98,13 +89,10 @@ export function suggestionCopy(
 			};
 		default: {
 			const single = count === 1 && suggestion.subjectSessionId !== undefined && suggestion.targetSessionIds[0] === suggestion.subjectSessionId;
-			const strain = strainReason(suggestion, t, mac);
-			const agent = suggestion.ruleId === AGENT_REQUESTED ? suggestion.reason.agentText ?? "" : "";
-			const lead = suggestion.ruleId === AGENT_REQUESTED ? agent || strain : strain;
-			const benefit = single ? t("cloudSuggest.plan.benefitOne") : t("cloudSuggest.plan.benefit");
 			return {
 				title: single ? t("cloudSuggest.plan.titleOne") : t("cloudSuggest.plan.title", { count }),
-				reason: lead ? `${lead} ${benefit}` : benefit,
+				// The question and the price say it all: no reason line.
+				reason: "",
 				price,
 				// The title already says how many.
 				accept: single ? t("cloudSuggest.continueInCloud") : t("cloudSuggest.plan.accept"),

@@ -7,6 +7,7 @@ import type { SignalEnvironment, SignalProvider } from "./environment";
 import { agentRequestsSignal, historySignal, remoteHostSignal, userEnabledSignal } from "./misc";
 import { cloudAccountSignal } from "./cloud-account";
 import { configSignal } from "./config";
+import { diskSignal } from "./disk";
 import { entitlementSignal } from "./entitlement";
 import { lidClosedSignal } from "./lid-closed";
 import { memorySignal } from "./memory";
@@ -26,6 +27,7 @@ export const SIGNAL_PROVIDERS: readonly SignalProvider[] = [
 	remoteHostSignal,
 	agentRequestsSignal,
 	memorySignal,
+	diskSignal,
 	powerSignal,
 	thermalSignal,
 	lidClosedSignal,
