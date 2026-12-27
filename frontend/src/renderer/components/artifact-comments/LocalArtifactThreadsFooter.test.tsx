@@ -22,9 +22,9 @@ const render = ((ui: ReactElement, options?: Parameters<typeof baseRender>[1]) =
 const key = artifactCommentsKey("sess-1", "plan.md");
 const owner = { sessionId: "sess-1", path: "plan.md", name: "plan.md" };
 
-function Footer({ canSend, onSent, send }: { canSend?: boolean; onSent?: () => void; send?: (message: string) => Promise<void> }) {
+function Footer({ canSend, linked, onSent, send }: { canSend?: boolean; linked?: LocalArtifactThread; onSent?: () => void; send?: (message: string) => Promise<void> }) {
 	const queue = useArtifactCommentQueue({ canSend, name: "plan.md", onSent, path: "plan.md", sendMessage: send, sessionId: "sess-1" });
-	return <TooltipProvider><LocalArtifactThreadsFooter queue={queue} /></TooltipProvider>;
+	return <TooltipProvider><LocalArtifactThreadsFooter queue={linked ? { ...queue, threads: [linked] } : queue} /></TooltipProvider>;
 }
 
 function WideFooter({ path }: { path: string }) {
@@ -150,6 +150,32 @@ describe("LocalArtifactThreadsFooter", () => {
 		await userEvent.click(sendOne());
 		expect(send.mock.calls[2]![0]).toContain("Use sentence case");
 		expect(send.mock.calls[2]![0]).not.toContain("Check the date");
+	});
+
+	it.each([false, true])("tracks toolbar delivery through a move with an intervening reply=%s", async (reply) => {
+		const store = useArtifactCommentsStore.getState();
+		const id = store.addThread(key, owner, { place: { kind: "file" }, body: "Title" });
+		const delivery = Promise.withResolvers<void>();
+		const send = vi.fn((_message: string) => delivery.promise);
+		const view = render(<Footer send={send} />);
+		await userEvent.click(screen.getByRole("button", { name: "Send 1 in chat" }));
+		const moved: LocalArtifactThread = {
+			id: `link-${id}`, place: { kind: "file" }, createdAt: "",
+			comments: [{ id: "c1", body: "Title", author: "Me", createdAt: "" }],
+		};
+		if (reply) moved.comments.push({ id: "c2", body: "Also update the date", author: "Sam", createdAt: "" });
+		act(() => {
+			store.moveThreadToLink(key, id, moved);
+			store.syncSharedNotes(key, [moved], true);
+		});
+		await act(async () => delivery.resolve());
+		expect(send).toHaveBeenCalledOnce();
+		expect(useArtifactCommentsStore.getState().pending[key]?.comments ?? []).toEqual([]);
+		view.unmount();
+		render(<Footer send={send} linked={moved} />);
+		const action = screen.queryByRole("button", { name: "Send 1 in chat" });
+		if (reply) expect(action).toBeEnabled();
+		else expect(action).toBeNull();
 	});
 
 	it("leaves a reply added during delivery available for the next toolbar send", async () => {
