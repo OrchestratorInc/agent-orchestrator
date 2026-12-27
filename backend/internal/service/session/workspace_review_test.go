@@ -162,8 +162,13 @@ func TestWorkspaceFileRevisionRepresentsAbsentUntrackedBeforeSide(t *testing.T) 
 
 func TestGetWorkspaceDiffsBatchesPathsAndHonorsWhitespace(t *testing.T) {
 	repo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, repo, "notes.txt", "top\n\nold\n\nbottom\n")
+	runGit(t, repo, "add", "notes.txt")
+	runGit(t, repo, "commit", "-m", "add notes")
+	runGit(t, repo, "config", "diff.suppressBlankEmpty", "true")
 	writeWorkspaceFile(t, repo, "README.md", "goodbye\n")
 	writeWorkspaceFile(t, repo, "src/app.go", "package main\n\nfunc main() {}\n")
+	writeWorkspaceFile(t, repo, "notes.txt", "top\n\nnew\n\nbottom\n")
 	svc := workspaceReviewService(t, repo)
 	files, err := svc.ListWorkspaceFiles(context.Background(), "ao-1")
 	if err != nil {
@@ -171,20 +176,47 @@ func TestGetWorkspaceDiffsBatchesPathsAndHonorsWhitespace(t *testing.T) {
 	}
 
 	got, err := svc.GetWorkspaceDiffs(context.Background(), "ao-1", WorkspaceDiffInput{
-		Scope: WorkspaceDiffCombined, Paths: []string{"README.md", "src/app.go"}, ContextLines: 3,
+		Scope: WorkspaceDiffCombined, Paths: []string{"README.md", "src/app.go", "notes.txt"}, ContextLines: 3,
 		IgnoreWhitespace: true, WorkspaceVersion: files.WorkspaceVersion,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Groups) != 1 || len(got.Groups[0].IncludedPaths) != 2 {
+	if len(got.Groups) != 1 || len(got.Groups[0].IncludedPaths) != 3 {
 		t.Fatalf("groups = %#v", got.Groups)
 	}
-	if !strings.Contains(got.Groups[0].Patch, "README.md") || !strings.Contains(got.Groups[0].Patch, "src/app.go") {
-		t.Fatalf("patch did not contain both files:\n%s", got.Groups[0].Patch)
+	if !strings.Contains(got.Groups[0].Patch, "README.md") || !strings.Contains(got.Groups[0].Patch, "src/app.go") || !strings.Contains(got.Groups[0].Patch, "notes.txt") {
+		t.Fatalf("patch did not contain all files:\n%s", got.Groups[0].Patch)
 	}
 	if got.WorkspaceVersion != files.WorkspaceVersion {
 		t.Fatalf("workspace version = %q, want %q", got.WorkspaceVersion, files.WorkspaceVersion)
+	}
+
+	detail, err := svc.GetWorkspaceFile(context.Background(), "ao-1", "notes.txt", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, patch := range map[string]string{
+		"individual": detail.Diff,
+		"batched":    got.Groups[0].Patch,
+	} {
+		if !strings.Contains(patch, "\n \n-old\n+new\n \n") {
+			t.Fatalf("%s patch lost single-space blank context lines:\n%s", name, patch)
+		}
+		inHunk := false
+		for _, line := range strings.Split(strings.TrimSuffix(patch, "\n"), "\n") {
+			if strings.HasPrefix(line, "diff --git ") {
+				inHunk = false
+				continue
+			}
+			if strings.HasPrefix(line, "@@ ") {
+				inHunk = true
+				continue
+			}
+			if inHunk && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "-") && !strings.HasPrefix(line, `\`) {
+				t.Fatalf("%s patch has invalid hunk line %q:\n%s", name, line, patch)
+			}
+		}
 	}
 }
 

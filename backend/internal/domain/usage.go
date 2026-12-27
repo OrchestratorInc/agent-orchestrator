@@ -305,6 +305,7 @@ type LegacyUsageEvent struct {
 // made from the same fenced pricing snapshot.
 type LegacyUsageRepair struct {
 	Candidate               LegacyUsageEvent
+	RepairedModelID         string
 	ExpectedFileIdentity    string
 	ExpectedByteOffset      int64
 	ExpectedParserStateJSON string

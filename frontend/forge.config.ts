@@ -1,10 +1,7 @@
 import type { ForgeConfig } from "@electron-forge/shared-types";
-import { AutoUnpackNativesPlugin } from "@electron-forge/plugin-auto-unpack-natives";
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
-import { rebuild } from "@electron/rebuild";
-import electronPackage from "electron/package.json";
 import appPackage from "./package.json";
 import MakerNSIS from "./makers/maker-nsis";
 import MakerDMG, { isSigningConfigured, sealDmg, verifyDmg, verifyMacArtifact } from "./makers/maker-dmg";
@@ -12,9 +9,7 @@ import { machoHasX86_64Slice } from "./makers/macho-archs";
 import MakerAppImage from "./makers/maker-appimage";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
 import { assertPackagingNode } from "./scripts/packaging-node-guard.mjs";
 import { resolveBrowserEngine } from "./scripts/resolve-browser-engine.mjs";
@@ -57,9 +52,6 @@ const SESSION_PROTOCOL = {
 };
 const SESSION_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao";
 const PACKAGED_EXTERNAL_DEPENDENCIES = [
-	"/node_modules/better-sqlite3",
-	"/node_modules/bindings",
-	"/node_modules/file-uri-to-path",
 	"/node_modules/quickjs-emscripten-core",
 	"/node_modules/@jitl",
 ];
@@ -205,20 +197,6 @@ function ignoreFromVitePackage(file: string): boolean {
 	return false;
 }
 
-async function prepareNativeDependencies(platform: NodeJS.Platform, arch: string): Promise<void> {
-	// Rebuild in the source tree, where prebuild-install and its helper packages
-	// are available. The Vite package intentionally carries only the resulting
-	// native runtime, not the install-time download toolchain.
-	await rebuild({
-		buildPath: process.cwd(),
-		electronVersion: electronPackage.version,
-		platform,
-		arch,
-		onlyModules: ["better-sqlite3"],
-		force: true,
-	});
-}
-
 // Packager app name. It sets the bundle filename ("<name>.app"), which the
 // installed path, updater, and `ao start` keep using, so it is not the label
 // people see in Finder.
@@ -291,7 +269,6 @@ export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
 		// macOS 26+ Liquid Glass app icon (CFBundleIconName below), precompiled
 		// from assets/brand/AO.icon by scripts/generate-brand-assets.swift.
 		...(platform === "darwin" ? ["assets/Assets.car"] : []),
-		...(platform === "darwin" || platform === "linux" ? ["tmux"] : []),
 		"assets/icon.png",
 		"assets/icon.ico",
 		"assets/trayIconTemplate.png",
@@ -299,6 +276,8 @@ export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
 		"assets/trayAwakeIconTemplate.png",
 		"assets/trayAwakeIconTemplate@2x.png",
 		"assets/trayAwakeIcon.LICENSE",
+		// MPL-2.0 code in the presentation viewer: its notice and where its source is.
+		"assets/mtx-decompressor.LICENSE",
 		"app-update.yml",
 	];
 }
@@ -359,14 +338,13 @@ const config: ForgeConfig = {
 		// Unpack the QuickJS REPL worker entry and its WASM runtime packages so
 		// Node's worker_threads (which bypasses Electron's main-process asar fs
 		// patch) can load browser-repl-worker.js and emscripten-module.wasm.
-		// AutoUnpackNativesPlugin composes its *.node unpack glob onto this.
 		asar: {
 			unpack: "browser-repl-worker.js",
 			unpackDir: "{node_modules/quickjs-emscripten-core,node_modules/@jitl}",
 		},
-		// The Vite plugin normally packages only .vite. better-sqlite3 and
-		// quickjs-emscripten-core + @jitl stay external so Electron can load
-		// native/WASM binaries directly from node_modules.
+		// The Vite plugin normally packages only .vite. quickjs-emscripten-core
+		// and @jitl stay external so Electron can load their WASM binaries
+		// directly from node_modules.
 		ignore: ignoreFromVitePackage,
 		appBundleId: "dev.agent-orchestrator.desktop",
 		name: PACKAGER_NAME,
@@ -445,7 +423,6 @@ const config: ForgeConfig = {
 		// and macOS reports the app as "damaged". owner/repo are baked from
 		// AO_RELEASE_REPO at build time.
 		prePackage: async (_forgeConfig, platform, arch) => {
-			await prepareNativeDependencies(platform as NodeJS.Platform, arch);
 			if (platform === "darwin") {
 				if (process.env.AO_MAC_HELPERS_CACHED !== "1" || !macHelpersPresent(arch)) {
 					await Promise.all([
@@ -466,17 +443,6 @@ const config: ForgeConfig = {
 			writeFileSync("app-update.yml", yml);
 		},
 		packageAfterPrune: async (_forgeConfig, buildPath) => {
-			const nativeModule = path.join(
-				buildPath,
-				"node_modules",
-				"better-sqlite3",
-				"build",
-				"Release",
-				"better_sqlite3.node",
-			);
-			if (!existsSync(nativeModule)) {
-				throw new Error("Packaged app is missing the better-sqlite3 native runtime");
-			}
 			const requirePrivateEngine =
 				existsSync(path.join(process.cwd(), "node_modules", "@orchestratorinc", "browser-engine")) ||
 				process.env.AO_REQUIRE_PRIVATE_BROWSER_ENGINE === "1";
@@ -485,7 +451,7 @@ const config: ForgeConfig = {
 		},
 		// Assert the native resource survived Electron Packager's copy/asar/sign
 		// pipeline. A source build succeeding is not enough: a missing extraResource
-		// would otherwise publish an app that silently fell back to machine tmux.
+		// would otherwise publish an app that breaks only when it is used.
 		postPackage: async (_forgeConfig, packageResult) => {
 			if (packageResult.platform !== "darwin" && packageResult.platform !== "linux") return;
 			for (const outputPath of packageResult.outputPaths) {
@@ -504,26 +470,6 @@ const config: ForgeConfig = {
 					if (!existsSync(cloudflared)) throw new Error(`packaged cloudflared missing from ${cloudflared}`);
 					const cloudflaredVersion = spawnSync(cloudflared, ["--version"], { encoding: "utf8", timeout: 10_000 });
 					if (cloudflaredVersion.status !== 0) throw new Error(`packaged cloudflared failed to run at ${cloudflared}: ${cloudflaredVersion.error?.message || cloudflaredVersion.stderr}`);
-				}
-				const binary = path.join(resourcesPath, "tmux", "bin", "tmux");
-				if (!existsSync(binary)) throw new Error(`packaged tmux missing from ${binary}`);
-				const version = spawnSync(binary, ["-V"], { encoding: "utf8" });
-				if (version.status !== 0 || version.stdout.trim() !== `tmux ${BUNDLED_TMUX_VERSION}`) {
-					throw new Error(`packaged tmux failed verification at ${binary}: ${version.stderr || version.stdout}`);
-				}
-				const socket = path.join(tmpdir(), `ao-tmux-smoke-${process.pid}.sock`);
-				const smoke = spawnSync(binary, ["-S", socket, "-f", "/dev/null", "new-session", "-d", "true"], {
-					encoding: "utf8",
-					timeout: 5_000,
-				});
-				try {
-					if (smoke.error || smoke.status !== 0) {
-						const detail = smoke.error?.message || smoke.stderr || smoke.stdout;
-						throw new Error(`packaged tmux could not create a session at ${binary}: ${detail}`);
-					}
-				} finally {
-					spawnSync(binary, ["-S", socket, "kill-server"], { stdio: "ignore" });
-					rmSync(socket, { force: true });
 				}
 			}
 		},
@@ -679,7 +625,6 @@ const config: ForgeConfig = {
 		},
 	],
 	plugins: [
-		new AutoUnpackNativesPlugin({}),
 		new VitePlugin({
 			build: [
 				{ entry: "src/main.ts", config: "vite.main.config.ts", target: "main" },

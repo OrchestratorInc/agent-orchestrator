@@ -504,7 +504,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
           return "outside-agent-tabs";
         }
         managed.explicitViewportTabs.delete(targetId);
-        agentBrowserTargets(liveSession).closeTarget(targetId);
+        void agentBrowserTargets(liveSession).closeTarget(targetId);
         forgetAgentTab(liveSession, targetId);
         liveSession.snapshotDeltaBaseline = undefined;
         return "closed";

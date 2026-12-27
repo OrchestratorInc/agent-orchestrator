@@ -24,10 +24,10 @@ const rollupOutput = {
 	...(hasPrivateBrowserEngine && sentry.sourcemap ? { sourcemapExcludeSources: true } : {}),
 };
 
-// better-sqlite3 is a native module rebuilt for Electron by Forge, and
+// Keep node:sqlite external so Electron loads its built-in SQLite module at runtime.
 // quickjs-emscripten-core / @jitl/quickjs-wasmfile-release-sync load Emscripten
-// .wasm binaries beside their CJS modules. Keep both out of Vite's bundle so
-// dev and packaged apps load them directly from node_modules (unpacked outside
+// .wasm binaries beside their CJS modules. Keep them out of the bundle too, so dev
+// and packaged apps load them directly from node_modules (unpacked outside
 // app.asar for worker_threads).
 export default defineConfig({
 	resolve: {
@@ -45,7 +45,7 @@ export default defineConfig({
 		sourcemap: sentry.sourcemap,
 		rollupOptions: {
 			external: [
-				"better-sqlite3",
+				"node:sqlite",
 				"quickjs-emscripten-core",
 				/^@jitl\/quickjs-/,
 			],

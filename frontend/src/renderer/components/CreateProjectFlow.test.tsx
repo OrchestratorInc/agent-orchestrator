@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps, type ReactNode } from "react";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } from "./CreateProjectFlow";
 import { useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
@@ -87,13 +87,11 @@ vi.mock("../lib/host-clients", () => {
 const githubDaemonMocks = vi.hoisted(() => ({
 	getGitHubStatus: vi.fn().mockResolvedValue({ connected: false }),
 	listGitHubRepos: vi.fn().mockResolvedValue({ repos: [] }),
-	saveGitHubPAT: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../lib/github-daemon", () => ({
 	getGitHubStatus: githubDaemonMocks.getGitHubStatus,
 	listGitHubRepos: githubDaemonMocks.listGitHubRepos,
-	saveGitHubPAT: githubDaemonMocks.saveGitHubPAT,
 	isGitHubAuthInvalidError: (error: unknown) =>
 		typeof error === "object" && error !== null && "code" in error && error.code === "GITHUB_AUTH_INVALID",
 }));
@@ -413,6 +411,28 @@ function projectValidation(
 	};
 }
 
+function useTimedUser(fakeInterval = false) {
+	vi.useFakeTimers({
+		shouldAdvanceTime: true,
+		toFake: fakeInterval
+			? ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "Date"]
+			: ["setTimeout", "clearTimeout", "Date"],
+	});
+	return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+}
+
+afterEach(() => {
+	if (!vi.isFakeTimers()) return;
+	try {
+		cleanup();
+		for (let i = 0; i < 10 && vi.getTimerCount() > 0; i++) {
+			vi.runOnlyPendingTimers();
+		}
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 beforeEach(() => {
 	settingsMocks.trackerIntakeEnabled = true;
 	settingsMocks.isLoading = false;
@@ -475,7 +495,6 @@ beforeEach(() => {
 	cloudMocks.getCoderTemplateParameters.mockReset().mockResolvedValue({ parameters: [] });
 	githubDaemonMocks.getGitHubStatus.mockReset().mockResolvedValue({ connected: false });
 	githubDaemonMocks.listGitHubRepos.mockReset().mockResolvedValue({ repos: [] });
-	githubDaemonMocks.saveGitHubPAT.mockReset().mockResolvedValue(undefined);
 	cloudMocks.signIn.mockReset();
 	window.localStorage.clear();
 	useUiStore.setState({ globalToast: null, globalToasts: [], projectCreationPending: false, autoStartOrchestratorProjectIds: new Set() });
@@ -963,7 +982,7 @@ describe("CreateProjectFlow droppedPath", () => {
 	});
 
 	it("automatically retries a temporary registration failure", async () => {
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		const create = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue(undefined);
 		apiMocks.POST.mockImplementation(async (path: string) => path === "/api/v1/projects/clone/prepare"
 			? { data: { path: "/repo/empty-repository", remoteUrl: "file:///source/empty-repository.git", preparationId: "prep-retry" } }
@@ -972,7 +991,9 @@ describe("CreateProjectFlow droppedPath", () => {
 		await openSource(user, "Import a repo");
 		fireEvent.click(await screen.findByText("Continue clone"));
 		fireEvent.click(await screen.findByText("Submit setup"));
-		await waitFor(() => expect(create).toHaveBeenCalledTimes(2), { timeout: 5000 });
+		await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
 		expect(apiMocks.POST.mock.calls.filter(([path]) => path === "/api/v1/projects/clone/prepare")).toHaveLength(1);
 	});
 
@@ -1608,7 +1629,7 @@ describe("CreateProjectFlow project import validation", () => {
 	});
 
 	it("checks repository availability again when the repository name changes", async () => {
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
 		bridgeMocks.checkGitHubRepositoryAvailability
 			.mockResolvedValueOnce({ available: false, message: "Repository name is already in use for this owner." })
@@ -1627,10 +1648,12 @@ describe("CreateProjectFlow project import validation", () => {
 
 		await openSource(user, "Open a local folder");
 
+		const repoNameInput = await screen.findByLabelText("Repository name");
+		await act(() => vi.advanceTimersByTimeAsync(250));
 		expect(await screen.findByText("Repository name is already in use for this owner.")).toBeInTheDocument();
-		const repoNameInput = screen.getByLabelText("Repository name");
 		await user.clear(repoNameInput);
 		await user.type(repoNameInput, "project-new");
+		await act(() => vi.advanceTimersByTimeAsync(250));
 
 		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenLastCalledWith({ owner: "username", name: "project-new" }));
 		expect(screen.getByText("project")).toBeInTheDocument();
@@ -2771,7 +2794,7 @@ describe("CreateProjectFlow project import validation", () => {
 		bridgeMocks.openExternal.mockImplementation(async () => {
 			readsAfterBrowser = 0;
 		});
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 
@@ -2783,13 +2806,14 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.click(authorize);
 		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"));
 		expect(await screen.findByText("Authorize GitHub in the browser, then return here.")).toBeInTheDocument();
-		await waitFor(
-			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
-			{ timeout: 12_000 },
-		);
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		for (let i = 0; i < 3; i++) {
+			await act(() => vi.advanceTimersByTimeAsync(2_500));
+		}
+		await waitFor(() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()));
 		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
-		expect(await screen.findByRole("button", { name: "Reconnect GitHub" }, { timeout: 4000 })).toBeInTheDocument();
-	}, 20_000);
+		expect(await screen.findByRole("button", { name: "Reconnect GitHub" })).toBeInTheDocument();
+	});
 
 	it("turns the connect card into Authorize GitHub when the only connection waits on the authorization", async () => {
 		cloudMocks.cloudEnabled = true;
@@ -2862,18 +2886,19 @@ describe("CreateProjectFlow project import validation", () => {
 				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
 			page: { hasMore: false },
 		});
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 
 		await user.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
 		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"));
-		await waitFor(
-			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
-			{ timeout: 12_000 },
-		);
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		for (let i = 0; i < 3; i++) {
+			await act(() => vi.advanceTimersByTimeAsync(2_500));
+		}
+		await waitFor(() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()));
 		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
-	}, 20_000);
+	});
 
 	it("retries a failed read after starting, then ends on the connection that was authorized", async () => {
 		cloudMocks.cloudEnabled = true;
@@ -2912,25 +2937,24 @@ describe("CreateProjectFlow project import validation", () => {
 				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
 			page: { hasMore: false },
 		});
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 
 		await user.click(await screen.findByRole("button", { name: "Reconnect GitHub" }));
+		await waitFor(() => expect(cloudMocks.startGitHubInstallation).toHaveBeenCalled());
+		await act(() => vi.advanceTimersByTimeAsync(0));
 		// When the connect read itself gets the 503 (not a background refetch), it waits
-		// 1s before retrying, so the browser opens just past waitFor's 1s default.
-		await waitFor(
-			() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"),
-			{ timeout: 5_000 },
-		);
-		await waitFor(
-			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()),
-			{ timeout: 12_000 },
-		);
+		// 1s before retrying.
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://github.com/login/oauth/authorize?client_id=ao"));
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		await act(() => vi.advanceTimersByTimeAsync(2_500));
+		await waitFor(() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-2", expect.anything()));
 		expect(readsBeforeBrowser).toBe(2);
 		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalledWith("org-1", "inst-1", expect.anything());
 		expect(screen.queryByText("AO Cloud ran into a problem. Retry in a moment.")).not.toBeInTheDocument();
-	}, 20_000);
+	});
 
 	it("stops without opening the browser when the read after starting keeps failing", async () => {
 		cloudMocks.cloudEnabled = true;
@@ -2953,16 +2977,20 @@ describe("CreateProjectFlow project import validation", () => {
 				defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
 			page: { hasMore: false },
 		});
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 
 		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
 		await user.click(screen.getByRole("button", { name: "Connect more repositories" }));
-		expect(await screen.findByText("AO Cloud ran into a problem. Retry in a moment.", undefined, { timeout: 8_000 })).toBeInTheDocument();
+		await waitFor(() => expect(cloudMocks.startGitHubInstallation).toHaveBeenCalled());
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		expect(await screen.findByText("AO Cloud ran into a problem. Retry in a moment.")).toBeInTheDocument();
 		expect(bridgeMocks.openExternal).not.toHaveBeenCalled();
 		expect(cloudMocks.syncGitHubInstallation).not.toHaveBeenCalled();
-	}, 15_000);
+	});
 
 	it("shows repositories from every GitHub App page in the picker", async () => {
 		cloudMocks.cloudEnabled = true;
@@ -3077,26 +3105,26 @@ describe("CreateProjectFlow project import validation", () => {
 			items: [{ githubRepositoryId: "repo-1", name: "app", fullName: "acme/app", htmlUrl: "https://github.com/acme/app", cloneUrl: "https://github.com/acme/app.git", defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, isDisabled: false }],
 			page: { hasMore: false },
 		});
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		const connect = await screen.findByRole("button", { name: /^Connect repository/ });
 		await user.click(connect);
+		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalled());
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		// The first poll happens after the 2.5s sleep.
+		await act(() => vi.advanceTimersByTimeAsync(2_500));
 
-		// The first poll happens after the 2.5s sleep, so allow for it.
-		await waitFor(
-			() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-1", expect.anything()),
-			{ timeout: 4000 },
-		);
+		await waitFor(() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-1", expect.anything()));
 		expect(cloudMocks.listGitHubRepositories).not.toHaveBeenCalled();
 		expect(screen.queryByRole("button", { name: "Configure repositories" })).not.toBeInTheDocument();
 
 		await act(async () => resolveSync({ installation: { ...pendingInstallation, syncStatus: "ready" } }));
-		expect(await screen.findByRole("combobox", { name: "Select a repository" }, { timeout: 4000 })).toBeInTheDocument();
+		expect(await screen.findByRole("combobox", { name: "Select a repository" })).toBeInTheDocument();
 		await user.click(screen.getByRole("combobox", { name: "Select a repository" }));
 		expect(screen.getByRole("option", { name: /acme\/app/ })).toBeInTheDocument();
-	}, 10_000);
+	});
 
 	it("does not expose an empty repository picker while a mounted installation is still syncing", async () => {
 		cloudMocks.cloudEnabled = true;
@@ -3113,17 +3141,18 @@ describe("CreateProjectFlow project import validation", () => {
 			page: { hasMore: false },
 		});
 
-		const user = userEvent.setup();
+		const user = useTimedUser(true);
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 
 		expect((await screen.findAllByText("Loading repositories...")).length).toBeGreaterThan(0);
 		expect(cloudMocks.listGitHubRepositories).not.toHaveBeenCalled();
 		expect(screen.queryByRole("button", { name: "Configure repositories" })).not.toBeInTheDocument();
-		await waitFor(() => expect(cloudMocks.listGitHubRepositories).toHaveBeenCalled(), { timeout: 4000 });
+		await act(() => vi.advanceTimersByTimeAsync(2_500));
+		await waitFor(() => expect(cloudMocks.listGitHubRepositories).toHaveBeenCalled());
 		await user.click(screen.getByRole("combobox", { name: "Select a repository" }));
 		expect(await screen.findByRole("option", { name: /acme\/app/ })).toBeInTheDocument();
-	}, 10_000);
+	});
 
 	it("offers repository sync retry for a failed installation loaded on mount", async () => {
 		cloudMocks.cloudEnabled = true;
@@ -3214,18 +3243,21 @@ describe("CreateProjectFlow project import validation", () => {
 			.mockResolvedValue({ installations: [installation] });
 		cloudMocks.syncGitHubInstallation.mockRejectedValueOnce(new Error("GitHub repository sync failed"));
 
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		await user.click(await screen.findByRole("button", { name: /^Connect repository/ }));
+		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalled());
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		await act(() => vi.advanceTimersByTimeAsync(2_500));
 
-		expect(await screen.findByRole("alert", {}, { timeout: 4000 })).toHaveTextContent("GitHub repository sync failed");
+		expect(await screen.findByRole("alert")).toHaveTextContent("GitHub repository sync failed");
 		expect(screen.queryByRole("button", { name: /^Connect repository/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Configure repositories" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledTimes(2));
 		expect(cloudMocks.startGitHubInstallation).toHaveBeenCalledTimes(1);
-	}, 10_000);
+	});
 
 	it("connects more repositories from the repository dropdown", async () => {
 		cloudMocks.cloudEnabled = true;
@@ -3284,17 +3316,20 @@ describe("CreateProjectFlow project import validation", () => {
 			items: synced ? [repository("app"), repository("new-repo")] : [repository("app")],
 			page: { hasMore: false },
 		}));
-		const user = userEvent.setup();
+		const user = useTimedUser();
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
 		await user.click(screen.getByRole("button", { name: "Connect more repositories" }));
+		await waitFor(() => expect(bridgeMocks.openExternal).toHaveBeenCalled());
+		await act(() => vi.advanceTimersByTimeAsync(0));
+		await act(() => vi.advanceTimersByTimeAsync(2_500));
 
-		await waitFor(() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-1", expect.anything()), { timeout: 5_000 });
+		await waitFor(() => expect(cloudMocks.syncGitHubInstallation).toHaveBeenCalledWith("org-1", "inst-1", expect.anything()));
 		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
-		expect(await screen.findByRole("option", { name: "acme/new-repo" }, { timeout: 3_000 })).toBeInTheDocument();
-	}, 15_000);
+		expect(await screen.findByRole("option", { name: "acme/new-repo" })).toBeInTheDocument();
+	});
 
 	it("offers Connect repository when GitHub is connected but shares no repositories", async () => {
 		cloudMocks.cloudEnabled = true;

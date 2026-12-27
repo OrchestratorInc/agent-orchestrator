@@ -122,16 +122,21 @@ vi.mock("../mux", () => ({
 	},
 }));
 vi.mock("../native-header-items", () => ({ glassHeaderControl: () => ({}) }));
-vi.mock("../store", () => ({
-	useApp: () => ({
+vi.mock("../store", () => {
+	const currentApp = () => ({
 		sessions: fixtures.sessions,
 		orchestrators: [],
 		restore: fixtures.restore,
 		refresh: fixtures.refresh,
 		setWorkerRead: fixtures.setWorkerRead,
 		config: fixtures.config,
-	}),
-}));
+	});
+	return {
+		useApp: currentApp,
+		useAppSnapshot: () => currentApp,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof currentApp>) => T) => selector(currentApp()),
+	};
+});
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({ state: "idle", partial: "", mode: "hold", error: undefined }) }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });

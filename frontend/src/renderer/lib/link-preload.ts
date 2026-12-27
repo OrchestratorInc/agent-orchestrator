@@ -1,5 +1,5 @@
 import { linkOrigin, linkPreviewQueryKey, preloadLinkPreview } from "../hooks/useLinkPreview";
-import { preloadPullRequestPreview } from "../hooks/usePullRequestPreview";
+import { preloadPullRequestPreview, pullRequestPreviewQueryKey } from "../hooks/usePullRequestPreview";
 import { useUiStore } from "../stores/ui-store";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -19,7 +19,12 @@ const MAX_CONCURRENT = 2;
 const RETRY_AFTER_MS = 5 * 60_000;
 const MAX_REMEMBERED = 500;
 
-const PULL_REQUEST_PATH = /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/;
+const PULL_REQUEST_PATH = /^\/[^/]+\/[^/]+\/pull\/(\d+)\/?$/;
+
+function hasValidPullRequestNumber(pathname: string): boolean {
+	const number = Number(PULL_REQUEST_PATH.exec(pathname)?.[1]);
+	return Number.isSafeInteger(number) && number > 0;
+}
 
 /**
  * Whether a link is a plain GitHub pull request URL. Preloading contacts the
@@ -38,7 +43,7 @@ export function isPullRequestLink(href: string): boolean {
 		&& !url.username
 		&& !url.password
 		&& !url.search
-		&& PULL_REQUEST_PATH.test(url.pathname);
+		&& hasValidPullRequestNumber(url.pathname);
 }
 
 function warmImage(src: string, crossOrigin?: "anonymous") {
@@ -48,10 +53,8 @@ function warmImage(src: string, crossOrigin?: "anonymous") {
 	image.src = src;
 }
 
-async function preloadPullRequest(href: string) {
-	// The PR's own state colours its chip; the page preview is the card's
-	// fallback when the daemon cannot read the PR.
-	const [preview] = await Promise.all([preloadLinkPreview(href), preloadPullRequestPreview(href)]);
+async function preloadPage(href: string) {
+	const preview = await preloadLinkPreview(href);
 	// Same request modes as the card, so its images come from the HTTP cache.
 	if (preview?.imageUrl) warmImage(preview.imageUrl);
 	if (preview?.faviconUrl) warmImage(preview.faviconUrl, "anonymous");
@@ -81,10 +84,14 @@ async function preloadArtifact(href: string, target: ArtifactLinkTarget) {
 	await queryClient.prefetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl));
 }
 
-function preloadTask(href: string): (() => Promise<void>) | undefined {
-	if (isPullRequestLink(href)) return () => preloadPullRequest(href);
+function preloadTask(href: string, prCard: boolean): Watcher | undefined {
+	if (isPullRequestLink(href)) {
+		return prCard
+			? { href: `pr:${pullRequestPreviewQueryKey(href)[1]}`, run: () => preloadPullRequestPreview(href) }
+			: { href, run: () => preloadPage(href) };
+	}
 	const artifact = parseArtifactLink(href);
-	return artifact ? () => preloadArtifact(href, artifact) : undefined;
+	return artifact ? { href, run: () => preloadArtifact(href, artifact) } : undefined;
 }
 
 type Watcher = { href: string; run: () => Promise<void>; dwell?: number };
@@ -244,11 +251,10 @@ export function createDraftFaviconWarmer() {
  * opens with its content. Any other link keeps loading on hover and costs
  * nothing here. Returns the function that stops watching the element.
  */
-export function observeLinkForPreload(element: Element | null, href: string | undefined): (() => void) | undefined {
+export function observeLinkForPreload(element: Element | null, href: string | undefined, prCard: boolean): (() => void) | undefined {
 	if (!element || !href || typeof IntersectionObserver === "undefined") return undefined;
-	const run = preloadTask(href);
-	if (!run) return undefined;
-	const watcher: Watcher = { href, run };
+	const watcher = preloadTask(href, prCard);
+	if (!watcher) return undefined;
 	watchers.set(element, watcher);
 	observer ??= new IntersectionObserver(onIntersection);
 	observer.observe(element);

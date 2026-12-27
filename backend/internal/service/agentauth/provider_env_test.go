@@ -15,6 +15,7 @@ func TestEverySupportedHarnessHasAccountSetupMethod(t *testing.T) {
 	// documented provider-key environment source for their runtime.
 	accountOnly := map[domain.AgentHarness]bool{
 		domain.HarnessAgy: true, domain.HarnessAuggie: true, domain.HarnessMiMoCode: true,
+		domain.HarnessPerplexity: true,
 	}
 	for _, harness := range domain.AllHarnesses {
 		methods := loginMethods(string(harness))

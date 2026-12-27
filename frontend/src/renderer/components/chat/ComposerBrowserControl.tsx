@@ -24,7 +24,7 @@ export function ComposerBrowserControl({ viewId, personControl, onReveal }: Comp
 	return (
 		<div className="chat-composer-handoff" data-testid="composer-browser-handoff" role="status">
 			<Pressable
-				className="flex h-7 min-w-0 items-center gap-1.5 rounded-sm text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+				className="flex h-7 min-w-0 items-center gap-1.5 rounded-sm text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 				onClick={onReveal}
 				title={reason ?? t("browser.youHaveControlLabel")}
 				aria-label={reason ? t("browser.agentAsksLabel", { reason }) : t("browser.youHaveControlLabel")}

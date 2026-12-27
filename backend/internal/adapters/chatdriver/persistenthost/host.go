@@ -468,17 +468,17 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		}
 		d, err := readDescriptor(cfg.DataDir, cfg.SessionID)
 		if err == nil {
-			if compatibleErr := validateDescriptor(cfg, d); compatibleErr != nil {
-				return nil, compatibleErr
+			if err = validateDescriptor(cfg, d); err != nil && processalive.Alive(d.PID) {
+				return nil, err
 			}
-			transport, attachErr := attachSession(ctx, d, false, cfg.newSession)
-			if attachErr == nil {
+		}
+		if err == nil {
+			var transport *Transport
+			if transport, err = attachSession(ctx, d, false, cfg.newSession); err == nil {
 				return transport, nil
 			}
-			lastErr = attachErr
-		} else {
-			lastErr = err
 		}
+		lastErr = err
 		time.Sleep(5 * time.Millisecond)
 	}
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {
@@ -610,12 +610,12 @@ func bindConnToContext(ctx context.Context, conn net.Conn) func(error) error {
 	}
 }
 
-// HostPID returns the live provider host pid recorded for sessionID, for
-// memory accounting of runtime-less Chat sessions. A missing descriptor or an
-// exited host reports false; nothing is ever started or stopped here.
+// HostPID returns the provider host pid recorded for sessionID, for memory
+// accounting of runtime-less Chat sessions. The host may have exited: the
+// caller looks the pid up in a process table, which leaves out dead ones.
 func HostPID(dataDir, sessionID string) (int, bool) {
 	d, err := readDescriptor(dataDir, sessionID)
-	if err != nil || d.PID <= 0 || !processalive.Alive(d.PID) {
+	if err != nil || d.PID <= 0 {
 		return 0, false
 	}
 	return d.PID, true

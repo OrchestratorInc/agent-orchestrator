@@ -527,11 +527,11 @@ func (m *Manager) isSessionFork(ctx context.Context, id domain.SessionID) bool {
 	return err == nil && found
 }
 
-// cleanupForkLeftovers removes what a fork copied for itself: its artifact
-// files, its starting-files ref, and the agent's own session file made for it. The original's are
-// never touched.
+// cleanupForkLeftovers removes a fork's canvas, its starting-files ref, and
+// the agent's own session file made for it. The original's are never touched.
+// Its artifact files are left to the caller, which may be keeping them.
 func (m *Manager) cleanupForkLeftovers(rec domain.SessionRecord, nativeFile string) {
-	m.cleanupArtifactDir(rec.ID)
+	m.cleanupCanvasDir(rec.ID)
 	if project, err := m.loadSessionProject(context.Background(), rec); err == nil && project.Path != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = m.forkSeeds.Delete(ctx, project.Path, forkseed.BaseRef(string(rec.ID)))

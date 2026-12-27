@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
 import type { BotView } from "./bot-ops";
 
-const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[], last: null as { fromUser: boolean } | null }));
+const state = vi.hoisted(() => ({ cloud: undefined as object | undefined, presence: vi.fn(), hold: "none" as "none" | "blank" | "loading", held: [] as (string | undefined)[], last: null as { fromUser: boolean } | null, dictate: vi.fn(), pickModel: vi.fn() }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceSession: (id: string) => ({ data: { id, cloud: state.cloud }, isLoading: false }),
@@ -34,6 +34,10 @@ vi.mock("./BotChatReader", () => ({
 		<>
 			<div data-testid="chat" data-hide-startup={String(Boolean(hideStartup))}>{timelineStart}</div>
 			{onSetUp ? <button type="button" onClick={onSetUp}>chat has something to read</button> : null}
+			<form>
+				<button type="button" data-shortcut-target="model-picker" onKeyDown={state.pickModel}>model</button>
+				<button type="button" data-shortcut-target="dictate" onClick={state.dictate}>dictate</button>
+			</form>
 		</>
 	),
 }));
@@ -45,6 +49,7 @@ vi.mock("./BotSetup", () => ({
 	BotSetupStack: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
+import { runAppShortcut } from "../../hooks/useAppShortcut";
 import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { BotChatSurface } from "./BotChatSurface";
 
@@ -62,6 +67,8 @@ describe("BotChatSurface", () => {
 		state.hold = "none";
 		state.held = [];
 		state.last = null;
+		state.dictate.mockClear();
+		state.pickModel.mockClear();
 		window.localStorage.clear();
 		resetBotSetupCache();
 	});
@@ -126,7 +133,7 @@ describe("BotChatSurface", () => {
 
 	it("covers a new orchestrator's chat with its loader until the chat has something to read", () => {
 		show(made);
-		expect(screen.getByRole("status")).toHaveTextContent("Setting up Web…");
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Web");
 		fireEvent.click(screen.getByRole("button", { name: "chat has something to read" }));
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		expect(readBotSetup("p1")?.starting).toBe(false);
@@ -144,9 +151,9 @@ describe("BotChatSurface", () => {
 		state.hold = "loading";
 		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
 		render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
-		expect(screen.queryByText("Setting up Web…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Setting up Web")).not.toBeInTheDocument();
 		expect(screen.getByRole("status")).toBeInTheDocument();
 		expect(readBotSetup("p1")?.starting).toBe(true);
 		vi.useRealTimers();
@@ -161,12 +168,24 @@ describe("BotChatSurface", () => {
 		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS - 1));
 		rerender(page("home-2"));
 		act(() => vi.advanceTimersByTime(1));
-		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
-		expect(screen.queryByText("Setting up Web…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Setting up Web")).not.toBeInTheDocument();
 		rerender(page("home-3"));
-		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
 		vi.useRealTimers();
+	});
+
+	it("runs the chat shortcuts a session's page has: Dictate, Choose model and Toggle inspector", () => {
+		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify({ repos: { names: ["web"] }, done: true }));
+		const onPanelOpenChange = vi.fn();
+		render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={onPanelOpenChange} />);
+		act(() => runAppShortcut({ id: "dictate" }));
+		expect(state.dictate).toHaveBeenCalledTimes(1);
+		act(() => runAppShortcut({ id: "model-picker" }));
+		expect(state.pickModel).toHaveBeenCalledWith(expect.objectContaining({ key: "Enter" }));
+		act(() => runAppShortcut({ id: "toggle-inspector" }));
+		expect(onPanelOpenChange).toHaveBeenCalledWith(true);
 	});
 
 	it("does not cover a start that failed", () => {

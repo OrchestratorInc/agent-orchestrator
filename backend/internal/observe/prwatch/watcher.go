@@ -48,7 +48,7 @@ type Provider interface {
 type Store interface {
 	ListOpenPRWatches(ctx context.Context) ([]domain.OrchestratorFollowUp, error)
 	SetPRWatchSeen(ctx context.Context, id, seen string) error
-	MatchPRWatch(ctx context.Context, id, outcome string, at time.Time) (bool, error)
+	MatchPRWatch(ctx context.Context, id, outcome, seen string, at time.Time) (bool, error)
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 }
 
@@ -99,6 +99,8 @@ type seen struct {
 	// NoChecks is the head that GitHub reported without any check since NoChecksAt.
 	NoChecks   string    `json:"noChecks,omitempty"`
 	NoChecksAt time.Time `json:"noChecksAt,omitzero"`
+	// ReportedCI is the head, CI result and run a ci_finished watch last reported.
+	ReportedCI string `json:"reportedCI,omitempty"`
 }
 
 type target struct {
@@ -420,7 +422,7 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 	if pr.Read != ports.WatchedPRFound {
 		f.seen.Misses++
 		if (pr.Read == ports.WatchedPRNotFound && !before.Looked) || f.seen.Misses >= maxMisses {
-			return w.d.Store.MatchPRWatch(ctx, f.ID, "GitHub does not show this PR to the user's account, so it is no longer watched.", now)
+			return w.match(ctx, f, "GitHub does not show this PR to the user's account, so it is no longer watched.", now)
 		}
 		return false, w.save(ctx, f, before)
 	}
@@ -434,7 +436,7 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 		if pr.Merged {
 			outcome = "It was merged."
 		}
-		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
+		return w.match(ctx, f, outcome, now)
 	}
 	// A head with no checks may get its first one in a moment, so CI counts as finished only once it stayed without any.
 	f.seen.NoChecks, f.seen.NoChecksAt = "", time.Time{}
@@ -444,11 +446,18 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 			f.seen.NoChecksAt = before.NoChecksAt
 		}
 		if f.MatchEvent == domain.PRWatchCIFinished && before.NoChecks == pr.HeadSHA && now.Sub(before.NoChecksAt) >= noChecksGrace {
-			return w.d.Store.MatchPRWatch(ctx, f.ID, "No CI checks ran on the latest commit, so there is no CI to wait for.", now)
+			if ciReported(before, pr) {
+				return false, w.save(ctx, f, before)
+			}
+			f.seen.ReportedCI = ciResult(pr)
+			return w.match(ctx, f, "No CI checks ran on the latest commit, so there is no CI to wait for.", now)
 		}
 	}
 	if outcome := happened(f.MatchEvent, before, pr, threads, threadsRead); outcome != "" {
-		return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, now)
+		if f.MatchEvent == domain.PRWatchCIFinished {
+			f.seen.ReportedCI = ciResult(pr)
+		}
+		return w.match(ctx, f, outcome, now)
 	}
 	if !before.Looked {
 		f.seen.Head = pr.HeadSHA
@@ -462,6 +471,26 @@ func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, thread
 		f.seen.ThreadsFor, f.seen.ThreadsAt = pr.UpdatedAt, now
 	}
 	return false, w.save(ctx, f, before)
+}
+
+func ciResult(pr ports.WatchedPR) string {
+	return pr.HeadSHA + ":" + pr.CI + ":" + pr.CIRun
+}
+
+// ciReported leaves a rerun unreported while its checks still run.
+func ciReported(before seen, pr ports.WatchedPR) bool {
+	if pr.CIRun == "" {
+		return strings.HasPrefix(before.ReportedCI, ciResult(pr))
+	}
+	return before.ReportedCI == ciResult(pr)
+}
+
+func (w *Watcher) match(ctx context.Context, f watch, outcome string, now time.Time) (bool, error) {
+	text, err := json.Marshal(f.seen)
+	if err != nil {
+		return false, errors.Errorf("encode PR watch %s: %w", f.ID, err)
+	}
+	return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, string(text), now)
 }
 
 // happened says in one sentence that what a watch waits for happened, or returns "". Merged and closed PRs are handled before it.
@@ -478,6 +507,9 @@ func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threa
 			return fmt.Sprintf("New commits were pushed; the latest is %s.", pr.HeadSHA[:min(len(pr.HeadSHA), 10)])
 		}
 	case domain.PRWatchCIFinished:
+		if ciReported(before, pr) {
+			return ""
+		}
 		switch pr.CI {
 		case ports.WatchedCIPassed:
 			return "CI finished and passed."

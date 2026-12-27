@@ -6,6 +6,7 @@ import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
 import { FreshnessLine } from "../../../lib/FreshnessLine";
+import { useMachineOrder } from "../../../lib/machineOrder";
 import { useMachineFreshness } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
@@ -31,6 +32,7 @@ import { latestEventAt } from "../../../lib/archive/archiveOrder";
 import { idleFleet } from "../../../lib/workers-idle-copy";
 import { WorkersIdleState } from "../../../lib/workers-idle-state";
 import { hostedProjectKey, type HostedProjectRow } from "../../../lib/hostedRows";
+import { sameJson } from "../../../lib/keepUnchanged";
 import { workerFilterMenu } from "../../../lib/worker-filter-menu";
 import { useWorkerSearch, WorkerSearchBackdrop, WorkerSearchField, WorkerSearchSpacer } from "../../../lib/worker-search-bar";
 import { classifyLink, EMPTY_LINK_TRACKER } from "../../../lib/linkHealth";
@@ -50,6 +52,11 @@ import {
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
 import { hostedProjectSections } from "../../../lib/hostedRows";
+import { useExperiment } from "../../../lib/experiments/store";
+import { orchestratorRows as v2OrchestratorRows } from "../../../lib/orchestrator/orchestratorList";
+import { useReadLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
+import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames } from "../../../lib/orchestrator/useOrchestratorPresentation";
+import { useOrchestratorModes } from "../../../lib/orchestratorMode";
 import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
 import { useStripOrderLoaded } from "../../../lib/stripOrder";
 import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
@@ -94,19 +101,24 @@ export default function FleetScreen() {
 	const environmentsKey = JSON.stringify([...hostStates, ...(cloud ? [cloud] : [])].map((host) => [host.hostId, host.name, host.appearance.symbol]));
 	// Each machine's dot on its chip. Changes only when some machine's state does.
 	const freshness = useMachineFreshness();
-	const environments = useMemo(
+	const machinesByName = useMemo(
 		() => sortWorkerEnvironments([...hostStates, ...(cloud ? [cloud] : [])].map((host) => ({ id: host.hostId, name: host.name, appearance: host.appearance, freshness: freshness.get(host.hostId) }))),
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- environmentsKey and freshness cover every field read here
 		[environmentsKey, freshness],
 	);
+	const environments = useMachineOrder(machinesByName);
+	const editMachines = useCallback(() => router.push("/sheets/machines"), [router]);
 	// Experiment: every project's orchestrator as a row of squares, scoped like
 	// the board: to the machine chip, and to the project the filter picked.
 	// Rows follow the Projects page's order (needs attention first).
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 	const prevOrchestratorRows = useRef<readonly HostedProjectRow[]>([]);
+	const projectRows = useMemo(() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates).flatMap((section) => section.data), [cloud, hostStates]);
+	const v2On = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const modeOf = useOrchestratorModes();
+	useReadLatestMessages(useMemo(() => (v2On ? v2OrchestratorRows(projectRows, modeOf) : []), [modeOf, projectRows, v2On]));
 	const orchestratorRows = useMemo(() => {
-		const next = hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
-			.flatMap((section) => section.data)
+		const next = projectRows
 			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId)
 			.filter((row) => workerProjectId === ALL_WORKER_PROJECTS || hostedProjectKey(row.project) === workerProjectId);
 		const prev = prevOrchestratorRows.current;
@@ -119,9 +131,12 @@ export default function FleetScreen() {
 					row.project.name === other.project.name &&
 					row.project.hostName === other.project.hostName &&
 					row.project.repo === other.project.repo &&
+					sameJson(row.project.identity, other.project.identity) &&
 					row.action === other.action &&
 					row.link?.id === other.link?.id &&
 					row.link?.status === other.link?.status &&
+					row.link?.unread === other.link?.unread &&
+					row.link?.readAt === other.link?.readAt &&
 					row.link?.hasRuntime === other.link?.hasRuntime &&
 					row.link?.isTerminal === other.link?.isTerminal
 				);
@@ -131,7 +146,7 @@ export default function FleetScreen() {
 		}
 		prevOrchestratorRows.current = next;
 		return next;
-	}, [cloud, hostStates, workerEnvironmentId, workerProjectId]);
+	}, [projectRows, workerEnvironmentId, workerProjectId]);
 	const projectPicked = workerProjectId !== ALL_WORKER_PROJECTS;
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),
@@ -186,7 +201,9 @@ export default function FleetScreen() {
 	}, [archiveSourcesKey]);
 	const boardIdentityKey = `${workerEnvironmentId}|${workerProjectId}`;
 	const rowWidths = useMenuRowWidths();
-	const selectedProjectLabel = workerProjectLabel(allProjects, workerProjectId, workerEnvironmentId);
+	const nameOf = useOrchestratorNames();
+	const namedProjects = useMemo(() => allProjects.map((project) => ({ ...project, name: nameOf(project) })), [allProjects, nameOf]);
+	const selectedProjectLabel = workerProjectLabel(namedProjects, workerProjectId, workerEnvironmentId);
 	const selectedEnvironmentLabel = environments.find((environment) => environment.id === workerEnvironmentId)?.name;
 	const selectedHost = hostStates.find((host) => host.hostId === workerEnvironmentId);
 	// The only machine there is, on a board with nothing else on it: when it is
@@ -227,12 +244,12 @@ export default function FleetScreen() {
 	const endSearch = search.end;
 	const filterMenu = useMemo(() => workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
-		projects: allProjects,
+		projects: namedProjects,
 		selectedProjectId: workerProjectId,
 		onSelectProject: setWorkerProjectId,
 		onSearch: startSearch,
 		badgeColor: t.accent,
-	}), [allProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
+	}), [namedProjects, t.accent, workerEnvironmentId, workerProjectId, startSearch]);
 
 	useEffect(() => {
 		if (
@@ -399,6 +416,7 @@ export default function FleetScreen() {
 					environments={environments}
 					selectedEnvironmentId={workerEnvironmentId}
 					onSelectEnvironment={selectEnvironment}
+					onEditMachines={editMachines}
 				/>
 			) : null}
 			<View ref={stripRef} collapsable={false} onLayout={measureStrip}>

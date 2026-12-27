@@ -2,6 +2,7 @@
 // useBrowserAnnotationQueue: every state change the main process pushes must
 // still reach the panel, while its parent also renders for unrelated reasons.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	resetClosedTabsForTest,
@@ -63,6 +64,8 @@ function navState(viewId: string, host: string, patch: Partial<BrowserNavState> 
 	};
 }
 
+const queryClient = new QueryClient();
+
 function Harness({
 	sessionId,
 	unrelated,
@@ -75,18 +78,20 @@ function Harness({
 	const browserView = useBrowserView({ sessionId, active: true, poppedOut: false });
 	const annotationQueue = useBrowserAnnotationQueue({ sessionId, navUrl: browserView.navState.url });
 	return (
-		<TooltipProvider>
-			{/* Stands in for the SessionView state that changes without touching Browser. */}
-			<span data-testid="unrelated">{unrelated}</span>
-			<BrowserPanelView
-				active
-				annotationQueue={annotationQueue}
-				browserView={browserView}
-				onTogglePopOut={onTogglePopOut}
-				poppedOut={false}
-				session={sessions[sessionId]!}
-			/>
-		</TooltipProvider>
+		<QueryClientProvider client={queryClient}>
+			<TooltipProvider>
+				{/* Stands in for the SessionView state that changes without touching Browser. */}
+				<span data-testid="unrelated">{unrelated}</span>
+				<BrowserPanelView
+					active
+					annotationQueue={annotationQueue}
+					browserView={browserView}
+					onTogglePopOut={onTogglePopOut}
+					poppedOut={false}
+					session={sessions[sessionId]!}
+				/>
+			</TooltipProvider>
+		</QueryClientProvider>
 	);
 }
 

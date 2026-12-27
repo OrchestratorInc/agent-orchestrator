@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,9 +154,33 @@ func TestGGUFCatalogIsPinnedAndPathsAreIsolated(t *testing.T) {
 		if filepath.Dir(s.marker(m)) != s.root {
 			t.Fatal("marker escapes root")
 		}
+		seenLanguages := map[string]bool{}
+		for _, language := range m.languages {
+			if language == "" || language != normalizeLanguage(language) {
+				t.Fatalf("%s lists %q, which is not a base language code", m.id, language)
+			}
+			if seenLanguages[language] {
+				t.Fatalf("%s lists %s twice", m.id, language)
+			}
+			seenLanguages[language] = true
+			if err := languageSupported(m, language); err != nil {
+				t.Fatalf("%s rejects its own language %s: %v", m.id, language, err)
+			}
+		}
 	}
-	if count != 4 {
-		t.Fatalf("catalog has %d models, expected 4", count)
+	if count != 10 {
+		t.Fatalf("catalog has %d models, expected 10", count)
+	}
+}
+
+func TestGGUFCatalogCoversTheCoreLanguages(t *testing.T) {
+	core := []string{"hi", "bn", "ta", "te", "mr", "ur", "ar", "es", "fr", "de", "pt", "ru", "ja", "ko", "zh", "vi", "id", "tr", "it"}
+	for _, language := range core {
+		if !slices.ContainsFunc(models, func(m modelSpec) bool {
+			return m.gguf() && slices.Contains(m.languages, language)
+		}) {
+			t.Fatalf("no GGUF model supports %s", language)
+		}
 	}
 }
 

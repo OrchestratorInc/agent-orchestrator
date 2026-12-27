@@ -104,6 +104,7 @@ const SOURCE_BY_SURFACE: Partial<Record<Surface, SessionOpenSource>> = {
 	compose: "spawn",
 	spawn: "spawn",
 	cloud_new_project: "spawn",
+	new_orchestrator: "spawn",
 	notifications: "notifications_inbox",
 };
 
