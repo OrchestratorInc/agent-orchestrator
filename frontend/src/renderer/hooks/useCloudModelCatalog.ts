@@ -1,4 +1,4 @@
-import { focusManager, queryOptions, skipToken, useQueries, useQuery, useQueryClient, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { focusManager, queryOptions, useQueries, useQuery, useQueryClient, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { appI18n } from "../i18n";
 import { cloudModelLabel } from "../lib/agent-model-choices";
@@ -144,8 +144,6 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined, open = fa
 	const { client, baseUrl, userId, ready } = useCloudCp(Boolean(orgId), { bindAccount: true });
 	const { data, isError } = useProviderConnections(Boolean(orgId));
 	const cache = useQueryClient();
-	// Reopening and manual retry share one account-bound request, even
-	// when several harnesses show the same discovery failure.
 	const retryDiscovery = useCallback(async () => {
 		if (!orgId || !ready || data || !isError) return;
 		await cache.prefetchQuery({ ...providerConnectionsOptions(client, baseUrl, userId), retry: false });
@@ -158,22 +156,22 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined, open = fa
 
 	return useCallback((agent: string) => {
 		if (!orgId || !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent)) return undefined;
-		// Unknown credentials must never read a cached no-default list. Surface
-		// discovery failure through the picker's normal refreshError path. An
-		// explicit retry must resolve the shared binding before listing models.
 		if (!data) {
+			// Hover must never fetch models or reuse a no-default list before discovery.
+			const empty: CloudModelCatalog = { models: [] };
 			return {
-				queryKey: ["cloud-model-discovery", baseUrl, userId, isError],
-				queryFn: isError ? async (): Promise<CloudModelCatalog> => {
-					await retryDiscovery();
-					return { models: [] };
-				} : skipToken,
-				initialData: isError ? { models: [] } : undefined,
+				queryKey: ["cloud-model-discovery", baseUrl, userId, agent],
+				initialData: empty,
 				staleTime: Infinity,
 				retry: false,
-				select: (catalog: CloudModelCatalog) => ({
+				queryFn: async () => {
+					await retryDiscovery();
+					return empty;
+				},
+				select: (catalog: CloudModelCatalog): AgentModelCatalog => ({
 					...cloudCatalogAsAgentCatalog(agent, catalog),
-					refreshError: appI18n.t("settings.harness.models.loadFailed"),
+					refreshState: isError ? "error" : "refreshing",
+					refreshError: isError ? appI18n.t("settings.harness.models.loadFailed") : undefined,
 				}),
 			} as const;
 		}

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { isRefreshingCatalog } from "./useAgentModelsQuery";
 import { useCloudAgentCatalogOptions, useCloudModelCatalog } from "./useCloudModelCatalog";
 import { invalidateProviderConnections, providerConnectionsKey, providerConnectionsQueryKey, useProviderConnections } from "./useProviderConnections";
 
@@ -151,8 +152,9 @@ it.each([true, false])("withholds the previous list until picker discovery recov
 		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 	});
 	await act(async () => { await Promise.resolve(); });
-	expect(page.result.current.isPending).toBe(true);
-	expect(page.result.current.data).toBeUndefined();
+	expect(isRefreshingCatalog(page.result.current.data)).toBe(true);
+	expect(page.result.current.data?.models).toEqual([]);
+	expect(page.result.current.data?.refreshError).toBeUndefined();
 	await act(async () => lookup.reject(new Error("offline")));
 	await waitFor(() => expect(page.result.current.data?.refreshError).toBeTruthy());
 	expect(page.result.current.data?.models).toEqual([]);
@@ -228,6 +230,29 @@ it("drops a late discovery retry after a desktop account switch on the same Clou
 	expect(client.getQueryData(providerConnectionsKey(cp.baseUrl, "b"))).toEqual(connections("second").providerConnections);
 	expect(models).toHaveBeenCalledOnce();
 	expect(list).toHaveBeenCalledTimes(3);
+	page.unmount();
+	client.clear();
+});
+
+it("lets the picker prefetch distinct harnesses during discovery without starting another read", async () => {
+	const lookup = Promise.withResolvers<never>();
+	const list = cp.client.listUserProviderConnections.mockReturnValueOnce(lookup.promise);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const page = renderHook(() => useCloudAgentCatalogOptions("org"), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	const options = [page.result.current("codex")!, page.result.current("agy")!];
+	expect(options[0].queryKey).not.toEqual(options[1].queryKey);
+	for (const item of options) {
+		await client.prefetchQuery(item);
+		expect(client.getQueryState(item.queryKey)?.status).toBe("success");
+	}
+	expect(list).toHaveBeenCalledOnce();
+	expect(cp.client.listUserAgentModels).not.toHaveBeenCalled();
+	await act(async () => lookup.reject(new Error("offline")));
+	await waitFor(() => expect(client.getQueryState(providerConnectionsKey(cp.baseUrl, cp.userId))?.status).toBe("error"));
+	await client.prefetchQuery(page.result.current("codex")!);
+	expect(list).toHaveBeenCalledOnce();
 	page.unmount();
 	client.clear();
 });
