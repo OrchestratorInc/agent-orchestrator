@@ -1396,3 +1396,29 @@ func TestAugmentRuntimeEnvUsesSavedAPIKey(t *testing.T) {
 		})
 	}
 }
+
+func TestAugmentRuntimeEnvDropsSavedAPIKeyForImports(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"saved key", map[string]string{"KIMI_API_KEY": "saved"}, ""},
+		{"project's own values", map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_NAME": "mine", "KIMI_MODEL_API_KEY": "own"}, "own"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			t.Setenv("KIMI_SHARE_DIR", t.TempDir())
+			t.Setenv(kimiCodeHomeEnv, t.TempDir())
+			t.Setenv("KIMI_MODEL_NAME", "")
+			t.Setenv("KIMI_MODEL_API_KEY", "")
+			// The session manager augments first and selects the imported home after.
+			(&Plugin{}).AugmentRuntimeEnv(tc.env, dataDir)
+			tc.env[kimiCodeHomeEnv] = filepath.Join(dataDir, "native-imports", "kimi", ".native-1")
+			(&Plugin{}).AugmentRuntimeEnv(tc.env, dataDir)
+			if got := tc.env["KIMI_MODEL_API_KEY"]; got != tc.want {
+				t.Fatalf("KIMI_MODEL_API_KEY = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

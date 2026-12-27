@@ -67,18 +67,29 @@ func useSavedKimiAPIKey(env map[string]string) {
 			return
 		}
 	}
-	key := strings.TrimSpace(env["KIMI_API_KEY"])
-	if key == "" {
-		key = strings.TrimSpace(env["MOONSHOT_API_KEY"])
-	}
-	if key == "" {
-		return
-	}
-	if kimiLaunchHasProvider(env[kimiCodeHomeEnv]) {
+	key := savedKimiAPIKey(env)
+	if key == "" || kimiLaunchHasProvider(env[kimiCodeHomeEnv]) {
 		return
 	}
 	env["KIMI_MODEL_API_KEY"] = key
 	env["KIMI_MODEL_NAME"] = kimiSavedKeyModel
+}
+
+// dropSavedKimiAPIKey undoes useSavedKimiAPIKey for an imported conversation,
+// which runs its own provider. The session manager selects the imported home
+// only after the first augmentation, so the key may already be in env.
+func dropSavedKimiAPIKey(env map[string]string) {
+	if key := savedKimiAPIKey(env); key != "" && env["KIMI_MODEL_API_KEY"] == key && env["KIMI_MODEL_NAME"] == kimiSavedKeyModel {
+		delete(env, "KIMI_MODEL_API_KEY")
+		delete(env, "KIMI_MODEL_NAME")
+	}
+}
+
+func savedKimiAPIKey(env map[string]string) string {
+	if key := strings.TrimSpace(env["KIMI_API_KEY"]); key != "" {
+		return key
+	}
+	return strings.TrimSpace(env["MOONSHOT_API_KEY"])
 }
 
 // kimiLaunchHasProvider reports whether a launch from AO's Kimi home has a
