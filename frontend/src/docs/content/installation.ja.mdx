@@ -31,7 +31,7 @@ irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/sc
 
 Windows のインストーラーは `ao.cmd` を置いたフォルダーをユーザーの `PATH` に追加し、新しいターミナルを開くよう案内します。追加しない場合は `-NoPath` を指定します。
 
-続けてリポジトリで `ao setup` を実行します。`ao update` で更新できます。デーモンが実行中の場合は、更新後に `ao stop` と `ao serve` で再起動してください。`ao service` を使っている場合は、代わりに `ao service install` をもう一度実行します。オプションは[英語版](https://docs.orchestrator.inc/installation#install-the-cli-only)を参照してください。
+続けてリポジトリで `ao setup` を実行します。`ao update` で更新できます。デーモンが実行中の場合は、更新後に `ao stop`、続けて `ao serve` を実行して再起動してください。サービスをインストールしている場合は、`ao serve` の代わりに `ao service install` を実行します。オプションは[英語版](https://docs.orchestrator.inc/installation#install-the-cli-only)を参照してください。
 
 デスクトップアプリは後から追加できます。同じ `~/.ao` を使うので、プロジェクトとセッションは引き継がれます。ターミナルでは、ここでインストールした CLI が引き続き動きます。この CLI はアプリと一緒には更新されず、新しいアプリがアップグレードしたデータを古い `ao` で開くことはできません。アプリのインストールや更新の後に `ao update` を実行するか、設定の **一般** に別の `ao` が動いていると表示されたら **このアプリの ao を使う** を選びます。
 
@@ -82,7 +82,7 @@ brew install --cask agent-orchestrator
 | ディスクイメージまたは zip（macOS） | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
 | Windows のインストーラーまたは winget | アプリのインストールフォルダー内の `resources\daemon\ao.exe` |
 | Linux の `.deb` または `.rpm` | アプリのインストールフォルダー内の `resources/daemon/ao` |
-| CLI インストーラー（macOS、Linux） | `~/.local/bin/ao`（または `$AO_INSTALL_BIN_DIR/ao`）。`~/.ao/host/current/resources/daemon/ao` を実行します |
+| CLI インストーラー（macOS、Linux） | `~/.local/bin/ao`（または `$AO_INSTALL_BIN_DIR/ao`）。`~/.ao/host/current/resources/daemon/ao` を実行します。その場所に別のプログラムの `ao` がある場合は変更されないため、インストーラーが表示するフルパスを使ってください |
 
 cask を使わない場合は、`ao` をフルパスで実行するか、シェルのプロファイルにエイリアスを追加します。エイリアスは対話シェルでのみ有効で、スクリプトからは見えません。スクリプトではフルパスか、リンクした `ao` を使ってください。
 

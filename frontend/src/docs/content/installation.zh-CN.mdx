@@ -31,7 +31,7 @@ irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/sc
 
 Windows 安装脚本会把它放置 `ao.cmd` 的文件夹加入你的用户 `PATH`，并提示你打开新的终端；加 `-NoPath` 则不修改 `PATH`。
 
-然后在仓库中运行 `ao setup`。之后用 `ao update` 更新；如果守护进程正在运行，更新后请用 `ao stop` 和 `ao serve` 重启它；如果使用 `ao service`，则改为再次运行 `ao service install`。选项请参阅[英文版](https://docs.orchestrator.inc/installation#install-the-cli-only)。
+然后在仓库中运行 `ao setup`。之后用 `ao update` 更新；如果守护进程正在运行，更新后请先运行 `ao stop`，再运行 `ao serve` 来重启它；如果安装了服务，则用 `ao service install` 代替 `ao serve`。选项请参阅[英文版](https://docs.orchestrator.inc/installation#install-the-cli-only)。
 
 你可以之后再添加桌面应用：它使用同一个 `~/.ao`，因此项目和会话都会保留。终端仍会运行你在这里安装的 CLI，它不会随应用更新，而旧版 `ao` 无法打开已被新版应用升级的数据。在应用安装或更新后，请运行 `ao update`；或者当设置的 **通用** 提示终端运行的是另一个 `ao` 时，选择 **使用此应用的 ao**。
 
@@ -82,7 +82,7 @@ brew install --cask agent-orchestrator
 | 磁盘映像或 zip（macOS） | `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` |
 | Windows 安装程序或 winget | 应用安装目录中的 `resources\daemon\ao.exe` |
 | Linux `.deb` 或 `.rpm` | 应用安装目录中的 `resources/daemon/ao` |
-| CLI 安装脚本（macOS、Linux） | `~/.local/bin/ao`（或 `$AO_INSTALL_BIN_DIR/ao`），它会运行 `~/.ao/host/current/resources/daemon/ao` |
+| CLI 安装脚本（macOS、Linux） | `~/.local/bin/ao`（或 `$AO_INSTALL_BIN_DIR/ao`），它会运行 `~/.ao/host/current/resources/daemon/ao`。如果该位置已有其他程序的 `ao`，安装脚本不会改动它，请使用安装脚本打印的完整路径 |
 
 不使用 cask 时，请用完整路径调用 `ao`，或在 shell 配置文件中添加别名。别名只在交互式 shell 中有效，脚本看不到它，因此脚本应使用完整路径或已链接的 `ao`：
 
