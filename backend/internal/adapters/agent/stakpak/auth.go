@@ -190,6 +190,18 @@ var providerKeyEnv = map[string]string{
 	"gemini":    "GEMINI_API_KEY",
 }
 
+// environmentProviders are the built-in providers Stakpak runs on when no provider is configured.
+func environmentProviders(getenv func(string) string) []provider {
+	var out []provider
+	for name, variable := range providerKeyEnv {
+		if key := strings.TrimSpace(getenv(variable)); key != "" {
+			out = append(out, provider{Name: name, Type: name, APIKey: key})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 type probeVerdict int
 
 const (
@@ -201,10 +213,7 @@ const (
 func probeProviders(ctx context.Context, client *http.Client) (ports.AgentAuthStatus, error) {
 	path := configPath()
 	data, err := os.ReadFile(path) //nolint:gosec // Stakpak's own config file
-	if errors.Is(err, os.ErrNotExist) {
-		return ports.AgentAuthStatusUnauthorized, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return ports.AgentAuthStatusUnknown, err
 	}
 	getenv := func(name string) string { return authprobe.Getenv(ctx, name) }
@@ -215,6 +224,10 @@ func probeProviders(ctx context.Context, client *http.Client) (ports.AgentAuthSt
 	providers, err := activeProviders(data, profile, getenv)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, err
+	}
+	fromEnvironment := len(providers) == 0
+	if fromEnvironment {
+		providers = environmentProviders(getenv)
 	}
 	if len(providers) == 0 {
 		return ports.AgentAuthStatusUnauthorized, nil
@@ -230,7 +243,11 @@ func probeProviders(ctx context.Context, client *http.Client) (ports.AgentAuthSt
 		}
 	}
 	if len(accepted) > 0 {
-		evidence := authprobe.FileSource(path).WithMethod(domain.AgentAccountMethodAPIKey)
+		source := authprobe.FileSource(path)
+		if fromEnvironment {
+			source = domain.EnvironmentSource(providerKeyEnv[accepted[0]])
+		}
+		evidence := source.WithMethod(domain.AgentAccountMethodAPIKey)
 		evidence.Provider = strings.Join(accepted, ", ")
 		ports.RecordAuthEvidence(ctx, evidence)
 		return ports.AgentAuthStatusAuthorized, nil
