@@ -3448,7 +3448,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read a tracked pull request's details from its provider when none are stored */
+        /** Load missing details, or return a live pull request summary with refresh=true */
         post: operations["loadPRDetails"];
         delete?: never;
         options?: never;
@@ -12066,6 +12066,7 @@ export interface components {
         };
         LoadPRDetailsRequest: {
             prUrl: string;
+            refresh?: boolean;
         };
         LocalSkillResponse: {
             /** Format: int64 */
@@ -28239,6 +28240,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPRSummary"];
+                };
+            };
             /** @description No Content */
             204: {
                 headers: {
@@ -28266,6 +28276,15 @@ export interface operations {
             };
             /** @description Unprocessable Entity */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

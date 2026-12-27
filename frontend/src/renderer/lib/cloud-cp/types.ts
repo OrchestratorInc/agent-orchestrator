@@ -2009,6 +2009,7 @@ export interface CloudCpPullRequestMergeAccess {
 
 /** A pull request's details the PR tab reads, in local AO's SessionPRSummary shapes. */
 export interface CloudCpPullRequestDetails {
+	summary?: CloudCpPullRequestSummary;
 	description: string;
 	descriptionTruncated: boolean;
 	labels: Array<{ name: string; color?: string }>;

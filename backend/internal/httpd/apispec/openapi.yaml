@@ -9794,6 +9794,12 @@ paths:
               $ref: '#/components/schemas/LoadPRDetailsRequest'
         required: true
       responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionPRSummary'
+          description: OK
         "204":
           description: No Content
         "400":
@@ -9814,14 +9820,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Unprocessable Entity
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
         "501":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Read a tracked pull request's details from its provider when none are
-        stored
+      summary: Load missing details, or return a live pull request summary with refresh=true
       tags:
       - prs
   /api/v1/prs/{id}/merge:
@@ -35062,6 +35073,8 @@ components:
       properties:
         prUrl:
           type: string
+        refresh:
+          type: boolean
       required:
       - prUrl
       type: object

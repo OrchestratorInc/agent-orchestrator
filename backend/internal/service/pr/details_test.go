@@ -31,6 +31,7 @@ func (f *fakeDetailsStore) SavePRDetails(_ context.Context, prURL string, provid
 type detailsReader struct {
 	observation ports.SCMObservation
 	refs        []ports.SCMPRRef
+	reviewHead  string
 }
 
 func (r *detailsReader) FetchPullRequests(_ context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
@@ -38,7 +39,8 @@ func (r *detailsReader) FetchPullRequests(_ context.Context, refs []ports.SCMPRR
 	return []ports.SCMObservation{r.observation}, nil
 }
 
-func (r *detailsReader) FetchReviewThreads(context.Context, ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+func (r *detailsReader) FetchReviewThreads(_ context.Context, ref ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+	r.reviewHead = ref.ExpectedHeadSHA
 	return ports.SCMReviewObservation{}, nil
 }
 
@@ -129,5 +131,34 @@ func TestLoadDetails_KeepsTheProvidersReasonForAMiss(t *testing.T) {
 				t.Fatalf("saved = %#v", store.saved)
 			}
 		})
+	}
+}
+
+func TestRefreshDetailsReadsCurrentHeadDespiteStoredDetails(t *testing.T) {
+	svc, store, reader, tracked := detailsFixture(false)
+	store.stored = true
+	for _, tc := range []struct {
+		head, status, merge string
+		count               int
+	}{
+		{"a", "DIRTY", "conflicting", 3}, {"b", "CLEAN", "mergeable", 5}, {"b", "BLOCKED", "blocked", 5}, {"b", "UNKNOWN", "unknown", 5},
+	} {
+		obs := &reader.observation
+		obs.PR.ProviderMergeStateStatus = tc.status
+		obs.Mergeability.State = tc.merge
+		obs.PR.HeadSHA = tc.head
+		obs.PR.Details.CommitCount = tc.count
+		obs.CI = ports.SCMCIObservation{HeadSHA: tc.head, Summary: "passing"}
+		got, err := svc.RefreshDetails(t.Context(), "7", tracked.URL)
+		if err != nil || reader.reviewHead != tc.head || got.HeadSHA != tc.head || got.CommitCount != tc.count || string(got.Mergeability.State) != tc.merge || got.Description != "Split panes" || got.DetailsObservedAt.IsZero() {
+			t.Fatalf("refresh: %+v %v", got, err)
+		}
+	}
+	reader.observation.CI.HeadSHA = "previous"
+	if _, err := svc.RefreshDetails(t.Context(), "7", tracked.URL); err == nil {
+		t.Fatal("accepted checks from a different head")
+	}
+	if len(store.saved) != 0 {
+		t.Fatal("panel read overwrote observer data")
 	}
 }

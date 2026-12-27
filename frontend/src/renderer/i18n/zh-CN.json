@@ -1997,6 +1997,8 @@
 	"pr.tab.reviewerCommented": "已评论",
 	"pr.tab.status": "审查和合并状态",
 	"pr.description.pending": "详情将在下次同步时加载。",
+	"pr.details.stale": "显示的缓存数据可能已过时。",
+	"pr.details.rateLimited": "已达到 GitHub 请求上限，将于 {{time}} 重试。",
 	"pr.description.unavailable": "无法加载此 PR 的详细信息。",
 	"pr.description.unsupported": "此拉取请求暂不支持。",
 	"pr.description.none": "没有描述",

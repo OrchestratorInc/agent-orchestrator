@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noPRDetails } from "../lib/pr-display";
-import { PR_DETAILS_LOAD_RETRIES, prDetailsRetryDelay, shouldRetryPRDetailsLoad, usePRDetailsLoad } from "./usePRDetailsLoad";
+import { PR_DETAILS_LOAD_RETRIES, prDetailsRetryDelay, shouldRetryPRDetailsLoad, useLocalPRDetails, usePRDetailsLoad } from "./usePRDetailsLoad";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "./useSessionScmSummary";
 
 type PostResult = { data?: unknown; error?: { error: string; code: string; message: string } };
@@ -136,6 +136,44 @@ describe("usePRDetailsLoad", () => {
 		renderHook(() => usePRDetailsLoad(pr("https://github.com/acme/repo/pull/9"), "sess-1", undefined, false), { wrapper: wrapperFor(client) });
 		await act(async () => {});
 		expect(postMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("local PR panel", () => {
+	it("reads cached PRs again and keeps a failed revision isolated by session, host and URL", async () => {
+		const old = { ...pr(), state: "open" as const, detailsObservedAt: "2026-12-01", mergeability: { ...pr().mergeability, state: "conflicting" as const } };
+		const fresh = { ...old, headSha: "new", description: "Current", mergeability: pr().mergeability };
+		postMock.mockResolvedValueOnce({ data: fresh }).mockResolvedValue(failure("INTERNAL"));
+		const initialProps = { id: "one", host: "a", summary: old };
+		const { result, rerender } = renderHook(({ id, host, summary }) => useLocalPRDetails(summary, id, host, true),
+			{ initialProps, wrapper: wrapperFor(newClient()) });
+		await waitFor(() => expect(result.current.pr?.mergeability.state).toBe("mergeable"));
+		expect(result.current.pr?.headSha).toBe("new");
+		rerender({ ...initialProps, summary: { ...old, headSha: "new" } });
+		await waitFor(() => expect(result.current.failed).toBe(true));
+		expect(result.current.pr?.description).toBe("Current");
+		for (const change of [{ id: "two" }, { host: "b" }, { summary: { ...old, url: URL + "2" } }]) {
+			rerender({ ...initialProps, ...change });
+			await waitFor(() => expect(result.current.failed).toBe(true));
+			expect(result.current.pr?.description).toBeUndefined();
+		}
+	});
+
+	it("waits for the daemon retry hint across invalidations and recovers at reset", async () => {
+		vi.useFakeTimers();
+		const client = newClient();
+		const limited = { ...failure("SCM_RATE_LIMITED").error!, details: { retryAfterSeconds: 30 } };
+		postMock.mockResolvedValueOnce({ error: limited }).mockResolvedValue({ data: { ...pr(), detailsObservedAt: "2026-12-02" } });
+		const { result } = renderHook(() => useLocalPRDetails(pr(), "s", undefined, true), { wrapper: wrapperFor(client) });
+		await act(() => vi.advanceTimersByTimeAsync(1));
+		expect(result.current.failed).toBe(true);
+		await act(async () => { result.current.retry(); await client.invalidateQueries({ queryKey: ["pr-panel"] }); });
+		await act(() => vi.advanceTimersByTimeAsync(29_998));
+		expect(postMock).toHaveBeenCalledTimes(1);
+		await act(() => vi.advanceTimersByTimeAsync(5));
+		expect(postMock).toHaveBeenCalledTimes(2);
+		expect(result.current.failed).toBe(false);
+		expect(result.current.pr?.detailsObservedAt).toBe("2026-12-02");
 	});
 });
 

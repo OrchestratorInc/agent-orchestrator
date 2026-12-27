@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 // ActionManager is the controller-facing contract for guarded PR mutations.
@@ -19,6 +20,7 @@ type ActionManager interface {
 	AddToStack(ctx context.Context, prID, prURL string) (StackResult, error)
 	MergeStack(ctx context.Context, request StackMergeRequest) (StackMergeResult, error)
 	Dequeue(ctx context.Context, prID, prURL string) (DequeueResult, error)
+	RefreshDetails(ctx context.Context, prID, prURL string) (contract.PullRequestSummary, error)
 	LoadDetails(ctx context.Context, prID, prURL string) error
 }
 

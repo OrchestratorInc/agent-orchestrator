@@ -182,6 +182,11 @@ func (s *Service) addPRDetails(ctx context.Context, summary *PRSummary, prURL st
 	if !found {
 		return nil
 	}
+	applyPRDetails(summary, details)
+	return nil
+}
+
+func applyPRDetails(summary *PRSummary, details domain.PullRequestDetails) {
 	summary.Description = details.Description
 	summary.DescriptionTruncated = details.DescriptionTruncated
 	for _, label := range details.Labels {
@@ -203,7 +208,16 @@ func (s *Service) addPRDetails(ctx context.Context, summary *PRSummary, prURL st
 	sort.SliceStable(summary.Conversation, func(i, j int) bool {
 		return summary.Conversation[i].CreatedAt.Before(summary.Conversation[j].CreatedAt)
 	})
-	return nil
+}
+
+func FreshPRSummary(pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment) PRSummary {
+	summary := summarizePR(pr, checks, reviews, threads, comments, !pr.ReviewPartial)
+	summary.Threads = summarizeThreads(threads, comments)
+	applyPRDetails(&summary, *pr.Details)
+	if !pr.UpdatedAtProvider.IsZero() {
+		summary.UpdatedAt = pr.UpdatedAtProvider
+	}
+	return summary
 }
 
 // summarizeThreads groups stored review comments by provider thread, each

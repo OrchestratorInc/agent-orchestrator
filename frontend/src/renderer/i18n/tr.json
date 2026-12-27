@@ -1939,6 +1939,8 @@
 	"pr.tab.reviewerCommented": "Yorum yaptı",
 	"pr.tab.status": "İnceleme ve birleştirme durumu",
 	"pr.description.pending": "Ayrıntılar bir sonraki eşitlemede yüklenir.",
+	"pr.details.stale": "Önbellekteki veriler güncel olmayabilir.",
+	"pr.details.rateLimited": "GitHub istek sınırına ulaşıldı. {{time}} saatinde tekrar denenecek.",
 	"pr.description.unavailable": "Bu PR'nin ayrıntıları yüklenemedi.",
 	"pr.description.unsupported": "Bu çekme isteği için henüz kullanılamıyor.",
 	"pr.description.none": "Açıklama yok",

@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/scm/github"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 type fakePRService struct {
@@ -66,6 +68,10 @@ func (f *fakePRService) MergeAccess(_ context.Context, prID, prURL string) (prsv
 func (f *fakePRService) Stack(_ context.Context, prID, prURL string) (prsvc.StackResult, error) {
 	f.stackCalls = append(f.stackCalls, prID+" "+prURL)
 	return f.stackResult, f.stackErr
+}
+
+func (f *fakePRService) RefreshDetails(ctx context.Context, prID, prURL string) (contract.PullRequestSummary, error) {
+	return contract.PullRequestSummary{HeadSHA: "new"}, f.LoadDetails(ctx, prID, prURL)
 }
 
 func (f *fakePRService) LoadDetails(_ context.Context, prID, prURL string) error {
@@ -475,4 +481,39 @@ func TestPRsRoutes_Dequeue(t *testing.T) {
 	unwired := newPRTestServer(t, nil)
 	body, status, _ = doRequest(t, unwired, "POST", "/api/v1/prs/42/dequeue", dequeueBody)
 	assertErrorCode(t, body, status, http.StatusNotImplemented, "NOT_IMPLEMENTED")
+}
+
+func TestPRDetailsRefreshResponse(t *testing.T) {
+	svc := &fakePRService{}
+	srv := newPRTestServer(t, svc)
+	refresh := func() (*http.Response, string) {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"/api/v1/prs/7/details", "application/json", strings.NewReader(`{"prUrl":"https://github.com/a/b/pull/7","refresh":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, string(body)
+	}
+	if resp, body := refresh(); resp.StatusCode != 200 || !strings.Contains(body, `"headSha":"new"`) {
+		t.Fatalf("fresh summary: %d %s", resp.StatusCode, body)
+	}
+	for _, test := range []struct {
+		err     error
+		seconds string
+	}{
+		{&github.RateLimitError{RetryAfter: 35 * time.Second, ResetAt: time.Now().Add(time.Hour)}, "35"},
+		{&github.RateLimitError{ResetAt: time.Now().Add(5 * time.Minute)}, "300"},
+		{&github.RateLimitError{ResetAt: time.Now().Add(-time.Hour)}, "60"},
+	} {
+		svc.detailsErr = test.err
+		resp, body := refresh()
+		if resp.StatusCode != 429 || resp.Header.Get("Retry-After") != test.seconds || !strings.Contains(body, `"retryAfterSeconds":`+test.seconds) || !strings.Contains(body, "SCM_RATE_LIMITED") {
+			t.Fatalf("limit: %d %v %s", resp.StatusCode, resp.Header, body)
+		}
+	}
 }

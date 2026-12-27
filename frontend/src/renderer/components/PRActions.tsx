@@ -1,3 +1,4 @@
+import { localPRPanelKey } from "../hooks/usePRDetailsLoad";
 import { apiErrorException } from "../lib/api-error-exception";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -149,6 +150,7 @@ function useRefreshPR(sessionId: string, hostId?: string, cloud?: WorkspaceSessi
 	const { baseUrl } = useCloudCp(Boolean(cloud));
 	return () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(sessionId, hostId) }),
+		...(cloud ? [] : [queryClient.invalidateQueries({ queryKey: localPRPanelKey(sessionId, hostId) })]),
 		queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 		...(cloud ? [
 			queryClient.invalidateQueries({ queryKey: cloudScmSummaryQueryKey(baseUrl, cloud.orgId, sessionId) }),

@@ -3695,7 +3695,8 @@ type PRStackLayerResponse struct {
 
 // LoadPRDetailsRequest names the tracked PR whose details to read.
 type LoadPRDetailsRequest struct {
-	PRURL string `json:"prUrl"`
+	Refresh bool   `json:"refresh,omitempty"`
+	PRURL   string `json:"prUrl"`
 }
 
 // PRStackResponse is a provider-native stack, bottom layer first.

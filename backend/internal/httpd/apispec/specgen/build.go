@@ -6816,10 +6816,12 @@ func prOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/prs/{id}/details", id: "loadPRDetails", tag: "prs",
-			summary:    "Read a tracked pull request's details from its provider when none are stored",
+			summary:    "Load missing details, or return a live pull request summary with refresh=true",
 			pathParams: []any{controllers.PRIDParam{}},
 			reqBody:    controllers.LoadPRDetailsRequest{},
 			resps: []respUnit{
+				{http.StatusOK, controllers.SessionPRSummary{}},
+				{http.StatusTooManyRequests, envelope.APIError{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNoContent, nil},
 				{http.StatusNotFound, envelope.APIError{}},

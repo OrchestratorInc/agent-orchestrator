@@ -347,3 +347,36 @@ func TestFetchPullRequestsKeepsTheObservationWhenTheDetailsReadFails(t *testing.
 		t.Fatal("details read failed, but the observation isn't marked pending")
 	}
 }
+
+func TestDetailsResolveOnlyUnknownMergeabilityOnTheSameHead(t *testing.T) {
+	for _, tc := range []struct{ state, head, rest, want string }{
+		{"BLOCKED", "deadbeef", "clean", "blocked"},
+		{"UNKNOWN", "deadbeef", "clean", "mergeable"},
+		{"UNKNOWN", "deadbeef", "unknown", "unknown"},
+		{"UNKNOWN", "different", "clean", ""},
+	} {
+		t.Run(tc.state+"-"+tc.head+"-"+tc.rest, func(t *testing.T) {
+			fake := newFakeGH(t)
+			pr := batchPRNode(42, "2026-11-10T09:00:00Z")
+			pr["mergeStateStatus"] = tc.state
+			pr["mergeable"] = "UNKNOWN"
+			recordGraphQL(t, fake, map[string]any{"pr0": map[string]any{"pullRequest": pr}})
+			fake.on(http.MethodGet, "/repos/octocat/hello/pulls/42", func(w http.ResponseWriter, _ *http.Request) {
+				if tc.state == "BLOCKED" {
+					t.Error("looked past a provider block")
+				}
+				_, _ = fmt.Fprintf(w, `{"state":"open","head":{"sha":%q},"mergeable":true,"mergeable_state":%q}`, tc.head, tc.rest)
+			})
+			obs, err := newProviderForTest(t, fake).FetchPullRequests(t.Context(), []ports.SCMPRRef{{Repo: detailsTestRepo, Number: 42, ResolveMergeability: true}})
+			if tc.want == "" {
+				if err == nil {
+					t.Fatal("accepted a different head")
+				}
+				return
+			}
+			if err != nil || len(obs) != 1 || obs[0].Mergeability.State != tc.want {
+				t.Fatalf("observations = %+v, error %v", obs, err)
+			}
+		})
+	}
+}

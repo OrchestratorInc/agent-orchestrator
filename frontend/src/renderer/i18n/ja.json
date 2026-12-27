@@ -2015,6 +2015,8 @@
 	"pr.tab.reviewerCommented": "コメント済み",
 	"pr.tab.status": "レビューとマージの状態",
 	"pr.description.pending": "詳細は次の同期で読み込まれます。",
+	"pr.details.stale": "キャッシュされたデータは古い可能性があります。",
+	"pr.details.rateLimited": "GitHub のリクエスト上限に達しました。{{time}} に再試行します。",
 	"pr.description.unavailable": "この PR の詳細を読み込めませんでした。",
 	"pr.description.unsupported": "このプルリクエストではまだ利用できません。",
 	"pr.description.none": "説明はありません",

@@ -3,9 +3,12 @@ package controllers
 import (
 	"encoding/base64"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -111,8 +114,6 @@ func (c *PRsController) addToStack(w http.ResponseWriter, r *http.Request) {
 	writeStackResult(w, res)
 }
 
-// loadDetails reads a tracked PR's details from its provider when none are
-// stored, as for a PR that merged before the observer read them.
 func (c *PRsController) loadDetails(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/prs/{id}/details")
@@ -132,11 +133,39 @@ func (c *PRsController) loadDetails(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR", "PR URL is required", nil)
 		return
 	}
-	if err := c.Svc.LoadDetails(r.Context(), prID, in.PRURL); err != nil {
-		writePRError(w, r, err)
+	var err error
+	if in.Refresh {
+		summary, readErr := c.Svc.RefreshDetails(r.Context(), prID, in.PRURL)
+		if readErr == nil {
+			envelope.WriteJSON(w, http.StatusOK, NewSessionPRSummary(summary))
+			return
+		}
+		err = readErr
+	} else {
+		err = c.Svc.LoadDetails(r.Context(), prID, in.PRURL)
+		if err == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	var limited interface {
+		GetRetryAfter() time.Duration
+		GetResetAt() time.Time
+	}
+	if errors.As(err, &limited) {
+		wait := limited.GetRetryAfter()
+		if wait <= 0 || wait > 24*time.Hour {
+			wait = time.Until(limited.GetResetAt())
+		}
+		if wait <= 0 || wait > 24*time.Hour {
+			wait = time.Minute
+		}
+		seconds := int(math.Ceil(wait.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		envelope.WriteAPIError(w, r, http.StatusTooManyRequests, "rate_limited", "SCM_RATE_LIMITED", "Provider rate limit reached", map[string]any{"retryAfterSeconds": seconds})
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writePRError(w, r, err)
 }
 
 func (c *PRsController) mergeStack(w http.ResponseWriter, r *http.Request) {

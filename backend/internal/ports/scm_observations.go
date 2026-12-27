@@ -46,7 +46,9 @@ type SCMPRRef struct {
 	// stored details were read from. While the PR's updatedAt still equals it,
 	// a provider may leave the observation's PR.Details nil instead of reading
 	// them again. Zero asks for the details unconditionally.
-	DetailsUpdatedAt time.Time
+	DetailsUpdatedAt    time.Time
+	ExpectedHeadSHA     string
+	ResolveMergeability bool
 }
 
 // SCMGuardResult is an ETag-style cache guard result. NotModified maps to HTTP

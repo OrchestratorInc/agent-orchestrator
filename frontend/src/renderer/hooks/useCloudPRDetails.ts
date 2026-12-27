@@ -1,11 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
+import { useLivePRDetails } from "./pr-details-query";
+import { prCanMerge } from "../lib/pr-display";
 import { useMemo } from "react";
-import type { CloudCpPullRequestDetails } from "../lib/cloud-cp";
+import type { CloudCpClient, CloudCpPullRequestDetails } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
 import { PULL_REQUEST_ACTIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
-import type { SessionPRSummary } from "./useSessionScmSummary";
+import { cloudPRSummaryToSessionPRSummary, type SessionPRSummary } from "./useSessionScmSummary";
 
 export const cloudPRDetailsQueryKey = (orgId: string | undefined, sessionId: string | undefined, url?: string) =>
 	url === undefined ? (["cloud-pr-details", orgId, sessionId] as const) : (["cloud-pr-details", orgId, sessionId, url] as const);
@@ -32,8 +33,12 @@ export function useCloudPRAccess(session: WorkspaceSession | undefined): { detai
 
 /** An AO Cloud PR with the details the control plane read, as local AO's daemon stores them. */
 export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRequestDetails): SessionPRSummary {
+	const current = details.summary ? cloudPRSummaryToSessionPRSummary(details.summary, pr.ci.autoInjectCI) : pr;
 	return {
-		...pr,
+		...current,
+		openedBy: pr.openedBy,
+		mergeAccess: pr.mergeAccess,
+		mergeability: pr.mergeability?.reasons.includes("github_access_lost") ? pr.mergeability : current.mergeability,
 		description: details.description,
 		descriptionTruncated: details.descriptionTruncated,
 		labels: details.labels,
@@ -43,29 +48,37 @@ export function mergeCloudPRDetails(pr: SessionPRSummary, details: CloudCpPullRe
 		conversation: details.conversation,
 		createdAt: details.createdAt ?? pr.createdAt,
 		threads: details.threads,
-		ci: { ...pr.ci, checks: details.checks },
+		ci: { ...current.ci, checks: details.checks },
 		detailsObservedAt: details.detailsObservedAt,
 	};
 }
 
-/**
- * Reads an AO Cloud PR's details from the control plane, as local AO reads a
- * PR's details from its daemon, and gives the PR with them. They are read
- * again as the PR changes. `failed` says the read failed, as usePRDetailsLoad does.
- */
-export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: WorkspaceSession | undefined): { pr: SessionPRSummary | undefined; failed: boolean } {
+export async function readCloudPRDetails(client: CloudCpClient, orgId: string, sessionId: string, pr: SessionPRSummary) {
+	const details = await client.getPullRequestDetails(orgId, sessionId, pr.number, pr.url);
+	const summary = details.summary;
+	if (!details.detailsObservedAt || (summary && (summary.url !== pr.url || summary.number !== pr.number || !summary.headSha))) {
+		throw new Error("Inconsistent pull request details");
+	}
+	return { ...details, listed: pr };
+}
+
+export function useCloudPRDetails(pr: SessionPRSummary | undefined, session: WorkspaceSession | undefined, active = true) {
 	const orgId = session?.cloud?.orgId;
-	const { client, ready, baseUrl } = useCloudCp(Boolean(orgId));
-	// Only a control plane that serves the details (pull-request-actions) is asked for them.
+	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId));
 	const access = useCloudPRAccess(session);
-	const query = useQuery({
-		queryKey: [...cloudPRDetailsQueryKey(orgId, session?.id, pr?.url), baseUrl, pr?.headSha, pr?.updatedAt, pr?.state],
-		enabled: Boolean(orgId && session && ready && access.details && pr?.url && pr.provider === "github"),
-		staleTime: 30_000,
-		retry: 2,
-		queryFn: () => client.getPullRequestDetails(orgId!, session!.id, pr!.number, pr!.url),
-		placeholderData: (previous, previousQuery) => previousQuery?.queryKey[3] === pr?.url ? previous : undefined,
-	});
-	const merged = useMemo(() => (pr && query.data ? mergeCloudPRDetails(pr, query.data) : pr), [pr, query.data]);
-	return { pr: merged, failed: query.isError && !query.data };
+	const url = pr?.url;
+	const sessionId = session?.id;
+	const enabled = Boolean(active && orgId && sessionId && ready && access.details && url && pr?.provider === "github");
+	const query = useLivePRDetails([...cloudPRDetailsQueryKey(orgId, sessionId, url), baseUrl, userId],
+		JSON.stringify([baseUrl, orgId, userId]), pr, enabled, async () => {
+			if (!orgId || !sessionId || !pr) throw new Error("Missing pull request");
+			return readCloudPRDetails(client, orgId, sessionId, pr);
+		});
+	const merged = useMemo(() => {
+		if (!pr || !query.data) return pr;
+		const source = query.failed && !query.data.summary ? query.data.listed : pr;
+		return mergeCloudPRDetails(source, query.data);
+	}, [pr, query.data, query.failed]);
+	const awaitingSummary = Boolean(query.data?.summary && pr && (merged?.headSha !== pr.headSha || !prCanMerge(pr)));
+	return { ...query, pr: merged, awaitingSummary };
 }

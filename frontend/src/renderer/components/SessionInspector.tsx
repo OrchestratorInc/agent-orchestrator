@@ -63,7 +63,7 @@ import {
 import { InfoRow, InfoRowLabelButton, InfoRowLink } from "./InspectorInfoRow";
 import { InspectorPolicyRow } from "./InspectorPolicyRow";
 import type { components } from "../../api/schema";
-import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
+import { localPRPanelKey, usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
@@ -106,7 +106,8 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { cloudPRDetailsQueryKey, mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
+import { prDetailsOptions } from "../hooks/pr-details-query";
+import { cloudPRDetailsQueryKey, mergeCloudPRDetails, readCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
 import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
@@ -1528,7 +1529,8 @@ const SummaryView = memo(function SummaryView({
 	const focusedPR = prSummaries.find((pr) => prFocusKey(pr) === focusChoice)
 		?? branchPR
 		?? sortSessionPRs(prSummaries)[0];
-	const cloudFocusedPR = useCloudPRDetails(session.cloud ? focusedPR : undefined, session).pr;
+	const focusedDetails = useCloudPRDetails(session.cloud ? focusedPR : undefined, session);
+	const cloudFocusedPR = focusedDetails.pr;
 	const focusPR = (pr: SessionPRSummary) => {
 		prFocus.set(focusStore, prFocusKey(pr));
 		setFocusChoice(prFocusKey(pr));
@@ -1614,6 +1616,7 @@ const SummaryView = memo(function SummaryView({
 										layout="focus"
 										onOpenReviews={onOpenReviews}
 										pr={cloudFocusedPR ?? focusedPR}
+										mergePending={focusedDetails.awaitingSummary || focusedDetails.failed || focusedDetails.fetching}
 										projectId={session.workspaceId}
 										sessionId={session.id}
 										showRepository={prsSpanRepositories(prSummaries)}
@@ -2112,6 +2115,7 @@ export function PRSummaryCard({
 	hostId,
 	cloudOrgId,
 	guest = false,
+	mergePending = false,
 	pr,
 	projectId,
 	liveSessionId,
@@ -2128,6 +2132,7 @@ export function PRSummaryCard({
 	cloudOrgId?: string;
 	/** Reached through a share: this person asks the project's owner to merge. */
 	guest?: boolean;
+	mergePending?: boolean;
 	onOpenReviews: () => void;
 	pr: SessionPRSummary;
 	/** The cloud project, for a guest's merge requests. */
@@ -2151,7 +2156,7 @@ export function PRSummaryCard({
 	// Labels, reviewers and checks on the card come from the PR's details.
 	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr, { noChecks });
-	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
+	const canMerge = !mergePending && prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
 	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		// Cloud sessions merge from here; a local session merges from its action button.
@@ -3257,7 +3262,7 @@ function CloudReviewsSection({
 	onWorkerMessageSent?: () => void;
 }) {
 	const { t } = useTranslation();
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const queryClient = useQueryClient();
 	const orgId = session.cloud!.orgId;
 	const [reviewNotice, setReviewNotice] = useState<string | null>(null);
@@ -3406,13 +3411,11 @@ function CloudReviewsSection({
 		.filter((pr) => pr.state === "open" || pr.state === "draft")
 		.map((pr) => cloudPRSummaryToSessionPRSummary(pr, session.autoInjectCI === true));
 	const openPRDetails = useQueries({
-		queries: openPRSummaries.map((pr) => ({
-			queryKey: [...cloudPRDetailsQueryKey(orgId, session.id, pr.url), baseUrl, pr.headSha, pr.updatedAt, pr.state],
-			enabled: ready && prAccess.details && pr.provider === "github" && Boolean(pr.url),
-			staleTime: 30_000,
-			retry: 2,
-			queryFn: () => client.getPullRequestDetails(orgId, session.id, pr.number, pr.url),
-		})),
+		queries: openPRSummaries.map((pr) => prDetailsOptions(
+			[...cloudPRDetailsQueryKey(orgId, session.id, pr.url), baseUrl, userId], JSON.stringify([baseUrl, orgId, userId]), pr,
+			ready && prAccess.details && pr.provider === "github" && Boolean(pr.url),
+			() => readCloudPRDetails(client, orgId, session.id, pr),
+		)),
 	});
 	// Only PRs whose Cloud details have arrived: a pending one would send the block's details read to this computer's daemon.
 	const providerPRs = openPRSummaries.flatMap((pr, index) => {
@@ -3660,6 +3663,7 @@ function MergedReviewsSection({
 	const providerUrl = (block: ReviewPRBlock) => block.provider?.url ?? block.prUrl;
 	const refreshProvider = () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(session.id, hostId) }),
+		...(session.cloud ? [] : [queryClient.invalidateQueries({ queryKey: localPRPanelKey(session.id, hostId) })]),
 		queryClient.invalidateQueries({ queryKey: workspaceKey }),
 		...(session.cloud ? [
 			queryClient.invalidateQueries({ queryKey: cloudPRDetailsQueryKey(session.cloud.orgId, session.id) }),

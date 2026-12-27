@@ -1974,6 +1974,8 @@
 	"pr.tab.reviewerCommented": "Есть комментарии",
 	"pr.tab.status": "Статус ревью и слияния",
 	"pr.description.pending": "Подробности загрузятся при следующей синхронизации.",
+	"pr.details.stale": "Данные из кеша могут быть устаревшими.",
+	"pr.details.rateLimited": "Достигнут лимит запросов GitHub. Повторная попытка в {{time}}.",
 	"pr.description.unavailable": "Не удалось загрузить сведения об этом PR.",
 	"pr.description.unsupported": "Для этого pull request пока недоступно.",
 	"pr.description.none": "Описания нет",

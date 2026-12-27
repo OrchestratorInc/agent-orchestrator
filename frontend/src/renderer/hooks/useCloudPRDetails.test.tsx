@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { CloudCpPullRequestDetails } from "../lib/cloud-cp";
 import { noPRDetails } from "../lib/pr-display";
 import type { WorkspaceSession } from "../types/workspace";
@@ -9,8 +10,8 @@ import { mergeCloudPRDetails, useCloudPRAccess, useCloudPRDetails } from "./useC
 import { usePRCommentWrites } from "./usePRCommentWrites";
 import type { SessionPRSummary } from "./useSessionScmSummary";
 
-const cloudCp = vi.hoisted(() => ({ getPullRequestDetails: vi.fn(), postPullRequestComment: vi.fn(), resolvePullRequestThread: vi.fn() }));
-vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
+const cloudCp = vi.hoisted(() => ({ baseUrl: "https://cloud.test", getPullRequestDetails: vi.fn(), postPullRequestComment: vi.fn(), resolvePullRequestThread: vi.fn() }));
+vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: cloudCp.baseUrl }) }));
 vi.mock("./useSendToSessionWorker", () => ({ useSendToSessionWorker: () => vi.fn() }));
 const offering = vi.hoisted(() => ({ features: ["pull-request-actions"] as string[], source: "server" as string | undefined, isError: false }));
 vi.mock("./useCloudOffering", () => ({ useCloudOffering: () => ({ features: offering.features, source: offering.source, isError: offering.isError }) }));
@@ -44,6 +45,55 @@ describe("useCloudPRDetails", () => {
 			conversation: details.conversation, ci: { state: "passing", checks: details.checks },
 		});
 		expect(result.current.failed).toBe(false);
+	});
+
+	it("retains a failed revision only for the same control plane, organization and session", async () => {
+		const client = new QueryClient();
+		cloudCp.getPullRequestDetails.mockReset().mockResolvedValueOnce(details).mockRejectedValue(new Error("offline"));
+		const { result, rerender } = renderHook(({ session, headSha }) => useCloudPRDetails({ ...pr, headSha }, session), {
+			initialProps: { session: cloudSession, headSha: "abc" },
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.pr?.description).toBe(details.description));
+		rerender({ session: cloudSession, headSha: "next" });
+		await waitFor(() => expect(result.current.failed).toBe(true));
+		expect(result.current.pr?.description).toBe(details.description);
+		for (const session of [{ ...cloudSession, id: "s-2" }, { ...cloudSession, cloud: { ...cloudSession.cloud!, orgId: "org-2" } }]) {
+			rerender({ session, headSha: "next" });
+			await waitFor(() => expect(result.current.failed).toBe(true));
+			expect(result.current.pr?.description).toBeUndefined();
+		}
+		cloudCp.baseUrl = "https://other.test";
+		try {
+			rerender({ session: cloudSession, headSha: "next" });
+			await waitFor(() => expect(result.current.failed).toBe(true));
+			expect(result.current.pr?.description).toBeUndefined();
+		} finally {
+			cloudCp.baseUrl = "https://cloud.test";
+		}
+	});
+
+	it("holds Cloud reads through a rate limit and retries once at reset", async () => {
+		vi.useFakeTimers();
+		try {
+			const client = new QueryClient();
+			cloudCp.getPullRequestDetails.mockReset().mockRejectedValueOnce(new CloudCpError("limited", { status: 429, retryAfterMs: 15_000 })).mockResolvedValue(details);
+			const { result, rerender } = renderHook((headSha) => useCloudPRDetails({ ...pr, headSha }, cloudSession), {
+				initialProps: "abc",
+				wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+			});
+			await act(() => vi.advanceTimersByTimeAsync(1));
+			expect(result.current.retryAt).toBe(Date.now() + 14_999);
+			rerender("def");
+			await act(() => vi.advanceTimersByTimeAsync(14_998));
+			expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+			await act(() => vi.advanceTimersByTimeAsync(3));
+			expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(2);
+			expect(result.current.failed).toBe(false);
+			expect(result.current.pr?.description).toBe(details.description);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("reads nothing for a local session's PR", () => {

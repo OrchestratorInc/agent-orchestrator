@@ -2448,6 +2448,10 @@ func mergeQueueChanged(obs ports.SCMPRObservation, local domain.PullRequest) boo
 	return obs.MergeQueue.State != local.MergeQueue.State || obs.MergeQueue.Position != local.MergeQueue.Position
 }
 
+func ProjectObservation(obs ports.SCMObservation) (domain.PullRequest, []domain.PullRequestCheck, []domain.PullRequestReview, []domain.PullRequestReviewThread, []domain.PullRequestComment) {
+	return domainFromObservation("", domain.SessionRecord{}, obs, domain.PullRequest{}, persistenceOptions{reviewFetched: true}, obs.ObservedAt)
+}
+
 func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.SessionRecord, obs ports.SCMObservation, local domain.PullRequest, opts persistenceOptions, now time.Time) (domain.PullRequest, []domain.PullRequestCheck, []domain.PullRequestReview, []domain.PullRequestReviewThread, []domain.PullRequestComment) {
 	metadataHash := metadataSemanticHash(obs)
 	if opts.preserveLocalMetadataHash {

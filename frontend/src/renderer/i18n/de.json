@@ -2015,6 +2015,8 @@
 	"pr.tab.reviewerCommented": "Kommentiert",
 	"pr.tab.status": "Review- und Merge-Status",
 	"pr.description.pending": "Details werden beim nächsten Abgleich geladen.",
+	"pr.details.stale": "Die angezeigten Daten aus dem Cache können veraltet sein.",
+	"pr.details.rateLimited": "GitHub-Anfragelimit erreicht. Neuer Versuch um {{time}}.",
 	"pr.description.unavailable": "Die Details dieses PR konnten nicht geladen werden.",
 	"pr.description.unsupported": "Für diesen Pull Request noch nicht verfügbar.",
 	"pr.description.none": "Keine Beschreibung",

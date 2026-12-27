@@ -288,9 +288,10 @@ func (c *Client) doREST(ctx context.Context, method, path string, q url.Values, 
 }
 
 type graphQLError struct {
-	Message string `json:"message"`
-	Type    string `json:"type"`
-	Path    []any  `json:"path"`
+	Message    string                `json:"message"`
+	Type       string                `json:"type"`
+	Extensions struct{ Code string } `json:"extensions"`
+	Path       []any                 `json:"path"`
 }
 
 // notFoundError is a GraphQL response whose every error is NOT_FOUND at a
@@ -362,6 +363,11 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 	if err := json.Unmarshal(respBody, &decoded); err != nil {
 		return nil, errors.Errorf("github scm: decode graphql response: %w", err)
 	}
+	for _, failure := range decoded.Errors {
+		if failure.Type == "RATE_LIMITED" || failure.Extensions.Code == "RATE_LIMITED" || strings.Contains(strings.ToLower(failure.Message), "rate limit") || strings.Contains(strings.ToLower(failure.Message), "abuse") {
+			return nil, rateLimited(resp, failure.Message)
+		}
+	}
 	// A token without Actions read access gets an error on every
 	// checkSuite.workflowRun it touches, with that field nulled and the rest of
 	// the data intact. The field only lets latestCheckRuns match reruns, which
@@ -375,8 +381,6 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 		msg := decoded.Errors[0].Message
 		low := strings.ToLower(msg)
 		switch {
-		case strings.Contains(low, "rate limit") || strings.Contains(low, "abuse"):
-			return decoded.Data, rateLimited(resp, msg)
 		case strings.Contains(low, "bad credentials") || strings.Contains(low, "credentials"):
 			c.invalidateToken()
 			return decoded.Data, errors.Errorf("%w: %s", ErrAuthFailed, msg)
@@ -529,8 +533,10 @@ func rateLimited(resp *http.Response, msg string) error {
 		}
 	}
 	if ra := resp.Header.Get("Retry-After"); ra != "" {
-		if sec, err := strconv.Atoi(ra); err == nil && sec >= 0 {
+		if sec, err := strconv.Atoi(ra); err == nil && sec > 0 && sec <= 86400 {
 			e.RetryAfter = time.Duration(sec) * time.Second
+		} else if at, err := http.ParseTime(ra); err == nil {
+			e.RetryAfter = time.Until(at)
 		}
 	}
 	return e

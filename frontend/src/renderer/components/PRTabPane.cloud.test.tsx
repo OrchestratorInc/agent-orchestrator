@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -9,13 +9,13 @@ import { TooltipProvider } from "./ui/tooltip";
 import { PRTabPane } from "./PRTabPane";
 
 const cloudCp = vi.hoisted(() => ({ getPullRequestDetails: vi.fn() }));
-const summary = vi.hoisted(() => ({ prs: [] as unknown[] }));
+const summary = vi.hoisted(() => ({ isError: false, refetch: vi.fn(), prs: [] as unknown[] }));
 const offering = vi.hoisted(() => ({ features: ["pull-request-actions"] as string[] }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test", userId: "u-1" }) }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: offering.features, source: "server" }) }));
 vi.mock("../hooks/useSessionScmSummary", async (actual) => ({
 	...(await actual<typeof import("../hooks/useSessionScmSummary")>()),
-	useSessionScmSummary: () => ({ data: { prs: summary.prs, linkedPrs: [] } }),
+	useSessionScmSummary: () => ({ isError: summary.isError, refetch: summary.refetch, data: { prs: summary.prs, linkedPrs: [] } }),
 }));
 
 const url = "https://github.com/acme/app/pull/7";
@@ -33,9 +33,9 @@ const session = (cloud: WorkspaceSession["cloud"]) => ({
 	status: "pr_open", updatedAt: "2026-12-01T00:00:00Z", prs: [{ url, number: 7, state: "open" }], cloud,
 }) as unknown as WorkspaceSession;
 
-function renderTab(cloud: WorkspaceSession["cloud"], onViewInDiff?: (target: { line?: number; path: string }) => void) {
+function renderTab(cloud: WorkspaceSession["cloud"], onViewInDiff?: (target: { line?: number; path: string }) => void, client = new QueryClient()) {
 	render(
-		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+		<QueryClientProvider client={client}>
 			<TooltipProvider><PRTabPane onViewInDiff={onViewInDiff} session={session(cloud)} url={url} /></TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -45,6 +45,7 @@ function renderTab(cloud: WorkspaceSession["cloud"], onViewInDiff?: (target: { l
 describe("PRTabPane for an AO Cloud PR", () => {
 	beforeEach(() => {
 		offering.features = ["pull-request-actions"];
+		summary.isError = false;
 		summary.prs = [cloudPR()];
 		cloudCp.getPullRequestDetails.mockReset().mockResolvedValue({
 			description: "Clamps the menu.", descriptionTruncated: false, labels: [], requestedReviewers: [{ login: "grace" }],
@@ -59,6 +60,71 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		expect(pane.getByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
 		// The state pill opens local's state menu.
 		expect(pane.getByTestId("pr-state").tagName).toBe("BUTTON");
+	});
+
+	it("retries the summary when no PR has loaded", async () => {
+		summary.isError = true;
+		summary.prs = [];
+		const current = { ...session({ orgId: "org-1" } as WorkspaceSession["cloud"]), prs: [] };
+		const client = new QueryClient();
+		const view = () => <QueryClientProvider client={client}><TooltipProvider><PRTabPane session={current} url={url} /></TooltipProvider></QueryClientProvider>;
+		const { rerender } = render(view());
+		summary.refetch.mockImplementationOnce(() => {
+			summary.isError = false;
+			summary.prs = [cloudPR()];
+			rerender(view());
+		});
+		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("Clamps the menu.")).toBeVisible();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("announces the reset time once and prevents early retries", async () => {
+		const client = new QueryClient();
+		cloudCp.getPullRequestDetails.mockRejectedValueOnce({ status: 429, details: { retryAfterSeconds: 60 } });
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"], undefined, client);
+		expect(await pane.findByRole("alert")).toHaveTextContent(/GitHub rate limit reached. Retrying at .+/);
+		expect(pane.getByRole("button", { name: "Retry" })).toBeDisabled();
+		await act(async () => { await client.invalidateQueries({ queryKey: ["cloud-pr-details"] }); });
+		expect(cloudCp.getPullRequestDetails).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows one alert on an initial failure and retries from Comments", async () => {
+		cloudCp.getPullRequestDetails.mockRejectedValueOnce(new Error("offline"));
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
+		expect(await pane.findByRole("alert")).toHaveTextContent("Couldn't load this PR's details.");
+		expect(pane.getAllByText(/Couldn't load/)).toHaveLength(1);
+		expect(pane.queryByRole("button", { name: /Squash and merge/ })).toBeNull();
+		await userEvent.click(pane.getByRole("tab", { name: /Comments/ }));
+		await userEvent.click(pane.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(pane.queryByRole("alert")).toBeNull());
+		await userEvent.click(pane.getByRole("tab", { name: /Summary/ }));
+		expect(await pane.findByText("Clamps the menu.")).toBeVisible();
+	});
+
+	it("replaces a stale conflict and counts, keeps only stale content on failure, and recovers on Retry", async () => {
+		const client = new QueryClient();
+		const live = (state: string, commitCount: number) => ({
+			description: "New description", descriptionTruncated: false, labels: [], requestedReviewers: [], commits: [], commitCount,
+			conversation: [], checks: [], threads: [], detailsObservedAt: "2026-12-01T00:00:01Z",
+			summary: { ...cloudPR(), repository: "acme/app", headSha: "new", mergeability: { state, pullRequestUrl: url, conflictFiles: [], reasons: [] } },
+		});
+		summary.prs = [cloudPR({ mergeability: { state: "conflicting", reasons: ["conflicts"], prUrl: url, conflictFiles: [] } })];
+		cloudCp.getPullRequestDetails.mockResolvedValueOnce(live("mergeable", 4)).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(live("unknown", 6));
+		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"], undefined, client);
+		expect(await pane.findByText("New description")).toBeVisible();
+		expect(pane.queryByText("Merge conflict")).toBeNull();
+		expect(pane.getByTestId("pr-tab-commit-count")).toHaveTextContent("4");
+		expect(pane.queryByRole("button", { name: /Squash and merge/ })).toBeNull();
+		await act(async () => { await client.invalidateQueries({ queryKey: ["cloud-pr-details"] }); });
+		expect(await pane.findByRole("alert")).toHaveTextContent("out of date");
+		expect(pane.getByText("New description")).toBeVisible();
+		expect(pane.queryByText("Ready to merge")).toBeNull();
+		await userEvent.click(pane.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(pane.getByTestId("pr-tab-commit-count")).toHaveTextContent("6"));
+		expect(pane.queryByRole("alert")).toBeNull();
+		expect(pane.getByText("Checking merge readiness")).toBeVisible();
 	});
 
 	// An older control plane: the tab shows the PR's status, as it did before.
@@ -84,7 +150,7 @@ describe("PRTabPane for an AO Cloud PR", () => {
 		summary.prs = [cloudPR({ mergeAccess: { permission: "write", via: "github" } } as Partial<SessionPRSummary>)];
 		const pane = renderTab({ orgId: "org-1" } as WorkspaceSession["cloud"]);
 		await waitFor(() => expect(pane.queryByRole("button", { name: /Squash and merge/ })).not.toBeInTheDocument());
-		expect(pane.getByRole("link", { name: "Merge PR #7 on GitHub" })).toBeInTheDocument();
+		expect(await pane.findByRole("link", { name: "Merge PR #7 on GitHub" })).toBeInTheDocument();
 	});
 
 	// A clean Cloud worktree has no diff of its own: a thread opens on the PR's.

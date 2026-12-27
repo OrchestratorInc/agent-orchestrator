@@ -404,12 +404,20 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 			}
 			continue
 		}
+		if oid := latestCommitOID(pr); ref.ResolveMergeability && (oid == "" || oid != str(pr["headRefOid"])) {
+			return nil, errors.New("github scm: checks refer to another head")
+		}
 		if scmContextsPaginated(pr) {
 			if err := p.fetchRemainingCheckContexts(ctx, ref, pr); err != nil {
 				return nil, err
 			}
 		}
 		p.markCancelledGateFailures(ctx, ref.Repo.Owner, ref.Repo.Name, pr)
+		if ref.ResolveMergeability {
+			if err := p.resolveUnknownMergeability(ctx, ref, pr); err != nil {
+				return nil, err
+			}
+		}
 		out[i] = scmObservationFromGraphQL(ref, pr)
 		switch {
 		case ref.DetailsUpdatedAt.IsZero():
@@ -658,6 +666,32 @@ conversation: comments(last:CONVERSATION_LIMIT){ nodes{ id body url createdAt au
 `)
 }
 
+func (p *Provider) resolveUnknownMergeability(ctx context.Context, ref ports.SCMPRRef, pr map[string]any) error {
+	if str(pr["mergeStateStatus"]) != "UNKNOWN" || str(pr["mergeable"]) == "CONFLICTING" || str(pr["state"]) != "OPEN" || boolv(pr["isDraft"]) {
+		return nil
+	}
+	pull, err := p.fetchRESTPull(ctx, ref.Repo.Owner, ref.Repo.Name, ref.Number)
+	if err != nil {
+		return err
+	}
+	if pull.Head.SHA == "" || pull.Head.SHA != str(pr["headRefOid"]) {
+		return errors.New("github scm: pull request head changed while reading mergeability")
+	}
+	if pull.State != "open" || pull.Draft || pull.Merged || pull.MergeableState == "" {
+		return nil
+	}
+	pr["mergeStateStatus"] = strings.ToUpper(pull.MergeableState)
+	switch {
+	case pull.Mergeable == nil:
+		pr["mergeable"] = "UNKNOWN"
+	case *pull.Mergeable:
+		pr["mergeable"] = "MERGEABLE"
+	default:
+		pr["mergeable"] = "CONFLICTING"
+	}
+	return nil
+}
+
 func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SCMPRRef, pr map[string]any) error {
 	contexts := statusContexts(pr)
 	if contexts == nil {
@@ -678,6 +712,9 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 		if pagePR == nil {
 			return errors.Errorf("%w: pull request not found in check context response", ErrNotFound)
 		}
+		if oid := latestCommitOID(pagePR); ref.ResolveMergeability && oid != latestCommitOID(pr) {
+			return errors.New("github scm: pull request head changed while reading checks")
+		}
 		pageContexts := statusContexts(pagePR)
 		if pageContexts == nil {
 			return errors.Errorf("github scm: check context fallback for %s#%d returned no contexts", repoFullName(ref.Repo), ref.Number)
@@ -697,7 +734,7 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 func buildCheckContextsQuery(ref ports.SCMPRRef, cursor string) string {
 	return fmt.Sprintf(`query{
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){
-  commits(last:1){ nodes{ commit{ statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
+  commits(last:1){ nodes{ commit{ oid statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
     __typename
     ... on CheckRun { `+checkRunFields+` }
     ... on StatusContext { context state targetUrl createdAt }
@@ -1125,6 +1162,9 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 	if pr == nil {
 		return nil, nil, "", nil, errors.Errorf("%w: pull request not found in review response", ErrNotFound)
 	}
+	if ref.ExpectedHeadSHA != "" && str(pr["headRefOid"]) != ref.ExpectedHeadSHA {
+		return nil, nil, "", nil, errors.New("github scm: pull request head changed while reading reviews")
+	}
 	decision := string(reviewDecisionFromGraphQL(pr))
 	reviewSummaries, _ := pr["reviewSummaries"].(map[string]any)
 	reviews := make([]ports.SCMReviewSummaryObservation, 0, len(nodes(reviewSummaries["nodes"])))
@@ -1163,7 +1203,7 @@ func reviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews,
 	}
 	return fmt.Sprintf(`query{
 viewer{ id }
-repo: repository(owner:%s,name:%s){ viewerPermission pullRequest(number:%d){ id reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
+repo: repository(owner:%s,name:%s){ viewerPermission pullRequest(number:%d){ id headRefOid reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
   id isResolved path line diffSide
   comments(first:%d){ nodes{ id%s url createdAt pullRequestReview{ databaseId } author{ login __typename } updatedAt lastEditedAt isMinimized } }
 } pageInfo{ hasPreviousPage startCursor } } } }

@@ -1,3 +1,4 @@
+import { localPRPanelKey } from "../hooks/usePRDetailsLoad";
 import { useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTranslation } from "react-i18next";
@@ -24,6 +25,7 @@ export function usePRCommentWrites(pr: SessionPRSummary, session: WorkspaceSessi
 	// A resolved thread can change whether the PR may merge, so the Cloud summary is read again too.
 	const refresh = () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(session.id, hostId) }),
+		...(cloud ? [] : [queryClient.invalidateQueries({ queryKey: localPRPanelKey(session.id, hostId) })]),
 		queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 		...(cloud ? [
 			queryClient.invalidateQueries({ queryKey: cloudPRDetailsQueryKey(cloud.orgId, session.id) }),

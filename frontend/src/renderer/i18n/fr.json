@@ -2055,6 +2055,8 @@
 	"pr.tab.reviewerCommented": "A commenté",
 	"pr.tab.status": "État de la relecture et de la fusion",
 	"pr.description.pending": "Les détails se chargent à la prochaine synchronisation.",
+	"pr.details.stale": "Les données en cache peuvent être obsolètes.",
+	"pr.details.rateLimited": "Limite de requêtes GitHub atteinte. Nouvel essai à {{time}}.",
 	"pr.description.unavailable": "Impossible de charger les détails de cette PR.",
 	"pr.description.unsupported": "Pas encore disponible pour cette pull request.",
 	"pr.description.none": "Aucune description",

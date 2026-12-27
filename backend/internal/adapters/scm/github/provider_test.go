@@ -973,7 +973,7 @@ func TestGraphQLRateLimitCarriesReset(t *testing.T) {
 	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-RateLimit-Remaining", "0")
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
-		_, _ = w.Write([]byte(`{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1."}]}`))
+		_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"unrelated field error"},{"type":"RATE_LIMITED","message":"quota exhausted"}]}`))
 	})
 	_, err := newProviderForTest(t, f).ListPRsByRepo(ctx(), prListRepo, time.Time{})
 	var rle *RateLimitError

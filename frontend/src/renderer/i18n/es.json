@@ -2055,6 +2055,8 @@
 	"pr.tab.reviewerCommented": "Comentó",
 	"pr.tab.status": "Estado de revisión y fusión",
 	"pr.description.pending": "Los detalles se cargan en la próxima sincronización.",
+	"pr.details.stale": "Los datos en caché pueden estar desactualizados.",
+	"pr.details.rateLimited": "Se alcanzó el límite de solicitudes de GitHub. Se reintentará a las {{time}}.",
 	"pr.description.unavailable": "No se pudieron cargar los detalles de este PR.",
 	"pr.description.unsupported": "Aún no disponible para esta pull request.",
 	"pr.description.none": "Sin descripción",

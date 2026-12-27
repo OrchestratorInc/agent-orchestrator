@@ -691,7 +691,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	return (
 		<div className="flex min-w-0 flex-col gap-3 text-sm" data-testid="pr-comments">
 			{consent.dialog}
-			{items.length === 0 ? (
+			{items.length === 0 && !detailsFailed ? (
 				<p className="m-0 px-0.5 text-xs text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.none")}</p>
 			) : null}
 			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...main].reverse().map(card)}</div> : null}

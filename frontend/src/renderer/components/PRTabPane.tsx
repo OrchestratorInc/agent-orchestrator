@@ -5,7 +5,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudPRAccess, useCloudPRDetails } from "../hooks/useCloudPRDetails";
-import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
+import { cloudMeQueryKey } from "../lib/cloud-offering";
+import { useLocalPRDetails } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { prefetchPRReview } from "../hooks/usePRReview";
 import { usePRStack } from "../hooks/usePRStack";
@@ -41,11 +42,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
  * that its tab would only have the session's bare PR facts.
  */
 export function useSessionPR(session: WorkspaceSession | undefined, url: string, hostId?: string): SessionPRSummary | undefined {
-	const query = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
-	if (!session) return undefined;
+	return useSessionPRQuery(session, url, hostId).pr;
+}
+
+function useSessionPRQuery(session: WorkspaceSession | undefined, url: string, hostId?: string) {
+	const query = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId ?? session?.hostId);
 	// The summary keeps its provider's spelling of the URL, which a tab opened
 	// from elsewhere may not share (issues/N, a query or fragment).
-	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => samePRUrl(pr.url, url));
+	return { query, pr: session && sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => samePRUrl(pr.url, url)) };
 }
 
 /** A PR's tab in the session's tab strip, beside its chat and files. */
@@ -211,7 +215,7 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 	// Details that are not coming say so; only a read still on its way is a shape.
 	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	const notLoaded = (status: PRDetailsStatus | undefined) =>
-		status === "pending" || status === undefined ? <SideLoading /> : <SideEmpty>{t(prDetailsStatusMessage[status])}</SideEmpty>;
+		detailsFailed ? null : status === "pending" || status === undefined ? <SideLoading /> : <SideEmpty>{t(prDetailsStatusMessage[status])}</SideEmpty>;
 	const reviewers = prReviewers(pr);
 	const listed = listedChecks(pr);
 	const checks = sortedChecks(listed.checks);
@@ -234,11 +238,12 @@ function PRTabSide({ detailsFailed, detailsUnsupported, hostId, pr, session, sid
 	const landing = stackLayersToLand(stack?.stack, pr.number);
 	const lowerBlock = landing ? stackBlocker(landing, pr.number) : undefined;
 	const blockReason = prSummaryBlockReason(pr);
-	const merge: { state?: PRCheckState; icon?: AppIcon; className?: string; label: string } | undefined = pr.state !== "open" && pr.state !== "draft" ? undefined
+	const merge: { state?: PRCheckState; icon?: AppIcon; className?: string; label: string } | undefined = detailsFailed || (pr.state !== "open" && pr.state !== "draft") ? undefined
 		// Queued is on its way to merging, not blocked, whatever the provider says of a direct merge.
 		: prMergeQueueEntry(pr) ? { state: "pending", label: t("pr.queue.card") }
 		: pr.mergeability.state === "conflicting" ? { state: "failed", label: t("pr.card.mergeConflict") }
-			: pr.state === "draft" || pr.mergeability.state === "unknown" ? undefined
+			: pr.state === "draft" ? undefined
+			: pr.mergeability.state === "unknown" ? (loaded ? { state: "pending", label: t("pr.merge.checkingReadiness") } : undefined)
 				: lowerBlock ? { ...(lowerBlock.reason === "rebase" ? undefined : blockMark[lowerBlock.reason]), label: t("pr.stack.blocked", { number: lowerBlock.number, reason: t(stackBlockReasonLabel[lowerBlock.reason]) }) }
 					// Ready, but only a maintainer can merge it: no pass mark, and not "Ready to merge".
 					: prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) ? (prMergeRoute(pr) === "maintainer" ? { label: t("pr.card.readyForMaintainer") } : { state: "passed", label: t("pr.card.readyToMerge") })
@@ -382,16 +387,35 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	variant?: "tab" | "sidebar";
 }) {
 	const { t } = useTranslation();
+	hostId ??= session.hostId;
 	const sidebar = variant === "sidebar";
 	useTelemetrySurface("pr_tab", active);
-	const listed = useSessionPR(session, url, hostId);
-	// An AO Cloud PR's details come from the control plane, a local one's from the daemon.
+	const { pr: listed, query: summary } = useSessionPRQuery(session, url, hostId);
+	const queryClient = useQueryClient();
 	const access = useCloudPRAccess(session);
 	const detailsUnsupported = access.unsupported;
-	const cloudDetails = useCloudPRDetails(session.cloud && access.details ? listed : undefined, session);
-	const pr = session.cloud ? cloudDetails.pr ?? listed : listed;
-	const localDetailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
-	const detailsFailed = session.cloud ? cloudDetails.failed || access.failed : localDetailsFailed;
+	const loadDetails = active && !summary.isLoading;
+	const cloudDetails = useCloudPRDetails(session.cloud && access.details ? listed : undefined, session, loadDetails);
+	const localDetails = useLocalPRDetails(session.cloud ? undefined : listed, session.id, hostId, loadDetails);
+	const details = session.cloud ? cloudDetails : localDetails;
+	const pr = details.pr ?? listed;
+	const detailsFailed = details.failed || access.failed || summary.isError;
+	const retry = () => {
+		if (access.failed) void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
+		if (summary.isError) void summary.refetch({ cancelRefetch: false });
+		if (details.failed) details.retry();
+	};
+	const error = detailsFailed ? (
+		<div className="flex items-center gap-3 py-2 text-control text-warning" role="alert">
+			<span className="min-w-0 flex-1">
+				<span>{details.retryAt ? t("pr.details.rateLimited", { time: new Date(details.retryAt).toLocaleTimeString() }) : t("pr.description.unavailable")}</span>
+				{pr && (pr.detailsObservedAt || pr.headSha) ? ` ${t("pr.details.stale")}` : null}
+			</span>
+			<Button disabled={Boolean(details.retryAt || details.fetching || summary.isFetching)} onClick={retry} size="sm" variant="secondary">{t("inspector.review.retry")}</Button>
+		</div>
+	) : null;
+	const currentHead = pr?.headSha === listed?.headSha && pr?.state === listed?.state;
+	const canShowMerge = loadDetails && currentHead && !detailsFailed && !details.fetching && !cloudDetails.awaitingSummary && pr?.mergeability.state !== "unknown";
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -499,7 +523,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	if (!pr) {
 		return (
 			<section className="flex h-full min-h-0 items-center justify-center bg-background" data-testid="pr-tab-pane">
-				<p className="m-0 text-sm text-passive">{t("pr.tab.loading")}</p>
+				{error ?? <p className="m-0 text-sm text-passive">{t("pr.tab.loading")}</p>}
 			</section>
 		);
 	}
@@ -527,7 +551,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
 							<h2 className={cn("m-0 min-w-0 flex-1 font-semibold leading-tight text-foreground [overflow-wrap:anywhere]", sidebar ? "text-heading-sm" : "text-heading")}>{pr.title}</h2>
-							{pr.state === "open" || pr.state === "draft" ? (
+							{canShowMerge && (pr.state === "open" || pr.state === "draft") ? (
 								<PRTabMergeAction access={access} hostId={hostId} pr={pr} session={session} />
 							) : null}
 						</div>
@@ -560,6 +584,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 					</header>
 					{/* The files take the whole width, as a provider's Files tab does. */}
+					{error}
 					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />}
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
@@ -583,7 +608,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 					</div>
 					<div className={cn("min-w-0", shownSection === "summary" ? "flex flex-1 flex-col" : null, filesShown ? null : sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="flex min-w-0 flex-1 flex-col data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} pr={pr} />
+							{!detailsFailed || pr.detailsObservedAt ? <PRDescriptionBody detailsUnsupported={detailsUnsupported} pr={pr} /> : null}
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<PRComments detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} onViewInDiff={viewInDiff} pr={pr} session={session} />

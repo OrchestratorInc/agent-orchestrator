@@ -1048,9 +1048,33 @@ describe("SessionInspector PR section", () => {
     );
   };
 
+  it("refreshes local merge status and counts on Retry without exposing a stale merge action", async () => {
+    const cached = prSummary(7, "open", {
+      url: "https://github.com/acme/app/pull/7", provider: "github", headSha: "old", commitCount: 3,
+      detailsObservedAt: "2026-06-15T12:00:00Z", description: "Cached description",
+      mergeability: { state: "conflicting", reasons: ["conflicts"], prUrl: "", conflictFiles: [] },
+    });
+    const fresh = { ...cached, headSha: "new", description: "Updated description", commitCount: 5,
+      mergeability: { ...cached.mergeability, state: "mergeable", reasons: [] },
+      ci: { ...cached.ci, state: "passing" }, review: { ...cached.review, decision: "approved", hasUnresolvedHumanComments: false } };
+    postMock.mockResolvedValueOnce({ error: { code: "INTERNAL", message: "offline" } }).mockResolvedValue({ data: fresh });
+    servePRTab(cached);
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    expect(await pane.findByRole("alert")).toHaveTextContent("out of date");
+    expect(pane.getByText("Cached description")).toBeVisible();
+    expect(pane.queryByText("Merge conflict")).toBeNull();
+    expect(pane.queryByRole("button", { name: /Squash and merge/ })).toBeNull();
+    await userEvent.click(pane.getByRole("button", { name: "Retry" }));
+    expect(await pane.findByText("Updated description")).toBeVisible();
+    expect(pane.getByTestId("pr-tab-commit-count")).toHaveTextContent("5");
+    expect(pane.getByText("Ready to merge")).toBeVisible();
+    expect(pane.queryByRole("button", { name: /Squash and merge/ })).toBeNull();
+    expect(pane.queryByRole("alert")).toBeNull();
+    expect(postCallsFor("/api/v1/prs/{id}/details")).toHaveLength(2);
+  });
+
   // The observer reads details only for the open PRs it follows, so a PR merged
   // before then asks the daemon for them, and says so once that can't work.
-  // (A transient failure is retried with backoff: see usePRDetailsLoad.test.)
   it("reads a merged PR's missing details, and stops showing them as loading when the read can't succeed", async () => {
     const merged = prSummary(9, "merged", { url: "https://example.com/pr/9" });
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/details"
@@ -1061,7 +1085,7 @@ describe("SessionInspector PR section", () => {
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     await waitFor(() => expect(pane.getAllByText("Couldn't load this PR's details.").length).toBeGreaterThan(0));
     expect(postCallsFor("/api/v1/prs/{id}/details")).toEqual([
-      ["/api/v1/prs/{id}/details", { params: { path: { id: "9" } }, body: { prUrl: "https://example.com/pr/9" } }],
+      ["/api/v1/prs/{id}/details", { params: { path: { id: "9" } }, body: { prUrl: "https://example.com/pr/9", refresh: true } }],
     ]);
     expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
   });

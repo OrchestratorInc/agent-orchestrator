@@ -2025,6 +2025,8 @@
 	"pr.tab.reviewerCommented": "Commented",
 	"pr.tab.status": "Review and merge status",
 	"pr.description.pending": "Details load on the next sync.",
+	"pr.details.stale": "Showing cached data. It may be out of date.",
+	"pr.details.rateLimited": "GitHub rate limit reached. Retrying at {{time}}.",
 	"pr.description.unavailable": "Couldn't load this PR's details.",
 	"pr.description.unsupported": "Not available for this pull request yet.",
 	"pr.description.none": "No description",
