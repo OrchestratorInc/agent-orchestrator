@@ -67,14 +67,14 @@ function artifactOpener(session: Pick<Session, "fetch">, url: string, deps: Pick
 }
 
 /**
- * Requests the artifact, and closes the request once use is done with it.
+ * Requests the artifact, and closes the request once read is done with it.
  * Electron keeps a request whose body was only canceled open, and a few of
  * those take every connection the host allows.
  */
-async function withArtifact<T>(open: OpenArtifact, quitting: AbortSignal, use: (response: Response) => Promise<T> | T): Promise<T> {
+async function withArtifact<T>(open: OpenArtifact, quitting: AbortSignal, read: (response: Response) => Promise<T> | T): Promise<T> {
 	const request = new AbortController();
 	try {
-		return await use(await open(AbortSignal.any([quitting, request.signal])));
+		return await read(await open(AbortSignal.any([quitting, request.signal])));
 	} finally {
 		request.abort();
 	}
