@@ -203,6 +203,7 @@ function ScopedModelCombobox({
 	const entryMode = customModelEntry ?? (allowCustom ? "direct" : "none");
 	const allowDirectCustom = entryMode === "direct";
 	const [search, setSearch] = useState("");
+	const [searchFocused, setSearchFocused] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [effortMenuOpen, setEffortMenuOpen] = useState(false);
 	const [awaitingEffort, setAwaitingEffort] = useState(false);
@@ -241,7 +242,7 @@ function ScopedModelCombobox({
 	// Count what the menu lists up front: Claude's folded "Other models" don't
 	// count until expanded, so four visible models never get a search box.
 	const listedModelCount = claude && !showOther ? claude.current.length : concreteModels.length;
-	const showSearch = allowDirectCustom || listedModelCount >= MODEL_SEARCH_THRESHOLD || search !== "";
+	const showSearch = allowDirectCustom || listedModelCount >= MODEL_SEARCH_THRESHOLD || searchFocused || search !== "";
 
 	const rankedModels = useMemo(() => {
 		if (!normalizedSearch) {
@@ -279,13 +280,14 @@ function ScopedModelCombobox({
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const effortTriggerRef = useRef<HTMLDivElement>(null);
-	const focusedChoice = useRef<HTMLElement | null>(null);
+	const focusedItem = useRef<HTMLElement | null>(null);
 	useLayoutEffect(() => {
-		const choice = focusedChoice.current;
-		if (!menuOpen || !choice || (choice.isConnected && choice.matches(ENABLED_CHOICE))) return;
-		if (document.activeElement !== choice && document.activeElement !== document.body) return;
+		const item = focusedItem.current;
+		if (!menuOpen || !item) return;
+		if (item.isConnected && (!item.hasAttribute("data-model-choice") || item.matches(ENABLED_CHOICE))) return;
+		if (document.activeElement !== item && document.activeElement !== document.body) return;
 		(searchInputRef.current ?? scrollRef.current?.querySelector<HTMLElement>(ENABLED_CHOICE))?.focus();
-	}, [models, menuOpen]);
+	});
 	useEdgeFade(scrollRef, "y", [menuOpen]);
 	const onCloseAutoFocus = useSuppressStrayFocusRing(menuOpen);
 	const selectModel = (picked: string, want?: Partial<ModelVariant>) => {
@@ -340,7 +342,8 @@ function ScopedModelCombobox({
 			open={menuOpen}
 			onOpenChange={(open) => {
 				setMenuOpen(open);
-				focusedChoice.current = null;
+				focusedItem.current = null;
+				setSearchFocused(false);
 				if (open) {
 					setSearch("");
 					setOtherOpen(false);
@@ -378,7 +381,7 @@ function ScopedModelCombobox({
 				align={menuAlign}
 				onCloseAutoFocus={onCloseAutoFocus}
 				onFocusCapture={(event) => {
-					focusedChoice.current = event.target.matches(ENABLED_CHOICE) ? event.target : null;
+					focusedItem.current = event.target.matches(ENABLED_ITEM) ? event.target : null;
 				}}
 				onKeyDownCapture={(event) => {
 					if (!showSearch || !menuOpen || event.nativeEvent.isComposing || !event.currentTarget.contains(event.target as Node)) return;
@@ -416,6 +419,8 @@ function ScopedModelCombobox({
 									type="search"
 									aria-label={t("settings.models.searchAria", { label: ariaLabel.toLocaleLowerCase() })}
 									value={search}
+									onFocus={() => setSearchFocused(true)}
+									onBlur={() => setSearchFocused(false)}
 									onChange={(event) => setSearch(event.target.value)}
 									onKeyDown={(event) => {
 										if (event.key === "Escape" && !event.nativeEvent.isComposing) return;

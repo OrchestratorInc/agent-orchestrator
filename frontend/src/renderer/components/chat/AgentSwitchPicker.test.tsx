@@ -1019,6 +1019,28 @@ describe("AgentModelPicker", () => {
 			return { user, onPickModel, input, rows };
 		}
 
+		it("keeps every agent offering the same raw ID selectable as catalogs load", async () => {
+			const user = userEvent.setup();
+			const onPendingChange = vi.fn();
+			const onPickModel = vi.fn();
+			const models = [{ id: "gpt-x", label: "GPT X" }];
+			if (scope === "cloud") cloudModels.mockResolvedValue({ source: "worker", models: [{ id: "gpt-x", displayName: "GPT X" }] });
+			render(
+				<QueryClientProvider client={new QueryClient()}>
+					<AgentModelPicker currentHarness="pi" terminal={false}
+						current={{ models, modelLabel: "GPT X", onPickModel, efforts: [] }}
+						agentSwitch={{ projectId: "p", cloudOrgId: scope === "cloud" ? "org" : undefined, agents: [{ id: "codex", label: "Codex" }], onPendingChange }} />
+				</QueryClientProvider>,
+			);
+			await user.click(pickerTrigger());
+			await user.type(screen.getByRole("searchbox"), "gpt-x");
+			const codex = await screen.findByRole("menuitemradio", { name: /GPT X.*Codex/ });
+			expect(screen.getByRole("menuitemradio", { name: /GPT X.*Pi/ })).toBeVisible();
+			await user.click(codex);
+			expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-x" }));
+			expect(onPickModel).not.toHaveBeenCalled();
+		});
+
 		it.each([[composed, decomposed], [decomposed, composed]])("prefers the exact ID over an equivalent first result %s", async (first, exact) => {
 			const { user, input, rows, onPickModel } = await search([first, exact], first);
 			expect(input).toHaveAttribute("aria-activedescendant", rows[0].id);

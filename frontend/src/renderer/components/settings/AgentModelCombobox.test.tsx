@@ -120,6 +120,39 @@ describe("AgentModelCombobox", () => {
 			else expect(onCustom).not.toHaveBeenCalled();
 		});
 
+		it("restores keyboard selection after refresh replaces the focused action", async () => {
+			const user = userEvent.setup();
+			const request = Promise.withResolvers<void>();
+			const onRefresh = () => request.promise;
+			const { rerender, onChange, onCustom } = renderCombobox(models, { ...props, onRefresh });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "delta");
+			await user.tab();
+			await user.keyboard("{Enter}");
+			const updated = [...models, { id: "delta-new", label: "Delta" }];
+			rerender(<AgentModelCombobox {...props} models={updated} onChange={onChange} onCustom={onCustom} onRefresh={onRefresh} />);
+			await act(async () => request.resolve());
+			expect(search).toHaveFocus();
+			await user.keyboard("{ArrowDown}{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("delta-new");
+			expect(onCustom).not.toHaveBeenCalled();
+		});
+
+		it("keeps search focused when clearing the query after the catalog shrinks", async () => {
+			const user = userEvent.setup();
+			const fixed = { ...props, allowCustom: false };
+			const { rerender, onChange } = renderCombobox(models, fixed);
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			const search = screen.getByRole("searchbox");
+			await user.type(search, "b");
+			rerender(<AgentModelCombobox {...fixed} models={models.slice(0, 4)} onChange={onChange} />);
+			await user.keyboard("{Backspace}");
+			expect(search).toHaveFocus();
+			await user.keyboard("beta{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("beta");
+		});
+
 		it("isolates pending refreshes when switching scopes and ignores the old rejection", async () => {
 			const user = userEvent.setup();
 			const old = Promise.withResolvers<void>();

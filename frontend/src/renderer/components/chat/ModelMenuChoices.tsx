@@ -86,26 +86,25 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 	const searching = Boolean(normalizedQuery);
 	const searchableLabels = useMemo(() => searching ? models.map((model) => normalizeModelSearch(model.label)) : [], [models, searching]);
 	const canPick = useCallback((model: T) => !model.unavailableReason && (!pickable || pickable(model)), [pickable]);
-	const exactMatch = useMemo(() => query
-		? models.find((model) => (getModelId ? getModelId(model) : model.id) === query && canPick(model))
-		: undefined, [models, query, getModelId, canPick]);
-	const allMatches = useMemo(() => {
+	const { allMatches, exactMatch } = useMemo(() => {
 		if (!normalizedQuery) {
 			const list = browse ?? models;
-			if (!selectedId || list.length <= INITIAL_VISIBLE_COUNT) return list;
-			const index = list.findIndex((model) => model.id === selectedId);
-			if (index < INITIAL_VISIBLE_COUNT) return list;
-			return [list[index], ...list.slice(0, index), ...list.slice(index + 1)];
+			const index = selectedId && list.length > INITIAL_VISIBLE_COUNT ? list.findIndex((model) => model.id === selectedId) : -1;
+			const allMatches = index < INITIAL_VISIBLE_COUNT ? list : [list[index], ...list.slice(0, index), ...list.slice(index + 1)];
+			return { allMatches, exactMatch: undefined };
 		}
 		const first: T[] = [];
 		const rest: T[] = [];
+		let exactMatch: T | undefined;
 		for (const [index, model] of models.entries()) {
-			if (model !== exactMatch && !searchableLabels[index].includes(normalizedQuery)) continue;
+			const exact = (getModelId ? getModelId(model) : model.id) === query;
+			if (!exact && !searchableLabels[index].includes(normalizedQuery)) continue;
+			if (exact && !exactMatch && canPick(model)) exactMatch = model;
 			if (leads?.(model, normalizedQuery)) first.push(model);
 			else rest.push(model);
 		}
-		return first.concat(rest);
-	}, [browse, models, searchableLabels, normalizedQuery, exactMatch, leads, selectedId]);
+		return { allMatches: first.concat(rest), exactMatch };
+	}, [browse, models, searchableLabels, normalizedQuery, query, getModelId, canPick, leads, selectedId]);
 	const initialLimit = searching ? MAX_SEARCH_RESULTS : INITIAL_VISIBLE_COUNT;
 
 	// Which list is shown: a query's matches, or the browsed rows.
