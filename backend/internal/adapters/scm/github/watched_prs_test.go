@@ -9,9 +9,29 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci/githubcitest"
 )
 
 func TestWatchedPRCurrentChecks(t *testing.T) {
+	for _, test := range githubcitest.Cases() {
+		t.Run(test.Name, func(t *testing.T) {
+			pr := map[string]any{"commits": map[string]any{"nodes": []any{map[string]any{
+				"commit": map[string]any{"statusCheckRollup": test.Rollup},
+			}}}}
+			if got := ciSummaryFromGraphQL(pr); got != test.Board {
+				t.Fatalf("board = %q, want %q", got, test.Board)
+			}
+			want := map[contract.CIState]string{
+				contract.CIPassing: ports.WatchedCIPassed, contract.CIFailing: ports.WatchedCIFailed,
+				contract.CIPending: ports.WatchedCIPending,
+			}[test.Finished]
+			if got := watchedPR(pr).CI; got != want {
+				t.Fatalf("finished = %q, want %q", got, want)
+			}
+		})
+	}
+
 	checks := []any{actionsCheckRun("Go", "lint", "FAILURE", 1), actionsCheckRun("Go", "lint", "SUCCESS", 2)}
 	rollup := map[string]any{"state": "FAILURE", "contexts": map[string]any{"nodes": checks}}
 	commit := map[string]any{"commit": map[string]any{"statusCheckRollup": rollup}}

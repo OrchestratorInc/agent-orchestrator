@@ -148,7 +148,7 @@ export function samePRUrl(a: string | undefined, b: string | undefined): boolean
 }
 
 export function canonicalPRUrl(rawUrl: string): string | undefined {
-	const url = normalizedPRUrl(rawUrl);
+	const url = normalizedPRUrl(rawUrl)?.replace(/^https?:\/\/(?:www\.)?github\.com\//, "https://github.com/");
 	return url?.startsWith("https://github.com/") ? url.toLowerCase() : url;
 }
 
