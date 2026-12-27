@@ -1884,11 +1884,12 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										{keepSignins !== null ? (
 											<DropdownMenuSwitchItem
 												checked={keepSignins}
-												className="gap-2"
 												onSelect={() => (keepSignins ? void changeKeepSignins(false) : setKeepConfirmOpen(true))}
 											>
-												<History aria-hidden="true" />
-												<span className="flex-1">{t("browser.signins.menuKeep")}</span>
+												<span className="flex flex-1 items-center gap-2">
+													<History aria-hidden="true" />
+													<span>{t("browser.signins.menuKeep")}</span>
+												</span>
 											</DropdownMenuSwitchItem>
 										) : null}
 									</>
