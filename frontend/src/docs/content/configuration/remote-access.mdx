@@ -22,7 +22,10 @@ Turning on Connect mobile in **Settings → Mobile** starts a managed tunnel by 
 
 Each pairing code works once for one device and expires after 10 minutes. The same limits apply to its QR code and link. Orchestrator replaces used or expired codes. Never share pairing details or passwords, even in screenshots.
 
-**Can't scan?** Tap **Try again** or **Enter details manually**. Enter the displayed address, port and pairing code only for a computer you trust. The port defaults to `3011` but can change. On the phone, `127.0.0.1` means the phone itself. Update older apps that still require a password.
+**Can't scan?** Tap **Try again** or **Enter details manually**. Only pair with a computer you trust. Fill in **Name** and enter the pairing code in **Password**. Update older apps that still require a password.
+
+- **Plain HTTP on a trusted LAN** — Enter the computer's local address in **Host** and the displayed port in **Port**. The LAN port defaults to `3011` but can change. On the phone, `127.0.0.1` means the phone itself.
+- **Tailscale or managed HTTPS** — Paste the full HTTPS address into **Host** and leave **Port** blank. The app uses `443` for both the Tailscale `ts.net` URL and managed HTTPS addresses.
 
 ## Test your iPhone off Wi-Fi
 
