@@ -92,6 +92,22 @@ describe("takeIncomingShare", () => {
 		sharing.shuffleKeys = false;
 	});
 
+	it("offers only foreign local raster previews before Android resolves the share", async () => {
+		platform.OS = "android";
+		sharing.payloads = [
+			image("a", "content://photos/a"), image("b", "content://0@com.example.ao.files/b"),
+			image("c", "https://example.invalid/c"), { ...image("d", "content://photos/d"), mimeType: "image/svg+xml" },
+		];
+		let finish!: () => void;
+		sharing.resolve.mockImplementation(() => new Promise((resolve) => { finish = () => resolve([]); }));
+		const preview = vi.fn();
+		const task = takeIncomingShare(preview);
+		expect(preview).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ previewUri: "content://photos/a" })]);
+		expect(sharing.clear).not.toHaveBeenCalled();
+		finish();
+		await task;
+	});
+
 	it("takes a share once when iOS returns its fields in another order", async () => {
 		const waiting = vi.fn();
 		const stop = onShareWaiting(waiting);

@@ -1,0 +1,63 @@
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { pendingSpawnItems, trayFileKey, type PickedSpawnAttachment } from "../spawn-attachments";
+import type { ComposerTrayItem } from "./ComposerAttachmentTray";
+import type { ComposerImageAsset } from "./composerImages";
+import { localPreview } from "./localPreview";
+
+export function usePendingFiles(scope?: string | null) {
+	const [items, setItems] = useState<ComposerTrayItem[]>([]);
+	const active = useRef<ReturnType<typeof begin> | null>(null);
+	useLayoutEffect(() => {
+		setItems([]);
+		return () => { active.current = null; };
+	}, [scope]);
+	const begin = useCallback(() => {
+		const removed = new Set<string>();
+		const slots: ComposerTrayItem[] = [];
+		function current(): boolean { return active.current === batch; }
+		function publish() {
+			if (current()) setItems(slots.filter((slot) => !removed.has(slot.key)));
+		}
+		const batch = {
+			current,
+			preview(assets: ComposerImageAsset[]) {
+				if (!current()) return;
+				assets.forEach((asset) => {
+					const slot: ComposerTrayItem = { key: trayFileKey(asset), name: asset.fileName || "Image", previewUri: localPreview(asset.uri, asset.mimeType, true), pending: true };
+					slots.push(slot);
+					void asset.preview?.then((previewUri) => {
+						if (!current() || !slots.includes(slot)) return;
+						slots[slots.indexOf(slot)] = { ...slot, previewUri };
+						publish();
+					});
+				});
+				publish();
+			},
+			files(files: PickedSpawnAttachment[]) {
+				const next = pendingSpawnItems(files);
+				next.forEach((item, index) => {
+					const slot = slots[index];
+					if (slot && !files[index].previewUri?.startsWith("data:")) item.key = trayFileKey(files[index], slot.key);
+				});
+				slots.splice(0, slots.length, ...next);
+				publish();
+				return files.filter((file) => !removed.has(trayFileKey(file)));
+			},
+			keep(file: object) { return current() && !removed.has(trayFileKey(file)); },
+			remove(key: string) {
+				if (!slots.some((slot) => slot.key === key)) return false;
+				removed.add(key);
+				publish();
+				return true;
+			},
+			end() {
+				if (!current()) return;
+				active.current = null;
+				setItems([]);
+			},
+		};
+		active.current = batch;
+		return batch;
+	}, []);
+	return { begin, active, items };
+}

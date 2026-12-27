@@ -125,11 +125,29 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
         if (split.first != null) {
           List<Uri> uris = new ArrayList<>();
           for (int i = 0; i < split.first.getClip().getItemCount(); i++) uris.add(split.first.getClip().getItemAt(i).getUri());
+          String batch = java.util.UUID.randomUUID().toString();
+          WritableArray previews = Arguments.createArray();
+          Set<String> own = ownAuthorities();
+          for (int i = 0; i < Math.min(uris.size(), MAX_IMAGES); i++) {
+            Uri uri = uris.get(i);
+            WritableMap preview = Arguments.createMap();
+            if (isForeignContent(uri, own)) {
+              try {
+                String type = resolver.getType(uri);
+                if (PASSTHROUGH_TYPES.contains(type)) {
+                  preview.putString("uri", uri.toString());
+                  preview.putString("mimeType", type);
+                }
+              } catch (RuntimeException ignored) {}
+            }
+            previews.pushMap(preview);
+          }
+          sendBatch(tag, batch, previews, true, uris.size() > MAX_IMAGES ? "count" : null);
           // The job holds the payload itself, not just its URIs: for a keyboard
           // insertion it owns the IME's temporary read grant, which ends when the
           // grant's InputContentInfo is collected. Released once the reads are done.
           reader.execute(() -> {
-            try { emit(tag, resolver, uris); }
+            try { emit(tag, resolver, uris, batch); }
             finally { releaseImeGrant(payload); }
           });
           view.post(binding::finishToolbars);
@@ -185,7 +203,7 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
     return payload.getClip().getDescription().hasMimeType("image/*");
   }
 
-  private void emit(int tag, ContentResolver resolver, List<Uri> uris) {
+  private void emit(int tag, ContentResolver resolver, List<Uri> uris, String batch) {
     WritableArray images = Arguments.createArray();
     Set<String> own = ownAuthorities();
     String overflow = null;
@@ -200,10 +218,16 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
       images.pushMap(image);
       count++;
     }
+    sendBatch(tag, batch, images, false, overflow);
+  }
+
+  private void sendBatch(int tag, String batch, WritableArray images, boolean pending, String overflow) {
     ReactApplicationContext context = getReactApplicationContext();
     if (!context.hasActiveReactInstance()) return;
     WritableMap event = Arguments.createMap();
     event.putInt("tag", tag);
+    event.putString("batch", batch);
+    event.putBoolean("pending", pending);
     event.putArray("images", images);
     if (overflow != null) event.putString("overflow", overflow);
     context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit("AOImagePaste", event);
@@ -215,7 +239,11 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
    * which could otherwise hand a crafted clip our private files.
    */
   private static boolean isForeignContent(Uri uri, Set<String> own) {
-    return ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) && uri.getAuthority() != null && !own.contains(uri.getAuthority());
+    String authority = uri.getAuthority();
+    if (own == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || authority == null) return false;
+    authority = authority.substring(authority.lastIndexOf('@') + 1);
+    for (String provider : own) if (provider.equalsIgnoreCase(authority)) return false;
+    return !authority.isEmpty();
   }
 
   private Set<String> ownAuthorities() {
@@ -228,7 +256,7 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
           if (provider.authority != null) authorities.addAll(Arrays.asList(provider.authority.split(";")));
         }
       }
-    } catch (PackageManager.NameNotFoundException ignored) {}
+    } catch (PackageManager.NameNotFoundException ignored) { return null; }
     return authorities;
   }
 

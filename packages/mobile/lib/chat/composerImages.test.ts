@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { readComposerAttachments } from "./composerAttachments";
+import { attachmentScope, composerTrayItems, forgetMachineComposerAttachments, removeComposerAttachment, readComposerAttachments } from "./composerAttachments";
 import { acceptImageAssets, attachComposerImages, MAX_IMAGE_BYTES } from "./composerImages";
 
 const png = (id: string, fileSize = 5) => ({ uri: id, fileName: id, mimeType: "image/png", fileSize, base64: "aGVsbG8=" });
@@ -39,4 +39,53 @@ it("adds the native paste's overflow to the notice once, beside the composer's o
 	const nine = 9 * 1024 * 1024;
 	attachComposerImages("overflow-dup", [png("a", nine), png("b", nine), png("c", nine)], "size");
 	expect(readComposerAttachments("overflow-dup")).toMatchObject({ items: [{ name: "a" }, { name: "b" }], notice: "Images must total under 25 MB." });
+});
+
+it("shows every local image while the first preparation is offline and ignores removed results", async () => {
+	const key = "test.offline";
+	let finish!: (value: ReturnType<typeof png>) => void;
+	const first = new Promise<ReturnType<typeof png>>((resolve) => { finish = resolve; });
+	attachComposerImages(key, [
+		{ uri: "content://photos/a", mimeType: "image/png", prepare: () => first },
+		{ uri: "file:///b.png", mimeType: "image/png", prepare: async () => png("b") },
+	]);
+	const tray = () => composerTrayItems(readComposerAttachments(key).items);
+	const [a, b] = tray();
+	expect(tray()).toMatchObject([{ previewUri: "content://photos/a", pending: true }, { previewUri: "file:///b.png", pending: true }]);
+	removeComposerAttachment(key, a.key);
+	finish(png("a"));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(tray()).toMatchObject([{ key: b.key, name: "b" }]);
+	expect(readComposerAttachments(key).items).toMatchObject([{ kind: "image", image: { data: "aGVsbG8=" } }]);
+});
+
+it("drops rejected preparations, reports size and read errors and never previews remote or active content", async () => {
+	const key = "test.failure";
+	attachComposerImages(key, [
+		{ uri: "https://example.invalid/a", mimeType: "image/png", prepare: async () => { throw Error("offline"); } },
+		{ uri: "file:///b.svg", mimeType: "image/svg+xml", prepare: async () => png("b", MAX_IMAGE_BYTES + 1) },
+	]);
+	expect(composerTrayItems(readComposerAttachments(key).items).map((item) => item.previewUri)).toEqual([undefined, undefined]);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(readComposerAttachments(key)).toMatchObject({ items: [], notice: expect.stringMatching(/read.*10 MB/) });
+});
+
+it("doesn't restore a previous account's preview or payload when the same reviewer key returns", async () => {
+	const key = "reviewer.departed.thread";
+	const current = attachmentScope(key);
+	attachComposerImages(key, [{ uri: "", preview: Promise.resolve("file:///old.png"), prepare: async () => png("old") }]);
+	forgetMachineComposerAttachments("departed");
+	attachComposerImages(key, [png("new")]);
+	await Promise.resolve();
+	expect(current()).toBe(false);
+	expect(readComposerAttachments(key).items.map((item) => item.name)).toEqual(["new"]);
+});
+
+it("revokes picks still in the system dialog for only the forgotten machine, including dotted identities", () => {
+	const chat = attachmentScope("host.one.thread");
+	const reviewer = attachmentScope("reviewer.host.one.thread");
+	const other = attachmentScope("host.two.thread");
+	forgetMachineComposerAttachments("host.one");
+	expect([chat(), reviewer(), other()]).toEqual([false, false, true]);
+	expect(attachmentScope("host.one.thread")()).toBe(true);
 });

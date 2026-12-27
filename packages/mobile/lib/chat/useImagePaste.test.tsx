@@ -2,7 +2,7 @@ import { act, create } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
-type PasteEvent = { tag: number; images?: { mimeType?: string; bytes?: number; data?: string }[]; overflow?: string };
+type PasteEvent = { batch?: string; pending?: boolean; index?: number; uri?: string; tag: number; images?: { mimeType?: string; bytes?: number; data?: string }[]; overflow?: string };
 const { native, listeners } = vi.hoisted(() => ({
 	native: { attach: vi.fn(), detach: vi.fn() },
 	listeners: new Set<(event: PasteEvent) => void>(),
@@ -56,4 +56,25 @@ it("attaches to the field's tag, takes only its own pastes, and detaches when pa
 	act(() => renderer.update(<Composer onPaste={null} />));
 	expect(native.detach).toHaveBeenCalledWith(42);
 	expect(listeners.size).toBe(0);
+});
+
+it("pairs out-of-order local previews with one final paste and settles detached batches", async () => {
+	const paste = vi.fn();
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Composer onPaste={paste} />); });
+	act(() => renderer.root.findByType(NativeInput).props.onLayout({ currentTarget: { tag: 43 } }));
+	const emit = (event: Partial<PasteEvent>) => listeners.forEach((listener) => listener({ tag: 43, batch: "first", ...event }));
+	const images = [{ mimeType: "image/png" }, { mimeType: "image/jpeg" }];
+	emit({ pending: true, images });
+	emit({ index: 1, uri: "file:///b" });
+	const [, second] = paste.mock.calls[0][0];
+	expect(await second.preview).toBe("file:///b");
+	const prepared = second.prepare();
+	emit({ images: [{ data: "A" }, { data: "B" }] });
+	emit({ images: [{ data: "duplicate" }] });
+	expect(await prepared).toMatchObject({ base64: "B" });
+	expect(paste).toHaveBeenCalledOnce();
+	emit({ batch: "next", pending: true, images });
+	act(() => renderer.unmount());
+	expect((await paste.mock.calls[1][0][0].prepare()).base64).toBeUndefined();
 });

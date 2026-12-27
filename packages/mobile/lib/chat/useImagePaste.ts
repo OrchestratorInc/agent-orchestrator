@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { findNodeHandle, NativeEventEmitter, NativeModules, type LayoutChangeEvent } from "react-native";
+import { localPreview } from "./localPreview";
 import type { ComposerImageAsset, PasteOverflow } from "./composerImages";
 
-type PastedImage = { mimeType?: string; bytes?: number; data?: string };
-type PasteEvent = { tag: number; images?: PastedImage[]; overflow?: string };
+type PastedImage = { uri?: string; mimeType?: string; bytes?: number; data?: string };
+type PasteEvent = { batch?: string; pending?: boolean; index?: number; uri?: string; tag: number; images?: PastedImage[]; overflow?: string };
 
 /** Maps the native paste event onto picker assets; images without data were too large or unreadable. */
 export function pastedImageAssets(tag: number, images: readonly PastedImage[], now = Date.now()): ComposerImageAsset[] {
@@ -28,13 +29,54 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 	useEffect(() => {
 		const native = NativeModules.AOImagePaste;
 		if (!native || !tag || !enabled) return;
+		const batches = new Map<string, { finish(images: ComposerImageAsset[]): void; preview(index: number, uri: string): void }>();
 		const subscription = new NativeEventEmitter<{ AOImagePaste: [PasteEvent] }>(native).addListener("AOImagePaste", (event) => {
 			// Native stops at the composer's batch limits and says which one it hit.
 			const overflow = event.overflow === "count" || event.overflow === "size" ? event.overflow : undefined;
-			if (event.tag === tag && Array.isArray(event.images) && event.images.length) callback.current?.(pastedImageAssets(tag, event.images), overflow);
+			if (event.tag !== tag) return;
+			const { batch, images } = event;
+			if (batch && event.index !== undefined && event.uri) {
+				batches.get(batch)?.preview(event.index, event.uri);
+				return;
+			}
+			if (!images?.length) return;
+			const assets = pastedImageAssets(tag, images);
+			if (!batch) return callback.current?.(assets, overflow);
+			if (!event.pending) {
+				if (overflow) assets[0].overflow = overflow;
+				return batches.get(batch)?.finish(assets);
+			}
+			if (batches.has(batch)) return;
+			let complete!: (images: ComposerImageAsset[]) => void;
+			const result = new Promise<ComposerImageAsset[]>((resolve) => { complete = resolve; });
+			const previews: ((uri: string) => void)[] = [];
+			const timer = setTimeout(() => batches.get(batch)?.finish([]), 60000);
+			batches.set(batch, {
+				finish(ready) {
+					clearTimeout(timer);
+					batches.delete(batch);
+					complete(ready);
+				},
+				preview(index, uri) {
+					const safe = localPreview(uri, images[index]?.mimeType);
+					if (safe) previews[index]?.(safe);
+				},
+			});
+			callback.current?.(assets.map((asset, index) => ({
+				...asset, uri: images[index].uri ?? asset.uri,
+				preview: new Promise<string>((resolve) => { previews.push(resolve); }),
+				prepare: async () => {
+					const ready = await result;
+					return ready[index] ?? { ...asset, overflow: ready[0]?.overflow };
+				},
+			})), overflow);
 		});
 		native.attach(tag);
-		return () => { subscription.remove(); native.detach(tag); };
+		return () => {
+			subscription.remove();
+			batches.forEach((batch) => batch.finish([]));
+			native.detach(tag);
+		};
 	}, [tag, enabled]);
 	return useCallback((event: LayoutChangeEvent) => {
 		// RN exposes a Fabric host instance here; its findNodeHandle typings still

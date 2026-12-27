@@ -1,0 +1,109 @@
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
+@@ -43,6 +43,7 @@
+ class ImagePickerModule : Module() {
+   override fun definition() = ModuleDefinition {
+     Name(moduleName)
++    Events("onLocalSelection")
+
+     // region JS API
+
+@@ -218,6 +219,14 @@
+         val outputFile = createOutputFile(cacheDirectory, compressFormat.toImageFileExtension())
+         result = launchPicker {
+           cropImageLauncher.launch(CropImageContractOptions(sourceUri.toString(), options, outputFile, compressFormat))
++        }
++      }
++      options.localSelectionToken?.let { token ->
++        result.data.forEachIndexed { index, (_, uri) ->
++          if (uri.scheme == "content") {
++            val type = runCatching { appContext.reactContext?.contentResolver?.getType(uri) }.getOrNull()
++            sendEvent("onLocalSelection", mapOf("token" to token, "index" to index, "count" to result.data.size, "uri" to uri.toString(), "mimeType" to type))
++          }
+         }
+       }
+       mediaHandler.readExtras(result.data, options)
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
+@@ -32,6 +32,9 @@
+
+   @Field
+   var base64: Boolean = false
++
++  @Field
++  var localSelectionToken: String? = null
+
+   @Field
+   var exif: Boolean = false
+diff --git a/node_modules/expo-image-picker/ios/ImagePickerModule.swift b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+--- a/node_modules/expo-image-picker/ios/ImagePickerModule.swift
++++ b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+@@ -2,6 +2,7 @@
+
+ import UIKit
+ import PhotosUI
++import UniformTypeIdentifiers
+ import ExpoModulesCore
+
+ typealias MediaInfo = [UIImagePickerController.InfoKey: Any]
+@@ -24,6 +25,7 @@
+   public func definition() -> ModuleDefinition {
+     // TODO: (@bbarthec) change to "ExpoImagePicker" and propagate to other platforms
+     Name("ExponentImagePicker")
++    Events("onLocalSelection")
+
+     OnCreate {
+       self.appContext?.permissions?.register([
+@@ -203,6 +205,29 @@
+
+     let mediaHandler = MediaHandler(fileSystem: fileSystem,
+                                     options: options)
++
++    if let token = options.localSelectionToken, (1...8).contains(selection.count) {
++      sendEvent("onLocalSelection", ["token": token, "count": selection.count, "index": 0])
++      for (index, item) in selection.enumerated() {
++        let provider = item.itemProvider
++        guard let type = provider.registeredTypeIdentifiers.compactMap({ UTType($0) }).first(where: { $0.conforms(to: .image) }),
++              [UTType.png, .jpeg, .gif, .webP, .bmp].contains(type), let mime = type.preferredMIMEType else { continue }
++        provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { [weak self] url, _ in
++          guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
++                size > 0, size <= 10 * 1024 * 1024 else { return }
++          let copy = FileManager.default.temporaryDirectory.appendingPathComponent("ao-input-preview-" + UUID().uuidString)
++          do {
++            try Data(contentsOf: url, options: .mappedIfSafe).write(to: copy, options: [.atomic, .completeFileProtection])
++          } catch { return }
++          DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
++            try? FileManager.default.removeItem(at: copy)
++          }
++          DispatchQueue.main.async {
++            self?.sendEvent("onLocalSelection", ["token": token, "index": index, "count": selection.count, "uri": copy.absoluteString, "mimeType": mime])
++          }
++        }
++      }
++    }
+
+     // Clean up the currently stored picking context
+     self.currentPickingContext = nil
+diff --git a/node_modules/expo-image-picker/ios/ImagePickerOptions.swift b/node_modules/expo-image-picker/ios/ImagePickerOptions.swift
+--- a/node_modules/expo-image-picker/ios/ImagePickerOptions.swift
++++ b/node_modules/expo-image-picker/ios/ImagePickerOptions.swift
+@@ -3,6 +3,7 @@
+ import ExpoModulesCore
+ import MobileCoreServices
+ import PhotosUI
++import UniformTypeIdentifiers
+
+ internal let MAXIMUM_QUALITY = 1.0
+
+@@ -27,6 +28,9 @@
+
+   @Field
+   var base64: Bool = false
++
++  @Field
++  var localSelectionToken: String? = nil
+
+   @Field
+   var videoExportPreset: VideoExportPreset = .passthrough

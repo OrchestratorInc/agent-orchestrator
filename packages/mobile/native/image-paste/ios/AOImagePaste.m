@@ -177,7 +177,21 @@ RCT_EXPORT_MODULE(AOImagePaste)
 
 - (instancetype)init
 {
-  if (self = [super init]) _bindings = [NSMapTable strongToWeakObjectsMapTable];
+  if (self = [super init]) {
+    _bindings = [NSMapTable strongToWeakObjectsMapTable];
+    // An interrupted process can miss the paste and picker cleanup timers.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      NSFileManager *manager = NSFileManager.defaultManager;
+      NSURL *directory = manager.temporaryDirectory;
+      for (NSURL *file in [manager contentsOfDirectoryAtURL:directory includingPropertiesForKeys:@[NSURLCreationDateKey] options:0 error:nil]) {
+        if (![file.lastPathComponent hasPrefix:@"ao-input-preview-"]) continue;
+        NSDate *created = nil;
+        if ([file getResourceValue:&created forKey:NSURLCreationDateKey error:nil] && created.timeIntervalSinceNow < -30) {
+          [manager removeItemAtURL:file error:nil];
+        }
+      }
+    });
+  }
   return self;
 }
 
@@ -228,9 +242,30 @@ RCT_EXPORT_METHOD(detach:(nonnull NSNumber *)tag)
     [items addObject:read];
   }
   if (!items.count) return;
+  NSString *batch = NSUUID.UUID.UUIDString;
+  NSMutableArray *previews = [NSMutableArray new];
+  for (NSDictionary *read in items) {
+    [previews addObject:@{@"mimeType": read[@"mimeType"] ?: @"", @"bytes": @(((NSData *)read[@"data"]).length)}];
+  }
+  [self sendEventWithName:@"AOImagePaste" body:@{@"tag":tag, @"batch":batch, @"pending":@YES, @"images":previews, @"overflow":overflow ?: @""}];
   // Decoding, re-encoding and base64 can take a moment on a large photo; keep them off the UI.
   __weak AOImagePaste *weakSelf = self;
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+  dispatch_group_t previewsReady = dispatch_group_create();
+  [items enumerateObjectsUsingBlock:^(NSDictionary *item, NSUInteger index, BOOL *stop) {
+    NSData *data = item[@"data"];
+    if (!data.length) return;
+    dispatch_group_async(previewsReady, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"ao-input-preview-" stringByAppendingString:NSUUID.UUID.UUIDString]]];
+      if (![data writeToURL:url options:NSDataWritingFileProtectionComplete error:nil]) return;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+      });
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf sendEventWithName:@"AOImagePaste" body:@{@"tag":tag, @"batch":batch, @"index":@(index), @"uri":url.absoluteString}];
+      });
+    });
+  }];
+  dispatch_group_notify(previewsReady, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSMutableArray<NSDictionary *> *images = [NSMutableArray new];
     NSUInteger sent = 0;
     for (NSDictionary *read in items) {
@@ -240,7 +275,7 @@ RCT_EXPORT_METHOD(detach:(nonnull NSNumber *)tag)
       sent += bytes;
       [images addObject:image];
     }
-    NSMutableDictionary *body = [@{@"tag" : tag, @"images" : images} mutableCopy];
+    NSMutableDictionary *body = [@{@"tag" : tag, @"batch":batch, @"images" : images} mutableCopy];
     if (overflow) body[@"overflow"] = overflow;
     dispatch_async(dispatch_get_main_queue(), ^{
       [weakSelf sendEventWithName:@"AOImagePaste" body:body];

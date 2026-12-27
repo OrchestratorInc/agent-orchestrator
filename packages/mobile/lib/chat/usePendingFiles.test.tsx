@@ -1,0 +1,30 @@
+import { act, create } from "react-test-renderer";
+import { expect, it } from "vitest";
+import { usePendingFiles } from "./usePendingFiles";
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
+
+it("keeps a removed selection out of the final batch and drops late previews after account changes", async () => {
+	let state!: ReturnType<typeof usePendingFiles>;
+	function Tray({ account }: { account: string }) {
+		state = usePendingFiles(account);
+		return null;
+	}
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Tray account="a" />); });
+	const batch = state.begin();
+	let show!: (uri: string) => void;
+	const preview = new Promise<string>((resolve) => { show = resolve; });
+	act(() => batch.preview([{ uri: "", preview }, { uri: "content://photos/b", mimeType: "image/png" }]));
+	const [a, b] = state.items;
+	act(() => { batch.remove(a.key); });
+	await act(async () => show("file:///a.png"));
+	expect(state.items).toEqual([b]);
+	const files = ["a", "b"].map((name) => ({ name, previewUri: "file:///" + name, mimeType: "image/png", bytes: 1, readData: async () => "AA==" }));
+	act(() => { expect(batch.files(files)).toEqual([files[1]]); });
+	expect(state.items).toMatchObject([{ key: b.key, previewUri: "file:///b" }]);
+	act(() => renderer.update(<Tray account="b" />));
+	expect(batch.keep(files[1])).toBe(false);
+	expect(state.items).toEqual([]);
+	act(() => renderer.unmount());
+});

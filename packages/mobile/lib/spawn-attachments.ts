@@ -1,3 +1,4 @@
+import { localPreview } from "./chat/localPreview";
 import type { ComposerImageAsset } from "./chat/composerImages";
 import { attachmentSizeLabel } from "./cloud/attachments";
 import { sniffImageMimeType } from "./imageMime";
@@ -54,15 +55,33 @@ export function appendSpawnAttachments(
 	return { attachments, error };
 }
 
+const trayKeys = new WeakMap<object, string>();
+let sequence = 0;
+
+export function trayFileKey(file: object, key?: string): string {
+	const value = key ?? trayKeys.get(file) ?? `file-${++sequence}`;
+	trayKeys.set(file, value);
+	return value;
+}
+
+export function pendingSpawnItems(files: readonly PickedSpawnAttachment[]) {
+	return files.slice(0, MAX_SPAWN_ATTACHMENTS).map((file) => ({
+		key: trayFileKey(file), name: file.name, pending: true,
+		previewUri: file.previewUri && /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(file.previewUri) ? file.previewUri : localPreview(file.previewUri, file.mimeType),
+	}));
+}
+
 export async function readSpawnAttachments(
 	existing: readonly SpawnAttachment[],
 	incoming: readonly PickedSpawnAttachment[],
 	maxFileBytes = MAX_FILE_BYTES,
+	keep: (file: PickedSpawnAttachment) => boolean = () => true,
 ): Promise<{ attachments: SpawnAttachment[]; error?: string }> {
 	let attachments = [...existing];
 	let error: string | undefined;
 
 	for (const item of incoming) {
+		if (!keep(item)) continue;
 		if (item.bytes === 0) {
 			error ??= `${item.name} is empty.`;
 			continue;
@@ -79,7 +98,10 @@ export async function readSpawnAttachments(
 		}
 		try {
 			candidate.data = await item.readData();
+			if (!keep(item)) continue;
+			trayFileKey(candidate, trayFileKey(item));
 		} catch (cause) {
+			if (!keep(item)) continue;
 			error ??= cause instanceof Error ? cause.message : `Could not read ${item.name}.`;
 			continue;
 		}

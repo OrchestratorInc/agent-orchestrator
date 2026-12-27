@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { appendSpawnAttachments, joinAttachmentErrors, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview } from "./spawn-attachments";
+import { pendingSpawnItems, trayFileKey, appendSpawnAttachments, joinAttachmentErrors, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview } from "./spawn-attachments";
 
 describe("appendSpawnAttachments", () => {
 	it("keeps accepted files and reports files that exceed the per-file limit", () => {
@@ -186,4 +186,23 @@ describe("joinAttachmentErrors", () => {
 		expect(joinAttachmentErrors(undefined, "Could not read pasted-image-1.png.", "", "Pasted images must total under 25 MB.")).toBe("Could not read pasted-image-1.png. Pasted images must total under 25 MB.");
 		expect(joinAttachmentErrors(undefined, "")).toBeUndefined();
 	});
+});
+
+it("offers all previews before reading and skips removed files without changing surviving keys", async () => {
+	let finish!: (value: string) => void;
+	const held = new Promise<string>((resolve) => { finish = resolve; });
+	const files = ["a", "b", "c"].map((name) => ({
+		name, mimeType: "image/png", previewUri: `file:///${name}`, bytes: 4,
+		readData: vi.fn(async () => name === "a" ? held : "AAAA"),
+	}));
+	const pending = pendingSpawnItems(files);
+	expect(pending.map((item) => item.previewUri)).toEqual(["file:///a", "file:///b", "file:///c"]);
+	const removed = new Set<string>();
+	const result = readSpawnAttachments([], files, undefined, (file) => !removed.has(file.name));
+	removed.add("a");
+	removed.add("b");
+	finish("AAAA");
+	const { attachments } = await result;
+	expect(files[1].readData).not.toHaveBeenCalled();
+	expect(attachments.map((file) => trayFileKey(file))).toEqual([pending[2].key]);
 });
