@@ -2743,7 +2743,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(option).toBeEnabled();
 		before(option, update);
 		before(update, screen.getByRole("status", { name: "Thinking" }));
-		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.getByRole("alert")).toHaveTextContent("Which area?");
 		ongoing.unmount();
 
 		const view = render(draw(asked));
