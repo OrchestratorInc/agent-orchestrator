@@ -92,6 +92,7 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 				if one.Headers == nil {
 					one.Headers = map[string]string{}
 				}
+				maps.DeleteFunc(one.Headers, func(name, _ string) bool { return strings.EqualFold(name, "Authorization") })
 				one.Headers["Authorization"] = token.Type() + " " + token.AccessToken
 				one.ExpiresAt = token.Expiry
 				sources[rec.ID] = source

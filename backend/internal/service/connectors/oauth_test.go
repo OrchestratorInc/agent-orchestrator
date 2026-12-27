@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -996,7 +997,9 @@ func TestACloudRenewalOutlivesItsExport(t *testing.T) {
 
 func TestCloudExportKeepsAConnectorRenewedLocallyDuringLookup(t *testing.T) {
 	svc := New(t.TempDir(), testBaseURL)
-	created, err := svc.Create(t.Context(), httpInput("docs"))
+	in := httpInput("docs")
+	in.Headers = map[string]string{"authorization": "Bearer custom", "X-Fixture": "kept"}
+	created, err := svc.Create(t.Context(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1012,7 +1015,7 @@ func TestCloudExportKeepsAConnectorRenewedLocallyDuringLookup(t *testing.T) {
 		return syntheticLookup(ctx, network, host)
 	}
 	got, err := svc.CloudExport(t.Context(), true)
-	if err != nil || len(got) != 1 || got[0].Headers["Authorization"] != "Bearer renewed" {
+	if err != nil || len(got) != 1 || !maps.Equal(got[0].Headers, map[string]string{"Authorization": "Bearer renewed", "X-Fixture": "kept"}) {
 		t.Fatalf("export after a local renewal = %+v, %v", got, err)
 	}
 }
