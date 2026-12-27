@@ -21,6 +21,7 @@ import type {
 	CloudArtifactVersionSummary,
 	CloudAttachment,
 	CloudBillingSummary,
+	CloudChatBranches,
 	CloudChatEventsPage,
 	CloudClientEvent,
 	CloudInterfaceTransition,
@@ -589,6 +590,12 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudChatEventsPage>("GET", `${session(orgId, sessionId)}/chat-events`, { query: { after: query.after, before: query.before, since: query.since, limit: query.limit ?? 500, types: query.types }, signal: query.signal }),
 		sendMessage: (orgId: string, sessionId: string, input: CloudSendMessageInput, idempotencyKey = options.newKey()) =>
 			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/messages`, { body: input, idempotencyKey, timeZone: deviceTimeZone() }),
+		/** Sends a failed turn's message again (offering turn-retry). */
+		retryTurn: (orgId: string, sessionId: string, turnId: string, composerEpoch?: number, idempotencyKey = options.newKey()) =>
+			json<{ event: unknown }>("POST", `${session(orgId, sessionId)}/turns/${seg(turnId)}/retry`, { body: composerEpoch !== undefined ? { composerEpoch } : {}, idempotencyKey }),
+		/** Which turns the shown conversation leaves out; read again after each chat.branch_activated. */
+		getChatBranches: (orgId: string, sessionId: string, signal?: AbortSignal) =>
+			json<CloudChatBranches>("GET", `${session(orgId, sessionId)}/chat-branches`, { signal }),
 		/** Stop or turn back on the run, at its reset, of a turn its agent's own usage limit holds. */
 		setAgentUsageLimitAutoResume: (orgId: string, sessionId: string, turnId: string, enabled: boolean) =>
 			json<{ sessionId: string }>("PUT", `${session(orgId, sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled } }),
