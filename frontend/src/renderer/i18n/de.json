@@ -3661,6 +3661,8 @@
 	"settings.browserProfiles.unsetDefault": "{{profile}} als Standard entfernen",
 	"settings.browserProfiles.defaultBadge": "Standard",
 	"settings.browserProfiles.saveDefaultFailed": "Standard-Browserprofil konnte nicht festgelegt werden.",
+	"settings.browserScripts.label": "Browser-Skripte",
+	"settings.browserScripts.description": "Agenten können im Browser-Panel mehrere Schritte auf einmal ausführen, was meist schneller ist. Ausgeschaltet arbeiten sie wieder Schritt für Schritt.",
 	"settings.browserChrome.title": "Agenten in deinem Chrome",
 	"settings.browserChrome.mode": "Chrome-Modus",
 	"settings.browserChrome.status.notSetUp": "Nicht eingerichtet",

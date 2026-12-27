@@ -2454,6 +2454,8 @@
 	"settings.browserProfiles.unsetDefault": "Unset {{profile}} as default",
 	"settings.browserProfiles.defaultBadge": "Default",
 	"settings.browserProfiles.saveDefaultFailed": "Could not set default browser profile.",
+	"settings.browserScripts.label": "Browser scripts",
+	"settings.browserScripts.description": "Agents can do several steps in the Browser panel at once, which is usually faster. Turn this off to go back to one step at a time.",
 	"settings.browserChrome.title": "Agents in your Chrome",
 	"settings.browserChrome.mode": "Chrome mode",
 	"settings.browserChrome.status.notSetUp": "Not set up",

@@ -3661,6 +3661,8 @@
 	"settings.browserProfiles.unsetDefault": "{{profile}}의 기본값 설정 해제",
 	"settings.browserProfiles.defaultBadge": "기본값",
 	"settings.browserProfiles.saveDefaultFailed": "기본 브라우저 프로필을 설정하지 못했습니다.",
+	"settings.browserScripts.label": "브라우저 스크립트",
+	"settings.browserScripts.description": "에이전트가 브라우저 패널에서 여러 단계를 한 번에 처리할 수 있으며, 보통 더 빠릅니다. 끄면 한 번에 한 단계씩 처리하는 방식으로 돌아갑니다.",
 	"settings.browserChrome.title": "내 Chrome에서 에이전트 사용",
 	"settings.browserChrome.mode": "Chrome 모드",
 	"settings.browserChrome.status.notSetUp": "설정 안 됨",

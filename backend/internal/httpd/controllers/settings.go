@@ -47,6 +47,8 @@ type SettingsController struct {
 	// Orchestrators marks each orchestrator's conversation when Orchestrator
 	// V2 is turned off; nil leaves the conversations unmarked.
 	Orchestrators OrchestratorModeMarker
+	// BrowserScriptsAvailable reports whether the desktop can run scripts; nil means it can.
+	BrowserScriptsAvailable func() bool
 }
 
 // OrchestratorModeMarker marks, in each project's orchestrator conversation,
@@ -161,6 +163,13 @@ func (c *SettingsController) setSkillSharing(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) browserScripts(snapshot settingssvc.Snapshot) *bool {
+	if c.BrowserScriptsAvailable != nil && !c.BrowserScriptsAvailable() {
+		return nil
+	}
+	return &snapshot.BrowserScripts
 }
 
 func (c *SettingsController) setBrowserScripts(w http.ResponseWriter, r *http.Request) {
@@ -547,7 +556,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ClaudeInChrome:         claudeInChromeModeToWire(snapshot.ClaudeInChrome),
 		CommitAttribution:      snapshot.CommitAttribution,
 		SkillSharing:           snapshot.SkillSharing,
-		BrowserScripts:         snapshot.BrowserScripts,
+		BrowserScripts:         c.browserScripts(snapshot),
 		Canvas:                 snapshot.Canvas,
 		NotificationsRevamp:    snapshot.NotificationsRevamp,
 		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),

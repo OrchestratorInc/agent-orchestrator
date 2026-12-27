@@ -2447,6 +2447,8 @@
 	"settings.browserProfiles.unsetDefault": "Не использовать {{profile}} по умолчанию",
 	"settings.browserProfiles.defaultBadge": "По умолчанию",
 	"settings.browserProfiles.saveDefaultFailed": "Не удалось задать профиль браузера по умолчанию.",
+	"settings.browserScripts.label": "Скрипты браузера",
+	"settings.browserScripts.description": "Агенты могут выполнять на панели браузера сразу несколько шагов — обычно так быстрее. Отключите, чтобы вернуться к одному шагу за раз.",
 	"settings.browserChrome.title": "Агенты в вашем Chrome",
 	"settings.browserChrome.mode": "Режим Chrome",
 	"settings.browserChrome.status.notSetUp": "Не настроено",

@@ -3661,6 +3661,8 @@
 	"settings.browserProfiles.unsetDefault": "{{profile}}のデフォルトプロファイル設定を解除",
 	"settings.browserProfiles.defaultBadge": "デフォルト",
 	"settings.browserProfiles.saveDefaultFailed": "デフォルトのブラウザプロファイルを設定できませんでした。",
+	"settings.browserScripts.label": "ブラウザスクリプト",
+	"settings.browserScripts.description": "エージェントはブラウザパネルで複数の操作をまとめて実行でき、通常はそのほうが高速です。オフにすると、1 ステップずつの操作に戻ります。",
 	"settings.browserChrome.title": "あなたの Chrome でエージェントを使う",
 	"settings.browserChrome.mode": "Chrome モード",
 	"settings.browserChrome.status.notSetUp": "未設定",

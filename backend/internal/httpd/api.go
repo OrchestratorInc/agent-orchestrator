@@ -111,12 +111,14 @@ type APIDeps struct {
 	Settings controllers.SettingsService
 	// ClaudeInChrome reports the Claude in Chrome settings page; nil answers 501.
 	ClaudeInChrome controllers.ClaudeInChromeStatusSource
-	DevImport      controllers.DevImportService
-	CDC            cdc.Source
-	Events         cdcSubscriber
-	TaskChanges    taskSubscription
-	ChatDeltas     chatDeltaSubscription
-	Telemetry      ports.EventSink
+	// BrowserScriptsAvailable reports whether the desktop can run browser scripts.
+	BrowserScriptsAvailable func() bool
+	DevImport               controllers.DevImportService
+	CDC                     cdc.Source
+	Events                  cdcSubscriber
+	TaskChanges             taskSubscription
+	ChatDeltas              chatDeltaSubscription
+	Telemetry               ports.EventSink
 	// TelemetryIdentity is the live telemetry identity, served to the phone by
 	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
 	TelemetryIdentity ports.TelemetryIdentityStore
@@ -344,7 +346,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		repoSetup:     &controllers.RepoSetupController{Svc: deps.RepoSetup},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, BotMentions: deps.BotMentions, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
-		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions)},
+		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions), BrowserScriptsAvailable: deps.BrowserScriptsAvailable},
 		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome, ActionBudget: max(cfg.RequestTimeout, browserActionBudget)},

@@ -2368,6 +2368,8 @@
 	"settings.browserProfiles.unsetDefault": "{{profile}} profilini varsayılan olmaktan çıkar",
 	"settings.browserProfiles.defaultBadge": "Varsayılan",
 	"settings.browserProfiles.saveDefaultFailed": "Varsayılan tarayıcı profili ayarlanamadı.",
+	"settings.browserScripts.label": "Tarayıcı betikleri",
+	"settings.browserScripts.description": "Ajanlar Tarayıcı panelinde birden fazla adımı tek seferde yapabilir; bu genellikle daha hızlıdır. Kapatırsanız yeniden adım adım çalışırlar.",
 	"settings.browserChrome.title": "Chrome tarayıcınızdaki aracılar",
 	"settings.browserChrome.mode": "Chrome modu",
 	"settings.browserChrome.status.notSetUp": "Kurulmadı",

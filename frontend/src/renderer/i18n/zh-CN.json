@@ -3706,6 +3706,8 @@
 	"settings.browserProfiles.unsetDefault": "取消 {{profile}} 的默认设置",
 	"settings.browserProfiles.defaultBadge": "默认",
 	"settings.browserProfiles.saveDefaultFailed": "无法设置默认浏览器配置文件。",
+	"settings.browserScripts.label": "浏览器脚本",
+	"settings.browserScripts.description": "智能体可以在浏览器面板中一次完成多个步骤，通常更快。关闭后将恢复为一次执行一个步骤。",
 	"settings.browserChrome.title": "在你的 Chrome 中使用智能体",
 	"settings.browserChrome.mode": "Chrome 模式",
 	"settings.browserChrome.status.notSetUp": "未设置",

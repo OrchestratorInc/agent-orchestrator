@@ -3757,6 +3757,8 @@
 	"settings.browserProfiles.unsetDefault": "Remover {{profile}} como padrão",
 	"settings.browserProfiles.defaultBadge": "Padrão",
 	"settings.browserProfiles.saveDefaultFailed": "Não foi possível definir o perfil de navegador padrão.",
+	"settings.browserScripts.label": "Scripts do navegador",
+	"settings.browserScripts.description": "Os agentes podem fazer várias etapas de uma vez no painel Navegador, o que costuma ser mais rápido. Desative para voltar a uma etapa por vez.",
 	"settings.browserChrome.title": "Agentes no seu Chrome",
 	"settings.browserChrome.mode": "Modo Chrome",
 	"settings.browserChrome.status.notSetUp": "Não configurado",

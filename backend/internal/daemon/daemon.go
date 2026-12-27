@@ -1054,10 +1054,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
-	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, func() bool {
+	browserScriptsAvailable := func() bool {
 		status := browserBroker.Status()
 		return !status.Connected || status.RunAvailable
-	})
+	}
+	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, browserScriptsAvailable)
 	// Claude in Chrome applies to every Claude Code launch; a change restarts
 	// open Claude chats in the background.
 	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
@@ -1788,39 +1789,40 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				return ptyexec.Spawn(ctx, argv, env, 24, 4000)
 			},
 		}),
-		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
-		GitHubRepos:        githubRepos,
-		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
-		BotMentions:        botMentions,
-		ConversationSearch: store,
-		TaskStatus:         taskStatus,
-		Settings:           settingsSvc,
-		ClaudeInChrome:     chromeStatus,
-		CDC:                store,
-		Events:             cdcPipe.Broadcaster,
-		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
-		ChatDeltas:         chatSvc.SubscribeChatDeltas,
-		Activity:           hookActivity,
-		PRRefresh:          reviewRefresher,
-		CreatedPRs:         createdPRs,
-		NativeSessions:     nativeSessions,
-		TerminalReplies:    agents,
-		UsageHooks:         usageHooks,
-		UsageSummary:       freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
-		UsageReport:        freshUsageReport{usageReportReader(store, usagePricing), usagePipeline},
-		UsageLimitHistory:  usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
-		UsageLimitSetting:  store,
-		UsagePrices:        usagePrices(usagePricing),
-		SessionMemory:      memoryReader,
-		SessionSteps:       lcStack.LCM,
-		LatestMessages:     store,
-		SessionReads:       store,
-		Notify:             notificationWriter.Notify,
-		Telemetry:          telemetrySink,
-		TelemetryIdentity:  telemetryIdentity,
-		LifetimeSessions:   store.LifetimeSessions,
-		LifetimeWork:       store.LifetimeWorkSessions,
-		DaemonVersion:      cfg.Telemetry.AppVersion,
+		GitHub:                  newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
+		GitHubRepos:             githubRepos,
+		Conversations:           sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
+		BotMentions:             botMentions,
+		ConversationSearch:      store,
+		TaskStatus:              taskStatus,
+		Settings:                settingsSvc,
+		ClaudeInChrome:          chromeStatus,
+		BrowserScriptsAvailable: browserScriptsAvailable,
+		CDC:                     store,
+		Events:                  cdcPipe.Broadcaster,
+		TaskChanges:             chatSvc.SubscribeBackgroundTasks,
+		ChatDeltas:              chatSvc.SubscribeChatDeltas,
+		Activity:                hookActivity,
+		PRRefresh:               reviewRefresher,
+		CreatedPRs:              createdPRs,
+		NativeSessions:          nativeSessions,
+		TerminalReplies:         agents,
+		UsageHooks:              usageHooks,
+		UsageSummary:            freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
+		UsageReport:             freshUsageReport{usageReportReader(store, usagePricing), usagePipeline},
+		UsageLimitHistory:       usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
+		UsageLimitSetting:       store,
+		UsagePrices:             usagePrices(usagePricing),
+		SessionMemory:           memoryReader,
+		SessionSteps:            lcStack.LCM,
+		LatestMessages:          store,
+		SessionReads:            store,
+		Notify:                  notificationWriter.Notify,
+		Telemetry:               telemetrySink,
+		TelemetryIdentity:       telemetryIdentity,
+		LifetimeSessions:        store.LifetimeSessions,
+		LifetimeWork:            store.LifetimeWorkSessions,
+		DaemonVersion:           cfg.Telemetry.AppVersion,
 		UsageFlush: func(ctx context.Context) {
 			if usage != nil {
 				usage.flush(ctx, false)
