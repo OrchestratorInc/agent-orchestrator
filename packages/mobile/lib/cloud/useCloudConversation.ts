@@ -263,6 +263,7 @@ export function useCloudConversation(input: {
 	client: CloudClient; orgId: string | undefined; sessionId: string; initial?: CloudSession; active: boolean;
 	/** The reader's control-plane user id (GET /me), until the live stream says it. */
 	viewerUserId?: string;
+	managesOrg?: boolean;
 	/** The organization has a plan: a wake the used free hour refused is asked again. */
 	entitled?: boolean;
 }): CloudConversation {
@@ -301,11 +302,12 @@ export function useCloudConversation(input: {
 	const [unshared, setUnshared] = useState<{ key: string; settings: CloudTurnSettings }>();
 	const [settingsShareError, setSettingsShareError] = useState<string>();
 	const [live, setLive] = useState<CloudSessionLive | undefined>();
+	const viewerUserId = live?.you || input.viewerUserId;
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them, as on the desktop.
-	const lockedSettings = useMemo(() => live && !live.canConfigure ? fromSessionChatSettings(live.chatSettings) : undefined, [live]);
+	const settingsLocked = live ? !live.canConfigure : Boolean(session?.createdByUserId) && session?.createdByUserId !== viewerUserId && !input.managesOrg;
+	const lockedSettings = useMemo(() => settingsLocked ? fromSessionChatSettings(live?.chatSettings) : undefined, [live, settingsLocked]);
 	const settings = lockedSettings ?? ownSettings;
-	const viewerUserId = live?.you || input.viewerUserId;
 	// The session's own level shows as its model's default, not the level a woken worker reset to.
 	const models: CloudChatModel[] = useMemo(() => session ? withSessionEffort(listedModels, session, settings) : listedModels, [listedModels, session, settings]);
 	const [sending, setSending] = useState(false);
@@ -1004,7 +1006,7 @@ export function useCloudConversation(input: {
 		models,
 		modelsLoading,
 		settings,
-		settingsLocked: Boolean(lockedSettings),
+		settingsLocked,
 		...(canConfigure && unshared?.key === sessionKey && settingsShareError ? { settingsShareError } : {}),
 		live,
 		planAvailable: harness === "claude-code" && modes.includes("plan"),

@@ -5806,6 +5806,7 @@
 	"chat.fileAnnotationRetry": "Retry source check",
 	"chat.shared.archived": "Only the owner can restore this archived session",
 	"chat.shared.viewOnly": "You can view this session but not write to the agent",
+	"chat.shared.settingsOwnerOnly": "Only the person who started this session or an organization owner or admin can change this.",
 	"chat.shared.lockedBy": "{{name}} is writing to the agent",
 	"chat.shared.someone": "Someone",
 	"chat.shared.waitingForTurn": "Others are ahead of you in line",

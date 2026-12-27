@@ -5711,6 +5711,7 @@
 	"chat.fileAnnotationRetry": "Повторить проверку источника",
 	"chat.shared.archived": "Восстановить этот архивный сеанс может только владелец",
 	"chat.shared.viewOnly": "Вы можете просматривать эту сессию, но не писать агенту",
+	"chat.shared.settingsOwnerOnly": "Изменить это может только тот, кто запустил эту сессию, либо владелец или администратор организации.",
 	"chat.shared.lockedBy": "{{name}} пишет агенту",
 	"chat.shared.someone": "Кто-то",
 	"chat.shared.waitingForTurn": "Перед вами в очереди есть другие",

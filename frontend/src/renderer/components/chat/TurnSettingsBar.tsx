@@ -183,6 +183,7 @@ export function TurnSettingsBar({
 	configPending,
 	error,
 	disabled,
+	lockedReason,
 	autoSelectEffortOnOpen = false,
 	agentSwitch,
 	beforePicker,
@@ -243,6 +244,7 @@ export function TurnSettingsBar({
 	autoSelectEffortOnOpen?: boolean;
 	error?: string;
 	disabled?: boolean;
+	lockedReason?: string;
 	/** Turns the model control into one picker for agent, model and effort, laid out before the permissions. */
 	agentSwitch?: AgentSwitchProps;
 	/** Drawn just before that picker, such as the context meter. */
@@ -591,7 +593,7 @@ export function TurnSettingsBar({
 								loading={configPending && !nativeModelMenu}
 								loadingModels={modelsLoading && !keptSource}
 								savedModel={settings.model || lastModel}
-								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
+								title={lockedReason ?? (reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined)}
 								extras={pickerExtras}
 								autoCompact={pickerAutoCompact}
 								onCloseAutoFocus={restoreComposerFocus}
@@ -705,6 +707,7 @@ export function TurnSettingsBar({
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"
+													lockedReason={lockedReason}
 													disabled={optionDisabled}
 								leadIcon={unified ? permissionIcon(permissionLook(harness, activeApprovalMode)) : undefined}
 								showCaret
@@ -760,8 +763,8 @@ export function TurnSettingsBar({
 								disabled={optionDisabled}
 								onClick={leavePlan}
 								aria-label="Plan mode is on. Turn it off"
-								title="Plan mode is on. Click to turn it off"
-								className="rounded-lg"
+								title={lockedReason ?? "Plan mode is on. Click to turn it off"}
+								className="rounded-lg disabled:pointer-events-auto"
 							>
 								<ListTodo aria-hidden="true" className="size-icon-sm shrink-0" />
 								<span>Plan</span>
@@ -1536,6 +1539,7 @@ export function ComposerModeItems({
 	onChange,
 	onChangeConfigOption,
 	disabled,
+	lockedReason,
 }: {
 	configOptions: ChatConfigOption[];
 	settings: TurnSettings;
@@ -1544,6 +1548,7 @@ export function ComposerModeItems({
 	onChange?: (next: TurnSettings) => void;
 	onChangeConfigOption?: (optionId: string, value: ChatConfigOptionValue) => Promise<unknown> | void;
 	disabled?: boolean;
+	lockedReason?: string;
 }) {
 	const grouped = partitionConfigOptions(configOptions);
 	const apply = (optionId: string, value: ChatConfigOptionValue) => {
@@ -1575,7 +1580,7 @@ export function ComposerModeItems({
 			key={index}
 			icon={row.icon}
 			title={row.title}
-			description={`Turn ${row.title.toLowerCase()} ${row.on ? "off" : "on"}`}
+			description={lockedReason ?? `Turn ${row.title.toLowerCase()} ${row.on ? "off" : "on"}`}
 			checked={row.on}
 			disabled={disabled}
 			onSelect={row.toggle}
@@ -1592,6 +1597,7 @@ export function ComposerModeItems({
 function Picker({
 	label,
 	title,
+	lockedReason,
 	disabled,
 	badge,
 	children,
@@ -1603,6 +1609,7 @@ function Picker({
 }: {
 	label: string;
 	title: string;
+	lockedReason?: string;
 	disabled?: boolean;
 	/** The current choice will not hold for the next message: marked red. */
 	alert?: boolean;
@@ -1626,7 +1633,7 @@ function Picker({
 					showCaret={showCaret}
 					aria-label={title}
 					aria-description={folds ? label : undefined}
-					title={folds ? `${title}: ${label}` : title}
+					title={lockedReason ?? (folds ? `${title}: ${label}` : title)}
 					disabled={disabled}
 					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>

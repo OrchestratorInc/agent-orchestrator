@@ -176,6 +176,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const ownPlan = useCloudPlan(client, ownOrgId);
 	const conversation = useCloudConversation({
 		client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id,
+		managesOrg: Boolean(ownOrgId) && (org?.role === "owner" || org?.role === "admin"),
 		entitled: ownPlan?.summary?.entitled === true,
 	});
 	// The session's live state: who else has it open, who holds its composer,

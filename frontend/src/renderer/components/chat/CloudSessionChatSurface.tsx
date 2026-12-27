@@ -2538,9 +2538,21 @@ export function CloudSessionChatSurface({
 	// own id is the identity provider's), the sign-in's only until either says.
 	const cloudMeId = useCloudMeUserId(Boolean(cloud));
 	const me = live?.you || cloudMeId || userId;
+	const offering = useCloudOffering(Boolean(cloud), cloud?.orgId);
+	const myRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
+	// A guest's grant is per session, so their chat box opens only once the
+	// server has said which role this session gives them.
+	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
+	const managesSession = Boolean(cloud && (
+		(me && cloud.createdByUserId === me) ||
+		(!cloud.shared && offering.org?.id === cloud.orgId && (offering.org.role === "owner" || offering.org.role === "admin"))
+	));
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them.
-	const settingsLocked = Boolean(live && !live.canConfigure);
+	const settingsLocked = readOnly || (live ? !live.canConfigure : Boolean(cloud?.createdByUserId) && !managesSession);
+	const settingsLockedReason = settingsLocked
+		? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : readOnly || !live ? "chat.shared.checkingAccess" : "chat.shared.settingsOwnerOnly")
+		: undefined;
 	const queryClient = useQueryClient();
 	// A failed checkout or Setup reads the way a failed local Chat start does: the
 	// setup checklist under the opening message, with Retry. Retry asks the running
@@ -2591,10 +2603,13 @@ export function CloudSessionChatSurface({
 	};
 	const [selected, setSelected] = useState<{ key: string; settings: CloudTurnSettings }>(() => ({ key: settingsKey, settings: readSettings() }));
 	const ownSettings = selected.key === settingsKey ? selected.settings : readSettings();
-	const settings = settingsLocked && live ? fromSessionChatSettings(live.chatSettings) : ownSettings;
+	const ownersSettings = useRef<{ key: string; settings?: CloudCpSessionChatSettings }>({ key: settingsKey });
+	if (live || ownersSettings.current.key !== settingsKey) ownersSettings.current = { key: settingsKey, settings: live?.chatSettings };
+	const settings = settingsLocked ? fromSessionChatSettings(ownersSettings.current.settings) : ownSettings;
 	const [rememberedMode, setRememberedMode] = useState<{ key: string; mode?: ApprovalMode }>(() => ({ key: projectKey, mode: readRememberedApprovalMode(projectKey) }));
-	const settingsRef = useRef({ key: settingsKey, settings });
-	if (settingsRef.current.key !== settingsKey) settingsRef.current = { key: settingsKey, settings };
+	const openingSettings = live ? settings : ownSettings;
+	const settingsRef = useRef({ key: settingsKey, settings: openingSettings });
+	if (settingsRef.current.key !== settingsKey) settingsRef.current = { key: settingsKey, settings: openingSettings };
 	const manualSelectionRef = useRef({ key: settingsKey, version: 0 });
 	if (manualSelectionRef.current.key !== settingsKey) manualSelectionRef.current = { key: settingsKey, version: 0 };
 	// The selection version when the worker's catalog was last read. A choice
@@ -2809,7 +2824,7 @@ export function CloudSessionChatSurface({
 		...(catalogDefaultUnknown && model.default ? { default: false } : {}),
 	})), [agyFallbackCatalog, catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
 	const pendingSettings: Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined =
-		modelsQuery.data || !eventsQuery.data ? undefined
+		modelsQuery.data ? (settingsLocked ? modelsQuery.data : undefined) : !eventsQuery.data ? undefined
 			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
@@ -2997,10 +3012,6 @@ export function CloudSessionChatSurface({
 	}, [cloud?.orgId, eventsQuery.data, queryClient, session.id, session.runtimeConnected]);
 	const invalidate = () =>
 		queryClient.invalidateQueries({ queryKey: ["cloud-chat-events", cloud?.orgId ?? "", session.id] });
-	const myRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
-	// A guest's grant is per session, so their chat box opens only once the
-	// server has said which role this session gives them.
-	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
 	const [sideWork, setSideWork] = useState(false);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
 	const leaseRef = useRef(lease);
@@ -3011,7 +3022,6 @@ export function CloudSessionChatSurface({
 	);
 	// Files are offered only while the control plane takes them (attachments in
 	// the session organization's offering), up to its per-file limit.
-	const offering = useCloudOffering(Boolean(cloud), cloud?.orgId);
 	const attachmentMaxBytes = offering.maxAttachmentBytes;
 	// No more than the main process carries in one request, either.
 	const cloudAttachments = useMemo(() => attachmentMaxBytes === undefined
@@ -3236,10 +3246,7 @@ export function CloudSessionChatSurface({
 		},
 		onSettled: () => void invalidate(),
 	});
-	const directsEveryTurn = Boolean(cloud && (
-		(me && cloud.createdByUserId === me) || lease.holding ||
-		(!cloud.shared && offering.org?.id === cloud.orgId && (offering.org.role === "owner" || offering.org.role === "admin"))
-	));
+	const directsEveryTurn = managesSession || lease.holding;
 	const canCancelQueuedMessage = useCallback(
 		(message: ConversationMessage) => Boolean(message.turnId && (directsEveryTurn || ownTurns.has(message.turnId))),
 		[directsEveryTurn, ownTurns],
@@ -4336,7 +4343,7 @@ export function CloudSessionChatSurface({
 					void invalidate();
 				}
 			}}
-			onDecide={(requestId, decisionId) => decide.mutate({
+			onDecide={myRole === "viewer" ? undefined : (requestId, decisionId) => decide.mutate({
 				requestId, decisionId, key: settingsKey,
 				leavesPlanFor: planExitApprovalMode(snapshot.items.find((item) => item.kind === "activity" && item.requestId === requestId), decisionId),
 			})}
@@ -4411,12 +4418,13 @@ export function CloudSessionChatSurface({
 				: lease.locked ? "" : undefined}
 			onComposerInput={lease.noteDraft}
 			settingsLocked={settingsLocked}
+			settingsLockedReason={settingsLockedReason}
 			onOpenFiles={onOpenFiles}
 			onOpenFile={openFileFromChat}
 			onOpenArtifact={onOpenArtifact}
 			onOpenFileAnnotation={onOpenFileAnnotation}
 			fileAnnotationResolver={fileAnnotationResolver}
-			onInterrupt={workerTurn ? () => {
+			onInterrupt={workerTurn && myRole !== "viewer" ? () => {
 				setStoppedTurnId(workerTurn.id);
 				interrupt.mutate(undefined, { onError: () => setStoppedTurnId(undefined) });
 			} : undefined}

@@ -5676,6 +5676,7 @@
 	"chat.fileAnnotationRetry": "Kaynak kontrolünü yeniden dene",
 	"chat.shared.archived": "Bu arşivlenmiş oturumu yalnızca sahibi geri yükleyebilir",
 	"chat.shared.viewOnly": "Bu oturumu görüntüleyebilirsiniz, ancak aracıya yazamazsınız",
+	"chat.shared.settingsOwnerOnly": "Bunu yalnızca bu oturumu başlatan kişi ya da kuruluş sahibi veya yöneticisi değiştirebilir.",
 	"chat.shared.lockedBy": "{{name}} aracıya yazıyor",
 	"chat.shared.someone": "Birisi",
 	"chat.shared.waitingForTurn": "Sırada önünüzde başkaları var",

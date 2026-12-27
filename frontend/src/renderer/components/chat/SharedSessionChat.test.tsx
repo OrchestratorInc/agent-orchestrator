@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 	leaveComposerQueue: vi.fn(),
 	takeOverComposer: vi.fn(),
 	setSessionChatSettings: vi.fn(),
+	me: vi.fn(),
 	chatProps: vi.fn(),
 }));
 vi.mock("../../hooks/useCloudCp", () => ({
@@ -98,6 +99,7 @@ describe("shared session chat", () => {
 		mocks.listChatModels.mockResolvedValue({ models: [] });
 		mocks.resumeSession.mockResolvedValue(undefined);
 		mocks.sendSessionMessage.mockResolvedValue({ event: {} });
+		mocks.me.mockRejectedValue(new Error("offline"));
 	});
 
 	it("names the author of another participant's prompt, never the viewer's own or an automation's", () => {
@@ -194,6 +196,58 @@ describe("shared session chat", () => {
 		expect(props.snapshot.settings).toMatchObject({ model: "opus", reasoningEffort: "high", executionMode: "plan" });
 		props.onChooseSettings({ model: "haiku" }, "model");
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	const lockProps = () => mocks.chatProps.mock.lastCall?.[0] as {
+		settingsLocked?: boolean; settingsLockedReason?: string; snapshot: { settings?: { model?: string } };
+		onChooseSettings: (next: object, picked?: string) => void;
+	};
+	const checking = "Checking what this session lets you do…";
+	const viewOnly = "You can view this session but not write to the agent";
+	const ownersOnly = "Only the person who started this session or an organization owner or admin can change this.";
+
+	it.each([
+		["a guest", { shared: true }, "member", true],
+		["a member, in someone else's session", { createdByUserId: "user-alice" }, "member", true],
+		["the session's creator", { createdByUserId: "user-me" }, "member", false],
+		["an organization admin", { createdByUserId: "user-alice" }, "admin", false],
+		["an organization owner", { createdByUserId: "user-alice" }, "owner", false],
+	])("lets only those who manage the session pick its model before its live state arrives: %s", async (_, access, role, locked) => {
+		const key = `cloud-chat-settings:org-1:${session.id}:codex`;
+		localStorage.setItem(key, JSON.stringify({ model: "own-pick" }));
+		mocks.me.mockResolvedValue({ user: { id: "user-me" }, organizations: [{ id: "org-1", role }], activeOrganizationId: "org-1" });
+		renderSurface({ ...session, cloud: { ...session.cloud, ...access } });
+		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(locked));
+		expect(lockProps().settingsLockedReason).toBe(locked ? checking : undefined);
+		expect(lockProps().snapshot.settings?.model).toBe(locked ? undefined : "own-pick");
+		act(() => lockProps().onChooseSettings({ model: "haiku" }, "model"));
+		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ model: locked ? "own-pick" : "haiku" });
+	});
+
+	it.each([
+		["viewer", viewOnly],
+		["editor", ownersOnly],
+		["member", ownersOnly],
+	] as const)("says why a %s cannot change the model, keeps it locked on the owner's when the stream drops, and lets no viewer act on the turn", async (role, reason) => {
+		const shared = { ...session, cloud: { ...session.cloud, createdByUserId: "user-alice", shared: role !== "member" } };
+		mocks.live = liveState({}, [{ ...me, role }, alice], false, "user-me", { model: "opus" }, false);
+		mocks.listChatEvents.mockResolvedValue({ events: [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "long job", turnId: "turn-run" }, createdAt: "2026-10-22T00:00:00Z" },
+			{ sessionId: session.id, sequence: 2, type: "chat.turn_started", payload: { turnId: "turn-run", attempt: 1 }, createdAt: "2026-10-22T00:00:01Z" },
+		], hasMore: false, nextAfter: 2 });
+		const { queryClient, rerender } = renderSurface(shared);
+		await waitFor(() => expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: reason, snapshot: { turns: [{ state: "running" }] } }));
+		expect(lockProps()).toMatchObject({ onDecide: role === "viewer" ? undefined : expect.any(Function), onInterrupt: role === "viewer" ? undefined : expect.any(Function) });
+		mocks.live = undefined;
+		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={shared} /></QueryClientProvider>);
+		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: checking, snapshot: { settings: { model: "opus" } } });
+	});
+
+	it("shows a locked person the model the agent reports while the owner has chosen none", async () => {
+		mocks.listChatModels.mockResolvedValue({ models: [{ id: "gpt-5.4", displayName: "GPT-5.4", default: true }, { id: "gpt-5.5", displayName: "GPT-5.5" }], model: "gpt-5.5", reasoningEffort: "high" });
+		mocks.live = liveState({}, [me, alice], false, "user-me", {}, false);
+		renderSurface({ ...session, runtimeConnected: true });
+		await waitFor(() => expect(lockProps().snapshot.settings).toMatchObject({ model: "gpt-5.5", reasoningEffort: "high" }));
 	});
 
 	it("makes the owner's choice the session's, on opening it and on every change", async () => {

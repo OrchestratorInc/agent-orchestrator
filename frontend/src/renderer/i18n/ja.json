@@ -5733,6 +5733,7 @@
 	"chat.fileAnnotationRetry": "Retry source check",
 	"chat.shared.archived": "このアーカイブ済みセッションを復元できるのはオーナーのみです",
 	"chat.shared.viewOnly": "このセッションは閲覧のみで、エージェントに書き込めません",
+	"chat.shared.settingsOwnerOnly": "これを変更できるのは、セッションを開始した人または組織のオーナーか管理者だけです。",
 	"chat.shared.lockedBy": "{{name}} がエージェントに書き込み中です",
 	"chat.shared.someone": "誰か",
 	"chat.shared.waitingForTurn": "ほかの人が先に並んでいます",

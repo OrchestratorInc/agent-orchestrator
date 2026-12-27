@@ -5915,6 +5915,7 @@
 	"chat.fileAnnotationRetry": "Retry source check",
 	"chat.shared.archived": "Seul le propriétaire peut restaurer cette session archivée",
 	"chat.shared.viewOnly": "Vous pouvez voir cette session, mais pas écrire à l'agent",
+	"chat.shared.settingsOwnerOnly": "Seule la personne qui a lancé cette session ou un propriétaire ou administrateur de l'organisation peut modifier ce paramètre.",
 	"chat.shared.lockedBy": "{{name}} écrit à l'agent",
 	"chat.shared.someone": "Quelqu'un",
 	"chat.shared.waitingForTurn": "D'autres personnes passent avant vous",
