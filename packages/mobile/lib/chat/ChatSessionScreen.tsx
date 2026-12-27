@@ -266,7 +266,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		if (currentHostId) await getAppState().refreshHost(currentHostId);
 		if (shownSessionId.current !== tappedIn) return;
 		await latestRefresh.current();
-	});
+	}, { scope: session.id });
+	const onRetryMachine = useCallback(() => { void retryMachine().catch(() => {}); }, [retryMachine]);
 	const refreshConversation = conversation.refresh;
 	useEffect(() => {
 		if (connection === "open" && loadFailed) void refreshConversation();
@@ -1363,14 +1364,14 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Failure>;
 	}
 	if (!conversation.snapshot && unreachable) {
-		return <Failure><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Failure>;
+		return <Failure><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={onRetryMachine} />} /></Failure>;
 	}
 	// The first read went unanswered before the board's check found the machine
 	// down (a silent machine times out first): it is being reached again, not a
 	// conversation that failed to load. It reads again on its own; Retry checks
 	// the machine now.
 	if (!conversation.snapshot && conversation.errorUnreachable) {
-		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Failure>;
+		return <Failure><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={onRetryMachine} />} /></Failure>;
 	}
 	if (!conversation.snapshot) {
 		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Failure>;
@@ -1607,7 +1608,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					bots={bots}
 					onReferences={isCloudHost(currentHostId) ? undefined : composerReferences}
 					retryingMachine={retryingMachine}
-					onRetryMachine={() => void retryMachine()}
+					onRetryMachine={onRetryMachine}
 					snapshot={composerView ?? snapshot}
 					changes={composerChanges}
 					device={menuDeviceName ? { name: menuDeviceName, onOpen: openDevice } : undefined}
