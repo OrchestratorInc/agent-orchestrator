@@ -9,9 +9,10 @@ import { type CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/c
 import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { settingsQueryKey, type Settings } from "../../hooks/useSettings";
-import type { UseCloudCpResult } from "../../hooks/useCloudCp";
-import { useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
-import { cloudLoginQueries, useCloudLoginClient } from "./cloudLoginQueries";
+import { useCloudCp, type UseCloudCpResult } from "../../hooks/useCloudCp";
+import { cloudAgentAccountLimitsQueryKey, cloudAgentAccountsListKey, cloudAgentAccountsQueryKey, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { providerConnectionsKey } from "../../hooks/useProviderConnections";
+import { refreshAccountQueries } from "../../lib/account-queries";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest, CloudCpAgentAccount, CloudCpProviderConnection } from "../../lib/cloud-cp";
 import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
@@ -101,7 +102,7 @@ type CloudLoginProps = {
 };
 
 export function CloudHarnessLoginPanel(props: CloudLoginProps) {
-	const { client, baseUrl, userId, ready } = useCloudLoginClient();
+	const { client, baseUrl, userId, ready } = useCloudCp(true, { bindAccount: true });
 	const identity = JSON.stringify([baseUrl, userId, props.agent, props.account?.id, props.account?.credentialType]);
 	return <CloudLoginForm key={identity} {...props} client={client} baseUrl={baseUrl} userId={userId} ready={ready} />;
 }
@@ -109,7 +110,8 @@ export function CloudHarnessLoginPanel(props: CloudLoginProps) {
 function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, client, baseUrl, userId, ready }: CloudLoginProps & Omit<UseCloudCpResult, "loading">) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const queries = cloudLoginQueries(baseUrl, userId);
+	const listKey = cloudAgentAccountsListKey(baseUrl, userId);
+	const connectionsKey = providerConnectionsKey(baseUrl, userId);
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
 	const methods = loginMethodsFor(agent, account?.id === "new" ? undefined : account?.credentialType);
@@ -223,7 +225,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	};
 
 	const confirmedAccount = () => {
-		const accounts = queryClient.getQueryState<CloudCpAgentAccount[]>(queries.list);
+		const accounts = queryClient.getQueryState<CloudCpAgentAccount[]>(listKey);
 		const target = savedAccount.current;
 		if (!target || accounts?.status !== "success" || accounts.isInvalidated) return;
 		if (target.id !== "new") {
@@ -238,9 +240,10 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	};
 
 	const refresh = async () => {
-		const connections = queries.refreshConnections(queryClient);
-		void queries.refreshRelated(queryClient);
-		const list = queryClient.invalidateQueries({ queryKey: queries.list, exact: true });
+		const connections = queryClient.resetQueries({ queryKey: connectionsKey, exact: true });
+		const list = refreshAccountQueries(queryClient, { queryKey: listKey, exact: true });
+		void refreshAccountQueries(queryClient, { queryKey: [...cloudAgentAccountsQueryKey, "session", baseUrl, userId] });
+		void queryClient.invalidateQueries({ queryKey: cloudAgentAccountLimitsQueryKey(baseUrl, userId), exact: true }, { cancelRefetch: false });
 		if (account) {
 			await list;
 			const row = confirmedAccount();
@@ -250,7 +253,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		}
 		await connections;
 		if (account && !confirmedAccount()) return false;
-		const providers = queryClient.getQueryState<CloudCpProviderConnection[]>(queries.connections);
+		const providers = queryClient.getQueryState<CloudCpProviderConnection[]>(connectionsKey);
 		return providers?.status === "success" && !providers.isInvalidated && isCloudHarnessConnected(providers.data, agent);
 	};
 

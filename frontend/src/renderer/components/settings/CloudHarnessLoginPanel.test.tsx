@@ -3,9 +3,8 @@ import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-libr
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
-import { useProviderConnections } from "../../hooks/useProviderConnections";
-import { cloudLoginQueries } from "./cloudLoginQueries";
+import { cloudAgentAccountLimitsQueryKey, cloudAgentAccountsListKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { providerConnectionsKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import { CloudHarnessContent } from "./harness/CloudHarnessContent";
 import { TooltipProvider } from "../ui/tooltip";
 import { appI18n } from "../../i18n";
@@ -74,7 +73,8 @@ function pendingLogin() {
 	});
 }
 
-const { list: cloudAgentAccountsQueryKey, connections: providerConnectionsQueryKey } = cloudLoginQueries("https://cloud.example.test", "user");
+const cloudAgentAccountsQueryKey = cloudAgentAccountsListKey("https://cloud.example.test", "user");
+const providerConnectionsQueryKey = providerConnectionsKey("https://cloud.example.test", "user");
 const limitsKey = cloudAgentAccountLimitsQueryKey("https://cloud.example.test", "user");
 const saved = { id: "saved", agent: "codex", credentialType: "access_token", validationState: "valid", isDefault: true };
 const replacement = { id: saved.id, credentialType: saved.credentialType };
