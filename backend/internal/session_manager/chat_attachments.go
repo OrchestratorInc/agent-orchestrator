@@ -103,6 +103,24 @@ func (m *Manager) stageAttachments(
 				break
 			}
 			if a.Fingerprint != "" && errors.Is(err, attachmentstore.ErrExists) {
+				// A crash can leave a released lease awaiting cleanup. Never
+				// reuse its file: finish the deletion and stage the upload again.
+				// Renewing a live lease leaves accepted files (no lease) alone.
+				if leases, ok := m.chatAttachmentLeases(); ok {
+					released, err := leases.RenewChatAttachmentLeases(ctx, id, []string{name}, m.clock())
+					if err != nil {
+						return nil, errors.Errorf("renew attachment %d: %w", i+1, err)
+					}
+					if len(released) > 0 {
+						if attempt > 0 {
+							return nil, errors.Errorf("attachment %d is still being reclaimed, retry later", i+1)
+						}
+						if err := m.reclaimChatAttachments(ctx, id); err != nil {
+							return nil, errors.Errorf("reclaim attachment %d: %w", i+1, err)
+						}
+						continue
+					}
+				}
 				if err := m.attachments.RestoreFile(ctx, id, rec.Metadata.WorkspacePath, name); err != nil {
 					return nil, errors.Errorf("restore attachment %d: %w", i+1, err)
 				}

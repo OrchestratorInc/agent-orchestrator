@@ -12960,7 +12960,7 @@ func TestSendSemanticTUIDoesNotAcceptPaneWrite(t *testing.T) {
 	}
 }
 
-func TestFileSendSkipsAcceptedTerminalDelivery(t *testing.T) {
+func TestFileSendIgnoresUnrelatedTerminalAcknowledgement(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{
 		ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
@@ -12970,9 +12970,9 @@ func TestFileSendSkipsAcceptedTerminalDelivery(t *testing.T) {
 	receipts := newFakeSemanticReceiptStore(st)
 	receipts.accept("s1", "launch-1", "orbit")
 	msg := &fakeMessenger{}
-	m := New(Deps{Store: receipts, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{semanticSignalingAgent{}}})
+	m := New(Deps{Store: receipts, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{fakeAgent{}}})
 	state, err := m.SendWithDeliveryState(context.Background(), "s1", "read the notes", nil, ports.MessageDeliveryOptions{ClientMessageID: "orbit"})
-	if err != nil || state != ports.MessageDeliveryAccepted || len(msg.msgs) != 0 {
+	if err != nil || state != ports.MessageDeliveryAccepted || len(msg.msgs) != 1 {
 		t.Fatalf("delivery = %s, writes = %d, %v", state, len(msg.msgs), err)
 	}
 }

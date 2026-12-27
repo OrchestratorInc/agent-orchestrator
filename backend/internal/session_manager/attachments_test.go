@@ -231,3 +231,69 @@ func TestFileSendRecoversOriginalInteraction(t *testing.T) {
 		t.Fatalf("writes %q, interactions %v", msg.msgs, st.times)
 	}
 }
+
+func TestFileSendRetriesAfterGuardError(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI})
+	msg := &fakeMessenger{}
+	m := New(Deps{Store: st, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{fakeAgent{}}})
+	refused := errors.New("encoder refused the write")
+	m.messenger.SetTerminalMessageEncoder(func(domain.SessionRecord, string) (string, error) { return "", refused })
+	send := func() error {
+		_, err := m.SendWithDeliveryState(t.Context(), "s1", "check the file", nil, ports.MessageDeliveryOptions{ClientMessageID: "retry"})
+		return err
+	}
+	if err := send(); !errors.Is(err, refused) || len(msg.msgs) != 0 {
+		t.Fatalf("guard failure: %v, writes: %q", err, msg.msgs)
+	}
+	m.messenger.SetTerminalMessageEncoder(nil)
+	if err := send(); err != nil || len(msg.msgs) != 1 {
+		t.Fatalf("retry: %v, writes: %q", err, msg.msgs)
+	}
+}
+
+type fileDeliverySwitch struct{ store *fakeStore }
+
+func (s fileDeliverySwitch) AcquireSessionInput(id domain.SessionID) (func(), bool) {
+	rec := s.store.sessions[id]
+	rec.Metadata.RuntimeLaunchID = "new"
+	rec.Harness = domain.HarnessCodex
+	s.store.sessions[id] = rec
+	return func() {}, true
+}
+
+func TestFileSendReceiptUsesAdmittedLaunch(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		st := newFakeSemanticReceiptStore(newFakeStore())
+		st.sessions["s1"] = pastStartupGate(domain.SessionRecord{
+			ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
+			Metadata: domain.SessionMetadata{RuntimeLaunchID: "old"},
+		})
+		msg := &fakeMessenger{}
+		if interrupted {
+			msg.err = errors.New("write result lost")
+		}
+		m := New(Deps{Store: st, Messenger: msg, DataDir: t.TempDir(), Agents: testAgentRegistry{
+			domain.HarnessClaudeCode: signalingAgent{}, domain.HarnessCodex: fakeAgent{},
+		}})
+		m.messenger.SetInputLease(fileDeliverySwitch{st.fakeStore})
+		send := func() error {
+			_, err := m.SendWithDeliveryState(t.Context(), "s1", "check the file", nil, ports.MessageDeliveryOptions{ClientMessageID: "switch"})
+			return err
+		}
+		if err := send(); (err != nil) != interrupted {
+			t.Fatalf("interrupted %v: %v", interrupted, err)
+		}
+		if len(msg.msgs) != 1 {
+			t.Fatalf("writes: %q", msg.msgs)
+		}
+		id, ok := domain.CoordinationDeliveryID(msg.msgs[0])
+		if !ok || id == "switch" {
+			t.Fatalf("expected a separate submission ID, got %q", id)
+		}
+		st.accept("s1", "new", id)
+		if err := send(); err != nil || len(msg.msgs) != 1 {
+			t.Fatalf("retry: %v, writes: %q", err, msg.msgs)
+		}
+	}
+}

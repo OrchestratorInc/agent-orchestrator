@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"sync/atomic"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -22,7 +23,9 @@ type messageFilesKey struct{}
 
 // WithMessageFiles exposes the command JSON to the usual access checks and leaves the file parts unread.
 func WithMessageFiles(rc *http.ResponseController, r *http.Request) (*http.Request, error) {
-	r.Body = io.NopCloser(idleDeadlineReader{rc: rc, body: r.Body, idle: uploadIdleTimeout})
+	// A slow stream must not reserve disk beyond the lifetime of the
+	// earliest pending upload in this batch.
+	r.Body = io.NopCloser(idleDeadlineReader{rc: rc, body: r.Body, idle: uploadIdleTimeout, until: time.Now().Add(attachmentstore.UploadTTL)})
 	bundle, err := messagefiles.Open(r)
 	if err != nil {
 		return nil, err

@@ -46,6 +46,7 @@ func (s *Store) RestoreFile(ctx context.Context, id domain.SessionID, workspace,
 // the terminal write and recording its outcome.
 type TerminalReceipt struct {
 	Digest            string
+	DeliveryID        string
 	InteractionAt     time.Time
 	LaunchID          string
 	Written           bool
@@ -77,7 +78,7 @@ func (s *Store) TerminalReceipt(ctx context.Context, id domain.SessionID, handle
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	if err := json.NewDecoder(file).Decode(rec); err != nil || rec.InteractionAt.IsZero() {
+	if err := json.NewDecoder(file).Decode(rec); err != nil || rec.InteractionAt.IsZero() || rec.DeliveryID == "" {
 		return nil, errors.New("invalid terminal delivery receipt")
 	}
 	if rec.Digest != digest {

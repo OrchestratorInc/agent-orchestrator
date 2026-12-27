@@ -242,6 +242,17 @@ func TestAgentFileLeaseReclaimsOnlyUnacceptedCopies(t *testing.T) {
 	if !reflect.DeepEqual(retry, paths) {
 		t.Fatalf("retry changed paths: %v vs %v", retry, paths)
 	}
+	// Simulate a daemon stopping after release and before reclamation.
+	if err := f.store.ReleaseChatAttachmentLeases(ctx, f.id, []string{filepath.Base(paths[0])}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if restored := stage(); !reflect.DeepEqual(restored, paths) {
+		t.Fatalf("released retry changed paths: %v vs %v", restored, paths)
+	}
+	if err := f.manager().ReclaimChatAttachments(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.requirePresent(t, paths[0], true)
 	f.accept(t, "accepted", "Read "+paths[0])
 	release(paths)
 	f.requirePresent(t, paths[0], true)

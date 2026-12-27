@@ -30,24 +30,19 @@ func (m *Manager) terminalFileDelivery(ctx context.Context, id domain.SessionID,
 	if receipt.Done {
 		return nil, true, nil
 	}
-	launch := rec.Metadata.RuntimeLaunchID
-	fresh := receipt.InteractionAt.IsZero()
-	if !fresh {
-		launch = receipt.LaunchID
+	if receipt.InteractionAt.IsZero() {
+		// The caller can reuse a handle from a different kind of delivery.
+		// Only the submission ID stored with this payload can prove uptake.
+		receipt.DeliveryID = "session-send:" + m.newLaunchID()
+		return receipt, false, nil
 	}
 	accepted := false
 	if receipts, ok := m.store.(semanticDeliveryStore); ok && !options.AuthoredByUser {
-		accepted, err = receipts.SemanticDeliveryAccepted(ctx, id, launch, key)
+		accepted, err = receipts.SemanticDeliveryAccepted(ctx, id, receipt.LaunchID, receipt.DeliveryID)
 		if err != nil {
 			return nil, false, err
 		}
-		accepted = accepted || (launch == rec.Metadata.RuntimeLaunchID && semanticMessageAccepted(rec, key))
-	}
-	if fresh {
-		receipt.InteractionAt = options.InteractionAt
-		receipt.LaunchID = launch
-		receipt.NeedsConfirmation = m.harnessNudgeSafe(rec.Harness)
-		return receipt, accepted, nil
+		accepted = accepted || (receipt.LaunchID == rec.Metadata.RuntimeLaunchID && semanticMessageAccepted(rec, receipt.DeliveryID))
 	}
 	// A crash or failed database write can leave a receipt awaiting its
 	// interaction timestamp. Restore the original fact, never the retry time.

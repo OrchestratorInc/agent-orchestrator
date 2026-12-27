@@ -742,13 +742,22 @@ func (c *SessionsController) uploadAttachment(w http.ResponseWriter, r *http.Req
 // idleDeadlineReader pushes the connection's read deadline out before every
 // read, so an upload fails only when its client stops sending.
 type idleDeadlineReader struct {
-	rc   *http.ResponseController
-	body io.Reader
-	idle time.Duration
+	rc    *http.ResponseController
+	body  io.Reader
+	idle  time.Duration
+	until time.Time
 }
 
 func (r idleDeadlineReader) Read(p []byte) (int, error) {
-	_ = r.rc.SetReadDeadline(time.Now().Add(r.idle))
+	now := time.Now()
+	deadline := now.Add(r.idle)
+	if !r.until.IsZero() && r.until.Before(deadline) {
+		if !now.Before(r.until) {
+			return 0, context.DeadlineExceeded
+		}
+		deadline = r.until
+	}
+	_ = r.rc.SetReadDeadline(deadline)
 	return r.body.Read(p)
 }
 
