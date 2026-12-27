@@ -2665,7 +2665,7 @@ export function CloudSessionChatSurface({
 		}
 		if (live?.canConfigure) shareSettings.mutate({ ...next, approvalOnly });
 	};
-	const keepApproval = (approvalMode: ApprovalMode, unsaved?: CloudApprovalPick["unsaved"]) => {
+	const keepApproval = useCallback((approvalMode: ApprovalMode, unsaved?: CloudApprovalPick["unsaved"]) => {
 		const settings = { ...settingsRef.current.settings, approvalMode, unsavedApproval: unsaved };
 		settingsRef.current = { key: settingsKey, settings };
 		setSelected({ key: settingsKey, settings });
@@ -2674,7 +2674,7 @@ export function CloudSessionChatSurface({
 		} catch {
 			// It still applies for this mounted session.
 		}
-	};
+	}, [settingsKey]);
 	// The model catalog comes from the session's worker, so it is asked for only
 	// while a worker is connected. Until then (a sandbox still starting, an
 	// idle-paused one waking, a restore) there is nothing to report: the picker
@@ -2868,7 +2868,7 @@ export function CloudSessionChatSurface({
 		const { mode, unsaved } = settleCloudApproval(session.provider, pick, cloudMode, allowed(sentApproval));
 		if (!mode || (mode === current.approvalMode && unsaved === current.unsavedApproval && mode === kept.approvalMode)) return;
 		keepApproval(mode, unsaved);
-	}, [cloudApproval, eventsSettled, live, liveCanConfigure, ownApproval, sentApproval, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
+	}, [cloudApproval, eventsSettled, live, keepApproval, liveCanConfigure, ownApproval, sentApproval, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once. A mode Cloud does not hold (its save
 	// failed, or an older app dropped it) is saved again until it does.
