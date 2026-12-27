@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci"
 )
 
 const (
@@ -176,7 +177,7 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 		}
 		return out
 	}
-	switch ciSummaryFromRollup(roll, true) {
+	switch githubci.Finished(roll) {
 	case domain.CIPassing:
 		out.CI = ports.WatchedCIPassed
 	case domain.CIFailing:
