@@ -1,4 +1,4 @@
-import { activityPlan, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
+import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot } from "../../types/conversation";
 import { automationOf } from "./AutomationMessage";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 import { finalReply, isTaskTitleUpdate, isWorkerLead, needsYouNow, relayedVia, renamedTitle, workerUpdatesOf, type WorkerUpdate, type WorkerUpdateIndex } from "./WorkerUpdates";
@@ -178,9 +178,15 @@ export function userAwaits(items: readonly ConversationItem[], openedByDaemon: b
 		((isSpoken(item) && !(item as ConversationMessage).streaming && !isDigestReply(item)) || isOrchestratorMessage(item)));
 }
 
+/** An answer to a question the same turn asked: it carries that turn on, rather than joining it from outside. */
+function answersOwnTurn(item: ConversationItem, items: readonly ConversationItem[]): boolean {
+	const answers = answeredQuestionRequestId(item);
+	return answers !== undefined && items.some((other) => other.kind === "activity" && other.activityKind === "user_input" && other.requestId === answers);
+}
+
 /** A wake the user's message joined speaks to the user only from there; what it said before stays hidden, unless nothing followed. */
 function fromUserSteer(said: readonly ConversationItem[], items: readonly ConversationItem[], outcome: Outcome | undefined): readonly ConversationItem[] {
-	const steer = said.find(isHumanSteer);
+	const steer = said.find((item) => isHumanSteer(item) && !answersOwnTurn(item, items));
 	if (!steer) return said;
 	const from = steer.sequence;
 	const answered = items.some((item) => item.sequence > from && (isSpoken(item) || isOrchestratorMessage(item)));

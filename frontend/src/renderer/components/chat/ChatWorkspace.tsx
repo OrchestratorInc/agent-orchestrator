@@ -5806,7 +5806,13 @@ export function Timeline({
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
-		const unqueued = queuedInline ? timelineItems.map((item) => item.kind === "message" && item.delivery === "queued" ? { ...item, delivery: undefined } : item) : timelineItems;
+		// An answer drawn only under its question still joined its turn: kept until what a wake shows is decided.
+		const waiting = queuedTurnIds(snapshot);
+		const loaded = new Set(timelineItems.map((item) => item.id));
+		const underQuestion = hideWakeTurns ? snapshot.items.filter((item) => answeredQuestionRequestId(item) && !loaded.has(item.id) && !(item.turnId && waiting.has(item.turnId))) : [];
+		const answers = new Set(underQuestion.map((item) => item.id));
+		const known = underQuestion.length > 0 ? withAnswers(timelineItems, underQuestion) : timelineItems;
+		const unqueued = queuedInline ? known.map((item) => item.kind === "message" && item.delivery === "queued" ? { ...item, delivery: undefined } : item) : known;
 		const kept = dropped.size > 0 ? unqueued.map((item) => outlivingAction(item, dropped)) : unqueued;
 		const carried = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
 		const reports = workerUpdateIndex?.latest;
@@ -5848,11 +5854,12 @@ export function Timeline({
 		};
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
-				const items = shownWakeItems(group.items, group.outcome, daemonTurns);
+				const ruled = shownWakeItems(group.items, group.outcome, daemonTurns);
+				const items = ruled.some((item) => answers.has(item.id)) ? ruled.filter((item) => !answers.has(item.id)) : ruled;
 				const awaited = group === nextPrompt || (group.live && !nextPrompt && userAwaits(...awaitedWork(group)));
 				const turn = group === nextPrompt ? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt } : group;
 				if (items === group.items) return [awaited ? { ...turn, awaited } : turn];
-				return items.length > 0 ? [{ ...turn, awaited, items: [...items] }] : [];
+				return items.length > 0 || awaited ? [{ ...turn, awaited, items: [...items] }] : [];
 			})
 			: drawn;
 		const placed = batchedReports.moved.size > 0 ? shown.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : shown;
@@ -10718,6 +10725,16 @@ const forgottenCarried = new Map<string, { entry: CarriedByMessage; notes: Reado
 
 const carriedRows = new WeakMap<ConversationItem, ConversationItem>();
 const carriedInto = new WeakMap<ConversationItem, string>();
+
+/** The items with each answer back where it was sent. */
+function withAnswers(items: readonly ConversationItem[], answers: readonly ConversationItem[]): ConversationItem[] {
+	const list = [...items];
+	for (const answer of answers) {
+		const next = list.findIndex((item) => item.sequence > answer.sequence);
+		list.splice(next < 0 ? list.length : next, 0, answer);
+	}
+	return list;
+}
 
 function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelivery[], moved: ReadonlySet<string>): ConversationItem[] {
 	if (deliveries.length === 0) return items;
