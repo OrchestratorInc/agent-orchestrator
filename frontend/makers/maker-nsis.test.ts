@@ -66,6 +66,8 @@ describe("MakerNSIS", () => {
 		expect(include).toContain("File /oname=ao-repair-shortcuts.ps1");
 		expect(include).toContain("!macro customInstall");
 		expect(include).toContain("StrCpy $launchLink \"$appExe\"");
+		expect(readFileSync(scriptPath, "utf8")).toContain("old-install");
+		expect(readFileSync(scriptPath, "utf8")).toContain("$TempRoot");
 		expect(installerTemplate.indexOf("!insertmacro customInstall")).toBeLessThan(installerTemplate.indexOf("!insertmacro doStartApp"));
 	});
 
