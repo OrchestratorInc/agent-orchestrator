@@ -45,7 +45,7 @@ Start one local worker and review its first diff. You’ll need Git 2.25 or newe
 
 1. **[Download the desktop app](https://orchestrator.inc/download/)** for macOS, Windows, or Linux, then install and open Orchestrator. The app starts the local daemon, so you don’t need the `ao` CLI.
 2. **Connect a coding agent.** Install and sign in to a [supported agent](#supported-agents) such as Claude Code or Codex under **Harnesses** during setup or in **Settings → Agents**. For GitHub projects, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`.
-3. **Add your repository.** Choose **New project**, then **On this computer** if prompted. Click **Open a local folder**, select your clone, and click **Create and start**.
+3. **Add your repository.** Choose **New project**, then **On this computer** if prompted. Click **Open a local folder** and select your clone. If a setup dialog appears, click **Create and start**.
 4. **Start a worker.** On the project board, click **New task** (**+ Task** in the header), select your agent, and send this prompt.
 
    > Add one sentence near the top of README.md explaining what this project does. Change only that file. Do not commit, push, or open a pull request.
