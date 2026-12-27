@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -55,10 +56,14 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	if err != nil && !os.IsNotExist(err) {
 		return nil, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "Goose's configuration file could not be read.")
 	}
+	want := map[string]any{}
 	invalid := apierr.Invalid("AGENT_AUTH_STORE_INVALID", "Goose's configuration file is invalid; repair it before saving a key here.", nil)
 	var doc yaml.Node
-	if yaml.Unmarshal(original, &doc) != nil {
+	if yaml.Unmarshal(original, &doc) != nil || yaml.Unmarshal(original, &want) != nil {
 		return nil, invalid
+	}
+	if want == nil {
+		want = map[string]any{}
 	}
 	onlyComments := doc.Kind == 0
 	root, err := mappingRoot(&doc)
@@ -70,17 +75,21 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 		key, value string
 	}
 	settings := []setting{{root, "GOOSE_PROVIDER", provider}, {root, "GOOSE_MODEL", modelID}}
+	want["GOOSE_PROVIDER"], want["GOOSE_MODEL"] = provider, modelID
 	// Newer Goose versions keep the choice here, where it beats the two above.
 	if yamlMappingValue(root, "active_provider") != nil || yamlMappingValue(root, "providers") != nil {
 		entry := yamlChildMapping(yamlChildMapping(root, "providers"), provider)
 		if entry == nil {
 			return nil, invalid
 		}
-		for _, key := range []string{"enabled", "configured"} {
-			if err := setYAMLBool(entry, key, true); err != nil {
-				return nil, err
-			}
+		setYAMLBool(entry, "enabled", true)
+		setYAMLBool(entry, "configured", true)
+		wantEntry := childMap(childMap(want, "providers"), provider)
+		if wantEntry == nil {
+			return nil, invalid
 		}
+		wantEntry["enabled"], wantEntry["configured"], wantEntry["model"] = true, true, modelID
+		want["active_provider"] = provider
 		settings = append(settings, setting{root, "active_provider", provider}, setting{entry, "model", modelID})
 	}
 	for _, change := range settings {
@@ -91,9 +100,8 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	// Until this is set, Goose's terminal opens with a question about sharing
 	// usage data, and the first task would answer it with yes.
 	if yamlMappingValue(root, "GOOSE_TELEMETRY_ENABLED") == nil {
-		if err := setYAMLBool(root, "GOOSE_TELEMETRY_ENABLED", false); err != nil {
-			return nil, err
-		}
+		setYAMLBool(root, "GOOSE_TELEMETRY_ENABLED", false)
+		want["GOOSE_TELEMETRY_ENABLED"] = false
 	}
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {
@@ -101,6 +109,12 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	}
 	if onlyComments && len(original) > 0 {
 		encoded = append(append(bytes.Clone(original), '\n'), encoded...)
+	}
+	// An anchor can carry a change into other settings, or be lost with the
+	// value that held it.
+	var got map[string]any
+	if yaml.Unmarshal(encoded, &got) != nil || !reflect.DeepEqual(want, got) {
+		return nil, errYAMLAnchored
 	}
 	if err := atomicConfigWrite(ctx, dir, path, encoded); err != nil {
 		return nil, err
@@ -150,7 +164,7 @@ func yamlChildMapping(parent *yaml.Node, key string) *yaml.Node {
 		return nil
 	}
 	child := yamlMappingValue(parent, key)
-	if child != nil && child.Tag == "!!null" && child.Anchor == "" {
+	if child != nil && child.Tag == "!!null" {
 		*child = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	}
 	if child == nil {
@@ -163,19 +177,28 @@ func yamlChildMapping(parent *yaml.Node, key string) *yaml.Node {
 	return child
 }
 
-func setYAMLBool(mapping *yaml.Node, key string, value bool) error {
+func setYAMLBool(mapping *yaml.Node, key string, value bool) {
 	node := yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(value)}
-	if existing := yamlMappingValue(mapping, key); existing != nil {
-		if existing.Anchor != "" {
-			return errYAMLAnchored
-		}
-		if existing.Kind == yaml.ScalarNode {
-			existing.Tag, existing.Value, existing.Style = node.Tag, node.Value, 0
-		} else {
-			*existing = node
-		}
+	existing := yamlMappingValue(mapping, key)
+	switch {
+	case existing == nil:
+		mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &node)
+	case existing.Kind == yaml.ScalarNode:
+		existing.Tag, existing.Value, existing.Style = node.Tag, node.Value, 0
+	default:
+		*existing = node
+	}
+}
+
+// childMap returns the map under key, creating it when empty, or nil when
+// parent or the existing value is not a map.
+func childMap(parent map[string]any, key string) map[string]any {
+	if parent == nil {
 		return nil
 	}
-	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &node)
-	return nil
+	if parent[key] == nil {
+		parent[key] = map[string]any{}
+	}
+	child, _ := parent[key].(map[string]any)
+	return child
 }

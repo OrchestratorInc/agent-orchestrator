@@ -71,6 +71,9 @@ func TestGooseKeyLoginRefusesValuesSharedThroughAnAnchor(t *testing.T) {
 	for _, before := range []string{
 		"providers: {anthropic: &entry null}\nsaved: *entry\n",
 		"providers: {anthropic: {enabled: &choice false}}\nGOOSE_TELEMETRY_ENABLED: *choice\n",
+		"providers: {anthropic: &entry {enabled: false, configured: false, model: old}, openai: *entry}\n",
+		"providers: {anthropic: {enabled: {inner: &a 1}}}\nother: *a\n",
+		"GOOSE_MODEL: {inner: &a 1}\nother: *a\n",
 	} {
 		if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
 			t.Fatal(err)
