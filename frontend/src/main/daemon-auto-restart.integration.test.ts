@@ -104,7 +104,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		openSync, closeSync: vi.fn(),
 		process: { env, platform, resourcesPath: "/owned/lab", kill },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
-		browserQuitRequested: false, daemonOutput: "", supervisorLink: { dispose: supervisorDisposed }, appRunId: "test-app",
+		browserQuitRequested: false, daemonOutput: "", supervisorLink: { dispose: supervisorDisposed, preserveOnDisconnect: vi.fn() }, appRunId: "test-app",
 		browserRuntimeRecoveryDecision, browserRuntimeRecoveryAttempted: false,
 		forceReplaceAdoptedRequested: false, cachedShellEnv: {}, earlyShellEnvProbe: null,
 		repairDevAcpRuntime: async () => undefined, ensureShellEnv: () => shellEnvReady, retryFailedEarlyShellEnvProbe: async () => undefined,
@@ -234,32 +234,21 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		const h = setup();
 		h.enableQuitCleanup();
 		h.setMarker(JSON.stringify({ pid: 42, port: 3001, owner: "app", appRunId: "test-app" }));
+		const sessions = [
+			{ id: "turn", title: "Checkout", tasks: [] },
+			{ id: "job", title: "Preview", tasks: ["Dev server"] },
+		];
 		let runId = "first";
-		h.fetch.mockImplementation(async (url) => {
-			if (url.endsWith("/sessions?active=true")) return Response.json({ sessions: [
-				{ id: "turn", displayName: "Checkout", status: "working", statusReadiness: "ready", chatProviderPreserved: true },
-				{ id: "job", displayName: "Preview", status: "idle", statusReadiness: "ready" },
-				{ id: "done", status: "idle", statusReadiness: "ready" },
-			] });
-			if (url.endsWith("/sessions/background-tasks")) return Response.json({ sessions: [
-				{ sessionId: "job", availability: "ready", tasks: [{ id: "server", runId, description: "Dev server", state: "running" }] },
-				{ sessionId: "done", availability: "ready", tasks: [{ description: "Build", state: "completed" }] },
-			] });
-			return Response.json({ sessions: [] });
-		});
+		h.fetch.mockImplementation(async (url) => url.endsWith("/shutdown")
+			? Response.json({ version: runId, incomplete: false, sessions })
+			: new Response(null, { status: 204 }));
 
 		h.quit();
 		await vi.advanceTimersByTimeAsync(0);
 		h.quit();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
-		expect(h.showQuit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-			incomplete: false,
-			sessions: [
-				{ id: "turn", title: "Checkout", tasks: [] },
-				{ id: "job", title: "Preview", tasks: ["Dev server"] },
-			],
-		}));
+		expect(h.showQuit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ incomplete: false, sessions }));
 		h.quitConfirm.resolve(false, h.showQuit.mock.calls[0][0].requestId);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
@@ -272,7 +261,7 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		expect(h.showQuit).toHaveBeenCalledTimes(3);
 		h.quitConfirm.resolve(true, h.showQuit.mock.calls[2][0].requestId);
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ version: "restarted" }));
 	});
 
 	it("holds shutdown for the quit event and runs both daemon requests in parallel", async () => {

@@ -156,7 +156,7 @@ import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { APP_DISPLAY_NAME, appDisplayName, appIconPath } from "./main/app-identity";
-import { needsQuitApproval, readQuitRisk, requestDesktopShutdown, type QuitCheck } from "./main/desktop-shutdown";
+import { readQuitRisk, requestDesktopShutdown, type QuitCheck } from "./main/desktop-shutdown";
 import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
 import { createQuitConfirmController } from "./main/quit-confirm";
 import { trayCatalogs } from "./main/tray-catalog.generated";
@@ -3688,19 +3688,13 @@ function desktopDaemonForQuit() {
 }
 
 async function shutdownDaemonForDesktopQuit(checkedGeneration: number, approved?: QuitCheck): Promise<void> {
-	const daemon = desktopDaemonForQuit();
-	let preserve = checkedGeneration !== daemonAttachmentGeneration;
-	if (approved && !preserve && !systemSessionEnding && !shouldPreserveAgentsOnQuit()) {
-		const latest = await readQuitRisk(daemon, fetch).catch(() => undefined);
-		preserve = !latest || needsQuitApproval(latest, approved);
-	}
 	const accepted = await requestDesktopShutdown({
-		...daemon,
-		preserveAgents: () => shouldPreserveAgentsOnQuit() || (!systemSessionEnding && (preserve || checkedGeneration !== daemonAttachmentGeneration)),
+		...desktopDaemonForQuit(),
+		preserveAgents: () => shouldPreserveAgentsOnQuit() || (!systemSessionEnding && (!approved?.version || checkedGeneration !== daemonAttachmentGeneration)),
 		requestShutdown: (port, body) => fetch(`http://127.0.0.1:${port}/shutdown`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify(body),
+			body: JSON.stringify({ ...body, approvedWork: body.stopAgents && !systemSessionEnding ? approved?.version : undefined }),
 			signal: AbortSignal.timeout(3000),
 		}),
 	});
@@ -6365,6 +6359,7 @@ app.on("before-quit", (event) => {
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
 			const checkedGeneration = daemonAttachmentGeneration;
 			const approved = quitConfirm.takeCheckedWork();
+			if (!systemSessionEnding) supervisorLink?.preserveOnDisconnect();
 			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
 				.then(() => shutdownDaemonForDesktopQuit(checkedGeneration, approved))
 				.catch((error) => {

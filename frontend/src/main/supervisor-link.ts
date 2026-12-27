@@ -12,6 +12,7 @@ const BACKOFF_MAX_MS = 2_000;
 export interface SupervisorLinkHandle {
 	readonly connected: boolean;
 	noteSystemShutdown(): void;
+	preserveOnDisconnect(): void;
 	dispose(): void;
 }
 
@@ -105,6 +106,9 @@ export function connectSupervisor(addr: string, opts?: { log?: (msg: string) => 
 		},
 		noteSystemShutdown() {
 			if (connected && socket?.writable) socket.write("S");
+		},
+		preserveOnDisconnect() {
+			if (connected && socket?.writable) socket.write("P");
 		},
 		dispose() {
 			disposed = true;

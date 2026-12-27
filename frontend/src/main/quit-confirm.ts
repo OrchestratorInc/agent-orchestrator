@@ -1,4 +1,4 @@
-import { needsQuitApproval, type QuitCheck } from "./desktop-shutdown";
+import type { QuitCheck } from "./desktop-shutdown";
 import type { QuitConfirmRequest } from "../shared/shortcuts";
 
 export function createQuitConfirmController(options: {
@@ -58,10 +58,10 @@ export function createQuitConfirmController(options: {
 			checkedGeneration = generation;
 			pending = "checking";
 			const requestId = ++nextId;
-			void read().catch(() => ({ sessions: [], incomplete: true, workIds: new Set<string>() })).then((risk) => {
+			void read().catch(() => ({ sessions: [], incomplete: true, version: "" })).then((risk) => {
 				if (pending !== "checking" || requestId !== nextId) return;
 				checked = risk;
-				if (!needsQuitApproval(risk, approved)) return proceed();
+				if ((!risk.incomplete && !risk.sessions.length) || risk.version === approved?.version) return proceed();
 				pending = { requestId };
 				options.requestConfirm({ sessions: risk.sessions, incomplete: risk.incomplete, requestId });
 			});

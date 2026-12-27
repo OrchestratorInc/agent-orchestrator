@@ -676,6 +676,15 @@ func (c *Controller) laterRunSharesLog(task ports.ChatBackgroundTask) bool {
 // ListBackgroundTasks inspects only already attached controllers. Sessions
 // omitted from this batch have no reading; clients must not invent a zero.
 func (s *Service) ListBackgroundTasks(ctx context.Context, projectID domain.ProjectID) ([]BackgroundTaskSnapshot, error) {
+	return s.listBackgroundTasks(ctx, projectID, false)
+}
+
+// ListBackgroundTasksForQuit checks live work without reusing the panel's cached readings.
+func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundTaskSnapshot, error) {
+	return s.listBackgroundTasks(ctx, "", true)
+}
+
+func (s *Service) listBackgroundTasks(ctx context.Context, projectID domain.ProjectID, fresh bool) ([]BackgroundTaskSnapshot, error) {
 	s.mu.RLock()
 	ids := make([]domain.SessionID, 0, len(s.controllers))
 	for id := range s.controllers {
@@ -696,6 +705,11 @@ func (s *Service) ListBackgroundTasks(ctx context.Context, projectID domain.Proj
 				}
 				if !found || rec.ProjectID != projectID {
 					return nil
+				}
+			}
+			if fresh {
+				if c, err := s.Controller(id); err == nil {
+					c.invalidateBackgroundTasks()
 				}
 			}
 			reading, err := s.BackgroundTasks(readCtx, id)

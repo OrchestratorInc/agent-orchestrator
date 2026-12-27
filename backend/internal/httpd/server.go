@@ -35,6 +35,8 @@ type Server struct {
 	stopAgents        atomic.Bool
 	forceStopWorkers  atomic.Bool
 	explicitStop      atomic.Bool
+	checkQuit         func(context.Context) quitCheck
+	approvedWork      atomic.Pointer[string]
 }
 
 // NewWithDeps constructs a Server with API dependencies supplied by the daemon
@@ -72,6 +74,7 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		listen:            ln,
 		listen6:           bindIPv6Loopback(cfg, ln, log),
 		shutdownRequested: make(chan struct{}),
+		checkQuit:         desktopQuitCheck(deps),
 	}
 	srv.router = NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
 		RequestShutdown:      srv.requestShutdown,
@@ -79,6 +82,7 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		RequestForceStop:     srv.requestForceStop,
 		RequestExplicitStop:  srv.requestExplicitStop,
 		ActiveWorkers:        deps.ActiveWorkers,
+		checkQuit:            srv.checkQuit,
 		IPv6Loopback:         srv.listen6 != nil,
 	})
 	srv.http = &http.Server{
@@ -251,10 +255,11 @@ func (s *Server) RequestShutdownAfterDesktopExit() {
 	})
 }
 
-func (s *Server) requestAgentShutdown(appRunID string) bool {
+func (s *Server) requestAgentShutdown(appRunID, approvedWork string) bool {
 	if appRunID == "" || appRunID != s.cfg.AppRunID || os.Getenv("AO_OWNER") != "app" {
 		return false
 	}
+	s.approvedWork.Store(&approvedWork)
 	s.stopAgents.Store(true)
 	return true
 }

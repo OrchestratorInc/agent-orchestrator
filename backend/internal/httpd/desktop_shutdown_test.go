@@ -12,6 +12,9 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
 func TestDesktopExitShutdownPolicy(t *testing.T) {
@@ -96,7 +99,7 @@ func TestDesktopQuitRequiresCurrentAppOwner(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_OWNER", tc.owner)
 			srv := &Server{cfg: config.Config{AppRunID: "run-1"}, shutdownRequested: make(chan struct{})}
-			if got := srv.requestAgentShutdown(tc.runID); got != tc.want {
+			if got := srv.requestAgentShutdown(tc.runID, ""); got != tc.want {
 				t.Fatalf("accepted = %v, want %v", got, tc.want)
 			}
 			if got := srv.StopAgentsRequested(); got != tc.want {
@@ -128,7 +131,7 @@ func TestDesktopShutdownEndpoint(t *testing.T) {
 			router := chi.NewRouter()
 			mountControl(router, ControlDeps{
 				RequestShutdown: func() { shutdown <- struct{}{} },
-				RequestAgentShutdown: func(runID string) bool {
+				RequestAgentShutdown: func(runID, _ string) bool {
 					stopRequested = tc.accept && runID == "run-1"
 					return stopRequested
 				},
@@ -205,7 +208,7 @@ func TestShutdownActiveWorkerGuard(t *testing.T) {
 			router := chi.NewRouter()
 			mountControl(router, ControlDeps{
 				RequestShutdown:      func() { shutdown <- struct{}{} },
-				RequestAgentShutdown: func(runID string) bool { return runID == "run-1" },
+				RequestAgentShutdown: func(runID, _ string) bool { return runID == "run-1" },
 				RequestForceStop:     func() { forceCalled = true },
 				RequestExplicitStop:  func() { explicitCalled = true },
 				ActiveWorkers:        func(context.Context) ([]string, error) { return tc.active, nil },
@@ -231,5 +234,41 @@ func TestShutdownActiveWorkerGuard(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDesktopQuitOnlyStopsApprovedWork(t *testing.T) {
+	t.Setenv("AO_OWNER", "app")
+	sessions := []domain.Session{
+		{SessionRecord: domain.SessionRecord{ID: "atlas-1", DisplayName: "Checkout"}, Status: domain.StatusWorking, StatusReadiness: "ready"},
+		{SessionRecord: domain.SessionRecord{ID: "atlas-2", Mode: domain.SessionModeChat}, Status: domain.StatusIdle, StatusReadiness: "ready"},
+	}
+	sessions[0].Metadata.ConversationCheckpointTurnID = "first"
+	readings := []chatsvc.BackgroundTaskSnapshot{{
+		SessionID: "atlas-2", Availability: "ready", Tasks: []ports.ChatBackgroundTask{
+			{ID: "preview", RunID: "1", Description: "Server", State: "running"},
+			{ID: "build", State: "completed"},
+		},
+	}}
+	srv := &Server{cfg: config.Config{AppRunID: "run"}, checkQuit: func(context.Context) quitCheck {
+		return checkWork(sessions, readings, false)
+	}}
+	ctx := t.Context()
+	shown := srv.checkQuit(ctx)
+	if shown.Incomplete || len(shown.Sessions) != 2 || shown.Sessions[0].Title != "Checkout" ||
+		len(shown.Sessions[1].Tasks) != 1 || shown.Sessions[1].Tasks[0] != "Server" {
+		t.Fatalf("unexpected work list: %+v", shown)
+	}
+	if !srv.requestAgentShutdown("run", shown.Version) || !srv.ConfirmAgentShutdown(ctx) {
+		t.Fatal("approved work should stop")
+	}
+	sessions[0].Metadata.ConversationCheckpointTurnID = "second"
+	if srv.ConfirmAgentShutdown(ctx) {
+		t.Fatal("the same session received a new coordination prompt")
+	}
+	sessions[0].Metadata.ConversationCheckpointTurnID = "first"
+	readings[0].Tasks[0].RunID = "2"
+	if srv.ConfirmAgentShutdown(ctx) {
+		t.Fatal("the preview restarted after confirmation")
 	}
 }

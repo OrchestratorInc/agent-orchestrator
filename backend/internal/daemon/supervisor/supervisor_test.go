@@ -92,7 +92,7 @@ func TestNeverFiresPreConnect(t *testing.T) {
 	t.Parallel()
 
 	fired := make(chan struct{})
-	cb := func() { close(fired) }
+	cb := func(bool) { close(fired) }
 
 	s := supervisor.New(testGrace, cb, noopLogger())
 	ln := newFakeListener()
@@ -123,7 +123,10 @@ func TestFiresOnceAfterGrace(t *testing.T) {
 	fireCount := 0
 	var mu sync.Mutex
 	fired := make(chan struct{})
-	cb := func() {
+	cb := func(preserve bool) {
+		if !preserve {
+			t.Error("lost the preserve request on desktop disconnect")
+		}
 		mu.Lock()
 		fireCount++
 		mu.Unlock()
@@ -147,6 +150,9 @@ func TestFiresOnceAfterGrace(t *testing.T) {
 	serverConn, clientConn := makePipe()
 	ln.enqueue(serverConn)
 
+	if _, err := clientConn.Write([]byte("P")); err != nil {
+		t.Fatal(err)
+	}
 	// close the client side to signal disconnect
 	_ = clientConn.Close()
 
@@ -181,7 +187,7 @@ func TestReconnectWithinGraceCancels(t *testing.T) {
 	fireCount := 0
 	var mu sync.Mutex
 	fired := make(chan struct{}, 1)
-	cb := func() {
+	cb := func(bool) {
 		mu.Lock()
 		fireCount++
 		mu.Unlock()

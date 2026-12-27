@@ -36,7 +36,7 @@ const acceptRetryBackoff = 200 * time.Millisecond
 //     process lifetime, even if the timer fires concurrently with a reconnect.
 type Supervisor struct {
 	grace            time.Duration
-	onLastClientGone func()
+	onLastClientGone func(preserveAgents bool)
 	log              *slog.Logger
 
 	mu           sync.Mutex
@@ -44,15 +44,15 @@ type Supervisor struct {
 	armed        bool        // true once any connection has been accepted
 	pendingTimer *time.Timer // non-nil while grace countdown is running
 
-	fireOnce       sync.Once
-	systemShutdown atomic.Bool
+	fireOnce   sync.Once
+	quitSignal atomic.Uint32
 }
 
 // New creates a Supervisor. grace is the delay before the callback fires after
 // the last connection closes. onLastClientGone is called at most once for the
 // process lifetime, so it is safe to use it to trigger os.Exit or context
 // cancellation.
-func New(grace time.Duration, onLastClientGone func(), log *slog.Logger) *Supervisor {
+func New(grace time.Duration, onLastClientGone func(preserveAgents bool), log *slog.Logger) *Supervisor {
 	return &Supervisor{
 		grace:            grace,
 		onLastClientGone: onLastClientGone,
@@ -106,7 +106,7 @@ func (s *Supervisor) Serve(ctx context.Context, ln net.Listener) error {
 
 		s.mu.Lock()
 		if s.liveCount == 0 {
-			s.systemShutdown.Store(false)
+			s.quitSignal.Store(0)
 		}
 		s.armed = true
 		s.liveCount++
@@ -125,15 +125,17 @@ func (s *Supervisor) Serve(ctx context.Context, ln net.Listener) error {
 
 // SystemShutdown reports whether the desktop signaled OS shutdown over its supervisor link.
 func (s *Supervisor) SystemShutdown() bool {
-	return s.systemShutdown.Load()
+	return s.quitSignal.Load() == 'S'
 }
 
 func (s *Supervisor) watchConn(conn net.Conn) {
 	var scratch [32]byte
 	for {
 		n, err := conn.Read(scratch[:])
-		if n == 1 && scratch[0] == 'S' {
-			s.systemShutdown.Store(true)
+		for _, signal := range scratch[:n] {
+			if signal == 'S' || signal == 'P' {
+				s.quitSignal.Store(uint32(signal))
+			}
 		}
 		if err != nil {
 			break
@@ -167,7 +169,7 @@ func (s *Supervisor) armGrace() {
 
 		if live == 0 {
 			s.log.Info("supervisor: last client gone; grace elapsed, firing callback")
-			s.fireOnce.Do(s.onLastClientGone)
+			s.fireOnce.Do(func() { s.onLastClientGone(s.quitSignal.Load() == 'P') })
 		}
 	})
 	s.mu.Unlock()

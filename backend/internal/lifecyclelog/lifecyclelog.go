@@ -26,7 +26,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionid"
 )
 
 const (
@@ -133,6 +135,10 @@ func (l *Log) write(event string, fields map[string]any, err error) {
 		switch v := value.(type) {
 		case nil, bool, int, int32, int64, uint32, uint64, float64:
 			record[key] = v
+		case domain.SessionID:
+			if key == "sessionId" && sessionid.Valid(string(v)) {
+				record[key] = v
+			}
 		case string:
 			record[key] = Scrub(v, l.homeDir, 200)
 		case time.Duration:

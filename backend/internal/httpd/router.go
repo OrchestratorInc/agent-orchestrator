@@ -38,7 +38,8 @@ import (
 // callback that requests a graceful shutdown.
 type ControlDeps struct {
 	RequestShutdown      func()
-	RequestAgentShutdown func(appRunID string) bool
+	RequestAgentShutdown func(appRunID, approvedWork string) bool
+	checkQuit            func(context.Context) quitCheck
 	RequestForceStop     func()
 	RequestExplicitStop  func()
 	ActiveWorkers        func(context.Context) ([]string, error)
@@ -239,6 +240,16 @@ func mountControl(r chi.Router, deps ControlDeps) {
 	if deps.RequestShutdown == nil {
 		return
 	}
+	if deps.checkQuit != nil {
+		r.Get("/shutdown", func(w http.ResponseWriter, req *http.Request) {
+			if !localControlRequest(req) || req.Header.Get("X-AO-Quit-Check") != "1" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			envelope.WriteJSON(w, http.StatusOK, deps.checkQuit(req.Context()))
+		})
+	}
 	r.Post("/shutdown", func(w http.ResponseWriter, req *http.Request) {
 		if !localControlRequest(req) {
 			envelope.WriteJSON(w, http.StatusForbidden, map[string]any{
@@ -250,6 +261,7 @@ func mountControl(r chi.Router, deps ControlDeps) {
 		var in struct {
 			StopAgents         bool   `json:"stopAgents"`
 			AppRunID           string `json:"appRunId"`
+			ApprovedWork       string `json:"approvedWork"`
 			CheckActiveWorkers bool   `json:"checkActiveWorkers"`
 			Force              bool   `json:"force"`
 		}
@@ -277,7 +289,7 @@ func mountControl(r chi.Router, deps ControlDeps) {
 				envelope.WriteAPIError(w, req, http.StatusNotImplemented, "not_implemented", "AGENT_SHUTDOWN_UNAVAILABLE", "Agent shutdown is unavailable", nil)
 				return
 			}
-			if !deps.RequestAgentShutdown(in.AppRunID) {
+			if !deps.RequestAgentShutdown(in.AppRunID, in.ApprovedWork) {
 				envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "DAEMON_OWNER_CHANGED", "This desktop no longer owns the daemon", nil)
 				return
 			}
