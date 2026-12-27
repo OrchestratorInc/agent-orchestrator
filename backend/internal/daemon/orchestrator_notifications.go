@@ -35,16 +35,15 @@ func (o orchestratorNotifications) waiting(ctx context.Context, id, source domai
 		return "", "", false, false
 	}
 	own := o.v2(ctx, rec)
-	if !own && !o.v2Worker(ctx, rec) {
-		return "", "", false, false
-	}
 	if pending, err := o.store.PendingInteractions(ctx, source); err == nil && len(pending) > 0 {
 		last := pending[len(pending)-1]
 		question = last.Summary
-		if last.Kind == domain.ActivityKindUserInput {
+		if last.Kind != domain.ActivityKindUserInput {
+			if !own {
+				question = ""
+			}
+		} else if own || o.v2Worker(ctx, rec) {
 			question = orchestratorevent.QuestionLine(last)
-		} else if !own {
-			question = ""
 		}
 	}
 	if !own {
