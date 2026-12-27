@@ -7516,6 +7516,21 @@ describe("browser:setBounds", () => {
 		expect(first.setVisible).toHaveBeenLastCalledWith(true);
 	});
 
+	it("shows the requested address if navigation after a crash fails", async () => {
+		const { invoke, sent, views } = setupTabHost();
+		const { viewId } = await invoke("browser:ensure", "sess-1") as { viewId: string };
+		await invoke("browser:navigate", { viewId, url: "https://example.test/first" });
+		const { listeners, webContents } = views[0]!;
+		listeners.get("render-process-gone")?.({} as never, { reason: "crashed" } as never);
+		const url = "https://example.test/down";
+		await webContents.loadURL(url);
+		listeners.get("did-fail-load")?.({} as never, -324 as never, "ERR_EMPTY_RESPONSE" as never, url as never, true as never);
+		const nav = () => sent.filter(({ channel }) => channel === "browser:navState").at(-1)?.payload;
+		expect(nav()).toMatchObject({ url, error: "ERR_EMPTY_RESPONSE" });
+		listeners.get("did-stop-loading")?.();
+		expect(nav()).toMatchObject({ url, isLoading: false, error: "ERR_EMPTY_RESPONSE" });
+	});
+
 	it("restores renderer-owned bounds when reloading after a failed load", async () => {
 		const { emit, invoke, view, webContents, webContentsListeners } = setupHost();
 		await invoke("browser:ensure", "sess-1");
