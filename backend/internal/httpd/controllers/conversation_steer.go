@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -51,6 +52,16 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			attachmentErr.code, attachmentErr.message, nil)
 		return
+	}
+	if _, hasFiles := r.Context().Value(messageFilesKey{}).(*messagefiles.Bundle); hasFiles {
+		if c.Sessions == nil || c.Sessions.Svc == nil {
+			apispec.NotImplemented(w, r, "POST", steerOrSendPath)
+			return
+		}
+		content, ok = c.Sessions.stageMessageFiles(w, r, req.ClientMessageID, req.RecoverOnly || len(content) > 0, &req.Text)
+		if !ok {
+			return
+		}
 	}
 	result, err := svc.SteerOrSend(
 		r.Context(),

@@ -48,6 +48,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 const (
@@ -63,7 +64,7 @@ const (
 	// (uploadAttachment) and named by its uploadId, which costs a few bytes here;
 	// clients inline only small files. The count cap stays: it bounds how many
 	// files one message names, not how big they are.
-	maxAttachments = 8
+	maxAttachments = messagefiles.MaxFiles
 	// maxInlineAttachmentsBytes is the decoded total one body may inline.
 	maxInlineAttachmentsBytes = 100 << 20
 	// maxSpawnBodyBytes bounds the raw request body before it is decoded, so an
@@ -540,6 +541,11 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
 		return
 	}
+	files, ok := receiveMessageFiles(w, r, c.Attachments, in.ClientRequestID, len(attachments) > 0 || in.Kind == domain.KindSubagent)
+	if !ok {
+		return
+	}
+	attachments = append(attachments, files...)
 	requestHash := ""
 	if in.ClientRequestID != "" {
 		keyless := in
@@ -2804,13 +2810,17 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		}
 		attachment = &decoded
 	}
+	images, ok := c.stageMessageFiles(w, r, in.ClientMessageID, attachment != nil, &in.Message)
+	if !ok {
+		return
+	}
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
 	host := senderHost(r, in.SenderHost, in.SenderSessionID)
 	var err error
 	var delivery ports.MessageDeliveryState
-	if in.UserAuthored || in.SenderSessionID != "" || name != "" || host.HostID != "" {
-		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host}
+	if in.ClientMessageID != "" || in.UserAuthored || in.SenderSessionID != "" || name != "" || host.HostID != "" {
+		options := ports.MessageDeliveryOptions{ClientMessageID: in.ClientMessageID, Content: images, AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name, SenderHost: host}
 		switch sender := c.Svc.(type) {
 		case sessionMessageDeliveryStateSender:
 			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
@@ -2955,7 +2965,9 @@ func clientRequestFingerprint(route string, request any, attachments []ports.Spa
 		_, _ = h.Write(attachment.Data)
 		// An upload is named, not hashed: its id is unique to its bytes, and a
 		// retry of the same request names the same upload.
-		if attachment.Upload != "" {
+		if attachment.Fingerprint != "" {
+			_, _ = fmt.Fprintf(h, "file:%s:", attachment.Fingerprint)
+		} else if attachment.Upload != "" {
 			_, _ = fmt.Fprintf(h, "upload:%d:%s:", len(attachment.Upload), attachment.Upload)
 		}
 	}

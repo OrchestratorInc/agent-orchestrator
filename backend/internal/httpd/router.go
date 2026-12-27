@@ -29,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 // ControlDeps carries the daemon-control hooks the router exposes, such as the
@@ -73,6 +74,26 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	gate := newAccessGate(deps.Access, r, deps.Sessions)
 	api.access.Check = gate.check
 	api.conversations.Root = r
+	api.conversations.Sessions = api.sessions
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodPost && req.Header.Get(attachmentUploadHeader) == "1" && messagefiles.IsUpload(req) {
+				route := chi.NewRouteContext()
+				if r.Match(route, req.Method, routePath(req)) {
+					switch route.RoutePattern() {
+					case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/sessions/{sessionId}/send", "/api/v1/sessions/{sessionId}/conversation/steer-or-send":
+						decoded, err := controllers.WithMessageFiles(req)
+						if err != nil {
+							envelope.WriteAPIError(w, req, http.StatusBadRequest, "validation", "INVALID_FILE_REQUEST", err.Error(), nil)
+							return
+						}
+						req = decoded
+					}
+				}
+			}
+			next.ServeHTTP(w, req)
+		})
+	})
 	r.Use(gate.middleware)
 	guard := &workerGuard{routes: r, mode: deps.OrchestratorMode, loadMode: deps.LoadOrchestratorMode}
 	if deps.Sessions != nil {

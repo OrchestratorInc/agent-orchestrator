@@ -904,3 +904,20 @@ func (r contextReader) Read(p []byte) (int, error) {
 	}
 	return r.reader.Read(p)
 }
+
+func AppendReferences(prompt string, refs []string) string {
+	if len(refs) == 0 {
+		return prompt
+	}
+	var b strings.Builder
+	b.WriteString(prompt)
+	if strings.TrimSpace(prompt) != "" {
+		b.WriteString("\n\n")
+	}
+	b.WriteString("Attached files (read these files in the workspace for context):")
+	for _, ref := range refs {
+		b.WriteString("\n- ")
+		b.WriteString(ref)
+	}
+	return b.String()
+}

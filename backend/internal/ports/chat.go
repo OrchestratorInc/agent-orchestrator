@@ -621,6 +621,7 @@ type ChatUserMessage struct {
 // PromptSender is who wrote a session's opening prompt: another session's agent, an
 // automation run, or the user when it is empty.
 type PromptSender struct {
+	Content         []ChatContent
 	SessionID       domain.SessionID
 	AutomationRunID domain.AutomationRunID
 	AutomationName  string
@@ -631,6 +632,8 @@ type PromptSender struct {
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
+	ClientMessageID string
+	Content         []ChatContent
 	ExpectedOwnerID string `json:"-"`
 	InteractionAt   time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.

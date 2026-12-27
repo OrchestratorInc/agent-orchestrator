@@ -250,7 +250,19 @@ type SpawnTransfer struct {
 type SpawnAttachment struct {
 	// Ext is the file extension (including the leading dot, e.g. ".png")
 	// inferred from the attachment's declared MIME type, or ".bin" for unknown types.
-	Ext    string
-	Data   []byte
-	Upload string
+	Ext         string
+	Data        []byte
+	Upload      string
+	Fingerprint string
+	Image       *ChatContent
+}
+
+func AttachmentImages(files []SpawnAttachment) []ChatContent {
+	var images []ChatContent
+	for _, file := range files {
+		if file.Image != nil {
+			images = append(images, *file.Image)
+		}
+	}
+	return images
 }

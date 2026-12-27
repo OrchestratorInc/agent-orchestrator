@@ -7177,7 +7177,7 @@ func (m *Manager) SendWithDeliveryState(ctx context.Context, id domain.SessionID
 		message = appendAttachmentReferences(message, refs)
 	}
 	options.InteractionAt = m.clock()
-	return m.sendWithConfirmationStop(ctx, id, message, "", options, nil)
+	return m.sendWithConfirmationStop(ctx, id, message, options.ClientMessageID, options, nil)
 }
 
 // SendWithClientMessageID delivers an automated message under a caller-chosen
@@ -8469,20 +8469,7 @@ func (m *Manager) cleanupAttachments(ctx context.Context, id domain.SessionID) {
 // appendAttachmentReferences appends a block listing the attached file paths so
 // the agent knows to read them. Placed after the human's brief.
 func appendAttachmentReferences(prompt string, refs []string) string {
-	if len(refs) == 0 {
-		return prompt
-	}
-	var b strings.Builder
-	b.WriteString(prompt)
-	if strings.TrimSpace(prompt) != "" {
-		b.WriteString("\n\n")
-	}
-	b.WriteString("Attached files (read these files in the workspace for context):")
-	for _, ref := range refs {
-		b.WriteString("\n- ")
-		b.WriteString(ref)
-	}
-	return b.String()
+	return attachmentstore.AppendReferences(prompt, refs)
 }
 
 // buildSpawnTexts returns the user-facing prompt and the system prompt to

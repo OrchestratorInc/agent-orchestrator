@@ -7,6 +7,9 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -218,4 +221,46 @@ func readAttachmentPreview(t *testing.T, d *daemon, session, attachmentPath, cac
 		t.Fatalf("preview %s = %d, %s\n%s", attachmentPath, res.StatusCode, body, d.tailLog())
 	}
 	return body
+}
+
+func TestAgentFileDelivery(t *testing.T) {
+	f := newUsageLimitDaemonFixture(t)
+	d, sender, receiver := f.daemon, f.sessions["claude-code"], f.sessions["codex"]
+	dir := t.TempDir()
+	image, note := filepath.Join(dir, "sample.png"), filepath.Join(dir, "release, notes.txt")
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(image, png, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"send", receiver, "Check the sample and launch notes", "--attach", image, "--attach", note, "--client-message-id", "sample-files"}
+	if out, err := d.ao(sender, "", args...); err == nil || !strings.Contains(out, "release, notes.txt") {
+		t.Fatalf("missing file: %v %s", err, out)
+	}
+	if err := os.WriteFile(note, []byte("Launch on Friday"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		d.mustAO(sender, "", args...)
+	}
+	snap := d.awaitConversation(receiver, 30*time.Second, "a single relay with both files", func(s snapshot) bool { return len(s.Turns) >= 2 && s.Turns[1].State == "completed" })
+	var paths []string
+	for _, m := range snap.Messages {
+		if m.Role == "user" && strings.Contains(m.Text, "Check the sample") {
+			if m.Origin != "automation" || !strings.Contains(m.Text, sender) {
+				t.Fatalf("sender missing: %+v", m)
+			}
+			paths = append(paths, regexp.MustCompile(`\.ao/attachments/attachment-[a-zA-Z0-9]+\.[a-z]+`).FindAllString(m.Text, -1)...)
+		}
+	}
+	if len(snap.Turns) != 2 || len(paths) != 2 {
+		t.Fatalf("unexpected delivery: %s", describe(snap))
+	}
+	for i, want := range [][]byte{png, []byte("Launch on Friday")} {
+		if got := readAttachmentPreview(t, d, receiver, paths[i], "relay"); !bytes.Equal(got, want) {
+			t.Fatalf("preview %d differs", i)
+		}
+	}
 }

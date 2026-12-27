@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
@@ -86,6 +87,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
 			}
 		}
+		msg = c.providerImages(msg)
 		authored := msg
 		authored.AuthoredByUser = queued.AuthoredByUser
 		msg.Text = c.withSharedSkillInstructions(ctx, authored).Text
@@ -107,7 +109,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		}
 	}
 	if steer != nil {
-		rendered := excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer))
+		rendered := c.providerImages(excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer)))
 		combined.ClientMessageID = rendered.ClientMessageID
 		combined.Origin = rendered.Origin
 		combined.Settings = rendered.Settings
@@ -163,7 +165,14 @@ func (c *Controller) overflowable(item batchInputItem) bool {
 	return domain.PRFeedbackClientID(item.clientID) || c.harness == domain.HarnessCodex
 }
 
+func (c *Controller) providerImages(msg ports.ChatUserMessage) ports.ChatUserMessage {
+	if len(msg.Content) > 0 && !c.Capabilities().Has(ports.ChatCapabilityImages) {
+		msg.Content = slices.DeleteFunc(slices.Clone(msg.Content), func(item ports.ChatContent) bool { return item.Type == "image" && item.Name != "" })
+	}
+	return msg
+}
 func (c *Controller) fitAgentMessage(ctx context.Context, msg ports.ChatUserMessage) ports.ChatUserMessage {
+	msg = c.providerImages(msg)
 	items := c.fitAgentText(ctx, []batchInputItem{{
 		Text: msg.Text, ContentCount: len(msg.Content), clientID: msg.ClientMessageID,
 		SenderSessionID: msg.SenderSessionID, SenderDisplayName: msg.SenderDisplayName,

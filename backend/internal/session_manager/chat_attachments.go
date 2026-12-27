@@ -82,6 +82,9 @@ func (m *Manager) stageAttachments(
 			if err != nil {
 				return nil, errors.Errorf("name attachment %d: %w", i+1, err)
 			}
+			if a.Fingerprint != "" {
+				suffix = a.Fingerprint
+			}
 			name = "attachment-" + suffix + ext
 			if rec.Metadata.WorkspacePath == "" {
 				err = m.attachments.PutCanonicalSource(ctx, id, name, attachmentSource(a))
@@ -90,6 +93,11 @@ func (m *Manager) stageAttachments(
 			}
 			if err == nil {
 				break
+			}
+			if a.Fingerprint != "" && errors.Is(err, attachmentstore.ErrExists) {
+				if exists, checkErr := m.attachments.Exists(ctx, id, name); checkErr == nil && exists {
+					break
+				}
 			}
 			if !errors.Is(err, attachmentstore.ErrExists) {
 				return nil, errors.Errorf("write attachment %d: %w", i+1, err)

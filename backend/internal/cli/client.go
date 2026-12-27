@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -354,18 +353,26 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 			return err
 		}
 	}
-	send := c.sendToDaemon
-	if c.local != nil {
-		send = c.local.send
-	} else if c.onCloud() && !c.daemonHosted() {
-		send = c.sendToCloud
-	} else if c.host != "" {
-		send = c.sendToHost
+	var resp *http.Response
+	var err error
+	switch {
+	case c.local != nil:
+		resp, err = c.local.send(ctx, method, path, payload, headers, timeout)
+	case c.onCloud() && !c.daemonHosted():
+		resp, err = c.sendToCloud(ctx, method, path, payload, headers, timeout)
+	case c.host != "":
+		resp, err = c.sendToHost(ctx, method, path, &daemonBody{data: payload}, headers, timeout)
+	default:
+		resp, err = c.sendToDaemon(ctx, method, path, &daemonBody{data: payload}, headers, timeout)
 	}
-	resp, err := send(ctx, method, path, payload, headers, timeout)
 	if err != nil {
 		return err
 	}
+	return decodeDaemonResponse(resp, method, path, out)
+}
+
+func decodeDaemonResponse(resp *http.Response, method, path string, out any) error {
+	var err error
 	resp.Body = daemonResponseBody{ReadCloser: resp.Body}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -431,7 +438,7 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	return nil
 }
 
-func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, payload *daemonBody, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -483,7 +490,7 @@ func (c *commandContext) daemonHosted() bool {
 // sendToHost calls --host's daemon at the address and token the account lists
 // for it. A refused token, another machine at the address, or an address that
 // stopped answering is retried once if the account now lists it differently.
-func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload *daemonBody, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	if c.daemonHosted() {
 		headers = maps.Clone(headers)
 		if headers == nil {
@@ -513,7 +520,7 @@ func (c *commandContext) sendToHost(ctx context.Context, method, path string, pa
 	return c.callHost(ctx, fresh, method, path, payload, headers, timeout)
 }
 
-func (c *commandContext) callHost(ctx context.Context, host accountHost, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+func (c *commandContext) callHost(ctx context.Context, host accountHost, method, path string, payload *daemonBody, headers map[string]string, timeout time.Duration) (*http.Response, error) {
 	base := strings.TrimRight(host.URL, "/")
 	client := *c.deps.HTTPClient
 	client.Timeout = timeout
@@ -622,17 +629,18 @@ func (c *commandContext) resolveHost(ctx context.Context, refresh bool) (account
 	return accountHost{}, hintedError{fmt.Errorf("no machine named %q on your account", c.host), "list your machines with `ao hosts`"}
 }
 
-func newJSONRequest(ctx context.Context, method, target string, payload []byte, headers map[string]string) (*http.Request, error) {
-	var reader io.Reader = http.NoBody
-	if payload != nil {
-		reader = bytes.NewReader(payload)
+func newJSONRequest(ctx context.Context, method, target string, payload *daemonBody, headers map[string]string) (*http.Request, error) {
+	reader, typ, size, err := payload.reader()
+	if err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
 		return nil, err
 	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if typ != "" {
+		req.ContentLength = size
+		req.Header.Set("Content-Type", typ)
 	}
 	for name, value := range headers {
 		req.Header.Set(name, value)
