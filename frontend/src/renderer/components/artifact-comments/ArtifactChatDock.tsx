@@ -16,6 +16,7 @@ import {
 	releaseCarriedArtifactComments,
 	settleCarriedArtifactComments,
 	takeSessionArtifactComments,
+	useCarriedMessageVersion,
 	useSessionArtifactNotes,
 } from "../chat/ArtifactNotesCards";
 import { Button } from "../ui/button";
@@ -96,8 +97,9 @@ export function ArtifactChatDock({ className, hostId, maxBytes, onOpenSession, s
 	const sending = status === "sending";
 	const notes = useSessionArtifactNotes(sessionId, hostId);
 	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
-	// Read from storage when the notes change (a message carrying some marks them), not per keystroke.
-	const held = useMemo(() => heldArtifactNoteIds(sessionId, hostId), [hostId, notes, sessionId]);
+	const carriedVersion = useCarriedMessageVersion();
+	// eslint-disable-next-line react-hooks/exhaustive-deps -- Chat can change which notes it holds without changing the note queue.
+	const held = useMemo(() => heldArtifactNoteIds(sessionId, hostId), [carriedVersion, hostId, notes, sessionId]);
 	const sendable = notes.some((entry) => entry.notes.some((note) => !held.has(note.id)));
 	const retryIds = failure?.failed?.ids;
 	const inTransit = useArtifactCommentsStore((state) => state.sending.some((id) => retryIds?.has(id)));

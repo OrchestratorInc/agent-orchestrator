@@ -5,7 +5,7 @@ import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-ba
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { useUiStore } from "../../stores/ui-store";
-import { releaseCarriedArtifactComments, settleCarriedArtifactComments, takeSessionArtifactComments } from "../chat/ArtifactNotesCards";
+import { forgetCarriedByMessage, releaseCarriedArtifactComments, setCarriedByMessage, settleCarriedArtifactComments, takeSessionArtifactComments } from "../chat/ArtifactNotesCards";
 import { TooltipProvider } from "../ui/tooltip";
 import { ArtifactChatDock, MaybeSentError } from "./ArtifactChatDock";
 
@@ -29,6 +29,40 @@ function Dock(props: Partial<Parameters<typeof ArtifactChatDock>[0]> & { send: P
 describe("ArtifactChatDock", () => {
 	beforeEach(seed);
 	afterEach(() => useArtifactCommentsStore.setState({ pending: {}, sending: [] }));
+
+	it.each(["Retry", "Send message"])("refreshes %s when chat discards and restores a retained message", async (action) => {
+		const send = vi.fn<(message: string) => Promise<void>>().mockResolvedValue(undefined);
+		const first = within(render(<Dock send={send} />).container);
+		const peer = within(render(<Dock send={send} />).container);
+		const retry = action === "Retry";
+		if (retry) {
+			send.mockRejectedValueOnce(new MaybeSentError("No answer"));
+			await userEvent.type(first.getByRole("textbox"), "Review this{Enter}");
+			await userEvent.clear(peer.getByRole("textbox"));
+			await userEvent.type(peer.getByRole("textbox"), "Next draft");
+		}
+		let carried: ReturnType<typeof takeSessionArtifactComments> = null;
+		act(() => {
+			carried = takeSessionArtifactComments("sess-dock", undefined, "Chat")!;
+			setCarriedByMessage("held", { carried, typed: "Chat", sessionId: "sess-dock" });
+			releaseCarriedArtifactComments(carried);
+		});
+		const button = (dock: typeof first) => dock.getByRole("button", { name: action });
+		expect(button(first)).toBeDisabled();
+		act(() => forgetCarriedByMessage(["held"]));
+		for (const dock of [first, peer]) expect(button(dock)).toBeEnabled();
+		act(() => setCarriedByMessage("held", { carried: carried!, typed: "Chat", sessionId: "sess-dock" }));
+		for (const dock of [first, peer]) expect(button(dock)).toBeDisabled();
+		await userEvent.type(peer.getByRole("textbox"), "{Enter}");
+		expect(send).toHaveBeenCalledTimes(retry ? 1 : 0);
+		act(() => forgetCarriedByMessage(["held"]));
+		await userEvent.click(button(peer));
+		expect(send).toHaveBeenCalledTimes(retry ? 2 : 1);
+		if (retry) expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+		expect(first.getByRole("textbox")).toHaveValue(retry ? "Next draft" : "");
+		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
+		await userEvent.clear(first.getByRole("textbox"));
+	});
 
 	it.each(["release", "settle"])("keeps recovery while regular chat carries the note, then handles %s", async (outcome) => {
 		const send = vi.fn<(message: string) => Promise<void>>().mockRejectedValueOnce(new MaybeSentError("No answer")).mockResolvedValue(undefined);
