@@ -480,8 +480,8 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 		const items = kind === "orchestrator" ? orchestratorV2Items(readable, snapshot.turns, true, snapshot.items) : readable;
 		const next = nextPageSeams(seams ?? { seams: new Set() }, items);
 		const groups = groupConversationByTurn(snapshot, items, next.seams);
-		const rows = groups.flatMap((group) => group.items.map((item) => item.kind === "message" ? item.text : item.activityKind === "user_input" ? `card ${item.status}` : item.summary));
-		return { rows, keys: groups.map((group) => group.key), seams: next };
+		const rowsOf = groups.map((group) => group.items.map((item) => item.kind === "message" ? item.text : item.activityKind === "user_input" ? `card ${item.status}` : item.summary));
+		return { groups: rowsOf, rows: rowsOf.flat(), keys: groups.map((group) => group.key), seams: next };
 	};
 	const held = [...prompt("t1", "Order"), reply("t1", "a", "Let me ask."), ask("t1"), answer("t1"), reply("t1", "b", "Tea.")];
 
@@ -498,6 +498,16 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 		expect(groupsOf(numbered(open)).rows).toEqual(["Order", "Tell me when ready.", "card pending"]);
 		expect(groupsOf(numbered([...open, ...prompt("t2", "Tea"), answer("t1"), reply("t2", "b", "Tea it is.")])).rows)
 			.toEqual(["Order", "card resolved", "Tell me when ready.", "Tea", "Tea it is."]);
+	});
+
+	it("gives what the agent wrote before the answer a row of its own, so the card lands above it and not in it", () => {
+		const open = [...prompt("t1", "Order"), ask("t1"), reply("t1", "a", "Tell me when ready."), end("t1")];
+		const before = groupsOf(numbered(open));
+		const after = groupsOf(numbered([...open, ...prompt("t2", "Tea"), answer("t1"), reply("t2", "b", "Tea it is.")]));
+		expect(before.groups).toEqual([["Order"], ["Tell me when ready."], ["card pending"]]);
+		expect(after.groups).toEqual([["Order", "card resolved"], ["Tell me when ready."], ["Tea", "Tea it is."]]);
+		expect(after.keys.slice(0, 2)).toEqual(before.keys.slice(0, 2));
+		expect(groupsOf(numbered(held)).groups).toEqual([["Order", "Let me ask.", "card resolved", "Tea."]]);
 	});
 
 	it("puts a wake's card before what the wake told, and still hides the wake's own text", () => {

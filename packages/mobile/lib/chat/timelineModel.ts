@@ -254,7 +254,8 @@ export function groupConversationByTurn(
 	groups.sort((left, right) => left.anchor - right.anchor);
 	// The plan draws under the turn's last rows, below any seam.
 	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
-	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group)));
+	const asked = items.filter((item): item is ConversationActivity => item.kind === "activity" && item.askedInTurnId !== undefined);
+	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group), writtenBeforeAnswers(group, asked)));
 	const replyStartFor = indexSplitReplies(snapshot.items);
 	for (const part of parts) part.replyStart = replyStartFor(part.items);
 	return mergeQueuedPullRequestFeedback(parts);
@@ -356,6 +357,21 @@ function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): Conversati
 }
 
 /**
+ * Where a turn's words after a question, but before its answer, begin. They get
+ * a row of their own: the list holds rows in place, not what is inside them,
+ * and the answered card goes in above these words.
+ */
+function writtenBeforeAnswers(group: ConversationGroup, asked: readonly ConversationActivity[]): ReadonlySet<number> {
+	const starts = new Set<number>();
+	for (const question of asked) {
+		if (question.askedInTurnId !== group.turnId) continue;
+		const index = group.items.findIndex((item) => item.sequence > question.sequence && !(item.kind === "activity" && item.askedInTurnId));
+		if (index > 0 && group.items[index].sequence < (question.answeredSequence ?? Infinity)) starts.add(index);
+	}
+	return starts;
+}
+
+/**
  * A steer is the person speaking, so it opens a new visual turn even though the
  * provider keeps running the same one, as on the desktop: the work before it
  * settles into its own "Worked for" row instead of folding the steer away with
@@ -363,7 +379,7 @@ function mergeQueuedPullRequestFeedback(groups: ConversationGroup[]): Conversati
  * carries the real turn's live state, outcome, actions and plan. A steer another
  * session or a labelled automation sent stays in the work (isAutomationSteer).
  */
-function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGroup[] {
+function splitAtSteers(group: ConversationGroup, cutAt: string | undefined, writtenBeforeAnswer: ReadonlySet<number>): ConversationGroup[] {
 	const turn = group.turn;
 	if (!turn) return [group];
 	if (turn.state === "queued") return [{ ...group, endsTurn: true, sourceTurn: turn }];
@@ -383,6 +399,7 @@ function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGr
 			}
 			continue;
 		}
+		if (writtenBeforeAnswer.has(index)) starts.push(index);
 		if (!isHumanItem(item) && !isEmptyAssistantPlaceholder(item)) {
 			segmentHasWork = true;
 		}
@@ -403,7 +420,7 @@ function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGr
 		const items = group.items.slice(from, to);
 		const last = to === group.items.length && ends;
 		const part: ConversationGroup = {
-			key: opens(from) ? group.key : `${group.key}:steer:${steerKey(items[0])}`,
+			key: opens(from) ? group.key : isHumanSteer(items[0]) ? `${group.key}:steer:${steerKey(items[0])}` : `${group.key}:after:${items[0].id}`,
 			turnId: group.turnId,
 			anchor: index === 0 ? group.anchor : items[0].sequence,
 			items,

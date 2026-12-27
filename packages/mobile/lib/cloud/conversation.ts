@@ -513,6 +513,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				activity.status = "resolved";
 				activity.revision++;
 				activity.inputResponse = inputResponse;
+				if (activity.askedInTurnId) activity.answeredSequence = event.sequence;
 			}
 			continue;
 		}
