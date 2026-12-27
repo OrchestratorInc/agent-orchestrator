@@ -3690,11 +3690,11 @@ function desktopDaemonForQuit() {
 async function shutdownDaemonForDesktopQuit(checkedGeneration: number, approved?: QuitCheck): Promise<void> {
 	const accepted = await requestDesktopShutdown({
 		...desktopDaemonForQuit(),
-		preserveAgents: () => shouldPreserveAgentsOnQuit() || (!systemSessionEnding && (!approved?.version || checkedGeneration !== daemonAttachmentGeneration)),
+		preserveAgents: () => shouldPreserveAgentsOnQuit() || (!systemSessionEnding && (!approved?.workIds || checkedGeneration !== daemonAttachmentGeneration)),
 		requestShutdown: (port, body) => fetch(`http://127.0.0.1:${port}/shutdown`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ ...body, approvedWork: body.stopAgents && !systemSessionEnding ? approved?.version : undefined }),
+			body: JSON.stringify({ ...body, approvedWork: body.stopAgents && !systemSessionEnding ? approved?.workIds : undefined }),
 			signal: AbortSignal.timeout(3000),
 		}),
 	});

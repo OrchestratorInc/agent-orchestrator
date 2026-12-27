@@ -58,10 +58,14 @@ export function createQuitConfirmController(options: {
 			checkedGeneration = generation;
 			pending = "checking";
 			const requestId = ++nextId;
-			void read().catch(() => ({ sessions: [], incomplete: true, version: "" })).then((risk) => {
+			void read().catch(() => ({ sessions: [], incomplete: true, workIds: null })).then((risk) => {
 				if (pending !== "checking" || requestId !== nextId) return;
 				checked = risk;
-				if ((!risk.incomplete && !risk.sessions.length) || risk.version === approved?.version) return proceed();
+				if (!risk.incomplete && !risk.sessions.length) return proceed();
+				if (approved?.workIds && risk.workIds) {
+					const allowed = new Set(approved.workIds);
+					if ((!risk.incomplete || allowed.size === risk.workIds.length) && risk.workIds.every((id) => allowed.has(id))) return proceed();
+				}
 				pending = { requestId };
 				options.requestConfirm({ sessions: risk.sessions, incomplete: risk.incomplete, requestId });
 			});
@@ -69,6 +73,7 @@ export function createQuitConfirmController(options: {
 		},
 		resolve(confirmed: boolean, requestId?: number): void {
 			if (typeof pending === "object" && requestId === pending.requestId) {
+				if (confirmed && !checked?.workIds) return proceed();
 				pending = confirmed ? "recheck" : undefined;
 				if (confirmed) options.quit();
 				else options.cancelStop?.();

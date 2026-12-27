@@ -129,8 +129,10 @@ describe("supervisor-link", () => {
 		const link = connectSupervisor(addr, { log: () => undefined });
 		handles.push(link);
 
-		// Wait for the server to receive the connection.
+		link.preserveOnDisconnect();
 		const conn = await withTimeout(connectionPromise, 3_000, "connected-flag: server did not receive connection");
+		const signal = await withTimeout(new Promise<Buffer>((resolve) => conn.once("data", resolve)), 1_000, "lost preserve signal while connecting");
+		expect(signal.toString()).toBe("P");
 
 		// Poll until connected is true (the "connect" event fires asynchronously).
 		await withTimeout(

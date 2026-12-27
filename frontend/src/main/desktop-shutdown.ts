@@ -23,18 +23,21 @@ async function ownedPort(options: DesktopDaemon): Promise<number | null> {
 	return info.port;
 }
 
-export type QuitCheck = QuitRisk & { version: string };
+export type QuitCheck = QuitRisk & { workIds: string[] | null };
 
 export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch): Promise<QuitCheck> {
 	const port = await ownedPort(options);
-	if (!port) return { sessions: [], incomplete: false, version: "" };
+	if (!port) return { sessions: [], incomplete: false, workIds: null };
 	const response = await request(`http://127.0.0.1:${port}/shutdown`, {
 		headers: { "X-AO-Quit-Check": "1" },
 		signal: AbortSignal.timeout(1500),
 	});
 	if (!response.ok) throw new AoError("QUIT_CHECK_FAILED", `HTTP ${response.status}`);
 	const check = await response.json() as QuitCheck;
-	if (!check.version || !Array.isArray(check.sessions)) throw new AoError("QUIT_CHECK_INVALID", "Missing desktop quit check");
+	const readable = Array.isArray(check.workIds) || (check.incomplete && check.workIds === null);
+	if (!readable || !Array.isArray(check.sessions) || typeof check.incomplete !== "boolean") {
+		throw new AoError("QUIT_CHECK_INVALID", "Missing desktop quit check");
+	}
 	return check;
 }
 

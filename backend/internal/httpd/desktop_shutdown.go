@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -23,7 +22,7 @@ type quitSession struct {
 type quitCheck struct {
 	Sessions   []quitSession `json:"sessions"`
 	Incomplete bool          `json:"incomplete"`
-	Version    string        `json:"version"`
+	WorkIDs    []string      `json:"workIds"`
 }
 
 func desktopQuitCheck(deps APIDeps) func(context.Context) quitCheck {
@@ -50,7 +49,7 @@ func checkWork(sessions []domain.Session, readings []chatsvc.BackgroundTaskSnaps
 	for _, reading := range readings {
 		byID[reading.SessionID] = reading
 	}
-	var work []string
+	work := []string{}
 	add := func(s domain.Session) {
 		reading, found := byID[s.ID]
 		delete(byID, s.ID)
@@ -69,7 +68,7 @@ func checkWork(sessions []domain.Session, readings []chatsvc.BackgroundTaskSnaps
 		uncertain := s.StatusReadiness != "ready" || (found && reading.Availability != "ready") || (!found && expectsTasks)
 		if uncertain {
 			check.Incomplete = true
-			work = append(work, fmt.Sprintf("unknown %q", s.ID))
+			work = append(work, fmt.Sprintf("unknown %q %q %q", s.ID, s.Metadata.RuntimeLaunchID, s.Metadata.ControllerGeneration))
 		}
 		if s.Status == domain.StatusWorking || s.Status == domain.StatusNoSignal || s.Status == domain.StatusNeedsInput {
 			m := s.Metadata
@@ -86,11 +85,17 @@ func checkWork(sessions []domain.Session, readings []chatsvc.BackgroundTaskSnaps
 	for id := range byID {
 		add(domain.Session{SessionRecord: domain.SessionRecord{ID: id}, StatusReadiness: "ready"})
 	}
+	if incomplete {
+		return check
+	}
 	if check.Incomplete {
 		work = append(work, "incomplete")
 	}
+	for i, id := range work {
+		work[i] = fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+	}
 	slices.Sort(work)
-	check.Version = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(work, "\n"))))
+	check.WorkIDs = work
 	return check
 }
 
@@ -100,12 +105,23 @@ func (s *Server) ConfirmAgentShutdown(ctx context.Context) bool {
 		return false
 	}
 	approved := s.approvedWork.Load()
-	if approved == nil || *approved == "" {
+	if approved == nil || *approved == nil {
 		return true
 	}
 	if s.checkQuit == nil {
 		return false
 	}
 	current := s.checkQuit(ctx)
-	return current.Version == *approved || (!current.Incomplete && len(current.Sessions) == 0)
+	if current.WorkIDs == nil {
+		return false
+	}
+	if current.Incomplete {
+		return slices.Equal(current.WorkIDs, *approved)
+	}
+	for _, id := range current.WorkIDs {
+		if _, found := slices.BinarySearch(*approved, id); !found {
+			return false
+		}
+	}
+	return true
 }

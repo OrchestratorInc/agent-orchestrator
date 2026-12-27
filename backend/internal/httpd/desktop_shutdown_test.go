@@ -99,7 +99,7 @@ func TestDesktopQuitRequiresCurrentAppOwner(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_OWNER", tc.owner)
 			srv := &Server{cfg: config.Config{AppRunID: "run-1"}, shutdownRequested: make(chan struct{})}
-			if got := srv.requestAgentShutdown(tc.runID, ""); got != tc.want {
+			if got := srv.requestAgentShutdown(tc.runID, nil); got != tc.want {
 				t.Fatalf("accepted = %v, want %v", got, tc.want)
 			}
 			if got := srv.StopAgentsRequested(); got != tc.want {
@@ -131,7 +131,7 @@ func TestDesktopShutdownEndpoint(t *testing.T) {
 			router := chi.NewRouter()
 			mountControl(router, ControlDeps{
 				RequestShutdown: func() { shutdown <- struct{}{} },
-				RequestAgentShutdown: func(runID, _ string) bool {
+				RequestAgentShutdown: func(runID string, _ []string) bool {
 					stopRequested = tc.accept && runID == "run-1"
 					return stopRequested
 				},
@@ -208,7 +208,7 @@ func TestShutdownActiveWorkerGuard(t *testing.T) {
 			router := chi.NewRouter()
 			mountControl(router, ControlDeps{
 				RequestShutdown:      func() { shutdown <- struct{}{} },
-				RequestAgentShutdown: func(runID, _ string) bool { return runID == "run-1" },
+				RequestAgentShutdown: func(runID string, _ []string) bool { return runID == "run-1" },
 				RequestForceStop:     func() { forceCalled = true },
 				RequestExplicitStop:  func() { explicitCalled = true },
 				ActiveWorkers:        func(context.Context) ([]string, error) { return tc.active, nil },
@@ -259,9 +259,19 @@ func TestDesktopQuitOnlyStopsApprovedWork(t *testing.T) {
 		len(shown.Sessions[1].Tasks) != 1 || shown.Sessions[1].Tasks[0] != "Server" {
 		t.Fatalf("unexpected work list: %+v", shown)
 	}
-	if !srv.requestAgentShutdown("run", shown.Version) || !srv.ConfirmAgentShutdown(ctx) {
+	if !srv.requestAgentShutdown("run", shown.WorkIDs) || !srv.ConfirmAgentShutdown(ctx) {
 		t.Fatal("approved work should stop")
 	}
+	readings[0].Tasks[0].State = "completed"
+	if !srv.ConfirmAgentShutdown(ctx) {
+		t.Fatal("finishing the preview must not revoke approval for the checkout turn")
+	}
+	readings[0].Availability = "partial"
+	if srv.ConfirmAgentShutdown(ctx) {
+		t.Fatal("a partial reading is not proof the preview finished")
+	}
+	readings[0].Availability = "ready"
+	readings[0].Tasks[0].State = "running"
 	sessions[0].Metadata.ConversationCheckpointTurnID = "second"
 	if srv.ConfirmAgentShutdown(ctx) {
 		t.Fatal("the same session received a new coordination prompt")

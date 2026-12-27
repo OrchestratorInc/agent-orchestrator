@@ -240,7 +240,7 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		];
 		let runId = "first";
 		h.fetch.mockImplementation(async (url) => url.endsWith("/shutdown")
-			? Response.json({ version: runId, incomplete: false, sessions })
+			? Response.json({ workIds: ["checkout", runId], incomplete: false, sessions })
 			: new Response(null, { status: 204 }));
 
 		h.quit();
@@ -261,7 +261,7 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		expect(h.showQuit).toHaveBeenCalledTimes(3);
 		h.quitConfirm.resolve(true, h.showQuit.mock.calls[2][0].requestId);
 		await vi.advanceTimersByTimeAsync(0);
-		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ version: "restarted" }));
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ workIds: ["checkout", "restarted"] }));
 	});
 
 	it("holds shutdown for the quit event and runs both daemon requests in parallel", async () => {

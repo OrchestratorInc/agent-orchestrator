@@ -31,6 +31,7 @@ export function connectSupervisor(addr: string, opts?: { log?: (msg: string) => 
 
 	let disposed = false;
 	let connected = false;
+	let quitSignal: "P" | "S" | undefined;
 	let socket: net.Socket | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let backoff = BACKOFF_INIT_MS;
@@ -76,6 +77,7 @@ export function connectSupervisor(addr: string, opts?: { log?: (msg: string) => 
 				return;
 			}
 			connected = true;
+			if (quitSignal) s.write(quitSignal);
 			log("supervisor-link: connected");
 			// Reset backoff on successful connection.
 			backoff = BACKOFF_INIT_MS;
@@ -105,10 +107,12 @@ export function connectSupervisor(addr: string, opts?: { log?: (msg: string) => 
 			return connected;
 		},
 		noteSystemShutdown() {
-			if (connected && socket?.writable) socket.write("S");
+			quitSignal = "S";
+			if (connected && socket?.writable) socket.write(quitSignal);
 		},
 		preserveOnDisconnect() {
-			if (connected && socket?.writable) socket.write("P");
+			quitSignal = "P";
+			if (connected && socket?.writable) socket.write(quitSignal);
 		},
 		dispose() {
 			disposed = true;
