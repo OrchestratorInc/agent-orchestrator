@@ -35,6 +35,7 @@ var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
 var _ ports.AgentBinaryResolutionInvalidator = (*Plugin)(nil)
 var _ ports.AgentExitDetector = (*Plugin)(nil)
+var _ ports.AgentInterfaceHandoffHistoryProbe = (*Plugin)(nil)
 var _ ports.StartupInputReadinessSignaler = (*Plugin)(nil)
 
 // New constructs the Strands adapter.
@@ -106,8 +107,8 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	return cmd, nil
 }
 
-// GetRestoreCommand never resumes absent native history: --session-id would
-// silently create a new Strands conversation for a missing id.
+// GetRestoreCommand accepts a known launch without saved history. Callers must
+// check NativeConversationExists: --session-id silently creates a missing id.
 func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -129,9 +130,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if loc.NativeSessionID != id || loc.Workspace != filepath.Clean(cfg.Session.WorkspacePath) {
 		return nil, false, errors.New("strands: native session or workspace does not match its launch")
 	}
-	if err := validateCheckpoint(ctx, cfg.DataDir, id); errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	} else if err != nil {
+	if err := validateCheckpoint(ctx, cfg.DataDir, id); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, false, err
 	}
 	cmd, err := p.command(ctx, cfg.DataDir, id, cfg.Permissions, cfg.Config, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.AllowedTools, cfg.DisallowedTools)
@@ -217,6 +216,20 @@ func (p *Plugin) command(ctx context.Context, dataDir, id string, mode ports.Per
 type sessionLocator struct {
 	NativeSessionID string `json:"nativeSessionId"`
 	Workspace       string `json:"workspace"`
+}
+
+// NativeConversationExists reports whether Strands saved a conversation under id.
+func (p *Plugin) NativeConversationExists(ctx context.Context, ref ports.SessionRef, id string, env map[string]string) (bool, error) {
+	dataDir := ref.DataDir
+	if dataDir == "" {
+		dataDir = env["AO_DATA_DIR"]
+	}
+	if err := validateCheckpoint(ctx, dataDir, id); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func sessionDir(dataDir string) string {

@@ -150,8 +150,15 @@ func TestRestoreRequiresExactNativeCheckpointAndReappliesInstructions(t *testing
 	}
 	ref := ports.SessionRef{ID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "native-1"}}
 	restore := ports.RestoreConfig{DataDir: cfg.DataDir, Session: ref, SystemPrompt: "FRESH_AFTER_KILL"}
-	if _, ok, err := p.GetRestoreCommand(context.Background(), restore); err != nil || ok {
-		t.Fatalf("missing checkpoint must fall back to a fresh launch: ok=%v err=%v", ok, err)
+	if _, ok, err := p.GetRestoreCommand(context.Background(), restore); err != nil || !ok {
+		t.Fatalf("known launch without history must stay restorable: ok=%v err=%v", ok, err)
+	}
+	env := map[string]string{"AO_DATA_DIR": cfg.DataDir}
+	if exists, err := p.NativeConversationExists(context.Background(), ref, "native-1", nil); err != nil || exists {
+		t.Fatalf("missing checkpoint must start fresh: exists=%v err=%v", exists, err)
+	}
+	if _, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, "native-1", nil); err == nil {
+		t.Fatal("unknown data dir reported as missing history")
 	}
 	path := checkpointPath(cfg.DataDir, "native-1")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -166,6 +173,9 @@ func TestRestoreRequiresExactNativeCheckpointAndReappliesInstructions(t *testing
 	}
 	if argValue(cmd, "--session-id") != "native-1" || argValue(cmd, "--instructions") != "DOMAIN\n\nFRESH_AFTER_KILL" || argValue(cmd, "--memory") != "off" {
 		t.Fatal(cmd)
+	}
+	if exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, "native-1", env); err != nil || !exists {
+		t.Fatalf("saved conversation not found: exists=%v err=%v", exists, err)
 	}
 	info, ok, err := p.SessionInfo(context.Background(), ref)
 	if err != nil || !ok || info.AgentSessionID != "native-1" {
