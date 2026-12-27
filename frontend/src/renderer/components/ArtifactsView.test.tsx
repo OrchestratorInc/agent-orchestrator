@@ -609,7 +609,7 @@ describe("ArtifactsView", () => {
 		expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
 	});
 
-	it("returns focus to Delete on cancel, Select when items remain, and the Artifacts container when empty", async () => {
+	it("returns focus to Delete on cancel, Select when items remain, and the create control when empty", async () => {
 		const user = userEvent.setup();
 		renderView();
 
@@ -636,8 +636,7 @@ describe("ArtifactsView", () => {
 		await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /Delete \d+ artifact/ }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Select" })).not.toBeInTheDocument());
-		const fallback = screen.queryByRole("button", { name: "New artifact" }) ?? screen.queryByRole("button", { name: "Create artifact" }) ?? screen.getByRole("button", { name: "Configure agent" });
-		expect(fallback).toHaveFocus();
+		expect(screen.getByRole("button", { name: "Create artifact" })).toHaveFocus();
 	});
 
 	it("selects every visible artifact, then leaves selection with Cancel or Escape", async () => {
