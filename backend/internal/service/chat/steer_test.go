@@ -1961,4 +1961,26 @@ func TestSteerQueuedCIFallsBackToQueueOnRefusalAgyMixedAndStale(t *testing.T) {
 			t.Fatalf("dropped = %v, want [%s]", dropped, ciClientID)
 		}
 	})
+
+	t.Run("waiting for input stays queued", func(t *testing.T) {
+		h, provider := steerHarness(t)
+		ctx := context.Background()
+		record, found, err := h.st.GetSession(ctx, testSession)
+		if err != nil || !found {
+			t.Fatalf("GetSession: found=%v err=%v", found, err)
+		}
+		record.Activity.State = domain.ActivityWaitingInput
+		if err := h.st.UpdateSession(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+		relayParked(t, h, "CI is failing", domain.PRNudgeClientID("ci:https://github.com/o/r/pull/6", "sig.1"))
+
+		steered, err := h.svc.SteerQueuedCI(ctx, testSession)
+		if err != nil || steered {
+			t.Fatalf("SteerQueuedCI(waiting_input) = (%v, %v), want (false, nil)", steered, err)
+		}
+		if len(provider.steers()) != 0 {
+			t.Fatalf("waiting_input session should not steer: %+v", provider.steers())
+		}
+	})
 }

@@ -607,4 +607,36 @@ func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testin
 			t.Fatalf("passing CI should skip follow-up, got %q", got)
 		}
 	})
+
+	t.Run("disabled auto-inject CI skips follow-up", func(t *testing.T) {
+		m, st, msg := newManager()
+		m.SetChatQueue(&fakeSteerChatQueue{steered: true})
+		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return "sha-1" }
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
+		rec.Metadata.WorkspacePath = "/tmp/wt"
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", CI: domain.CIFailing, SourceBranch: "feat/x"}}
+		o := ports.PRObservation{
+			Fetched: true, URL: "pr1", CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
+		}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		m.ciSteer.mu.Lock()
+		var clientID string
+		for id := range m.ciSteer.pending {
+			clientID = id
+		}
+		m.ciSteer.mu.Unlock()
+		st.prPolicies["pr1"] = false
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions["mer-1"] = rec
+		before := len(msg.sent())
+		m.VerifySteeredCI(ctx, "mer-1", []string{clientID})
+		if len(msg.sent()) != before {
+			t.Fatalf("disabled AutoInjectCI should skip follow-up, got %q", msg.sent()[before:])
+		}
+	})
 }

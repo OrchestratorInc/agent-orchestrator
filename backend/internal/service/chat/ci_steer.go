@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -40,7 +41,7 @@ func (s *Service) SteerQueuedCI(ctx context.Context, id domain.SessionID) (bool,
 	if err != nil {
 		return false, err
 	}
-	if record.HibernatedAt != nil {
+	if record.HibernatedAt != nil || record.Activity.State.NeedsInput() {
 		return false, nil
 	}
 	controller, err := s.Controller(id)
@@ -76,6 +77,19 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 	if held || c.userWaits(ctx) {
 		return false, nil
 	}
+	c.mu.Lock()
+	hasAskQuestions := len(c.askQuestions) > 0
+	c.mu.Unlock()
+	if hasAskQuestions {
+		return false, nil
+	}
+	pendingInteractions, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID)
+	if err != nil {
+		return false, err
+	}
+	if pendingInteractions {
+		return false, nil
+	}
 	target, ok := c.awaitAcknowledgedTurn(ctx)
 	if !ok {
 		return false, nil
@@ -106,7 +120,7 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 	}
 	turnIDs := queuedBatchIDs(batch)
 	if !allQueuedCINudges(batch) {
-		if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, turnIDs); releaseErr != nil {
+		if releaseErr := c.releaseQueuedBatchWithRetry(turnIDs); releaseErr != nil {
 			return false, releaseErr
 		}
 		return false, nil
@@ -114,7 +128,7 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 
 	providerMessage, err := c.queuedBatchInput(ctx, batch, nil)
 	if err != nil {
-		if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, turnIDs); releaseErr != nil {
+		if releaseErr := c.releaseQueuedBatchWithRetry(turnIDs); releaseErr != nil {
 			return false, errors.Join(err, releaseErr)
 		}
 		return false, err
@@ -126,7 +140,7 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 	if err != nil {
 		_, definitive, _ := classifySteerRejection(err)
 		if definitive {
-			if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, turnIDs); releaseErr != nil {
+			if releaseErr := c.releaseQueuedBatchWithRetry(turnIDs); releaseErr != nil {
 				return false, errors.Errorf("%w: release refused CI steer batch: %w", ErrSteerDeliveryUncertain, releaseErr)
 			}
 			return false, nil //nolint:nilerr // definitive provider refusal falls back to queued delivery
@@ -192,6 +206,43 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 		return true, errors.Errorf("%w: complete steered CI batch: %w", ErrSteerDeliveryUncertain, err)
 	}
 	return true, nil
+}
+
+func (c *Controller) releaseQueuedBatchWithRetry(turnIDs []string) error {
+	releaseCtx := context.WithoutCancel(c.bgCtx)
+	var lastErr error
+	for _, delay := range []time.Duration{0, 50 * time.Millisecond, 150 * time.Millisecond} {
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		err := c.store.ReleaseQueuedBatch(releaseCtx, c.conversation.ID, turnIDs)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+	}
+	c.mu.Lock()
+	closed := c.bgClosed
+	c.mu.Unlock()
+	if !closed {
+		ids := append([]string(nil), turnIDs...)
+		c.bgWG.Go(func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for range 5 {
+				select {
+				case <-c.bgCtx.Done():
+					return
+				case <-ticker.C:
+					if err := c.store.ReleaseQueuedBatch(context.WithoutCancel(c.bgCtx), c.conversation.ID, ids); err == nil {
+						return
+					}
+				}
+			}
+			c.log.Error("failed to release refused CI steer batch after retries", "session", c.sessionID, "turns", ids, "error", lastErr)
+		})
+	}
+	return lastErr
 }
 
 func (c *Controller) recordSteeredCITurn(providerTurnID string, clientIDs []string) {

@@ -101,6 +101,20 @@ func (m *Manager) batchChat() chatQueue {
 // caller's.
 func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL, ident string, nudges []pendingNudge) error {
 	m.batch.mu.Lock()
+	window := m.batch.window
+	ciWindow := m.batch.ciSteerWindow
+	m.batch.mu.Unlock()
+
+	activeChat := false
+	if window > 0 && ciWindow > window && len(nudges) > 0 {
+		if rec, ok, err := m.store.GetSession(ctx, id); err == nil && ok &&
+			rec.Activity.State == domain.ActivityActive &&
+			domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			activeChat = true
+		}
+	}
+
+	m.batch.mu.Lock()
 	if m.batch.sessions == nil {
 		m.batch.sessions = map[domain.SessionID]*sessionBatch{}
 	}
@@ -118,8 +132,8 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 	case len(nudges) > 0:
 		sb.prs = append(sb.prs, prBatch{url: prURL, ident: ident, nudges: nudges})
 	}
-	window := m.batch.window
-	ciWindow := m.batch.ciSteerWindow
+	window = m.batch.window
+	ciWindow = m.batch.ciSteerWindow
 	hasCI, hasUrgent := false, false
 	for _, pr := range sb.prs {
 		for _, n := range pr.nudges {
@@ -131,26 +145,19 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 			}
 		}
 	}
-	m.batch.mu.Unlock()
 	if window <= 0 {
+		sb.ciCoalesce = false
+		m.batch.mu.Unlock()
 		return m.flushFeedback(ctx, id)
 	}
 	delay := window
-	coalesce := false
-	if ciWindow > window && hasCI && !hasUrgent {
-		if rec, ok, err := m.store.GetSession(ctx, id); err == nil && ok &&
-			rec.Activity.State == domain.ActivityActive &&
-			domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-			delay = ciWindow
-			coalesce = true
-		}
+	coalesce := ciWindow > window && hasCI && !hasUrgent && activeChat
+	if coalesce {
+		delay = ciWindow
 	}
-	m.batch.mu.Lock()
-	if cur := m.batch.sessions[id]; cur != nil {
-		cur.ciCoalesce = coalesce
-	}
+	sb.ciCoalesce = coalesce
+	m.scheduleFlushLocked(id, sb, delay)
 	m.batch.mu.Unlock()
-	m.scheduleFlush(id, delay)
 	return nil
 }
 
@@ -163,6 +170,10 @@ func (m *Manager) scheduleFlush(id domain.SessionID, delay time.Duration) {
 	if sb == nil {
 		return
 	}
+	m.scheduleFlushLocked(id, sb, delay)
+}
+
+func (m *Manager) scheduleFlushLocked(id domain.SessionID, sb *sessionBatch, delay time.Duration) {
 	at := time.Now().Add(delay)
 	if !sb.due.IsZero() && !at.Before(sb.due) {
 		return
@@ -372,11 +383,11 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	if err := m.DeliverReviewDoneNotices(parkedCtx, id); err != nil {
 		slog.Default().WarnContext(ctx, "lifecycle: deliver review done notices", "session", id, "err", err)
 	}
-	if len(ciTracked) > 0 {
-		m.recordPreSteerCISnapshots(ctx, rec, ciTracked)
-	}
 	// A conflict goes even while the user types or the agent waits on them.
 	hold := !conflict && (chat.HasComposerDraft(id) || rec.Activity.State.NeedsInput())
+	if !conflict && rec.Activity.State == domain.ActivityActive && len(ciTracked) > 0 {
+		m.recordPreSteerCISnapshots(ctx, rec, ciTracked)
+	}
 	m.forget(id, prs, sent, hold, conflict)
 	if refused && !rec.Activity.State.NeedsInput() {
 		m.retryLater(id)
@@ -398,6 +409,7 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 			}
 		}
 	}
+	m.dropPreSteerCISnapshots(ciTracked)
 	if err := chat.ReleaseQueued(ctx, id); err != nil {
 		m.forget(id, nil, nil, true, conflict) // keep the release owed for the next flush
 		m.retryLater(id)

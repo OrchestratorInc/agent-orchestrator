@@ -40,7 +40,7 @@ type steeredCISnapshot struct {
 type ciSteerState struct {
 	mu        sync.Mutex
 	pending   map[string]steeredCISnapshot
-	retried   map[string]string
+	retried   map[string]time.Time
 	remoteSHA func(ctx context.Context, workspacePath, sourceBranch string) string
 }
 
@@ -117,6 +117,17 @@ func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.Sess
 	}
 }
 
+func (m *Manager) dropPreSteerCISnapshots(candidates []steeredCICandidate) {
+	if len(candidates) == 0 {
+		return
+	}
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	for _, c := range candidates {
+		delete(m.ciSteer.pending, c.clientID)
+	}
+}
+
 func (m *Manager) forgetPreSteerCISnapshot(clientMessageID string) {
 	if clientMessageID == "" {
 		return
@@ -150,20 +161,44 @@ func (m *Manager) takeSteeredCISnapshots(clientMessageIDs []string) []struct {
 	return out
 }
 
-func (m *Manager) claimCISteerFallback(key, sigTag string) bool {
+func ciSteerRetryKey(key, sigTag string) string {
+	return key + "\x00" + sigTag
+}
+
+func (m *Manager) isCISteerFallbackClaimed(key, sigTag string) bool {
+	m.ciSteer.mu.Lock()
+	defer m.ciSteer.mu.Unlock()
+	_, ok := m.ciSteer.retried[ciSteerRetryKey(key, sigTag)]
+	return ok
+}
+
+func (m *Manager) markCISteerFallbackClaimed(key, sigTag string) {
+	now := m.clock()
 	m.ciSteer.mu.Lock()
 	defer m.ciSteer.mu.Unlock()
 	if m.ciSteer.retried == nil {
-		m.ciSteer.retried = map[string]string{}
-	}
-	if m.ciSteer.retried[key] == sigTag {
-		return false
+		m.ciSteer.retried = map[string]time.Time{}
 	}
 	if len(m.ciSteer.retried) >= ciSteerTrackMax {
-		clear(m.ciSteer.retried)
+		for k, ts := range m.ciSteer.retried {
+			if now.Sub(ts) > ciSteerTrackTTL {
+				delete(m.ciSteer.retried, k)
+			}
+		}
 	}
-	m.ciSteer.retried[key] = sigTag
-	return true
+	if len(m.ciSteer.retried) >= ciSteerTrackMax {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, ts := range m.ciSteer.retried {
+			if oldestKey == "" || ts.Before(oldestTime) {
+				oldestKey, oldestTime = k, ts
+			}
+		}
+		if oldestKey != "" {
+			delete(m.ciSteer.retried, oldestKey)
+		}
+	}
+	m.ciSteer.retried[ciSteerRetryKey(key, sigTag)] = now
 }
 
 // VerifySteeredCI checks after a steered turn finishes whether a push landed; if CI is still failing and nothing was pushed, it sends one follow-up turn.
@@ -189,14 +224,19 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			continue
 		}
 		stale, _, err := m.QueuedNudgeStale(ctx, id, item.id)
-		if err == nil && stale {
+		if err != nil || stale {
+			continue
+		}
+		pr, found, prErr := m.store.GetPR(ctx, snap.prURL)
+		if prErr != nil || !found || !pr.AutoInjectCI {
 			continue
 		}
 		currentSHA := m.readRemoteSHA(ctx, workspace, snap.sourceBranch)
 		if currentSHA == "" || currentSHA != snap.preRemoteSHA {
 			continue
 		}
-		if !m.claimCISteerFallback(snap.key, nudgeSigTag(snap.sig)) {
+		sigTag := nudgeSigTag(snap.sig)
+		if m.isCISteerFallbackClaimed(snap.key, sigTag) {
 			continue
 		}
 
@@ -208,11 +248,16 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 			sendCtx = ports.WithParked(sendCtx)
 		}
 		outcome, sendErr := m.guard.Nudge(sendCtx, id, followUp)
-		if sendErr != nil {
-			slog.Default().WarnContext(ctx, "lifecycle: send post-steer CI follow-up", "session", id, "pr", snap.prURL, "err", sendErr)
+		if sendErr != nil || outcome != sessionguard.Sent {
+			if sendErr != nil {
+				slog.Default().WarnContext(ctx, "lifecycle: send post-steer CI follow-up", "session", id, "pr", snap.prURL, "err", sendErr)
+			}
+			// Re-arm dedup so the next PR observation retries once the session unblocks.
+			_ = m.QueuedNudgeDropped(ctx, id, item.id)
 			continue
 		}
-		if outcome == sessionguard.Sent && parked {
+		m.markCISteerFallbackClaimed(snap.key, sigTag)
+		if parked {
 			m.forget(id, nil, nil, true, false)
 		}
 	}
