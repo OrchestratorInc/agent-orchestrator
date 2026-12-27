@@ -21,6 +21,10 @@ import {
 } from "../hooks/useSessionCanvas";
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
 import { EmptyState } from "./EmptyState";
+import { ShareArtifactButton } from "./ShareArtifactPopover";
+import { CanvasCloudCommentsButton, CanvasCloudCommentsOverlay } from "./CanvasCloudComments";
+import type { CloudShareLink } from "../../shared/cloud-share";
+import type { WorkspaceSession } from "../types/workspace";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
 import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, frameElementAtPoint, renderFrameDocument } from "../lib/canvas-frame-document";
@@ -84,6 +88,7 @@ const BOARD_ORIGIN = { x: 0, y: 0 };
 
 /** Where each session's canvas was left, so switching tabs or sessions comes back to the same view. */
 const viewMemory = new Map<string, ViewMemory>();
+const rememberedCanvasShare = new Map<string, CloudShareLink>();
 
 function exportFrame(sessionId: string, frameId: string) {
 	return apiClient.POST("/api/v1/sessions/{sessionId}/canvas/export", {
@@ -132,11 +137,15 @@ function frameAtPoint(clientX: number, clientY: number): { id: string | null; ti
  */
 export const SessionCanvasView = memo(function SessionCanvasView({
 	sessionId,
+	session,
+	projectId,
 	hostId,
 	canvas,
 	onOpenArtifacts,
 }: {
 	sessionId: string;
+	session?: WorkspaceSession;
+	projectId?: string;
 	hostId?: string;
 	canvas: SessionCanvas | undefined;
 	onOpenArtifacts?: () => void;
@@ -170,6 +179,14 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const draftText = useRef("");
 	const [spaceHeld, setSpaceHeld] = useState(false);
 	const [panning, setPanning] = useState(false);
+	const [publishedShare, setPublishedShare] = useState<CloudShareLink | undefined>(() => rememberedCanvasShare.get(sessionId));
+	const [cloudCommentsOpen, setCloudCommentsOpen] = useState(false);
+	const onCanvasShareChange = useCallback((share: CloudShareLink | undefined) => {
+		if (share) rememberedCanvasShare.set(sessionId, share);
+		else rememberedCanvasShare.delete(sessionId);
+		setPublishedShare(share);
+		if (!share) setCloudCommentsOpen(false);
+	}, [sessionId]);
 	const selectedRef = useRef(selectedId);
 	selectedRef.current = selectedId;
 	const drag = useRef<{ pointerId: number; startX: number; startY: number; camera: Camera; moved: boolean; frameId: string | null; title: boolean; mod: boolean; area: boolean } | null>(null);
@@ -592,6 +609,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const viewport = viewportRef.current;
 		if (!viewport) return;
 		const onWheel = (event: WheelEvent) => {
+			if (event.target instanceof Element && event.target.closest("[data-canvas-chrome]")) return;
 			event.preventDefault();
 			followRef.current = false;
 			const rect = viewport.getBoundingClientRect();
@@ -848,11 +866,29 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								<CanvasDesignBar element={selectedMark.element} onChange={editSelection} />
 							</>
 						) : null}
-						{designError ? (
-							<span className="ml-auto min-w-0 truncate pl-2 text-xs text-destructive" role="status">
-								{designError}
-							</span>
-						) : null}
+						<div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
+							{designError ? (
+								<span className="min-w-0 truncate pl-2 text-xs text-destructive" role="status">
+									{designError}
+								</span>
+							) : null}
+							{!hostId && projectId ? (
+								<ShareArtifactButton
+									file={{ source: "canvas", sessionId, projectId, path: "canvas.json" }}
+									name="Canvas.json"
+									onShareChange={onCanvasShareChange}
+									published={Boolean(publishedShare)}
+									revision={String(canvas?.revision ?? 0)}
+								/>
+							) : null}
+							{!hostId && publishedShare ? (
+								<CanvasCloudCommentsButton
+									onToggle={() => setCloudCommentsOpen((open) => !open)}
+									open={cloudCommentsOpen}
+									slug={publishedShare.slug}
+								/>
+							) : null}
+						</div>
 					</div>
 				) : null}
 				<div
@@ -954,6 +990,14 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 							scene="canvas"
 							size="panel"
 							title={t("canvas.empty.title")}
+						/>
+					) : null}
+
+					{!hostId && cloudCommentsOpen && publishedShare ? (
+						<CanvasCloudCommentsOverlay
+							onClose={() => setCloudCommentsOpen(false)}
+							session={session}
+							slug={publishedShare.slug}
 						/>
 					) : null}
 

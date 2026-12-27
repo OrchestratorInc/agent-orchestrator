@@ -7211,6 +7211,8 @@
 	"chat.compaction.failed": "无法压缩对话",
 	"chat.compaction.stopped": "已停止",
 	"chat.compaction.full": "已用 {{percent}}%",
+	"artifactComments.title": "评论",
+	"artifactComments.loadError": "无法加载评论。",
 	"artifactComments.buttonCount": "评论，{{n}} 条未解决",
 	"artifactComments.cancel": "取消",
 	"artifactComments.replyPlaceholder": "回复…",

@@ -196,6 +196,7 @@ export const aoBridge: AoBridge =
 				throw new Error("Sharing needs the Orchestrator desktop app.");
 			},
 			hostLinks: async () => [],
+			canvasLinks: async (): Promise<string[]> => [],
 			publish: async () => {
 				throw new Error("Sharing needs the Orchestrator desktop app.");
 			},

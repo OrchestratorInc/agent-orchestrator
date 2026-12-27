@@ -7485,6 +7485,8 @@
 	"chat.compaction.failed": "No se pudo compactar la conversación",
 	"chat.compaction.stopped": "Detenido",
 	"chat.compaction.full": "{{percent}} % lleno",
+	"artifactComments.title": "Comentarios",
+	"artifactComments.loadError": "No se pudieron cargar los comentarios.",
 	"artifactComments.buttonCount": "Comentarios, {{n}} abiertos",
 	"artifactComments.cancel": "Cancelar",
 	"artifactComments.replyPlaceholder": "Responder…",

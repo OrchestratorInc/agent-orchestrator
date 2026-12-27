@@ -7229,6 +7229,8 @@
 	"chat.compaction.failed": "대화를 압축하지 못했습니다",
 	"chat.compaction.stopped": "중지됨",
 	"chat.compaction.full": "{{percent}}% 사용",
+	"artifactComments.title": "댓글",
+	"artifactComments.loadError": "댓글을 불러오지 못했습니다.",
 	"artifactComments.buttonCount": "댓글, 열린 항목 {{n}}개",
 	"artifactComments.cancel": "취소",
 	"artifactComments.replyPlaceholder": "답글…",

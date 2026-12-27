@@ -7229,6 +7229,8 @@
 	"chat.compaction.failed": "Unterhaltung konnte nicht komprimiert werden",
 	"chat.compaction.stopped": "Gestoppt",
 	"chat.compaction.full": "{{percent}} % belegt",
+	"artifactComments.title": "Kommentare",
+	"artifactComments.loadError": "Kommentare konnten nicht geladen werden.",
 	"artifactComments.buttonCount": "Kommentare, {{n}} offen",
 	"artifactComments.cancel": "Abbrechen",
 	"artifactComments.replyPlaceholder": "Antworten…",

@@ -7209,6 +7209,8 @@
 	"chat.compaction.failed": "Konuşma sıkıştırılamadı",
 	"chat.compaction.stopped": "Durduruldu",
 	"chat.compaction.full": "%{{percent}} dolu",
+	"artifactComments.title": "Yorumlar",
+	"artifactComments.loadError": "Yorumlar yüklenemedi.",
 	"artifactComments.buttonCount": "Yorumlar, {{n}} açık",
 	"artifactComments.cancel": "İptal",
 	"artifactComments.replyPlaceholder": "Yanıtla…",

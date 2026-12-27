@@ -7743,6 +7743,8 @@
 	"automations.hook.addressAfterCreate": "Появится после создания.",
 	"automations.hook.copyAddress": "Скопировать адрес",
 	"automations.hook.copied": "Скопировано",
+	"artifactComments.title": "Комментарии",
+	"artifactComments.loadError": "Не удалось загрузить комментарии.",
 	"artifactComments.buttonCount": "Комментарии, открыто: {{n}}",
 	"artifactComments.cancel": "Отмена",
 	"artifactComments.replyPlaceholder": "Ответить…",

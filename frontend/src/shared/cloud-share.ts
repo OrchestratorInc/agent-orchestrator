@@ -25,7 +25,7 @@
 export interface CloudShareFile {
 	/** The cloud control plane's base URL (settings.cloudControlPlaneUrl). */
 	baseUrl: string;
-	source?: "local" | "host" | "cloud";
+	source?: "local" | "host" | "cloud" | "canvas";
 	/** A cloud session's organization. */
 	orgId?: string;
 	/** The remote host a "host" file's session runs on. */
@@ -117,6 +117,10 @@ export interface CloudSessionShareFile extends CloudShareFile {
 export interface CloudHostShareFile extends CloudShareFile {
 	source: "host";
 	hostId: string;
+}
+
+export interface CloudCanvasShareFile extends CloudShareFile {
+	source: "canvas";
 }
 
 /**

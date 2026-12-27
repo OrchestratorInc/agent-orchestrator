@@ -8,6 +8,7 @@ import { fileMediaKind } from "../lib/file-media";
 import { readRenderLinkRequest } from "../lib/render-frame";
 import { AppBrowserLinkContext } from "./AppLink";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { isCanvasShareName, SharedCanvasFrame } from "./SharedCanvasFrame";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 
 /**
@@ -99,6 +100,10 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 		else window.open(url, "_blank", "noopener,noreferrer");
 	}, [openInAppBrowser]);
 	const [pendingLink, setPendingLink] = useState<URL>();
+	const [canvasFallback, setCanvasFallback] = useState(false);
+	useEffect(() => {
+		setCanvasFallback(false);
+	}, [linkId, view.data?.contentUrl]);
 	const owner = view.data?.you?.owner === true;
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
@@ -145,6 +150,16 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 			fetchedAt: view.dataUpdatedAt,
 			refresh: () => { void view.refetch(); },
 		});
+	}
+	if (isCanvasShareName(view.data.name) && !canvasFallback) {
+		return (
+			<SharedCanvasFrame
+				contentUrl={view.data.contentUrl}
+				onFallback={() => setCanvasFallback(true)}
+				onShown={() => onShownRef.current?.()}
+				title={title}
+			/>
+		);
 	}
 	if (isSharedVideo(view.data.contentType, view.data.name)) {
 		return (

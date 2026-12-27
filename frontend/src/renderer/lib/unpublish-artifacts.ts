@@ -20,7 +20,9 @@ import { aoBridge } from "./bridge";
 export type UnpublishTarget = Omit<CloudShareFile, "baseUrl" | "shareId">;
 
 /** The part of the share bridge unpublishing uses. */
-export type UnpublishBridge = Pick<typeof aoBridge.cloudShare, "inspect" | "unpublish" | "hostLinks">;
+export type UnpublishBridge = Pick<typeof aoBridge.cloudShare, "inspect" | "unpublish" | "hostLinks"> & {
+	canvasLinks?: (baseUrl: string) => Promise<string[]>;
+};
 
 /**
  * An artifact as a delete names it: its ID when it has one, its path, its
@@ -54,8 +56,8 @@ const publishes = new Map<string, { baseUrl: string; target: UnpublishTarget; do
 /** How many publishes are kept; past it, the oldest go first. */
 const MAX_TRACKED_PUBLISHES = 200;
 
-function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "hostId" | "sessionId" | "path">): string {
-	return JSON.stringify([baseUrl, target.hostId ?? null, target.sessionId, target.path]);
+function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "source" | "hostId" | "sessionId" | "path">): string {
+	return JSON.stringify([baseUrl, target.source ?? "local", target.hostId ?? null, target.sessionId, target.path]);
 }
 
 /**
@@ -76,7 +78,7 @@ export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Pro
  * What a delete removes: one file, or every file of a session when path is
  * unset, on the remote host hostId names, or on this computer when unset.
  */
-export type DeleteScope = { hostId?: string; sessionId: string; path?: string };
+export type DeleteScope = { hostId?: string; sessionId: string; path?: string; source?: CloudShareFile["source"]; excludeSource?: CloudShareFile["source"] };
 
 /** Waits for the publishes made on what a delete removes, and returns their files. */
 async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[]): Promise<UnpublishTarget[]> {
@@ -84,7 +86,9 @@ async function settledPublishes(baseUrl: string, deleting: readonly DeleteScope[
 		entry.baseUrl === baseUrl
 		&& deleting.some((scope) => (scope.hostId ?? null) === (entry.target.hostId ?? null)
 			&& scope.sessionId === entry.target.sessionId
-			&& (scope.path === undefined || scope.path === entry.target.path)));
+			&& (scope.source === undefined || (entry.target.source ?? "local") === scope.source)
+			&& (scope.excludeSource === undefined || (entry.target.source ?? "local") !== scope.excludeSource)
+			&& (scope.path === undefined || (entry.target.source !== "canvas" && scope.path === entry.target.path))));
 	await Promise.allSettled(running.map(({ done }) => done));
 	return running.map(({ target }) => target);
 }
@@ -193,8 +197,20 @@ export async function deleteTargets(
 	}));
 }
 
+export async function sessionCanvasDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
+	if (!baseUrl || session.cloud || session.hostId || !bridge.canvasLinks) return [];
+	const publishedCanvases: string[] = await bridge.canvasLinks(baseUrl).catch(() => []);
+	if (!publishedCanvases.includes(session.id)) return [];
+	return [{
+		source: "canvas",
+		sessionId: session.id,
+		path: "canvas.json",
+		projectId: session.workspaceId || STANDALONE_WORKSPACE_ID,
+	}];
+}
+
 /** deleteTargets for every artifact of a session. */
-export function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
+export async function sessionDeleteTargets(baseUrl: string, session: WorkspaceSession, bridge: UnpublishBridge = aoBridge.cloudShare): Promise<UnpublishTarget[]> {
 	return deleteTargets(baseUrl, session, sessionArtifacts(session), bridge);
 }
 
