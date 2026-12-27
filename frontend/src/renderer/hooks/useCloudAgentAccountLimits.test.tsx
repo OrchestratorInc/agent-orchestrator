@@ -178,6 +178,25 @@ describe("usage refresh scope", () => {
 		expect(mocks.local).toHaveBeenCalledTimes(2);
 	});
 
+	it.each(["user", "server"])("keeps the active Cloud refresh when an old %s finishes a mutation", async (change) => {
+		const client = new QueryClient();
+		const { result, rerender } = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });
+		const previousLogin = result.current.refresh;
+		if (change === "user") mocks.userId = "other";
+		else mocks.baseUrl = "https://other.test";
+		rerender();
+		const key = cloudAgentAccountLimitsQueryKey(mocks.baseUrl, mocks.userId);
+		client.setQueryData(key, []);
+		const pending = Promise.withResolvers<unknown>();
+		mocks.listAgentAccountLimits.mockReturnValueOnce(pending.promise);
+		const manual = result.current.refreshLimits();
+		await previousLogin();
+		pending.resolve({ agentAccountLimits: [reading] });
+		await manual;
+		expect(client.getQueryData(key)).toEqual([reading]);
+		expect(mocks.listAgentAccountLimits.mock.calls[0][1].signal.aborted).toBe(false);
+	});
+
 	for (const cloud of [false, true]) {
 		const name = cloud ? "Cloud" : "Local";
 		const key = cloud ? cloudKey : agentAccountsQueryKey;

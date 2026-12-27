@@ -104,7 +104,8 @@ export function useCloudAgentAccountActions() {
 	const reload = (includeLimits: boolean) => Promise.all([
 		queryClient.invalidateQueries({
 			queryKey: cloudAgentAccountsQueryKey,
-			predicate: includeLimits ? undefined : (query) => query.queryKey[1] !== "limits",
+			predicate: ({ queryKey }) => queryKey[1] !== "limits" ||
+				(includeLimits && queryKey[2] === baseUrl && queryKey[3] === userId),
 		}),
 		queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
 	]);

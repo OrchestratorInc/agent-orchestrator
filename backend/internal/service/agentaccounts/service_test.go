@@ -2075,7 +2075,7 @@ func TestOverlappingSessionLimitsKeepsSuccessfulHistory(t *testing.T) {
 	latest := svc.cachedReading(id)
 	unblock()
 	waitRefreshSignal(t, first)
-	if svc.cachedReading(id) != latest || latest.limitsErr == "" {
+	if got := svc.cachedReading(id); got.seq != latest.seq || got.limits != nil || got.limitsErr != latest.limitsErr || got.limitsErr == "" {
 		t.Fatal("older successful limits replaced the newer cache entry")
 	}
 	if rows := log.all(); len(rows) != 1 || rows[0].UsedPercent != 42 || rows[0].AccountID != id {

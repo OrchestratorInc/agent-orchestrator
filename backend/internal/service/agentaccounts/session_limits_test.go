@@ -292,27 +292,40 @@ func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 }
 
 func TestSessionLimitsOrderLoginConflictsAcrossFailedChecks(t *testing.T) {
-	for _, newerSuccess := range []bool{false, true} {
-		svc, store, provider := sessionLimitsFixture(t)
-		account := store.accounts[1]
-		provider.read = func(ctx context.Context, home string) (domain.AgentAccountLimits, error) {
-			if newerSuccess {
+	for _, wantConflict := range []bool{false, true} {
+		for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+			svc, store, provider := sessionLimitsFixture(t)
+			results := [3]error{ports.ErrAgentAccountChanged, nil, context.DeadlineExceeded}
+			if wantConflict {
+				results[0], results[1] = results[1], results[0]
+			}
+			started := make(chan struct{})
+			done := make(chan struct{})
+			var probes [3]chan error
+			for i := range probes {
+				probes[i] = make(chan error)
 				provider.read = func(context.Context, string) (domain.AgentAccountLimits, error) {
-					return domain.AgentAccountLimits{FetchedAt: time.Unix(2, 0)}, nil
+					started <- struct{}{}
+					return domain.AgentAccountLimits{FetchedAt: time.Unix(2, 0)}, <-probes[i]
 				}
-				svc.read(ctx, account)
+				go func() {
+					svc.read(t.Context(), store.accounts[1])
+					done <- struct{}{}
+				}()
+				waitRefreshSignal(t, started)
+			}
+			for _, i := range order {
+				probes[i] <- results[i]
+				waitRefreshSignal(t, done)
 			}
 			provider.read = func(context.Context, string) (domain.AgentAccountLimits, error) {
 				return domain.AgentAccountLimits{}, context.DeadlineExceeded
 			}
-			svc.read(ctx, account)
-			return domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
-		}
-		wantConflict := !newerSuccess
-		for _, refresh := range []bool{true, false, true} {
-			_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessClaudeCode, refresh)
-			if err == nil || errors.Is(err, ports.ErrAgentAccountChanged) != wantConflict || !limits.FetchedAt.IsZero() {
-				t.Errorf("newer success=%v refresh=%v: %v, %v", newerSuccess, refresh, limits, err)
+			for _, refresh := range []bool{false, true} {
+				_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessClaudeCode, refresh)
+				if err == nil || errors.Is(err, ports.ErrAgentAccountChanged) != wantConflict || !limits.FetchedAt.IsZero() {
+					t.Fatalf("order=%v conflict=%v refresh=%v: %v, %v", order, wantConflict, refresh, limits, err)
+				}
 			}
 		}
 	}
