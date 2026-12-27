@@ -1518,6 +1518,9 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	const turnPatches = new Map<string, (DiffFile & { patch: string })[]>();
 	const steerableTurns = new Set<string>();
 	const items: ConversationItem[] = [];
+	const retryResumed = (retry: ConversationActivity, through: number) => items.some((item) => item.turnId === retry.turnId && (lastUpdated.get(item) ?? item.sequence) > through && item !== retry
+		&& !(item.kind === "message" && item.role === "user")
+		&& !(item.kind === "activity" && (item.activityKind === "error" || item.detail?.event === "provider.failure")));
 	// A person's message by its turn, for an edit made while it was queued.
 	const humanMessages = new Map<string, ConversationMessage>();
 	const pendingSteers = new Map<string, CloudCpClientEvent>();
@@ -1889,7 +1892,12 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 			}
 			if (value.kind === "system" && detail.event === "provider.failure" && typeof value.summary === "string") {
 				const key = `${turnID}:${value.id}`;
-				const previous = activities.get(key);
+				let previous = activities.get(key);
+				if (previous && value.status !== "completed" && (previous.status === "completed" || retryResumed(previous, retries.get(previous)!))) {
+					previous.status = "completed";
+					previous.revision++;
+					previous = undefined;
+				}
 				if (previous) {
 					previous.summary = value.summary;
 					previous.detail = { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined };
@@ -1899,7 +1907,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					continue;
 				}
 				const activity: ConversationActivity = {
-					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
+					kind: "activity", id: `cloud-activity-${key}${activities.has(key) ? `:${event.sequence}` : ""}`, turnId: turnID, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: value.status === "completed" ? "completed" : "running", summary: value.summary,
 					detail: { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined }, createdAt: event.createdAt,
 				};
@@ -1961,7 +1969,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					revision: 1, activityKind: value.kind as ConversationActivity["activityKind"],
 					status: settledCloudActivityStatus(value.status),
 					summary: typeof value.summary === "string" ? value.summary : value.kind,
-					detail: { ...detail, text: typeof detail.textDelta === "string" ? detail.textDelta : undefined,
+					detail: { ...detail, text: typeof detail.textDelta === "string" ? detail.textDelta : typeof detail.text === "string" ? detail.text : undefined,
 						output: typeof detail.outputDelta === "string" ? detail.outputDelta : typeof detail.output === "string" ? detail.output : undefined },
 					createdAt: event.createdAt,
 				};
@@ -2135,9 +2143,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (retry.status !== "running" || !retry.turnId) continue;
 		const turnState = turns.get(retry.turnId)?.state;
 		// Only the agent's own progress counts: a later error or retry notice is not it carrying on.
-		const resumed = items.some((item) => item.turnId === retry.turnId && (lastUpdated.get(item) ?? item.sequence) > through && item !== retry
-			&& !(item.kind === "message" && item.role === "user")
-			&& !(item.kind === "activity" && (item.activityKind === "error" || item.detail?.event === "provider.failure")));
+		const resumed = retryResumed(retry, through);
 		if (turnState === "running" && !resumed) continue;
 		retry.status = turnState === "failed" && !resumed ? "failed" : "completed";
 		retry.revision++;

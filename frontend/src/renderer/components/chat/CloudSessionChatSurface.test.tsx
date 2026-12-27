@@ -4706,7 +4706,7 @@ describe("CloudSessionChatSurface", () => {
 		expect(merged.at(-1)?.sequence).toBe(501);
 	});
 
-	it("reads the worker's subagent rows as local Chat's: a launch, its steps, its words and its report", () => {
+	it.each([false, true])("reads the worker's subagent rows as local Chat's, completed-only text: %s", (completedOnly) => {
 		const activity = (sequence: number, value: Record<string, unknown>): CloudCpClientEvent => ({
 			sessionId: session.id, sequence, type: "chat.activity", createdAt: session.updatedAt,
 			payload: { turnId: "turn-1", attempt: 1, activity: value },
@@ -4715,9 +4715,11 @@ describe("CloudSessionChatSurface", () => {
 		const snapshot = toSnapshot(session, [
 			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
 			activity(2, { id: "agent-1", kind: "reasoning", status: "running", summary: "Find the bug", detail: { providerToolName: "Agent", input: { description: "Find the bug", subagent_type: "Explore" } } }),
-			activity(3, { id: "acp-subagent-1", kind: "mcp_tool", status: "running", summary: "Subagent response", detail: { ...parent, nestedAgent: true, textDelta: "Reading " } }),
-			activity(4, { id: "acp-subagent-1", kind: "mcp_tool", status: "running", summary: "Subagent response", detail: { ...parent, nestedAgent: true, textDelta: "the parser." } }),
-			activity(5, { id: "acp-subagent-1", kind: "mcp_tool", status: "completed", summary: "Subagent response", detail: { ...parent, nestedAgent: true } }),
+			...(completedOnly ? [activity(3, { id: "acp-subagent-1", kind: "mcp_tool", status: "completed", summary: "Subagent response", detail: { ...parent, nestedAgent: true, text: "Reading the parser." } })] : [
+				activity(3, { id: "acp-subagent-1", kind: "mcp_tool", status: "running", summary: "Subagent response", detail: { ...parent, nestedAgent: true, textDelta: "Reading " } }),
+				activity(4, { id: "acp-subagent-1", kind: "mcp_tool", status: "running", summary: "Subagent response", detail: { ...parent, nestedAgent: true, textDelta: "the parser." } }),
+				activity(5, { id: "acp-subagent-1", kind: "mcp_tool", status: "completed", summary: "Subagent response", detail: { ...parent, nestedAgent: true } }),
+			]),
 			activity(6, { id: "grep-1", kind: "command", status: "completed", summary: "grep parse", detail: { ...parent, command: "grep parse" } }),
 			activity(7, { id: "agent-1", kind: "reasoning", status: "completed", summary: "Find the bug", detail: { providerToolName: "Agent", input: { description: "Find the bug", subagent_type: "Explore" }, output: "It is in parse.go." } }),
 		]);
@@ -4741,14 +4743,15 @@ describe("CloudSessionChatSurface", () => {
 			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "turn-1" }, createdAt: session.updatedAt },
 			activity(2, spawn("spawn-1")),
 			activity(3, { id: "cmd-1", kind: "command", status: "completed", summary: "make", detail: { command: "make", parentProviderItemId: "spawn-1" } }),
-			activity(4, handback("report-1", "spawn-1", "completed")),
-			activity(5, spawn("spawn-2")),
-			activity(6, handback("report-2", "spawn-2", "cancelled")),
+			activity(4, { id: "reply-1", kind: "mcp_tool", status: "completed", summary: "Subagent response", detail: { nestedAgent: true, text: "Build passes.", parentProviderItemId: "spawn-1" } }),
+			activity(5, handback("report-1", "spawn-1", "completed")),
+			activity(6, spawn("spawn-2")),
+			activity(7, handback("report-2", "spawn-2", "cancelled")),
 		]);
 		const { items, steps } = partitionSubagentSteps(snapshot.items);
 		const [done, stopped] = items.filter(isSubagentLaunch).map((launch) => readSubagent(launch, steps.get(launch.id) ?? [], true));
 		expect(done).toMatchObject({ title: "Check the build", state: "done", report: "Build passes." });
-		expect(done!.steps.map((step) => step.id)).toEqual(["cloud-activity-turn-1:cmd-1"]);
+		expect(done!.steps.map((step) => step.detail?.text ?? step.detail?.command)).toEqual(["make", "Build passes."]);
 		expect(stopped!.state).toBe("stopped");
 	});
 
@@ -5731,6 +5734,12 @@ AssertionError: expected refusal telemetry to match
 		expect(toSnapshot(session, failed).items).toContainEqual(expect.objectContaining({ activityKind: "error", status: "failed", summary: "Rate limited" }));
 		// A terminal error is not the agent carrying on: the retry fails with its turn.
 		expect(rows([...failed, base(5, "chat.turn_aborted", { turnId: "turn-1" })] as CloudCpClientEvent[])).toEqual([expect.objectContaining({ status: "failed" })]);
+		const secondFailure = [...resumed, retry(5, "Reconnecting... 1/5"), retry(6, "Reconnecting... 3/5"), base(7, "chat.turn_aborted", { turnId: "turn-1", error: "Connection failed" })] as CloudCpClientEvent[];
+		expect(rows(secondFailure)).toEqual([
+			expect.objectContaining({ status: "completed", summary: "Reconnecting... 2/5", sequence: 2 }),
+			expect.objectContaining({ status: "failed", summary: "Reconnecting... 3/5", sequence: 5 }),
+		]);
+		expect(new Set(rows(secondFailure).map((item) => item.id)).size).toBe(2);
 		// Only a provider's retry is kept from the worker's system rows.
 		const other = [...events, base(4, "chat.activity", { turnId: "turn-1", activity: { id: "x", kind: "system", status: "completed", summary: "open ao://x", detail: { event: "other" } } })] as CloudCpClientEvent[];
 		expect(toSnapshot(session, other).items.some((item) => item.kind === "activity" && item.summary === "open ao://x")).toBe(false);
