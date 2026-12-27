@@ -61,14 +61,14 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 			opened.current = undefined;
 		};
 	}, [sessionId]);
-	// Hidden until the stored choice is read, so nothing shows that shouldn't.
+	// Hidden unless this person chose to share: a field that cannot report pastes may show a short password.
 	const [choice, setChoice] = useState<boolean>();
 	const hidden = choice ?? true;
 	const now = useRef({ active, hidden });
 	now.current = { active, hidden };
 	useEffect(() => {
 		let gone = false;
-		void AsyncStorage.getItem(HIDDEN_KEY).catch(() => null).then((stored) => { if (!gone) setChoice((current) => current ?? stored === "1"); });
+		void AsyncStorage.getItem(HIDDEN_KEY).catch(() => null).then((stored) => { if (!gone) setChoice((current) => current ?? stored !== "0"); });
 		return () => { gone = true; };
 	}, []);
 

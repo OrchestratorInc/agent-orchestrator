@@ -55,6 +55,9 @@ export function SharedComposerStrip({ together, canWrite, waitingFor, settingsEr
 					{canWrite ? <WriterControls together={together} /> : <AskToWrite together={together} />}
 				</View>
 			) : null}
+			{canWrite && offersVisibility(together) ? (
+				<Text style={[styles.line, styles.hint]}>{together.draft.hidden ? "If you show your draft, short pasted text can be seen too" : "Short pasted text can be seen too"}</Text>
+			) : null}
 			{error ? <Text accessibilityRole="alert" style={[styles.line, styles.error]}>{error}</Text> : null}
 		</View>
 	);
@@ -70,7 +73,7 @@ function Presence({ people, canWrite }: { people: readonly SharedPerson[]; canWr
 			<View style={styles.circles}>
 				{shown.slice(0, CIRCLES_SHOWN).map((person, index) => <PersonCircle key={person.userId} person={person} overlap={index > 0} />)}
 			</View>
-			<Text numberOfLines={1} style={[styles.text, typing.length === 0 && styles.quiet]}>
+			<Text numberOfLines={1} style={[styles.text, styles.shrink, typing.length === 0 && styles.quiet]}>
 				{shown.length > CIRCLES_SHOWN ? `+${shown.length - CIRCLES_SHOWN} ` : ""}{shown.length === 1 ? "is" : "are"} {typing.length > 0 ? "typing" : "here"}
 			</Text>
 		</View>
@@ -89,6 +92,11 @@ function PersonCircle({ person, overlap = false }: { person: SharedPerson; overl
 	);
 }
 
+/** Whether the switch shows, with the line that says what showing a draft can give away. */
+function offersVisibility({ people, draft, lookingAt }: SharedComposer): boolean {
+	return draft.writing && !lookingAt && people.some((person) => person.canWrite);
+}
+
 function WriterControls({ together }: { together: SharedComposer }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -97,7 +105,7 @@ function WriterControls({ together }: { together: SharedComposer }) {
 	if (!writers.length) return null;
 	return (
 		<>
-			{draft.writing && !lookingAt ? <StripButton title={draft.hidden ? "Only you" : "Visible"} label={draft.hidden ? "Only you can read your draft. Show it to others" : "Others can read your draft. Keep it to yourself"} icon={draft.hidden ? undefined : "eye"} onPress={() => draft.setHidden(!draft.hidden)} /> : null}
+			{offersVisibility(together) ? <StripButton title={draft.hidden ? "Only you" : "Visible to others"} label={draft.hidden ? "Only you can read your draft. Show it to others" : "Others can read your draft. Keep it to yourself"} icon={draft.hidden ? undefined : "eye"} onPress={() => draft.setHidden(!draft.hidden)} /> : null}
 			<ShareMenu
 				label={lookingAt?.name ?? "You"}
 				accessibilityLabel={`Whose draft to show: ${lookingAt?.name ?? "yours"}`}
@@ -180,7 +188,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	row: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingLeft: space.md, paddingRight: space.xxs },
 	ruled: { borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle },
 	line: { paddingHorizontal: space.md, paddingVertical: space.sm, fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	hint: { paddingTop: 0, color: t.textTertiary },
 	grow: { flex: 1 },
+	shrink: { flexShrink: 1 },
 	end: { flexShrink: 1, paddingHorizontal: space.sm, textAlign: "right" },
 	text: { fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.textPrimary },
 	quiet: { color: t.textTertiary },

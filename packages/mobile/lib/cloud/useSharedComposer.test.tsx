@@ -27,7 +27,7 @@ async function type(...texts: string[]) {
 }
 const shared = () => publishSessionDraft.mock.calls.map(([, , sent]) => sent.text);
 
-beforeEach(() => { vi.useFakeTimers(); store.hidden = null; publishSessionDraft.mockClear(); });
+beforeEach(() => { vi.useFakeTimers(); store.hidden = "0"; publishSessionDraft.mockClear(); });
 afterEach(() => { act(() => renderer.unmount()); vi.useRealTimers(); });
 
 it("shares what is typed but never what was pasted, which a phone's field does not announce", async () => {
@@ -44,11 +44,13 @@ it("keeps a draft restored from an earlier visit to its writer", async () => {
 	expect(shared()).toEqual([PASTED_MARK]);
 });
 
-it("shares no text once the writer keeps the draft to themselves", async () => {
-	store.hidden = "1";
-	await open("hidden");
+it.each([null, "1"])("shares no text unless the writer chose to show it (stored: %s)", async (stored) => {
+	store.hidden = stored;
+	await open(`hidden-${stored}`);
 	await type("s", "se");
 	expect(publishSessionDraft.mock.calls.map(([, , sent]) => [sent.text, sent.hidden])).toEqual([["…", true]]);
+	await act(async () => { draft.setHidden(false); });
+	expect(shared().at(-1)).toBe("se");
 });
 
 it("removes a draft whose chat closed while an update was on its way", async () => {
