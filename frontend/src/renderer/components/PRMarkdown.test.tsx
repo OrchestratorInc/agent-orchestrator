@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { GitHubMarkdown, PRMarkdown } from "./PRMarkdown";
 
@@ -104,12 +104,14 @@ describe("PRMarkdown", () => {
 		expect(screen.getByRole("link", { name: "https://example.com/v.mp4" })).toBeInTheDocument();
 	});
 
-	it("shows GitHub images in place and plays a bare video attachment, but not a named link to one", () => {
+	it("shows GitHub images in place and plays an attachment link alone in its paragraph or cell, as GitHub does", () => {
 		const asset = "https://github.com/user-attachments/assets/";
-		const { container } = render(<PRMarkdown body={`| Before | After |\n| --- | --- |\n| ![one](${asset}1) | <img src="${asset}2" alt="two" width="320"> |\n\n${asset}3\n\n[Recording](${asset}4)`} />);
+		const { container } = render(<PRMarkdown body={`| Before | After |\n| --- | --- |\n| ![one](${asset}1) | <img src="${asset}2" alt="two" width="320"> |\n| [cell.mp4](${asset}3) | Base ${asset}4 |\n\n${asset}5\n\n[Recording](${asset}6)\n\n- [Item](${asset}7)`} />);
 		expect(screen.getByRole("img", { name: "one" })).toHaveAttribute("src", `${asset}1`);
 		expect(screen.getByRole("img", { name: "two" })).toHaveAttribute("width", "320");
-		expect([...container.querySelectorAll("video")].map((video) => video.getAttribute("src"))).toEqual([`${asset}3`]);
-		expect(screen.getByRole("link", { name: "Recording" })).toHaveAttribute("href", `${asset}4`);
+		expect([...container.querySelectorAll("video")].map((video) => video.getAttribute("src"))).toEqual([`${asset}3`, `${asset}5`, `${asset}6`]);
+		expect(screen.getByRole("link", { name: "Item" })).toHaveAttribute("href", `${asset}7`);
+		fireEvent.error(container.querySelectorAll("video")[2]!);
+		expect(screen.getByRole("link", { name: "Recording" })).toHaveAttribute("href", `${asset}6`);
 	});
 });

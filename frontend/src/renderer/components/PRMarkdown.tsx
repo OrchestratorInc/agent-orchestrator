@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps, type MouseEvent } from "react";
+import { useMemo, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -84,9 +84,9 @@ function GitHubImage({ alt, src, width, height, onOpen }: { alt?: string; src: s
 }
 
 /** A video attached on GitHub; one that cannot load becomes a link to it. */
-function GitHubVideo({ src }: { src: string }) {
+function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
 	const [failed, setFailed] = useState(false);
-	if (failed) return <AppLink href={src} rel="noopener noreferrer" target="_blank">{src}</AppLink>;
+	if (failed) return <AppLink href={src} rel="noopener noreferrer" target="_blank">{children || src}</AppLink>;
 	return (
 		<div className="my-2 w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60">
 			<VideoPlayer
@@ -128,7 +128,7 @@ export function GitHubMarkdown({ body, className }: { body: string; className?: 
 				if (isGitHubImage(src)) return <GitHubImage alt={alt} height={height} key={src} onOpen={openImage} src={src} width={width} />;
 				return <PRDescriptionImage alt={alt} src={typeof src === "string" ? src : undefined} />;
 			},
-			video: ({ src }) => typeof src === "string" ? <GitHubVideo key={src} src={src} /> : null,
+			video: ({ src, children }) => typeof src === "string" ? <GitHubVideo key={src} src={src}>{children}</GitHubVideo> : null,
 		};
 	}, []);
 	return (

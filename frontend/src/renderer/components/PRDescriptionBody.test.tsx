@@ -44,7 +44,7 @@ describe("PRDescriptionBody", () => {
     expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
   });
 
-  it("plays a bare GitHub video attachment in place and leaves a named link to one as a link", () => {
+  it("plays a GitHub video attachment on its own line and leaves one inside a sentence as a link", () => {
     const asset = "https://github.com/user-attachments/assets/42f5a134-69e9-41f9-9166-331959f7879f";
     const { container } = renderDescription(loaded({ description: `Before:\n\n${asset}\n\nSee [the recording](${asset}).` }));
     expect(container.querySelector("video")?.getAttribute("src")).toBe(asset);

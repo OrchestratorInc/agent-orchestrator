@@ -29,13 +29,11 @@ export function isGitHubImage(src: unknown): src is string {
 
 const GITHUB_ASSET = /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/i;
 
-/** The attachment a paragraph holds alone as its bare address, which is how GitHub writes a pasted video. */
-function bareAsset(paragraph: Element): string | undefined {
-	const [link, ...rest] = paragraph.children;
+/** The player for an attachment link alone in its paragraph or table cell, where GitHub plays it. The link's text stays for when it cannot. */
+function assetPlayer({ children: [link, ...rest] }: Element): Element | undefined {
 	if (rest.length || link?.type !== "element" || link.tagName !== "a") return undefined;
-	const [text] = link.children;
-	const href = link.properties.href;
-	return typeof href === "string" && GITHUB_ASSET.test(href) && text?.type === "text" && text.value === href ? href : undefined;
+	const src = link.properties.href;
+	return typeof src === "string" && GITHUB_ASSET.test(src) ? { type: "element", tagName: "video", properties: { src }, children: link.children } : undefined;
 }
 
 function prepareComment(theme: string) {
@@ -50,8 +48,8 @@ function prepareComment(theme: string) {
 				: { type: "element", tagName: "a", properties: { href: src }, children: [{ type: "text", value: src }] }];
 		}
 		if (child.tagName === "source") return [];
-		const asset = child.tagName === "p" ? bareAsset(child) : undefined;
-		if (asset) return [{ type: "element", tagName: "video", properties: { src: asset }, children: [] }];
+		const player = child.tagName === "p" || child.tagName === "td" ? assetPlayer(child) : undefined;
+		if (player) return [child.tagName === "p" ? player : { ...child, children: [player] }];
 		if (child.tagName === "picture") {
 			const variant = child.children.find((item) => item.type === "element" && item.tagName === "source"
 				&& item.properties.media === `(prefers-color-scheme: ${theme})`);
