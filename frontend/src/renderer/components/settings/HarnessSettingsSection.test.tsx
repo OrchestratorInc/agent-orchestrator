@@ -2613,19 +2613,26 @@ describe("HarnessSettingsSection", () => {
 		return calls;
 	}
 
-	it.each(["configured", "authorized"])("keeps a %s terminal result consistent with the fresh CLI row", async (probeStatus) => {
+	it.each(["configured", "conflict", "recovery"])("keeps the terminal result consistent with the fresh CLI row (%s)", async (outcome) => {
 		accountMocks.enabled = true;
-		const calls = mockClaudeLogin({ probeStatus });
+		const calls = mockClaudeLogin({ probeStatus: outcome === "configured" ? "configured" : "authorized" });
 		const device = { provider: "claude", id: "device", default: true, device: true, loggedIn: false, signedIn: false };
 		const get = vi.mocked(apiClient.GET).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, params) => {
 			if (path !== "/api/v1/agents/accounts") return get(path, params);
-			const signedIn = calls.probe > 0 && probeStatus === "configured";
-			return { data: { accounts: [{ ...device, loggedIn: signedIn, signedIn }] } } as never;
+			if (calls.probe && outcome === "recovery" && !device.loggedIn) throw new Error("Offline");
+			return { data: { accounts: [{ ...device }] } } as never;
+		});
+		const post = vi.mocked(apiClient.POST).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
+		vi.mocked(apiClient.POST).mockImplementation(async (path, params) => {
+			if (path === "/api/v1/agents/readiness/ensure" && outcome === "recovery" && !device.loggedIn) return { data: catalog } as never;
+			return post(path, params);
 		});
 		const { client } = renderSection("claude-code");
 		await userEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
 		await screen.findByTestId("inline-terminal-body");
+		const signedIn = () => Object.assign(device, { loggedIn: true, signedIn: true });
+		if (outcome === "configured") signedIn();
 		vi.useFakeTimers();
 		try {
 			await act(async () => { terminalStateCallback.value?.("exited"); });
@@ -2633,14 +2640,17 @@ describe("HarnessSettingsSection", () => {
 		} finally {
 			vi.useRealTimers();
 		}
-		if (probeStatus === "configured") {
-			expect(client.getQueryData(agentAccountsQueryKey)).toMatchObject([{ loggedIn: true }]);
-			expect(screen.queryByTestId("inline-terminal-body")).toBeNull();
-		} else {
+		if (outcome !== "configured") {
 			expect(calls.probe).toBe(4);
 			expect(screen.getByRole("button", { name: "Login" })).toBeVisible();
 			expect(apiClient.DELETE).not.toHaveBeenCalled();
+			if (outcome === "conflict") return;
+			signedIn();
+			act(() => cacheAgentReadiness(client, { agents: [agentReadiness("claude-code", "Claude Code")] }));
 		}
+		await waitFor(() => expect(client.getQueryData(agentAccountsQueryKey)).toEqual([device]));
+		await waitFor(() => expect(apiClient.DELETE).toHaveBeenCalledTimes(1));
+		expect(calls.auth).toBe(1);
 	});
 
 	it("does not start local login while Cloud is unavailable to a cloud shortcut", async () => {

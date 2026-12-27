@@ -839,7 +839,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		} : current);
 	}, [agentAuthPlans, checkAuth, cliAccountId, hostId, queryClient, readinessKey, shellKey, t, verifyCliAuth]);
 	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
-		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
+		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== workflow.phase) return;
 		await verifyAuthWorkflow(workflow, AUTH_VERIFY_ATTEMPTS);
 	}, [verifyAuthWorkflow]);
 
@@ -898,16 +898,25 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		}
 	}, [agentAuthPlans, checkAuth, hostId, queryClient, shellKey, t]);
 
-	// A login the panel could not confirm may still have taken: the daemon keeps
-	// re-checking readiness. Once the harness reads as logged in, close the panel
-	// instead of leaving a stale "signed out" terminal on screen.
+	// Only a later recovery can trigger another device check. The same
+	// authorized display that conflicted with the device must not loop.
+	const awaitingRecovery = useRef<string | null>(null);
 	useEffect(() => {
-		if (!authWorkflow || (authWorkflow.phase !== "unauthorized" && authWorkflow.phase !== "unverified")) return;
-		// Readiness alone cannot resolve a failed device-row check.
-		if (authWorkflow.action !== "logout" && agentAccountProviderFor(authWorkflow.agentId)) return;
+		if (!authWorkflow || (authWorkflow.phase !== "unauthorized" && authWorkflow.phase !== "unverified")) {
+			awaitingRecovery.current = null;
+			return;
+		}
 		if (cliLoginOnOwnRow(authWorkflow.agentId)) return;
-		if (authWorkflowSucceeded(authWorkflow, readinessAgents.get(authWorkflow.agentId)?.authentication.state)) void closeAuth(authWorkflow);
-	}, [authWorkflow, readinessAgents, closeAuth, cliLoginOnOwnRow]);
+		const ready = authWorkflowSucceeded(authWorkflow, readinessAgents.get(authWorkflow.agentId)?.authentication.state);
+		if (authWorkflow.action !== "logout" && agentAccountProviderFor(authWorkflow.agentId)) {
+			const handle = authWorkflow.terminal.handleId;
+			if (!ready) awaitingRecovery.current = handle;
+			else if (awaitingRecovery.current === handle) {
+				awaitingRecovery.current = null;
+				void finishAuth(authWorkflow);
+			}
+		} else if (ready) void closeAuth(authWorkflow);
+	}, [authWorkflow, readinessAgents, closeAuth, cliLoginOnOwnRow, finishAuth]);
 
 	useEffect(() => {
 		if (!authWorkflow || authWorkflow.phase !== "running") return;
