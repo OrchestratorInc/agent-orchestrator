@@ -617,6 +617,8 @@ func cloudJSON(ctx context.Context, client *http.Client, method, target, bearer,
 		return err
 	}
 	if upload {
+		// As on the daemon route, let the server bound the file reads.
+		client.Timeout = 0
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)

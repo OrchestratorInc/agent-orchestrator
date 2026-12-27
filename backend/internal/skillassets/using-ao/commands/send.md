@@ -12,7 +12,7 @@ it always reaches the running turn, or runs next.
 
 Use `ao send <id> "Check these" --attach screen.png --attach notes.txt`.
 To forward a file from this chat, give its `.ao/attachments/…` path.
-Repeat `--attach` for up to eight files. Retry the same files and text with
+The text is optional with `--attach`. Send up to eight files. Retry the same files and text with
 the same `--client-message-id` if delivery is uncertain.
 
 ## Syntax

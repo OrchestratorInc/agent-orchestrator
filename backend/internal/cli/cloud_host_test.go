@@ -803,7 +803,7 @@ func TestCloudSendFiles(t *testing.T) {
 	if err := os.WriteFile(path, []byte("launch"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.run(t, "send", "s1", "check", "--attach", path, "--client-message-id", "launch-notes"); err != nil {
+	if _, err := f.run(t, "send", "s1", "--attach", path, "--client-message-id", "launch-notes"); err != nil {
 		t.Fatal(err)
 	}
 	sent := f.find(http.MethodPost, "/orgs/org_team/sessions/s1/messages")
