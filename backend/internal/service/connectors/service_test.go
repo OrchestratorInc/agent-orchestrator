@@ -359,6 +359,9 @@ func TestAKeyCannotHoldTheSeparatorOfToolNames(t *testing.T) {
 
 func syntheticLookup(_ context.Context, _, host string) ([]netip.Addr, error) {
 	addrs := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	if host == "zero.example.test" {
+		addrs = append(addrs, netip.MustParseAddr("0.1.2.3"))
+	}
 	if host == "mixed.example.test" {
 		addrs = append(addrs, netip.MustParseAddr("10.0.0.1"))
 	}
@@ -380,7 +383,7 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 		{Name: "linear", Transport: TransportHTTP, URL: "https://mcp.linear.app/mcp?api_key=q1", Auth: AuthOAuth},
 		{Name: "paused", Transport: TransportStdio, Command: "npx", Enabled: &off},
 	}
-	for i, host := range []string{"intranet", "100.64.0.1", "100.127.255.255", "198.18.0.1", "198.19.255.255", "[::ffff:100.64.0.1]"} {
+	for i, host := range []string{"0.0.0.1", "[::ffff:0.1.2.3]", "zero.example.test", "intranet", "100.64.0.1", "100.127.255.255", "198.18.0.1", "198.19.255.255", "[::ffff:100.64.0.1]"} {
 		inputs = append(inputs, Input{Name: fmt.Sprintf("private-%d", i), Transport: TransportHTTP, URL: "https://" + host + "/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Fixture": "test"}})
 	}
 	for _, in := range inputs {

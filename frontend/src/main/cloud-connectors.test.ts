@@ -45,7 +45,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 	const deps = {
 		desktopToken: "fixture", daemonUrl: () => "http://127.0.0.1:9",
 		controlPlaneUrl: async () => daemonReady ? "https://cp.example.test/" : null,
-		getCredential: async () => ({ token: `bearer-${user}`, userId: user }),
+		getCredential: vi.fn(async () => ({ token: `bearer-${user}`, userId: user })),
 		accountId: async () => user,
 		stateFile,
 		trustedSender: () => true,
@@ -59,6 +59,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 		connectors,
 		calls,
 		stateFile,
+		getCredential: deps.getCredential,
 		change: (next: unknown[]) => { current = next; },
 		setDaemonReady: (ready: boolean) => { daemonReady = ready; },
 		signInAs: (next: string) => { user = next; },
@@ -129,6 +130,27 @@ describe("cloud connectors", () => {
 		expect(await pending).toBe(false);
 		await stopped;
 		expect(calls.map((call) => call.method)).toEqual(["PUT", "DELETE"]);
+	});
+
+	it("does not dispatch a PUT when stop was persisted during credential lookup", async () => {
+		const { connectors, getCredential, calls } = setup();
+		await connectors.sync(scope);
+		const credential = { token: "fixture", userId: scope.userId };
+		let release = () => {};
+		let blocked = false;
+		getCredential.mockResolvedValueOnce(credential).mockImplementationOnce(async () => {
+			blocked = true;
+			await new Promise<void>(resolve => { release = resolve; });
+			return credential;
+		});
+		const refresh = connectors.resync();
+		await vi.waitFor(() => expect(blocked).toBe(true));
+		const stop = connectors.stop(scope);
+		await vi.waitFor(async () => expect((await connectors.status(scope)).removalPending).toBe(true));
+		release();
+		expect(await refresh).toBe(false);
+		await stop;
+		expect(calls.map(call => call.method)).toEqual(["PUT", "DELETE"]);
 	});
 
 	it("persists stop before a slow background export finishes, including for a different workspace", async () => {

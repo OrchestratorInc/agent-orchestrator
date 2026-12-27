@@ -120,11 +120,15 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	const checkAccount = async (target: Scope) => {
 		if (target.userId !== await deps.accountId()) throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account changed.");
 	};
-	const call = async (target: Scope, method: "GET" | "PUT" | "DELETE", revision?: string, body?: string) => {
+	const call = async (target: Scope, method: "GET" | "PUT" | "DELETE", revision?: string, upload?: { started: number; body: string }) => {
 		const credential = await deps.getCredential();
 		if (!credential?.token || credential.userId !== target.userId || checkedBase(await deps.controlPlaneUrl()) !== target.base) {
 			throw new AoError("CLOUD_ACCOUNT_CHANGED", "Cloud account or server changed.");
 		}
+		// Stop can be persisted while either account lookup is pending.
+		// There must be no await between this check and dispatch.
+		if (upload && (changes.get(target.id) ?? 0) > upload.started) return null;
+		const body = upload?.body;
 		const response = await fetchImpl(`${target.base}/api/cloud/v1/orgs/${target.orgId}/me/connectors`, {
 			method,
 			headers: { authorization: `Bearer ${credential.token}`, ...(revision ? { "if-match": JSON.stringify(revision) } : {}), ...(body ? { "content-type": "application/json" } : {}) },
@@ -140,6 +144,7 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	};
 	const send = async (target: Scope, state: State, started: number, optIn = false) => {
 		const current = await call(target, "GET");
+		if (!current) return false;
 		if (optIn) {
 			const ownSync = current.saved && current.syncId === state[target.id]?.syncId;
 			if (current.saved && !ownSync && !current.leaseExpired) {
@@ -160,7 +165,7 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		}
 		if (consent.removing) {
 			const result = await call(target, "DELETE", current.revision);
-			if (result.saved) throw new AoError("CLOUD_CONNECTORS_UNCONFIRMED", "Cloud did not confirm removal.");
+			if (!result || result.saved) throw new AoError("CLOUD_CONNECTORS_UNCONFIRMED", "Cloud did not confirm removal.");
 			await updateConsent(target.id, () => undefined);
 			return true;
 		}
@@ -193,7 +198,8 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			throw new AoError("CONNECTORS_EXPORT_FAILED", "Could not read connectors.");
 		}
 		if ((changes.get(target.id) ?? 0) > started) return false;
-		const result = await call(target, "PUT", current.revision, JSON.stringify({ syncId: consent.syncId, connectors }));
+		const result = await call(target, "PUT", current.revision, { started, body: JSON.stringify({ syncId: consent.syncId, connectors }) });
+		if (!result) return false;
 		if (result.syncId !== consent.syncId) throw new AoError("CLOUD_CONNECTORS_UNCONFIRMED", "Cloud did not confirm the upload.");
 		return true;
 	};

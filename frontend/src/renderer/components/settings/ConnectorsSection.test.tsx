@@ -8,7 +8,7 @@ import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { parseEnvLines } from "./ConnectorDialog";
-import { ConnectorsSection, connectorTarget, needsSignIn } from "./ConnectorsSection";
+import { CloudConnectorStops, ConnectorsSection, connectorTarget, needsSignIn } from "./ConnectorsSection";
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: vi.fn(() => ({ data: [{ id: "__standalone__", name: "Sessions" }, { id: "p1", name: "api" }, { id: "p2", name: "website" }, { id: "p3", name: "docs" }, { id: "remote", name: "remote", hostId: "vm" }] })),
@@ -64,6 +64,26 @@ describe("ConnectorsSection", () => {
 		expect(toggle).toBeChecked();
 		await userEvent.click(toggle);
 		expect(stop).toHaveBeenCalledWith(scope);
+	});
+
+	it("allows revocation but no new consent or local edits outside Developer mode", async () => {
+		const account = { baseUrl: "https://cloud.example.test", userId: "owner", orgId: "team" };
+		let sending = true;
+		const client = {
+			me: async () => ({ organizations: [{ id: "team", displayName: "Team" }] }),
+			getMyConnectors: async () => ({ accountId: "owner", saved: sending, syncId: sending ? "sync" : undefined, revision: "r1", connectors: [] }),
+		};
+		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...account, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
+		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockImplementation(async () => ({ sending, removalPending: false, syncId: sending ? "sync" : undefined }));
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockImplementation(async () => { sending = false; });
+		render(<QueryClientProvider client={new QueryClient()}><CloudConnectorStops /></QueryClientProvider>);
+		const toggle = await screen.findByRole("switch", { name: "Sync with Team" });
+		await waitFor(() => expect(toggle).toBeChecked());
+		expect(screen.queryByRole("button", { name: "Add connector" })).toBeNull();
+		await userEvent.click(toggle);
+		expect(stop).toHaveBeenCalledExactlyOnceWith(account);
+		await waitFor(() => expect(toggle).not.toBeChecked());
+		expect(toggle).toBeDisabled();
 	});
 
 	it("lets the owner stop a previous workspace after the active organization changes", async () => {
