@@ -48,6 +48,15 @@ logged() {
 	return 1
 }
 
+android_abis() { case $(uname -m) in arm64 | aarch64) echo arm64-v8a ;; *) echo arm64-v8a,x86_64 ;; esac; }
+
+keep() {
+	rm -rf "$2.partial"
+	cp -R "$1" "$2.partial"
+	rm -rf "$2"
+	mv "$2.partial" "$2"
+}
+
 extension() { if [ "$1" = ios ]; then echo app; else echo apk; fi; }
 
 native() {
@@ -55,8 +64,7 @@ native() {
 	out="$cache/$platform-$(fingerprint "$mobile" "$platform").$(extension "$platform")"
 	mkdir -p "$cache"
 	if [ -n "$given" ]; then
-		rm -rf "$out"
-		cp -R "$given" "$out"
+		keep "$given" "$out"
 	elif [ ! -e "$out" ]; then
 		cd "$mobile"
 		log="$cache/native-$platform.log"
@@ -78,11 +86,11 @@ native() {
 				perl -pi -e 's/("package_name":\s*")aoagents\.dev"/$1aoagents.dev.test"/' android/app/google-services.json
 			fi
 			logged "$log" android/gradlew -p android :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease \
-				-PreactNativeArchitectures="$([ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64)" \
+				-PreactNativeArchitectures="$(android_abis)" \
 				-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1536m" --max-workers=4 -q
 			built=android/app/build/outputs/apk/release/app-release.apk
 		fi
-		cp -R "$built" "$out"
+		keep "$built" "$out"
 		rm -rf ios/build android/build android/app/build android/app/.cxx
 	fi
 	echo "$out"
@@ -102,7 +110,7 @@ debug() {
 		built=ios/build/Build/Products/Debug-iphonesimulator/Orchestrator.app
 	else
 		logged "$log" android/gradlew -p android :app:assembleDebug \
-			-PreactNativeArchitectures="$([ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64)" \
+			-PreactNativeArchitectures="$(android_abis)" \
 			-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1536m" --max-workers=4 -q
 		built=android/app/build/outputs/apk/debug/app-debug.apk
 	fi
@@ -112,6 +120,7 @@ debug() {
 }
 
 source_tree() {
+	set -e
 	if [ "$1" = . ]; then echo "$mobile"; return; fi
 	local sha tree
 	sha=$(git -C "$root" rev-parse --verify "$1^{commit}")
@@ -121,7 +130,8 @@ source_tree() {
 		mkdir -p "$tree"
 		git -C "$root" archive "$sha" packages | tar -x -C "$tree"
 		if cmp -s "$tree/packages/mobile/package-lock.json" "$mobile/package-lock.json" &&
-			git -C "$root" diff --quiet "$sha" -- packages/mobile/patches; then
+			git -C "$root" diff --quiet "$sha" -- packages/mobile/patches &&
+			[ -z "$(git -C "$root" ls-files --others -- packages/mobile/patches)" ]; then
 			cp -Rc "$mobile/node_modules" "$tree/packages/mobile/node_modules" 2>/dev/null ||
 				cp -R "$mobile/node_modules" "$tree/packages/mobile/node_modules"
 		else

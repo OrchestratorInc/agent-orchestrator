@@ -243,7 +243,7 @@ simulator or emulator cannot use one of them, type its host by hand in step 3.
 
 > **Testing a change or recording it?** Pair with a demo daemon instead of the Orchestrator you
 > work in, so real projects and chats don't end up in a public pull request:
-> `bash .agents/skills/mobile-dev/scripts/lab.sh start`. See
+> `bash "$(git rev-parse --show-toplevel)/.agents/skills/mobile-dev/scripts/lab.sh" start`. See
 > [the mobile development skill](../../.agents/skills/mobile-dev/SKILL.md).
 
 During onboarding, tap **Pair a machine**, or tap **Scan pairing code** from an unpaired

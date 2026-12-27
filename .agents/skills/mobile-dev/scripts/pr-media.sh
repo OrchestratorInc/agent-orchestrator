@@ -60,7 +60,7 @@ publish() {
 	local name=$2 fork me tree commit file ref
 	shift 2
 	me=$(gh api user --jq .login)
-	fork=$(gh api graphql -f query='{viewer{repositories(first:100,isFork:true,ownerAffiliations:OWNER){nodes{nameWithOwner parent{nameWithOwner}}}}}' \
+	fork=$(gh api graphql --paginate -f query='query($endCursor:String){viewer{repositories(first:100,after:$endCursor,isFork:true,ownerAffiliations:OWNER){nodes{nameWithOwner parent{nameWithOwner}} pageInfo{hasNextPage endCursor}}}}' \
 		--jq '.data.viewer.repositories.nodes[] | select(.parent.nameWithOwner == "OrchestratorInc/agent-orchestrator") | .nameWithOwner' | head -1)
 	if [ -z "$fork" ]; then
 		echo "$me has no fork of OrchestratorInc/agent-orchestrator. Ask before making one, or give the person the files to attach." >&2

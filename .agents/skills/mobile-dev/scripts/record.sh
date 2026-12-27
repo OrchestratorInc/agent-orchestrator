@@ -14,6 +14,7 @@ U
 }
 
 state_of() { echo "/tmp/ao-mobile-record-$(printf %s "$1" | shasum | cut -c1-12)"; }
+remote_of() { echo "/sdcard/$(basename "$1").mp4"; }
 absolute() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
 
 start() {
@@ -35,8 +36,7 @@ start() {
 			nohup xcrun simctl io "$device" recordVideo ${display[@]+"${display[@]}"} --codec=h264 --force "$state/raw.mp4" >"$state/log" 2>&1 </dev/null &
 		fi
 	else
-		adb -s "$device" shell rm -f /sdcard/ao-record.mp4
-		nohup adb -s "$device" shell screenrecord --bit-rate 12000000 /sdcard/ao-record.mp4 >"$state/log" 2>&1 </dev/null &
+		nohup adb -s "$device" shell screenrecord --bit-rate 12000000 "$(remote_of "$state")" >"$state/log" 2>&1 </dev/null &
 	fi
 	pid=$!
 	printf '%s\n' "$platform" "$device" "$pid" >"$state/info"
@@ -46,7 +46,7 @@ start() {
 }
 
 stop() {
-	local out state platform device pid
+	local out state platform device pid seconds
 	out=$(absolute "$1")
 	state=$(state_of "$out")
 	[ -f "$state/info" ] || { echo "Not recording $out" >&2; exit 1; }
@@ -54,18 +54,19 @@ stop() {
 	if [ "$platform" = ios ]; then
 		kill -INT "$pid" 2>/dev/null || true
 	else
-		adb -s "$device" shell pkill -INT screenrecord || true
+		adb -s "$device" shell pkill -INT -f "'^screenrecord .*$(remote_of "$state")'" || true
 	fi
-	for _ in $(seq 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+	for _ in $(seq 120); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+	if kill -0 "$pid" 2>/dev/null; then echo "The recorder is still running, so nothing was saved yet. Run stop again." >&2; exit 1; fi
 	if [ "$platform" = android ]; then
 		sleep 1
-		adb -s "$device" pull /sdcard/ao-record.mp4 "$state/raw.mp4" >/dev/null
-		adb -s "$device" shell rm -f /sdcard/ao-record.mp4
+		adb -s "$device" pull "$(remote_of "$state")" "$state/raw.mp4" >/dev/null
 	fi
-	ffmpeg -v error -y -i "$state/raw.mp4" -vf "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2" -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$out"
-	rm -rf "$state"
-	local seconds
+	ffmpeg -v error -y -i "$state/raw.mp4" -vf "fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2" -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$out" ||
+		{ echo "Could not convert the recording. The original is $state/raw.mp4" >&2; exit 1; }
 	seconds=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out" | cut -d. -f1)
+	if [ "$platform" = android ]; then adb -s "$device" shell rm -f "$(remote_of "$state")"; fi
+	rm -rf "$state"
 	case $seconds in '' | N/A) rm -f "$out"; echo "Nothing moved on screen, so the recording is empty" >&2; exit 1 ;; esac
 	echo "$out (${seconds}s)"
 }
