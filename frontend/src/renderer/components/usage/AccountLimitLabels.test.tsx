@@ -9,6 +9,8 @@ import { QuickAccountRow } from "../SessionQuickAccount";
 import { LimitMeters } from "../settings/AgentAccountsSection";
 
 const readings: Record<"local" | "cloud", AgentAccountLimitWindow[]> = { local: [], cloud: [] };
+const loaded = { isSuccess: true, isPending: false, fetchStatus: "idle" } as const;
+
 vi.mock("@tanstack/react-router", async (original) => ({ ...await original<typeof import("@tanstack/react-router")>(), useNavigate: () => vi.fn() }));
 vi.mock("../../hooks/useSessionInterfaceTransition", async (original) => ({
 	...await original<typeof import("../../hooks/useSessionInterfaceTransition")>(),
@@ -21,15 +23,15 @@ vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agen
 vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "owner" }));
 vi.mock("../../hooks/useAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useAgentAccounts")>(),
-	useAgentAccounts: () => ({ data: [{ id: "a", provider: "codex", email: "local@example.org", signedIn: true, limits: { windows: readings.local } }] }),
-	useSessionAgentAccounts: () => ({ data: { codex: "a" } }),
+	useAgentAccounts: () => ({ ...loaded, data: [{ id: "a", provider: "codex", email: "local@example.org", signedIn: true, limits: { windows: readings.local } }] }),
+	useSessionAgentAccounts: () => ({ ...loaded, data: { codex: "a" } }),
 	useAgentAccountLabel: () => vi.fn(),
 }));
 vi.mock("../../hooks/useCloudAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useCloudAgentAccounts")>(),
-	useCloudAgentAccounts: () => ({ data: [{ id: "a", agent: "codex", email: "cloud@example.org", validationState: "valid" }] }),
-	useCloudSessionAgentAccount: () => ({ data: { agent: "codex", accountId: "a" } }),
-	useCloudAgentAccountLimits: () => ({ data: [{ accountId: "a", windows: readings.cloud }] }),
+	useCloudAgentAccounts: () => ({ ...loaded, data: [{ id: "a", agent: "codex", email: "cloud@example.org", validationState: "valid" }] }),
+	useCloudSessionAgentAccount: () => ({ ...loaded, data: { agent: "codex", accountId: "a" } }),
+	useCloudAgentAccountLimits: () => ({ ...loaded, data: [{ accountId: "a", windows: readings.cloud }] }),
 }));
 
 function card(scope: "local" | "cloud") {

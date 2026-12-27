@@ -2,6 +2,7 @@ import { CancelledError, QueryClient, QueryClientProvider } from "@tanstack/reac
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { isExpectedSentryError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { UsageView } from "./UsageView";
@@ -52,7 +53,6 @@ vi.mock("../../hooks/useCloudAgentAccounts", async (original) => ({
 	useCloudAgentAccountLimits: () => ({ data: mocks.cloudLimits, dataUpdatedAt: mocks.dataUpdatedAt, isFetching: mocks.cloudLimits === undefined && !mocks.cloudError, error: mocks.cloudError }),
 	useCloudAgentAccountActions: () => ({ refreshLimits: mocks.cloudRefreshLimits }),
 }));
-vi.mock("./UsageLimits", () => ({ UsageLimits: () => <p>Limits content</p> }));
 vi.mock("../../hooks/useCloudTokenUsage", () => ({
 	useCloudTokenUsageAvailable: () => mocks.cloudAvailable,
 	useCloudTokenUsage: (days: number, offset: number, enabled: boolean) => {
@@ -73,10 +73,6 @@ vi.mock("../../hooks/useCloudDailyUsage", () => ({
 vi.mock("../../hooks/useCloudBilling", () => ({ cloudBillingQueryKey: ["cloud-billing"] }));
 vi.mock("./CloudPlanUsage", () => ({ CloudPlanUsage: () => <p>Plan usage content</p> }));
 vi.mock("./CloudTokenUsage", () => ({ CloudTokenUsage: () => <p>Cloud usage content</p> }));
-vi.mock("./CloudUsageLimits", async (original) => ({
-	...await original<typeof import("./CloudUsageLimits")>(),
-	CloudUsageLimits: () => <p>Cloud limits content</p>,
-}));
 
 function renderView(props: Parameters<typeof UsageView>[0] = {}, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return render(<QueryClientProvider client={client}><TooltipProvider><UsageView {...props} /></TooltipProvider></QueryClientProvider>);
@@ -115,7 +111,7 @@ describe("UsageView", () => {
 		const views = screen.getByRole("group", { name: "Usage view" });
 		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend"]);
 		expect(within(views).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
-		expect(screen.getByText("Limits content")).toBeInTheDocument();
+		expect(screen.getByText("No accounts report limits yet")).toBeInTheDocument();
 		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, false);
 		// Project and period only apply to spend; refresh stays for every view.
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
@@ -182,7 +178,7 @@ describe("UsageView", () => {
 		const cloudViews = screen.getByRole("group", { name: "Usage view" });
 		expect(within(cloudViews).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend"]);
 		expect(within(cloudViews).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
-		expect(screen.getByText("Cloud limits content")).toBeInTheDocument();
+		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
 		await user.click(within(cloudViews).getByRole("button", { name: "Spend" }));
 		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
 		expect(screen.getByText("Usage nudge content")).toBeInTheDocument();
@@ -202,8 +198,8 @@ describe("UsageView", () => {
 		mocks.cloudAvailable = true;
 		const user = userEvent.setup();
 		renderView();
-		expect(screen.getByText("Limits content")).toBeInTheDocument();
-		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		expect(screen.getByText("No accounts report limits yet")).toBeInTheDocument();
+		expect(screen.queryByText("No Cloud subscription logins")).not.toBeInTheDocument();
 		expect(mocks.cloudEnabled.every((enabled) => !enabled)).toBe(true);
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
 		expect(mocks.localRefresh).toHaveBeenCalledTimes(1);
@@ -224,9 +220,9 @@ describe("UsageView", () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(screen.getByText("Cloud limits content")).toBeInTheDocument();
+		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
-		expect(screen.queryByText("Limits content")).not.toBeInTheDocument();
+		expect(screen.queryByText("No accounts report limits yet")).not.toBeInTheDocument();
 		// Limits have no period.
 		expect(screen.queryByRole("button", { name: "Previous period" })).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -242,7 +238,7 @@ describe("UsageView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		expect(screen.getByText("Limits aren't available")).toBeInTheDocument();
-		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		expect(screen.queryByText("No Cloud subscription logins")).not.toBeInTheDocument();
 	});
 
 	it("offers only the AO Cloud view in Cloud when the control plane keeps no agent accounts", async () => {
@@ -290,7 +286,7 @@ describe("UsageView", () => {
 		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend", "Cloud plan"]);
 		await user.click(within(views).getByRole("button", { name: "Cloud plan" }));
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
-		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		expect(screen.queryByText("No Cloud subscription logins")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Local" }));
 		expect(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Limits" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.queryByText("Plan usage content")).not.toBeInTheDocument();
@@ -304,28 +300,28 @@ describe("UsageView", () => {
 		renderView();
 		const switchTo = (name: string) => user.click(screen.getByRole("button", { name }));
 		expect(screen.getByRole("status")).toHaveTextContent("Loading usage");
-		expect(screen.queryByText("Limits content")).not.toBeInTheDocument();
+		expect(screen.queryByText("No accounts report limits yet")).not.toBeInTheDocument();
 		await switchTo("Cloud");
 		expect(screen.getByRole("status")).toHaveTextContent("Loading usage");
-		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		expect(screen.queryByText("No Cloud subscription logins")).not.toBeInTheDocument();
 
 		mocks.localError = new Error("Local unavailable");
 		mocks.cloudError = new Error("Cloud unavailable");
 		await switchTo("Local");
 		expect(screen.getByRole("alert")).toHaveTextContent("Local unavailable");
-		expect(screen.queryByText("Limits content")).not.toBeInTheDocument();
+		expect(screen.queryByText("No accounts report limits yet")).not.toBeInTheDocument();
 		await switchTo("Cloud");
 		expect(screen.getByRole("alert")).toHaveTextContent("Cloud unavailable");
-		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		expect(screen.queryByText("No Cloud subscription logins")).not.toBeInTheDocument();
 
 		mocks.localAccounts = [];
 		mocks.cloudLimits = [];
 		await switchTo("Local");
 		expect(screen.getByRole("alert")).toHaveTextContent("Local unavailable");
-		expect(screen.getByText("Limits content")).toBeInTheDocument();
+		expect(screen.getByText("No accounts report limits yet")).toBeInTheDocument();
 		await switchTo("Cloud");
 		expect(screen.getByRole("alert")).toHaveTextContent("Cloud unavailable");
-		expect(screen.getByText("Cloud limits content")).toBeInTheDocument();
+		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
 
 		mocks.cloudError = null;
 		mocks.localError = null;
@@ -333,7 +329,27 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		await switchTo("Cloud");
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-		expect(screen.getByText("Cloud limits content")).toBeInTheDocument();
+		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
+	});
+
+	it("keeps loaded Cloud subscriptions visible if the first limits request fails", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json", email: "work@example.org" }];
+		mocks.cloudLimits = undefined;
+		mocks.cloudError = new Error("Limits unavailable");
+		renderView({ initialScope: "cloud" });
+		expect(screen.getByRole("alert")).toHaveTextContent("Limits unavailable");
+		expect(screen.getByText("work@example.org")).toBeInTheDocument();
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		expect(screen.queryByText("work@example.org")).not.toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		mocks.cloudError = null;
+		mocks.cloudLimits = [{ accountId: "work", windows: [{ label: "Weekly", usedPercent: 0 }] }];
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
 	});
 
 	it.each([
@@ -349,7 +365,8 @@ describe("UsageView", () => {
 		actions.Local.mockReturnValueOnce(reads.Local.promise);
 		actions.Cloud.mockReturnValueOnce(reads.Cloud.promise);
 		const user = userEvent.setup();
-		renderView({ initialScope: first === "Cloud" ? "cloud" : "local" });
+		const client = new QueryClient();
+		renderView({ initialScope: first === "Cloud" ? "cloud" : "local" }, client);
 		const refresh = screen.getByRole("button", { name: "Refresh" });
 		const select = (name: string) => user.click(screen.getByRole("button", { name }));
 		await user.click(refresh);
@@ -371,6 +388,8 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(useUiStore.getState().globalToasts).toEqual([]);
 
+		const failure = client.getMutationCache().find({ status: "error" });
+		expect(isExpectedSentryError(failure?.state.error)).toBe(true);
 		await select(failed);
 		expect(await screen.findByRole("alert")).toHaveTextContent(`${failed} read failed`);
 		expect(refresh).toBeEnabled();
@@ -597,6 +616,6 @@ describe("UsageView", () => {
 		await waitFor(() => expect(refresh).toBeEnabled());
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(useUiStore.getState().globalToasts).toEqual([]);
-		expect(screen.getByText(initialScope === "local" ? "Limits content" : "Cloud limits content")).toBeInTheDocument();
+		expect(screen.getByText(initialScope === "local" ? "No accounts report limits yet" : "No Cloud subscription logins")).toBeInTheDocument();
 	});
 });
