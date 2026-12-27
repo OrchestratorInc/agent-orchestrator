@@ -176,12 +176,20 @@ func TestSessionMoveEffortAfterLocalChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		created.Metadata.Effort = ""
+		if err := s.UpdateSession(ctx, created); err != nil {
+			t.Fatal(err)
+		}
+		inherited, ok, err := s.GetSession(ctx, created.ID)
+		if err != nil || !ok || inherited.MoveEffortOverride == nil || *inherited.MoveEffortOverride || inherited.Metadata.Effort != "" {
+			t.Fatalf("provider fallback changed inheritance, ok=%v err=%v", ok, err)
+		}
 		if viaChat {
 			if ok, err := s.UpdateSessionEffort(ctx, created.ID, ""); err != nil || !ok {
 				t.Fatalf("reset in chat: ok=%v err=%v", ok, err)
 			}
 		} else {
-			created.Metadata.Effort = ""
+			created.MoveEffortOverride = new(true)
 			if err := s.UpdateSession(ctx, created); err != nil {
 				t.Fatal(err)
 			}

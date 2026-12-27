@@ -58,7 +58,7 @@ UPDATE sessions SET
     provider_conversation_id = ?, controller_generation = ?, model = ?, effort = ?, updated_at = ?,
     move_effort_override = CASE
         WHEN harness <> ? THEN NULL
-        WHEN move_effort_override IS NOT NULL AND (effort <> ? OR ?) THEN TRUE
+        WHEN move_effort_override IS NOT NULL AND ? THEN TRUE
         ELSE move_effort_override END,
     is_pinned = ?, pinned_at = ?, auto_inject_review = ?, auto_inject_ci = ?,
     automation_launch_completed = ?

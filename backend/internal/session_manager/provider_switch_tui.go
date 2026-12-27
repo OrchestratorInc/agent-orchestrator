@@ -182,7 +182,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	md.Model, md.Effort = request.Model, request.Effort
 	if sameAgent {
 		targetLaunch = sourceLaunch
-		if source.MoveEffortOverride != nil && (explicitEffort || request.Effort != source.Metadata.Effort) {
+		if source.MoveEffortOverride != nil && explicitEffort {
 			targetRecord.MoveEffortOverride = new(true)
 		}
 	} else {
