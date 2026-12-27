@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { useCloudModelCatalog } from "./useCloudModelCatalog";
+import { useCloudAgentCatalogOptions, useCloudModelCatalog } from "./useCloudModelCatalog";
 import { invalidateProviderConnections, providerConnectionsKey, providerConnectionsQueryKey, useProviderConnections } from "./useProviderConnections";
 
 const cp = vi.hoisted(() => ({ userId: "a", baseUrl: "https://one.test", ready: true, client: { listUserProviderConnections: vi.fn(), listUserAgentModels: vi.fn() } }));
@@ -132,6 +132,36 @@ it("keeps the active account intact when a bound save completes after a renderer
 	expect(list).toHaveBeenCalledTimes(1);
 	expect(client.getQueryData(captured)).toBeUndefined();
 	expect(client.getQueryData(elsewhere)).toEqual(connections("other"));
+	page.unmount();
+	client.clear();
+});
+
+it.each([true, false])("withholds the previous list until picker discovery recovers (new default %s)", async (connected) => {
+	const lookup = Promise.withResolvers<never>();
+	const list = cp.client.listUserProviderConnections.mockReturnValueOnce(lookup.promise)
+		.mockResolvedValueOnce({ providerConnections: connected
+			? [{ id: "c", provider: "codex", label: "default", validationState: "valid", updatedAt: "t" }]
+			: [] });
+	const models = cp.client.listUserAgentModels.mockResolvedValue({ models: [{ id: "current", displayName: "Current" }] });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client.setQueryData(["cloud-agent-models", cp.baseUrl, cp.userId, "org", "codex", "", ""], {
+		models: [{ id: "previous", displayName: "Previous" }],
+	});
+	const page = renderHook(() => useQuery({ ...useCloudAgentCatalogOptions("org")("codex")!, enabled: true }), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	await act(async () => { await Promise.resolve(); });
+	expect(page.result.current.isPending).toBe(true);
+	expect(page.result.current.data).toBeUndefined();
+	await act(async () => lookup.reject(new Error("offline")));
+	await waitFor(() => expect(page.result.current.data?.refreshError).toBeTruthy());
+	expect(page.result.current.data?.models).toEqual([]);
+	expect(models).not.toHaveBeenCalled();
+	expect(list).toHaveBeenCalledOnce();
+	await act(async () => { await page.result.current.refetch(); });
+	await waitFor(() => expect(page.result.current.data?.models[0]?.id).toBe(connected ? "current" : "previous"));
+	expect(list).toHaveBeenCalledTimes(2);
+	expect(models).toHaveBeenCalledTimes(connected ? 1 : 0);
 	page.unmount();
 	client.clear();
 });

@@ -142,18 +142,36 @@ export function unavailableCloudModels(agent: string, catalog: CloudModelCatalog
  */
 export function useCloudAgentCatalogOptions(orgId: string | undefined) {
 	const { client, baseUrl, userId } = useCloudModelClient();
-	const connections = useProviderConnections();
+	const { data, isError, refetch } = useProviderConnections();
 	return useCallback((agent: string) => {
 		if (!orgId || !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent)) return undefined;
+		// Unknown credentials must never read a cached no-default list. Surface
+		// discovery failure through the picker's normal refreshError path. An
+		// explicit retry must resolve the shared binding before listing models.
+		if (!data) {
+			return {
+				queryKey: ["cloud-model-discovery", baseUrl, userId, isError],
+				queryFn: isError ? async (): Promise<CloudModelCatalog> => {
+					await refetch({ cancelRefetch: false });
+					return { models: [] };
+				} : skipToken,
+				initialData: isError ? { models: [] } : undefined,
+				staleTime: Infinity,
+				retry: false,
+				select: (catalog: CloudModelCatalog) => ({
+					...cloudCatalogAsAgentCatalog(agent, catalog),
+					refreshError: appI18n.t("settings.harness.models.loadFailed"),
+				}),
+			} as const;
+		}
 		return {
-			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(connections.data, agent) }),
-			...(connections.data === undefined ? { queryFn: skipToken } as const : {}),
+			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(data, agent) }),
 			select: (catalog: CloudModelCatalog) => {
 				const listed = cloudCatalogAsAgentCatalog(agent, catalog);
 				return { ...listed, models: [...listed.models, ...unavailableCloudModels(agent, catalog)] };
 			},
 		};
-	}, [baseUrl, client, connections.data, orgId, userId]);
+	}, [baseUrl, client, data, isError, orgId, refetch, userId]);
 }
 
 /**
