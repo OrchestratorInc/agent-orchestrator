@@ -135,7 +135,7 @@ import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiv
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useLatestCallback } from "../hooks/useStable";
 import { useNavigate } from "@tanstack/react-router";
-import { projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
+import { consumeInputReveal, projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
 import { getSessionRowIndicator } from "../lib/session-presentation";
 import { SessionStatusDot } from "./Sidebar";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
@@ -2109,6 +2109,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			selectShellTerminal(adoptedTarget);
 		}
 	}, [activeShellTerminalHandleId, selectShellTerminal, setActiveShellTerminal, shellTerminals, terminalTarget]);
+
+	const inputNotification = useRouterState({
+		select: (state) => state.location?.state.inputNotification,
+	});
+	useEffect(() => {
+		if (inputNotification?.sessionId !== uiSessionId || !consumeInputReveal(inputNotification.nonce)) return;
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		selectSessionTerminal();
+	}, [inputNotification, selectSessionTerminal, sessionId, uiSessionId]);
 
 	// If the pane is pointed at a shell that is not in THIS session's strip — e.g.
 	// after navigating to a different session whose globally-active shell belongs

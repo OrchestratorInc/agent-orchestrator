@@ -84,6 +84,19 @@ describe("a wake the user's message joined", () => {
 		expect(shown([...before, say("held", 4, "[digest] Merged.")], "completed")).toEqual(["wake-lead", "ask"]);
 	});
 
+	it("keeps what led to a question the wake itself asked once its answer joins", () => {
+		const question: ConversationActivity = { ...steer, id: "question", activityKind: "user_input", requestId: "q1", detail: {} };
+		const answer: ConversationActivity = { ...steer, id: "answer-q1", sequence: 4, detail: { ...steer.detail, clientMessageId: "input-answer:q1" } };
+		expect(shown([lead("wake"), say("why", 2, "Two ways to store this."), question, answer, say("after", 5, "Postgres it is.")])).toEqual(["wake-lead", "why", "question", "answer-q1", "after"]);
+		const older: ConversationActivity = { ...answer, id: "answer-q0", sequence: 6, detail: { ...steer.detail, clientMessageId: "input-answer:q0" } };
+		expect(shown([lead("wake"), say("why", 2, "Two ways to store this."), question, answer, say("after", 5, "Postgres it is."), older], "completed")).toEqual(["wake-lead", "why", "question", "answer-q1", "after", "answer-q0"]);
+	});
+
+	it("keeps what it said before an answer hidden when nothing followed", () => {
+		const answer: ConversationActivity = { ...steer, detail: { ...steer.detail, clientMessageId: "input-answer:q1" } };
+		expect(shown([lead("wake"), say("private", 2, "Noted the merge."), answer], "completed")).toEqual(["wake-lead", "ask"]);
+	});
+
 	it("keeps the wake hidden when an agent's message joined it", () => {
 		const agent = { ...steer, detail: { ...steer.detail, senderSessionId: "proj-7" } };
 		expect(shown([lead("wake"), agent, say("answer", 4, "Noted.")], "completed")).toEqual([]);

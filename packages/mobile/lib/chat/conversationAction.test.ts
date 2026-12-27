@@ -27,6 +27,8 @@ describe("mobile conversation action errors", () => {
 		expect(conversationErrorCode(error)).toBe("CHAT_STEER_UNSUPPORTED");
 		expect(conversationActionUnsupported("steer", conversationErrorCode(error))).toBe(true);
 		expect(conversationActionUnsupported("compact", conversationErrorCode(error))).toBe(false);
+		expect(conversationActionUnsupported("retry", "ROUTE_NOT_FOUND")).toBe(true);
+		expect(conversationActionUnsupported("retry", "CHAT_RETRY_TURN_NOT_FOUND")).toBe(false);
 	});
 
 	it("treats only the losing concurrent approval response as settled", async () => {

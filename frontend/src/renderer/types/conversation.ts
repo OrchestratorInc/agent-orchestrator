@@ -485,6 +485,7 @@ export interface CommandDetail {
 
 /** ACP form/URL elicitation projected into a durable AO activity. */
 export interface UserInputDetail {
+	inputAsync?: boolean;
 	inputMode?: "form" | "url";
 	message?: string;
 	schema?: {
@@ -1295,7 +1296,7 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
 
 /** An ask_user question: the daemon, not the turn that asked it, waits for the answer. */
 export function outlivesTurn(item: ConversationActivity): boolean {
-	return Boolean(item.requestId?.startsWith("ao-ask-"));
+	return item.detail?.inputAsync === true || Boolean(item.requestId?.startsWith("ao-ask-"));
 }
 
 /**

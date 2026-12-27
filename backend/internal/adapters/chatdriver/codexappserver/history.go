@@ -1,12 +1,14 @@
 package codexappserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -119,7 +121,7 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 	c.historyParentID = deref(resp.Thread.ForkedFromID)
 	c.mu.Unlock()
 	for _, turn := range resp.Thread.Turns {
-		state := turnStateFrom(string(turn.Status))
+		state := codexreader.TurnState(string(turn.Status))
 		if state == domain.TurnStateRunning || state == domain.TurnStateQueued {
 			return nil, errors.Errorf("%w: Codex turn %s is %s",
 				ports.ErrChatHistoryUnsettled, turn.ID, turn.Status)
@@ -138,7 +140,7 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 		}
 	}
 	for _, turn := range resp.Thread.Turns {
-		state := turnStateFrom(string(turn.Status))
+		state := codexreader.TurnState(string(turn.Status))
 
 		events = append(events, ports.ChatEvent{
 			Kind:            ports.ChatEventTurnStarted,
@@ -188,7 +190,7 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 			if err != nil {
 				return nil, errors.Errorf("encode history item %s: %w", itemID, err)
 			}
-			for eventIndex, event := range normalizeItem(params, true) {
+			for eventIndex, event := range codexreader.NormalizeItem(params, true) {
 				event, _ = citations.formatEvent(c.threadID, event)
 				event.ProviderEventID = historyEventID(
 					c.threadID, turn.ID, "item", eventItemID, string(event.Kind), fmt.Sprint(eventIndex))
@@ -203,7 +205,7 @@ func (c *conversation) ReadHistory(ctx context.Context) ([]ports.ChatEvent, erro
 			TurnState:       state,
 		}
 		if turn.Error != nil {
-			completed.Err = codexProviderFailure(*turn.Error)
+			completed.Err = codexreader.ProviderFailure(*turn.Error)
 		}
 		events = append(events, completed)
 	}
@@ -280,7 +282,7 @@ func historicalUserText(item codexproto.ThreadItem) string {
 					parts = append(parts, "[Skill]")
 				}
 			case codexproto.UserInputTypeMention:
-				mention := firstNonEmpty(deref(input.Name), deref(input.Path))
+				mention := cmp.Or(deref(input.Name), deref(input.Path))
 				if mention == "" {
 					parts = append(parts, "[Mention]")
 				} else {
@@ -451,4 +453,11 @@ func (c *conversation) DeleteFork(ctx context.Context, providerConversationID st
 		return nil
 	}
 	return err
+}
+
+func deref(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }

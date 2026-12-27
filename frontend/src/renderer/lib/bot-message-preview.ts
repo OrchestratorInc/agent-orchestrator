@@ -51,7 +51,8 @@ export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" |
 	}
 	const shownInWakes = new Map<string, ConversationItem>();
 	for (const [turnId, items] of wakes) {
-		for (const item of shownWakeItems(items, snapshot.turns.find((turn) => turn.id === turnId), daemonTurns)) shownInWakes.set(item.id, item);
+		const ended = snapshot.turns.find((turn) => turn.id === turnId && turn.state !== "running" && turn.state !== "queued");
+		for (const item of shownWakeItems(items, ended, daemonTurns)) shownInWakes.set(item.id, item);
 	}
 	const replaced = replacedBotNotices(snapshot.items);
 	const messages: PreviewableMessage[] = [];

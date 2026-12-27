@@ -1,11 +1,8 @@
-package codexappserver
+package codexreader
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -22,7 +19,7 @@ import (
 // the v2 item, in agentThreadId.
 //
 // The renderer groups a launch's steps by detail.parentProviderItemId and takes a
-// SubagentHandback step as the child's report (subagent-team.ts). subagentRouter
+// SubagentHandback step as the child's report (subagent-team.ts). Router
 // writes exactly that. The steps stay on the child's own turn, so that turn's
 // start and end settle them, and each says so (detail.childTurn) so the timeline
 // shows the turn on the subagent rather than as a turn of the parent's.
@@ -40,23 +37,12 @@ const subagentHandbackTool = "SubagentHandback"
 // short; past the cap, everything held goes out unfiled rather than piling up.
 const maxHeldSubagentEvents = 2000
 
-// After a live reattach, a thread no launch names may be a child whose launch went
-// out before the detach. Its launch chain is read back from the provider, at most
-// maxSubagentDepth launches up, for at most maxSubagentRecoveries threads, each
-// within subagentRecoveryWait. Recovery is best effort: a thread it cannot place
-// goes out unfiled, as any thread no launch names does.
-const (
-	maxSubagentDepth      = 8
-	maxSubagentRecoveries = 64
-	subagentRecoveryWait  = 10 * time.Second
-)
-
-func isSpawnAgent(it threadItem) bool {
+func isSpawnAgent(it ThreadItem) bool {
 	return it.Type == itemCollabAgentToolCall && deref(it.Tool) == codexSpawnTool
 }
 
 // isSubagentStart reports a v2 launch: the child exists and has a thread.
-func isSubagentStart(it threadItem) bool {
+func isSubagentStart(it ThreadItem) bool {
 	return it.Type == itemSubAgentActivity && it.Kind != nil &&
 		*it.Kind == codexproto.SubAgentActivityKindStarted && deref(it.AgentThreadID) != ""
 }
@@ -84,7 +70,7 @@ func spawnSummary(prompt string) string {
 
 // spawnDetail is the launch's payload. `background` says the launch settles as
 // soon as the child starts, so only the child's hand-back says it finished.
-func spawnDetail(it threadItem) []byte {
+func spawnDetail(it ThreadItem) []byte {
 	detail := map[string]any{
 		"providerToolName": codexSpawnTool,
 		"background":       true,
@@ -108,10 +94,10 @@ func spawnDetail(it threadItem) []byte {
 	return encodeDetail(detail)
 }
 
-// subagentRouter files each child thread's events under the launch that started
+// Router files each child thread's events under the launch that started
 // it. It only reads and rewrites events; it never drops a child's work, so a
 // thread it cannot place goes out exactly as it did before.
-type subagentRouter struct {
+type Router struct {
 	// scope turns a native item id into the projected one. The parent id inside a
 	// detail payload is not touched by the conversation's own event scoping.
 	scope func(string) string
@@ -145,8 +131,9 @@ type subagentRouter struct {
 	lastSaid map[string]string
 }
 
-func newSubagentRouter(scope func(string) string) *subagentRouter {
-	return &subagentRouter{
+// NewRouter files a subagent's events; scope makes an item id unique in the chat.
+func NewRouter(scope func(string) string) *Router {
+	return &Router{
 		scope:      scope,
 		inflight:   map[string]struct{}{},
 		launchOf:   map[string]string{},
@@ -159,9 +146,9 @@ func newSubagentRouter(scope func(string) string) *subagentRouter {
 	}
 }
 
-// observe records spawn calls. It runs before the notification's events are
+// Observe records spawn calls. It runs before the notification's events are
 // routed, so a launch is in flight before anything waits on it.
-func (r *subagentRouter) observe(n notification, root string) {
+func (r *Router) Observe(n Notification, root string) {
 	if n.Method == codexproto.MethodThreadStarted {
 		var started codexproto.ThreadStartedNotification
 		if json.Unmarshal(n.Params, &started) == nil && deref(started.Thread.ParentThreadID) != "" &&
@@ -177,13 +164,13 @@ func (r *subagentRouter) observe(n notification, root string) {
 	}
 	var p struct {
 		ThreadID string     `json:"threadId"`
-		Item     threadItem `json:"item"`
+		Item     ThreadItem `json:"item"`
 	}
 	r.root = root
 	if json.Unmarshal(n.Params, &p) != nil {
 		return
 	}
-	launch := p.Item.itemID()
+	launch := p.Item.ItemID()
 	if n.Method == codexproto.MethodItemStarted && isSpawnAgent(p.Item) && launch != "" {
 		if _, known := r.origin[launch]; !known {
 			r.origin[launch] = p.ThreadID
@@ -197,11 +184,11 @@ func (r *subagentRouter) observe(n notification, root string) {
 	r.place(p.ThreadID, p.Item, root)
 }
 
-// namedChildren is the child threads a launch item names: a completed spawn in
+// NamedChildren is the child threads a launch item names: a completed spawn in
 // receiverThreadIds, a v2 launch in agentThreadId as soon as the child exists.
-func namedChildren(it threadItem) []string {
+func NamedChildren(it ThreadItem) []string {
 	switch {
-	case it.itemID() == "":
+	case it.ItemID() == "":
 		return nil
 	case isSubagentStart(it):
 		return []string{deref(it.AgentThreadID)}
@@ -212,28 +199,32 @@ func namedChildren(it threadItem) []string {
 }
 
 // place records the child threads a launch item on thread names.
-func (r *subagentRouter) place(thread string, it threadItem, root string) {
-	for _, child := range namedChildren(it) {
+func (r *Router) place(thread string, it ThreadItem, root string) {
+	for _, child := range NamedChildren(it) {
 		if child != "" && child != root && child != thread {
-			r.placeChild(child, it.itemID(), thread)
+			r.placeChild(child, it.ItemID(), thread)
 		}
 	}
 }
 
-func (r *subagentRouter) placeChild(child, launch, thread string) {
+func (r *Router) placeChild(child, launch, thread string) {
 	if _, known := r.origin[launch]; !known {
 		r.origin[launch] = thread
 	}
 	r.launchOf[child] = launch
 }
 
-func (r *subagentRouter) placed(thread string) bool {
+// Launch is the item that started thread, or "" when none is known.
+func (r *Router) Launch(thread string) string { return r.launchOf[thread] }
+
+// Placed reports whether a launch names thread.
+func (r *Router) Placed(thread string) bool {
 	_, ok := r.launchOf[thread]
 	return ok
 }
 
-// placedThreads is a copy of the threads a launch names, for a reader off the pump.
-func (r *subagentRouter) placedThreads() map[string]bool {
+// PlacedThreads is a copy of the threads a launch names, for a reader off the pump.
+func (r *Router) PlacedThreads() map[string]bool {
 	placed := make(map[string]bool, len(r.launchOf))
 	for thread := range r.launchOf {
 		placed[thread] = true
@@ -241,147 +232,32 @@ func (r *subagentRouter) placedThreads() map[string]bool {
 	return placed
 }
 
-// subagentRecovery is what reading back one thread's launch chain found: for each
+// Recovery is what reading back one thread's launch chain found: for each
 // thread on the chain, the launch that named it and the thread it was made on.
-type subagentRecovery struct {
-	thread     string
-	placements []subagentPlacement
+type Recovery struct {
+	Thread     string
+	Placements []Placement
 }
 
-type subagentPlacement struct{ child, launch, parent string }
+// Placement is one launch on a read-back chain.
+type Placement struct{ Child, Launch, Parent string }
 
-// recover holds thread's events while its launch chain is read back.
-func (r *subagentRouter) recover(thread string) { r.recovering[thread] = true }
+// Recover holds thread's events while its launch chain is read back.
+func (r *Router) Recover(thread string) { r.recovering[thread] = true }
 
-// recovered places what a read-back found. A thread it could not place stops
+// Recovered places what a read-back found. A thread it could not place stops
 // waiting, and release() lets its events out as they were.
-func (r *subagentRouter) recovered(found subagentRecovery) {
-	for _, p := range found.placements {
-		if !r.placed(p.child) {
-			r.placeChild(p.child, p.launch, p.parent)
+func (r *Router) Recovered(found Recovery) {
+	for _, p := range found.Placements {
+		if !r.Placed(p.Child) {
+			r.placeChild(p.Child, p.Launch, p.Parent)
 		}
 	}
-	delete(r.recovering, found.thread)
+	delete(r.recovering, found.Thread)
 }
 
-// recoverLaunchChain reads back the launches that lead to thread, which spoke
-// after a live reattach with no launch naming it. A reconnect gets only what the
-// host buffered while AO was away, so a launch delivered before the detach never
-// comes again. It walks up the thread's ancestry to the root or to a thread already
-// placed, then down, taking from each parent the newest launch that named the
-// thread below. It runs off the pump, which holds the thread's events meanwhile,
-// and always answers, with whatever it found.
-func (c *conversation) recoverLaunchChain(thread string, placed map[string]bool, out chan<- subagentRecovery) {
-	found := subagentRecovery{thread: thread}
-	defer func() {
-		select {
-		case out <- found:
-		case <-c.pumpDone:
-		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), subagentRecoveryWait)
-	defer cancel()
-
-	chain := []string{thread}
-	for {
-		parent, err := c.parentThread(ctx, chain[len(chain)-1])
-		if err != nil {
-			c.log.Debug("codex subagent launch not recovered", "thread", thread, "error", err)
-			return
-		}
-		if parent == "" || len(chain) > maxSubagentDepth {
-			// Not a subagent, such as a provider-internal thread, or too deep to follow.
-			return
-		}
-		chain = append(chain, parent)
-		if parent == c.threadID || placed[parent] {
-			break
-		}
-	}
-	for i := len(chain) - 1; i > 0; i-- {
-		parent, child := chain[i], chain[i-1]
-		launch, err := c.launchNaming(ctx, parent, child)
-		if err != nil || launch == "" {
-			c.log.Debug("codex subagent launch not recovered", "thread", child, "parent", parent, "error", err)
-			return
-		}
-		found.placements = append(found.placements, subagentPlacement{child: child, launch: launch, parent: parent})
-	}
-}
-
-// parentThread is the thread that started thread, or "" for one no launch started.
-func (c *conversation) parentThread(ctx context.Context, thread string) (string, error) {
-	var resp codexproto.ThreadReadResponse
-	if err := c.conn.request(ctx, codexproto.MethodThreadRead, codexproto.ThreadReadParams{ThreadID: thread}, &resp); err != nil {
-		return "", err
-	}
-	return deref(resp.Thread.ParentThreadID), nil
-}
-
-// launchIndex is the newest launch on one parent thread naming each child, read
-// once. mu is held across the read, so recoveries that need the same parent wait
-// for that one read rather than each reading its whole history.
-type launchIndex struct {
-	mu       sync.Mutex
-	launches map[string]string
-}
-
-// launchNaming is the newest launch on parent that names child. The parent's
-// history is read once per reattach and shared by every child recovering under it;
-// a read that fails is not kept, so a later recovery reads again.
-func (c *conversation) launchNaming(ctx context.Context, parent, child string) (string, error) {
-	c.launchIndexMu.Lock()
-	if c.launchIndexes == nil {
-		c.launchIndexes = map[string]*launchIndex{}
-	}
-	index := c.launchIndexes[parent]
-	if index == nil {
-		index = &launchIndex{}
-		c.launchIndexes[parent] = index
-	}
-	c.launchIndexMu.Unlock()
-
-	index.mu.Lock()
-	defer index.mu.Unlock()
-	if index.launches == nil {
-		launches, err := c.readLaunches(ctx, parent)
-		if err != nil {
-			return "", err
-		}
-		index.launches = launches
-	}
-	return index.launches[child], nil
-}
-
-// readLaunches reads parent's history and indexes, for each child a launch named,
-// the newest launch that named it.
-func (c *conversation) readLaunches(ctx context.Context, parent string) (map[string]string, error) {
-	includeTurns := true
-	var resp struct {
-		Thread struct {
-			Turns []struct {
-				Items []threadItem `json:"items"`
-			} `json:"turns"`
-		} `json:"thread"`
-	}
-	if err := c.conn.request(ctx, codexproto.MethodThreadRead,
-		codexproto.ThreadReadParams{ThreadID: parent, IncludeTurns: &includeTurns}, &resp); err != nil {
-		return nil, err
-	}
-	launches := map[string]string{}
-	// Oldest first, so a later launch naming the same child replaces an earlier one.
-	for _, turn := range resp.Thread.Turns {
-		for _, it := range turn.Items {
-			for _, child := range namedChildren(it) {
-				launches[child] = it.itemID()
-			}
-		}
-	}
-	return launches, nil
-}
-
-// route returns what to emit for one event from thread.
-func (r *subagentRouter) route(root, thread string, ev ports.ChatEvent) []ports.ChatEvent {
+// Route returns what to emit for one event from thread.
+func (r *Router) Route(root, thread string, ev ports.ChatEvent) []ports.ChatEvent {
 	r.root = root
 	if thread == "" || thread == root {
 		if ev.Kind == ports.ChatEventTurnCompleted {
@@ -395,7 +271,7 @@ func (r *subagentRouter) route(root, thread string, ev ports.ChatEvent) []ports.
 	if r.settled(thread) {
 		if waiting {
 			// Keep the child's order: what it did first goes out first.
-			return append(r.release(), r.adopt(thread, ev)...)
+			return append(r.Release(), r.adopt(thread, ev)...)
 		}
 		return r.adopt(thread, ev)
 	}
@@ -404,7 +280,7 @@ func (r *subagentRouter) route(root, thread string, ev ports.ChatEvent) []ports.
 		return []ports.ChatEvent{ev}
 	}
 	if r.heldCount >= maxHeldSubagentEvents {
-		return append(r.flush(), ev)
+		return append(r.Flush(), ev)
 	}
 	if !waiting {
 		r.heldOrder = append(r.heldOrder, thread)
@@ -414,17 +290,17 @@ func (r *subagentRouter) route(root, thread string, ev ports.ChatEvent) []ports.
 	return nil
 }
 
-// replyChunk reports a piece of a child's reply as it streams. Its message's
+// ReplyChunk reports a piece of a child's reply as it streams. Its message's
 // completion restates the whole reply, so a chunk may be dropped under load like
 // an assistant delta, unlike tool output, which nothing restates.
-func (r *subagentRouter) replyChunk(ev ports.ChatEvent) bool {
+func (r *Router) ReplyChunk(ev ports.ChatEvent) bool {
 	return ev.Kind == ports.ChatEventActivityText && r.streaming[ev.ProviderItemID]
 }
 
 // claimable reports whether a launch may still name a thread that none has yet:
 // a spawn is in flight, Codex announced the thread as a child, or its launch is
 // being read back.
-func (r *subagentRouter) claimable(thread string) bool {
+func (r *Router) claimable(thread string) bool {
 	return len(r.inflight) > 0 || r.expected[thread] || r.recovering[thread]
 }
 
@@ -432,7 +308,7 @@ func (r *subagentRouter) claimable(thread string) bool {
 // thread, and that launch's chain reaches the root, so the launch it hangs from has
 // gone out first. A nested launch whose own thread is not placed yet waits for its
 // ancestor while anything could still place that thread.
-func (r *subagentRouter) settled(thread string) bool {
+func (r *Router) settled(thread string) bool {
 	launch, placed := r.launchOf[thread]
 	if !placed {
 		return false
@@ -454,9 +330,9 @@ func (r *subagentRouter) settled(thread string) bool {
 	return true
 }
 
-// release returns held events whose launch is now settled, filed under it. A
+// Release returns held events whose launch is now settled, filed under it. A
 // thread nothing can claim any more goes out as it was.
-func (r *subagentRouter) release() []ports.ChatEvent {
+func (r *Router) Release() []ports.ChatEvent {
 	var out []ports.ChatEvent
 	kept := r.heldOrder[:0]
 	for _, thread := range r.heldOrder {
@@ -480,8 +356,8 @@ func (r *subagentRouter) release() []ports.ChatEvent {
 	return out
 }
 
-// flush returns everything held, unfiled. Used when the stream ends or the cap is hit.
-func (r *subagentRouter) flush() []ports.ChatEvent {
+// Flush returns everything held, unfiled. Used when the stream ends or the cap is hit.
+func (r *Router) Flush() []ports.ChatEvent {
 	var out []ports.ChatEvent
 	for _, thread := range r.heldOrder {
 		out = append(out, r.held[thread]...)
@@ -498,7 +374,7 @@ func (r *subagentRouter) flush() []ports.ChatEvent {
 // settle its steps, so a parent that finishes first leaves a running child command
 // running, and a child that fails settles its own rows. The renderer files the steps
 // under the launch by their parent link, whichever turn they are in.
-func (r *subagentRouter) adopt(thread string, ev ports.ChatEvent) []ports.ChatEvent {
+func (r *Router) adopt(thread string, ev ports.ChatEvent) []ports.ChatEvent {
 	parent := r.scope(r.launchOf[thread])
 	switch ev.Kind {
 	case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted, ports.ChatEventPlanUpdated, ports.ChatEventError,
@@ -553,7 +429,7 @@ func (r *subagentRouter) adopt(thread string, ev ports.ChatEvent) []ports.ChatEv
 
 // handback is the child's report to its launch: its last message when its turn
 // ends, or why the turn did not finish.
-func (r *subagentRouter) handback(thread, parent string, ev ports.ChatEvent) ports.ChatEvent {
+func (r *Router) handback(thread, parent string, ev ports.ChatEvent) ports.ChatEvent {
 	message := r.lastSaid[thread]
 	delete(r.lastSaid, thread)
 	status := domain.ActivityStatusCompleted
