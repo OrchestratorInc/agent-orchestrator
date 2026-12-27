@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
+vi.mock("electron", () => ({ app: { getVersion: () => "0.16.2" }, ipcMain: { handle: vi.fn(), on: vi.fn() } }));
 const { tokenMock, credentialMock, deletedMock } = vi.hoisted(() => ({ tokenMock: vi.fn(), credentialMock: vi.fn(), deletedMock: vi.fn() }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: tokenMock, getCloudCredential: credentialMock, signOutDeletedCloudAccount: deletedMock }));
 
@@ -404,5 +404,21 @@ describe("requests on the connection that may send one twice", () => {
 		const error = await proxy.request({ ...base, method: "GET" }).catch((cause: unknown) => cause);
 		expect(error).toBeInstanceOf(ExpectedIpcError);
 		expect((error as Error).message).toBe("fetch failed");
+	});
+});
+
+describe("Cloud client identity", () => {
+	it("uses the running desktop version for JSON, binary and streaming requests", async () => {
+		const fetchImpl = vi.fn(async () => new Response("", { status: 200 }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as typeof fetch });
+		const init = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me", method: "GET", headers: { "x-ao-client": "mobile/9.9.9" } };
+		await proxy.request(init);
+		await proxy.requestBinary(init);
+		const sender = { id: 99, isDestroyed: () => false, send: vi.fn(), once: vi.fn() };
+		await proxy.openStream(sender, init);
+		for (const call of fetchImpl.mock.calls as unknown as [string, RequestInit][]) {
+			expect(new Headers(call[1].headers).get("x-ao-client")).toBe("desktop/0.16.2");
+		}
+		expect(fetchImpl.mock.calls.length).toBe(3);
 	});
 });
