@@ -368,15 +368,16 @@ const MarkdownImage = memo(function MarkdownImage({ alt, url, selectionColor, sh
 	const { selectable, openMenu } = useBubbleText();
 	const [failed, setFailed] = useState(false);
 	const source = resolve ? resolve(url) : { uri: url };
+	const available = Boolean(source);
 	const thumbnail = useContext(ThumbnailImages);
 	const [displayed, setDisplayed] = useState(false);
 	useEffect(() => {
 		if (!thumbnail) return;
-		if (failed || !source) return thumbnail.failed();
+		if (failed || !available) return thumbnail.failed();
 		if (displayed) return;
 		thumbnail.pending++;
 		return () => { thumbnail.pending--; thumbnail.ready(); };
-	}, [thumbnail, displayed, failed, source?.uri]);
+	}, [thumbnail, displayed, failed, available]);
 	if (failed || !source) return <Text {...menuAccessibility(openMenu)} selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageFallback}>Image unavailable: {alt || url}</Text>;
 	const trimmedUrl = url.trim();
 	const cachePolicy = thumbnail ? "none" : /^data:/i.test(trimmedUrl) ? "memory"

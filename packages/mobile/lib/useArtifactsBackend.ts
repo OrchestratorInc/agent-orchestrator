@@ -41,13 +41,13 @@ export function useArtifactsBackend(sessionId: string): { backend: ArtifactsBack
 	const signedIn = status === "ready";
 	const credential = useLastVerifiedConfig(config, machine)?.password;
 	const daemon = useMemo(
-		() => held ? withVerifiedShareLinks(held, () => signedIn ? readShareList(client) : Promise.resolve(null)) : null,
-		[client, held, signedIn, credential, currentHostId],
+		() => held && credential !== undefined ? withVerifiedShareLinks(held, () => signedIn ? readShareList(client) : Promise.resolve(null)) : null,
+		[client, held, signedIn, credential],
 	);
 	const { root, renew } = access;
 	const remote = useMemo(
 		() => cloud && orgId && root ? cloudArtifactsBackend({ client, orgId, sessionId, root, canChange, renew }) : null,
-		[canChange, client, cloud, orgId, renew, root, sessionId, me?.user.id],
+		[canChange, client, cloud, orgId, renew, root, sessionId],
 	);
 	const unavailable = !cloud ? undefined
 		: status === "signed-out" ? "Sign in to Orchestrator Cloud in Settings to see these files."
