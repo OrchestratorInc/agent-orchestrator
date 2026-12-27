@@ -78,6 +78,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 	id := cfg.NativeSessionID
 	if id == "" {
+		id = unusedLaunchID(ctx, cfg)
+	}
+	if id == "" {
 		id = uuid.NewString()
 	}
 	if !safeID.MatchString(id) {
@@ -216,6 +219,19 @@ func (p *Plugin) command(ctx context.Context, dataDir, id string, mode ports.Per
 type sessionLocator struct {
 	NativeSessionID string `json:"nativeSessionId"`
 	Workspace       string `json:"workspace"`
+}
+
+// unusedLaunchID returns the recorded id when no conversation was saved under it,
+// so a relaunch that fails to start still matches the session's stored id.
+func unusedLaunchID(ctx context.Context, cfg ports.LaunchConfig) string {
+	loc, err := readLocator(ctx, cfg.DataDir, cfg.SessionID)
+	if err != nil || loc.Workspace != filepath.Clean(cfg.WorkspacePath) {
+		return ""
+	}
+	if err := validateCheckpoint(ctx, cfg.DataDir, loc.NativeSessionID); !errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	return loc.NativeSessionID
 }
 
 // NativeConversationExists reports whether Strands saved a conversation under id.

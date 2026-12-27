@@ -160,6 +160,11 @@ func TestRestoreRequiresExactNativeCheckpointAndReappliesInstructions(t *testing
 	if _, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, "native-1", nil); err == nil {
 		t.Fatal("unknown data dir reported as missing history")
 	}
+	fresh := cfg
+	fresh.NativeSessionID = ""
+	if cmd, err := p.GetLaunchCommand(context.Background(), fresh); err != nil || argValue(cmd, "--session-id") != "native-1" {
+		t.Fatalf("a fresh start that may fail must keep the recorded id: %v %v", cmd, err)
+	}
 	path := checkpointPath(cfg.DataDir, "native-1")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -184,6 +189,9 @@ func TestRestoreRequiresExactNativeCheckpointAndReappliesInstructions(t *testing
 	restore.Session.WorkspacePath = t.TempDir()
 	if _, ok, err := p.GetRestoreCommand(context.Background(), restore); err == nil || ok {
 		t.Fatal("workspace mismatch accepted")
+	}
+	if cmd, err := p.GetLaunchCommand(context.Background(), fresh); err != nil || argValue(cmd, "--session-id") == "native-1" {
+		t.Fatalf("a fresh start must not reopen a saved conversation: %v %v", cmd, err)
 	}
 }
 
