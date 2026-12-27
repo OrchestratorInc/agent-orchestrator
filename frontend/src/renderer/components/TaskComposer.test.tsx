@@ -1628,6 +1628,18 @@ describe("TaskComposer", () => {
 		for (const control of modelControls) expect(control).toBeEnabled();
 	});
 
+	it("can remove a task image before it has been read without adding it back on completion", async () => {
+		const { container } = render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		const input = container.querySelector('input[type="file"]')!;
+		const file = new File(["grid"], "grid.png", { type: "image/png" });
+		fireEvent.change(input, { target: { files: [file] } });
+		const remove = screen.getByRole("button", { name: /Remove.*grid.png/ });
+		expect(remove.closest("li")!.querySelector("img")!.src).toMatch(/^blob:/);
+		fireEvent.click(remove);
+		await waitForTaskReady();
+		await waitFor(() => expect(screen.queryByRole("button", { name: /Remove.*grid.png/ })).toBeNull());
+	});
+
 	it("attaches a selected file and sends it in the delegate body", async () => {
 		h.post.mockResolvedValueOnce({ data: { workerId: "sess-1" } });
 

@@ -1496,7 +1496,7 @@ export const ChatComposer = memo(function ChatComposer({
 		maxAttachmentBytes: cloudAttachments?.maxBytes,
 		prepareEach: Boolean(cloudAttachments),
 	});
-	const { pendingAttachments } = fileAttachments;
+	const { pendingAttachments, previewUrls } = fileAttachments;
 	const fileAttachmentsRef = useRef(fileAttachments);
 	fileAttachmentsRef.current = fileAttachments;
 	const draftScopeRef = useRef(draftScope);
@@ -1850,15 +1850,22 @@ export const ChatComposer = memo(function ChatComposer({
 			const path = "stagedPath" in file ? file.stagedPath : "path" in file ? file.path : undefined;
 			// A cloud file's reference is no daemon path: it previews from its bytes
 			// while they are in memory, else as a file.
-			const preview = file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
+			const preview = ("file" in file && file.file ? previewUrls.get(file.file) : undefined) ?? file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined);
 			// A file the app can show previews from the staged copy once the picked file is gone.
 			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && (attachmentPreviewKind(file.name) ?? attachmentPreviewKind(path))
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
 			return { file, path, preview, mediaUrl };
 		}),
-		[assetOrigin, fileAttachments.attachments, stripConcealed, previewSessionId, visibleRetainedAttachments],
+		[assetOrigin, fileAttachments.attachments, previewUrls, stripConcealed, previewSessionId, visibleRetainedAttachments],
 	);
+	const batches = new Set(pendingAttachments.map(({ batchIds }) => batchIds));
+	const pendingOrder = new Map([...batches].flat().map((id, index) => [id, index]));
+	const position = (id: string) => pendingOrder.get(id) ?? -1;
+	const stripItems = [
+		...stripAttachments,
+		...pendingAttachments.map((file) => ({ file, pending: true })),
+	].sort((a, b) => position(a.file.id) - position(b.file.id));
 	// An attached artifact opens where the chat opens its own: in this session's panel,
 	// or, from another session, by its link, as an artifact link in a message does.
 	const chipSources = useContext(ComposerChipSourcesContext);
@@ -3305,7 +3312,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// that fails to stage does; its error says which.
 		if (pendingArtifactReads.current.size > 0 && (await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
 		if (fileAttachments.hasPendingWork()) {
-			const files = [...fileAttachments.attachments, ...fileAttachments.pendingAttachments];
+			const files = [...fileAttachments.attachments, ...pendingAttachments].sort((a, b) => position(a.id) - position(b.id));
 			if (onPrepareSend && draftScope && !recoveringDelivery && !savingQueuedEdit && contextReferences.length === 0) {
 				const id = crypto.randomUUID();
 				const drop = onPrepareSend(id, { text: body, files, mentions: sendMentions, steer: Boolean(forceSteer) });
@@ -4550,7 +4557,41 @@ export const ChatComposer = memo(function ChatComposer({
 						{(staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 ? (
 							<MediaGalleryProvider>
 								<ul className="contents" aria-label="Attached files">
-								{stripAttachments.map(({ file, path, preview, mediaUrl }) => {
+								{stripItems.map((item) => {
+									if ("pending" in item) {
+										const { file } = item;
+										const statusLabel = `Attaching ${file.name}`;
+										const cancelLabel = `Cancel attaching ${file.name}`;
+										const onCancel = () => {
+											const upload = textPasteUploads.current.get(file.id);
+											if (upload) upload.cancelled = true;
+											fileAttachments.cancelPending(file.id);
+											artifactAttachmentRows.delete(file.id);
+											editor.current?.focus();
+										};
+										const artifact = artifactAttachmentRows.get(file.id);
+										if (artifact) {
+											return (
+												<ComposerArtifactTile key={file.id} row={artifact} name={artifactTitle(file.name)} status={statusLabel}>
+													<ComposerTileRemove label={cancelLabel} onRemove={onCancel} />
+												</ComposerArtifactTile>
+											);
+										}
+										return (
+											<ComposerPendingTile
+												key={file.id}
+												name={file.name}
+												mimeType={file.mimeType}
+												file={file.file}
+												imageSrc={file.file && previewUrls.get(file.file)}
+												statusLabel={statusLabel}
+												cancelLabel={cancelLabel}
+												onCancel={onCancel}
+												onOpenFile={setOpenedFile}
+											/>
+										);
+									}
+									const { file, path, preview, mediaUrl } = item;
 									const bytes = "bytes" in file ? file.bytes : undefined;
 									const removeLabel = `Remove ${file.name}`;
 									const removeDisabled = controlsDisabled || queuedEditRecovery || draftMutationPending;
@@ -4587,38 +4628,6 @@ export const ChatComposer = memo(function ChatComposer({
 											removeDisabled={removeDisabled}
 											removeBusy={removeBusy}
 											onRemove={onRemove}
-											onOpenFile={setOpenedFile}
-										/>
-									);
-								})}
-								{/* Removing a file while it attaches cancels it. */}
-								{pendingAttachments.map((file) => {
-									const statusLabel = `Attaching ${file.name}`;
-									const cancelLabel = `Cancel attaching ${file.name}`;
-									const onCancel = () => {
-										const upload = textPasteUploads.current.get(file.id);
-										if (upload) upload.cancelled = true;
-										fileAttachments.cancelPending(file.id);
-										artifactAttachmentRows.delete(file.id);
-										editor.current?.focus();
-									};
-									const artifact = artifactAttachmentRows.get(file.id);
-									if (artifact) {
-										return (
-											<ComposerArtifactTile key={file.id} row={artifact} name={artifactTitle(file.name)} status={statusLabel}>
-												<ComposerTileRemove label={cancelLabel} onRemove={onCancel} />
-											</ComposerArtifactTile>
-										);
-									}
-									return (
-										<ComposerPendingTile
-											key={file.id}
-											name={file.name}
-											mimeType={file.mimeType}
-											file={file.file}
-											statusLabel={statusLabel}
-											cancelLabel={cancelLabel}
-											onCancel={onCancel}
 											onOpenFile={setOpenedFile}
 										/>
 									);

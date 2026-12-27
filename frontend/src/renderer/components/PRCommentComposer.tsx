@@ -1,3 +1,4 @@
+import { useLocalImageUrls } from "../hooks/useLocalImageUrls";
 import { Paperclip } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +13,7 @@ export const PR_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const PR_ATTACHMENTS_TOTAL_MAX_BYTES = 25 * 1024 * 1024;
 /** What the file picker offers; the daemon checks the bytes again. */
 const PR_ATTACHMENT_ACCEPT = "image/png,image/jpeg,image/gif,image/webp,video/mp4,video/quicktime,video/webm,application/pdf,text/plain,application/json,text/csv,application/zip,.log,.txt,.csv,.json,.zip,.mov";
+const commentImage = (file: File) => /^image\/(png|jpeg|gif|webp)$/.test(file.type);
 
 type Edit = { text: string; selectionStart: number; selectionEnd: number };
 
@@ -117,6 +119,8 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 	useEffect(() => { draftRef.current?.(value); }, [value]);
 	// The files the text links, by the number in their link.
 	const [files, setFiles] = useState<ReadonlyMap<number, File>>(() => new Map());
+	const images = attachments && files.size ? linkedAttachments(value, files).files.filter(commentImage) : [];
+	const { urls: previews, startPreviews } = useLocalImageUrls(images);
 	const nextFile = useRef(0);
 	const [uploadError, setUploadError] = useState<string | null>(null);
 	const [dragging, setDragging] = useState(false);
@@ -183,6 +187,7 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 			accepted.push(file);
 		}
 		if (accepted.length === 0) return;
+		startPreviews(accepted.filter(commentImage));
 		const numbered = accepted.map((file) => [nextFile.current++, file] as const);
 		setFiles((current) => new Map([...current, ...numbered]));
 		const links = numbered.map(([index, file]) => `${file.type.startsWith("image/") ? "!" : ""}[${linkLabel(file.name)}](attachment:${index})`);
@@ -273,6 +278,14 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 			>
 				{avatar}
 				<div className="flex min-w-0 flex-1 flex-col gap-2">
+					{images.length > 0 ? (
+						<div className="flex flex-wrap gap-2">
+							{images.map((file) => {
+								const src = previews.get(file);
+								return src ? <img key={src} src={src} alt={file.name} className="size-14 rounded-lg object-cover" /> : null;
+							})}
+						</div>
+					) : null}
 					<textarea
 						aria-label={placeholder}
 						// Grows with what is written, up to a cap, then scrolls.

@@ -87,8 +87,11 @@ describe("PRCommentComposer", () => {
 		await userEvent.upload(screen.getByTestId("pr-comment-file"), [one, two, log]);
 		await waitFor(() => expect(box.value).toBe("![one.png](attachment:0)\n![two.png](attachment:1)\n[run.log](attachment:2)\n"));
 
+		expect(screen.getByAltText("one.png")).toHaveAttribute("src", expect.stringMatching(/^blob:/));
 		// The first link is deleted and the log is linked before the second image.
 		fireEvent.change(box, { target: { value: "Log: [run.log](attachment:2), then ![two.png](attachment:1)" } });
+		expect(screen.queryByAltText("one.png")).toBeNull();
+		expect(screen.getByAltText("two.png")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Comment" }));
 		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("Log: [run.log](attachment:0), then ![two.png](attachment:1)", [log, two]));
 	});

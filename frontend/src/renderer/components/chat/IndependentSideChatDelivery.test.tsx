@@ -505,8 +505,8 @@ const panelSides = ["side", "other"].map((id, index) => ({
 	updatedAt: "2026-01-01T00:00:00Z",
 }));
 
-function SidePanelHarness() {
-	const chat = useIndependentSideChats("session", [], [], async () => [], false);
+function SidePanelHarness({ stage = async () => [] }: { stage?: () => Promise<string[]> }) {
+	const chat = useIndependentSideChats("session", [], [], stage, false);
 	useEffect(() => {
 		chat.show("side");
 	}, []);
@@ -552,6 +552,25 @@ describe("side panel navigation and recovery", () => {
 		put.mockResolvedValue({});
 		post.mockResolvedValue({ data: { side: panelSides[0] } });
 		remove.mockResolvedValue({});
+	});
+
+	it("previews side images during staging and excludes a removed one from the draft when the batch lands", async () => {
+		let finish!: (paths: string[]) => void;
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { finish = resolve; }));
+		const { container } = render(<SidePanelHarness stage={stage} />);
+		await screen.findByLabelText("Side chat question");
+		const files = ["a.png", "b.png"].map(name => new File(["image"], name, { type: "image/png" }));
+		fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } });
+		const preview = screen.getByLabelText("Remove b.png").closest("li")!.querySelector("img")!.src;
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		fireEvent.click(screen.getByLabelText("Remove a.png"));
+		await act(async () => finish(["/scratch/a.png", "/scratch/b.png"]));
+		expect(screen.queryByLabelText("Remove a.png")).toBeNull();
+		expect(screen.getByLabelText("Remove b.png").closest("li")!.querySelector("img")!.src).toBe(preview);
+		await waitFor(() => expect(put.mock.calls.some(([, options]) => {
+			const draft = JSON.parse(options.body.contentJson);
+			return draft.attachments.length === 1 && draft.attachments[0].path === "/scratch/b.png";
+		})).toBe(true));
 	});
 
 	it.each([

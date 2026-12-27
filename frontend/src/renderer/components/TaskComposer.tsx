@@ -8,7 +8,7 @@ import {
 	type TaskComposerModelControl,
 	type TaskComposerModelCatalog,
 } from "@aoagents/product-ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
@@ -409,6 +409,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const requestRef = useRef<{ payload: string; id: string } | undefined>(undefined);
 	const {
 		attachments,
+		pendingAttachments,
+		previewUrls,
+		cancelPending,
 		error: attachmentError,
 		addFiles,
 		remove: removeAttachment,
@@ -422,6 +425,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// project keeps the existing daemon flow untouched.
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
+	const attachmentOwner = JSON.stringify([hostId, cloudBaseUrl, cloudUserId, cloudOrg?.id]);
+	const previousOwner = useRef(attachmentOwner);
+	useLayoutEffect(() => {
+		if (previousOwner.current === attachmentOwner) return;
+		previousOwner.current = attachmentOwner;
+		clearAttachments();
+	}, [attachmentOwner, clearAttachments]);
 	// The org's billing as the app reads it, watched (not fetched) so the free
 	// hour's trial button follows a refetch.
 	const cloudBillingCache = useQuery<CloudCpBillingSummary>({
@@ -2212,10 +2222,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 			},
 		},
 		attachments: {
-			items: attachments.map(({ id, name, dataUrl }) => ({ id, name, previewUrl: dataUrl })),
+			items: [
+				...attachments.map(({ id, name, dataUrl, file }) => ({ id, name, previewUrl: (file && previewUrls.get(file)) ?? dataUrl })),
+				...pendingAttachments.flatMap(({ id, name, file }) => {
+					const previewUrl = file && previewUrls.get(file);
+					return previewUrl ? [{ id, name, previewUrl }] : [];
+				}),
+			],
 			error: attachmentError,
 			onAddFiles: (files: File[]) => void addFiles(files),
-			onRemove: removeAttachment,
+			onRemove: (id: string) => pendingAttachments.some((item) => item.id === id) ? cancelPending(id) : removeAttachment(id),
 		},
 		showEffort,
 		chatModels,

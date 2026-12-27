@@ -345,11 +345,43 @@ describe("useFileAttachments", () => {
 		expect(staleRemount.result.current.preparing).toBe(false);
 	});
 
+	it("releases a pending preview on a draft switch and ignores its late upload", async () => {
+		const revoke = vi.spyOn(URL, "revokeObjectURL");
+		let finish!: () => void;
+		const prepareAttachments = (files: FileAttachment[]) => new Promise<FileAttachment[]>(resolve => {
+			finish = () => resolve(files);
+		});
+		const photo = file("pending.png", 8, "image/png");
+		const view = renderHook((initialKey) => useFileAttachments({ initialKey, prepareAttachments }), { initialProps: "preview-a" });
+		try {
+			let ready!: Promise<FileAttachment[]>;
+			act(() => { ready = view.result.current.addFiles([photo]); });
+			const url = view.result.current.previewUrls.get(photo);
+			expect(url).toMatch(/^blob:/);
+			await waitFor(() => expect(finish).toBeDefined());
+			view.rerender("preview-b");
+			expect(revoke).toHaveBeenCalledWith(url);
+			expect(view.result.current.previewUrls.size).toBe(0);
+			await act(async () => { finish(); await ready; });
+			expect(view.result.current.attachments).toEqual([]);
+			expect(view.result.current.pendingAttachments).toEqual([]);
+		} finally {
+			revoke.mockRestore();
+			view.unmount();
+		}
+	});
+
 	it("rejects unsupported SVG files with inline feedback", async () => {
 		const { result } = renderHook(() => useFileAttachments());
-		await act(async () => {
-			await result.current.addFiles([file("vector.svg", 8, "image/svg+xml")]);
-		});
+		const create = vi.spyOn(URL, "createObjectURL");
+		try {
+			await act(async () => {
+				await result.current.addFiles([file("vector.svg", 8, "image/svg+xml")]);
+			});
+			expect(create).not.toHaveBeenCalled();
+		} finally {
+			create.mockRestore();
+		}
 		expect(result.current.attachments).toHaveLength(0);
 		expect(result.current.error).toMatch(/svg/i);
 	});
@@ -378,6 +410,8 @@ describe("useFileAttachments", () => {
 	it("previews an image too large to read from the file on disk", async () => {
 		const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
 		const originalCreate = URL.createObjectURL;
+		const originalRevoke = URL.revokeObjectURL;
+		URL.revokeObjectURL = vi.fn();
 		URL.createObjectURL = vi.fn(() => "blob:app/photo");
 		const photo = file("photo.png", 8, "image/png");
 		Object.defineProperty(photo, "size", { value: INLINE_ATTACHMENT_BYTES + 1 });
@@ -386,12 +420,17 @@ describe("useFileAttachments", () => {
 			await act(async () => {
 				await result.current.addFiles([photo]);
 			});
-			expect(result.current.attachments[0]).toMatchObject({ name: "photo.png", dataUrl: "blob:app/photo", file: photo });
+			expect(result.current.attachments[0]).toMatchObject({ name: "photo.png", file: photo });
+			expect(result.current.attachments[0]?.dataUrl).toBeUndefined();
+			expect(result.current.previewUrls.get(photo)).toBe("blob:app/photo");
 			expect(result.current.attachments[0]?.data).toBeUndefined();
 			expect(URL.createObjectURL).toHaveBeenCalledWith(photo);
+			act(() => result.current.clear());
+			expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:app/photo");
 			expect(read).not.toHaveBeenCalled();
 		} finally {
 			URL.createObjectURL = originalCreate;
+			URL.revokeObjectURL = originalRevoke;
 			read.mockRestore();
 		}
 	});

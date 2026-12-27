@@ -1,3 +1,4 @@
+import { useLocalImageUrls } from "../../hooks/useLocalImageUrls";
 import { useLatestCallback } from "../../hooks/useStable";
 import type { SideChatTabs } from "../../lib/side-chats";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
@@ -54,6 +55,8 @@ const sideChatRenameKey = (sessionId: string, sideId: string) => `side-chat:${se
 
 type Side = components["schemas"]["SideConversation"];
 type Snapshot = SideChatSnapshot;
+type SideFile = { sideId: string; file: File; controller: AbortController };
+const sideImage = (file: File) => /^image\/(png|jpeg|gif|webp)$/i.test(file.type);
 
 async function settleRequest(answer: Promise<SideChatResult<unknown>>): Promise<SideChatResult<unknown>> {
 	const result = await answer;
@@ -88,6 +91,7 @@ export function SideComposer({
 	onInterrupt,
 	onAttach,
 	files,
+	stagedFiles = [],
 	onRemoveFile,
 	ready,
 	running,
@@ -119,6 +123,7 @@ export function SideComposer({
 	onInterrupt: () => void;
 	onAttach: (files: File[]) => void;
 	files: File[];
+	stagedFiles?: { path: string; file: File }[];
 	onRemoveFile: (index: number) => void;
 	ready: boolean;
 	running: boolean;
@@ -147,6 +152,12 @@ export function SideComposer({
 	configOptions?: ChatConfigOption[];
 }) {
 	const { t } = useTranslation();
+	const { urls: previews, startPreviews } = useLocalImageUrls([...files, ...stagedFiles.map(({ file }) => file)].filter(sideImage));
+	const attach = (picked: File[]) => {
+		startPreviews(picked.filter(sideImage));
+		onAttach(picked);
+	};
+	const stagedPreviews = new Map(stagedFiles.map(({ file, path }) => [path, previews.get(file)]));
 	const unified = Boolean(agentSwitch && models.length > 0);
 	const choices = useMemo(
 		() => unified ? sideChatChoices(models, harness, configOptions, { model: side.model, effort: side.effort }) : { models },
@@ -230,7 +241,7 @@ export function SideComposer({
 		!sending &&
 		!deliveryPending &&
 		!dictating &&
-		Boolean(draft.text.trim() || files.length || draft.attachments.length || draft.references.length);
+		Boolean(draft.text.trim() || draft.attachments.length || draft.references.length);
 	return (
 		<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 			<div className="mx-auto w-full max-w-3xl">
@@ -278,6 +289,9 @@ export function SideComposer({
 											key={file.id}
 											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-caption"
 										>
+											{stagedPreviews.get(file.path) ? (
+												<img src={stagedPreviews.get(file.path)} alt="" className="size-10 rounded-md object-cover" />
+											) : null}
 											<AttachmentPreviewButton path={file.path} name={file.name} mimeType={file.mimeType} source={attachmentSource} />
 											<Button
 												type="button"
@@ -300,6 +314,10 @@ export function SideComposer({
 											key={`${file.name}-${index}`}
 											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-caption"
 										>
+											<span role="status" aria-label={t("terminal.drop.attachingOne", { name: file.name })} className="relative">
+												{previews.has(file) ? <img src={previews.get(file)} alt="" className="size-10 rounded-md object-cover" /> : null}
+												<Loader2 aria-hidden="true" className="absolute bottom-0 left-0 size-icon-xs rounded-full bg-background motion-safe:animate-spin" />
+											</span>
 											<span className="max-w-[120px] truncate" title={file.name}>
 												{file.name}
 											</span>
@@ -386,7 +404,7 @@ export function SideComposer({
 								ready &&
 								!sending &&
 								!deliveryPending &&
-								(next.text.trim() || files.length || draft.attachments.length || draft.references.length)
+								(next.text.trim() || draft.attachments.length || draft.references.length)
 							)
 								submit(next.text);
 							return true;
@@ -415,7 +433,7 @@ export function SideComposer({
 							if (textAsFile) pasted.push(new globalThis.File([text], pastedTextFileName(text, [...draft.attachments.map((file) => file.name), ...files.map((file) => file.name), ...pasted.map((file) => file.name)]), { type: "text/plain" }));
 							else if (pasted.length === 0) return;
 							if (text === "" || textAsFile) event.preventDefault();
-							onAttach(pasted);
+							attach(pasted);
 						}}
 					/>
 					{dictation.error ? (
@@ -435,7 +453,7 @@ export function SideComposer({
 								multiple
 								hidden
 								onChange={(event) => {
-									onAttach(Array.from(event.target.files ?? []));
+									attach(Array.from(event.target.files ?? []));
 									event.target.value = "";
 								}}
 							/>
@@ -631,6 +649,7 @@ export function useIndependentSideChats(
 	const editedDraftText = useRef(new Set<string>());
 	const recreations = useRef(new Map<string, Promise<void>>());
 	const [, setRecreationRevision] = useState(0);
+	const [pendingImages, setPendingImages] = useState<SideFile[]>([]);
 	const [attachments, setAttachments] = useState<Record<string, { path: string; file: File }[]>>({});
 	const [localEchos, setLocalEchos] = useState<Record<string, ConversationLocalEcho[]>>({});
 	const localEchosRef = useRef(localEchos);
@@ -699,6 +718,7 @@ export function useIndependentSideChats(
 	activeIdRef.current = activeId;
 	// The open side's draft files are renewed whenever they change, so a draft
 	// kept open does not lose them to lease expiry.
+	const activeImages = pendingImages.filter(item => item.sideId === activeId);
 	const activeDraftPaths = (activeId ? drafts[activeId]?.attachments ?? [] : []).map((file) => file.path).join("\n");
 	// A file the daemon has already reclaimed (its draft expired or gave it up
 	// elsewhere) is dropped from the draft, but only while the same side is
@@ -928,6 +948,7 @@ export function useIndependentSideChats(
 		editedDraftText.current.clear();
 		recreations.current.clear();
 		setAttachments({});
+		setPendingImages([]);
 		setLocalEchos({});
 		settingsWrites.current.clear();
 		setChosenSettings({});
@@ -964,6 +985,7 @@ export function useIndependentSideChats(
 		setSides(remaining);
 		setSnapshot(current => current?.side.id === sideId ? undefined : current);
 		setDrafts(current => { const next = { ...current }; delete next[sideId]; return next; });
+		setPendingImages(current => current.filter(item => item.sideId !== sideId));
 		setAttachments(current => { const next = { ...current }; delete next[sideId]; return next; });
 		setLocalEchos(current => { const next = { ...current }; delete next[sideId]; return next; });
 		setChosenSettings(current => { const next = { ...current }; delete next[sideId]; return next; });
@@ -1399,7 +1421,7 @@ export function useIndependentSideChats(
 		return (await Promise.all(pending)).every(Boolean);
 	}, []);
 	const stageFiles = useCallback(
-		async (sideId: string, files: File[]): Promise<boolean> => {
+		async (sideId: string, files: SideFile[]): Promise<boolean> => {
 			const available = operationCurrent(sideId);
 			// Count uploads already in flight so concurrent pastes cannot overfill the message.
 			const ahead = stagingFiles.current.get(sideId) ?? 0;
@@ -1417,11 +1439,20 @@ export function useIndependentSideChats(
 				if (!available()) return false;
 				const max = backend.maxAttachments;
 				if (max !== undefined && (draftsRef.current[sideId]?.attachments.length ?? 0) + ahead + files.length > max) throw tooManyAttachments(max);
-				const payloads = await Promise.all(files.map(async (file) => ({ ...await sideFilePayload(file), name: file.name })));
+				const picked = files.filter(({ controller }) => !controller.signal.aborted);
+				const prepared = await Promise.all(picked.map(async ({ file, controller }) => ({
+					file, signal: controller.signal, payload: { ...await sideFilePayload(file), name: file.name },
+				})));
 				if (!available()) return false;
-				const paths = await stageAttachments(payloads);
+				const uploading = prepared.filter(({ signal }) => !signal.aborted);
+				if (!uploading.length) return true;
+				const paths = await stageAttachments(uploading.map(({ payload }) => payload));
 				if (!available()) return false;
-				if (paths.length !== files.length) throw new Error("Could not stage every attached file.");
+				if (paths.length !== uploading.length) throw new Error("Could not stage every attached file.");
+				const kept = uploading.flatMap(({ file, signal }, index) => signal.aborted ? [] : [{ file, path: paths[index]! }]);
+				const dropped = paths.filter((_, index) => uploading[index]!.signal.aborted);
+				if (dropped.length) void updateAttachmentLeases?.(dropped).catch(() => undefined);
+				if (!kept.length) return true;
 				release();
 				setDrafts((current) => ({
 					...current,
@@ -1429,9 +1460,9 @@ export function useIndependentSideChats(
 						...(current[sideId] ?? emptySideChatDraft()),
 						attachments: [
 							...(current[sideId]?.attachments ?? []),
-							...files.map((file, index) => ({
+							...kept.map(({ file, path }) => ({
 								id: crypto.randomUUID(),
-								path: paths[index],
+								path,
 								name: file.name,
 								mimeType: file.type || "application/octet-stream",
 								bytes: file.size,
@@ -1441,26 +1472,31 @@ export function useIndependentSideChats(
 				}));
 				setAttachments((current) => ({
 					...current,
-					[sideId]: [...(current[sideId] ?? []), ...files.map((file, index) => ({ file, path: paths[index] }))],
+					[sideId]: [...(current[sideId] ?? []), ...kept],
 				}));
 				return true;
 			} catch (cause) {
+				if (files.every(({ controller }) => controller.signal.aborted)) return true;
 				if (available()) setSideError({ id: sideId, message: apiErrorMessage(cause) });
 				return false;
 			} finally {
 				release();
 			}
 		},
-		[stageAttachments, operationCurrent, loadDraft, backend],
+		[stageAttachments, operationCurrent, loadDraft, backend, updateAttachmentLeases],
 	);
 	const attachFiles = useCallback(
 		async (sideId: string, files: File[]) => {
 			if (files.length === 0 || closingSidesRef.current.has(sideId) || closedSidesRef.current.has(sideId)) return;
-			const staging = stageFiles(sideId, files);
+			const batch = files.map((file) => ({ sideId, file, controller: new AbortController() }));
+			const images = batch.filter(({ file }) => sideImage(file));
+			if (images.length) setPendingImages(current => [...current, ...images]);
+			const staging = stageFiles(sideId, batch);
 			const pending = stagingRef.current.get(sideId) ?? new Set<Promise<boolean>>();
 			pending.add(staging);
 			stagingRef.current.set(sideId, pending);
 			await staging;
+			if (images.length) setPendingImages(current => current.filter(item => !images.includes(item)));
 			pending.delete(staging);
 			if (pending.size === 0 && stagingRef.current.get(sideId) === pending) stagingRef.current.delete(sideId);
 		},
@@ -2553,7 +2589,11 @@ export function useIndependentSideChats(
 							onRemoveFile={(index) => {
 								if (!operationCurrent(activeId)()) return;
 								const stagedCount = (drafts[activeId]?.attachments ?? []).length;
-								if (index < stagedCount) {
+								if (index >= stagedCount) {
+									const image = activeImages[index - stagedCount];
+									image?.controller.abort();
+									setPendingImages(current => current.filter(item => item !== image));
+								} else {
 									const path = drafts[activeId]?.attachments[index]?.path;
 									setDrafts((current) => ({
 										...current,
@@ -2570,7 +2610,8 @@ export function useIndependentSideChats(
 										void updateAttachmentLeases?.([path]).catch(() => undefined);
 								}
 							}}
-							files={[]}
+							files={activeImages.map(({ file }) => file)}
+							stagedFiles={attachments[activeId]}
 							ready={["draft", "opening", "ready"].includes(snapshot.side.state)}
 							deliveryPending={Boolean(drafts[activeId]?.pendingDelivery || drafts[activeId]?.pendingCommand)}
 							skills={skills}
