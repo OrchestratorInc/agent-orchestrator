@@ -2187,7 +2187,7 @@ func heldQueueForSettlement(ctx context.Context, q *gen.Queries, session domain.
 	if conversationID == "" {
 		return "", nil
 	}
-	held, err := conversationQueueHeld(ctx, q, conversationID, "", now)
+	_, held, err := conversationQueueHold(ctx, q, conversationID, now)
 	if err == nil && !held {
 		held, err = queueWaitsForAccountMove(ctx, q, session, conversationID, true)
 	}
@@ -3163,37 +3163,33 @@ func (s *Store) ReleaseQueuedComposerSwitch(ctx context.Context, conversationID,
 // ConversationQueueHeld reports whether the conversation's queue waits for a usage
 // limit that has not reset, or for the resume its account move was asked for.
 func (s *Store) ConversationQueueHeld(ctx context.Context, conversationID string, now time.Time) (bool, error) {
-	return s.ConversationQueueHeldForModel(ctx, conversationID, "", now)
+	_, held, err := s.ConversationQueueHold(ctx, conversationID, now)
+	return held, err
 }
 
-// ConversationQueueHeldForModel checks delivery without discarding the hold.
-// Recovery, Stop and a switch back to the limited model still need its owner.
-func (s *Store) ConversationQueueHeldForModel(ctx context.Context, conversationID, model string, now time.Time) (bool, error) {
-	return conversationQueueHeld(ctx, s.conversationReader(ctx), conversationID, model, now)
+// ConversationQueueHold reports a pending account resume as held without a model-specific turn.
+func (s *Store) ConversationQueueHold(ctx context.Context, conversationID string, now time.Time) (domain.ConversationTurn, bool, error) {
+	return conversationQueueHold(ctx, s.conversationReader(ctx), conversationID, now)
 }
 
-func conversationQueueHeld(ctx context.Context, q *gen.Queries, conversationID, model string, now time.Time) (bool, error) {
+func conversationQueueHold(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (domain.ConversationTurn, bool, error) {
 	if resuming, err := q.ConversationAwaitsMoveResume(ctx, conversationID); err != nil {
-		return false, errors.Errorf("read pending resume of %s: %w", conversationID, err)
+		return domain.ConversationTurn{}, false, errors.Errorf("read pending resume of %s: %w", conversationID, err)
 	} else if resuming {
-		return true, nil
+		return domain.ConversationTurn{}, true, nil
 	}
 	row, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return domain.ConversationTurn{}, false, nil
 	}
 	if err != nil {
-		return false, errors.Errorf("read queue hold of %s: %w", conversationID, err)
+		return domain.ConversationTurn{}, false, errors.Errorf("read queue hold of %s: %w", conversationID, err)
 	}
-	limit := turnToDomain(row).UsageLimit
-	if limit == nil || limit.AutoResume {
-		return true, nil
+	held := turnToDomain(row)
+	if limit := held.UsageLimit; limit != nil && !limit.AutoResume && limit.ResetsAt != nil && !limit.ResetsAt.After(now) {
+		return domain.ConversationTurn{}, false, nil
 	}
-	if limit.ResetsAt != nil && !limit.ResetsAt.After(now) {
-		return false, nil
-	}
-	// A refusal before provider acceptance has no recorded dispatch model.
-	return model == "" || row.ProviderTurnID == "" || model == row.Model, nil
+	return held, true, nil
 }
 
 // ReleaseConversationQueue lets the conversation's queued turns dispatch again.
@@ -3206,7 +3202,7 @@ func (s *Store) ReleaseConversationQueue(ctx context.Context, conversationID str
 	return nil
 }
 
-// ReleaseConversationQueueAfterTurn releases the conversation's queue when a provider turn completes, unless a newer turn holds it.
+// ReleaseConversationQueueAfterTurn releases the conversation's queue when a provider turn completes, unless a newer turn or another model holds it.
 func (s *Store) ReleaseConversationQueueAfterTurn(ctx context.Context, conversationID, providerTurnID string) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()

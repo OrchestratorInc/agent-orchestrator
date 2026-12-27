@@ -746,6 +746,12 @@ type ChatModelVariantResolver interface {
 	ModelVariantBase(model string) (base string, ok bool)
 }
 
+// ChatModelIDResolver maps a saved model to its live provider choice for
+// comparison. An empty result means the choice cannot be established.
+type ChatModelIDResolver interface {
+	EffectiveModelID(model string) string
+}
+
 // ChatModelSwitchValidator is implemented by drivers that check whether the
 // current conversation can safely switch to a target model before stopping
 // active work.

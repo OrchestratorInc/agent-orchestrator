@@ -2892,6 +2892,11 @@ func (c *Controller) drainOne(ctx context.Context) error {
 
 func (c *Controller) triggerDrain() {
 	c.mu.Lock()
+	if c.handoff == controllerHandoffIdleBranch && c.keepQueuedThroughHandoff {
+		c.drainAfterAbort = true
+		c.mu.Unlock()
+		return
+	}
 	if c.bgClosed || c.state == ports.ChatControllerStopped {
 		c.mu.Unlock()
 		return

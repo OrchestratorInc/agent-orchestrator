@@ -1526,18 +1526,11 @@ WHERE conversations.id = sqlc.arg(conversation_id)
       WHERE held.id = conversations.queue_held_turn_id
         AND settled.id = sqlc.arg(turn_id)
         AND (held.requested_at > settled.requested_at
-             -- One-at-a-time delivery on a replacement model can leave part
-             -- of the held queue undispatched. Keep it safe through a restart.
-             OR (settled.state = 'completed' AND settled.retry_of_turn_id IS NULL
-                 AND settled.model <> '' AND settled.model <> held.model
-                 AND EXISTS (
-                     SELECT 1 FROM conversation_turns AS waiting
-                     WHERE waiting.conversation_id = settled.conversation_id
-                       AND waiting.branch_id = settled.branch_id
-                       AND waiting.state = 'queued' AND waiting.promotion_started_at IS NULL
-                       AND waiting.rolled_back_at IS NULL
-                       AND waiting.requested_at <= settled.started_at
-                 )))
+             -- Success on a different model says nothing about the original
+             -- limit. Keep the hold for switching back and for unclaimed
+             -- messages during recovery. Retrying the source still releases it.
+             OR (settled.retry_of_turn_id IS NULL AND settled.model <> ''
+                 AND held.provider_turn_id <> '' AND settled.model <> held.model))
   );
 
 -- name: SelectConversationQueueHoldTurn :one

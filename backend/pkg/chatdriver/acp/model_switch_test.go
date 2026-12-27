@@ -48,6 +48,20 @@ func claudeModelCatalogConversation(current string) *conversation {
 	return c
 }
 
+func TestEffectiveModelIDUsesTheSameChoiceAsTurnSettings(t *testing.T) {
+	c := claudeModelCatalogConversation("opus")
+	for model, want := range map[string]string{
+		"claude-opus-5-5":  "opus",
+		"claude-opus-4-8":  "claude-opus-4-8",
+		"claude-haiku-5-5": "claude-haiku-5-5",
+		"claude-fable-5-2": "",
+	} {
+		if got := c.EffectiveModelID(model); got != want {
+			t.Errorf("effective model for %q = %q, want %q", model, got, want)
+		}
+	}
+}
+
 func TestConfigOptionValueNamedMatchesTheDescriptionLabel(t *testing.T) {
 	c := claudeModelCatalogConversation("claude-haiku-5-5")
 	for name, want := range map[string]string{

@@ -42,7 +42,7 @@ type usageLimitStore interface {
 }
 
 type queueHoldStore interface {
-	ConversationQueueHeldForModel(context.Context, string, string, time.Time) (bool, error)
+	ConversationQueueHold(context.Context, string, time.Time) (domain.ConversationTurn, bool, error)
 	ConversationQueueHeld(context.Context, string, time.Time) (bool, error)
 	ReleaseConversationQueue(context.Context, string) error
 	ReleaseConversationQueueHeldBy(ctx context.Context, conversationID, turnID string) error
@@ -65,12 +65,30 @@ func (c *Controller) queueHeldForModel(ctx context.Context, model string) (bool,
 	if !ok {
 		return false, nil
 	}
-	if resolver, ok := c.conv.(ports.ChatModelVariantResolver); ok && model != "" {
-		if base, split := resolver.ModelVariantBase(model); split {
-			model = base
-		}
+	turn, held, err := store.ConversationQueueHold(ctx, c.conversation.ID, c.now())
+	return held && blocksModel(turn, model, c.conv), err
+}
+
+func blocksModel(held domain.ConversationTurn, model string, provider any) bool {
+	// A pending account resume or a refusal before provider acceptance has no dispatch model.
+	if held.UsageLimit == nil || held.UsageLimit.AutoResume || held.ProviderTurnID == "" || model == "" || model == held.Model {
+		return true
 	}
-	return store.ConversationQueueHeldForModel(ctx, c.conversation.ID, model, c.now())
+	// Resolve both names. The limited turn can itself have used a full ID
+	// that the provider lists only by alias. Preserve the saved picker value.
+	effective := func(id string) string {
+		if resolver, ok := provider.(ports.ChatModelVariantResolver); ok {
+			if base, split := resolver.ModelVariantBase(id); split {
+				id = base
+			}
+		}
+		if resolver, ok := provider.(ports.ChatModelIDResolver); ok && id != "" {
+			return resolver.EffectiveModelID(id)
+		}
+		return id
+	}
+	next, original := effective(model), effective(held.Model)
+	return next == "" || next == original || (original == "" && held.Model != "")
 }
 
 type failedTurnQueueHoldStore interface {
@@ -145,9 +163,13 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 			s.autoResumeMu.Unlock()
 			// Nothing is running to drain these messages on completion.
 			if cancelled {
-				if c, err := s.Controller(id); err == nil && c.conversation.ID == conversation.ID && c.Settings().Model != source.Model {
+				// Keep the registry stable until the wake is on the source
+				// or its replacement. A failed switch can restore either one.
+				s.mu.RLock()
+				if c := s.controllers[id]; c != nil && c.conversation.ID == conversation.ID && c.Settings().Model != source.Model {
 					c.triggerDrain()
 				}
+				s.mu.RUnlock()
 			}
 		}
 		return err
