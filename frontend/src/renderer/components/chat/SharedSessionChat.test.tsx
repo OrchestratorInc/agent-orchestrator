@@ -213,6 +213,7 @@ describe("shared session chat", () => {
 		["a guest", { shared: true }, "member", true],
 		["a member, in someone else's session", { createdByUserId: "user-alice" }, "member", true],
 		["the session's creator", { createdByUserId: "user-me" }, "member", false],
+		["the session's creator, now a guest", { createdByUserId: "user-me", shared: true }, "member", false],
 		["an organization admin", { createdByUserId: "user-alice" }, "admin", false],
 		["an organization owner", { createdByUserId: "user-alice" }, "owner", false],
 	])("lets only those who manage the session pick its model before its live state arrives: %s", async (_, access, role, locked) => {

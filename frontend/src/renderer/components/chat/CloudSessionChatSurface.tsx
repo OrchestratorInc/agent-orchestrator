@@ -2554,7 +2554,7 @@ export function CloudSessionChatSurface({
 	));
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them.
-	const settingsLocked = readOnly || (live ? !live.canConfigure : Boolean(cloud?.createdByUserId) && !managesSession);
+	const settingsLocked = live ? readOnly || !live.canConfigure : !managesSession && Boolean(cloud?.shared || cloud?.createdByUserId);
 	const settingsLockedReason = settingsLocked
 		? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : readOnly || !live ? "chat.shared.checkingAccess" : "chat.shared.settingsOwnerOnly")
 		: undefined;
