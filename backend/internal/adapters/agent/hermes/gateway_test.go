@@ -6,9 +6,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 func TestGatewayStandIn(t *testing.T) {
@@ -31,6 +34,7 @@ func TestReplaceStaleGateway(t *testing.T) {
 		gatewayEnv  []string
 		launchKey   string
 		dotenv      string
+		files       map[string]string
 		config      string
 		stopRefused bool
 		wantStopped bool
@@ -46,6 +50,9 @@ func TestReplaceStaleGateway(t *testing.T) {
 		{name: "key from Hermes's own .env", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, dotenv: "ANTHROPIC_API_KEY=old\n"},
 		{name: "changed key that Hermes's own .env refers to", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", dotenv: "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}\n", wantStopped: true},
 		{name: "same key that Hermes's own .env refers to", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "old", dotenv: "ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}\n"},
+		{name: "key from Hermes's project .env", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, dotenv: "OTHER=1\n", files: map[string]string{"hermes-agent/.env": "ANTHROPIC_API_KEY=old\n"}},
+		{name: "changed key beside Hermes's project .env", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", dotenv: "OTHER=1\n", files: map[string]string{"hermes-agent/.env": "ANTHROPIC_API_KEY=old\n"}, wantStopped: true},
+		{name: "key from Hermes's .op.env", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, files: map[string]string{".op.env": "ANTHROPIC_API_KEY=old\n"}},
 		{name: "key from a Hermes secret source", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, config: "secrets:\n  command:\n    enabled: true\n    override_existing: false\n"},
 		{name: "changed key beside a Hermes secret source", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", config: "secrets:\n  command:\n    enabled: true\n    override_existing: false\n", wantStopped: true},
 		{name: "secret source that replaces keys", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", config: "secrets:\n  command:\n    enabled: true\n    override_existing: true\n"},
@@ -61,10 +68,25 @@ func TestReplaceStaleGateway(t *testing.T) {
 			exited := make(chan struct{})
 			go func() { _ = gateway.Wait(); close(exited) }()
 			t.Cleanup(func() { _ = gateway.Process.Kill(); <-exited })
+			// Start can return before the new process's arguments are readable.
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+				if args, _, _ := aoprocess.Inspect(gateway.Process.Pid); slices.Contains(args, "gateway") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the stand-in gateway did not start")
+				}
+			}
 			pidFile := filepath.Join(home, "gateway.pid")
 			writeFile(t, pidFile, fmt.Sprintf(`{"pid": %d}`, gateway.Process.Pid), 0o600)
 			if tt.dotenv != "" {
 				writeFile(t, filepath.Join(home, ".env"), tt.dotenv, 0o600)
+			}
+			for name, content := range tt.files {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(home, name)), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(home, name), content, 0o600)
 			}
 			if tt.config != "" {
 				writeFile(t, filepath.Join(home, "config.yaml"), tt.config, 0o600)

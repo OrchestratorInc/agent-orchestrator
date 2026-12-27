@@ -3,6 +3,7 @@ package hermes
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,6 +119,25 @@ func secretSources(home string) (fill, known bool) {
 	return usesSecretSources(config), true
 }
 
+// fillingAssignments collects the names set by the dotenv layers Hermes loads without override.
+func fillingAssignments(home string) (assigned map[string]string, known bool) {
+	layers := []string{filepath.Join(home, ".op.env")}
+	if _, err := os.Stat(filepath.Join(home, ".env")); err == nil {
+		for _, root := range sourceRoots(home, nil) {
+			layers = append(layers, filepath.Join(root, ".env"))
+		}
+	}
+	assigned = map[string]string{}
+	for _, layer := range layers {
+		bindings, err := dotenvBindings(layer)
+		if err != nil {
+			return nil, false
+		}
+		maps.Copy(assigned, dotenvEnvironment(bindings, nil))
+	}
+	return assigned, true
+}
+
 // startedWithOtherKeys ignores gateways the user started and keys Hermes takes from its own .env or
 // secret sources, which the gateway holds without Orchestrator ever seeing them.
 func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool {
@@ -144,6 +164,10 @@ func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool 
 	if !known {
 		return false
 	}
+	filling, known := fillingAssignments(home)
+	if !known {
+		return false
+	}
 	return slices.ContainsFunc(gatewayCredentialEnv, func(name string) bool {
 		// GITHUB_TOKEN is usually a short-lived git credential, not a chosen provider key.
 		if name == "GITHUB_TOKEN" {
@@ -154,6 +178,7 @@ func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool 
 		if value, ok := after[processEnvName(name)]; ok {
 			had, want = before[processEnvName(name)], value
 		}
-		return had != want && (want != "" || !filled)
+		_, fills := filling[processEnvName(name)]
+		return had != want && (want != "" || !filled && !fills)
 	})
 }
