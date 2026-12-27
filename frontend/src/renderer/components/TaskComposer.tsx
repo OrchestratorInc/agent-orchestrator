@@ -1541,7 +1541,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			// computer only when the answer still points here.
 			if (!cloudCatalogAgent || !cloudOrg?.id) return;
 			const result = await cloudModelCatalogQuery.refetch();
-			if (result.data || !listsLocalModelsForCloud(cloudModelCatalogGap(result.error), selectedAgent, modelScope)) return;
+			if (!result || result.data || !listsLocalModelsForCloud(cloudModelCatalogGap(result.error), selectedAgent, modelScope)) return;
 		}
 		const refreshed = await refreshAgentModels(selectedAgent, modelScope, hostId);
 		queryClient.setQueryData(agentModelsQueryKey(selectedAgent, modelScope, hostId), refreshed);

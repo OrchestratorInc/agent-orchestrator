@@ -5,8 +5,9 @@
  * sessions in every org they belong to.
  */
 
-import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
-import type { CloudCpClient, CloudCpProviderConnection } from "../lib/cloud-cp";
+import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { CloudCpError, type CloudCpClient, type CloudCpProviderConnection } from "../lib/cloud-cp";
 import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
 import { useCloudCp } from "./useCloudCp";
 
@@ -15,8 +16,22 @@ export const providerConnectionsQueryKey = ["cloud-provider-connections"] as con
 export const providerConnectionsKey = (baseUrl: string, userId: string) =>
 	[...providerConnectionsQueryKey, baseUrl, userId] as const;
 
+// A failed reset must never be treated as an initial provider outage.
+const requireProviderIdentity = new WeakSet<object>();
+
+export function initialProviderOutage(client: QueryClient, baseUrl: string, userId: string, result: ReturnType<typeof useProviderConnections>) {
+	if (result.data || result.isFetching || !result.isError) return false;
+	const status = result.error instanceof CloudCpError ? result.error.status : 0;
+	if (status !== 0 && status !== 404 && status < 500) return false;
+	const query = client.getQueryCache().find({ queryKey: providerConnectionsKey(baseUrl, userId) });
+	return query !== undefined && query.state.error === result.error && !requireProviderIdentity.has(query);
+}
+
 export async function invalidateProviderConnections(client: QueryClient, baseUrl: string, userId: string) {
-	await client.resetQueries({ queryKey: providerConnectionsKey(baseUrl, userId), exact: true });
+	const filters = { queryKey: providerConnectionsKey(baseUrl, userId), exact: true };
+	const query = client.getQueryCache().find(filters);
+	if (query) requireProviderIdentity.add(query);
+	await client.resetQueries(filters);
 }
 
 export function providerConnectionsOptions(client: CloudCpClient, baseUrl: string, userId: string) {
@@ -31,7 +46,14 @@ export function providerConnectionsOptions(client: CloudCpClient, baseUrl: strin
 
 export function useProviderConnections(enabled = true) {
 	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
-	return useQuery({ ...providerConnectionsOptions(client, baseUrl, userId), enabled: ready && enabled });
+	const cache = useQueryClient();
+	const result = useQuery({ ...providerConnectionsOptions(client, baseUrl, userId), enabled: ready && enabled });
+	useEffect(() => {
+		if (!result.data) return;
+		const query = cache.getQueryCache().find({ queryKey: providerConnectionsKey(baseUrl, userId) });
+		if (query) requireProviderIdentity.add(query);
+	}, [cache, baseUrl, userId, result.data]);
+	return result;
 }
 
 /**

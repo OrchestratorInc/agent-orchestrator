@@ -86,3 +86,37 @@ it.each([
 	page.unmount();
 	cache.clear();
 });
+
+it("isolates a first provider outage from confirmed catalogs and late replies across A-B-A", async () => {
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const knownEmpty = ["cloud-agent-models", renderer.baseUrl, "A", "org", "codex", "", ""];
+	cache.setQueryData(knownEmpty, catalog("previous"));
+	const old = Promise.withResolvers<ReturnType<typeof catalog>>();
+	const models = vi.fn(async (id: string) => catalog(id)).mockReturnValueOnce(old.promise);
+	const request = vi.fn(async ({ path, account }: { path: string; account: string }) =>
+		path.endsWith("/me/providers") ? reply({}, 503) : reply(await models(account)));
+	vi.stubGlobal("aoBridge", { cloudCp: { request } });
+	const page = renderHook(() => useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }), {
+		wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(models).toHaveBeenCalledOnce());
+	expect(page.result.current.catalog).toBeUndefined();
+	renderer.userId = "B";
+	page.rerender();
+	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("B"));
+	models.mockResolvedValueOnce(catalog("refreshed"));
+	await act(async () => { await page.result.current.query.refetch(); });
+	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("refreshed"));
+	renderer.userId = "A";
+	page.rerender();
+	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("A"));
+	await act(async () => {
+		old.resolve(catalog("obsolete"));
+		await old.promise;
+	});
+	expect(page.result.current.catalog?.models[0]?.id).toBe("A");
+	expect(cache.getQueryData(knownEmpty)).toEqual(catalog("previous"));
+	expect(models.mock.calls).toEqual([["A"], ["B"], ["B"], ["A"]]);
+	page.unmount();
+	cache.clear();
+});

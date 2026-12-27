@@ -8,7 +8,7 @@ import type { AgentModelCatalog } from "./useAgentModelsQuery";
 import { cloudModelCatalogGap, type CloudModelCatalog, type CloudModelCatalogGap } from "../lib/cloud-model-catalog";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
-import { providerConnectionsOptions, useProviderConnections } from "./useProviderConnections";
+import { initialProviderOutage, providerConnectionsOptions, useProviderConnections } from "./useProviderConnections";
 
 /** Every Cloud model list query starts with this. */
 export const CLOUD_MODEL_CATALOG_QUERY = "cloud-agent-models";
@@ -223,7 +223,7 @@ export interface CloudModelCatalogState {
 	loading: boolean;
 	isFetching: boolean;
 	/** The query itself, for a caller that refreshes and reads the answer. */
-	query: Pick<UseQueryResult<unknown>, "isFetching" | "refetch">;
+	query: { isFetching: boolean; refetch: () => Promise<UseQueryResult<CloudModelCatalog> | void> };
 }
 
 /**
@@ -242,16 +242,24 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 	/** Reads the list again this long after it is first asked, once per entry. */
 	readAgainAfterMs?: readonly number[];
 }): CloudModelCatalogState {
-	const { client, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
+	const { client, baseUrl, userId, ready } = useCloudCp(true, { bindAccount: true });
+	const cache = useQueryClient();
 	const connections = useProviderConnections();
 	const supported = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent);
 	const active = enabled && supported && Boolean(orgId);
-	const queryEnabled = active && connections.data !== undefined;
 	const connection = agentConnection(connections.data, agent);
+	const options = cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection });
+	const initialOutage = active && ready && connections.isError && initialProviderOutage(cache, baseUrl, userId, connections);
+	const queryEnabled = active && connections.data !== undefined;
 	const query = useQuery({
-		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection }),
-		// Asked once the connections are known, so their arrival does not ask twice.
-		enabled: queryEnabled,
+		...options,
+		enabled: queryEnabled || initialOutage,
+		...(initialOutage && {
+			queryKey: [...options.queryKey, "discovery-failed", String(connections.errorUpdatedAt)],
+			gcTime: 0,
+			refetchInterval: false as const,
+			refetchOnWindowFocus: false as const,
+		}),
 	});
 	const { refetch } = query;
 	const readAgainKey = readAgainAfterMs?.join(",") ?? "";
@@ -260,10 +268,11 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 		const timers = readAgainKey.split(",").map((delay) => setTimeout(() => { void refetch({ cancelRefetch: false }); }, Number(delay)));
 		return () => { for (const timer of timers) clearTimeout(timer); };
 	}, [queryEnabled, readAgainKey, refetch, baseUrl, userId, orgId, agent, connection?.id, connection?.updatedAt]);
-	if (active && connections.data === undefined) {
+	if (active && connections.data === undefined && !initialOutage) {
 		return {
 			catalog: undefined, gap: connections.isError ? "failed" : undefined,
-			loading: !connections.isError, isFetching: connections.isFetching, query: connections,
+			loading: !connections.isError, isFetching: connections.isFetching,
+			query: { isFetching: connections.isFetching, refetch: async () => { await connections.refetch({ cancelRefetch: false }); } },
 		};
 	}
 	const catalog = active ? query.data : undefined;

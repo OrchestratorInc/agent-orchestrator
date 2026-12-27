@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { CloudCpError } from "../lib/cloud-cp";
 import { isRefreshingCatalog } from "./useAgentModelsQuery";
 import { useCloudAgentAccountActions } from "./useCloudAgentAccounts";
 import { useCloudAgentCatalogOptions, useCloudModelCatalog } from "./useCloudModelCatalog";
@@ -99,7 +100,8 @@ it("replaces a pending first read on login without cancelling another user's rea
 it("withholds the previous list when resolving the new default fails and retries identity first", async () => {
 	const list = cp.client.listUserProviderConnections;
 	const saved = (id: string) => ({ providerConnections: [{ id, provider: "codex", label: "default", validationState: "valid", updatedAt: id }] });
-	list.mockResolvedValueOnce(saved("A")).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(saved("B"));
+	list.mockResolvedValueOnce(saved("A")).mockRejectedValueOnce(new Error("offline"))
+		.mockRejectedValueOnce(new CloudCpError("Missing providers", { status: 404 })).mockResolvedValueOnce(saved("B"));
 	const models = cp.client.listUserAgentModels;
 	for (const id of ["A", "B"]) models.mockResolvedValueOnce({ source: "worker", models: [{ id }] });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -118,11 +120,30 @@ it("withholds the previous list when resolving the new default fails and retries
 	expect(page.result.current.picker.data?.models).toEqual([]);
 	expect(page.result.current.picker.data?.refreshError).toBeTruthy();
 	expect(models).toHaveBeenCalledTimes(1);
+	await act(async () => { expect(await page.result.current.query.refetch()).toBeUndefined(); });
+	expect(page.result.current.catalog).toBeUndefined();
+	expect(models).toHaveBeenCalledTimes(1);
 	await act(async () => { await page.result.current.query.refetch(); });
 	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("B"));
 	expect(page.result.current.picker.data?.models[0]?.id).toBe("B");
-	expect(list).toHaveBeenCalledTimes(3);
+	expect(list).toHaveBeenCalledTimes(4);
 	expect(models).toHaveBeenCalledTimes(2);
+	page.unmount();
+	client.clear();
+});
+
+it("retires a temporary list when login resets a failing provider lookup", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	cp.client.listUserProviderConnections.mockRejectedValue(new CloudCpError("offline", { status: 503 }));
+	const models = cp.client.listUserAgentModels.mockResolvedValue({ models: [{ id: "original" }] });
+	const page = renderHook(() => useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(page.result.current.catalog?.models[0].id).toBe("original"));
+	await act(() => invalidateProviderConnections(client, cp.baseUrl, cp.userId));
+	await waitFor(() => expect(page.result.current.gap).toBe("failed"));
+	expect(page.result.current.catalog).toBeUndefined();
+	expect(models).toHaveBeenCalledOnce();
 	page.unmount();
 	client.clear();
 });

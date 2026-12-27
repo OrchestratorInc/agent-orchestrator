@@ -4261,6 +4261,21 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(h.cloudListUserAgentModels).toHaveBeenCalledOnce();
 	});
 
+	it.each(["worker", "legacy", "unavailable"])("uses the %s catalog response when the first provider lookup fails", async (source) => {
+		const queryClient = cloudFixture("codex");
+		queryClient.removeQueries({ queryKey: providerConnectionsQueryKey });
+		h.cloudListProviderConnections.mockRejectedValue(new CloudCpError("Provider lookup failed", { status: 404 }));
+		if (source === "worker") h.cloudListUserAgentModels.mockResolvedValue(accountCatalog([{ id: "worker", displayName: "Cloud choice" }]));
+		if (source === "legacy") h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("Missing route", { status: 501 }));
+		if (source === "unavailable") h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("No catalog", { status: 409, code: "MODEL_CATALOG_UNAVAILABLE" }));
+		h.get.mockResolvedValue({ data: { agent: "codex", selectionMode: "catalog", models: [{ id: "local", label: "Local choice" }], allowCustom: true } });
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(h.cloudListUserAgentModels).toHaveBeenCalledOnce());
+		if (source === "unavailable") await screen.findByText(/Orchestrator Cloud has no model list for Codex/);
+		else await chooseCloudModel(source === "worker" ? "Cloud choice" : "Local choice");
+		if (source !== "legacy") expect(localModelReads()).toEqual([]);
+	});
+
 	it("waits for the provider connections and keeps a choice made meanwhile", async () => {
 		const queryClient = cloudFixture("codex", { effort: "high" });
 		queryClient.removeQueries({ queryKey: providerConnectionsQueryKey });
