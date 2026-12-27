@@ -374,6 +374,7 @@ if (typeof window !== "undefined") {
 			onFrameNavigated: () => () => undefined,
 		},
 		artifactSnapshot: {
+			paint: async () => null,
 			request: async () => false,
 		},
 		daemon: {

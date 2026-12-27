@@ -1459,7 +1459,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 								>
 									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
-										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+										<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 									</span>
 									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
 										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
