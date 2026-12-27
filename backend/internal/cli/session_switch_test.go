@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
 type switchCommandCalls struct {
@@ -53,7 +54,8 @@ func switchCommandServer(t *testing.T, status int, code string) (*httptest.Serve
 				_, _ = w.Write([]byte(calls.restoreBody))
 				return
 			}
-			_, _ = w.Write([]byte(`{"ok":true,"sessionId":"` + strings.Split(r.URL.Path, "/")[4] + `","session":{"model":"opus"}}`))
+			id := strings.Split(r.URL.Path, "/")[4]
+			_, _ = w.Write([]byte(`{"ok":true,"sessionId":"` + id + `","session":{"id":"` + id + `","model":"opus"}}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/provider-switch"):
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
@@ -402,13 +404,33 @@ func TestSessionSwitchModelOnTerminatedSessionRestoresOnIt(t *testing.T) {
 }
 
 func TestSessionSwitchUnconfirmedRestoreDoesNotSend(t *testing.T) {
+	for _, body := range []string{
+		`{"ok":true,"sessionId":"another","session":{"id":"demo-1"}}`,
+		`{"ok":false,"sessionId":"demo-1","session":{"id":"demo-1"}}`,
+		`{"ok":true,"sessionId":"demo-1"}`,
+		`{"ok":true,"sessionId":"demo-1","session":{"id":"another"}}`,
+	} {
+		cfg := setConfigEnv(t)
+		srv, calls := switchCommandServer(t, 0, "")
+		calls.terminated = true
+		calls.restoreBody = body
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, fakeClockDeps(), "session", "switch", "demo-1", "--model", "opus", "-m", "continue", "--json")
+		if ExitCode(err) != 1 || len(calls.sends) != 0 || !strings.Contains(out, `"outcome": "unknown"`) {
+			t.Errorf("restore=%s out=%s err=%v sends=%v", body, out, err, calls.sends)
+		}
+	}
+}
+
+func TestSessionSwitchUnconfirmedTerminalDelivery(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, calls := switchCommandServer(t, 0, "")
-	calls.terminated = true
-	calls.restoreBody = `{"ok":true,"sessionId":"another"}`
+	calls.busyCode, calls.busySends = "SESSION_DELIVERY_UNCONFIRMED", 1
 	writeRunFileFor(t, cfg, srv)
-	out, _, err := executeCLI(t, fakeClockDeps(), "session", "switch", "demo-1", "--model", "opus", "-m", "continue", "--json")
-	if ExitCode(err) != 1 || len(calls.sends) != 0 || !strings.Contains(out, `"outcome": "unknown"`) {
+	out, _, err := executeCLIRoot(t, fakeClockDeps(), "session", "switch", "demo-1", "codex", "-m", "continue", "--json")
+	var result sessionSwitchResult
+	if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Outcome != "switched" || result.MessageSent ||
+		result.Code != calls.busyCode || !strings.Contains(result.Error, "terminal") || !strings.Contains(result.Error, "unconfirmed") || len(calls.sends) != 0 {
 		t.Fatalf("out=%s err=%v sends=%v", out, err, calls.sends)
 	}
 }
@@ -519,14 +541,16 @@ func TestSessionSwitchBatchKeepsOrderAndConfirmedUpdates(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	writeRunFileFor(t, cfg, srv)
-	out, _, err := executeCLI(t, fakeClockDeps(), "session", "switch", "--from", "codex", "--effort", "high", "-m", "continue", "--json")
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: 1, Port: serverPort(t, srv.URL), StartedAt: time.Now(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := executeCLI(t, fakeClockDeps(), "session", "switch", "--host", "office", "--from", "codex", "--effort", "high", "-m", "continue", "--json")
 	var batch struct{ Sessions []sessionSwitchResult }
 	if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &batch) != nil || len(batch.Sessions) != 2 {
 		t.Fatalf("out=%s err=%v", out, err)
 	}
 	first, last := batch.Sessions[0], batch.Sessions[1]
-	if first.SessionID != "demo-1" || first.Outcome != "unknown" || first.RequestID != "r1" || last.SessionID != "demo-2" || last.Outcome != "updated" || last.RequestID != "r2" || last.MessageSent || !strings.Contains(last.Error, "ao session history demo-2") {
+	if first.SessionID != "demo-1" || first.Outcome != "unknown" || first.RequestID != "r1" || last.SessionID != "demo-2" || last.Outcome != "updated" || last.RequestID != "r2" || last.MessageSent || !strings.Contains(first.Error, "ao session get demo-1 --host office") || !strings.Contains(last.Error, "ao session history demo-2 --host office") {
 		t.Fatalf("out=%s", out)
 	}
 }

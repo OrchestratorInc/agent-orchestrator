@@ -652,6 +652,9 @@ func callSessionRestore(ctx context.Context, s *server, args map[string]any) (an
 	if err := s.daemon.DoJSON(ctx, http.MethodPost, sessionPath(id, route), map[string]any{}, &res); err != nil {
 		return nil, err
 	}
+	if res["ok"] != true || res["sessionId"] != id {
+		return nil, errors.Errorf("could not confirm restore of session %s. Check session_get before retrying", id)
+	}
 	session, _ := res["session"].(map[string]any)
 	if err := checkSessionStart(session, id); err != nil {
 		return nil, err

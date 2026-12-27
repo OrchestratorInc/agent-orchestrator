@@ -173,7 +173,7 @@ Run ao agent ls for the agents you can switch to.`,
 					return err
 				}
 				if res.Session.ID != id || strings.TrimSpace(res.Session.Harness) == "" {
-					return fmt.Errorf("could not confirm the current agent for session %s; check `ao session get %s`", id, id)
+					return fmt.Errorf("could not confirm the current agent for session %s. Check %s", id, ctx.sessionGetCommand(id))
 				}
 				if agent == "" {
 					agent = res.Session.Harness
@@ -303,7 +303,7 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 		done = fmt.Sprintf("applied %s to %d sessions on %s", opts.picks(), len(ids), from)
 	}
 	if uncertain > 0 || unconfirmed > 0 {
-		return fmt.Errorf("could not confirm %d switches and %d messages; check session status and history before retrying", uncertain, unconfirmed)
+		return fmt.Errorf("could not confirm %d switches and %d messages; check session status, history and terminal before retrying", uncertain, unconfirmed)
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d of %d sessions on %s were not switched", failed, len(ids), from)
@@ -313,6 +313,10 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 	}
 	_, err = fmt.Fprintln(out, done)
 	return err
+}
+
+func (c *commandContext) sessionGetCommand(id string) string {
+	return c.onHost(fmt.Sprintf("`ao session get %s`", id))
 }
 
 func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Writer, id, agent string, opts sessionSwitchOptions) (sessionSwitchResult, error) {
@@ -333,7 +337,7 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 	switched.sessionSwitchResponse = result.sessionSwitchResponse
 	switch {
 	case err == nil && (result.Status != "ok" || result.SwitchPending):
-		return switched, fmt.Errorf("switch of session %s was not confirmed; check `ao session get %s` before retrying", id, id)
+		return switched, fmt.Errorf("switch of session %s was not confirmed. Check %s before retrying", id, c.sessionGetCommand(id))
 	case err == nil:
 		switched.Outcome = "switched"
 		if result.SettingsUpdated {
@@ -368,7 +372,7 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 	case hasResponseErr && !opts.force && (responseErr.ErrorBody.Code == "PROVIDER_SWITCH_busy" || responseErr.ErrorBody.Code == "PROVIDER_SWITCH_pending_interaction"):
 		return switched, fmt.Errorf("%w; rerun with --force to stop it and switch", err)
 	case switchOutcomeUnknown(err):
-		return switched, fmt.Errorf("%w; the switch may still have completed: check ao session get %s", err, id)
+		return switched, fmt.Errorf("%w. The switch may still have completed. Check %s", err, c.sessionGetCommand(id))
 	default:
 		return switched, err
 	}
@@ -382,12 +386,8 @@ var (
 
 func (c *commandContext) restoreOnPicks(ctx context.Context, out io.Writer, id, agent string, opts sessionSwitchOptions) (sessionSwitchResult, error) {
 	restored := sessionSwitchResult{SessionID: id, Agent: agent}
-	res, err := c.postRestore(ctx, id, restorePicks{Model: opts.model, Effort: opts.effort})
-	if err != nil {
+	if _, err := c.postRestore(ctx, id, restorePicks{Model: opts.model, Effort: opts.effort}); err != nil {
 		return restored, err
-	}
-	if res.SessionID != id || res.Session.ID != "" && res.Session.ID != id || res.Session.IsTerminated || res.Session.ProvisionState == "failed" {
-		return restored, fmt.Errorf("restore of session %s was not confirmed. Check `ao session get %s` before retrying", id, id)
 	}
 	restored.Outcome = "restored"
 	if _, err := fmt.Fprintf(out, "restored %s on %s: %s\n", id, agent, opts.picks()); err != nil {
@@ -401,8 +401,13 @@ func (c *commandContext) finishSwitch(ctx context.Context, out io.Writer, result
 		return result, nil
 	}
 	if err := c.sendAfterSwitch(ctx, result.SessionID, message); err != nil {
+		var apiErr apiResponseError
+		if errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "SESSION_DELIVERY_UNCONFIRMED" {
+			return result, fmt.Errorf("%w: %w. Check %s and inspect the session's terminal in the app before sending again", errMessageUnconfirmed, err, c.sessionGetCommand(result.SessionID))
+		}
 		if switchOutcomeUnknown(err) {
-			return result, fmt.Errorf("%w: %w; check `ao session history %s` before sending again", errMessageUnconfirmed, err, result.SessionID)
+			history := c.onHost(fmt.Sprintf("`ao session history %s`", result.SessionID))
+			return result, fmt.Errorf("%w: %w. Check %s before sending again", errMessageUnconfirmed, err, history)
 		}
 		return result, fmt.Errorf("%w: %w", errMessageNotSent, err)
 	}

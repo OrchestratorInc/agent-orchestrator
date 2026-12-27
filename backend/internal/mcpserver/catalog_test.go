@@ -758,6 +758,17 @@ func TestSessionRestoreResumesAnAgentThatExitedLikeTheCLI(t *testing.T) {
 	}
 }
 
+func TestSessionRestoreNeedsAcknowledgement(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+		"GET /api/v1/sessions/ao-2":              fixed(200, `{"session":{"id":"ao-2","isTerminated":true}}`),
+		"POST /api/v1/sessions/ao-2/restore":     fixed(200, `{"ok":false,"sessionId":"ao-2","session":{"id":"ao-2"}}`),
+	})
+	if text, isError := callTool(t, "session_restore", map[string]any{"sessionId": "ao-2"}); !isError || !strings.Contains(text, "session_get") {
+		t.Fatalf("error=%v text=%s", isError, text)
+	}
+}
+
 func TestSessionRestoreWaitsForARetriedStart(t *testing.T) {
 	for _, tc := range []struct {
 		name, settled, want string
