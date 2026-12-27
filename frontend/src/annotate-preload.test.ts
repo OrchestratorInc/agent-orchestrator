@@ -1066,6 +1066,7 @@ describe("annotation on an agent tab's viewer", () => {
 	};
 	let requests: Array<Record<string, unknown>> = [];
 	let located: unknown = { x: 110, y: 220, width: 80, height: 30 };
+	let locator: string | undefined;
 	const spies: Array<{ mockRestore: () => void }> = [];
 
 	function fromViewer(data: Record<string, unknown>): void {
@@ -1082,6 +1083,7 @@ describe("annotation on an agent tab's viewer", () => {
 		document.body.innerHTML = '<canvas id="c"></canvas>';
 		document.documentElement.dataset.aoAnnotate = "1";
 		requests = [];
+		locator = '[["button#save"]]';
 		located = { x: 110, y: 220, width: 80, height: 30 };
 		// jsdom lays nothing out: a stand-in's box is where its fixed style puts it.
 		spies.push(vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -1095,7 +1097,7 @@ describe("annotation on an agent tab's viewer", () => {
 			requests.push(request);
 			const answer =
 				request.aoAnnotate === "inspect"
-					? { context, rect: { x: 100, y: 200, width: 80, height: 30 } }
+					? { context, locator, rect: { x: 100, y: 200, width: 80, height: 30 } }
 					: { rects: (request.selectors as string[]).map(() => located) };
 			queueMicrotask(() => fromViewer({ aoAnnotateReply: request.id, page, ...answer }));
 		}) as typeof window.postMessage));
@@ -1146,6 +1148,57 @@ describe("annotation on an agent tab's viewer", () => {
 		located = null;
 		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
 		await vi.waitFor(() => expect(overlayRoot().querySelector(".marker")).toBeNull());
+	});
+
+	async function saveComment(): Promise<void> {
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".composer-note")).not.toBeNull());
+		const note = overlayRoot().querySelector<HTMLTextAreaElement>(".composer-note")!;
+		note.value = "Make this primary";
+		note.dispatchEvent(new Event("input"));
+		overlayRoot().querySelector<HTMLButtonElement>('[data-action="add"]')!.click();
+	}
+	const asked = (kind: string) => requests.filter((request) => request.aoAnnotate === kind);
+
+	it("shows no marker for an element the viewer can't find again, and never looks for another one", async () => {
+		electronMocks.listeners.get("browser:annotation:action")!({}, "discard-all");
+		requests = [];
+		locator = "";
+		await saveComment();
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(asked("locate")).toEqual([]);
+		expect(overlayRoot().querySelector(".marker")).toBeNull();
+		expect(latestSession().annotations).toHaveLength(1);
+	});
+
+	it("finds an element again by its selector on a viewer that sends no locator", async () => {
+		electronMocks.listeners.get("browser:annotation:action")!({}, "discard-all");
+		requests = [];
+		locator = undefined;
+		await saveComment();
+		await vi.waitFor(() => expect(asked("locate").at(-1)).toMatchObject({ selectors: ["button#save"] }));
+		await vi.waitFor(() => expect(overlayRoot().querySelector(".marker")).not.toBeNull());
+	});
+
+	it("takes the hover ring off when the page scrolls and looks again under the pointer", async () => {
+		const hover = () => overlayRoot().querySelector<HTMLElement>(".hover")!;
+		document.getElementById("c")!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 130, clientY: 215 }));
+		await vi.waitFor(() => expect(hover().hidden).toBe(false));
+		document.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+		expect(hover().hidden).toBe(true);
+		await vi.waitFor(() => expect(hover().hidden).toBe(false));
+		expect(asked("inspect")).toMatchObject([{ x: 130, y: 215 }, { x: 130, y: 215 }]);
+	});
+
+	it("annotates a page whose address is longer than the main process keeps", () => {
+		setRemoteMode(false);
+		const url = `https://agent.example/#${"s".repeat(9_000)}`;
+		fromViewer({ aoAnnotatePage: { url, title: "Editor" } });
+		electronMocks.send.mockClear();
+		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, pageUrl: url.slice(0, 8_192) });
+		expect(electronMocks.send).not.toHaveBeenCalledWith("browser:annotation:cancel", expect.anything());
+		expect(document.querySelector("[data-ao-annotation-root]")).not.toBeNull();
 	});
 
 	it.each(["https://agent.example/b", "https://agent.example/a#/billing", "about:blank"])("ends annotating when the agent's page moves to %s", (url) => {
@@ -1239,7 +1292,7 @@ describe("annotation on an agent tab's viewer", () => {
 
 	it("keeps the stored annotations when a reloaded viewer reports its page after annotating resumes", async () => {
 		const stored = createBrowserAnnotationSession(page.url, page.title);
-		stored.annotations.push({ id: "a1", number: 1, kind: "comment", body: "Saved", target: { context }, adjustments: [] } as unknown as (typeof stored.annotations)[number]);
+		stored.annotations.push({ id: "a1", number: 1, kind: "comment", body: "Saved", target: { context: { ...context, locator } }, adjustments: [] } as unknown as (typeof stored.annotations)[number]);
 		setRemoteMode(false);
 		// A reloaded preload does not know the agent's page yet.
 		fromViewer({ aoAnnotatePage: { url: "about:blank", title: "" } });

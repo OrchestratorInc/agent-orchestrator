@@ -1,6 +1,7 @@
 import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useBrowserView } from "../../hooks/useBrowserView";
+import { useCloudAnnotationTarget } from "../../hooks/useCloudAnnotationTarget";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { useHostConnection } from "../../hooks/useHostConnection";
@@ -274,9 +275,11 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 		onBrowserLink(openBrowserLink);
 		return () => onBrowserLink(undefined);
 	}, [onBrowserLink, openBrowserLink]);
+	const cloudAnnotationTarget = useCloudAnnotationTarget(home.cloud?.orgId);
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: home.id,
 		hostId,
+		cloud: cloudAnnotationTarget,
 		sourcePreviewUrl: home.previewUrl,
 		navUrl: browserView.navState.url,
 	});

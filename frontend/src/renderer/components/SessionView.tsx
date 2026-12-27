@@ -159,6 +159,7 @@ import { trackImportFirstOpen, useImportedAgentBlock } from "../lib/session-impo
 import { useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { conversationQueryKey, conversationSettled } from "../hooks/useConversation";
 import { discardCapturedPendingFileAttachments } from "../hooks/useFileAttachments";
+import { useCloudAnnotationTarget } from "../hooks/useCloudAnnotationTarget";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { CloudCpError, type CloudCpAOReviewRun, type CloudCpClientEvent, type CloudCpSessionReviewState } from "../lib/cloud-cp";
@@ -2239,9 +2240,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	});
 	const shellBrowserLink = useContext(AppBrowserLinkContext);
 	const cloudBrowserLink = useSessionBrowserLink(session, browserView.openLink);
+	const cloudAnnotationTarget = useCloudAnnotationTarget(session?.cloud?.orgId);
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: session?.id,
 		hostId,
+		cloud: cloudAnnotationTarget,
 		sourcePreviewUrl: session?.previewUrl,
 		navUrl: browserView.navState.url,
 	});

@@ -22,6 +22,7 @@ import { promptPositionForRect, type AnnotationRectLike } from "./shared/browser
 import { createDictationController } from "./shared/dictation-controller";
 import { dictationIpc } from "./shared/dictation-ipc";
 import { DICTATION_METER_BARS, dictationMeterSteps, drawDictationBars, runDictationMeter } from "./shared/dictation-meter";
+import { webURL } from "./shared/remote-tab";
 import { isTrustedUserEvent } from "./shared/trusted-event";
 import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
 
@@ -1538,7 +1539,7 @@ function setOriginalPreview(next: boolean): void {
 }
 
 function resolveTarget(target: BrowserAnnotationTarget): Element | null {
-	if (remote) return remoteLocated.get(target.context.selector) ?? null;
+	if (remote) return remoteLocated.get(remoteLocator(target.context)) ?? null;
 	const context = target.context;
 	const exact = uniqueQuery(context.selector);
 	if (exact) return exact;
@@ -2001,7 +2002,7 @@ type RemoteRect = { x: number; y: number; width: number; height: number };
 
 /** What each stand-in stands for. */
 const remoteContexts = new WeakMap<Element, BrowserAnnotationContext>();
-/** Stand-ins of annotated elements, by selector, kept on them as the page moves. */
+/** Stand-ins of annotated elements, by locator, kept on them as the page moves. */
 const remoteLocated = new Map<string, HTMLElement>();
 const standInRects = new WeakMap<Element, RemoteRect>();
 const remoteReplies = new Map<string, (data: Record<string, unknown> | null) => void>();
@@ -2021,6 +2022,9 @@ let standInRoot: HTMLDivElement | null = null;
 let hoverStandIn: HTMLElement | null = null;
 let hoverBusy = false;
 let hoverNext: { x: number; y: number } | null = null;
+let hoverAt: { x: number; y: number } | null = null;
+let hoverStale = false;
+const MAX_REMOTE_LOCATOR = 4_096;
 let relocateTimer: ReturnType<typeof setInterval> | null = null;
 let relocateSoon: ReturnType<typeof setTimeout> | null = null;
 const REMOTE_PRESS_EVENTS = ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "auxclick", "contextmenu"] as const;
@@ -2065,10 +2069,9 @@ function notePage(value: unknown): void {
 	const page = value as { url?: unknown; title?: unknown } | null;
 	if (!page || typeof page !== "object" || typeof page.url !== "string" || page.url === "") return;
 	const known = remotePage.url !== "";
-	const moved = known && !samePage(remotePage.url, page.url);
-	remotePage = /^https?:\/\//i.test(page.url)
-		? { url: page.url, title: typeof page.title === "string" ? page.title : "" }
-		: { url: "", title: "" };
+	const url = webURL(page.url);
+	const moved = known && !samePage(remotePage.url, url);
+	remotePage = { url, title: url && typeof page.title === "string" ? page.title : "" };
 	if (!remote) return;
 	if (!known && enabled && remotePage.url !== "") startRemotePage();
 	if (!moved) return;
@@ -2134,11 +2137,18 @@ function clearStandIns(): void {
 async function inspectRemote(x: number, y: number): Promise<{ context: BrowserAnnotationContext; rect: RemoteRect } | null> {
 	const reply = await askViewer({ aoAnnotate: "inspect", x, y });
 	const context = remoteContext(reply?.context);
+	if (context && typeof reply?.locator === "string") context.locator = reply.locator.length <= MAX_REMOTE_LOCATOR ? reply.locator : "";
 	const rect = remoteRect(reply?.rect);
 	return context && rect ? { context, rect } : null;
 }
 
+/** Finds the element again, also in an iframe; "" when it can't be. A viewer that sends none gets the selector. */
+function remoteLocator(context: BrowserAnnotationContext): string {
+	return context.locator ?? context.selector;
+}
+
 function hoverRemote(x: number, y: number): void {
+	hoverAt = { x, y };
 	if (hoverBusy) {
 		hoverNext = { x, y };
 		return;
@@ -2165,9 +2175,10 @@ async function pickRemote(x: number, y: number): Promise<void> {
 	const run = remoteRun;
 	const found = await inspectRemote(x, y);
 	if (!found || run !== remoteRun || !enabled || !remote || remotePage.url === "" || session.draft) return;
-	const element = standIn(found.rect, remoteLocated.get(found.context.selector));
+	const locator = remoteLocator(found.context);
+	const element = standIn(found.rect, remoteLocated.get(locator));
 	remoteContexts.set(element, found.context);
-	remoteLocated.set(found.context.selector, element);
+	if (locator) remoteLocated.set(locator, element);
 	openComposer(element);
 	scheduleRelocate();
 }
@@ -2175,7 +2186,8 @@ async function pickRemote(x: number, y: number): Promise<void> {
 /** Moves the stand-ins of annotated elements to where the agent's page has them now. */
 async function relocate(): Promise<void> {
 	if (!enabled || !remote) return;
-	const selectors = [...new Set([...session.annotations.map((item) => item.target.context.selector), ...(session.draft ? [session.draft.target.context.selector] : [])])];
+	const targets = [...session.annotations.map((item) => item.target), ...(session.draft ? [session.draft.target] : [])];
+	const selectors = [...new Set(targets.map((target) => remoteLocator(target.context)))].filter((locator) => locator !== "");
 	if (selectors.length === 0) return;
 	const run = remoteRun;
 	const asked = ++relocateAsked;
@@ -2184,7 +2196,7 @@ async function relocate(): Promise<void> {
 	if (run !== remoteRun || asked < relocateUsed || !enabled || !remote || !Array.isArray(rects)) return;
 	relocateUsed = asked;
 	let changed = false;
-	selectors.forEach((selector, index) => {
+	selectors.slice(0, rects.length).forEach((selector, index) => {
 		const rect = remoteRect(rects[index]);
 		const current = remoteLocated.get(selector);
 		if (rect) {
@@ -2203,11 +2215,26 @@ async function relocate(): Promise<void> {
 }
 
 function scheduleRelocate(): void {
+	if (!session.draft) {
+		hoverStale = true;
+		hoveredElement = null;
+		renderHover();
+	}
 	if (relocateSoon) clearTimeout(relocateSoon);
 	relocateSoon = setTimeout(() => {
 		relocateSoon = null;
+		if (hoverAt && !session.draft) hoverRemote(hoverAt.x, hoverAt.y);
 		void relocate();
 	}, 120);
+}
+
+function checkRemote(): void {
+	// A smooth scroll may have moved on after the first look.
+	if (hoverStale && hoverAt && !relocateSoon && !session.draft) {
+		hoverStale = false;
+		hoverRemote(hoverAt.x, hoverAt.y);
+	}
+	void relocate();
 }
 
 // While annotating, presses are picks and nothing typed or dropped reaches the
@@ -2224,6 +2251,8 @@ function dropRemoteWork(): void {
 	remoteReplies.clear();
 	hoverBusy = false;
 	hoverNext = null;
+	hoverAt = null;
+	hoverStale = false;
 }
 
 function installRemoteListeners(): void {
@@ -2231,7 +2260,7 @@ function installRemoteListeners(): void {
 	for (const type of REMOTE_BLOCKED_EVENTS) document.addEventListener(type, blockRemoteInput, true);
 	document.addEventListener("wheel", scheduleRelocate, { capture: true, passive: true });
 	window.addEventListener("resize", scheduleRelocate, true);
-	if (!relocateTimer) relocateTimer = setInterval(() => void relocate(), 800);
+	if (!relocateTimer) relocateTimer = setInterval(checkRemote, 800);
 	void relocate();
 }
 

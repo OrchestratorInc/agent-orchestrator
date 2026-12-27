@@ -83,7 +83,9 @@ import { useLendHosts } from "../hooks/useLendHosts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
-import { formatBrowserAnnotationMessages, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
+import { formatBrowserAnnotationMessages, type BrowserAnnotationSnapshot, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
+import { uploadCloudAttachment } from "../lib/cloud-attachments";
+import type { CloudAnnotationTarget } from "../hooks/useCloudAnnotationTarget";
 import type { BrowserProfile } from "../../shared/browser-profiles";
 import { sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
@@ -207,14 +209,34 @@ export type BrowserAnnotationQueueModel = {
 	retryQueued: () => void;
 };
 
+/** What a batch has sent so far, so a retry does not send it twice. */
+type AnnotationDelivery = { screenshotPaths?: string[]; attachmentIds: string[]; keys: string[]; sent: number };
+
+/** The same batch submitted again continues its delivery, so nothing already sent is sent twice. */
+function annotationDeliveryId(hostId: string | undefined, sessionId: string, payload: BrowserAnnotationSubmitPayload): string {
+	const { page, annotations, screenshots } = payload.session;
+	return JSON.stringify([hostId, sessionId, payload.tabId, payload.pageKey, page, annotations, screenshots.length]);
+}
+
+function carriesBatch(next: BrowserAnnotationSubmitPayload, queued: BrowserAnnotationSubmitPayload): boolean {
+	if (next.tabId !== queued.tabId || next.pageKey !== queued.pageKey) return false;
+	const carried = new Set(next.session.annotations.map((annotation) => JSON.stringify(annotation)));
+	return (
+		queued.session.screenshots.length <= next.session.screenshots.length &&
+		queued.session.annotations.every((annotation) => carried.has(JSON.stringify(annotation)))
+	);
+}
+
 export function useBrowserAnnotationQueue({
 	sessionId,
 	hostId,
+	cloud,
 	sourcePreviewUrl,
 	navUrl,
 }: {
 	sessionId?: string;
 	hostId?: string;
+	cloud?: CloudAnnotationTarget;
 	sourcePreviewUrl?: string;
 	navUrl?: string;
 }): BrowserAnnotationQueueModel {
@@ -224,11 +246,11 @@ export function useBrowserAnnotationQueue({
 		queuedCount: 0,
 	});
 	const annotationQueueRef = useRef<BrowserAnnotationSubmitPayload[]>([]);
-	const stagedScreenshotPathsRef = useRef(new Map<BrowserAnnotationSubmitPayload, string[]>());
-	const unsentMessagesRef = useRef(new WeakMap<BrowserAnnotationSubmitPayload, string[]>());
+	const deliveriesRef = useRef(new Map<string, AnnotationDelivery>());
 	const annotationSendingRef = useRef(false);
 	const sessionIdRef = useRef(sessionId ?? "");
 	const hostIdRef = useRef(hostId);
+	const cloudRef = useRef(cloud);
 	const sourcePreviewUrlRef = useRef(sourcePreviewUrl);
 	const generationRef = useRef(0);
 	const sentTimerRef = useRef<number | null>(null);
@@ -238,7 +260,6 @@ export function useBrowserAnnotationQueue({
 		if (sentTimerRef.current !== null) window.clearTimeout(sentTimerRef.current);
 		sentTimerRef.current = null;
 		annotationQueueRef.current = [];
-		stagedScreenshotPathsRef.current.clear();
 		annotationSendingRef.current = false;
 		setState({ status: "idle", error: "", queuedCount: 0 });
 	}, []);
@@ -255,32 +276,45 @@ export function useBrowserAnnotationQueue({
 		annotationSendingRef.current = true;
 		const sendGeneration = generationRef.current;
 		const sendSessionId = sessionIdRef.current;
+		const cloudTarget = cloudRef.current;
 		const client = clientForSessionHost(hostIdRef.current);
+		const deliveryId = annotationDeliveryId(hostIdRef.current, sendSessionId, payload);
+		const delivery = deliveriesRef.current.get(deliveryId) ?? { attachmentIds: [], keys: [], sent: 0 };
+		deliveriesRef.current.set(deliveryId, delivery);
 		setState({ status: "sending", error: "", queuedCount: annotationQueueRef.current.length });
 
 		void (async () => {
 			let sent = false;
 			let failureMessage = appI18n.t("browser.unableSendAnnotation");
 			try {
-				let screenshotPaths = stagedScreenshotPathsRef.current.get(payload);
-				if (!screenshotPaths) {
-					const attachments = [
+				if (!delivery.screenshotPaths) {
+					const images: BrowserAnnotationSnapshot[] = [
 						...payload.session.screenshots.map(({ mimeType, data }) => ({ mimeType, data })),
 						...(payload.snapshot ? [payload.snapshot] : []),
 					];
-					if (attachments.length > 0) {
+					if (images.length === 0 || (cloudTarget && !cloudTarget.attachments)) {
+						delivery.screenshotPaths = [];
+					} else if (cloudTarget) {
+						const uploaded = await Promise.all(
+							images.map(({ mimeType, data }, index) =>
+								uploadCloudAttachment(cloudTarget.baseUrl, cloudTarget.orgId, sendSessionId, {
+									name: `annotation-${index + 1}.${mimeType === "image/jpeg" ? "jpg" : "png"}`,
+									data,
+								}),
+							),
+						);
+						delivery.attachmentIds = uploaded.map(({ id }) => id);
+						delivery.screenshotPaths = uploaded.map(({ fileName }) => fileName);
+					} else {
 						const staged = await client.POST("/api/v1/sessions/{sessionId}/attachments", {
 							params: { path: { sessionId: sendSessionId } },
-							body: { attachments },
+							body: { attachments: images },
 						});
 						if (staged.error || !staged.data) {
 							failureMessage = apiErrorMessage(staged.error, appI18n.t("browser.unableSendAnnotation"));
 							return;
 						}
-						screenshotPaths = staged.data.paths;
-						stagedScreenshotPathsRef.current.set(payload, screenshotPaths);
-					} else {
-						screenshotPaths = [];
+						delivery.screenshotPaths = staged.data.paths;
 					}
 				}
 				let sendPayload = payload;
@@ -291,22 +325,32 @@ export function useBrowserAnnotationQueue({
 					} catch { /* A disconnected host cannot resolve a preview capability. */ }
 					sendPayload = { ...payload, session: { ...payload.session, page: { ...payload.session.page, url: pageUrl } } };
 				}
-				// A retry sends only the messages that have not arrived.
-				let messages = unsentMessagesRef.current.get(payload) ?? formatBrowserAnnotationMessages(sendPayload, { screenshotPaths });
-				while (messages.length > 0) {
+				const messages = formatBrowserAnnotationMessages(sendPayload, {
+					screenshotPaths: delivery.screenshotPaths,
+				});
+				for (; delivery.sent < messages.length; delivery.sent += 1) {
+					const message = messages[delivery.sent];
+					if (cloudTarget) {
+						const idempotencyKey = (delivery.keys[delivery.sent] ??= crypto.randomUUID());
+						const attachmentIds = delivery.sent === messages.length - 1 ? delivery.attachmentIds : [];
+						await cloudTarget.client.sendSessionMessage(
+							cloudTarget.orgId,
+							sendSessionId,
+							{ text: message, ...(attachmentIds.length > 0 ? { attachmentIds } : {}) },
+							{ idempotencyKey },
+						);
+						continue;
+					}
 					const { error } = await client.POST("/api/v1/sessions/{sessionId}/send", {
 						params: { path: { sessionId: sendSessionId } },
-						body: { message: messages[0]!, userAuthored: true },
+						body: { message, userAuthored: true },
 					});
 					if (error) {
 						failureMessage = apiErrorMessage(error, appI18n.t("browser.unableSendAnnotation"));
 						return;
 					}
-					messages = messages.slice(1);
-					unsentMessagesRef.current.set(payload, messages);
 				}
 				sent = true;
-				stagedScreenshotPathsRef.current.delete(payload);
 				await window.ao?.browser.completeAnnotation?.({
 					viewId: payload.viewId,
 					tabId: payload.tabId,
@@ -347,6 +391,10 @@ export function useBrowserAnnotationQueue({
 	}, []);
 
 	useEffect(() => {
+		cloudRef.current = cloud;
+	}, [cloud]);
+
+	useEffect(() => {
 		sessionIdRef.current = sessionId ?? "";
 		hostIdRef.current = hostId;
 		sourcePreviewUrlRef.current = sourcePreviewUrl;
@@ -383,6 +431,8 @@ export function useBrowserAnnotationQueue({
 
 	const enqueue = useCallback(
 		(payload: BrowserAnnotationSubmitPayload) => {
+			// A failed batch sent again, perhaps with more in it, replaces the one waiting for a retry.
+			annotationQueueRef.current = annotationQueueRef.current.filter((queued) => !carriesBatch(payload, queued));
 			annotationQueueRef.current.push(payload);
 			setState({ status: "queued", error: "", queuedCount: annotationQueueRef.current.length });
 			drainAnnotationQueue();

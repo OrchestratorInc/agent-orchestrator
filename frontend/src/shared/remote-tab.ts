@@ -30,7 +30,7 @@ export type RemoteTabReport = {
 const text = (value: unknown, max: number): string => (typeof value === "string" ? value.slice(0, max) : "");
 
 // Only web addresses reach the address bar from a report.
-const webURL = (value: unknown): string => {
+export const webURL = (value: unknown): string => {
 	const url = text(value, 8192);
 	return /^https?:\/\//i.test(url) ? url : "";
 };
