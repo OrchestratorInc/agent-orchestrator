@@ -2336,6 +2336,15 @@ describe("Orchestrator V2 chat", () => {
 			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
 			waiting.unmount();
 
+			const cloudSession = {
+				id: "session-1", workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Orchestrator", provider: "claude-code", kind: "orchestrator",
+				mode: "chat", status: "working", updatedAt: at(4), activity: { state: "active", lastActivityAt: at(4) }, prs: [], cloud: { orgId: "org-1" },
+			} satisfies WorkspaceSession;
+			const cloud = show(running("t3", [wake, busy, ask], ["t4"]), { session: cloudSession });
+			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).not.toBeNull();
+			expect(screen.queryByText(/Queued/)).not.toBeInTheDocument();
+			cloud.unmount();
+
 			const steer: ConversationActivity = {
 				kind: "activity", id: "steer-1", turnId: "t3", sequence: 50, revision: 0, activityKind: "system", status: "completed",
 				summary: "What is the status?", createdAt: at(5), detail: { event: "steer", origin: "human", text: "What is the status?", clientMessageId: "ask-1" },
