@@ -24,10 +24,12 @@ import { SessionRepositoryRequests } from "../RepositoryRequests";
 import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import { ForkSessionContext } from "../SessionForkControls";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
-import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
+import { WORKER_STARTING_CODE, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
-import { sessionUiKey } from "../../lib/hosts";
+import { sessionWorkspaceSearchQueryOptions } from "../../hooks/useSessionWorkspaceFiles";
+import { sessionWorkspaceTreeQueryOptions } from "../../hooks/useSessionWorkspaceTree";
+import { cloudHostId, sessionUiKey } from "../../lib/hosts";
 import { subscribeSessionSearchReveal, takeSessionSearchReveal } from "../../lib/session-search-reveal";
 import { panelTabId } from "../../lib/dock-panels";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
@@ -56,7 +58,7 @@ import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reconnectCloudSessionEvents } from "../../lib/cloud-cp/session-events-hub";
-import { narrowComposerFiles, searchComposerFiles, type ComposerFileList } from "../../lib/cloud-composer-files";
+import { inSiblingRepository, narrowComposerFiles, searchComposerFiles, type ComposerFileList } from "../../lib/cloud-composer-files";
 import { describeCloudError } from "../../lib/cloud-error-copy";
 import { withMoveStateText } from "../../lib/cloud-move-state";
 import { reportPlanRefusal } from "../../lib/cloud-telemetry";
@@ -3029,9 +3031,9 @@ export function CloudSessionChatSurface({
 			return;
 		}
 		void cloudWorkspaceFilePath(path, async (query) =>
-			(await client.searchWorkspaceReview(cloud.orgId, session.id, { query, limit: 100 })).results.map((result) => result.path),
+			(await sessionWorkspaceSearchQueryOptions(session.id, query, undefined, cloudHostId(cloud.orgId)).queryFn()).results.map((result) => result.path),
 		).then((relative) => onOpenFile(relative ?? path));
-	}, [client, cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
+	}, [cloud, onOpenArtifact, onOpenFile, openArtifactFromChat, session.id]);
 	const openChatSessionLink = useCallback((url: string, options?: SessionOpenOptions) => {
 		const target = parseArtifactLink(url);
 		if (onOpenArtifact && target?.sessionId === session.id && target.projectId === session.workspaceId) {
@@ -3056,21 +3058,18 @@ export function CloudSessionChatSurface({
 	const listedFolder = debouncedFileQuery?.query ? undefined : debouncedFileQuery?.folder || undefined;
 	const filesQuery = useQuery<ComposerFileList>({
 		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery?.query ?? "", ...(listedFolder ? [listedFolder] : [])],
-		// A worker still preparing its workspace is not asked (useCloudWorkspaceReady),
-		// and a "still starting" answer is asked again after the session's
-		// backoff, so the list shows what it had rather than an error.
 		enabled: Boolean(cloud && ready && workspaceReady && session.isTerminated !== true && debouncedFileQuery !== undefined),
 		staleTime: COMPOSER_FILES_STALE_MS,
-		...cloudWorkerReadRetry(cloud?.orgId ?? "", session.id, () => false),
+		retry: false,
 		placeholderData: (previous) => previous,
 		queryFn: async ({ signal }) => {
 			const query = debouncedFileQuery?.query ?? "";
 			if (!query) {
 				const folder = listedFolder ?? "";
-				const tree = await cloudWorkerRequest(cloud!.orgId, session.id, () => client.getWorkspaceReviewTree(cloud!.orgId, session.id, folder ? folder.replace(/\/$/, "") : undefined, { signal }));
+				const tree = await sessionWorkspaceTreeQueryOptions(session.id, folder.replace(/\/$/, ""), undefined, cloudHostId(cloud!.orgId)).queryFn({ signal });
 				// A folder ends in a slash, as the menu's folder rows do.
 				return {
-					paths: tree.entries.map((entry) => {
+					paths: tree.entries.filter((entry) => !inSiblingRepository(entry.path)).map((entry) => {
 						const path = folder && !entry.path.startsWith(folder) ? `${folder}${entry.path}` : entry.path;
 						return entry.type === "dir" ? `${path.replace(/\/$/, "")}/` : path;
 					}),
@@ -3082,7 +3081,7 @@ export function CloudSessionChatSurface({
 				const narrowed = narrowComposerFiles(queryClient.getQueryData<ComposerFileList>(key), query, COMPOSER_FILES_STALE_MS);
 				if (narrowed) return narrowed;
 			}
-			return cloudWorkerRequest(cloud!.orgId, session.id, () => searchComposerFiles(client, cloud!.orgId, session.id, query, signal));
+			return searchComposerFiles(cloud!.orgId, session.id, query, signal);
 		},
 	});
 	// The composer's agent and model picker, with the agent's mark, as a local

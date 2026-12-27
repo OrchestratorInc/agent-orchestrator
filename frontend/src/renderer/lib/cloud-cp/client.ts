@@ -212,13 +212,6 @@ import type { CloudCpCreditLedger,
 	CloudCpSavedTerminal,
 	CloudCpStartInterfaceTransitionRequest,
 	CloudCpStartInterfaceTransitionResponse,
-	CloudCpWorkspaceDiff,
-	CloudCpWorkspaceDiffFileDetail,
-	CloudCpWorkspaceReviewRevisionQuery,
-	CloudCpWorkspaceReviewRevisionResponse,
-	CloudCpWorkspaceReviewSearchQuery,
-	CloudCpWorkspaceReviewSearchResponse,
-	CloudCpWorkspaceReviewTreeResponse,
 	CloudCpFileReferenceResolveRequest,
 	CloudCpFileReferenceResolution,
 	CloudCpTerminalTicketRequest,
@@ -706,18 +699,6 @@ export interface CloudCpClient {
 		options?: CloudCpRequestOptions,
 	): Promise<{ sessionId: string; autoResume: boolean }>;
 	requestWorkspaceCheckout(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ requested: boolean }>;
-	/** Docker-only changed-file summary for a cloud session. */
-	getWorkspaceDiff(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceDiff>;
-	/** Docker-only selected-file review details for a cloud session. */
-	readWorkspaceDiffFile(
-		orgId: string,
-		sessionId: string,
-		path: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpWorkspaceDiffFileDetail>;
-	getWorkspaceReviewTree(orgId: string, sessionId: string, path?: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewTreeResponse>;
-	searchWorkspaceReview(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewSearchQuery, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewSearchResponse>;
-	getWorkspaceReviewRevision(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewRevisionQuery, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceReviewRevisionResponse>;
 	/** Where a sent chat file reference's lines are now. A sibling repository's reference names it in the body. */
 	resolveFileReference(orgId: string, sessionId: string, body: CloudCpFileReferenceResolveRequest, options?: CloudCpRequestOptions): Promise<CloudCpFileReferenceResolution>;
 	/** Re-provision a deleted session, keeping its conversation and work intact. */
@@ -1739,27 +1720,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		requestWorkspaceCheckout: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/checkout`, {
 				signal: o?.signal,
-			}),
-		getWorkspaceDiff: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/diff`, {
-				signal: o?.signal,
-			}),
-		readWorkspaceDiffFile: (orgId, sessionId, path, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/file/diff`, {
-				query: { path },
-				signal: o?.signal,
-			}),
-		getWorkspaceReviewTree: (orgId, sessionId, path, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/tree`, {
-				query: { path }, signal: o?.signal,
-			}),
-		searchWorkspaceReview: (orgId, sessionId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/search`, {
-				query: { query: query.query, cursor: query.cursor, limit: query.limit, mode: query.mode }, signal: o?.signal,
-			}),
-		getWorkspaceReviewRevision: (orgId, sessionId, query, o) =>
-			requestView("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/revision`, {
-				query: { path: query.path, scope: query.scope, side: query.side }, signal: o?.signal,
 			}),
 		resolveFileReference: (orgId, sessionId, body, o) =>
 			requestView("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/conversation/file-references/resolve`, {
