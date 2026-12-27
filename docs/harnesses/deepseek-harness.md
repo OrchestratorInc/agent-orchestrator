@@ -10,6 +10,10 @@ Install it with npm from Settings → Agents, or manually:
 npm install -g @deepseek-ai/dsh
 ```
 
+`dsh` needs Node.js 24.22.3 or later in the 24.x line, or 26.13.1 or later. On any
+other version npm fails with `ETARGET` (no matching version), so Settings shows the
+requirement instead of running the install.
+
 Choose `deepseek-harness` as a project's agent or pass `ao spawn --harness deepseek`.
 The harness id is `deepseek-harness`; the binary AO resolves is `dsh`.
 

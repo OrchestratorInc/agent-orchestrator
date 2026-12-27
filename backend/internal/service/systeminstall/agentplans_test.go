@@ -416,7 +416,7 @@ func TestOfficialInstallerPlansAreAutomaticAndServerOwned(t *testing.T) {
 		{"windows", TargetKiro, []string{"powershell.exe"}, "https://cli.kiro.dev/install.ps1", "powershell.exe"},
 		{"linux", TargetMuse, []string{"bash"}, "https://dev.meta.ai/install.sh", "bash"},
 		{"windows", TargetAgy, []string{"pwsh"}, "https://antigravity.google/cli/install.ps1", "pwsh"},
-		{"linux", TargetKimchi, []string{"sh"}, "https://github.com/getkimchi/kimchi/releases/latest/download/install.sh", "sh"},
+		{"linux", TargetKimchi, []string{"bash", "sh"}, "https://github.com/getkimchi/kimchi/releases/latest/download/install.sh", "bash"},
 		{"linux", TargetPrimeAgent, []string{"sh"}, "https://app.primeintellect.ai/prime-agent/install.sh", "sh"},
 		{"darwin", TargetMiniMaxCode, []string{"bash"}, "https://filecdn.minimax.chat/public/install.sh", "bash"},
 		{"linux", TargetMiniMaxCode, []string{"bash"}, "https://filecdn.minimax.chat/public/install.sh", "bash"},
@@ -722,6 +722,10 @@ func TestNPMPlanUsesTargetSpecificNodeFloors(t *testing.T) {
 		{name: "auggie rejects node 18", target: TargetAuggie, nodeVersion: "v18.20.0", wantReason: "Node.js 20+"},
 		{name: "claude rejects node 20", target: TargetClaudeCode, nodeVersion: "v20.19.0", wantReason: "Node.js 22+"},
 		{name: "pi rejects node 22.18", target: TargetPi, nodeVersion: "v22.18.0", wantReason: "Node.js 22.19+"},
+		{name: "deepseek rejects node 22", target: TargetDeepSeek, nodeVersion: "v22.24.0", wantReason: "Node.js 24.22.3+ (24.x) or 26.13.1+ is required"},
+		{name: "deepseek accepts node 24.22.3", target: TargetDeepSeek, nodeVersion: "v24.22.3", wantAllowed: true},
+		{name: "deepseek rejects node 25", target: TargetDeepSeek, nodeVersion: "v25.9.0", wantReason: "26.13.1+"},
+		{name: "deepseek accepts node 26.13.1", target: TargetDeepSeek, nodeVersion: "v26.13.1", wantAllowed: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newTestService("darwin", "npm")
@@ -823,7 +827,7 @@ func TestHomebrewPlanFailsClosedWhenInstalledPackageProbeFails(t *testing.T) {
 }
 
 func TestKimchiUsesOnlyDocumentedInstallMethods(t *testing.T) {
-	s := newTestService("darwin", "brew", "npm", "sh")
+	s := newTestService("darwin", "brew", "npm", "bash")
 	s.installCapabilities = installCapabilitiesStub{homebrewPrefix: "/opt/homebrew", writable: true}
 	plans, err := s.AgentPlans(context.Background())
 	if err != nil {
@@ -836,7 +840,7 @@ func TestKimchiUsesOnlyDocumentedInstallMethods(t *testing.T) {
 		if agent.DocumentationURL != "https://docs.kimchi.dev/docs/coding-getting-started" {
 			t.Fatalf("documentation URL = %q", agent.DocumentationURL)
 		}
-		if agent.Method != "official-installer" || agent.Command != "/usr/bin/sh <downloaded from https://github.com/getkimchi/kimchi/releases/latest/download/install.sh>" {
+		if agent.Method != "official-installer" || agent.Command != "/usr/bin/bash <downloaded from https://github.com/getkimchi/kimchi/releases/latest/download/install.sh>" {
 			t.Fatalf("recommended Kimchi plan = %+v", agent)
 		}
 		for _, method := range agent.Methods {

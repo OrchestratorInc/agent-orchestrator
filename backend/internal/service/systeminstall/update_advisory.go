@@ -385,10 +385,12 @@ func vendorLayout(target Target, layout string) bool {
 // refreshDerivedOwner reads the owner from the binary's own location when no
 // listed method owns it, and keeps it only once the package manager confirms
 // the package installed that binary. A derived npm owner is never kept for a
-// harness whose vendor installer uses npm with a tarball the registry lacks.
+// harness whose vendor installer uses npm with a tarball the registry lacks, nor
+// for Mastra Code, whose supported release needs pinned dependencies that an
+// npm update would drop.
 func (s *Service) refreshDerivedOwner(ctx context.Context, planner requestPlanner, target Target, binaryPath string, source *Plan) {
 	owner, ok := deriveOwnerFromPath(binaryPath)
-	if !ok || owner.method == "npm" && npmInstallerTargets[target] {
+	if !ok || owner.method == "npm" && (npmInstallerTargets[target] || target == TargetMastraCode) {
 		s.setDerivedOwner(target, nil)
 		return
 	}

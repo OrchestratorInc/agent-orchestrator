@@ -208,7 +208,7 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		}
 	case TargetKimchi:
 		official := s.officialByOS(target,
-			"https://github.com/getkimchi/kimchi/releases/latest/download/install.sh", "sh",
+			"https://github.com/getkimchi/kimchi/releases/latest/download/install.sh", "bash",
 			"https://github.com/getkimchi/kimchi/releases/latest/download/install.ps1",
 			agentDocumentationURLs[target])
 		if s.goos == "darwin" {
@@ -1012,14 +1012,13 @@ func (s *Service) validateNPMUpdateTarget(ctx context.Context, plan Plan, planne
 	}
 	if len(plan.Command) > 1 && plan.Command[0] != "npm" {
 		// npmCommandForPrefix chose this prefix's own Node and npm.
-		minimum := minimumNodeVersionForTarget(plan.Target)
 		node, nodeOK := s.toolVersion(ctx, plan.Command[0], "--version")
 		_, npmOK := s.toolVersion(ctx, plan.Command[0], plan.Command[1], "--version")
 		if !nodeOK || !npmOK {
 			return reject(fmt.Sprintf("Orchestrator could not validate the Node.js and npm in %s that update %s.", plan.PackagePrefix, plan.Target))
 		}
-		if !versionAtLeast(node, minimum) {
-			return reject(fmt.Sprintf("Node.js %s+ is required to update %s with the Node in %s; found %s.", formatToolVersion(minimum), plan.Target, plan.PackagePrefix, formatToolVersion(node)))
+		if !nodeVersionSupported(plan.Target, node) {
+			return reject(fmt.Sprintf("%s is required to update %s with the Node in %s; found %s.", nodeRequirementForTarget(plan.Target), plan.Target, plan.PackagePrefix, formatToolVersion(node)))
 		}
 	} else if runtimeRejected {
 		// npm from PATH runs the update on the daemon's own Node.
