@@ -478,10 +478,13 @@ func TestGetAgentHooksGitignoresManagedCrushFiles(t *testing.T) {
 		t.Fatalf("read gitignore: %v", err)
 	}
 	text := string(data)
-	for _, want := range []string{hookutil.GitignoreSentinel, "/" + crushSystemPromptName, "/init", "/crush.db*"} {
+	for _, want := range []string{hookutil.GitignoreSentinel, "/" + crushSystemPromptName, "/init"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf(".gitignore missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "crush.db") {
+		t.Fatalf(".gitignore hides an imported conversation from the archive check:\n%s", text)
 	}
 	if strings.Contains(text, "/"+crushConfigFileName) {
 		t.Fatalf(".gitignore should not ignore project config %q:\n%s", crushConfigFileName, text)

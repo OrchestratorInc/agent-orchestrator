@@ -51,9 +51,6 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		if err := markCrushProjectInitialized(cfg.WorkspacePath); err != nil {
 			return err
 		}
-		if err := ignoreCrushManagedFiles(cfg.WorkspacePath); err != nil {
-			return err
-		}
 	}
 	prompt, err := crushSystemPromptText(cfg.SystemPrompt, cfg.SystemPromptFile)
 	if err != nil {
@@ -89,13 +86,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := mergeCrushContextPath(crushConfigFile(cfg.WorkspacePath), crushSystemPromptPath); err != nil {
 		return errors.Errorf("crush.GetAgentHooks: merge config: %w", err)
 	}
-	return ignoreCrushManagedFiles(cfg.WorkspacePath)
-}
-
-// ignoreCrushManagedFiles also covers Crush's own state: Crush ignores its
-// whole folder only when that has no .gitignore yet.
-func ignoreCrushManagedFiles(workspacePath string) error {
-	if err := hookutil.EnsureWorkspaceGitignore(filepath.Join(workspacePath, crushConfigDirName), crushSystemPromptName, "init", "crush.db*", "logs/", "migrate.lock"); err != nil {
+	// crush.db stays visible to git: an imported session's only current
+	// conversation is in it, and ignoring it would let archiving delete it.
+	if err := hookutil.EnsureWorkspaceGitignore(filepath.Join(cfg.WorkspacePath, crushConfigDirName), crushSystemPromptName, "init"); err != nil {
 		return errors.Errorf("crush.GetAgentHooks: gitignore: %w", err)
 	}
 	return nil
