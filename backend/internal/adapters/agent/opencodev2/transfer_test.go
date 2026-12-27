@@ -3,7 +3,9 @@ package opencodev2
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +13,136 @@ import (
 	"testing"
 	"time"
 )
+
+func TestResumeFindsMediaInThePreviousOpenCodeStore(t *testing.T) {
+	parent := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", parent)
+	t.Setenv("OPENCODE_DB", "")
+	store := filepath.Join(parent, "opencode-v2-home", "opencode")
+	if err := os.MkdirAll(filepath.Join(store, "blobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE blob_v2 (id TEXT, hash TEXT); CREATE TABLE blob_ref_v2 (session_id TEXT, blob_id TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	hashes := map[string]string{}
+	for _, id := range []string{"damaged", "ses_old", "ses_other", "existing"} {
+		hashes[id] = fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+		session := "ses_old"
+		if id == "ses_other" {
+			session = id
+		}
+		if _, err := db.Exec("INSERT INTO blob_v2 VALUES (?1, ?2); INSERT INTO blob_ref_v2 VALUES (?3, ?1)", id, hashes[id], session); err != nil {
+			t.Fatal(err)
+		}
+		content := id
+		if id == "damaged" {
+			content = "incomplete"
+		}
+		if err := os.WriteFile(filepath.Join(store, "blobs", hashes[id]), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	if _, err := sessionDataHome(t.Context(), filepath.Join(t.TempDir(), "absent"), "ses_old", map[string]string{"XDG_DATA_HOME": missing}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("resume created a session data home: %v", err)
+	}
+	blobs := filepath.Join(parent, "opencode", "blobs")
+	if err := os.MkdirAll(blobs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blobs, hashes["existing"]), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := sessionDataHome(t.Context(), "unused", "ses_old", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(blobs, hashes["existing"])); err != nil || string(got) != "keep" {
+		t.Fatalf("changed existing attachment = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(blobs, hashes["ses_old"])); err != nil || string(got) != "ses_old" {
+		t.Fatalf("resumed attachment = %q, %v", got, err)
+	}
+	for _, id := range []string{"ses_other", "damaged"} {
+		if _, err := os.Stat(filepath.Join(blobs, hashes[id])); !os.IsNotExist(err) {
+			t.Fatalf("unexpected attachment %q: %v", id, err)
+		}
+	}
+	t.Run("transfer requires the original attachment", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("POSIX executable fixture")
+		}
+		dir := t.TempDir()
+		t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+		t.Setenv("CALLS", filepath.Join(dir, "calls"))
+		script := `#!/bin/sh
+if [ "$1" = --version ]; then echo 2.6.6; exit; fi
+if [ "$1 $2" = "debug paths" ]; then mkdir -p "$XDG_DATA_HOME/opencode"; exit; fi
+echo "$2" >> "$CALLS"
+if [ "$2" = export ] && [ "$3" = ses_absent ]; then echo "Session not found: $3" >&2; exit 1; fi
+if [ "$2" = export ] && [ -n "$COMPLETE" ]; then printf '%s' "$COMPLETE"; exit; fi
+printf '%s' '{"info":{"id":"ses_other"},"messages":[]}'
+`
+		if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := New()
+		doc := []byte(`{"info":{"id":"ses_other"},"messages":[]}`)
+		if _, err := p.ImportConversation(t.Context(), doc, t.TempDir(), nil); err == nil || !strings.Contains(err.Error(), "missing an attachment") {
+			t.Fatalf("incomplete backup accepted: %v", err)
+		}
+		if content, err := os.ReadFile(filepath.Join(blobs, hashes["ses_other"])); err != nil || string(content) != "ses_other" {
+			t.Fatalf("attachment not restored for backup: %q, %v", content, err)
+		}
+		if _, err := p.ExportConversation(t.Context(), "ses_other", nil); err == nil || !strings.Contains(err.Error(), "missing an attachment") {
+			t.Fatalf("incomplete export accepted: %v", err)
+		}
+		if calls, err := os.ReadFile(os.Getenv("CALLS")); err != nil || string(calls) != "export\nexport\n" {
+			t.Fatalf("expected only exports, got %q, %v", calls, err)
+		}
+		if _, err := p.ImportConversation(t.Context(), []byte(`{"info":{"id":"ses_absent"},"messages":[]}`), t.TempDir(), map[string]string{"XDG_DATA_HOME": missing}); err != nil {
+			t.Fatalf("absent session required an existing media directory: %v", err)
+		}
+		fresh := map[string]string{"XDG_DATA_HOME": missing}
+		binary := filepath.Join(dir, "opencode")
+		if _, err := sessionDataHome(t.Context(), binary, "ses_absent", fresh); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(missing); !os.IsNotExist(err) {
+			t.Fatalf("resume initialized a data home without attachment references: %v", err)
+		}
+		if _, err := sessionDataHome(t.Context(), binary, "ses_other", fresh); err != nil {
+			t.Fatal(err)
+		}
+		if content, err := os.ReadFile(filepath.Join(missing, "opencode", "blobs", hashes["ses_other"])); err != nil || string(content) != "ses_other" {
+			t.Fatalf("attachment on first resume in a fresh data home = %q, %v", content, err)
+		}
+		if err := os.Rename(filepath.Join(store, "blobs"), filepath.Join(store, "previous")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.ExportConversation(t.Context(), "ses_other", nil); err == nil || !strings.Contains(err.Error(), "missing an attachment") {
+			t.Fatalf("incomplete native-only export accepted: %v", err)
+		}
+		const complete = `{"info":{"id":"ses_other"},"messages":[{"files":[{"data":"c2VzX290aGVy"}]}]}`
+		t.Setenv("COMPLETE", complete)
+		if got, err := p.ExportConversation(t.Context(), "ses_other", nil); err != nil || string(got) != complete {
+			t.Fatalf("complete export = %q, %v", got, err)
+		}
+		if _, err := p.ImportConversation(t.Context(), []byte(complete), t.TempDir(), nil); err != nil {
+			t.Fatalf("complete backup rejected: %v", err)
+		}
+	})
+}
 
 // A moved conversation replaces the copy left here: OpenCode refuses to
 // import an id it has, so the import deletes it first.
@@ -268,7 +400,7 @@ func TestImportOpenCode1(t *testing.T) {
 	}
 	dir, log := t.TempDir(), filepath.Join(t.TempDir(), "calls")
 	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.0.0; exit; fi\necho \"$1 $2\" >> " + log + "\n" +
-		"if [ \"$1\" = acp ]; then cp \"$XDG_DATA_HOME/opencode/opencode.db\" " + staged + "; cp " + converted + " \"$XDG_DATA_HOME/opencode/opencode.db\"; cat; fi\n" +
+		"if [ \"$1\" = acp ]; then cp \"$OPENCODE_DB\" " + staged + "; cp " + converted + " \"$OPENCODE_DB\"; cat; fi\n" +
 		"if [ \"$2\" = export ]; then printf '%s' '{\"info\":{\"id\":\"" + id + "\"},\"messages\":[]}'; fi\n"
 	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)

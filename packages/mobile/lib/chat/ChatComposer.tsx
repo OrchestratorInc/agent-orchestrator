@@ -19,6 +19,7 @@ import { fastPendingKey, rememberFastModel, usePendingFast } from "./learnedFast
 import { turnSettingsParts } from "./turnSettingsModel";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
+import { InlineBanner } from "../InlineBanner";
 import { FreshnessDot } from "../FreshnessDot";
 import { rowDividerWidth } from "../divider";
 import { FLOATING_SHADOW_TIGHT } from "../floatingShadow";
@@ -84,9 +85,11 @@ import { isReplyId } from "./messageReactions";
 import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
-import { afterDraftWrites } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { afterDraftWrites, deliveryUncertain } from "./pendingSend";
+import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
+import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { useImagePaste } from "./useImagePaste";
 import { isAbortError } from "../request";
 
@@ -140,12 +143,8 @@ const DICTATION_INSET = space.md;
  */
 const sendsInFlight = new Map<string, string>();
 const failedSendListeners = new Map<string, Set<(text: string, references: ComposerReference[]) => void>>();
-/** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
 const SEND_AGAIN_COPY = "Send again to retry.";
 
-function deliveryUncertain(cause: unknown): boolean {
-	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
-}
 function sendFailed(draftKey: string, text: string, references: ComposerReference[]) {
 	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text, references);
 }
@@ -166,6 +165,7 @@ function Composer({
 	onOpenPullRequest,
 	pullRequestListRequest,
 	onExpandedChange,
+	reportsDraft = false,
 	sessionId,
 	config,
 	machine,
@@ -180,7 +180,8 @@ function Composer({
 	configOptions,
 	models,
 	steerUnavailable,
-	pending,
+	pending: sending,
+	resolvingSend,
 	interrupting,
 	disabled: disabledProp,
 	lockedPlaceholder,
@@ -248,6 +249,8 @@ function Composer({
 	pullRequestListRequest?: number;
 	/** Told as the pill opens and closes, so the screen can clear what floats over it. */
 	onExpandedChange?(expanded: boolean): void;
+	/** The person has this computer's chat open: the daemon hears while a draft waits. */
+	reportsDraft?: boolean;
 	sessionId: string;
 	config: ServerConfig | null;
 	/** The store's `machine`: keys the draft and attachments, which must survive the connection dropping. */
@@ -266,6 +269,7 @@ function Composer({
 	models: ChatModel[];
 	steerUnavailable?: boolean;
 	pending?: boolean;
+	resolvingSend?: boolean;
 	interrupting?: boolean;
 	disabled?: boolean;
 	/**
@@ -295,7 +299,7 @@ function Composer({
 	/** `typed` is the draft as typed, where `text` adds Ultracode's prefix to it. */
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
-	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
+	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean; pastedIds?: string[] };
 	/** A Resume on the picked agent, sent from the transcript: Ultracode stays as picked for it. */
 	resumedSwitch?: { id: string; ultracode: boolean };
 	/**
@@ -406,6 +410,7 @@ function Composer({
 	/** Checks the machine again now: the round button's face while it can't be reached. */
 	onRetryMachine?(): void;
 }) {
+	const pending = sending || resolvingSend;
 	const locked = lockedPlaceholder !== undefined;
 	const disabled = disabledProp || locked;
 	const t = useTheme();
@@ -438,6 +443,7 @@ function Composer({
 	// restored draft, a transcript) leaves the native caret at its end without
 	// a selection event, so an unknown caret reads as the end of the text.
 	const [cursor, setCursor] = useState<number>();
+	const fieldSelection = useRef<{ start: number; end: number }>(undefined);
 	// Every change to the draft or its caret (typing, dictation, a mention, the
 	// clear after a send) reaches a shared session's composer lease.
 	const draftChange = useRef(onDraftChange);
@@ -447,10 +453,14 @@ function Composer({
 	// unmounted (see composerAttachments.ts).
 	const attachmentKey = machine ? `${machine}.${sessionId}` : sessionId;
 	const { items: attachments, notice: attachmentNotice } = useComposerAttachments(attachmentKey);
-	const clearAttachments = useCallback(() => updateComposerAttachments(attachmentKey, () => ({ items: [] })), [attachmentKey]);
 	const trayItems = useMemo(() => composerTrayItems(attachments), [attachments]);
 	const dismissAttachmentNotice = useCallback(() => updateComposerAttachments(attachmentKey, (current) => current.notice ? { items: current.items } : current), [attachmentKey]);
 	const [localError, setLocalError] = useState<string>();
+	const [cleanup, setCleanup] = useState<{ id: string; attempt: number; failed: boolean }>();
+	const savingDraft = cleanup && cleanup.id === completedRetry?.id ? cleanup : undefined;
+	const cleanupAttempt = savingDraft?.attempt ?? 0;
+	// An empty match means there are restored pastes but the old send also had other files.
+	const checkPastes = completedRetry?.pastedIds?.length === 0 && !cleanupAttempt;
 	const [submitting, setSubmitting] = useState(false);
 	const [focused, setFocused] = useState(false);
 	// Three lines or more: the pill offers the full-screen editor.
@@ -541,6 +551,7 @@ function Composer({
 	const { closedByBlur } = useKeyboardMotion();
 	const { input: focusedInput } = useReanimatedFocusedInput();
 	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
+	useComposerDraftSignal(reportsDraft ? config : null, sessionId, hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
 	// An orchestrator has no Stop, as on the desktop: a message reaches it while it works.
@@ -608,9 +619,11 @@ function Composer({
 				});
 			})
 			.catch(() => {})
+			.then(() => restorePastedText(attachmentKey))
+			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
-	}, [draftKey]);
+	}, [attachmentKey, draftKey]);
 	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
 		if (!draftKey) return;
@@ -648,28 +661,32 @@ function Composer({
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);
 	useEffect(() => {
-		if (!completedRetry) return;
-		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
-		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
+		// The switch already landed, even when the user still needs to check the tray.
+		if (completedRetry?.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
+	}, [completedRetry?.id, completedRetry?.switchUltracode]);
+	useEffect(() => {
+		if (!completedRetry || checkPastes || (draftKey && !draftLoaded)) return;
+		const savingPastes = forgetRetriedAttachments(attachmentKey, completedRetry.id, completedRetry.pastedIds);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
 		const current = latestText.current;
 		const currentQuotes = latestQuotes.current;
-		const matches = currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
+		// A second try only saves the current draft. Even identical text may have been typed again.
+		const matches = !cleanupAttempt && !readComposerAttachments(attachmentKey).items.length && currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
 		if (matches) {
 			pickedReferences.current = [];
 			latestText.current = "";
 			setText("");
 			latestQuotes.current = [];
 			setQuotes([]);
-			clearAttachments();
 		}
 		void (async () => {
-			if (draftKey) {
-				await afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current)));
-			}
+			await Promise.all([
+				savingPastes,
+				draftKey && afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current))),
+			]);
 			await onAcknowledgeSend(completedRetry.id);
-		})().catch((cause) => setLocalError(userFacingError(cause)));
-	}, [completedRetry, draftKey, onAcknowledgeSend, clearAttachments]);
+		})().catch(() => setCleanup({ id: completedRetry.id, attempt: cleanupAttempt, failed: true }));
+	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, attachmentKey, cleanupAttempt, checkPastes]);
 	// Discarding an uncertain send from its banner gives its text back to edit,
 	// unless something was typed since.
 	const restoredDiscard = useRef<string | undefined>(undefined);
@@ -685,7 +702,7 @@ function Composer({
 
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
 	// stays the field's and inserts a newline, rather than being caught and dropped.
-	const canSubmit = !submitting && !pending && !disabled && !(draftKey && !draftLoaded);
+	const canSubmit = !submitting && !pending && !completedRetry && !disabled && !(draftKey && !draftLoaded);
 	// Down, the machine's state outranks the agent's: what the chat last heard
 	// from the agent ("stopped") is as old as everything else on the page.
 	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
@@ -780,9 +797,9 @@ function Composer({
 				const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;
 				const sentDraft = encodeResponseDraft(text, quotes, references);
 				await afterDraftWrites(draftKey, async () => {
+					if (await AsyncStorage.getItem(draftKey) !== sentDraft) return;
 					if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));
-					// Only the sent copy: a composer opened since may have saved a new draft.
-					if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
+					await AsyncStorage.removeItem(draftKey);
 				});
 			}
 			await onAcknowledgeSend(id);
@@ -834,10 +851,25 @@ function Composer({
 	latestSubmit.current = submit;
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
-	const pasteLayout = useImagePaste(stopped || machineDown || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
+	const attachOff = stopped || machineDown || submitting || Boolean(attachmentsUnavailable);
+	const pasteLayout = useImagePaste(attachOff ? null : (assets, overflow) => {
 		setLocalError(undefined);
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
+	// The full-screen editor is where long text is worked on, so there it stays text.
+	const takeTyped = (value: string) => {
+		watchFieldBriefly();
+		// Before the draft is read back its files are not counted, so a long paste stays text.
+		const paste = attachOff || (draftKey && !draftLoaded) || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
+		const file = paste && pastedTextAttachment(paste.pasted, readComposerAttachments(attachmentKey).items, fileUploads?.maxBytes ?? MAX_EMBEDDED_FILE_BYTES);
+		const next = paste && file ? paste.rest : value;
+		if (file) {
+			updateComposerAttachments(attachmentKey, (current) => ({ items: [...current.items, file], notice: current.notice }));
+			haptics.tap();
+		}
+		latestText.current = next;
+		setText(next);
+	};
 	const addImage = async () => {
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
@@ -1146,7 +1178,7 @@ function Composer({
 	) : null;
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : switchingAccount ? `Switching to ${switchingAccount.slice(0, SWITCHING_NAME_MAX)}…` : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
-	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
+	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || completedRetry || (draftKey && !draftLoaded));
 	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
 		if (!canSubmit || nothingToSend || machineDown) return;
@@ -1183,7 +1215,7 @@ function Composer({
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || machineDown || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -1206,7 +1238,7 @@ function Composer({
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
-			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
+			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{!resolvingSend && (pending || submitting) ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
@@ -1344,6 +1376,7 @@ function Composer({
 			</View> : null}
 		</ScrollView>
 	</Animated.View> : null;
+	const composerError = localError || attachmentNotice || voice.error;
 	return (
 		// The dock holds its resting inset at all times and rides the keyboard's own
 		// progress to close the difference, so its distance to the keyboard is
@@ -1355,18 +1388,29 @@ function Composer({
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
-			{heldSendId ? <View style={styles.errorRow}>
-				<Text accessibilityRole="alert" style={[styles.error, styles.errorText]}>{localError || attachmentNotice || voice.error || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}</Text>
-				<Pressable
-					accessibilityRole="button"
-					accessibilityLabel="Discard the failed message"
-					android_ripple={buttonFeedback.android_ripple}
-					onPress={() => { haptics.tap(); setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
-					style={({ pressed }) => [styles.errorAction, pressed && buttonFeedback.pressed]}
-				>
-					<Text style={styles.errorActionText}>Discard</Text>
-				</Pressable>
-			</View> : localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{checkPastes && completedRetry ? (
+				<InlineBanner
+					inComposer tone="warning" icon="warning" title="Message delivered"
+					body="Some pasted files may have been sent. Remove any you don’t want to keep in your draft."
+					action="Keep draft" actionLabel="Confirm the files in the draft"
+					onPress={() => setCleanup({ id: completedRetry.id, attempt: 1, failed: false })}
+				/>
+			) : savingDraft ? (
+				<InlineBanner
+					inComposer tone={savingDraft.failed ? "warning" : "muted"} icon={savingDraft.failed ? "warning" : "busy"}
+					title={savingDraft.failed ? "Message delivered" : "Saving draft…"}
+					body={savingDraft.failed ? "Couldn’t save your draft. Retrying won’t resend the message." : undefined}
+					action={savingDraft.failed ? "Retry" : undefined} actionLabel="Retry saving the draft"
+					onPress={savingDraft.failed ? () => setCleanup({ ...savingDraft, attempt: cleanupAttempt + 1, failed: false }) : undefined}
+				/>
+			) : heldSendId ? (
+				<InlineBanner
+					inComposer tone="warning" icon="warning"
+					title={composerError || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}
+					secondary="Discard" secondaryLabel="Discard the failed message"
+					onSecondary={() => { setLocalError(undefined); onDiscardHeldSend?.(heldSendId); }}
+				/>
+			) : composerError ? <InlineBanner inComposer tone="danger" icon="error" title={composerError} /> : null}
 			{notice}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
@@ -1523,12 +1567,16 @@ function Composer({
 							accessibilityLabel="Message the agent"
 							editable={fieldEditable}
 							value={text}
-							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
-							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
+							onChangeText={takeTyped}
+							onSelectionChange={(event) => {
+								if (editor.editorOpen.current) return;
+								fieldSelection.current = event.nativeEvent.selection;
+								setCursor(event.nativeEvent.selection.start);
+							}}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => { setFocused(false); blurred(); }}
 							placeholder={placeholder}
-							placeholderTextColor={t.textFaint}
+							placeholderTextColor={t.textTertiary}
 							maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 							// No height of its own: a multiline field grows with its text
 							// between the rule's min and max and then scrolls. Setting the
@@ -1536,7 +1584,7 @@ function Composer({
 							// each new line first scrolled the field and cut off its top line.
 							style={[styles.input, styles.framedInput, fieldSize.input, dictating && styles.hiddenField]}
 							multiline
-							maxLength={40_000}
+							maxLength={COMPOSER_MAX_CHARS}
 						/>
 						</Pressable>
 					</HardwareReturn>
@@ -1664,10 +1712,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// No fill: the conversation scrolls on behind the dock, under the chips' and
 	// the composer's own glass.
 	floatingDock: { backgroundColor: "transparent" },
-	errorRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
-	errorText: { flex: 1, minWidth: 0 },
-	errorAction: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.xs, marginBottom: space.xs },
-	errorActionText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600", color: t.textSecondary },
 	// Attach at one bottom corner, the round button at the other, a touch target
 	// tall: the field's row when the pill is closed, the controls row when open.
 	corner: { position: "absolute", bottom: space.xs, height: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs },

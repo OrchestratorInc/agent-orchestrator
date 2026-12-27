@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func versionProbeFixture(t *testing.T) string {
@@ -36,6 +37,10 @@ func TestVersionMismatchIsCachedUntilInvalidation(t *testing.T) {
 	if mismatch == nil || calls != 1 {
 		t.Fatalf("initial mismatch = %v, probe calls = %d", mismatch, calls)
 	}
+	var unsupported *ports.AgentVersionUnsupportedError
+	if !errors.As(mismatch, &unsupported) || unsupported.Installed != "0.6.4" || unsupported.Minimum != "0.6.5" {
+		t.Fatalf("initial mismatch = %v, want an unsupported version error naming both versions", mismatch)
+	}
 	version = "0.6.5"
 	for range 3 {
 		if got, err := plugin.ResolveBinary(context.Background()); got != "" || !errors.Is(err, mismatch) {
@@ -53,6 +58,16 @@ func TestVersionMismatchIsCachedUntilInvalidation(t *testing.T) {
 	plugin.InvalidateBinaryResolution()
 	if got, err := plugin.ResolveBinary(context.Background()); got != binary || err != nil || calls != 2 {
 		t.Fatalf("resolution after invalidation = (%q, %v), probe calls = %d", got, err, calls)
+	}
+}
+
+func TestUnrecognizedVersionIsNotReportedAsTooOld(t *testing.T) {
+	versionProbeFixture(t)
+	runVersionProbe = func(context.Context, string) ([]byte, error) { return []byte("unrecognized"), nil }
+	_, err := New().ResolveBinary(context.Background())
+	var unsupported *ports.AgentVersionUnsupportedError
+	if err == nil || errors.As(err, &unsupported) {
+		t.Fatalf("unrecognized version = %v, want a failed check", err)
 	}
 }
 
