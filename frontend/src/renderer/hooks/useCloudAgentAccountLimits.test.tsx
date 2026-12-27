@@ -215,6 +215,45 @@ describe("usage refresh scope", () => {
 		const empty = cloud ? { agentAccountLimits: [] } : { data: { accounts: [] } };
 		const previous = cloud ? { agentAccountLimits: [reading] } : { data: { accounts: [local] } };
 
+		it.each(["invalidate", "poll"])(`orders a second ${name} %s during a manual refresh of invalidated data`, async (operation) => {
+			const { result, client } = setup(cloud);
+			const first = Promise.withResolvers<unknown>();
+			const manual = Promise.withResolvers<unknown>();
+			request.mockReturnValueOnce(first.promise).mockReturnValueOnce(manual.promise).mockResolvedValueOnce(empty);
+			const filters = { queryKey: key, exact: true };
+			const initial = client.invalidateQueries(filters);
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+			const refresh = result.current.refresh();
+			const signal = request.mock.calls[1][1].signal;
+			if (operation === "invalidate") await client.invalidateQueries(filters);
+			else await client.refetchQueries(filters);
+			expect(client.getQueryData(key)).toEqual([]);
+			manual.resolve(previous);
+			first.resolve(previous);
+			await Promise.all([initial, refresh]);
+			expect(client.getQueryData(key)).toEqual(operation === "invalidate" ? [] : original);
+			expect(signal.aborted).toBe(operation === "invalidate");
+		});
+
+		it.each(["failure", "unmount"])(`leaves stale ${name} readings invalidated after manual refresh %s`, async (outcome) => {
+			const { result, client, unmount } = setup(cloud);
+			const pending = Promise.withResolvers<unknown>();
+			await client.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
+			request.mockReturnValueOnce(pending.promise);
+			const refresh = result.current.refresh();
+			if (outcome === "unmount") {
+				unmount();
+				expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+				pending.resolve(empty);
+				await refresh;
+			} else {
+				pending.reject(new Error("offline"));
+				await expect(refresh).rejects.toThrow("offline");
+			}
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+			expect(client.getQueryData(key)).toEqual(original);
+		});
+
 		it(`supersedes a pending ${name} refresh on sign-in after a poll has failed`, async () => {
 			const { result, client } = setup(cloud);
 			const pending = Promise.withResolvers<unknown>();

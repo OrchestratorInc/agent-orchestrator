@@ -18,6 +18,9 @@ function startRefresh<T>(
 ): PendingRefresh {
 	const controller = new AbortController();
 	const { signal } = controller;
+	const target = { queryKey: key, exact: true };
+	const query = client.getQueryCache().find(target);
+	const staleVersion = query?.state.isInvalidated ? query.state.dataUpdateCount : undefined;
 	const unsubscribe = client.getQueryCache().subscribe((event) => {
 		if (event.query.queryHash !== scope) return;
 		const action = event.type === "updated" ? event.action : undefined;
@@ -28,13 +31,15 @@ function startRefresh<T>(
 	const clear = () => {
 		unsubscribe();
 		const pending = refreshes.get(client);
-		if (pending?.get(scope)?.controller === controller) pending.delete(scope);
+		if (pending?.get(scope)?.controller !== controller) return;
+		pending.delete(scope);
+		if (staleVersion !== undefined && query?.state.dataUpdateCount === staleVersion) query.invalidate();
 	};
 	signal.addEventListener("abort", clear, { once: true });
 	const run = async () => {
-		const target = { queryKey: key, exact: true };
-		const current = client.getQueryState(key);
-		if (current?.data !== undefined && current.fetchStatus !== "idle") void client.cancelQueries(target);
+		if (query?.state.data !== undefined && query.state.fetchStatus !== "idle") void client.cancelQueries(target);
+		// TanStack emits a new invalidation only when the previous one has been cleared.
+		if (staleVersion !== undefined) query?.setState({ isInvalidated: false });
 		let data: T;
 		try {
 			data = await read(signal);
