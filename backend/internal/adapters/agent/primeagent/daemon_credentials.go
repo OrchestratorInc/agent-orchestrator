@@ -54,6 +54,9 @@ func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record, cu
 		return nil
 	}
 	if _, err := os.Stat(primeDaemonSocket(dir)); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		if readErr == nil {
 			// Another launch may be starting the daemon with its own keys right now.
 			current = ""
