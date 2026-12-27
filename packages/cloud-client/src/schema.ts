@@ -3723,7 +3723,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Say no to a sign-in the agent asked for (state asked). The agent is told, and goes on without it. */
+        /** @description Say no to a sign-in the agent asked for, in state asked or while its private window is open, which closes it and keeps nothing from it. The agent is told, and goes on without it. */
         post: operations["declineSessionSignIn"];
         delete?: never;
         options?: never;
