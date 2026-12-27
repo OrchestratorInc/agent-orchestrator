@@ -522,6 +522,15 @@ describe("native WorkOS authentication", () => {
       await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
     });
 
+    it("finishes a confirmed Claude save if Cancel races the successful response", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+        await cancelLogin();
+        return new Response("{}");
+      });
+      await connect();
+      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+    });
+
     it("ignores a late Cloud save after a cancelled Claude login and a successful retry", async () => {
       let sent!: (signal: AbortSignal) => void;
       const saving = new Promise<AbortSignal>((resolve) => { sent = resolve; });
@@ -576,6 +585,20 @@ describe("native WorkOS authentication", () => {
       await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
 
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(true));
+      await connectAccount("new");
+      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+    });
+
+    it("keeps the accepted account response readable through a late Cancel", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, init) => {
+        const response = new Response("{}");
+        vi.spyOn(response, "json").mockImplementationOnce(async () => {
+          await cancelLogin();
+          init?.signal?.throwIfAborted();
+          return { agentAccount: { isDefault: true } };
+        });
+        return response;
+      });
       await connectAccount("new");
       await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
     });

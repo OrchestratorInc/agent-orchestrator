@@ -1299,8 +1299,10 @@ export function installCloudIPC(
   ipcMain.handle("cloud:providerAuthAvailable", (_event, provider: unknown) =>
     typeof provider === "string" && providerAuthAvailable(provider),
   );
-  let activeProviderAuth: AbortController | undefined;
-  const cancelProviderAuth = () => activeProviderAuth?.abort(new Error("Login was cancelled."));
+  let activeProviderAuth: { controller: AbortController; saved: boolean } | undefined;
+  const cancelProviderAuth = () => {
+    if (activeProviderAuth && !activeProviderAuth.saved) activeProviderAuth.controller.abort(new Error("Login was cancelled."));
+  };
   ipcMain.handle("cloud:cancelProviderAuth", cancelProviderAuth);
   ipcMain.handle("cloud:connectProviderAuth", async (_event, input: unknown) => {
     if (typeof input !== "object" || input === null) throw new Error("Invalid Cloud provider login request.");
@@ -1319,9 +1321,13 @@ export function installCloudIPC(
     if (base.username !== "" || base.password !== "" || base.search !== "" || base.hash !== "") throw new Error("Cloud control plane URL must not include credentials, a query string, or a fragment.");
     const dataDir = getDataDir();
     cancelProviderAuth();
-    const attempt = new AbortController();
+    const attempt = { controller: new AbortController(), saved: false };
     activeProviderAuth = attempt;
-    const { signal } = attempt;
+    const { signal } = attempt.controller;
+    const generation = authGeneration(dataDir);
+    const checkOwner = () => {
+      if (activeProviderAuth !== attempt || authGeneration(dataDir) !== generation) throw new Error("Login was cancelled.");
+    };
     try {
       const token = await getCloudAccessToken(dataDir);
       signal.throwIfAborted();
@@ -1330,6 +1336,7 @@ export function installCloudIPC(
       const basePath = base.pathname.replace(/\/+$/, "");
       const credential = await providerAuthFlow(provider).authenticate(dataDir, signal, { apiBase: `${base.origin}${basePath}/api/cloud/v1`, token });
       signal.throwIfAborted();
+      checkOwner();
       if (credential.provider !== provider) throw new Error("Cloud provider login returned an unexpected provider.");
 
       if (provider === "github") {
@@ -1359,8 +1366,14 @@ export function installCloudIPC(
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify(save.body),
       });
-      signal.throwIfAborted();
-      if (!response.ok) throw new Error(await controlPlaneRefusal(response) ?? "Orchestrator Cloud could not save the provider credential.");
+      checkOwner();
+      if (!response.ok) {
+        signal.throwIfAborted();
+        throw new Error(await controlPlaneRefusal(response) ?? "Orchestrator Cloud could not save the provider credential.");
+      }
+      // A confirmed save wins a simultaneous Cancel. Finish reading the default
+      // account and updating its fallback unless another login takes ownership.
+      attempt.saved = true;
 
       // Persist the captured Claude setup-token locally as a fallback for local
       // sessions, only once the cloud copy is saved: a failed cloud save must not
@@ -1372,11 +1385,11 @@ export function installCloudIPC(
       if (persistLocalClaudeToken === true && credential.provider === "claude-code" && credential.credentialType === "oauth_token" &&
         (account === undefined || await savedAsDefaultAccount(response))) {
         await withAuthMutation(dataDir, async () => {
-          signal.throwIfAborted();
+          checkOwner();
           await persistLocalClaudeOAuthToken(dataDir, credential.secret);
         });
       }
-      signal.throwIfAborted();
+      checkOwner();
       return undefined;
     } finally {
       if (activeProviderAuth === attempt) activeProviderAuth = undefined;

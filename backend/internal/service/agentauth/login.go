@@ -147,6 +147,7 @@ type loginOperation struct {
 	done            chan struct{}
 	terminalID      string
 	cleanupFailed   bool
+	abandonedStart  bool
 	releasedKey     string
 	alreadyLoggedIn bool
 	stdin           io.WriteCloser
@@ -248,6 +249,11 @@ func (s *Service) restoreLoginKey(ctx context.Context, agentID, released string)
 func (s *Service) signedIn(ctx context.Context, op *loginOperation) bool {
 	if op.accountSignedIn != nil {
 		return op.accountSignedIn(ctx)
+	}
+	// A hidden terminal has no exit code. The existing setup token can
+	// authorize a probe by itself, so only a native account can replace it.
+	if op.snapshot.AgentID == "claude-code" {
+		return s.probeOwnAccountSignIn(ctx, op)
 	}
 	return s.probeOwnSignInWith(ctx, op, func(auth domain.AgentAuthenticationObservation) bool {
 		return nativeSignInFound(auth.State)
@@ -600,7 +606,21 @@ func (s *Service) startHiddenLogin(ctx context.Context, agentID, method string, 
 	s.mu.Lock()
 	if s.closed || ctx.Err() != nil {
 		s.mu.Unlock()
-		closeLoginTerminal(context.WithoutCancel(ctx), terminal, result.Terminal.HandleID)
+		if !closeLoginTerminal(context.WithoutCancel(ctx), terminal, result.Terminal.HandleID) {
+			// The caller never received an ID. Retain the hidden handle under
+			// the startup reservation so the next start can retry cleanup.
+			done := make(chan struct{})
+			close(done)
+			id := uuid.NewString()
+			s.mu.Lock()
+			s.pruneOperationsLocked(agentID)
+			s.operations[id] = &loginOperation{
+				snapshot: LoginSnapshot{ID: id, AgentID: agentID, Method: method, Status: "cancelled"},
+				done:     done, terminalID: result.Terminal.HandleID, account: accountEnv != nil,
+				cleanupFailed: true, abandonedStart: true,
+			}
+			s.mu.Unlock()
+		}
 		if err := ctx.Err(); err != nil {
 			return LoginSnapshot{}, err
 		}
@@ -1779,6 +1799,18 @@ func (s *Service) Login(_ context.Context, agentID, id string) (LoginSnapshot, e
 	return op.snapshot, nil
 }
 
+// retryCleanupLocked holds the harness reservation while dropping s.mu for terminal I/O.
+func (s *Service) retryCleanupLocked(ctx context.Context, op *loginOperation) {
+	agentID := op.snapshot.AgentID
+	s.terminalStarts[agentID] = true
+	s.mu.Unlock()
+	terminal, ok := s.terminals.(guidedAuthTerminal)
+	closed := ok && closeLoginTerminal(ctx, terminal, op.terminalID)
+	s.mu.Lock()
+	delete(s.terminalStarts, agentID)
+	op.cleanupFailed = !closed
+}
+
 // CancelLogin waits for the child tree to stop before a terminal fallback can
 // start and write to the same native credential store.
 func (s *Service) CancelLogin(ctx context.Context, agentID, id string) (LoginSnapshot, error) {
@@ -1789,13 +1821,7 @@ func (s *Service) CancelLogin(ctx context.Context, agentID, id string) (LoginSna
 		return LoginSnapshot{}, apierr.NotFound("AGENT_AUTH_OPERATION_NOT_FOUND", "Login operation not found.")
 	}
 	if op.cleanupFailed && !s.terminalStarts[agentID] {
-		s.terminalStarts[agentID] = true
-		s.mu.Unlock()
-		terminal, ok := s.terminals.(guidedAuthTerminal)
-		closed := ok && closeLoginTerminal(ctx, terminal, op.terminalID)
-		s.mu.Lock()
-		delete(s.terminalStarts, agentID)
-		op.cleanupFailed = !closed
+		s.retryCleanupLocked(ctx, op)
 	}
 	op.finishLocked("cancelled")
 	if op.cancel != nil {

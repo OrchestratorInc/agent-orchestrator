@@ -1780,3 +1780,65 @@ func TestCancelledNativeLoginStartClosesLateTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCancelledNativeStartRetainsFailedCleanup(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	pty := &cancelledLoginOpener{cancel: cancel}
+	pty.closeErr = errors.New("terminal busy")
+	svc := New(foundExecutable("gemini"), pty)
+	defer svc.Close()
+	if _, err := svc.StartLogin(ctx, "gemini", "native", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled start: %v", err)
+	}
+	_, err := svc.StartLogin(t.Context(), "gemini", "native", "")
+	var conflict *apierr.Error
+	if !errors.As(err, &conflict) || conflict.Code != "AGENT_AUTH_CLEANUP_PENDING" {
+		t.Fatalf("retry with live terminal: %v", err)
+	}
+	id, _ := conflict.Details["operationId"].(string)
+	if id == "" || pty.opens != 1 {
+		t.Fatalf("cleanup handle unavailable or second login started: %q, opens=%d", id, pty.opens)
+	}
+	pty.closeErr = nil
+	if _, err := svc.CancelLogin(t.Context(), "gemini", id); err != nil || !pty.isClosed() {
+		t.Fatalf("retry cleanup: closed=%v err=%v", pty.isClosed(), err)
+	}
+	if _, err := svc.StartLogin(t.Context(), "gemini", "native", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHiddenClaudeLoginCannotReplaceItsOwnSetupToken(t *testing.T) {
+	dataDir := t.TempDir()
+	token := []byte("sk-ant-oat01-existing-test-token")
+	if err := claudecode.SaveLocalOAuthToken(dataDir, token); err != nil {
+		t.Fatal(err)
+	}
+	pty := &guidedTerminalFake{}
+	auth := &signInProberFake{state: domain.AgentAuthenticationAuthorized, account: &domain.AgentAccountIdentity{
+		Method: domain.AgentAccountMethodToken, SourceKind: domain.AgentCredentialSourceEnvironment,
+	}}
+	svc := NewWithAgentResolver(foundExecutable("claude"), auth, pty, dataDir)
+	defer svc.Close()
+	started, err := svc.StartLogin(t.Context(), "claude-code", "native", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pty.mu.Lock()
+	pty.alive = false
+	pty.mu.Unlock()
+	svc.mu.Lock()
+	done := svc.operations[started.ID].done
+	svc.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("terminal exit was not observed")
+	}
+	result, err := svc.Login(t.Context(), "claude-code", started.ID)
+	got, readErr := os.ReadFile(claudecode.LocalOAuthTokenPath(dataDir))
+	if err != nil || result.Status != "failed" || readErr != nil || string(got) != string(token) {
+		t.Fatalf("exit without replacement: status=%q err=%v token read=%v", result.Status, err, readErr)
+	}
+}

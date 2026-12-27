@@ -350,9 +350,20 @@ func (s *Service) reserveLogin(ctx context.Context, agentID string) (func(), err
 		if op.snapshot.AgentID != agentID {
 			continue
 		}
+		if op.cleanupFailed && op.abandonedStart {
+			s.retryCleanupLocked(ctx, op)
+			if s.closed {
+				s.mu.Unlock()
+				return nil, apierr.Unavailable("AGENT_AUTH_UNAVAILABLE", "Authentication service is stopping.")
+			}
+		}
 		if op.cleanupFailed {
+			var details map[string]any
+			if !op.account {
+				details = map[string]any{"operationId": op.snapshot.ID}
+			}
 			s.mu.Unlock()
-			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Retry cancellation before starting another login.", nil)
+			return nil, apierr.Conflict("AGENT_AUTH_CLEANUP_PENDING", "The previous native login terminal could not be stopped. Retry cancellation before starting another login.", details)
 		}
 		select {
 		case <-op.done:
