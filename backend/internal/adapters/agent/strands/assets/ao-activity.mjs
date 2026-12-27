@@ -46,7 +46,7 @@ function report(event, agent) {
       cwd: process.cwd(),
       input: JSON.stringify({ session_id }) + "\n",
       stdio: ["pipe", "ignore", "ignore"],
-      timeout: 2000,
+      timeout: 10_000,
       windowsHide: true,
     });
   } catch {

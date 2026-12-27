@@ -160,6 +160,11 @@ func TestRestoreRequiresExactNativeCheckpointAndReappliesInstructions(t *testing
 	if _, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, "native-1", nil); err == nil {
 		t.Fatal("unknown data dir reported as missing history")
 	}
+	unreported := restore
+	unreported.Session.Metadata = nil
+	if _, id, ok, err := p.GetRestoreCommandWithSessionID(context.Background(), unreported); err != nil || !ok || id != "native-1" {
+		t.Fatalf("a launch AO never got the id for must use its record: id=%q ok=%v err=%v", id, ok, err)
+	}
 	fresh := cfg
 	fresh.NativeSessionID = ""
 	if cmd, err := p.GetLaunchCommand(context.Background(), fresh); err != nil || argValue(cmd, "--session-id") != "native-1" {
@@ -181,6 +186,9 @@ func TestRestoreRequiresExactNativeCheckpointAndReappliesInstructions(t *testing
 	}
 	if exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, "native-1", env); err != nil || !exists {
 		t.Fatalf("saved conversation not found: exists=%v err=%v", exists, err)
+	}
+	if cmd, id, ok, err := p.GetRestoreCommandWithSessionID(context.Background(), unreported); err != nil || !ok || id != "native-1" || argValue(cmd, "--session-id") != id {
+		t.Fatalf("a saved conversation AO never got the id for was not found: %v id=%q ok=%v err=%v", cmd, id, ok, err)
 	}
 	info, ok, err := p.SessionInfo(context.Background(), ref)
 	if err != nil || !ok || info.AgentSessionID != "native-1" {

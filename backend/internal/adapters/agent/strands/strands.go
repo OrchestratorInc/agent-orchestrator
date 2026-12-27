@@ -35,6 +35,7 @@ var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentBinaryResolver = (*Plugin)(nil)
 var _ ports.AgentBinaryResolutionInvalidator = (*Plugin)(nil)
 var _ ports.AgentExitDetector = (*Plugin)(nil)
+var _ ports.AgentNativeRestoreCommand = (*Plugin)(nil)
 var _ ports.AgentInterfaceHandoffHistoryProbe = (*Plugin)(nil)
 var _ ports.StartupInputReadinessSignaler = (*Plugin)(nil)
 
@@ -112,38 +113,45 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 
 // GetRestoreCommand accepts a known launch without saved history. Callers must
 // check NativeConversationExists: --session-id silently creates a missing id.
-func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) ([]string, bool, error) {
+func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, ok bool, err error) {
+	cmd, _, ok, err = p.GetRestoreCommandWithSessionID(ctx, cfg)
+	return cmd, ok, err
+}
+
+// GetRestoreCommandWithSessionID falls back to the launch record's id, because
+// AO learns the id only from activity reports, which can be lost.
+func (p *Plugin) GetRestoreCommandWithSessionID(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, id string, ok bool, err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
-	id := cfg.Session.Metadata[ports.MetadataKeyAgentSessionID]
-	if id == "" {
-		return nil, false, nil
-	}
-	if !safeID.MatchString(id) {
-		return nil, false, errors.New("strands: exact native session id is required")
+	id = cfg.Session.Metadata[ports.MetadataKeyAgentSessionID]
+	if id != "" && !safeID.MatchString(id) {
+		return nil, "", false, errors.New("strands: exact native session id is required")
 	}
 	loc, err := readLocator(ctx, cfg.DataDir, cfg.Session.ID)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, "", false, err
+	}
+	if id == "" {
+		id = loc.NativeSessionID
 	}
 	if loc.NativeSessionID != id || loc.Workspace != filepath.Clean(cfg.Session.WorkspacePath) {
-		return nil, false, errors.New("strands: native session or workspace does not match its launch")
+		return nil, "", false, errors.New("strands: native session or workspace does not match its launch")
 	}
 	if err := validateCheckpoint(ctx, cfg.DataDir, id); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, false, err
+		return nil, "", false, err
 	}
-	cmd, err := p.command(ctx, cfg.DataDir, id, cfg.Permissions, cfg.Config, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.AllowedTools, cfg.DisallowedTools)
+	cmd, err = p.command(ctx, cfg.DataDir, id, cfg.Permissions, cfg.Config, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.AllowedTools, cfg.DisallowedTools)
 	if err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	if cfg.Prompt != "" {
 		cmd = append(cmd, "--prompt", cfg.Prompt)
 	}
-	return cmd, true, nil
+	return cmd, id, true, nil
 }
 
 func (p *Plugin) command(ctx context.Context, dataDir, id string, mode ports.PermissionMode, config ports.AgentConfig, inline, file string, allow, deny []string) ([]string, error) {
