@@ -31,10 +31,13 @@ git status --short --branch
 git rev-parse HEAD
 ```
 
-1. Compare the branch and `HEAD` with the PR's source branch and latest commit on GitHub. Even the right branch can be out of date.
+1. Compare the upstream branch (after `...` in the status output) and `HEAD` with the PR's source branch and latest commit on GitHub. Even the right branch can be out of date.
 2. If they differ, preserve local edits and fetch the PR's source branch from its source repository. In this worktree, switch to the local branch that tracks it. If that branch doesn't exist, use `git switch --track <remote>/<branch>`.
-3. Confirm you're on the PR's source branch. If it's behind, fast-forward with `git merge --ff-only <full-sha>` using the latest PR commit SHA verified on GitHub. Checking out the SHA directly detaches `HEAD`. Avoid checking out `FETCH_HEAD` because a local branch can have that name.
-4. Repeat both checks even if a command fails. Stop if the branch, commit or local changes are unexpected.
+3. If another worktree already uses that branch, coordinate with its owner. Leave that checkout untouched and choose a new local name in the worker's worktree with `git switch -c <local-name> --track <remote>/<branch>`.
+4. Confirm the local branch tracks the PR's source branch. If it's behind, fast-forward with `git merge --ff-only <full-sha>` using the latest PR commit SHA verified on GitHub. Checking out the SHA directly detaches `HEAD`. Avoid checking out `FETCH_HEAD` because a local branch can have that name.
+5. Repeat both checks even if a command fails. Stop if the branch, commit or local changes are unexpected.
+
+If you used a different local name, push the authorized fix to the PR's source repository and branch explicitly with `git push <remote> HEAD:refs/heads/<branch>`. Never force-push.
 
 ## Follow progress
 
