@@ -23,7 +23,7 @@ export function ResumeAgentControl({
 	className,
 	containerClassName,
 	session,
-	hostId,
+	hostId = session.hostId,
 }: {
 	className?: string;
 	containerClassName?: string;
