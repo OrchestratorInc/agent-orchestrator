@@ -7,7 +7,7 @@ describe("createBrowserControl", () => {
     const control = createBrowserControl(onChange);
     const agent = control.agentSignal("s1");
     const hold = control.take("s1");
-    expect(control.take("s1", "Sign in")).toBe(hold);
+    expect(control.take("s1")).toBe(hold);
     expect(agent.aborted).toBe(true);
     expect(control.agentSignal("s2").aborted).toBe(false);
     control.giveBack("s1");
@@ -21,10 +21,9 @@ describe("createBrowserControl", () => {
     const control = createBrowserControl(() => undefined);
     const first = control.take("s1");
     control.giveBack("s1", first.id);
-    const second = control.take("s1", "Pay");
+    const second = control.take("s1");
     control.giveBack("s1", first.id);
     expect(control.hold("s1")).toBe(second);
-    expect(second.reason).toBe("Pay");
     control.giveBack("s1", second.id);
     expect(control.hold("s1")).toBeUndefined();
   });

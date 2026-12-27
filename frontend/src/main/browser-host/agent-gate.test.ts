@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { gateAgentCommands, handoffReason } from "./agent-gate";
+import { gateAgentCommands } from "./agent-gate";
 import { createBrowserControl } from "./browser-control";
 
-function setup(maxWaitMs = 10_000, canHold = true) {
+function setup(maxWaitMs = 10_000) {
   const control = createBrowserControl(() => undefined);
   const urls = new Map<string, string>([["s1", "http://a.test/form"], ["s2", "http://b.test/"]]);
   const execute = vi.fn(async (_id: string, _action: string, _args?: unknown, signal?: AbortSignal) =>
@@ -10,16 +10,13 @@ function setup(maxWaitMs = 10_000, canHold = true) {
       signal?.addEventListener("abort", () => reject(new Error("aborted")));
       setTimeout(() => resolve("done"), 50);
     }));
-  const prepare = vi.fn(async () => undefined);
   const gated = gateAgentCommands(execute as never, {
     control,
     pageUrl: (id) => urls.get(id) ?? "",
     tabUrls: (_id, tabIds) => tabIds.map((tabId) => `http://tabs.test/${tabId}`),
-    canHold: () => canHold,
-    prepare,
     maxWaitMs,
   });
-  return { control, execute, prepare, gated, go: (id: string, next: string) => { urls.set(id, next); } };
+  return { control, execute, gated, go: (id: string, next: string) => { urls.set(id, next); } };
 }
 
 describe("gateAgentCommands", () => {
@@ -114,40 +111,10 @@ describe("gateAgentCommands", () => {
     await expect(gated("s1", "run", { code: "1" })).resolves.toBe("done");
   });
 
-  it("refuses a handoff where no composer can give the browser back", async () => {
-    const { control, gated } = setup(10_000, false);
-    await expect(gated("s1", "run", { handoff: "Sign in" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-    expect(control.hold("s1")).toBeUndefined();
-  });
-
   it("lets commands that touch no page through", async () => {
     const { control, execute, gated } = setup();
     control.take("s1");
     await gated("s1", "profile", {});
     expect(execute).toHaveBeenCalledOnce();
-  });
-
-  it("hands the browser over without running a script and returns when Done", async () => {
-    const { control, execute, prepare, gated, go } = setup();
-    const pending = gated("s1", "run", { handoff: "  Sign in\\nto GitHub  " });
-    await vi.waitFor(() => expect(control.hold("s1")?.reason).toBe("Sign in\\nto GitHub"));
-    expect(prepare).toHaveBeenCalledWith("s1", undefined);
-    go("s1", "http://a.test/home");
-    control.giveBack("s1", control.hold("s1")!.id);
-    const result = (await pending) as Record<string, unknown>;
-    expect(result).toMatchObject({ ok: true, userControl: "returned" });
-    expect(result.output).toContain("Page now: http://a.test/home");
-    expect(execute).not.toHaveBeenCalled();
-  });
-
-  it("rejects a blank, oversized or mixed handoff", async () => {
-    const { gated } = setup();
-    await expect(gated("s1", "run", { handoff: " \u0007 " })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-    await expect(gated("s1", "run", { handoff: "x".repeat(301) })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-    await expect(gated("s1", "run", { handoff: "Pay", code: "1" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-  });
-
-  it("strips control characters and newlines from a reason", () => {
-    expect(handoffReason("Sign\u0000 in\n‮now")).toBe("Sign in now");
   });
 });

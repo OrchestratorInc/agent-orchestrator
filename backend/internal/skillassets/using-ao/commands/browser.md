@@ -190,20 +190,17 @@ Follow this workflow discipline inside `browser_run`:
    artifact directory, with pre-navigation origin seeding; reading stays blocked
    while saved secrets are locked). Nothing pauses to ask the user first, so do
    only what the task asks for. Never bypass CAPTCHAs or anti-bot
-   challenges — hand the browser to the user for them (next item).
-6. **Handing the browser to the user:** when a step needs the person (signing
-   in, a CAPTCHA, a payment, a choice only they can make), end the current
-   script, then call `browser_run` with only `handoff: "<one short sentence of
-   what to do>"` and no `code`. It shows them the Browser panel and waits up to
-   6 minutes until they press Done; nothing runs meanwhile. Never put passwords,
-   codes or page text in `handoff`. The user can also press Take control (or
-   just click or type in your page) at any time: your script stops and the
-   result says so, which is not a failure. Either way, take a fresh snapshot of
-   **every** matching tab the user could have edited (not just `tabs.find(...)`
-   when multiple tabs share a URL), keep what the user changed, and ask if it
-   conflicts with the task. If the result says the user still has control, end
-   your turn; they will tell you when to go on. In Chrome mode or on a remote
-   browser host there is no handoff: ask in chat.
+   challenges — ask the user to do them (next item).
+6. **Steps only the user can do:** when a step needs the person (signing in, a
+   CAPTCHA, a payment, a choice only they can make), leave that page open, ask
+   them in chat in one short sentence, and end your turn. Never ask for
+   passwords or codes in chat. When they reply, carry on in that same tab; do
+   not reopen its URL. The user can also click or type in your page at any time:
+   your script stops and the result says so, which is not a failure. Either way,
+   take a fresh snapshot of **every** matching tab the user could have edited
+   (not just `tabs.find(...)` when multiple tabs share a URL), keep what the user
+   changed, and ask if it conflicts with the task. If the result says the user
+   still has control, end your turn; they will tell you when to go on.
 
 ### Declarative batching (`ao browser batch`)
 

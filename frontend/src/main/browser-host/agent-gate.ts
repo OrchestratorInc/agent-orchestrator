@@ -11,10 +11,6 @@ export type AgentGateHost = {
   pageUrl: (sessionId: string) => string;
   /** Sanitized URLs of these tabs that are still open. */
   tabUrls: (sessionId: string, tabIds: string[]) => string[];
-  /** False when nothing in the app can give this session's browser back. */
-  canHold: (sessionId: string) => boolean;
-  /** Opens the session's browser so a person has a page to act on. */
-  prepare: (sessionId: string, signal?: AbortSignal) => Promise<void>;
   maxWaitMs: number;
 };
 
@@ -22,7 +18,6 @@ export type AgentGateHost = {
 const UNGATED = new Set(["__destroy-session", "profile", "app-highlight"]);
 // A shell command (`ao browser click`) waits less: shells cut tools off at about two minutes.
 const SHELL_WAIT_MS = 90_000;
-export const HANDOFF_REASON_MAX = 300;
 
 /**
  * Every agent command passes here. A person taking over stops the one running;
@@ -41,7 +36,6 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): GatedE
       if (action === "run") return runNotice("interrupted", notice, pages("", pageUrl(sessionId), host.tabUrls(sessionId, missed.touched)));
       throw browserError("BROWSER_USER_TOOK_OVER", notice);
     }
-    if (action === "run" && args.handoff !== undefined) return handOff(host, sessionId, args, signal);
     const taken = control.agentSignal(sessionId);
     const started = !taken.aborted;
     let from = pageUrl(sessionId);
@@ -77,31 +71,7 @@ export function gateAgentCommands(execute: Execute, host: AgentGateHost): GatedE
 const STILL_HELD = "The user still has control of the browser. End your turn; they will tell you when to go on.";
 const AFTER_RETURN = "Take a fresh snapshot of every page the user worked in, not only your last tab, before you act. Keep what the user changed; ask if it conflicts with the task.";
 
-async function handOff(host: AgentGateHost, sessionId: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
-  const reason = handoffReason(args.handoff);
-  if (!reason) throw browserError("INVALID_ARGUMENT", `handoff must be text of 1 to ${HANDOFF_REASON_MAX} characters`);
-  if (args.code !== undefined || args.reset !== undefined)
-    throw browserError("INVALID_ARGUMENT", "handoff cannot be combined with code or reset");
-  if (!host.canHold(sessionId))
-    throw browserError("INVALID_ARGUMENT", "This session has no chat composer to hand the browser back from. Ask the user in your reply instead.");
-  await host.prepare(sessionId, signal);
-  throwIfAborted(signal);
-  const from = host.pageUrl(sessionId);
-  const hold = host.control.take(sessionId, reason);
-  const end = await waitFor(hold, host.maxWaitMs, signal);
-  if (end === "held") return runNotice("held", STILL_HELD);
-  const touched = host.tabUrls(sessionId, host.control.claimReturn(sessionId)?.touched ?? []);
-  return runNotice("returned", `The user finished in the browser after ${seconds(hold)} s and handed it back. ${AFTER_RETURN}`, pages(from, host.pageUrl(sessionId), touched));
-}
-
-/** Plain, bounded text: no control characters, no newlines. "" when unusable. */
-export function handoffReason(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  const text = raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
-  return [...text].length <= HANDOFF_REASON_MAX ? text : "";
-}
-
-function runNotice(userControl: "interrupted" | "returned" | "held", notice: string, output = ""): unknown {
+function runNotice(userControl: "interrupted" | "held", notice: string, output = ""): unknown {
   // `output` is page-derived (URLs) and stays inside the untrusted fence; `notice` is ours.
   return { ok: true, output, logs: [], truncated: false, durationMs: 0, untrustedExternalContent: true, userControl, notice };
 }

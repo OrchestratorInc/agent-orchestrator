@@ -62,9 +62,6 @@ type Service struct {
 
 	remote RemoteBrowser
 	lender Lender
-	// handoffs, when set, makes a waiting browser_run handoff a notification.
-	handoffs   HandoffNotifier
-	handoffLog *slog.Logger
 }
 
 // New creates a browser service.
@@ -172,13 +169,6 @@ func (s *Service) Execute(
 			nil,
 		)
 	}
-	if action == "run" && target == TargetChrome && args["handoff"] != nil {
-		return browserruntime.Result{}, action, apierr.Invalid(
-			"BROWSER_HANDOFF_CHROME_UNSUPPORTED",
-			"Handing the browser over works in the Orchestrator Browser panel only; in Chrome mode ask the user in chat",
-			nil,
-		)
-	}
 	if action == "run" && target == TargetChrome {
 		return browserruntime.Result{}, action, apierr.Invalid(
 			"BROWSER_REPL_CHROME_UNSUPPORTED",
@@ -202,9 +192,6 @@ func (s *Service) Execute(
 		validated, err := validateAndStampRunArgs(session, args)
 		if err != nil {
 			return browserruntime.Result{}, action, err
-		}
-		if _, handoff := validated["handoff"]; handoff {
-			defer s.notifyHandoff(session)()
 		}
 		result, err := rt.Execute(ctx, sessionID, action, validated)
 		if errors.Is(err, browserruntime.ErrProtocolUpgradeRequired) {
@@ -363,23 +350,16 @@ func validateAndStampRunArgs(session domain.Session, args map[string]interface{}
 		}
 		code = s
 	}
-	handoff, hasHandoff, err := validateHandoff(args)
-	if err != nil {
-		return nil, err
-	}
-	if !hasHandoff && !reset && strings.TrimSpace(code) == "" {
-		return nil, apierr.Invalid("INVALID_ARGUMENT", "code is required unless reset is true or handoff is set", nil)
+	if !reset && strings.TrimSpace(code) == "" {
+		return nil, apierr.Invalid("INVALID_ARGUMENT", "code is required unless reset is true", nil)
 	}
 	stamped := make(map[string]interface{}, len(args)+2)
 	for key, value := range args {
 		switch key {
-		case "_projectId", "projectId", "_artifactDir", "artifactDir", "title", "handoff":
+		case "_projectId", "projectId", "_artifactDir", "artifactDir", "title":
 			continue
 		}
 		stamped[key] = value
-	}
-	if hasHandoff {
-		stamped["handoff"] = handoff
 	}
 	if rawTitle, ok := args["title"]; ok && rawTitle != nil {
 		s, ok := rawTitle.(string)

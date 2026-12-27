@@ -134,7 +134,10 @@ describe("browser_run openTab", () => {
 		const page = test.last();
 		page.emit("-run-dialog", { messageText: "already open" }, noop);
 		expect(page.nativeBox).not.toHaveBeenCalled();
-		void test.host.execute("sess-1", "run", { handoff: "Please sign in" });
+		engine.state.script = vi.fn(async () => undefined);
+		track(test.host.execute("sess-1", "run", { code: "script" }));
+		await tick();
+		page.emit("before-mouse-event", {}, { type: "mouseDown" });
 		await tick();
 		expect(page.nativeBox).toHaveBeenCalledOnce();
 		page.emit("-run-dialog", { messageText: "opened later" }, noop);

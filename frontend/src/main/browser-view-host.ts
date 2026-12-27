@@ -472,22 +472,18 @@ export function createBrowserViewHost(
   };
   const sessionById = (sessionId: string): BrowserSessionEntry | undefined =>
     entries.get(viewIdsBySessionId.get(sessionId) ?? "");
-  // A new hold is announced like a command start (`handoff` reveals the
-  // routed session's Browser once); every other change is a passive update.
   const agentTurns = new Map<string, Omit<BrowserAgentTurn, "sessionId">>();
   const inTurn = (sessionId: string): boolean => agentTurns.get(sessionId)?.turn === true;
   const control = createBrowserControl((sessionId, fresh) => {
     const session = sessionById(sessionId);
     if (!session || options.mainWindow.isDestroyed?.()) return;
-    const hold = control.hold(sessionId);
     // The agent answers no dialogs while a person has the browser.
     if (fresh) for (const tab of session.tabs.values()) tab.releaseHeldDialogs?.();
-    if (fresh && hold?.reason) emitAgentBrowserActivity(session, "handoff", hold.id, "started");
-    else emitAgentBrowserActivity(session, "person-control");
+    emitAgentBrowserActivity(session, "person-control");
   });
   const personControlState = (sessionId: string): Pick<BrowserAgentActivityState, "personControl"> => {
     const hold = control.hold(sessionId);
-    return hold ? { personControl: { holdId: hold.id, ...(hold.reason ? { reason: hold.reason } : {}) } } : {};
+    return hold ? { personControl: { holdId: hold.id } } : {};
   };
   const emitAgentBrowserActivity = (
     session: BrowserSessionEntry,
@@ -4518,10 +4514,6 @@ export function createBrowserViewHost(
           const contents = session?.tabs.get(tabId)?.view.webContents;
           return contents && !contents.isDestroyed?.() ? [sanitizeBrowserURL(contents.getURL())] : [];
         });
-      },
-      canHold: (sessionId) => agentTurns.get(sessionId)?.composer !== false,
-      prepare: async (sessionId, signal) => {
-        await ensureSessionReady(sessionId, undefined, undefined, true, signal);
       },
       maxWaitMs: PERSON_CONTROL_WAIT_MS,
     }),

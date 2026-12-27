@@ -1349,7 +1349,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
-	browserService.UseHandoffNotifications(notificationWriter, log)
 	browserService.UseLender(lender)
 	computerUse.UseLender(lender)
 	computerUse.SetHostID(hostIdentity.HostID)

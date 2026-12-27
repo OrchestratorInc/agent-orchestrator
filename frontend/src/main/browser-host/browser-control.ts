@@ -6,8 +6,6 @@ export type HoldEnd = "returned" | "closed";
 export type Hold = {
   id: string;
   since: number;
-  /** The agent's reason when it asked for the handoff; absent when the person took over. */
-  reason?: string;
   /** Tabs the person pressed or typed in during this hold: IDs only. */
   touched: Set<string>;
   ended: Promise<HoldEnd>;
@@ -61,12 +59,12 @@ export function createBrowserControl(onChange: (sessionId: string, fresh: boolea
     },
     /** Aborts when a person takes over; already aborted while they have control. */
     agentSignal: (sessionId: string): AbortSignal => agentTurn(sessionId).signal,
-    /** Gives the browser to the person. A second take keeps the first hold (and its reason). */
-    take(sessionId: string, reason?: string): Hold {
+    /** Gives the browser to the person. A second take keeps the first hold. */
+    take(sessionId: string): Hold {
       const current = holds.get(sessionId);
       if (current) return current;
       const { promise: ended, resolve } = Promise.withResolvers<HoldEnd>();
-      const hold = { id: randomUUID(), since: Date.now(), ...(reason ? { reason } : {}), touched: new Set<string>(), ended, end: resolve };
+      const hold = { id: randomUUID(), since: Date.now(), touched: new Set<string>(), ended, end: resolve };
       holds.set(sessionId, hold);
       agentTurn(sessionId).abort();
       onChange(sessionId, true);

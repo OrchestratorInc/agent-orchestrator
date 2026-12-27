@@ -26,20 +26,6 @@ describe("ComposerBrowserControl", () => {
 		expect(set).toHaveBeenCalledWith({ viewId: "v1", holdId: "h2" });
 	});
 
-	it("shows the agent's reason as text, reveals Browser on it, and ends with Done", async () => {
-		const set = giveBack();
-		const onReveal = vi.fn();
-		const reason = "<b>Sign in</b> to GitHub";
-		render(<ComposerBrowserControl viewId="v1" personControl={{ holdId: "h1", reason }} onReveal={onReveal} />);
-		const ask = screen.getByRole("button", { name: `The agent needs you in the browser: ${reason}` });
-		expect(ask).toHaveTextContent(reason);
-		expect(ask.querySelector("b")).toBeNull();
-		await userEvent.click(ask);
-		expect(onReveal).toHaveBeenCalledOnce();
-		await userEvent.click(screen.getByRole("button", { name: "Done" }));
-		expect(set).toHaveBeenCalledWith({ viewId: "v1", holdId: "h1" });
-	});
-
 	it("needs a view to act on", () => {
 		const { container } = render(<ComposerBrowserControl viewId="" personControl={{ holdId: "h1" }} onReveal={() => undefined} />);
 		expect(container).toBeEmptyDOMElement();

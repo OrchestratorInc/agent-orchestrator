@@ -117,10 +117,9 @@ export type BrowserAgentActivityState = {
   tabId?: string;
   /**
    * A person has the browser; the agent waits. `holdId` names this hold so a
-   * stale Give back cannot end a newer one; `reason` is the agent's (sanitized)
-   * when it asked for the handoff.
+   * stale Give back cannot end a newer one.
    */
-  personControl?: { holdId: string; reason?: string };
+  personControl?: { holdId: string };
   /** The tab the agent used last in its current turn, while it thinks between commands. */
   turnTabId?: string;
   reveal?: boolean;

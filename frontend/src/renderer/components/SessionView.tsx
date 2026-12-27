@@ -305,7 +305,7 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 	return `url:${target}`;
 }
 
-const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run", "handoff"]);
+const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run"]);
 // The user message browser_run last opened Browser for, by session. Kept outside
 // the view so leaving the session does not open a panel the user closed.
 const browserRunRevealedTurns = new Map<string, string>();

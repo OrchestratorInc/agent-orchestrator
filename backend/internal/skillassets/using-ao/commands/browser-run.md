@@ -79,7 +79,7 @@ While you act in one tab, open and look at the next one in the same call. Close 
 - Close cookie banners and pop-ups first.
 - An action failed: take a new snapshot before you try again. After two failures, try another way.
 - **Error or blank page:** if a site shows one once, leave that site and use another source. Do not wait for it or try its other pages.
-- Sign-in, CAPTCHA or payment: call `browser_run` with only `handoff: "<what the user should do>"`.
+- Sign-in, CAPTCHA or payment: leave the page open, ask the user in chat, and end your turn. When they reply, snapshot that same tab.
 
 ## Where to look
 

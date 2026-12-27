@@ -917,8 +917,6 @@
 	"browser.youHaveControl": "Tienes el control",
 	"browser.youHaveControlLabel": "Tienes el control. El agente está esperando.",
 	"browser.giveBack": "Devolver",
-	"browser.handoffDone": "Listo",
-	"browser.agentAsksLabel": "El agente te necesita en el navegador: {{reason}}",
 	"browser.find.close": "Cerrar búsqueda",
 	"browser.find.matchCount": "{{active}} de {{total}}",
 	"browser.find.next": "Coincidencia siguiente",

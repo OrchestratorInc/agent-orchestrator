@@ -652,7 +652,7 @@ func TestMCPBrowserRunReportsProgressOverHTTP(t *testing.T) {
 		t.Fatal("no endpoint")
 	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, endpoint, strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"browser_run","arguments":{"handoff":"Sign in"},"_meta":{"progressToken":"p1"}}}`))
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"browser_run","arguments":{"code":"1"},"_meta":{"progressToken":"p1"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,5 +681,16 @@ func TestMCPBrowserRunReportsProgressOverHTTP(t *testing.T) {
 	rest, err := io.ReadAll(reader)
 	if err != nil || !strings.Contains(string(rest), "done-over-http") {
 		t.Fatalf("result = %s, %v", rest, err)
+	}
+}
+
+func TestMCPBrowserRunHeldByPersonIsAnErrorResult(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	t.Setenv("AO_BROWSER_CAPABILITY", "cap-47")
+	t.Setenv("AO_AGENT_BROWSER_URL", "")
+	daemon := &recordingBrowserDaemon{respResult: map[string]any{"ok": true, "userControl": "held", "notice": "The user still has control."}}
+	got := runMCPWithDaemon(t, daemon, mcpCall("browser_run", map[string]any{"code": "1"}))[0].Result
+	if !got.IsError || got.Meta["ao/userControl"] != "held" || got.Content[0].Text != "The user still has control." {
+		t.Fatalf("result = %+v", got)
 	}
 }
