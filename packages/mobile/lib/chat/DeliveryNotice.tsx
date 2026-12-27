@@ -13,6 +13,7 @@ export function DeliveryNotice({ conversation, reviewer }: {
 		return <InlineBanner tone="muted" icon="busy" title={sending ? "Sending message…" : "Refreshing conversation…"} accessibilityRole="alert" />;
 	}
 	return pendingSends.map((pending) => {
+		if (resolvingSendId && pending.id !== resolvingSendId) return null;
 		const historyOnly = reviewer && pending.restored && pending.hasAttachments;
 		if (pending.id === resolvingSendId || (historyOnly && reviewer.retrying)) {
 			const title = historyOnly && reviewer.retrying ? "Refreshing history…"

@@ -75,7 +75,7 @@ import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
 import { mentionRefused, type BotMention } from "./botMentions";
 import { rememberSubmittedAttachments } from "./composerAttachments";
-import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
+import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSends, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
 /**
  * How long after a read the machine did not answer, with the transcript shown,
@@ -693,8 +693,8 @@ export function useMobileConversation(
 		setActionCodes({});
 		if (!pendingKey) return;
 		let active = true;
-		void readPendingSend(pendingKey).then((saved) => {
-			if (active && saved) setPendingSends((old) => upsertPending(old, restoredPendingSend(saved, options?.reviewId)));
+		void readPendingSends(pendingKey).then((saved) => {
+			if (active && saved.length) setPendingSends((old) => saved.reduce((list, record) => upsertPending(list, restoredPendingSend(record, options?.reviewId)), old));
 		}).catch((cause) => { if (active) { setError(conversationActionError(cause)); setErrorUnreachable(false); } });
 		return () => { active = false; };
 	}, [pendingKey, options?.reviewId]);
@@ -981,9 +981,9 @@ export function useMobileConversation(
 	const pendingSendsRef = useRef(pendingSends);
 	pendingSendsRef.current = pendingSends;
 	const resolvingSendId = useSyncExternalStore(subscribeToResolutions, () => resolvingFailedSends.get(pendingKey));
-	const withFailedSendClaim = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
+	const withFailedSendClaim = useCallback(async <T,>(action: () => Promise<T>, id?: string): Promise<T> => {
 		if (resolvingFailedSends.has(pendingKey)) throw new Error("Wait for the previous message to finish sending.");
-		const failed = pendingSendsRef.current.find((item) => item.state === "failed");
+		const failed = pendingSendsRef.current.find((item) => item.state === "failed" && (!id || item.id === id));
 		if (!failed) return action();
 		markResolving(pendingKey, failed.id);
 		try {
@@ -993,7 +993,9 @@ export function useMobileConversation(
 		}
 	}, [pendingKey]);
 
-	const connectionForSend = useCallback(async (waiting: PendingSend): Promise<{ cfg: ServerConfig; restore: () => void }> => {
+	type ConnectionWait = { id: string; kind: PendingSend["kind"]; visit: number; waitingWith?: string };
+	const waitingForRoute = useRef<ConnectionWait | undefined>(undefined);
+	const connectionForSend = useCallback(async (waiting: PendingSend): Promise<{ cfg: ServerConfig; restore: () => void; waitingWith?: string }> => {
 		if (cfg) return { cfg, restore: () => {} };
 		const key = pendingKey;
 		const replaced = pendingSendsRef.current.find((item) => item.id === waiting.id && item.state !== "waiting");
@@ -1001,12 +1003,21 @@ export function useMobileConversation(
 			? upsertPending(old, replaced)
 			: old.filter((item) => !(item.id === waiting.id && item.state === "waiting")));
 		setPendingSendsFor(key, (old) => upsertPending(old, waiting));
+		const current: ConnectionWait = { id: waiting.id, kind: waiting.kind, visit: pendingVisit.current };
+		const other = waitingForRoute.current;
+		if (other?.visit === current.visit && other.kind !== current.kind && !other.waitingWith) {
+			current.waitingWith = other.id;
+			other.waitingWith = current.id;
+		}
+		waitingForRoute.current = current;
 		let found: ServerConfig;
 		try {
 			found = await connection(waiting.kind === "steer" ? "steer" : "send");
 		} catch (cause) {
 			restore();
 			throw cause;
+		} finally {
+			if (waitingForRoute.current === current) waitingForRoute.current = undefined;
 		}
 		// Moved to another conversation while this waited: it is not that one's
 		// to send, and the composer it came from keeps its draft.
@@ -1014,7 +1025,7 @@ export function useMobileConversation(
 		// A new send's entry goes now; a resend's stays waiting until its delivery
 		// takes it over, or `restore` puts it back.
 		if (!replaced) restore();
-		return { cfg: found, restore };
+		return { cfg: found, restore, waitingWith: current.waitingWith };
 	}, [cfg, connection, pendingKey, setPendingSendsFor]);
 
 	// A send prepares (hashes its files, settles a failed one, uploads them,
@@ -1037,7 +1048,9 @@ export function useMobileConversation(
 
 	const settleFailedSend = useCallback(async (route: ServerConfig, stillHere: () => void, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">): Promise<{ delivered?: string; replace?: string; retryId?: string }> => {
 		stillHere();
-		const failed = pendingSendsRef.current.find((item) => item.state === "failed");
+		const failures = pendingSendsRef.current.filter((item) => item.state === "failed");
+		if (failures.length > 1) throw new Error("Resolve the previous messages before sending another one.");
+		const [failed] = failures;
 		if (!failed || !pendingKey || options?.reviewId) return {};
 		const conflict = pendingSendConflict(failed, candidate);
 		if (!conflict && !failed.hasAttachments) return {};
@@ -1056,8 +1069,8 @@ export function useMobileConversation(
 		return {};
 	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor, refresh]);
 
-	const reserveReplacement = useCallback(async (candidate: PendingSendRecord, replace: string | undefined, stillHere: () => void) => {
-		const saved = await reservePendingSend(pendingKey, candidate, replace ? { id: replace, stillHere } : undefined);
+	const reserveReplacement = useCallback(async (candidate: PendingSendRecord, replace: string | undefined, stillHere: () => void, waitingWith?: string) => {
+		const saved = await reservePendingSend(pendingKey, candidate, replace ? { id: replace, stillHere } : undefined, waitingWith);
 		if (replace) setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== replace));
 		return saved;
 	}, [pendingKey, setPendingSendsFor]);
@@ -1069,7 +1082,7 @@ export function useMobileConversation(
 			const stillHere = sameVisit();
 			// Before anything is reserved: a record written here that never reaches
 			// `pendingSends` would block the next send with nothing to resolve.
-			const { cfg, restore } = await connectionForSend({
+			const { cfg, restore, waitingWith } = await connectionForSend({
 				id, ...pendingDraft(text, typed, excerpts), text, excerpts, kind: "send", state: "waiting",
 				hasAttachments: Boolean(attachments?.length || resources?.length),
 			});
@@ -1104,7 +1117,7 @@ export function useMobileConversation(
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
 					...(botMentions ? { botMentions } : {}),
-				}, replace, stillHere);
+				}, replace, stillHere, waitingWith);
 			} catch (cause) {
 				restore();
 				throw cause;
@@ -1150,7 +1163,7 @@ export function useMobileConversation(
 				}
 				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
-		}),
+		}, id),
 		[deliver, options?.reviewId, pendingKey, sameVisit, withFailedSendClaim],
 	);
 
@@ -1160,7 +1173,7 @@ export function useMobileConversation(
 		setPendingSends((old) => old.filter((item) => item.id !== id));
 		// Plain text only: one with files or quotes cannot come back whole.
 		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: retriedDraft(discarded) });
-	}), [pendingKey, withFailedSendClaim]);
+	}, id), [pendingKey, withFailedSendClaim]);
 	const react = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
 		await trackMessageSent("chat", () => withConnection((c) => sendConversationMessage(c, sessionId, { text: emoji, clientMessageId: clientMessageId(), excerpts: [excerpt] })));
 		await refresh().catch(() => {});
@@ -1174,7 +1187,7 @@ export function useMobileConversation(
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		const id = requestedId ?? clientMessageId();
 		const stillHere = sameVisit();
-		const { cfg, restore } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}), state: "waiting" });
+		const { cfg, restore, waitingWith } = await connectionForSend({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}), state: "waiting" });
 		let saved: PendingSendRecord;
 		try {
 			const { delivered, replace } = await settleFailedSend(cfg, stillHere, { kind: "steer", draftText: text, hasAttachments: false });
@@ -1183,7 +1196,7 @@ export function useMobileConversation(
 				return delivered;
 			}
 			stillHere();
-			saved = await reserveReplacement({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}) }, replace, stillHere);
+			saved = await reserveReplacement({ id, ...pendingDraft(text, typed), text, hasAttachments: false, kind: "steer", ...(orSend ? { orSend } : {}) }, replace, stillHere, waitingWith);
 		} catch (cause) {
 			restore();
 			throw cause;

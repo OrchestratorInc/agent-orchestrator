@@ -54,15 +54,27 @@ export function afterDraftWrites<T>(key: string, write: () => Promise<T>): Promi
 	return next;
 }
 
-export function readPendingSend(key: string): Promise<PendingSendRecord | null> {
-	return afterDraftWrites(key, () => loadPendingSend(key));
+export async function readPendingSend(key: string): Promise<PendingSendRecord | null> {
+	return (await readPendingSends(key))[0] ?? null;
 }
 
-async function loadPendingSend(key: string): Promise<PendingSendRecord | null> {
+export function readPendingSends(key: string): Promise<PendingSendRecord[]> {
+	return afterDraftWrites(key, () => loadPendingSends(key));
+}
+
+async function loadPendingSends(key: string): Promise<PendingSendRecord[]> {
 	const raw = await AsyncStorage.getItem(key);
-	if (!raw) return null;
-	const saved = JSON.parse(raw) as PendingSendRecord;
-	if (!saved.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
+	if (!raw) return [];
+	const saved = JSON.parse(raw);
+	if (!Array.isArray(saved)) return [validatePendingSend(saved)];
+	if (saved.length !== 2 || saved[0]?.id === saved[1]?.id || (saved[0]?.kind ?? "send") === (saved[1]?.kind ?? "send")) {
+		throw new Error("The previous message's retry record is damaged. Discard it before sending another message.");
+	}
+	return saved.map(validatePendingSend);
+}
+
+function validatePendingSend(saved: PendingSendRecord): PendingSendRecord {
+	if (!saved?.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
 		(saved.replacesAttachment !== undefined && saved.replacesAttachment !== true) ||
 		(saved.attachmentsStaged !== undefined && typeof saved.attachmentsStaged !== "boolean") ||
 		(saved.attachmentsKey !== undefined && typeof saved.attachmentsKey !== "string") ||
@@ -125,18 +137,23 @@ export function pendingSendConflict(
 	return undefined;
 }
 
-export async function reservePendingSend(key: string, candidate: PendingSendRecord, replace?: { id: string; stillHere(): void }): Promise<PendingSendRecord> {
+export function reservePendingSend(key: string, candidate: PendingSendRecord, replace?: { id: string; stillHere(): void }, waitingWith?: string): Promise<PendingSendRecord> {
 	return afterDraftWrites(key, async () => {
-		const existing = await loadPendingSend(key);
-		if (existing && !replace) {
-			const conflict = pendingSendConflict(existing, candidate);
-			if (conflict) throw new Error(conflict);
-			return existing;
+		const records = await loadPendingSends(key);
+		if (records.length > 1) throw new Error("Resolve the previous messages before sending another one.");
+		const [existing] = records;
+		const together = existing && existing.id === waitingWith && existing.id !== candidate.id && (existing.kind ?? "send") !== (candidate.kind ?? "send") && !replace;
+		if (existing && !together) {
+			if (!replace) {
+				const conflict = pendingSendConflict(existing, candidate);
+				if (conflict) throw new Error(conflict);
+				return existing;
+			}
+			if (existing.id !== replace.id) throw new Error("Resolve the previous message before sending another one.");
 		}
-		if (existing && existing.id !== replace?.id) throw new Error("Resolve the previous message before sending another one.");
 		replace?.stillHere();
 		try {
-			await AsyncStorage.setItem(key, JSON.stringify(candidate));
+			await AsyncStorage.setItem(key, JSON.stringify(together ? [existing, candidate] : candidate));
 		} catch (cause) {
 			if (existing) throw cause;
 		}
@@ -194,7 +211,11 @@ export function receivedAsSameMessage(
 
 export async function clearPendingSend(key: string, id: string): Promise<void> {
 	await afterDraftWrites(key, async () => {
-		if ((await loadPendingSend(key))?.id === id) await AsyncStorage.removeItem(key);
+		const records = await loadPendingSends(key);
+		if (!records.some((record) => record.id === id)) return;
+		const remaining = records.find((record) => record.id !== id);
+		if (remaining) await AsyncStorage.setItem(key, JSON.stringify(remaining));
+		else await AsyncStorage.removeItem(key);
 	});
 }
 
