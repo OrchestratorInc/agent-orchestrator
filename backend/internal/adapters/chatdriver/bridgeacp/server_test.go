@@ -49,6 +49,22 @@ func (r *recordingUpdater) texts() []string {
 	return out
 }
 
+func TestCommandOutputReachesTheFieldChatShows(t *testing.T) {
+	updates := &recordingUpdater{}
+	sink := &notifySink{ctx: context.Background(), conn: updates, sessionID: "s1"}
+	sink.ToolStarted("cmd", "Running ls", map[string]any{"command": "ls"})
+	sink.ToolFinished("cmd", "cart.js", false)
+	sink.ToolStarted("read", "Read notes", nil)
+	sink.ToolFinished("read", "notes", false)
+	command, read := updates.updates[1].ToolCallUpdate, updates.updates[3].ToolCallUpdate
+	if command.RawOutput != "cart.js" || command.Content != nil {
+		t.Fatalf("command update = %+v, want its output in rawOutput", command)
+	}
+	if read.RawOutput != nil || len(read.Content) != 1 {
+		t.Fatalf("read update = %+v, want its output in content", read)
+	}
+}
+
 // fakeProvider writes a shell script that records its argv and stdin, then runs body.
 func fakeProvider(t *testing.T, body string) (string, string) {
 	t.Helper()
