@@ -2,6 +2,9 @@ package controllers_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -9,8 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -386,5 +391,43 @@ func TestCloudConnectorExportIsDesktopOnly(t *testing.T) {
 	}
 	if status, _ := connectorCall(t, newConnectorTestServer(t, true), http.MethodGet, path, ""); status < 400 {
 		t.Fatalf("LAN export returned %d", status)
+	}
+}
+
+type recordingExport struct {
+	*connectors.Service
+	renew bool
+}
+
+func (s *recordingExport) CloudExport(_ context.Context, renew bool) ([]connectors.CloudConnector, error) {
+	s.renew = renew
+	return nil, nil
+}
+
+func TestCloudExportOnlyRenewsForTheAttachedDesktop(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := &recordingExport{Service: connectorsOn(t)}
+	key := []byte(strings.Repeat("x", 32))
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: svc, ConnectorExportKey: key}, httpd.ControlDeps{})
+	const challenge = "11111111-1111-4111-8111-111111111111"
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("renew:" + strconv.FormatInt(time.Now().Unix()/60, 10) + ":" + challenge))
+	proof := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	for _, tc := range []struct {
+		challenge, proof string
+		want             bool
+	}{
+		{challenge, "", false},
+		{challenge, proof, true},
+		{"22222222-2222-4222-8222-222222222222", proof, false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/desktop/connectors/cloud", nil)
+		req.Header.Set("X-AO-Connector-Challenge", tc.challenge)
+		req.Header.Set("X-AO-Connector-Renew", tc.proof)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != http.StatusOK || svc.renew != tc.want {
+			t.Fatalf("status %d, renew = %v, want %v", res.Code, svc.renew, tc.want)
+		}
 	}
 }

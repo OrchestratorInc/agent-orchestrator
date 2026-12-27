@@ -224,7 +224,11 @@ func (s *Service) SignOut(_ context.Context, ref string) (Connector, error) {
 	s.cancelSignIns(rec.ID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := s.index(rec.ID)
+	return s.clearSignInLocked(rec.ID)
+}
+
+func (s *Service) clearSignInLocked(id string) (Connector, error) {
+	i := s.index(id)
 	if i < 0 {
 		return Connector{}, errNotFound()
 	}
@@ -468,8 +472,8 @@ func (t *savingSource) tokenWithContext(ctx context.Context) (*oauth2.Token, err
 	next, err := t.refresh(ctx, t.token.RefreshToken)
 	if err != nil {
 		var refused *oauth2.RetrieveError
-		if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" && t.service.current(t) {
-			_, _ = t.service.SignOut(context.Background(), t.id)
+		if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" {
+			t.service.clearRefusedSignIn(t)
 		}
 		return nil, err
 	}
@@ -494,10 +498,12 @@ func (t *savingSource) expire(refused string) bool {
 	return true
 }
 
-func (s *Service) current(source *savingSource) bool {
+func (s *Service) clearRefusedSignIn(source *savingSource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sources[source.id] == source
+	if s.sources[source.id] == source {
+		_, _ = s.clearSignInLocked(source.id)
+	}
 }
 
 func (s *Service) keepToken(source *savingSource, token *oauth2.Token) error {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { invalidateTeamsAndShares } from "./useTeams";
 import { QueryClient } from "@tanstack/react-query";
 import { cloudSessionConnectorsQueryKey, cloudSessionConnectorsQueryPrefix, cloudUnavailableReason, localAddress } from "./useCloudConnectors";
 
@@ -31,6 +32,14 @@ describe("cloud connector availability", () => {
 		expect(cloudUnavailableReason({ ...base, envKeys: ["TOKEN"] })).toBe("local_command");
 		expect(cloudUnavailableReason({ ...base, envKeys: [] })).toBe("local_command");
 		expect(cloudUnavailableReason({ ...base, command: "uvx", envKeys: ["TOKEN"] })).toBe("local_command");
+	});
+
+	it("invalidates the owner's connector summary when outgoing access changes", () => {
+		const client = new QueryClient();
+		const key = cloudSessionConnectorsQueryKey("https://cp.example.test", "owner", "org-1", "session-1");
+		client.setQueryData(key, { connectors: [{ key: "docs" }] });
+		invalidateTeamsAndShares(client);
+		expect(client.getQueryState(key)?.isInvalidated).toBe(true);
 	});
 
 	it("refreshes every chat's session connectors when sending changes", async () => {

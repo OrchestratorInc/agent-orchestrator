@@ -284,6 +284,10 @@ function resolveTargetUrl(init: Pick<CloudCpProxyRequestInit, "baseUrl" | "path"
 	if (!inBounds) {
 		throw invalid(`path must stay under ${API_PREFIX} after URL normalization.`);
 	}
+	// Only the desktop consent flow may send or remove a connector snapshot.
+	if (!["GET", "HEAD"].includes(init.method.toUpperCase()) && /\/me\/+connectors(?:\/|$)/.test(decodeURIComponent(target.pathname))) {
+		throw invalid("connectors can only be changed from the desktop's sync flow.");
+	}
 	// Share links are published, updated and revoked only through the main
 	// process's cloudShare flow, which reads files only inside a session's
 	// artifacts folder and publishes only what its inspection showed; through
@@ -400,6 +404,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	// fault for the IPC capture to report.
 	const doFetch = async (input: string, init: RequestInit, transport = fetchImpl): Promise<Response> => {
 		try {
+			// Do not forward a mutation to a different route after validation.
+			if (init.method !== "GET" && init.method !== "HEAD") init.redirect = "error";
 			return await transport(input, init);
 		} catch (error) {
 			if (isUnreachableFetchError(error)) throw new ExpectedIpcError((error as Error).message, { cause: error });

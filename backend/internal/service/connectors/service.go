@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -52,6 +53,7 @@ type Service struct {
 	finished map[string]finishedSignIn
 	swept    time.Time
 	sources  map[string]*savingSource
+	lookupIP func(context.Context, string, string) ([]netip.Addr, error)
 
 	sessions       map[string]*sessionUse
 	sessionLookup  func(ctx context.Context, sessionID string) (projectID string, open bool)
@@ -63,8 +65,9 @@ type Service struct {
 // New returns a Service that keeps its file in dataDir. baseURL is the loopback address of the daemon.
 func New(dataDir, baseURL string) *Service {
 	s := &Service{
-		path: filepath.Join(dataDir, fileName),
-		http: &http.Client{Timeout: 30 * time.Second}, now: time.Now,
+		path:     filepath.Join(dataDir, fileName),
+		lookupIP: net.DefaultResolver.LookupNetIP,
+		http:     &http.Client{Timeout: 30 * time.Second}, now: time.Now,
 		signIns: map[string]*signIn{}, finished: map[string]finishedSignIn{}, sources: map[string]*savingSource{}, sessions: map[string]*sessionUse{},
 	}
 	s.SetBaseURL(baseURL)

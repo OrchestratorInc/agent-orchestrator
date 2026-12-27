@@ -10,6 +10,16 @@ import { createCloudCpProxy, MAX_CLOUD_CP_BINARY_BYTES } from "./cloud-cp-proxy"
 const base = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/sessions/s/attachments?name=a.png", method: "POST" };
 const controlPlaneUrl = async () => "https://cp.example.com";
 
+it("keeps connector mutations in the desktop consent flow while allowing metadata reads", async () => {
+	const fetchImpl = vi.fn(async () => Response.json({ connectors: [] }));
+	const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+	const path = "/api/cloud/v1/orgs/o/me/connectors";
+	await expect(proxy.request({ ...base, path, method: "PUT" })).rejects.toThrow(/connector/i);
+	await expect(proxy.requestBinary({ ...base, path: path.replace("me/", "%6de/"), method: "DELETE" })).rejects.toThrow(/connector/i);
+	expect(fetchImpl).not.toHaveBeenCalled();
+	expect((await proxy.request({ ...base, path, method: "GET" })).status).toBe(200);
+});
+
 beforeEach(() => {
 	tokenMock.mockReset();
 	tokenMock.mockResolvedValue("token-1");

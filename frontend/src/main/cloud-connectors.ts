@@ -1,6 +1,7 @@
 import { createDecipheriv, createHmac, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { connectorLeaseExpired } from "../shared/cloud-connector-lease";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import type { CloudConnectors } from "../../../packages/cloud-client/src/types";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
@@ -52,10 +53,6 @@ function checkedBase(raw: unknown) {
 	return parseCloudBaseUrl(raw).href.replace(/\/+$/, "");
 }
 
-function expired(updatedAt?: string) {
-	return !!updatedAt && Date.parse(updatedAt) + 30 * 60_000 < Date.now();
-}
-
 export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	const fetchImpl = deps.fetch ?? fetch;
 	const failed = new Set<string>();
@@ -83,11 +80,22 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			throw error;
 		}
 	};
-	const save = async (state: State) => {
-		await mkdir(path.dirname(deps.stateFile), { recursive: true });
-		const temp = `${deps.stateFile}.${process.pid}.tmp`;
-		await writeFile(temp, JSON.stringify(state), { mode: 0o600 });
-		await rename(temp, deps.stateFile);
+	// A stop must reach disk even if an export is blocked. Serialize just the
+	// file updates and merge each workspace into the latest state on disk.
+	let writes = Promise.resolve();
+	const updateConsent = (id: string, update: (prior?: Consent) => Consent | undefined) => {
+		const next = writes.then(async () => {
+			const state = await read();
+			const consent = update(state[id]);
+			if (consent) state[id] = consent;
+			else delete state[id];
+			await mkdir(path.dirname(deps.stateFile), { recursive: true });
+			const temp = `${deps.stateFile}.${process.pid}.tmp`;
+			await writeFile(temp, JSON.stringify(state), { mode: 0o600 });
+			await rename(temp, deps.stateFile);
+		});
+		writes = next.catch(() => undefined);
+		return next;
 	};
 	const scope = (input: unknown, accountOnly = false): Scope => {
 		const { baseUrl, userId, orgId } = (input ?? {}) as ConnectorScope;
@@ -116,34 +124,32 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			typeof answer.saved !== "boolean" || !Array.isArray(answer.connectors) || answer.saved !== !!answer.syncId) {
 			throw new AoError("CLOUD_CONNECTORS_UNCONFIRMED", "Cloud did not confirm connector sync.");
 		}
-		return answer;
+		return { ...answer, leaseExpired: connectorLeaseExpired(answer.updatedAt, response.headers.get("date")) };
 	};
 	const send = async (target: Scope, state: State, started: number, optIn = false) => {
 		const current = await call(target, "GET");
 		if (optIn) {
-			if (current.saved && current.syncId !== state[target.id]?.syncId &&
-				!expired(current.updatedAt)) {
+			const ownSync = current.saved && current.syncId === state[target.id]?.syncId;
+			if (current.saved && !ownSync && !current.leaseExpired) {
 				throw new AoError("CLOUD_CONNECTORS_BUSY", "Another desktop is syncing this workspace.");
 			}
 			if ((changes.get(target.id) ?? 0) > started) return false;
-			state[target.id] = { syncId: randomUUID(), initial: current.revision, removing: false };
-			await save(state);
+			state[target.id] = { syncId: ownSync ? state[target.id].syncId : randomUUID(), initial: current.revision, removing: false };
+			await updateConsent(target.id, () => state[target.id]);
 		}
 		const consent = state[target.id];
 		if (!consent) return false;
 		if (current.syncId !== consent.syncId && current.revision !== consent.initial) {
-			delete state[target.id];
-			await save(state);
+			await updateConsent(target.id, () => undefined);
 			return true;
 		}
+		if (current.saved && current.syncId !== consent.syncId && !current.leaseExpired) {
+			throw new AoError("CLOUD_CONNECTORS_BUSY", "Another desktop is syncing this workspace.");
+		}
 		if (consent.removing) {
-			if (current.saved && current.syncId !== consent.syncId && !expired(current.updatedAt)) {
-				throw new AoError("CLOUD_CONNECTORS_BUSY", "Another desktop is syncing this workspace.");
-			}
 			const result = await call(target, "DELETE", current.revision);
 			if (result.saved) throw new AoError("CLOUD_CONNECTORS_UNCONFIRMED", "Cloud did not confirm removal.");
-			delete state[target.id];
-			await save(state);
+			await updateConsent(target.id, () => undefined);
 			return true;
 		}
 		const daemon = deps.daemonUrl();
@@ -154,8 +160,10 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			throw new AoError("CLOUD_NOT_CONFIGURED", "Cloud is unavailable.");
 		}
 		const challenge = randomUUID();
+		const minute = Math.floor(Date.now() / 60_000);
+		const renewal = createHmac("sha256", exportKey).update(`renew:${minute}:${challenge}`).digest("base64");
 		const response = await fetchImpl(`${daemon}/api/v1/desktop/connectors/cloud`, {
-			headers: { "X-AO-Connector-Challenge": challenge },
+			headers: { "X-AO-Connector-Challenge": challenge, "X-AO-Connector-Renew": renewal },
 			redirect: "error", cache: "no-store", signal: AbortSignal.timeout(60_000),
 		});
 		let connectors: unknown;
@@ -182,17 +190,20 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		const started = ++generation;
 		changes.set(target.id, started);
 		try {
-			await serial(async () => {
+			// Start persistence immediately, but reserve the network queue position
+			// synchronously so a later resync cannot overtake the stop.
+			const recorded = removing
+				? checkAccount(target).then(() => updateConsent(target.id, prior => prior && { ...prior, removing: true }))
+				: Promise.resolve();
+			const sent = serial(async () => {
+				await recorded;
 				await checkAccount(target);
 				const state = await read();
-				if (removing) {
-					if (!state[target.id]) return;
-					state[target.id].removing = true;
-					await save(state);
-				}
+				if (removing && !state[target.id]?.removing) return;
 				await send(target, state, started, !removing);
 				failed.delete(target.id);
 			});
+			await Promise.all([recorded, sent]);
 		} finally {
 			if (changes.get(target.id) === started) changes.delete(target.id);
 		}

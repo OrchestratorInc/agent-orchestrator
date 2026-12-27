@@ -7,6 +7,7 @@
 // `CloudCpError` carrying the status and the control plane's envelope fields.
 // No retries in v0: callers own retry policy.
 
+import { connectorLeaseExpired } from "../../../shared/cloud-connector-lease";
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
@@ -2108,7 +2109,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/me/agent-accounts/${seg(accountId)}/credential`, { body, signal: o?.signal }),
 		getSessionAgentAccount: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { signal: o?.signal }),
-		getMyConnectors: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/me/connectors`, { signal: o?.signal }),
+		getMyConnectors: async (orgId, o) => {
+			const response = await send("GET", `/orgs/${seg(orgId)}/me/connectors`, { signal: o?.signal });
+			const value = await response.json() as CloudCpConnectors;
+			return { ...value, leaseExpired: connectorLeaseExpired(value.updatedAt, response.headers.get("date")) };
+		},
 		getSessionConnectors: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/connectors`, { signal: o?.signal }),
 		switchSessionAgentAccount: (orgId, sessionId, body, o) =>

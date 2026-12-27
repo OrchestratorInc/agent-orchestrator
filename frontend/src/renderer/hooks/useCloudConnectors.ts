@@ -134,7 +134,7 @@ export function useCloudConnectors() {
 	const removalPending = sending.data?.removalPending === true;
 	const recovered = sending.isSuccess && query.isSuccess && !!query.data && !removalPending &&
 		(change.variables ? on && !differentSync : !on);
-	const remoteLease = query.data?.saved === true && (!query.data.updatedAt || !(Date.parse(query.data.updatedAt) + 30 * 60_000 < Date.now()));
+	const remoteLease = query.data?.saved === true && !query.data.leaseExpired;
 	return {
 		visible: enabled || otherWorkspaces.length > 0,
 		otherWorkspaces,

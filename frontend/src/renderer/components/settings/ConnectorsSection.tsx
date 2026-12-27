@@ -234,19 +234,21 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 						const stopping = cloud.stopOther.variables === workspace.orgId;
 						const failed = workspace.failed || (stopping && cloud.stopOther.isError);
 						return (
-							<SettingsRow
-								key={workspace.orgId}
-								activatesControl={false}
-								label={label}
-								description={workspace.removalPending ? t("settings.connectors.cloud.removalPending") : failed ? t("settings.connectors.cloud.failed") : undefined}
-							>
-								<Switch
-									aria-label={label}
-									checked
-									disabled={stopping && cloud.stopOther.isPending}
-									onCheckedChange={() => cloud.stopOther.mutate(workspace.orgId)}
-								/>
-							</SettingsRow>
+							<div key={workspace.orgId}>
+								<SettingsRow
+									activatesControl={false}
+									label={label}
+									description={workspace.removalPending ? t("settings.connectors.cloud.removalPending") : undefined}
+								>
+									<Switch
+										aria-label={label}
+										checked
+										disabled={stopping && cloud.stopOther.isPending}
+										onCheckedChange={() => cloud.stopOther.mutate(workspace.orgId)}
+									/>
+								</SettingsRow>
+								{failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t("settings.connectors.cloud.failed")}</div> : null}
+							</div>
 						);
 					})}
 				</SettingsSection>
