@@ -6206,7 +6206,7 @@ describe("what this device sends, from the keypress", () => {
 		expect(items().find((item) => item.id === "cloud-steer-client-1")).toMatchObject({ detail: { content: [expect.objectContaining({ type: "excerpt", text: "the cache", excerpt: expect.objectContaining({ reference: expect.objectContaining({ id: "bot-reply:m-1", comment: "why?" }) }) })] } });
 	});
 
-	it("queues a saved reply with its quote where the control plane cannot steer it from the queue, and refuses one it rejects", async () => {
+	it("queues a saved reply with its quote where the control plane cannot steer it from the queue, and refuses a first attempt it rejects", async () => {
 		await mount(busy, []);
 		const sent = answers<unknown>(cloudMocks.sendSessionMessage);
 		const excerpt = { id: "ex-1", order: 0, conversationId: `cloud:${session.id}`, messageId: "m-1", revision: 1, text: "the cache", role: "assistant" as const };
@@ -6220,6 +6220,10 @@ describe("what this device sends, from the keypress", () => {
 		await waitFor(() => expect(sent).toHaveLength(2));
 		await act(async () => { sent[1].reject(new CloudCpError("Too long.", { status: 422, code: "validation_error", requestId: "req-1" })); });
 		expect(await second.outcome).toEqual({ status: "not-accepted", reason: "Too long." });
+		const retry = await run(() => props().onSteer("Explain this", undefined, "client-3", true, undefined, [excerpt]));
+		await waitFor(() => expect(sent).toHaveLength(3));
+		await act(async () => { sent[2].reject(new CloudCpError("Changed.", { status: 422, code: "validation_error", requestId: "req-2" })); });
+		expect(await retry.outcome).toMatchObject({ message: "Changed." });
 	});
 
 	it("shows a message whose files are still uploading, and takes it back if they fail", async () => {

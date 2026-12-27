@@ -4456,7 +4456,8 @@ export function CloudSessionChatSurface({
 					return sent;
 				});
 			} : undefined}
-			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions, excerpts) => {
+			// A message for another agent is not guidance for the running turn, so it queues.
+			onSteer={workerTurn && snapshot.capabilities?.includes("steer") && !pendingSwitch ? (text, attachments, clientMessageId, recoverOnly, mentions, excerpts) => {
 				const files = splitCloudAttachmentReferences(text);
 				const filesSteerable = !files.attachmentIds.length || offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE);
 				const quoted = Boolean(excerpts?.length);
@@ -4489,9 +4490,9 @@ export function CloudSessionChatSurface({
 						if (queuedTurnId && composerEpoch !== undefined) steerSendEpochs.current.set(queuedTurnId, composerEpoch);
 						return { status: "accepted" as const, ...(queuedTurnId ? { queuedTurnId } : {}) };
 					}, (error: unknown) => {
-						// A 4xx sent nothing; no answer, a server error or a rate limit may have.
+						// A first attempt's 4xx sent nothing; a retry's may follow one that did.
 						const status = (error as { status?: unknown } | undefined)?.status;
-						if (typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+						if (!recoverOnly && typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429) {
 							return { status: "not-accepted" as const, reason: error instanceof Error ? error.message : String(error) };
 						}
 						throw error;
