@@ -36,7 +36,7 @@ func desktopQuitCheck(deps APIDeps) func(context.Context) quitCheck {
 		ctx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 		defer cancel()
 		active := true
-		sessions, err := deps.Sessions.List(ctx, sessionsvc.ListFilter{Active: &active})
+		sessions, err := deps.Sessions.List(ctx, sessionsvc.ListFilter{Active: &active, IncludeRoutines: true})
 		children, childErr := deps.Sessions.List(ctx, sessionsvc.ListFilter{Active: &active, Kind: domain.KindSubagent})
 		readings, taskErr := tasks.ListBackgroundTasksForQuit(ctx)
 		return checkWork(append(sessions, children...), readings, err != nil || childErr != nil || taskErr != nil)
