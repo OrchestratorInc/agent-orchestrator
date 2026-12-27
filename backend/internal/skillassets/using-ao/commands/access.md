@@ -123,7 +123,8 @@ ao token revoke <id-or-name> --host cloud
 ```
 
 - Run these only when the user asks for a key. They make, list and revoke the
-  user's own keys in one organization.
+  user's own keys in one organization. Creating a key requires an explicit
+  `ao login` because the key can outlast the desktop sign-in.
 - `--level` defaults to `operate` here. `--expires` takes `1d` to `365d`, or
   `never`; it defaults to `30d`. `--project` is refused: a key works in its
   whole organization.

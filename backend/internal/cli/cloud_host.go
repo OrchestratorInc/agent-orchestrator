@@ -217,6 +217,11 @@ func (c *commandContext) cloudCall(ctx context.Context, method, rel string, body
 }
 
 func (c *commandContext) cloudDo(ctx context.Context, account *cloudAccount, method, rel string, body any, idempotencyKey string, out any) error {
+	// A new API key would outlive the desktop sign-in. Check on each
+	// attempt, including a retry after the explicit CLI login expires.
+	if account.desktopDir != "" && method == http.MethodPost && rel == cloudKeysPath {
+		return exitError{code: exitRefused, err: errors.New("creating a Cloud API key requires an explicit CLI sign-in. Run `ao login` first")}
+	}
 	target := account.root + "/api/cloud/v1"
 	if rel != "/me" && !strings.HasPrefix(rel, "/me/") {
 		target += "/orgs/" + url.PathEscape(account.orgID)

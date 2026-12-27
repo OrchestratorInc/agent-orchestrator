@@ -16,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/desktopauth"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 func fakeDesktop(t *testing.T, roots ...string) *atomic.Pointer[desktopauth.Credential] {
@@ -54,7 +55,8 @@ func fakeDesktop(t *testing.T, roots ...string) *atomic.Pointer[desktopauth.Cred
 	return &current
 }
 
-func TestDesktopCloudCommands(t *testing.T) {
+func desktopOnlyCloud(t *testing.T) (*cloudFake, *atomic.Pointer[desktopauth.Credential]) {
+	t.Helper()
 	f := newCloudFake(t)
 	path, err := cliLoginPath()
 	if err != nil {
@@ -66,9 +68,55 @@ func TestDesktopCloudCommands(t *testing.T) {
 	t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", f.url)
 	t.Setenv("AO_SESSION_ID", "w1")
 	f.access = "access-1"
+	return f, fakeDesktop(t, f.url)
+}
+
+func TestDesktopCannotIssueCloudKeys(t *testing.T) {
+	f, _ := desktopOnlyCloud(t)
+	if _, err := f.run(t, "token", "create", "deploy", "--expires", "never"); ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "ao login") {
+		t.Errorf("key creation: %v", err)
+	}
+	if len(f.find(http.MethodPost, "/orgs/org_team/service-keys")) != 0 {
+		t.Error("desktop authorized a persistent credential")
+	}
+}
+
+func TestDesktopCannotReplaceAnotherAccountsShare(t *testing.T) {
+	for name, late := range map[string]bool{"already recorded": false, "recorded during upload": true} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := desktopOnlyCloud(t)
+			cloud := serveShares(f)
+			daemon := newShareDaemon(t)
+			key := sessionartifacts.ArtifactRecordKey(f.url, "w1", "a1")
+			other := json.RawMessage(`{"shareId":"previous-account"}`)
+			record := func() {
+				daemon.mu.Lock()
+				defer daemon.mu.Unlock()
+				daemon.records[key] = other
+			}
+			if late {
+				cloud.onStart = record
+			} else {
+				record()
+			}
+			_, err := runShare(t, "artifact", "share", "proof/index.html")
+			if ExitCode(err) != exitRefused || len(f.find(http.MethodPost, "/me/artifact-shares/finalize")) != 0 {
+				t.Errorf("share conflict: %v", err)
+			}
+			daemon.mu.Lock()
+			defer daemon.mu.Unlock()
+			if string(daemon.records[key]) != string(other) {
+				t.Error("overwrote the prior link")
+			}
+		})
+	}
+}
+
+func TestDesktopCloudCommands(t *testing.T) {
+	f, current := desktopOnlyCloud(t)
+	path, _ := cliLoginPath()
 	serveShares(f)
 	newShareDaemon(t)
-	current := fakeDesktop(t, f.url)
 	t.Run("key precedence", func(t *testing.T) {
 		c := &commandContext{host: "cloud"}
 		t.Setenv(cloudKeyEnv, "aok_test")
@@ -89,6 +137,9 @@ func TestDesktopCloudCommands(t *testing.T) {
 	out, err = runShare(t, "artifact", "share", "proof/index.html")
 	if err != nil || !strings.Contains(out, "https://share.example/v/abc") {
 		t.Errorf("artifact share: %s %v", out, err)
+	}
+	if out, err := runShare(t, "artifact", "share", "proof/index.html"); err != nil || !strings.Contains(out, "Updated proof/index.html") {
+		t.Errorf("same-account republish: %s %v", out, err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("desktop sign-in was persisted")

@@ -107,7 +107,8 @@ tok_...  notes-bot  operate  notes-app  2026-12-12 04:58  2026-12-05 04:58
 
 `ao token create|ls|revoke --host cloud` makes, lists and revokes your API
 keys for Orchestrator Cloud, in the organization `--org` names (default: the
-desktop app's). A key lets a script, CI job or bot run `--host cloud` commands
+desktop app's). Creating a key requires an explicit `ao login` because the key
+can outlast the desktop sign-in. A key lets a script, CI job or bot run `--host cloud` commands
 without `ao login`: set `AO_API_KEY` to it.
 
 ```console

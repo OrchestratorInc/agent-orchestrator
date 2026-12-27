@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/sharepage"
 )
@@ -134,12 +135,14 @@ func (g shareGrants) names() []string {
 }
 
 type shareScope struct {
-	session       string
-	recordSession string
-	baseURL       string
-	cloud         bool
-	localRecords  bool
-	hosted        bool
+	desktopDir      string
+	previousShareID string
+	session         string
+	recordSession   string
+	baseURL         string
+	cloud           bool
+	localRecords    bool
+	hosted          bool
 }
 
 func (s shareScope) hostedShares() string {
@@ -178,7 +181,7 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 	if err != nil {
 		return shareScope{}, "", err
 	}
-	scope := shareScope{session: session, recordSession: session, baseURL: account.root, cloud: c.onCloud()}
+	scope := shareScope{session: session, recordSession: session, baseURL: account.root, cloud: c.onCloud(), desktopDir: account.desktopDir}
 	if scope.cloud {
 		scope.recordSession = "cloud:" + account.orgID + "/" + session
 	}
@@ -348,7 +351,8 @@ func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args 
 	}
 	shareID := ""
 	if existing, ok := findShare(shares, file); ok {
-		if shareID, err = c.privateShare(ctx, file, existing.record.ShareID); err != nil {
+		scope.previousShareID = existing.record.ShareID
+		if shareID, err = c.privateShare(ctx, file, scope); err != nil {
 			return err
 		}
 	}
@@ -385,13 +389,17 @@ func (c *commandContext) refuseSlidesOrSheet(ctx context.Context, scope shareSco
 	return exitError{code: exitRefused, err: errors.New(sharepage.SlidesOrSheetMessage)}
 }
 
-func (c *commandContext) privateShare(ctx context.Context, file, shareID string) (string, error) {
+func (c *commandContext) privateShare(ctx context.Context, file string, scope shareScope) (string, error) {
+	shareID := scope.previousShareID
 	list, err := c.shareLinks(ctx)
 	if err != nil {
 		return "", err
 	}
 	link, live := activeShare(list, shareID)
 	if !live {
+		if scope.desktopDir != "" && !slices.ContainsFunc(list.Shares, func(s cloudShareLink) bool { return s.ID == shareID }) {
+			return "", exitError{code: exitRefused, err: fmt.Errorf("%s already has a link outside the desktop account. Switch to the account that published it", file)}
+		}
 		return "", nil
 	}
 	opensFor := "anyone with the link"
@@ -407,6 +415,43 @@ func (c *commandContext) privateShare(ctx context.Context, file, shareID string)
 		opensFor = strings.Join(names, ", ")
 	}
 	return "", exitError{code: exitRefused, err: fmt.Errorf("%s is shared at %s and opens for %s; only the user can change a link they made public or shared, from the Share menu in the Orchestrator app", file, link.url(), opensFor)}
+}
+
+// Desktop-backed commands for different accounts can overlap during an
+// account switch. Serialize only publication and recording, not file uploads.
+// Recheck both keys because recording by artifact ID replaces the path key.
+func (c *commandContext) lockDesktopPublication(ctx context.Context, scope shareScope, file, id string) (func(), error) {
+	if scope.desktopDir == "" {
+		return func() {}, nil
+	}
+	lock, err := datadirlock.AcquireNamed(ctx, scope.desktopDir, "cli-share.lock", 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	unlock := func() { _ = lock.Release() }
+	records, err := c.shareRecords(ctx, scope)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	keys := []string{sessionartifacts.ShareRecordKey(scope.baseURL, scope.recordSession, file)}
+	if id != "" {
+		keys = append(keys, sessionartifacts.ArtifactRecordKey(scope.baseURL, scope.recordSession, id))
+	}
+	var current string
+	for _, key := range keys {
+		if record, ok := records.Records[key]; ok {
+			current = record.ShareID
+			if current != scope.previousShareID {
+				break
+			}
+		}
+	}
+	if current != scope.previousShareID {
+		unlock()
+		return nil, exitError{code: exitRefused, err: fmt.Errorf("the link for %s changed during upload. Check `ao artifact shares` before trying again", file)}
+	}
+	return unlock, nil
 }
 
 func writeShareSummary(out io.Writer, r shareResult) error {
@@ -566,6 +611,12 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	if tokens != nil {
 		finalize["files"] = tokens
 	}
+	id := artifactID(res.Session.ArtifactFiles, snap.Path)
+	unlock, err := c.lockDesktopPublication(ctx, scope, snap.Path, id)
+	if err != nil {
+		return shareResult{}, err
+	}
+	defer unlock()
 	var published sharePublished
 	if err := c.cloudCall(ctx, http.MethodPost, "/me/artifact-shares/finalize", finalize, "", &published); err != nil {
 		return shareResult{}, ownerOnly(err)
@@ -573,7 +624,7 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	finalized = true
 	share := published.Share
 	record := map[string]any{"baseUrl": scope.baseURL, "shareId": share.ID, "url": share.url(), "access": share.access(), "pageFiles": page && tokens != nil}
-	if id := artifactID(res.Session.ArtifactFiles, snap.Path); id != "" {
+	if id != "" {
 		record["artifactId"] = id
 	}
 	if err := c.postJSON(ctx, snapPath+"/share-record", record, nil); err != nil {
@@ -771,6 +822,11 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 			TooLargeVideos []string `json:"tooLargeVideos"`
 		} `json:"pageFiles"`
 	}
+	unlock, err := c.lockDesktopPublication(ctx, scope, file, target.ID)
+	if err != nil {
+		return shareResult{}, err
+	}
+	defer unlock()
 	if err := c.cloudCall(ctx, http.MethodPost, sessionPath+"/artifacts/share", body, "", &published); err != nil {
 		return shareResult{}, ownerOnly(err)
 	}
