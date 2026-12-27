@@ -7,11 +7,12 @@ public final class ArtifactFrameModule: Module {
     Name("AOArtifactFrame")
 
     Class(PosterFrame.self) {
+      Property("uniform", \.uniform)
       Property("bytes") { (frame: PosterFrame) in frame.getAdditionalMemoryPressure() }
     }
     View(ArtifactFrameView.self) {
       Prop("poster") { (view, frame: PosterFrame?) in
-        view.poster = frame?.ref
+        view.poster = frame
       }
       AsyncFunction("capture") { (view: ArtifactFrameView, page: Bool, promise: Promise) in
         view.capture(page: page, promise: promise)
@@ -21,6 +22,9 @@ public final class ArtifactFrameModule: Module {
 }
 
 private final class PosterFrame: SharedRef<UIImage> {
+  var uniform = false
+  var viewport = CGSize.zero
+
   override func getAdditionalMemoryPressure() -> Int {
     guard let image = ref.cgImage else { return 0 }
     return image.bytesPerRow * image.height
@@ -39,7 +43,7 @@ private extension UIView {
 
 private final class ArtifactFrameView: ExpoView {
   private let cover = CALayer()
-  var poster: UIImage? {
+  var poster: PosterFrame? {
     didSet { updateCover() }
   }
 
@@ -56,15 +60,14 @@ private final class ArtifactFrameView: ExpoView {
       layer.addSublayer(cover)
     }
     cover.frame = bounds
-    cover.contents = poster?.size == bounds.size ? poster?.cgImage : nil
+    cover.contents = poster?.viewport == bounds.size ? poster?.ref.cgImage : nil
     CATransaction.commit()
   }
 
   func capture(page: Bool, promise: Promise) {
     let size = bounds.size
-    let scale = traitCollection.displayScale
-    guard let child = subviews.first, window != nil, size.width > 0, size.height > 0,
-          size.width * size.height * scale * scale <= 524288 else {
+    let displayScale = max(1, traitCollection.displayScale)
+    guard let child = subviews.first, window != nil, size.width > 0, size.height > 0 else {
       promise.resolve(nil)
       return
     }
@@ -78,19 +81,23 @@ private final class ArtifactFrameView: ExpoView {
         return
       }
       context.draw(cg, in: CGRect(x: 0, y: 0, width: 96, height: 96))
-      promise.resolve((1..<9216).contains { pixels[$0] != pixels[0] } ? PosterFrame(image) : nil)
+      let frame = PosterFrame(image)
+      frame.viewport = size
+      frame.uniform = page && (1..<9216).allSatisfy { pixels[$0] == pixels[0] }
+      promise.resolve(frame)
     }
     let format = UIGraphicsImageRendererFormat()
-    format.scale = scale
+    format.preferredRange = .standard
+    format.scale = min(displayScale, sqrt(480000 / size.width / size.height))
     let renderer = UIGraphicsImageRenderer(size: size, format: format)
     if page {
       guard let web = child.pageView else { return finish(nil) }
       let config = WKSnapshotConfiguration()
-      config.snapshotWidth = NSNumber(value: Double(size.width))
+      config.snapshotWidth = NSNumber(value: Double(size.width * format.scale / displayScale))
       config.afterScreenUpdates = true
       web.takeSnapshot(with: config) { image, _ in
         guard let image else { return finish(nil) }
-        finish(renderer.image { _ in image.draw(at: .zero) })
+        finish(renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) })
       }
     } else {
       var drawn = false

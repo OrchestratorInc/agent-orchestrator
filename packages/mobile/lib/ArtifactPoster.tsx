@@ -1,8 +1,9 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { Image } from "expo-image";
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { AppState, Platform, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
-import { forgetFrames, frameKey, readFrame, refreshFrame, subscribeFrames, type Attempt, type PosterFrame } from "./artifactFrames";
+import { fallbackImageKey, frameKey, readFrame, refreshFrame, retryFrame, subscribeFrames, trimFrames, type Attempt, type PosterFrame } from "./artifactFrames";
+import { forgetOnCloudAccountChange } from "./cloud/accountCaches";
 import { previewDecodesAtViewSize } from "./imageDecode";
 import { ArtifactThumbnail, hasContentThumbnail } from "./ArtifactThumbnail";
 import { artifactExtensionLabel, artifactViewKind, type SessionArtifact } from "./artifacts";
@@ -24,9 +25,11 @@ const Frame = native ? requireNativeView<{
 }>("AOArtifactFrame") : null;
 
 if (native) {
-	const clear = () => forgetFrames();
+	const clear = () => trimFrames();
 	if (Platform.OS === "android") native.addListener("pressure", clear);
 	else AppState.addEventListener("memoryWarning", clear);
+} else {
+	forgetOnCloudAccountChange(() => { void Image.clearMemoryCache().catch(() => {}); });
 }
 
 type Props = {
@@ -66,47 +69,50 @@ function Preview({ backend, sessionId, artifact, visible, versionOf, retries, ca
 	const allowed = useVerifiedOnMount(backend);
 	const capturing = useRef(0);
 	const [attempt, setAttempt] = useState<Attempt>();
-	const image = useSyncExternalStore(subscribeFrames, () => readFrame(cacheKey));
+	const image = useSyncExternalStore(subscribeFrames, () => readFrame(cacheKey, visible));
 	const verified = useVerifiedFor(backend, visible ? cacheKey : null);
 	const path = artifact.path;
 	useLayoutEffect(() => {
-		if (!verified || !Frame) return;
-		const start = () => refreshFrame(cacheKey, { backend, sessionId, path }, setAttempt);
-		let leave = start();
-		const subscription = AppState.addEventListener("change", (state) => {
-			if (state !== "active" || readFrame(cacheKey) || backend.verified?.() === false) return;
-			leave();
-			leave = start();
-		});
-		return () => { subscription.remove(); leave(); };
-	}, [verified, backend, sessionId, path, retries, cacheKey]);
+		if (!verified) return;
+		return refreshFrame(cacheKey, { backend, sessionId, path }, setAttempt);
+	}, [verified, backend, sessionId, path, cacheKey]);
+
+	useLayoutEffect(() => {
+		if (retries) retryFrame(cacheKey, setAttempt);
+	}, [retries, cacheKey]);
 
 	const page = artifactViewKind(artifact) === "html";
 	const capture = useCallback(async () => {
 		if (!attempt || attempt.signal.aborted || capturing.current === attempt.id) return;
 		capturing.current = attempt.id;
+		attempt.painted();
+		if (!Frame) return attempt.keepLive();
 		for (const delay of [100, 350, 800]) {
 			await new Promise((resolve) => setTimeout(resolve, delay));
 			if (attempt.signal.aborted) return;
 			const next = await ref.current?.capture(page).catch(() => null);
-			if (next) return attempt.finish(next);
+			if (next && (!next.uniform || delay === 800)) return attempt.finish(next);
 		}
-		attempt.finish();
+		attempt.keepLive();
 	}, [attempt, page]);
 
 	const failed = useCallback((error?: unknown) => attempt?.finish(undefined, error), [attempt]);
-	const active = verified && (!Frame || (attempt && !attempt.signal.aborted));
+	const active = verified && attempt && !attempt.signal.aborted;
 	const thumbnail = active && artifactViewKind(artifact) === "image" ? backend.imageSource(sessionId, path, artifact.updatedAt) : undefined;
-	const picture = useVerifiedFor(backend, sourceKey(thumbnail)) ? thumbnail : undefined;
+	const request = thumbnail ? JSON.stringify([attempt?.id, sourceKey(thumbnail)]) : null;
+	const picture = useVerifiedFor(backend, request) ? thumbnail : undefined;
+	const source = useMemo(() => !Frame && picture
+		? { ...picture, cacheKey: fallbackImageKey(cacheKey, { backend, sessionId, path }) }
+		: picture, [backend, cacheKey, path, picture, sessionId]);
 	const child = active ? (
 		<View key={attempt?.id} collapsable={false} pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.bgSubtle }]} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
 			{picture ? (
 				<Image
 					accessibilityIgnoresInvertColors
-					source={picture}
+					source={source}
 					contentFit="cover"
 					contentPosition="top"
-					cachePolicy="none"
+					cachePolicy={Frame ? "none" : "memory"}
 					enforceEarlyResizing={previewDecodesAtViewSize(artifact.size)}
 					recyclingKey={picture.uri}
 					onDisplay={capture}

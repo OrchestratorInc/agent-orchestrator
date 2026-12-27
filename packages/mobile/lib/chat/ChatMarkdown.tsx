@@ -368,22 +368,22 @@ const MarkdownImage = memo(function MarkdownImage({ alt, url, selectionColor, sh
 	const { selectable, openMenu } = useBubbleText();
 	const [failed, setFailed] = useState(false);
 	const source = resolve ? resolve(url) : { uri: url };
-	const available = Boolean(source);
+	const uri = source?.uri;
 	const thumbnail = useContext(ThumbnailImages);
-	const [displayed, setDisplayed] = useState(false);
+	const [displayed, setDisplayed] = useState<string>();
 	useEffect(() => {
 		if (!thumbnail) return;
-		if (failed || !available) return thumbnail.failed();
-		if (displayed) return;
+		if (failed || !uri) return thumbnail.failed();
+		if (displayed === uri) return thumbnail.ready();
 		thumbnail.pending++;
-		return () => { thumbnail.pending--; thumbnail.ready(); };
-	}, [thumbnail, displayed, failed, available]);
+		return () => { thumbnail.pending--; };
+	}, [thumbnail, displayed, failed, uri]);
 	if (failed || !source) return <Text {...menuAccessibility(openMenu)} selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageFallback}>Image unavailable: {alt || url}</Text>;
 	const trimmedUrl = url.trim();
 	const cachePolicy = thumbnail ? "none" : /^data:/i.test(trimmedUrl) ? "memory"
 		: !/^https?:/i.test(trimmedUrl) && /[?&]v=/.test(source.uri) ? "memory-disk"
 		: "none";
-	return <View style={styles.imageCard}><Image {...menuAccessibility(openMenu)} accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy={cachePolicy} onDisplay={thumbnail ? () => setDisplayed(true) : undefined} recyclingKey={source.uri} onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
+	return <View style={styles.imageCard}><Image {...menuAccessibility(openMenu)} accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy={cachePolicy} onDisplay={thumbnail ? () => setDisplayed(uri) : undefined} recyclingKey={source.uri} onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
 });
 
 // React Native has no grid layout, so a column's width is estimated from its

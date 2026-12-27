@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { artifactBytesUrl, getArtifactText } from "./api";
+import { accessLost } from "./artifactFrames";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { CARD_PAGE_LIMITS, inlineArtifactPage, type ArtifactAssetLoader, type InlineLimits } from "./artifactPageInliner";
 import { cachedArtifactPage } from "./artifactPageCache";
@@ -76,7 +77,12 @@ export function useInlinedArtifactPage({ enabled, backend, sessionId, path, vers
 			// The page as the desktop frames it (a daemon writes AO's theme in).
 			const html = await backend.page(sessionId, path, signal);
 			if (signal?.aborted) throw new Error("Cancelled");
-			return (await inlineArtifactPage(html, path, backend.assetLoader(sessionId, signal), sessionId, limits)).html;
+			try {
+				return (await inlineArtifactPage(html, path, backend.assetLoader(sessionId, signal), sessionId, limits)).html;
+			} catch (error) {
+				if (accessLost(error) === "file") throw new Error("Linked file unavailable");
+				throw error;
+			}
 		})
 			.then((html) => { if (live) setState({ key, html, failed: false }); })
 			.catch((error) => { if (live) setState({ key, failed: true, error }); });

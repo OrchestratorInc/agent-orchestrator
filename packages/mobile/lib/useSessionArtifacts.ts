@@ -38,14 +38,16 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	const current = useRef({ backend, sessionId });
 	current.current = { backend, sessionId };
 
-	const latest = useRef(0);
+	const pending = useRef<AbortController | null>(null);
 	const load = useCallback(async () => {
 		if (!backend || !sessionId) return;
 		setError(undefined);
-		const request = ++latest.current;
-		const same = () => latest.current === request && current.current.sessionId === sessionId && current.current.backend === backend;
+		pending.current?.abort();
+		const request = new AbortController();
+		pending.current = request;
+		const same = () => pending.current === request && current.current.sessionId === sessionId && current.current.backend === backend;
 		try {
-			const artifacts = await backend.list(sessionId);
+			const artifacts = await backend.list(sessionId, request.signal);
 			if (same()) setFetched({ backend, sessionId, artifacts });
 		} catch (cause) {
 			if (!same()) return;
@@ -55,7 +57,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 			}
 			setError(userFacingError(cause));
 		} finally {
-			if (same()) setLoading(false);
+			if (same()) { pending.current = null; setLoading(false); }
 		}
 	}, [backend, sessionId]);
 
@@ -76,7 +78,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 			setVerifyTick((tick) => tick + 1);
 		}
 		focusedBefore.current = true;
-		const timer = setInterval(() => { if (!isListed.current && isAppActive()) void load(); }, UNLISTED_POLL_MS);
+		const timer = setInterval(() => { if (!pending.current && !isListed.current && isAppActive()) void load(); }, UNLISTED_POLL_MS);
 		return () => clearInterval(timer);
 	}, [load]));
 
@@ -103,6 +105,8 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 	}, [backend, base, removed, verified]);
 
 	useLayoutEffect(() => () => {
+		pending.current?.abort();
+		pending.current = null;
 		if (!backend) return;
 		forgetFrames((file) => file.backend === backend && file.sessionId === sessionId);
 	}, [backend, sessionId]);

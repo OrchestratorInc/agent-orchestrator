@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forgetFrames, frameKey, readFrame, refreshFrame, type Attempt } from "./artifactFrames";
+import { fallbackImageKey, forgetFrames, frameKey, readFrame, refreshFrame, trimFrames, type Attempt } from "./artifactFrames";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { forgetCloudAccountCaches } from "./cloud/accountCaches";
 import { cachedThumbnailText, THUMBNAIL_PAGE_WIDTH, thumbnailPageHtml, thumbnailScale } from "./artifactThumbnailModel";
@@ -98,6 +98,70 @@ describe("painted posters", () => {
 			start().current!.finish(undefined, cause);
 			expect(readFrame(key)).toBeUndefined();
 		}
+	});
+
+	it("keeps a visible frame through eviction and pressure only until the last view leaves", () => {
+		const first = start();
+		const second = start();
+		first.current!.finish(image);
+		for (let i = 0; i < 24; i++) {
+			const other = start(String(i));
+			other.current!.finish(image);
+			other.leave();
+		}
+		expect(readFrame(key)).toBeUndefined();
+		expect(readFrame(key, true)).toBe(image);
+		first.leave();
+		trimFrames();
+		expect(readFrame(key, true)).toBe(image);
+		expect(second.current).toBeUndefined();
+		second.leave();
+		expect(readFrame(key, true)).toBeUndefined();
+	});
+
+	it("does not promote uniform pages or refill a trimmed cache from work already running", () => {
+		const first = start();
+		const uniform = { ...image, uniform: true };
+		first.current!.finish(uniform);
+		expect(readFrame(key, true)).toBe(uniform);
+		expect(readFrame(key)).toBeUndefined();
+		const update = start();
+		trimFrames();
+		update.current!.finish(image);
+		expect(readFrame(key, true)).toBe(image);
+		expect(readFrame(key)).toBeUndefined();
+		start().current!.finish(uniform);
+		expect(readFrame(key, true)).toBe(image);
+		forgetCloudAccountCaches();
+		expect(readFrame(key, true)).toBeUndefined();
+	});
+
+	it("releases capture slots while keeping live fallback children revocable", () => {
+		const tiles = Array.from({ length: 60 }, (_, i) => start(String(i)));
+		expect(tiles.filter((tile) => tile.current)).toHaveLength(3);
+		for (const tile of tiles) {
+			const attempt = tile.current!;
+			attempt.painted();
+			attempt.finish({ ...image, bytes: 3 << 20 });
+			expect(tile.current).toBe(attempt);
+		}
+		const first = tiles[0].current!;
+		tiles[0].leave();
+		expect(first.signal.aborted).toBe(true);
+		const last = tiles[59].current!;
+		forgetCloudAccountCaches();
+		expect(last.signal.aborted).toBe(true);
+		expect(tiles[59].current).toBeUndefined();
+	});
+
+	it("rotates the fallback native image key on deletion and logout", () => {
+		const id = fallbackImageKey(key, file);
+		expect(fallbackImageKey(key, file)).toBe(id);
+		forgetFrames((entry) => entry.path === file.path);
+		const replacement = fallbackImageKey(key, file);
+		expect(replacement).not.toBe(id);
+		forgetCloudAccountCaches();
+		expect(fallbackImageKey(key, file)).not.toBe(replacement);
 	});
 
 	it("limits concurrent work and evicts by decoded bytes and recency", () => {
