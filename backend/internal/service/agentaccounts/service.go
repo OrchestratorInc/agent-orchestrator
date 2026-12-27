@@ -459,6 +459,10 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 	if err != nil {
 		return nil, err
 	}
+	return s.accountViews(ctx, accounts, refresh, display), nil
+}
+
+func (s *Service) accountViews(ctx context.Context, accounts []domain.AgentAccount, refresh, display bool) []AccountView {
 	var wg sync.WaitGroup
 	for _, account := range accounts {
 		if s.needsReading(account.ID, refresh) {
@@ -511,7 +515,7 @@ func (s *Service) list(ctx context.Context, refresh, display bool) ([]AccountVie
 		views = append(views, view)
 	}
 	markSameLogin(views)
-	return views, nil
+	return views
 }
 
 func markSameLogin(views []AccountView) {
@@ -1460,9 +1464,16 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 	default:
 		return LoginWaiting, nil, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
 	s.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(op.provider), Provider: op.provider})
-	views, err := s.List(ctx, false)
+	accounts, err := s.coloredAccounts(ctx)
 	if err != nil {
+		return "", nil, err
+	}
+	conflict, view := s.loginConflict(ctx, op, identity, kind, accounts)
+	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
 	// Claim the sign-in before acting on it. A cancel, or a second check, that
@@ -1471,20 +1482,12 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 	if !s.claimLogin(op) {
 		return "", nil, ports.ErrAgentAccountLoginUnknown
 	}
-	for _, view := range views {
-		if op.account != nil && (view.Account.ID == op.account.ID || view.Account.Device()) {
-			continue
-		}
-		heldBy := view.SignedIn || (op.account == nil && !view.Account.Device() && view.Account.Email != "")
-		// One login is one account of its kind: a Console login of the same
-		// email as a subscription is a different account.
-		if view.Account.Provider == op.provider && accountKind(view.Account) == kind && heldBy && strings.EqualFold(view.Account.Email, identity.Email) && sameOrg(view.OrgID, identity.OrgID) {
-			s.endLogin(ctx, op, true)
-			return LoginDuplicate, &view, nil
-		}
+	if conflict != "" {
+		s.endLogin(ctx, op, true)
+		return conflict, view, nil
 	}
 	if op.account != nil {
-		return s.finishSignInAgain(ctx, op, identity, views)
+		return s.completeLogin(ctx, op, *op.account)
 	}
 	account := domain.AgentAccount{ID: op.id, Provider: op.provider, Home: op.home, Email: identity.Email, Plan: identity.Plan, Kind: kind, Name: op.name, CreatedAt: s.now()}
 	if err := s.createColored(ctx, &account, ""); err != nil {
@@ -1494,19 +1497,68 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 	if err := provider.Prepare(op.home); err != nil {
 		s.log.Warn("prepare account folder", "account", op.id, "error", err)
 	}
+	return s.completeLogin(ctx, op, account)
+}
+
+func (s *Service) loginConflict(ctx context.Context, op *login, identity domain.AgentAccountIdentityCheck, kind domain.AgentAccountKind, accounts []domain.AgentAccount) (LoginStatus, *AccountView) {
+	var saved *domain.AgentAccount
+	var candidates []domain.AgentAccount
+	for i, account := range accounts {
+		if op.account != nil && account.ID == op.account.ID {
+			saved = &accounts[i]
+			continue
+		}
+		if account.Provider != op.provider || accountKind(account) != kind {
+			continue
+		}
+		if account.Device() {
+			if op.account != nil {
+				continue
+			}
+		} else if !strings.EqualFold(account.Email, identity.Email) {
+			continue
+		}
+		candidates = append(candidates, account)
+	}
+	views := s.accountViews(ctx, candidates, false, false)
+	for i := range views {
+		view := &views[i]
+		heldBy := view.SignedIn || (op.account == nil && !view.Account.Device() && view.Account.Email != "")
+		if heldBy && strings.EqualFold(view.Account.Email, identity.Email) && sameOrg(view.OrgID, identity.OrgID) {
+			return LoginDuplicate, view
+		}
+	}
+	if op.account != nil {
+		s.mu.Lock()
+		known := s.lastOrg[op.account.ID]
+		s.mu.Unlock()
+		if (op.account.Email != "" && !strings.EqualFold(op.account.Email, identity.Email)) || !sameOrg(known.id, identity.OrgID) {
+			return LoginMismatch, s.savedAccountView(ctx, saved)
+		}
+	}
+	return "", nil
+}
+
+func (s *Service) completeLogin(ctx context.Context, op *login, account domain.AgentAccount) (LoginStatus, *AccountView, error) {
 	s.endLogin(ctx, op, false)
 	s.read(ctx, account)
 	s.notifyDefaultChanged(account.Provider)
-	views, err = s.List(ctx, false)
+	current, err := s.find(ctx, account.ID)
+	if errors.Is(err, ports.ErrAgentAccountUnknown) {
+		return LoginComplete, nil, nil
+	}
 	if err != nil {
 		return "", nil, err
 	}
-	for _, view := range views {
-		if view.Account.ID == account.ID {
-			return LoginComplete, &view, nil
-		}
+	return LoginComplete, s.savedAccountView(ctx, &current), nil
+}
+
+func (s *Service) savedAccountView(ctx context.Context, account *domain.AgentAccount) *AccountView {
+	if account == nil {
+		return nil
 	}
-	return LoginComplete, nil, nil
+	views := s.accountViews(ctx, []domain.AgentAccount{*account}, false, false)
+	return &views[0]
 }
 
 // claimLogin takes op out of the pending sign-ins if it is still there, so
@@ -1526,37 +1578,6 @@ func (s *Service) releaseLogin(op *login) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.logins[op.id] = op
-}
-
-// finishSignInAgain keeps a saved account's folder signed in only as the login
-// it was saved with: its sessions and limits belong to that login.
-func (s *Service) finishSignInAgain(ctx context.Context, op *login, identity domain.AgentAccountIdentityCheck, views []AccountView) (LoginStatus, *AccountView, error) {
-	var saved *AccountView
-	for i := range views {
-		if views[i].Account.ID == op.account.ID {
-			saved = &views[i]
-		}
-	}
-	s.mu.Lock()
-	known := s.lastOrg[op.account.ID]
-	s.mu.Unlock()
-	if (op.account.Email != "" && !strings.EqualFold(op.account.Email, identity.Email)) || !sameOrg(known.id, identity.OrgID) {
-		s.endLogin(ctx, op, true)
-		return LoginMismatch, saved, nil
-	}
-	s.endLogin(ctx, op, false)
-	s.read(ctx, *op.account)
-	s.notifyDefaultChanged(op.account.Provider)
-	views, err := s.List(ctx, false)
-	if err != nil {
-		return "", nil, err
-	}
-	for _, view := range views {
-		if view.Account.ID == op.account.ID {
-			return LoginComplete, &view, nil
-		}
-	}
-	return LoginComplete, nil, nil
 }
 
 // CancelLogin stops a sign-in and removes its unsaved folder. A saved
