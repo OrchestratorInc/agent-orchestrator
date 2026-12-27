@@ -91,11 +91,11 @@ describe("artifactMedia:save", () => {
 		expect(await readdir(dir)).toEqual(["saved.mp4"]);
 	});
 
-	it("refuses a second save to a file still being written, and keeps a private file private", async () => {
+	it("refuses a second save to a file still being written, and makes a restricted file owner-only", async () => {
 		const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
 		const { save, target } = setup({ respond: () => new Response(new ReadableStream({ start: (controller) => { bodies.push(controller); } })) });
 		await writeFile(target, "older");
-		await chmod(target, 0o600);
+		await chmod(target, 0o640);
 		const first = save();
 		await vi.waitFor(() => expect(bodies).toHaveLength(2));
 		await expect(save()).rejects.toThrow("Another save is still writing this file");

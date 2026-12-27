@@ -132,8 +132,8 @@ export function registerArtifactMediaIpc(deps: ArtifactMediaIpcDeps): () => void
 		const partial = path.join(path.dirname(result.filePath), `.${randomUUID()}.part`);
 		partials.set(result.filePath, partial);
 		try {
-			// A replaced file keeps who may read it, from the first byte.
-			const mode = await fs.stat(result.filePath).then((stats) => stats.mode & 0o777, () => undefined);
+			// Never readable by more people than the replaced file: its group bits can hide an ACL or another group, so they are kept only when anyone could read it.
+			const mode = await fs.stat(result.filePath).then((stats) => stats.mode & (stats.mode & 0o004 ? 0o777 : 0o700), () => undefined);
 			await fs.writeFile(partial, "", { mode });
 			await withArtifact(open, quitting.signal, (response) => {
 				if (response.headers.get("etag") !== offered.etag) throw new ExpectedIpcError(ARTIFACT_SAVE_ERRORS.changed);
