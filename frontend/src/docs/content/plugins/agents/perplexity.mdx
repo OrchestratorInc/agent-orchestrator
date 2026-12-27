@@ -1,72 +1,186 @@
 ---
 title: Perplexity
-description: Install the Perplexity CLI, sign in, connect the session host, and use Computer in Chat or Terminal UI.
+description: Connect Perplexity Computer to Orchestrator and run your first task.
 ---
 
-Orchestrator uses the `perplexity` CLI for Perplexity Computer. You need a Perplexity Pro, Max, or Enterprise account with CLI access. Install it on the computer where your Orchestrator session will run, including the remote host if you use one. `pplx` is a separate tool for the Search API and uses an API key. See [Perplexity’s CLI comparison](https://www.perplexity.ai/help-center/en/articles/2026121109-which-perplexity-command-line-tool-do-i-need).
+Use Perplexity Computer in Orchestrator on Windows, macOS or Linux. You’ll need a [Pro, Max or Enterprise account](https://github.com/perplexityai/perplexity/blob/main/docs/getting-started/authentication.md#account-access) with Computer access. Enterprise admins can restrict access.
+
+The agent runs in Perplexity’s cloud. Orchestrator starts each new task with shell and file tools on the computer running the session, in the task’s worktree. For remote projects, run the Perplexity commands on the remote host.
 
 ## Install the CLI
 
-In the desktop app, open **Settings → Agents → Perplexity** and choose **Install**. Or run the official installer yourself. See [Perplexity’s installation and update guide](https://www.perplexity.ai/help-center/en/articles/2026121103-install-update-and-uninstall-the-perplexity-cli).
+Choose **Settings → Agents → Perplexity → Install** in the desktop app. If Orchestrator already detects the CLI, [sign in and connect](#sign-in-and-connect-the-computer). For a manual install, use the account that will run your tasks.
 
-On macOS or Linux, run:
+<Accordions>
+<Accordion title="Install manually on Windows">
 
-```sh
-curl -fsSL https://releases.perplexity.ai/install.sh | sh
-```
-
-On Windows, run this in PowerShell as your regular user:
+Run the [Windows installer](https://github.com/perplexityai/perplexity/blob/main/docs/getting-started/install-and-update.md#install-on-windows) in PowerShell as your regular user.
 
 ```powershell
 irm https://releases.perplexity.ai/install.ps1 | iex
 ```
 
-Open a new terminal and run `perplexity --version`. On macOS or Linux, if the command is missing, follow the installer’s instructions for adding `~/.local/bin` to your `PATH`.
+</Accordion>
+<Accordion title="Install manually on macOS or Linux">
 
-### Windows: the installer succeeded but Orchestrator can’t find it
+Run the installer in Terminal as the user who will run the session.
 
-The installer can leave the user `Path` unchanged when run non-interactively, including from Orchestrator. In fresh PowerShell, check `Get-Command perplexity -All` and `perplexity --version`.
-
-If PowerShell can’t find `perplexity`, use the executable path printed by the installer to check the installed copy. For example, if it installed to `cli\current`, run:
-
-```powershell
-& "$env:LOCALAPPDATA\perplexity\cli\current\perplexity.exe" --version
+```sh
+curl -fsSL https://releases.perplexity.ai/install.sh | sh
 ```
 
-If that works, open **Edit environment variables for your account** and add the folder containing `perplexity.exe` to your user `Path`. Confirm `perplexity --version` works in a new PowerShell window.
+</Accordion>
+</Accordions>
 
-Once PowerShell finds the command, restart the daemon with the updated `Path`. For a remote session, restart the daemon on the remote host.
+After a manual install, open a new terminal and check the version.
 
-For a local session, select **Quit Orchestrator Completely** from the system tray. Use the [full path to `ao.exe`](/installation#where-ao-is) for `ao` commands if needed.
-
-- If you configured the desktop daemon to stay running (`AO_KEEP_DAEMON`), run `ao stop` from the new PowerShell window.
-- If you started `ao serve` yourself, the daemon keeps running when the app quits. Run `ao stop` and then `ao serve` from the new PowerShell window.
-
-Reopen the app from that same PowerShell window so the app and any daemon it starts inherit the updated `Path`. Replace the example path with the full path to your installed executable.
-
-```powershell
-Start-Process -FilePath 'C:\path\to\agent-orchestrator.exe'
+```sh
+perplexity --version
 ```
 
-Then select **Check again** in Perplexity’s **Health** tab. See [the Windows discovery issue](https://github.com/OrchestratorInc/agent-orchestrator/issues/12940).
+Look for **perplexity** followed by a version number. The separate `pplx` command is for the [Search API](https://github.com/perplexityai/perplexity#which-cli-do-i-need).
+
+<Callout type="info" title="Older versions and custom installs">
+  If Perplexity is missing from **Agents**, check that your Orchestrator version includes it. If the agent is listed but the CLI isn’t detected, check the session host’s `PATH` for custom installs, then select **Health → Check again**. Orchestrator also checks [standard install locations](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/harnesses/perplexity.md#install-and-log-in) that your shell may miss.
+</Callout>
 
 ## Sign in and connect the computer
 
-Account sign-in and the running device connection have separate statuses. A full login can also connect the computer. While it’s connected, Computer sessions from your Perplexity account, including sessions on the web, can run commands and work with files on that computer as your OS user. See [Perplexity’s device connection guide](https://www.perplexity.ai/help-center/en/articles/2026121105-connect-a-device-with-the-perplexity-cli).
+<Callout type="warn" title="What connecting a device allows">
+  Computer sessions on your account, including sessions started on the web, can use this device with your operating system permissions. Shell commands can run without prompting, even outside the worktree. Perplexity controls [which actions require approval](https://github.com/perplexityai/perplexity/blob/main/docs/security/privacy-and-enterprise.md#approvals).
+</Callout>
 
-1. Select **Log in** in **Settings → Agents → Perplexity**, or run `perplexity login` in a terminal and approve the sign-in. To sign in to the account separately, run `perplexity login --account-only`. `PERPLEXITY_API_KEY` only authenticates API calls. See [Perplexity’s sign-in guide](https://www.perplexity.ai/help-center/en/articles/2026121104-sign-in-to-the-perplexity-cli).
-2. Run `perplexity device status` on the session host. If the device is offline or AO shows **Not connected**, run `perplexity connect` in a terminal on that computer to start the background connection.
-3. Select **Check again** in Perplexity’s **Health** tab. If setup still fails, run `perplexity doctor` on the session host to check the CLI, sign-ins, device connection, and network. When `ao` is available, `ao agent ls --refresh` checks Orchestrator’s view of the harness. See [Perplexity CLI troubleshooting](https://www.perplexity.ai/help-center/en/articles/2026121110-troubleshooting-the-perplexity-cli).
+1. Choose **Log in** in Perplexity’s agent settings or run `perplexity login`. Follow the browser or one-time code prompt. Full login normally registers this device too. An API key alone won’t sign you in to Computer.
+2. Run `perplexity device status`. If it reports an offline device or Orchestrator shows **Not connected**, run `perplexity connect` on that host. Check the status again.
+3. In **Perplexity → Health**, select **Check again**. From the Orchestrator CLI, use `ao agent ls --refresh`. Confirm that Orchestrator recognizes your account and the device connection is running.
+
+For a host without a browser, run `perplexity login --device-auth` and open the printed link on another device. To sign in without connecting the computer, use `perplexity login --account-only`. Connect it before starting a task.
+
+<Accordions>
+<Accordion title="Signed in but still disconnected?">
+
+Check the account and device separately, especially after signing in again.
+
+```sh
+perplexity account status --json
+perplexity device status
+perplexity doctor
+```
+
+If the account is wrong, [change accounts](#accounts-and-usage). For an access error, confirm your plan and organization settings. If the device is offline, run `perplexity connect` on the session host. See [CLI troubleshooting](https://github.com/perplexityai/perplexity/blob/main/docs/troubleshooting/troubleshooting.md) for other errors.
+
+</Accordion>
+</Accordions>
+
+## Accounts and usage
+
+Orchestrator uses the CLI’s sign-in on the session host. Check the email and plan in **Settings → Agents → Perplexity**. Run `perplexity computer usage` to see your [credit balance](https://github.com/perplexityai/perplexity/blob/main/docs/reference/cli-commands.md). Orchestrator doesn’t show a token count for Perplexity.
+
+<Accordions>
+<Accordion title="Change the signed-in account">
+
+Perplexity uses the CLI profile on this host. Orchestrator’s `--account` option doesn’t select a Perplexity account. Finish active tasks before switching. [Logging out](https://github.com/perplexityai/perplexity/blob/main/docs/getting-started/authentication.md) signs out the account and forgets this device’s connection.
+
+```sh
+perplexity logout
+perplexity login
+```
+
+Approve the new sign-in, then [check the device connection](#sign-in-and-connect-the-computer) again.
+
+</Accordion>
+<Accordion title="Disconnect this device without signing out">
+
+Finish any tasks using this computer. Run `perplexity device disconnect` to stop the background connection and keep your sign-in. Run `perplexity connect` when you want to use it again. [Manage connected devices](https://github.com/perplexityai/perplexity/blob/main/docs/harness/devices.md).
+
+</Accordion>
+
+</Accordions>
 
 ## Start your first session
 
-Both interfaces start new sessions in the session worktree on the connected computer. **Perplexity can edit files and run shell commands without asking, including outside the worktree.** This applies in every Orchestrator approval mode. Perplexity’s account and device settings govern its own approval prompts. See [Perplexity’s guidance on folder trust](https://www.perplexity.ai/help-center/en/articles/2026121108-perplexity-cli-privacy-and-incognito-sessions).
+In the desktop app, open a [project](/quickstart), select **New task**, then choose **Perplexity**. Send “Read the README and summarize what this project does in two sentences. Leave the files unchanged.” Check that the reply describes your project.
 
-Open a project, choose **New task**, and select **Perplexity**. Send a prompt such as “Summarize this repository from its README.” The **Default session interface** under **Settings → General** determines whether the session opens in Chat or Terminal UI. To choose Terminal UI explicitly from the [Orchestrator CLI](/installation#where-ao-is), replace `my-app` with your registered project and run:
+For a terminal-only setup, use the [CLI commands below](#start-from-the-cli). In the desktop app, **Settings → General → Default session interface** controls how the task opens.
+
+- **Terminal UI** lets you answer questions and review Perplexity’s approval requests directly.
+- **Chat** requires Auto-approve or Bypass permissions. With other settings, a preference for Chat falls back to Terminal UI. Orchestrator runs [one CLI command per turn](https://github.com/perplexityai/perplexity/blob/main/docs/automation/headless-exec.md). Answer questions in a follow-up message. Chat declines interactive approval and connector sign-in requests.
+
+Perplexity Chat doesn’t inherit Orchestrator’s tools or project connectors. Configure any MCP servers in Perplexity itself. Orchestrator’s per-session tool allow and deny lists are unsupported.
+
+### Start from the CLI
+
+Replace `my-app` with your registered project. Choose one command and send the prompt when the session opens. [Find the ao command](/installation#where-ao-is).
+
+**Terminal UI**
 
 ```sh
 ao spawn --project my-app --name perplexity-first --agent perplexity --mode tui
 ```
 
-- **Terminal UI** opens Perplexity’s interactive Computer interface, where you can respond to questions and approval prompts from Perplexity.
-- **Chat** runs a non-interactive Perplexity CLI command for each turn. It works with Auto-approve or Bypass permissions. With other approval settings, a default preference for Chat falls back to Terminal UI. To request Chat explicitly from the CLI, use `--mode chat --permission auto`. Chat shows questions as text for you to answer in a follow-up and declines requests that require interactive approval.
+**Chat with automatic approval**
+
+```sh
+ao spawn --project my-app --name perplexity-chat --agent perplexity --mode chat --permission auto
+```
+
+<Accordions>
+<Accordion title="Make Perplexity the default worker for a project">
+
+Check that Orchestrator recognizes the agent, then replace `my-app` with the project ID.
+
+```sh
+ao agent ls --refresh
+ao project set-config my-app --worker-agent perplexity
+```
+
+This changes the [project’s default worker](/configuration/projects#project-settings) for new tasks. The orchestrator and reviewer settings stay the same. Perplexity supports worker sessions in both interfaces. For automated reviews, choose an agent marked **Yes** in the [Reviewer column](/plugins/agents#shipped-agent-harnesses).
+
+</Accordion>
+</Accordions>
+
+## Models and reasoning effort
+
+List the [models and modes](https://github.com/perplexityai/perplexity/blob/main/docs/reference/cli-commands.md) available to your account on the session host.
+
+```sh
+perplexity computer models --efforts --json
+```
+
+- **Modes** such as Light and Standard choose how Perplexity handles the task. Leave reasoning effort unset for a mode.
+- **Individual models** can offer specific effort levels. Choose one listed for that model. If the list is empty, omit the effort.
+
+For a single task, add `--model` with a listed ID to either [spawn command](#start-from-the-cli). Add `--effort` only when the model supports it. These choices apply to that task without changing the project defaults.
+
+## Resume or stop a session
+
+**Terminal UI** resumes the original Perplexity conversation with its original model. If Perplexity no longer recognizes the session ID, Orchestrator starts a new conversation. If the service is unreachable, restore fails. Reconnect and retry.
+
+**Chat** continues with the conversation history. When you change the selected model or its reasoning effort, Orchestrator forks the [Perplexity session](https://github.com/perplexityai/perplexity/blob/main/docs/harness/sessions.md) with its history. You can keep working in the same Orchestrator chat.
+
+<Accordions>
+<Accordion title="Why does the terminal show Blocked?">
+
+Open the terminal and look for a question or approval request. Orchestrator reads Perplexity’s local session status and transcript and checks the terminal for prompts. You don’t need to install an activity hook.
+
+</Accordion>
+<Accordion title="How do standing instructions work?">
+
+In Terminal UI, Orchestrator supplies standing instructions through a Git-ignored skill in the worktree. Perplexity also reads [instruction files](https://github.com/perplexityai/perplexity/blob/main/docs/extend/instruction-files.md), preferring `AGENTS.override.md` over `AGENTS.md` in the same folder. If two sessions use the same folder, the latest launch replaces the shared instructions. Use separate worktrees when the instructions differ.
+
+</Accordion>
+<Accordion title="Why is a command still running after I stopped a turn?">
+
+**Stop turn** interrupts the terminal agent. A shell command it already launched can keep running. Closing the terminal can also leave the session running in Perplexity.
+
+To end the session, use **Kill** in Orchestrator. On Windows, commands already running can continue to completion. On macOS and Linux, Orchestrator can leave commands running when another session shares the folder. Check the host for remaining processes. If the device was offline or signed out, also check whether the session is still active in Perplexity.
+
+</Accordion>
+<Accordion title="Update the CLI or use a custom home folder">
+
+Run `perplexity update --check` to inspect the installed version and [automatic update settings](https://github.com/perplexityai/perplexity/blob/main/docs/getting-started/install-and-update.md#automatic-updates). Run `perplexity update` to update now. Idle connections can move to the new version while busy connections finish their work. Check the result with `perplexity --version`.
+
+If you set `PPLX_HOME`, set it for the whole app and its daemon so both launching and stopping sessions use the same Perplexity home.
+
+</Accordion>
+</Accordions>
