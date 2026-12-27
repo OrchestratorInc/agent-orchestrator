@@ -2554,7 +2554,11 @@ export function CloudSessionChatSurface({
 	));
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them.
-	const settingsLocked = live ? readOnly || !live.canConfigure : !managesSession && Boolean(cloud?.shared || cloud?.createdByUserId);
+	const seenMe = useRef<{ key: string; id?: string }>({ key: "" });
+	const seenMeKey = `${userId ?? ""}:${session.id}`;
+	if (live?.you || seenMe.current.key !== seenMeKey) seenMe.current = { key: seenMeKey, id: live?.you };
+	const createdSession = Boolean(seenMe.current.id && cloud?.createdByUserId === seenMe.current.id);
+	const settingsLocked = live ? readOnly || !live.canConfigure : !managesSession && !createdSession && Boolean(cloud?.shared || cloud?.createdByUserId);
 	const settingsLockedReason = settingsLocked
 		? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : readOnly || !live ? "chat.shared.checkingAccess" : "chat.shared.settingsOwnerOnly")
 		: undefined;
@@ -3089,7 +3093,7 @@ export function CloudSessionChatSurface({
 			// A message sent with an agent switch goes to the new agent, which
 			// starts on the model and effort the switch named: the old agent's
 			// picks are not its.
-			const selectedSettings: CloudTurnSettings = !shown || afterSwitch ? {} : settingsLocked ? settings : settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
+			const selectedSettings: CloudTurnSettings = !shown || afterSwitch || settingsLocked ? {} : settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.

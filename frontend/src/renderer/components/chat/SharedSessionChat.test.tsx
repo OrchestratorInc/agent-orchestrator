@@ -248,6 +248,24 @@ describe("shared session chat", () => {
 		mocks.live = undefined;
 		rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={shared} /></QueryClientProvider>);
 		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: checking, snapshot: { settings: { model: "opus" } }, onDecide: role === "member" ? expect.any(Function) : undefined });
+		await act(async () => { await lockProps().onSend("go", [], "m-drop"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
+	});
+
+	it("keeps a creator's settings open when the stream drops, by the identity it gave, until the server says viewer", async () => {
+		mocks.me.mockRejectedValue(new Error("offline"));
+		const own = { ...session, cloud: { ...session.cloud, createdByUserId: "server-me", shared: true } };
+		const mine = (role: "editor" | "viewer", canConfigure: boolean) => liveState({}, [{ ...me, userId: "server-me", role }, alice], false, "server-me", {}, canConfigure);
+		mocks.live = mine("editor", true);
+		const { queryClient, rerender } = renderSurface(own);
+		const show = () => rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={own} /></QueryClientProvider>);
+		await waitFor(() => expect(lockProps()?.settingsLocked).toBe(false));
+		mocks.live = undefined;
+		show();
+		expect(lockProps().settingsLocked).toBe(false);
+		mocks.live = mine("viewer", false);
+		show();
+		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: viewOnly });
 	});
 
 	it("shows a locked person the model the agent reports while the owner has chosen none", async () => {
