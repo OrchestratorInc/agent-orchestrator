@@ -11,7 +11,7 @@ type Item = { kind: string; sequence: number; activityKind?: string; status?: st
 export function opensWithHiddenTag(text: string, streaming = false): boolean {
 	const said = text.replace(LEADING_MARKS, "");
 	const lead = said.slice(0, HIDDEN_TAGS[0]!.length).toLowerCase();
-	return (HIDDEN_TAGS.includes(lead) && said[lead.length] !== "(") || (streaming && lead !== "" && TAGS.some((tag) => tag.startsWith(lead)));
+	return said[lead.length] !== "(" && (HIDDEN_TAGS.includes(lead) || (streaming && lead !== "" && TAGS.some((tag) => tag.startsWith(lead))));
 }
 
 export function withoutWakeTag(text: string): string {

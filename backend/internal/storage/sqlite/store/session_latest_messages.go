@@ -8,8 +8,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// digestLeadSQL is the first 8 characters of m.text after any whitespace and Markdown marks, lowercased.
-const digestLeadSQL = `lower(substr(ltrim(m.text, char(32, 9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279, 42, 95, 62, 35, 126, 96, 45)), 1, 8))`
+// unmarkedSQL is m.text after any whitespace and Markdown marks.
+const unmarkedSQL = `ltrim(m.text, char(32, 9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279, 42, 95, 62, 35, 126, 96, 45))`
+
+// digestLeadSQL is its first 8 characters, lowercased.
+const digestLeadSQL = `lower(substr(` + unmarkedSQL + `, 1, 8))`
 
 // hiddenV2ReplySQL is whether message m is a reply an Orchestrator V2 chat
 // hides: one that opens with the digest or silent tag (inside any Markdown marks), or
@@ -23,8 +26,8 @@ const digestLeadSQL = `lower(substr(ltrim(m.text, char(32, 9, 10, 11, 12, 13, 16
 // while this machine is set to V1.
 const hiddenV2ReplySQL = `(
   COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
-  AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
-  OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND EXISTS (SELECT 1 FROM (VALUES ('[now]'), ('[ask]'), ('[digest]'), ('[silent]')) WHERE substr(column1, 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `))
+  AND ((substr(` + unmarkedSQL + `, 9, 1) <> '(' AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
+  OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND EXISTS (SELECT 1 FROM (VALUES ('[now]'), ('[ask]'), ('[digest]'), ('[silent]')) WHERE substr(column1, 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `))))
   OR (COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
       AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
     FROM conversation_messages l WHERE l.turn_id = m.turn_id AND l.role = 'user'

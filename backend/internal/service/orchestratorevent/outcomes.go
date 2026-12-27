@@ -1349,6 +1349,11 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 		w.NeedsUser = tag == orchestratorv2.AskTag
 	}
 	line, digest := digestLine(reply)
+	if digest && o.leaveToTurnReplied(w.TurnID) {
+		res.Reason = "digest reply already ended with its turn"
+		o.log(w, res)
+		return res, nil
+	}
 	if digest && line != "" && !domain.MentionsQuestion(line) {
 		on, err := o.digestOn(ctx, w.ProjectID)
 		if err != nil {
@@ -1361,11 +1366,6 @@ func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string
 			}
 			reply, reason, digest = line, "digest is off", false
 		}
-	}
-	if digest && o.leaveToTurnReplied(w.TurnID) {
-		res.Reason = "digest reply already ended with its turn"
-		o.log(w, res)
-		return res, nil
 	}
 	hidden := digest
 	if digest && domain.MentionsQuestion(line) {
@@ -1426,21 +1426,27 @@ func splitTag(reply string) (tag, text string) {
 }
 
 var (
-	replyWord = regexp.MustCompile(`[\p{L}\p{N}]+`)
-	// fillerWords say nothing a question card does not.
-	fillerWords = strings.Fields("a an and are as be can could did do does for have i if in is it like me my of on or please shall should so that the this to us want we what when which will with would you your " +
-		"above answer asked card question still waiting")
+	sentence  = regexp.MustCompile(`[^.?!\n]+[.?!]*`)
+	textMarks = strings.NewReplacer("*", "", "_", "", "`", "", ">", "")
 )
 
-// repeatsCard reports whether text says nothing an open question card does not already say.
+func sentences(text string) []string {
+	var out []string
+	for _, s := range sentence.FindAllString(textMarks.Replace(strings.ToLower(text)), -1) {
+		if s = strings.Join(strings.Fields(s), " "); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// repeatsCard reports whether every sentence of text is on an open question card as written.
 func repeatsCard(text, card string) bool {
 	if text == "" || card == "" {
 		return false
 	}
-	known := append(replyWord.FindAllString(strings.ToLower(card), -1), fillerWords...)
-	return !slices.ContainsFunc(replyWord.FindAllString(strings.ToLower(text), -1), func(word string) bool {
-		return !slices.Contains(known, word)
-	})
+	known := sentences(card)
+	return !slices.ContainsFunc(sentences(text), func(s string) bool { return !slices.Contains(known, s) })
 }
 
 // digestLine reports a reply that starts with DigestMarker and the text after it.

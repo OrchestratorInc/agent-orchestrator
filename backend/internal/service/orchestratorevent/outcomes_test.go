@@ -498,6 +498,14 @@ func TestDigestReplyOutsideAWakeEndsAtOnce(t *testing.T) {
 		}
 	}
 
+	early := newOutcomeRig(t)
+	early.setDigest(false)
+	replied(early, "turn-early", "[digest] All green.")
+	w := openWake{Key: "k", ProjectID: "proj", SessionID: early.orchestratorID(), TurnID: "turn-early", StartedAt: early.now}
+	if _, err := early.o.endWake(early.ctx, w, "[digest] All green.", ""); err != nil || len(early.shown) != 1 {
+		t.Fatalf("chat %+v, %v; want a reply that beat its wake's registration told once", early.shown, err)
+	}
+
 	r := newOutcomeRig(t)
 	replied(r, "turn-bare", "[digest]")
 	replied(r, "turn-plain", "#12688 passed review.")
@@ -1318,11 +1326,12 @@ func TestAReplyTagDecidesWhatTheUserHears(t *testing.T) {
 		"silent":                   {"[silent] The user asked to hear only of a failure.", "", "", 0},
 		"no tag is told":           {"The PR is ready.", "", "The PR is ready.", 0},
 		"unknown tag is told":      {"[later] The PR is ready.", "", "[later] The PR is ready.", 0},
-		"repeats an open question": {"Should I merge PR #12?", "Merge PR #12 now? Merge it, Wait", "", 0},
-		"asks an open card again":  {"[ask] Merge the PR?", "Merge PR #12 now? Merge it, Wait", "", 0},
-		"news beside an open card": {"[now] The docs PR is merged.", "Merge PR #12 now? Merge it, Wait", "The docs PR is merged.", 0},
-		"another question":         {"[ask] Merge PR #13 too?", "Merge PR #12 now? Merge it, Wait", "Merge PR #13 too?", 1},
-		"untagged news":            {"PR #12 failed: the migration deleted rows.", "Merge PR #12 now? Merge it, Wait", "PR #12 failed: the migration deleted rows.", 0},
+		"repeats an open question": {"**Merge PR #12 to staging or production?**", "Merge PR #12 to staging or production?\nStaging\nProduction", "", 0},
+		"asks an open card again":  {"[ask] Merge PR #12 to staging or production?", "Merge PR #12 to staging or production?\nStaging\nProduction", "", 0},
+		"news beside an open card": {"[now] The docs PR is merged.", "Merge PR #12 to staging or production?\nStaging\nProduction", "The docs PR is merged.", 0},
+		"another question":         {"[ask] Merge PR #13 too?", "Merge PR #12 to staging or production?\nStaging\nProduction", "Merge PR #13 too?", 1},
+		"same words, new question": {"[ask] Merge PR #12 to staging and production?", "Merge PR #12 to staging or production?\nStaging\nProduction", "Merge PR #12 to staging and production?", 1},
+		"untagged news":            {"PR #12 failed: the migration deleted rows.", "Merge PR #12 to staging or production?\nStaging\nProduction", "PR #12 failed: the migration deleted rows.", 0},
 		"a link is no tag":         {"[now](https://x.dev) is live.", "", "[now](https://x.dev) is live.", 0},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -178,7 +178,7 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	open("6")
 	say("6", "Should I merge now?")
 	expect("reply repeating an open question card", "Nothing new since the merge.")
-	if card, err := s.OpenQuestionText(ctx, "turn-wake-6"); err != nil || card != "Merge now? PR #12 is green. Wait" {
+	if card, err := s.OpenQuestionText(ctx, "turn-wake-6"); err != nil || card != "Merge now?\nPR #12 is green.\nWait" {
 		t.Fatalf("open card = %q, %v; want its question, context and options", card, err)
 	}
 	if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-6", domain.ConversationActivity{
@@ -203,4 +203,6 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	expect("start of a tag", "Should I merge now?")
 	say("7", "ote] All green.")
 	expect("bracketed text that is no tag", "[note] All green.")
+	turn("8", domain.MessageOriginHuman, "[silent](https://x.dev) is documented.")
+	expect("a link that reads like a tag", "[silent](https://x.dev) is documented.")
 }
