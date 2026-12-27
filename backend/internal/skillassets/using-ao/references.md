@@ -20,7 +20,7 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Capture the page | `ao browser screenshot [path]` |
 | Spawn a worker on issue N | `ao spawn --project <p> --issue N --name "<=100 chars>" --prompt "..."` |
 | Message a running agent | `ao send --session <id> --message "..."` |
-| Kill a session | `ao session kill <id>` |
+| Kill or archive a session | `ao session kill <id>` |
 | List sessions | `ao session ls` |
 | Set up Orchestrator for a new user | Choose the repository, then run `ao setup --path <repo> --json`; see [commands/setup.md](commands/setup.md) |
 | Register a repo as a project | `ao project add --path <abs-path> --name <name>` |

@@ -384,9 +384,10 @@ Unicode characters. The middle is omitted and the head and tail are kept.
 func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
 	cmd := &cobra.Command{
-		Use:   "kill <id>",
-		Short: "Terminate a session",
-		Args:  oneSessionIDArg,
+		Use:     "kill <id>",
+		Aliases: []string{"archive"},
+		Short:   "Terminate and archive a session",
+		Args:    oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := normalizeSessionID(args[0])
 			if err != nil {

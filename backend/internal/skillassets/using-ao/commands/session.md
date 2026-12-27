@@ -1,6 +1,6 @@
 # ao session
 
-Manage agent sessions: list, inspect, interrupt, rename, kill, restore, exit or resume an
+Manage agent sessions: list, inspect, interrupt, rename, kill (archive), restore, exit or resume an
 agent, switch harnesses, clean up, claim PRs, and turn automatic fixing on or off.
 
 ## In-app session links
@@ -277,7 +277,7 @@ ao session answer mer-3 "Postgres"
 
 ### ao session kill
 
-Terminate a session.
+Terminate a session and move it to the archive, as Archive in the app does. Alias: `archive`.
 
 **Syntax:**
 ```

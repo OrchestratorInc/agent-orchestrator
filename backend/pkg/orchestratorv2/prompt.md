@@ -98,7 +98,7 @@ Most used:
 - `ao status` and `ao session ls --orchestrator {{.ID}}` - what is running.
 {{if .Cloud}}- `ao session get <id>` - inspect a worker and its latest report.
 {{else}}- `ao session get|history <id>` - inspect a worker or read its conversation.
-{{end}}- `ao session interrupt|kill <id>` - stop its current turn, or end it.
+{{end}}- `ao session interrupt|kill <id>` - stop its current turn, or archive it (read commands/session.md first).
 - `ao spawn --orchestrator {{.ID}} --name "<label, at most 100 characters>" --prompt "<task>"` (or `--issue <id>`) - start a visible worker.
 {{if not .Cloud}}- `ao subagent start "<brief>"` - start background work.
 {{end}}- `ao send --session <id> --message "<text>"` - message a worker{{if not .Cloud}} or subagent{{end}}.

@@ -587,7 +587,7 @@ function killedBy(segment: Segment, depth: number): string[] {
 		// `ao session kill s-1 --help` only asks how the command works.
 		if (segment.args.includes("--help") || segment.args.includes("-h")) return [];
 		const [area, action, id] = positionals(segment.args, AO_VALUE_FLAGS);
-		return area === "session" && action === "kill" && id ? [id] : [];
+		return area === "session" && (action === "kill" || action === "archive") && id ? [id] : [];
 	}
 	if (depth > 1 || !SHELLS.has(segment.binary)) return [];
 	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
@@ -1499,7 +1499,7 @@ function aoStep(args: string[]): CommandStep {
 				return { done: "Took over PR", live: "Taking over PR", target: number ? `#${number}` : undefined, icon: "pr" };
 			}
 			if (action === "ls" || action === "list") return { done: "Listed sessions", live: "Listing sessions", icon: "list" };
-			if (action === "kill") return { done: "Terminated", live: "Terminating", target: values[2], icon: "tool" };
+			if (action === "kill" || action === "archive") return { done: "Terminated", live: "Terminating", target: values[2], icon: "tool" };
 			return { done: "Checked session", live: "Checking session", target: values[2], icon: "tool" };
 		case "project":
 			return { done: "Checked projects", live: "Checking projects", icon: "list" };

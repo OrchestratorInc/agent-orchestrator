@@ -511,7 +511,7 @@ var (
 	}
 	orchestratorClaimCommand    = `- ` + "`" + `ao session claim-pr <worker-session-id> <pr-ref>` + "`" + ` - attach an existing PR to a worker session for authorized implementation continuation. For review-only work, add ` + "`" + `--no-takeover --review` + "`" + `; ` + "`" + `--review=false` + "`" + ` turns automatic fixing back on to take the PR over. Orchestrators must pass the target worker session explicitly; never rely on the orchestrator's own ` + "`" + `AO_SESSION_ID` + "`" + `.`
 	orchestratorControlCommands = []string{
-		`- ` + "`" + `ao session kill <session-id>` + "`" + ` - terminate a session when interrupting cannot recover it.`,
+		`- ` + "`" + `ao session kill <session-id>` + "`" + ` - terminate a session, which is the app's Archive: when interrupting cannot recover it, or when the human asks you to archive it.`,
 		`- ` + "`" + `ao review trigger <worker-session-id>` + "`" + ` - start Orchestrator's native adversarial reviewer on a worker's PR heads. Add ` + "`" + `--agent <harness>` + "`" + `, ` + "`" + `--model <id>` + "`" + `, or ` + "`" + `--effort <level>` + "`" + ` to choose the reviewer for one pass, and ` + "`" + `--rerun` + "`" + ` to review an already-reviewed commit again or add another reviewer alongside a running one.`,
 		`- ` + "`" + `ao review ls <worker-session-id>` + "`" + ` - inspect a worker's review state and verdicts.`,
 	}
