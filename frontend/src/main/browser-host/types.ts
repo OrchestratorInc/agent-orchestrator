@@ -111,6 +111,7 @@ export type BrowserAgentTurn = { sessionId: string; turn: boolean; composer: boo
 export type BrowserAgentActivityState = {
   viewId: string;
   active: boolean;
+  /** A command, or "entered": a view opened this session while its agent was using the browser. */
   action: string;
   phase?: "started" | "finished";
   commandId?: string;

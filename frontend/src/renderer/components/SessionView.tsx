@@ -156,7 +156,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, useCloudAgentAccounts } from "../hooks/useCloudAgentAccounts";
 import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
-import { useBrowserView } from "../hooks/useBrowserView";
+import { useBrowserView, type ObservedBrowserAgentActivity } from "../hooks/useBrowserView";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { AppBrowserLinkContext } from "./AppLink";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
@@ -306,9 +306,9 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 }
 
 const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new", "run"]);
-// The user message browser_run last opened Browser for, by session. Kept outside
-// the view so leaving the session does not open a panel the user closed.
-const browserRunRevealedTurns = new Map<string, string>();
+// The user message Browser last opened for, by session. Kept outside the view so
+// coming back to the session does not open a panel the user closed.
+const browserRevealedTurns = new Map<string, string>();
 
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
@@ -1027,6 +1027,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		openedSession.current = { key: "", checked: true };
 	}, []);
 	const previewBaselineRef = useRef<{ sessionId: string; key: string } | null>(null);
+	const enteredBrowserActivityRef = useRef<ObservedBrowserAgentActivity | null>(null);
 	const revealedBrowserCommandsRef = useRef<{ sessionId: string; commands: Set<string> }>({ sessionId: uiSessionId, commands: new Set() });
 	const sessionSplitRef = useRef<HTMLDivElement | null>(null);
 	const terminalLiveResizeTimerRef = useRef<number | null>(null);
@@ -3886,12 +3887,23 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// begun while the user was elsewhere would otherwise pop Browser open a
 	// moment after they switch in. browser_run reveals once per user message;
 	// its later commands in that turn only badge Browser, as passive ones do.
+	// Entering a session whose agent is mid-task in the browser opens Browser at
+	// once, unless it already opened for this message.
 	useEffect(() => {
 		if (revealedBrowserCommandsRef.current.sessionId !== uiSessionId) {
 			revealedBrowserCommandsRef.current = { sessionId: uiSessionId, commands: new Set() };
 		}
 		if (!hasInspector || terminated) return;
 		const activity = browserView.agentBrowserActivity;
+		const turn = session?.lastUserMessageAt ?? "";
+		if (activity?.action === "entered" && enteredBrowserActivityRef.current !== activity) {
+			enteredBrowserActivityRef.current = activity;
+			if (browserRevealedTurns.get(uiSessionId) !== turn) {
+				browserRevealedTurns.set(uiSessionId, turn);
+				revealBrowserPanel();
+				return;
+			}
+		}
 		if (activity && (BROWSER_REVEAL_ACTIONS.has(activity.action) || activity.reveal)) {
 			if (!activity.commandId || activity.viewId !== browserView.viewId || !activity.startObserved) {
 				if (browserView.agentBrowserActive && !browserIsVisible(uiSessionId, browserPoppedOut)) setBrowserUnseen(uiSessionId, true);
@@ -3902,10 +3914,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			commands.add(activity.commandId);
 			// Bound deduplication memory while retaining recent overlapping commands.
 			if (commands.size > 64) commands.delete(commands.values().next().value!);
-			const turn = session?.lastUserMessageAt ?? "";
-			const isRun = activity.action === "run";
-			if (!isRun || browserRunRevealedTurns.get(uiSessionId) !== turn) {
-				if (isRun) browserRunRevealedTurns.set(uiSessionId, turn);
+			if (activity.action !== "run" || browserRevealedTurns.get(uiSessionId) !== turn) {
+				browserRevealedTurns.set(uiSessionId, turn);
 				revealBrowserPanel();
 				return;
 			}

@@ -117,7 +117,8 @@ export type BrowserIpcContext = {
   destroy: (viewId: string) => void;
   giveBack: (session: BrowserSessionEntry, holdId?: string) => void;
   setAgentTurns: (turns: BrowserAgentTurn[]) => void;
-  pushPersonControl: (session: BrowserSessionEntry) => void;
+  /** Tells a view that just opened this session what its agent is doing in the browser. */
+  pushEntryActivity: (session: BrowserSessionEntry) => void;
   forwardAnnotationSubmit: (
     event: IpcMainInvokeEvent,
     payload: BrowserAnnotationPageSubmitPayload,
@@ -180,7 +181,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     destroy,
     giveBack,
     setAgentTurns,
-    pushPersonControl,
+    pushEntryActivity,
     forwardAnnotationSubmit,
     captureAnnotation,
     completeAnnotation,
@@ -216,7 +217,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     pushDevToolsState(session);
     pushProfileState(session);
     // After the reply, so a renderer that only learns its viewId from it still hears.
-    setImmediate(() => pushPersonControl(session));
+    setImmediate(() => pushEntryActivity(session));
     const nav = session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
     return { ...nav, instanceId: session.instanceId };
   });

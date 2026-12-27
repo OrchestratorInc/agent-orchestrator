@@ -7807,6 +7807,32 @@ describe("SessionView", () => {
 		expect(inspectorOpen("sess-1")).toBe(false);
 	});
 
+	it("opens Browser on entering a session whose agent is mid-task in it, once per user message", () => {
+		const worker = workerSession("sess-1");
+		worker.lastUserMessageAt = "2026-06-10T00:03:00Z";
+		const enter = () => {
+			browserViewState.agentBrowserActivity = { viewId: "browser:sess-1", active: false, action: "entered", turnTabId: "t1", startObserved: false };
+			return render(<SessionView sessionId="sess-1" />);
+		};
+		let view = enter();
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		view.unmount();
+		view = enter();
+		expect(inspectorOpen("sess-1")).toBe(false);
+
+		// A new message alone opens nothing; the agent has not used the browser for it.
+		worker.lastUserMessageAt = "2026-06-10T00:04:00Z";
+		view.rerender(<SessionView sessionId="sess-1" />);
+		expect(inspectorOpen("sess-1")).toBe(false);
+
+		view.unmount();
+		enter();
+		expect(inspectorOpen("sess-1")).toBe(true);
+	});
+
 	it("only badges Browser for a browser_run that started before the user switched in", () => {
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
 		browserViewState.agentBrowserActive = true;

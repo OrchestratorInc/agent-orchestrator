@@ -3959,6 +3959,22 @@ describe("agent browser runtime", () => {
 		expect(activity().at(-1)).not.toHaveProperty("turnTabId");
 	});
 
+	it("tells a view that opens the session mid-turn that its agent used the browser, and stays quiet otherwise", async () => {
+		const { host, invoke, sent } = setupHost();
+		const entered = async () => {
+			sent.length = 0;
+			await invoke("browser:ensure", "sess-1");
+			await new Promise((resolve) => setImmediate(resolve));
+			return sent.filter((event) => event.channel === "browser:agentActivity").map((event) => event.payload);
+		};
+		await invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: true, composer: true }]);
+		expect(await entered()).toEqual([]);
+		await host.execute("sess-1", "tabs");
+		expect(await entered()).toEqual([expect.objectContaining({ action: "entered", active: false, turnTabId: expect.any(String) })]);
+		await invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: false, composer: true }]);
+		expect(await entered()).toEqual([]);
+	});
+
 	it("emits started and finished activity with one command id", async () => {
 		const { host, sent } = setupHost();
 

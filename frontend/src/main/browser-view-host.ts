@@ -4173,8 +4173,10 @@ export function createBrowserViewHost(
     discardAnnotationFromPage,
     giveBack: (session, holdId) => control.giveBack(session.sessionId, holdId),
     setAgentTurns,
-    pushPersonControl: (session) => {
+    pushEntryActivity: (session) => {
       if (control.hold(session.sessionId)) emitAgentBrowserActivity(session, "person-control");
+      else if (session.agentBrowserCommands > 0 || (inTurn(session.sessionId) && session.turnTabId && session.tabs.has(session.turnTabId)))
+        emitAgentBrowserActivity(session, "entered");
     },
   });
 
