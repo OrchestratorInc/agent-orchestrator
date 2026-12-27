@@ -27,6 +27,8 @@ type Turn struct {
 	NativeModel string
 	// Effort is the reasoning effort for this turn, and NativeEffort the one the provider session was started with.
 	Effort, NativeEffort string
+	// Device is this computer's current id with the provider, and NativeDevice the one NativeID last ran on. Empty is unknown.
+	Device, NativeDevice string
 	// Model is AO's durable model choice; empty keeps the provider default.
 	Model string
 	// Mode is AO's permission mode for this turn.
@@ -78,6 +80,8 @@ type Recipe struct {
 	Stop func(ctx context.Context, provider, nativeID, cwd string) error
 	// Models lists the models and efforts a running Chat can switch to, for recipes whose Build can move a conversation to them.
 	Models func(ctx context.Context, provider string) ([]ports.AgentModelInfo, error)
+	// Device returns this computer's id with a provider that sends commands to a registered device; "" is unknown.
+	Device func(ctx context.Context, provider string) string
 	// RestateError returns what to show for a provider error the user can fix; "" shows the error as it is.
 	RestateError func(providerError string) string
 }
@@ -439,14 +443,26 @@ var perplexityRecipe = Recipe{
 			args = append(args, "--resume", t.NativeID)
 		}
 		return Invocation{
-			Args: append(args, "-"), Stdin: t.Prompt,
+			Args: append(args, "-"), Stdin: perplexityDeviceNote(t) + t.Prompt,
 			// PWD lets StopSession see a run in progress in the same folder.
 			Env: map[string]string{"PERPLEXITY_CLI_DISABLE": "update-check,opener", "PWD": t.Cwd},
 		}, nil
 	},
 	Stop:         perplexity.StopSession,
 	Models:       perplexity.ListModels,
+	Device:       perplexity.ConnectedDeviceID,
 	RestateError: restatePerplexityError,
+}
+
+// perplexityDeviceNote moves a continued session to this computer's current device id. A session keeps sending
+// commands to the id it started on, which signing out retires; --resume refuses --device, and --fork --device here
+// still used the old id when tested on 2026.12.26. Only the agent's own device switch moves it.
+func perplexityDeviceNote(t Turn) string {
+	if t.NativeID == "" || t.Device == "" || t.Device == t.NativeDevice {
+		return ""
+	}
+	return "[Agent Orchestrator] This computer is connected to Perplexity as " + t.Device + ". Signing out may have retired the device id this session used before. " +
+		"If you are not already on that device, switch to it with the folder " + t.Cwd + " before running anything. The user does not need to sign in again.\n\n"
 }
 
 // restatePerplexityError matches the text because this failure has no documented code of its own.

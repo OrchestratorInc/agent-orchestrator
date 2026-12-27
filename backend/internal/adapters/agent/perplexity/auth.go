@@ -39,7 +39,7 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	identity.SourceKind = domain.AgentCredentialSourceCommand
 	identity.Source = domain.CommandSource(binary, accountStatusArgs...).Source
 	ports.RecordAuthEvidence(ctx, identity)
-	switch deviceState(ctx, binary) {
+	switch readDevice(ctx, binary).State {
 	case "offline":
 		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_not_connected"))
 	case "connected":
@@ -48,18 +48,31 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	return status, identity, steps, nil
 }
 
-// deviceState is empty when the check fails, which proves neither state.
-func deviceState(ctx context.Context, binary string) string {
+// ConnectedDeviceID is the id Perplexity knows this computer by, or empty when it is not known to be connected.
+// Signing out retires the id, and the next sign-in gets a new one.
+func ConnectedDeviceID(ctx context.Context, binary string) string {
+	device := readDevice(ctx, binary)
+	if device.State != "connected" {
+		return ""
+	}
+	return device.ID
+}
+
+type deviceStatus struct {
+	State string `json:"state"`
+	ID    string `json:"device_id"`
+}
+
+// readDevice is empty when the check fails, which proves neither state.
+func readDevice(ctx context.Context, binary string) deviceStatus {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	output, err := process.CommandContext(ctx, binary, "device", "status", "--json").Output()
-	var device struct {
-		State string `json:"state"`
-	}
+	var device deviceStatus
 	if err != nil || json.Unmarshal(output, &device) != nil {
-		return ""
+		return deviceStatus{}
 	}
-	return device.State
+	return device
 }
 
 func parseAccountStatus(output []byte) (ports.AgentAuthStatus, domain.AgentAccountIdentity) {

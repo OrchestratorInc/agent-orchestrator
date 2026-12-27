@@ -89,6 +89,15 @@ moves it to another mode. Modes (Light, Standard, ...) show no effort. A questio
 from the agent ends the turn and is shown as text; the next message answers it.
 Requests that need an approval are declined.
 
+A session sends its commands to the device id it started on. Signing out retires
+that id and the next sign-in gets a new one, so an older session then fails every
+command with `Device '<id>' is not connected`, which the agent may describe as
+being signed out, while Settings correctly shows this computer as connected.
+AO remembers the id a Chat last ran on, and when `perplexity device status` names
+another it starts the next message with a note asking the agent to switch to it.
+`--resume` refuses `--device`, and `--fork --device here` kept the old id
+(2026.12.26). In the terminal, `/devices here` does the same.
+
 ## Limits
 
 - **Shell commands run without asking**, in the terminal and in Chat, whatever
