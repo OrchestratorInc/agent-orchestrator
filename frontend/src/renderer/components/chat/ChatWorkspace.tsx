@@ -9812,7 +9812,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
 	const binding = useSessionAgentAccounts(readsAccount ? snapshot.sessionId : undefined);
 	const accountPending = readsAccount && (binding.isPending || binding.fetchStatus !== "idle");
-	const known = readsAccount && !accountPending ? binding.data : undefined;
+	const known = readsAccount && !accountPending && binding.isSuccess ? binding.data : undefined;
 	const accountId = provider ? known?.[provider] : undefined;
 	const own = stored?.sessionId === snapshot.sessionId && stored.agentId === snapshot.harness &&
 		Boolean(stored.cloud) === cloud && stored.hostId === hostId ? stored : undefined;
@@ -9850,26 +9850,30 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	const logIn = useStableCallback(() => {
 		const ui = useUiStore.getState();
 		const sessionId = snapshot.sessionId;
+		const retryBinding = readsAccount && binding.isError && !accountPending;
+		if (retryBinding) void binding.refetch();
+		const pending = accountPending || retryBinding;
 		ui.startLoginReturn({
 			sessionId,
 			agentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			...(accountId ? { accountId } : {}),
 			...(cloud ? { cloud: true } : {}),
-			...(readsAccount && !known ? { accountPending } : {}),
+			...(pending ? { accountPending: true } : {}),
 		});
 		ui.openGlobalSettings("harness", {
 			focusAgentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			harnessView: cloud ? "cloud" : "local",
-			...(accountId ? { loginAccountId: accountId } : { startLogin: !cloud && !accountPending }),
+			...(accountId ? { loginAccountId: accountId } : { startLogin: !cloud && !pending }),
 			preserveProject: true,
 		});
 	});
 	useEffect(() => {
 		const ui = useUiStore.getState();
-		if (loginReturn?.accountPending && readsAccount && !accountPending) {
-			ui.setLoginReturnAccount(snapshot.sessionId, accountId);
+		if (loginReturn?.accountPending) {
+			if (!readsAccount) ui.clearLoginReturn(snapshot.sessionId);
+			else if (!accountPending) ui.setLoginReturnAccount(snapshot.sessionId, accountId);
 			return;
 		}
 		if (loginSpent) {

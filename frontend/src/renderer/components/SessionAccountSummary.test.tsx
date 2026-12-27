@@ -343,6 +343,31 @@ it("rereads a settled local binding once across observers while the old read is 
 	expect(queryClient.getQueryData(["agent-accounts", "session", "s"])).toEqual({ claude: "b" });
 });
 
+it("reconciles an accepted move when the first local status read returned an older completion during submission", async () => {
+	const first = Promise.withResolvers<unknown>();
+	const reply = Promise.withResolvers<unknown>();
+	const transition = { id: "move", phase: "requested", sourceAccountId: "a", targetAccountId: "b" };
+	putMock.mockReset().mockReturnValueOnce(reply.promise);
+	const status = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ data: { transition } });
+	getMock.mockImplementation(async (path: string) => {
+		if (path.endsWith("interface-transition")) return status();
+		return { data: path.includes("accounts/sessions") ? { claude: "a" } : { accounts: ["a", "b"].map((id) => ({ id, provider: "claude", loggedIn: true })) } };
+	});
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { result } = renderHook(() => useSessionAccountSwitch(session("s")), {
+		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(result.current.choice?.value).toBe("a"));
+	await act(async () => result.current.choice!.onPick("b"));
+	expect(putMock).toHaveBeenCalledOnce();
+	await act(async () => first.resolve({ data: { transition: { id: "prior", phase: "completed", targetAccountId: "a" } } }));
+	await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+	await act(async () => reply.resolve({ data: { transition } }));
+	await waitFor(() => expect(result.current.choice?.value).toBe("b"));
+	expect(status).toHaveBeenCalledTimes(2);
+	expect(result.current.choice?.disabled).toBe(true);
+});
+
 it("keeps a durable local failure ahead of a late switch acceptance", async () => {
 	const reply = Promise.withResolvers<unknown>();
 	putMock.mockReset().mockReturnValueOnce(reply.promise);

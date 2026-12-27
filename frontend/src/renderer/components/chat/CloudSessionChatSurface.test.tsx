@@ -261,6 +261,35 @@ describe("CloudSessionChatSurface", () => {
 				expect(chat().snapshot.turns[0].failureCode).toBe(bound === "valid" ? undefined : "auth_required");
 			});
 
+			it("refreshes both views of the creator's default login when a new turn fails", async () => {
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				const key = ["cloud-provider-connections", cloudSetup.baseUrl, "user-1"];
+				const other = ["cloud-provider-connections", cloudSetup.baseUrl, "user-2"];
+				const login = { id: "a-1", provider: "codex", label: "default", validationState: "valid" };
+				queryClient.setQueryData(key, [login]);
+				queryClient.setQueryData(other, [login]);
+				const account = { ...login, agent: "codex", isDefault: true };
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [account] });
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+				await waitFor(() => expect(chat()?.agentSwitch?.account?.value).toBe("a-1"));
+				await waitFor(() => expect(queryClient.isFetching({ queryKey: ["cloud-chat-events"] })).toBe(0));
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [{ ...account, validationState: "invalid" }] });
+				const invalid = { ...login, validationState: "invalid" };
+				cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [invalid] });
+				act(() => {
+					queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [
+						{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "t", attempt: 1 }, createdAt: session.updatedAt },
+						{ sessionId: session.id, sequence: 2, type: "chat.turn_aborted", payload: { turnId: "t", attempt: 1, error: "Failed" }, createdAt: session.updatedAt },
+					]);
+				});
+				await waitFor(() => expect(chat().snapshot.turns[0]?.failureCode).toBe("auth_required"));
+				expect(queryClient.getQueryData(key)).toEqual([invalid]);
+				expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+				expect(cloudMocks.listUserProviderConnections).toHaveBeenCalledOnce();
+				expect(cloudMocks.listAgentAccounts).toHaveBeenCalledTimes(2);
+			});
+
 			it("keeps a late Cloud default catalog out of a session moved to a different login", async () => {
 				const catalog = Promise.withResolvers<unknown>();
 				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });

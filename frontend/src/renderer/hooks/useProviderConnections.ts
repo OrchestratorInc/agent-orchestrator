@@ -16,7 +16,7 @@ export const providerConnectionsKey = (baseUrl: string, userId: string) =>
 	[...providerConnectionsQueryKey, baseUrl, userId] as const;
 
 export function useProviderConnections(enabled = true) {
-	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	return useQuery({
 		queryKey: providerConnectionsKey(baseUrl, userId),
 		enabled: ready && enabled,

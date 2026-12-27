@@ -3377,8 +3377,8 @@ export function CloudSessionChatSurface({
 		if (seenFailedTurn.current === latestFailedTurn) return;
 		seenFailedTurn.current = latestFailedTurn;
 		if (!latestFailedTurn || !ownLogin) return;
-		const queryKey = agentAccounts ? cloudAgentAccountsListKey(baseUrl, userId) : providerConnectionsKey(baseUrl, userId);
-		void refreshAccountQueries(queryClient, { queryKey, exact: true });
+		void refreshAccountQueries(queryClient, { queryKey: providerConnectionsKey(baseUrl, userId), exact: true });
+		if (agentAccounts) void refreshAccountQueries(queryClient, { queryKey: cloudAgentAccountsListKey(baseUrl, userId), exact: true });
 	}, [agentAccounts, baseUrl, latestFailedTurn, ownLogin, queryClient, userId]);
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,

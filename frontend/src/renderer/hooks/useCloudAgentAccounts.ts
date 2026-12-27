@@ -23,7 +23,7 @@ const sessionAccountKey = (baseUrl: string, userId: string, orgId: string, sessi
 	[...cloudAgentAccountsQueryKey, "session", baseUrl, userId, orgId, sessionId, agent] as const;
 
 export function useCloudAgentAccounts(enabled = true) {
-	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	return useQuery({
 		queryKey: cloudAgentAccountsListKey(baseUrl, userId),
 		enabled: ready && enabled,
@@ -72,7 +72,7 @@ export function useCloudAgentAccountLimits(enabled = true) {
 
 /** The account a Cloud session's agent runs on. */
 export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string) {
-	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId));
+	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId), { bindAccount: true });
 	return useQuery({
 		queryKey: sessionAccountKey(baseUrl, userId, orgId ?? "", sessionId ?? "", agent),
 		refetchOnReconnect: "always",
@@ -118,7 +118,7 @@ export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUr
 }
 
 export function useCloudAgentAccountActions() {
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const refreshIdentity = useRef<{ baseUrl: string; userId: string } | null>(null);
 	useEffect(() => {

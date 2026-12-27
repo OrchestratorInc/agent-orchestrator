@@ -8,7 +8,7 @@ import { agentAccountChoiceOption, agentAccountLabelById, agentAccountProviderFo
 import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { type SessionInterfaceContext, type SessionInterfaceTransition, acceptSessionTransition, interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
+import { type SessionInterfaceContext, type SessionInterfaceTransition, type SessionInterfaceTransitionStatus, acceptSessionTransition, interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { isCloudAgent } from "../../../../packages/shared/cloud/agents";
 import { refreshAccountQueries } from "../lib/account-queries";
 import type { CloudCpInterfaceTransition } from "../lib/cloud-cp";
@@ -94,16 +94,25 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 	const moving = interfaceTransitionIsActive(transition) && Boolean(accountMove);
 	const settledPhase = endedAccountMove ? "unreported" : accountMove && !moving ? accountMove.phase : undefined;
 	const settled = useMemo(() => settledPhase ? { scope, id: accountMove?.id, phase: settledPhase } : undefined, [scope, accountMove?.id, settledPhase]);
-	const [read, setRead] = useState<object>();
+	const [read, setRead] = useState<{ settled: typeof settled; confirmed?: SessionInterfaceTransition }>();
 	const reread = useEffectEvent(() => refreshAccountQueries(queryClient, { queryKey: bindingKey, exact: true }));
+	const consumeEndedMove = useEffectEvent(() => {
+		if (!endedAccountMove) return;
+		const status = queryClient.getQueryData<SessionInterfaceTransitionStatus>(queryKey);
+		if (status?.endedAccountMove?.id === endedAccountMove.id) {
+			queryClient.setQueryData(queryKey, { ...status, endedAccountMove: undefined });
+		}
+		const binding = queryClient.getQueryState<{ accountId?: string }>(bindingKey);
+		return binding?.status === "success" && binding.data?.accountId === endedAccountMove.targetAccountId ? endedAccountMove : undefined;
+	});
 	useEffect(() => {
 		if (!settled) return;
 		let current = true;
-		void reread().finally(() => { if (current) setRead(settled); });
+		void reread().then(() => { if (current) setRead({ settled, confirmed: consumeEndedMove() }); });
 		return () => { current = false; };
 	}, [settled]);
 
-	const reconciling = Boolean(settled && read !== settled);
+	const reconciling = Boolean(settled && read?.settled !== settled);
 	const completedMoveUnread = settledPhase === "completed" && reconciling;
 	const currentId = moving || completedMoveUnread ? accountMove?.targetAccountId : savedId;
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
@@ -119,14 +128,20 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 		setRequest({ scope, phase: "submitting" });
 		try {
 			const accepted = await start(accountId, Boolean(confirmation), controller.signal);
-			const refresh = accepted
+			const action = accepted
 				? acceptSessionTransition(queryClient, queryKey, accepted, transition?.id ?? endedAccountMove?.id, controller.signal)
-				: !controller.signal.aborted;
-			if (refresh && controller.signal.aborted) {
+				: controller.signal.aborted ? "preserve" : "refresh";
+			if (action !== "preserve" && controller.signal.aborted) {
 				void refreshAccountQueries(queryClient, { queryKey: bindingKey, exact: true });
 				void refreshAccountQueries(queryClient, { queryKey, exact: true });
-			} else if (refresh) {
+			} else if (action !== "preserve") {
 				await queryClient.invalidateQueries({ queryKey, exact: true });
+				if (action === "reconcile") {
+					const status = queryClient.getQueryData<SessionInterfaceTransitionStatus>(queryKey);
+					if (status && !status.transition && !status.endedAccountMove) {
+						await refreshAccountQueries(queryClient, { queryKey: bindingKey, exact: true });
+					}
+				}
 			}
 			if (!controller.signal.aborted) setRequest(undefined);
 		} catch (err) {
@@ -154,12 +169,12 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 		current?.scope === scope && current.phase === "failed" ? undefined : current), [scope]);
 
 	// "Moved from … to …" answers the move; the next message makes it history.
-	const messagedSinceMove = Boolean(accountMove && session.lastUserMessageAt &&
-		Date.parse(session.lastUserMessageAt) > Date.parse(accountMove.updatedAt));
-
-	const confirmed = settledPhase === "completed" || (settledPhase === "unreported" && read === settled);
-	const movedFrom = confirmed && accountMove?.targetAccountId === currentId && !messagedSinceMove
-		? label(accountMove?.sourceAccountId)
+	const confirmed = settledPhase === "completed" ? accountMove
+		: !transition && !endedAccountMove && read?.settled?.scope === scope ? read.confirmed : undefined;
+	const messagedSinceMove = Boolean(confirmed && session.lastUserMessageAt &&
+		Date.parse(session.lastUserMessageAt) > Date.parse(confirmed.updatedAt));
+	const movedFrom = confirmed && confirmed.targetAccountId === currentId && !messagedSinceMove
+		? label(confirmed.sourceAccountId)
 		: "";
 	const movedTo = movedFrom ? label(currentId) : "";
 	const status = moving

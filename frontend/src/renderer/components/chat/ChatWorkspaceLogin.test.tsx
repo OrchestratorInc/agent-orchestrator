@@ -478,6 +478,47 @@ describe("ChatWorkspace refused login", () => {
 		}
 	});
 
+	it("retries a failed binding before accepting a device login", async () => {
+		const lookup = slowAccountLookup();
+		const snapshot = signedOutSnapshot({ didWork: false });
+		const retry = vi.fn();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		try {
+			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} retryControl={{ retry }} /></QueryClientProvider>);
+			await act(async () => lookup.fail());
+			await waitFor(() => expect(client.getQueryState(["agent-accounts", "session", snapshot.sessionId])?.status).toBe("error"));
+			await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+			act(() => useUiStore.getState().completeLoginReturn("claude-code", undefined, "device"));
+			expect(retry).not.toHaveBeenCalled();
+			expect(useUiStore.getState().loginReturn?.accountPending).toBe(true);
+			await act(async () => lookup.answer({ claude: "saved" }));
+			await waitFor(() => expect(useUiStore.getState().accountLogin).toBe("saved"));
+			expect(retry).not.toHaveBeenCalled();
+			act(() => useUiStore.getState().completeLoginReturn("claude-code", undefined, "saved"));
+			expect(retry).toHaveBeenCalledOnce();
+		} finally {
+			lookup.get.mockRestore();
+		}
+	});
+
+	it("drops a pending account lookup when the refusal clears", async () => {
+		const lookup = slowAccountLookup();
+		const snapshot = signedOutSnapshot({ didWork: false });
+		const retry = vi.fn();
+		try {
+			const { rerender } = render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry }} />);
+			await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+			expect(useUiStore.getState().loginReturn?.accountPending).toBe(true);
+			rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [], items: [], account: undefined }} retryControl={{ retry }} />);
+			await act(async () => lookup.answer({ claude: "saved" }));
+			expect(useUiStore.getState().loginReturn).toBeNull();
+			expect(useUiStore.getState().accountLogin).toBeNull();
+			expect(retry).not.toHaveBeenCalled();
+		} finally {
+			lookup.get.mockRestore();
+		}
+	});
+
 	it("takes any login for the agent when the session's account cannot be read", async () => {
 		const get = vi.spyOn(apiClient, "GET").mockImplementation((async (path: string) => {
 			if (path === "/api/v1/agents/accounts/sessions/{sessionId}") throw new Error("daemon unreachable");

@@ -22,7 +22,8 @@ export type AgentAccountLogin = components["schemas"]["StartAgentAccountLoginRes
 
 export { agentAccountsQueryKey, agentAccountsQueryKeyFor } from "../lib/account-queries";
 const usageQueryKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "usage"];
-const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session", sessionId];
+const sessionBindingsKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session"];
+const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...sessionBindingsKey(hostId), sessionId];
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
 /** The harness whose CLI each account provider signs in. */
@@ -211,11 +212,13 @@ export function useAgentAccountActions(hostId?: HostId) {
 		if (!provider || !readiness) return;
 		const checks = loginChecks.get(readiness) ?? {};
 		loginChecks.set(readiness, checks);
+		const before = readiness.state.dataUpdateCount;
 		const check = ensureAgentReadiness([agentAccountProviderHarness[provider]], "display", host);
 		checks[provider] = check;
 		const next = await check.catch(() => undefined);
 		if (checks[provider] !== check || queryClient.getQueryCache().find(filters) !== readiness) return;
 		delete checks[provider];
+		if (readiness.state.dataUpdateCount !== before) return;
 		if (!next || !readiness.state.data) return refreshAccountQueries(queryClient, filters);
 		void queryClient.cancelQueries(filters);
 		cacheAgentReadiness(queryClient, next, host);
@@ -276,8 +279,10 @@ export function useAgentAccountActions(hostId?: HostId) {
 			applyChange(client(hostId).PUT("/api/v1/agents/accounts/{accountId}/api-key", { params: { path: { accountId } }, body: { apiKey } }), accountId),
 		makeDefault: async (accountId: string) =>
 			applyChange(client(hostId).POST("/api/v1/agents/accounts/{accountId}/default", { params: { path: { accountId } } }), accountId),
-		remove: async (accountId: string) =>
-			applyChange(client(hostId).DELETE("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } } }), accountId),
+		remove: async (accountId: string) => {
+			await applyChange(client(hostId).DELETE("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } } }), accountId);
+			await refreshAccountQueries(queryClient, { queryKey: sessionBindingsKey(hostId) });
+		},
 		useReset: async (accountId: string) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/reset-credit", {
 				params: { path: { accountId } }, body: { idempotencyKey: crypto.randomUUID() },

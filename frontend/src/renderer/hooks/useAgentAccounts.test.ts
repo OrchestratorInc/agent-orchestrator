@@ -2,13 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, agentAccountProviderNames, agentAccountsQueryKeyFor, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, withoutSameLogins } from "./useAgentAccounts";
+import { agentAccountLabel, agentAccountName, agentAccountProviderFor, agentAccountProviderHarness, agentAccountProviderNames, agentAccountsQueryKeyFor, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, useSessionAgentAccounts, withoutSameLogins } from "./useAgentAccounts";
 
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { agentReadinessQueryKeyForHost } from "./useAgentReadinessQuery";
 
-const { GET, POST, ensure } = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), ensure: vi.fn() }));
-vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET, POST }), clientForHost: () => ({ POST: ensure }) }));
+const { GET, POST, DELETE, ensure } = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(), DELETE: vi.fn(), ensure: vi.fn() }));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET, POST, DELETE }), clientForHost: () => ({ POST: ensure }) }));
 vi.mock("../lib/api-client", () => ({ apiClient: { POST: ensure } }));
 
 afterEach(() => vi.useRealTimers());
@@ -195,6 +195,30 @@ it.each([undefined, "box"])("keeps a default change ahead of an old poll and upd
 	expect(ensure).toHaveBeenCalledExactlyOnceWith("/api/v1/agents/readiness/ensure", { body: { purpose: "display", agentIds: ["codex"] } });
 });
 
+it.each([undefined, "box"])("rereads bindings only on the host that removed a login (%s)", async (hostId) => {
+	const old = Promise.withResolvers<unknown>();
+	GET.mockReset().mockReturnValueOnce(old.promise).mockResolvedValue({ data: { codex: "default" } });
+	DELETE.mockResolvedValueOnce({ data: { accounts: [] } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+	const other = [...agentAccountsQueryKeyFor(hostId ? undefined : "box"), "session", "same"];
+	client.setQueryData(other, { codex: "saved" });
+	const { result } = renderHook(() => ({
+		actions: useAgentAccountActions(hostId),
+		binding: useSessionAgentAccounts("same", hostId),
+	}), {
+		wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+	});
+	const signal = GET.mock.calls[0][1].signal;
+	await act(async () => {
+		await result.current.actions.remove("saved");
+		old.resolve({ data: { codex: "saved" } });
+	});
+	expect(signal.aborted).toBe(true);
+	await waitFor(() => expect(result.current.binding.data).toEqual({ codex: "default" }));
+	expect(GET).toHaveBeenCalledTimes(2);
+	expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+});
+
 it("keeps a late forced account refresh from restoring the login before a default change", async () => {
 	const old = Promise.withResolvers<unknown>();
 	const before = { id: "a", provider: "claude", default: true };
@@ -212,6 +236,26 @@ it("keeps a late forced account refresh from restoring the login before a defaul
 		await refresh;
 	});
 	expect(client.getQueryData(agentAccountsQueryKeyFor())).toEqual([after]);
+});
+
+it("keeps a sign-out written during a default login check", async () => {
+	const old = Promise.withResolvers<unknown>();
+	const saved = { id: "saved", provider: "codex" };
+	GET.mockReset().mockResolvedValue({ data: { accounts: [saved] } });
+	POST.mockReset().mockResolvedValue({ data: { accounts: [{ ...saved, default: true }] } });
+	ensure.mockReset().mockReturnValueOnce(old.promise);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const key = agentReadinessQueryKeyForHost();
+	const signedIn = agentReadiness("codex", "Codex");
+	const signedOut = agentReadiness("codex", "Codex", { authentication: "unauthorized" });
+	client.setQueryData(key, { agents: [signedIn] });
+	const { result } = accountView(client);
+	await waitFor(() => expect(result.current.accounts.data).toEqual([saved]));
+	await act(async () => result.current.actions.makeDefault(saved.id));
+	expect(ensure).toHaveBeenCalledOnce();
+	client.setQueryData(key, { agents: [signedOut] });
+	await act(async () => old.resolve({ data: { agents: [signedIn] } }));
+	expect(client.getQueryData(key)).toEqual({ agents: [signedOut] });
 });
 
 it("keeps the latest login after quick A-B-A changes and a late readiness result", async () => {
