@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { editSharedDraft, EMPTY_SHARED_DRAFT, PASTED_MARK, readableDraft, rememberPaste, type SharedDraft } from "./shared-draft";
 
-const type = (draft: SharedDraft, ...texts: string[]) => texts.reduce(editSharedDraft, draft);
+const type = (draft: SharedDraft, ...texts: string[]) => texts.reduce((current, text) => editSharedDraft(current, text), draft);
 const shown = (draft: SharedDraft, caret = draft.text.length) => readableDraft(draft, caret);
 
 describe("shared draft", () => {
