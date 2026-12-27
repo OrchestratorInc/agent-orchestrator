@@ -388,15 +388,14 @@ describe("Cloud harness tab", () => {
 		expect(within(opencode).queryByRole("heading", { name: "Installation" })).toBeNull();
 	});
 
-	it("in Developer Mode gives Cloud local's Auto-update switch for every agent, read-only to a member and hidden for an older control plane", async () => {
-		const open = (editable: boolean, autoUpdate: Partial<Record<"claude-code" | "codex", boolean>>, setAutoUpdate = vi.fn(async (): Promise<{ error?: string }> => ({}))) => {
+	it("in Developer Mode gives Cloud local's Auto-update switch, read-only to a member and hidden for an older control plane", async () => {
+		const open = (editable: boolean, autoUpdate: Partial<Record<"claude-code" | "codex", boolean>>) => {
 			cleanup();
 			cloud.value = cloudHarnessVersions({ editable, agents: (["claude-code", "codex"] as const).map((agentId) => ({
 				...cloudHarnessEntry(agentId, { current: "0.172.0", editable }), ...(autoUpdate[agentId] === undefined ? {} : { autoUpdate: autoUpdate[agentId] }),
-			})) }, { setAutoUpdate });
+			})) });
 			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 			render(<QueryClientProvider client={client}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
-			return setAutoUpdate;
 		};
 		const toggle = () => screen.queryByRole("switch", { name: "Update agents automatically" });
 		try {
@@ -405,18 +404,8 @@ describe("Cloud harness tab", () => {
 			expect(toggle()).toBeNull();
 			useUiStore.setState({ developerMode: true });
 
-			const turnOff = open(true, { "claude-code": true, codex: true });
-			expect(toggle()).toBeChecked();
-			fireEvent.click(toggle()!);
-			await waitFor(() => expect(turnOff.mock.calls).toEqual([["claude-code", false], ["codex", false]]));
-
-			const turnOn = open(true, { "claude-code": true, codex: false }, vi.fn(async () => ({ error: "Try again." })));
-			expect(toggle()).not.toBeChecked();
-			fireEvent.click(toggle()!);
-			expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
-			expect(turnOn.mock.calls).toEqual([["codex", true]]);
-
 			open(false, { "claude-code": true, codex: true });
+			expect(toggle()).toBeChecked();
 			expect(toggle()).toBeDisabled();
 
 			open(true, {});

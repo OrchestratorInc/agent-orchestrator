@@ -1,11 +1,10 @@
-import { useMutation } from "@tanstack/react-query";
 import { Search } from "@/components/app-icons";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudGate } from "../../hooks/useCloudGate";
-import { useCloudHarnessVersions } from "../../hooks/useCloudHarnessVersions";
+import { useCloudAutoUpdate, useCloudHarnessVersions, type CloudAutoUpdate } from "../../hooks/useCloudHarnessVersions";
 import { useConnectedHosts } from "../../hooks/useHostConnection";
-import type { AgentId } from "../../lib/agent-options";
+import { agentLabel, type AgentId } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { useHarnessAutoUpdateStore } from "../../stores/harness-auto-update-store";
@@ -56,7 +55,8 @@ export function HarnessSettingsSection({
 	const [detailOpen, setDetailOpen] = useState(false);
 	const showToolbar = !detailOpen;
 	const developerMode = useUiStore((state) => state.developerMode);
-	const [cloudAutoUpdateError, setCloudAutoUpdateError] = useState<string>();
+	const cloudAutoUpdate = useCloudAutoUpdate();
+	const showCloudAutoUpdate = cloudView && developerMode;
 	// One picker for where the harnesses run: this computer, Cloud, or a
 	// connected remote machine.
 	const whereOptions = [
@@ -75,7 +75,7 @@ export function HarnessSettingsSection({
 		title={t("settings.harness")}
 		titleHidden={titleHidden}
 		sectionId="harness"
-		toolbar={showToolbar ? (<div className="flex shrink-0 items-center gap-2 pb-3">
+		toolbar={showToolbar ? (<div className="flex shrink-0 flex-col gap-2 pb-3"><div className="flex items-center gap-2">
 			<label data-field="search" className="flex h-(--size-control-form) min-w-0 flex-1 items-center gap-2 rounded-(--radius-control) border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3">
 				<Search aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
 				<span className="sr-only">{t("settings.harness.search")}</span>
@@ -89,11 +89,10 @@ export function HarnessSettingsSection({
 				triggerClassName="w-fit max-w-60 shrink-0"
 			/> : null}
 			{!cloudView && selectedHostId === LOCAL_HOST ? <LocalAutoUpdateToggle /> : null}
-			{cloudView && developerMode ? <CloudAutoUpdateToggle onError={setCloudAutoUpdateError} /> : null}
-		</div>) : null}
+			{showCloudAutoUpdate ? <CloudAutoUpdateToggle save={cloudAutoUpdate} /> : null}
+		</div>{showCloudAutoUpdate ? <CloudAutoUpdateFailure save={cloudAutoUpdate} /> : null}</div>) : null}
 	>
 		{showToolbar && !cloudView && selectedHostId !== LOCAL_HOST && !remoteOffline ? <p className="text-xs text-muted-foreground">{t("settings.harness.remoteBrowserAuthNote")}</p> : null}
-		{cloudView && developerMode && cloudAutoUpdateError ? <p className="pb-3 text-xs text-error" role="alert">{cloudAutoUpdateError}</p> : null}
 		{cloudView ? <CloudHarnessContent focusAgentId={focusAgentId} search={search} onDetailChange={setDetailOpen} /> : remoteOffline ? <p className="text-xs text-error" role="alert">{t("remote.hostOffline")}</p> : <LocalHarnessContent key={selectedHostId} focusAgentId={focusAgentId} hostId={selectedHostId === LOCAL_HOST ? undefined : selectedHostId} search={search} onDetailChange={setDetailOpen} startLogin={startLogin && selectedHostId === (hostId ?? LOCAL_HOST)} showDiagnostics={selectedHostId === (hostId ?? LOCAL_HOST) ? showDiagnostics : undefined} />}
 	</SettingsSection>;
 }
@@ -105,35 +104,62 @@ function LocalAutoUpdateToggle() {
 	return <HarnessAutoUpdateToggle checked={enabled} help={t("settings.harness.autoUpdateHelp")} onCheckedChange={setEnabled} />;
 }
 
-function CloudAutoUpdateToggle({ onError }: { onError: (error: string | undefined) => void }) {
+function useAgentNames() {
+	const { i18n } = useTranslation();
+	return (agentIds: string[]) => new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agentIds.map(agentLabel));
+}
+
+/** On while any agent updates itself, so a partly applied change never looks off and one click turns every agent off. */
+function CloudAutoUpdateToggle({ save }: { save: CloudAutoUpdate }) {
 	const { t } = useTranslation();
+	const names = useAgentNames();
 	const versions = useCloudHarnessVersions();
 	const agents = versions.data?.agents.filter((entry) => entry.autoUpdate !== undefined) ?? [];
-	const save = useMutation({
-		mutationFn: async (enabled: boolean) => {
-			const results = await Promise.all(agents.filter((entry) => entry.autoUpdate !== enabled)
-				.map((entry) => versions.setAutoUpdate(entry.agentId as AgentId, enabled)));
-			onError(results.find((result) => result.error)?.error);
-		},
-	});
 	if (!versions.data || agents.length === 0) return null;
 	const { editable } = versions.data;
-	const hint = t("settings.harness.cloud.autoUpdateHint");
+	const on = agents.filter((entry) => entry.autoUpdate);
+	const partial = !save.pending && on.length > 0 && on.length < agents.length
+		? t("settings.harness.cloud.autoUpdatePartial", { agents: names(on.map((entry) => entry.agentId)) }) : undefined;
+	const help = [
+		partial ?? t("settings.harness.cloud.autoUpdateHint"),
+		!editable ? t("settings.harness.cloud.autoUpdateReadOnly") : partial ? t("settings.harness.cloud.autoUpdateTurnOffAll") : undefined,
+	].filter(Boolean).join(" ");
 	return <HarnessAutoUpdateToggle
-		checked={save.isPending ? save.variables : agents.every((entry) => entry.autoUpdate)}
-		disabled={!editable || save.isPending}
-		help={editable ? hint : `${hint} ${t("settings.harness.cloud.autoUpdateReadOnly")}`}
-		onCheckedChange={(enabled) => save.mutate(enabled)}
+		checked={save.pending?.enabled ?? on.length > 0}
+		disabled={!editable || save.pending !== undefined}
+		help={help}
+		partial={partial ? { count: t("settings.harness.cloud.autoUpdateCount", { on: on.length, total: agents.length }), description: partial } : undefined}
+		onCheckedChange={(enabled) => save.change({ enabled, agentIds: agents.filter((entry) => entry.autoUpdate !== enabled).map((entry) => entry.agentId as AgentId) })}
 	/>;
 }
 
-function HarnessAutoUpdateToggle({ checked, disabled, help, onCheckedChange }: { checked: boolean; disabled?: boolean; help: string; onCheckedChange: (enabled: boolean) => void }) {
+function CloudAutoUpdateFailure({ save: { failure } }: { save: CloudAutoUpdate }) {
 	const { t } = useTranslation();
+	const names = useAgentNames();
+	const versions = useCloudHarnessVersions();
+	const failed = failure?.agentIds.filter((agentId) => versions.data?.agents.find((entry) => entry.agentId === agentId)?.autoUpdate !== failure.enabled) ?? [];
+	if (failed.length === 0) return null;
+	return <p className="text-xs text-error" role="alert">
+		{[t("settings.harness.cloud.autoUpdateFailed", { agents: names(failed) }), failure?.reason].filter(Boolean).join(" ")}
+	</p>;
+}
+
+function HarnessAutoUpdateToggle({ checked, disabled, help, partial, onCheckedChange }: {
+	checked: boolean;
+	disabled?: boolean;
+	help: string;
+	partial?: { count: string; description: string };
+	onCheckedChange: (enabled: boolean) => void;
+}) {
+	const { t } = useTranslation();
+	const descriptionId = useId();
 	return <Tooltip>
 		<TooltipTrigger asChild>
 			<label className="flex h-(--size-control-form) shrink-0 items-center gap-2 rounded-(--radius-control) border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 text-sm text-foreground">
 				<span aria-hidden="true">{t("settings.harness.autoUpdateShort")}</span>
-				<Switch aria-label={t("settings.harness.autoUpdate")} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
+				{partial ? <span aria-hidden="true" className="text-muted-foreground">{partial.count}</span> : null}
+				{partial ? <span className="sr-only" id={descriptionId}>{partial.description}</span> : null}
+				<Switch aria-label={t("settings.harness.autoUpdate")} aria-describedby={partial ? descriptionId : undefined} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
 			</label>
 		</TooltipTrigger>
 		<TooltipContent className="max-w-xs">{help}</TooltipContent>

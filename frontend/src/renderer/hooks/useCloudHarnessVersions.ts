@@ -5,9 +5,7 @@
  * organization owners and admins can change.
  */
 
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
-import { useTranslation } from "react-i18next";
+import { queryOptions, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CloudCpClient, CloudCpHarnessVersionsResponse } from "../lib/cloud-cp";
 import { CloudCpError } from "../lib/cloud-cp";
 import type { AgentId } from "../lib/agent-options";
@@ -50,34 +48,62 @@ export interface CloudHarnessVersions {
 	/** The versions; null from a control plane without them, undefined while loading or failed. */
 	data: CloudCpHarnessVersionsResponse | null | undefined;
 	isPending: boolean;
-	/** Turns a harness's auto-update on or off for the organization's sessions (org admins). */
-	setAutoUpdate: (agentId: AgentId, enabled: boolean) => Promise<{ error?: string }>;
 }
 
 export function useCloudHarnessVersions(): CloudHarnessVersions {
-	const { t } = useTranslation();
-	const queryClient = useQueryClient();
 	const { cloudEnabled } = useCloudGate();
 	const { client, ready, baseUrl, userId } = useCloudCp(cloudEnabled);
 	const { org } = useCloudOrg(cloudEnabled);
 	const orgId = org?.id ?? "";
 	const enabled = cloudEnabled && ready && orgId !== "";
 	const query = useQuery(cloudHarnessVersionsQueryOptions({ client, baseUrl, userId, orgId, enabled }));
-	const setAutoUpdate = useCallback(async (agentId: AgentId, autoUpdate: boolean): Promise<{ error?: string }> => {
-		const queryKey = cloudHarnessVersionsQueryKey(baseUrl, userId, orgId);
-		try {
+	return { data: query.data, isPending: enabled && query.isPending };
+}
+
+export type CloudAutoUpdateChange = { agentIds: AgentId[]; enabled: boolean };
+
+export interface CloudAutoUpdate {
+	/** The change being saved, also when it started before this page opened. */
+	pending?: CloudAutoUpdateChange;
+	/** The agents the last change did not reach, and the control plane's reason. */
+	failure?: CloudAutoUpdateChange & { reason?: string };
+	change: (change: CloudAutoUpdateChange) => void;
+}
+
+/** Turns auto-update on or off for the organization's sessions (org admins), then reads what the control plane kept. */
+export function useCloudAutoUpdate(): CloudAutoUpdate {
+	const queryClient = useQueryClient();
+	const { cloudEnabled } = useCloudGate();
+	const { client, baseUrl, userId } = useCloudCp(cloudEnabled);
+	const { org } = useCloudOrg(cloudEnabled);
+	const orgId = org?.id ?? "";
+	const mutationKey = ["cloud-harness-auto-update", baseUrl, userId, orgId];
+	const save = useMutation({
+		mutationKey,
+		scope: { id: mutationKey.join(" ") },
+		mutationFn: async ({ agentIds, enabled }: CloudAutoUpdateChange): Promise<CloudAutoUpdate["failure"] | null> => {
+			const results = await Promise.all(agentIds.map((agentId) => client.setOrgHarnessAutoUpdate(orgId, agentId, enabled).then(
+				(entry) => ({ agentId, entry, error: undefined }),
+				(error: unknown) => ({ agentId, entry: undefined, error }),
+			)));
+			const { queryKey, queryFn } = cloudHarnessVersionsQueryOptions({ client, baseUrl, userId, orgId, enabled: true });
 			await queryClient.cancelQueries({ queryKey });
-			const updated = await client.setOrgHarnessAutoUpdate(orgId, agentId, autoUpdate);
-			queryClient.setQueryData<CloudCpHarnessVersionsResponse | null>(queryKey, (current) => current && {
+			queryClient.setQueryData(queryKey, (current) => current && {
 				...current,
-				agents: current.agents.map((entry) => entry.agentId === agentId ? updated : entry),
+				agents: current.agents.map((entry) => results.find((result) => result.agentId === entry.agentId)?.entry ?? entry),
 			});
-			return {};
-		} catch (error) {
-			return { error: error instanceof CloudCpError ? error.message : t("settings.harness.cloud.autoUpdateFailed") };
-		}
-	}, [baseUrl, client, orgId, queryClient, t, userId]);
-	return { data: query.data, isPending: enabled && query.isPending, setAutoUpdate };
+			const fresh = await queryClient.fetchQuery({ queryKey, queryFn, staleTime: 0 }).catch(() => undefined);
+			const failed = results.filter(({ agentId, entry }) => !entry && fresh?.agents.find((candidate) => candidate.agentId === agentId)?.autoUpdate !== enabled);
+			if (failed.length === 0) return null;
+			const { error } = failed[0];
+			return { agentIds: failed.map(({ agentId }) => agentId), enabled, reason: error instanceof CloudCpError ? error.message : undefined };
+		},
+	});
+	const pending = useMutationState({
+		filters: { mutationKey, exact: true, status: "pending" },
+		select: (mutation) => mutation.state.variables as CloudAutoUpdateChange | undefined,
+	}).at(-1);
+	return { pending, failure: save.data ?? undefined, change: save.mutate };
 }
 
 /** The release new Cloud sessions run of one harness. */

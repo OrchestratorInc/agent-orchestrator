@@ -1,4 +1,3 @@
-import { vi } from "vitest";
 import type { CloudHarnessVersions } from "../hooks/useCloudHarnessVersions";
 import type { CloudCpHarnessVersion, CloudCpHarnessVersionsResponse, CloudCpManagedHarness } from "../lib/cloud-cp";
 
@@ -28,6 +27,6 @@ export function cloudHarnessEntry(agentId: CloudCpManagedHarness, options: {
 }
 
 /** What useCloudHarnessVersions returns. */
-export function cloudHarnessVersions(data: CloudCpHarnessVersionsResponse | null | undefined, overrides: Partial<CloudHarnessVersions> = {}): CloudHarnessVersions {
-	return { data, isPending: data === undefined, setAutoUpdate: vi.fn(async () => ({})), ...overrides };
+export function cloudHarnessVersions(data: CloudCpHarnessVersionsResponse | null | undefined): CloudHarnessVersions {
+	return { data, isPending: data === undefined };
 }

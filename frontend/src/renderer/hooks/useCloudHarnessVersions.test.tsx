@@ -1,9 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError, type CloudCpClient } from "../lib/cloud-cp";
 import { cloudHarnessEntry } from "../test/cloud-harness-fixtures";
+import { HarnessSettingsSection } from "../components/settings/HarnessSettingsSection";
+import { TooltipProvider } from "../components/ui/tooltip";
+import { useUiStore } from "../stores/ui-store";
 import { useCloudHarnessVersions } from "./useCloudHarnessVersions";
 
 const scope = vi.hoisted(() => ({ client: {} as Partial<CloudCpClient> }));
@@ -28,7 +31,7 @@ describe("useCloudHarnessVersions", () => {
 		await waitFor(() => expect(older.result.current.data).toBeNull());
 	});
 
-	it("shows the current auto-update setting each time the page opens, and keeps a change over a slower read", async () => {
+	it("shows the current auto-update setting each time the page opens", async () => {
 		const versions = (autoUpdate: boolean) => ({ editable: true, agents: [{ ...cloudHarnessEntry("codex", { current: "0.165.0", editable: true }), autoUpdate }] });
 		const shown = (hook: { result: { current: ReturnType<typeof useCloudHarnessVersions> } }) => hook.result.current.data?.agents[0].autoUpdate;
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -42,15 +45,91 @@ describe("useCloudHarnessVersions", () => {
 		const second = renderHook(() => useCloudHarnessVersions(), { wrapper: shared });
 		await waitFor(() => expect(shown(second)).toBe(false));
 		second.unmount();
+	});
 
-		let finishRead = (_value: ReturnType<typeof versions>) => {};
-		scope.client = {
-			listOrgHarnessVersions: vi.fn(() => new Promise<ReturnType<typeof versions>>((resolve) => { finishRead = resolve; })),
-			setOrgHarnessAutoUpdate: vi.fn(async () => versions(true).agents[0]),
+	describe("Auto-update switch", () => {
+		type Agent = "claude-code" | "codex" | "cursor";
+		let on: Record<Agent, boolean>;
+		let editable: boolean;
+		const entry = (agentId: Agent) => ({ ...cloudHarnessEntry(agentId, { current: "1.0.0", editable: true }), autoUpdate: on[agentId] });
+		const versions = () => ({ editable, agents: (Object.keys(on) as Agent[]).map(entry) });
+		const toggle = () => screen.findByRole("switch", { name: "Update agents automatically" });
+		const open = (put: (agentId: Agent, enabled: boolean) => Promise<void>) => {
+			const setOrgHarnessAutoUpdate = vi.fn(async (_orgId: string, agentId: string, enabled: boolean) => {
+				await put(agentId as Agent, enabled);
+				on[agentId as Agent] = enabled;
+				return entry(agentId as Agent);
+			});
+			const listOrgHarnessVersions = vi.fn(async () => versions());
+			scope.client = { setOrgHarnessAutoUpdate, listOrgHarnessVersions, listUserProviderConnections: vi.fn(async () => ({ providerConnections: [] })) };
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const page = () => render(<QueryClientProvider client={queryClient}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+			return { queryClient, page, setOrgHarnessAutoUpdate, listOrgHarnessVersions };
 		};
-		const third = renderHook(() => useCloudHarnessVersions(), { wrapper: shared });
-		await act(async () => { expect(await third.result.current.setAutoUpdate("codex", true)).toEqual({}); });
-		await act(async () => finishRead(versions(false)));
-		expect(shown(third)).toBe(true);
+		beforeEach(() => {
+			on = { "claude-code": true, codex: true, cursor: true };
+			editable = true;
+			useUiStore.setState({ developerMode: true });
+		});
+		afterEach(() => useUiStore.setState({ developerMode: false }));
+
+		it("stays on, naming the agent, when turning one off fails, and turns only that one off on retry", async () => {
+			let failing = true;
+			const { page, setOrgHarnessAutoUpdate } = open(async (agentId) => {
+				if (failing && agentId === "codex") throw new CloudCpError("Try again later.", { status: 503 });
+			});
+			const { unmount } = page();
+			fireEvent.click(await toggle());
+			expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't change auto-update for Codex. Try again later.");
+			expect(await toggle()).toBeChecked();
+			expect(await toggle()).toHaveAccessibleDescription(expect.stringContaining("On only for Codex."));
+			expect(screen.getByText("1 of 3")).toBeInTheDocument();
+
+			unmount();
+			page();
+			expect(await toggle()).toBeChecked();
+			failing = false;
+			setOrgHarnessAutoUpdate.mockClear();
+			fireEvent.click(await toggle());
+			await waitFor(async () => { expect(await toggle()).not.toBeChecked(); expect(await toggle()).toBeEnabled(); });
+			expect(setOrgHarnessAutoUpdate.mock.calls).toEqual([["org-1", "codex", false]]);
+			expect(on).toEqual({ "claude-code": false, codex: false, cursor: false });
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
+
+		it("keeps a change over a read that began while it was saving, and stays locked when the page reopens", async () => {
+			let finishSave = () => {};
+			const saved = new Promise<void>((resolve) => { finishSave = resolve; });
+			const { page, queryClient, listOrgHarnessVersions } = open(() => saved);
+			const { unmount } = page();
+			fireEvent.click(await toggle());
+			await waitFor(async () => expect(await toggle()).toBeDisabled());
+
+			const stale = versions();
+			let finishRead = (_value: typeof stale) => {};
+			listOrgHarnessVersions.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+			unmount();
+			page();
+			expect(await toggle()).toBeDisabled();
+			expect(await toggle()).not.toBeChecked();
+			await waitFor(() => expect(queryClient.isFetching({ queryKey: ["cloud-harness-versions"] })).toBe(1));
+
+			await act(async () => finishSave());
+			await waitFor(async () => expect(await toggle()).toBeEnabled());
+			await act(async () => finishRead(stale));
+			expect(await toggle()).not.toBeChecked();
+		});
+
+		it("becomes read-only when the person is no longer an admin", async () => {
+			const { page } = open(async () => {
+				editable = false;
+				throw new CloudCpError("Only organization owners and admins can change auto-update.", { status: 403, code: "ORG_ADMIN_REQUIRED" });
+			});
+			page();
+			fireEvent.click(await toggle());
+			await screen.findByRole("alert");
+			expect(await toggle()).toBeDisabled();
+			expect(await toggle()).toBeChecked();
+		});
 	});
 });
