@@ -69,6 +69,10 @@ it.each([
 	expect(button()).toBeEnabled();
 	const newer = await start(second);
 	expect(client.isMutating()).toBe(2);
+	show(first);
+	expect(button()).toBeDisabled();
+	show(second);
+	expect(button()).toBeDisabled();
 
 	if (result === "fails") older.reject(new Error("Late resume failure"));
 	else older.resolve();
