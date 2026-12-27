@@ -153,6 +153,7 @@ describe("usage refresh scope", () => {
 			const cloudActions = useCloudAgentAccountActions();
 			return {
 				refresh: isCloud ? cloudActions.refreshLimits : localActions.refresh,
+				afterLogin: isCloud ? cloudActions.refresh : () => localActions.verifyLogin("op"),
 				data: isCloud ? limits.data : accounts.data,
 			};
 		}, { initialProps: cloud, wrapper: wrapper(client) });
@@ -184,6 +185,23 @@ describe("usage refresh scope", () => {
 		const original = cloud ? [reading] : [local];
 		const empty = cloud ? { agentAccountLimits: [] } : { data: { accounts: [] } };
 		const previous = cloud ? { agentAccountLimits: [reading] } : { data: { accounts: [local] } };
+
+		it(`supersedes a pending ${name} refresh on sign-in after a poll has failed`, async () => {
+			const { result, client } = setup(cloud);
+			const pending = Promise.withResolvers<unknown>();
+			request.mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(empty);
+			await client.refetchQueries({ queryKey: key, exact: true });
+			expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+			const refresh = result.current.refresh();
+			const signal = request.mock.calls[1][1].signal;
+			mocks.login.mockResolvedValueOnce({ data: { status: "complete" } });
+			await result.current.afterLogin();
+			expect(client.getQueryData(key)).toEqual([]);
+			pending.resolve(previous);
+			await refresh;
+			expect(client.getQueryData(key)).toEqual([]);
+			expect(signal.aborted).toBe(true);
+		});
 
 		it.each(["success", "failure"])(`keeps a late ${name} %s in its original scope`, async (outcome) => {
 			const { result, rerender, client } = setup(cloud);

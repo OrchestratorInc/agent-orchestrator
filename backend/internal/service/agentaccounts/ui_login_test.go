@@ -244,6 +244,36 @@ func TestSetupTokenReplacement(t *testing.T) {
 	if token, _ := claude.SetupTokenOf(account.Home); token != replacementFixture {
 		t.Fatal("the replacement was not saved")
 	}
+	store.bindings = map[domain.SessionID]string{"session": account.ID}
+	for i, refresh := range []bool{false, true} {
+		claude.windows = []domain.AgentAccountLimitWindow{{UsedPercent: 91}}
+		svc.read(ctx, account)
+		lookups := 0
+		store.onLookup = func() {
+			lookups++
+			if lookups == 2 {
+				claude.windows = []domain.AgentAccountLimitWindow{{UsedPercent: 7}}
+				fixture := []string{initialFixture, replacementFixture}[i]
+				if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: fixture}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		_, limits, err := svc.SessionLimits(ctx, "session", domain.HarnessClaudeCode, refresh)
+		if !errors.Is(err, ports.ErrAgentAccountChanged) || len(limits.Windows) != 0 {
+			t.Errorf("refresh=%v, usage across replacement = %+v, %v", refresh, limits, err)
+		}
+	}
+	store.onLookup = nil
+	claude.onLimits = func() {
+		if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: replacementFixture}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, limits, err := svc.SessionLimits(ctx, "session", domain.HarnessClaudeCode, true)
+	if err != nil || len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 7 {
+		t.Fatalf("unchanged login = %+v, %v", limits, err)
+	}
 }
 
 // Cancelling a saved account's sign-in again stops its background sign-in

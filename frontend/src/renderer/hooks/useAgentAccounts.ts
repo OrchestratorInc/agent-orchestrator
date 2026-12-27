@@ -196,6 +196,10 @@ export function useAgentAccountActions(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const key = agentAccountsQueryKeyFor(hostId);
 	const setAccounts = (accounts: AgentAccount[]) => queryClient.setQueryData(key, accounts);
+	const reloadAccounts = () => {
+		cancelAccountLimitsRefresh(queryClient, key);
+		return queryClient.invalidateQueries({ queryKey: key });
+	};
 	const afterLogin = (login: AgentAccountLogin) => {
 		if (login.account) cancelAccountLimitsRefresh(queryClient, key);
 		return login;
@@ -212,7 +216,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 			afterLogin(unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request }))),
 		verifyLogin: async (operationId: string) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login/{operationId}/verify", { params: { path: { operationId } } }));
-			if (result.status === "complete") await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			if (result.status === "complete") await reloadAccounts();
 			return result;
 		},
 		cancelLogin: async (operationId: string) => {
@@ -225,7 +229,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 		/** Renames an account and sets its color; an empty color takes the first one no other account of the provider uses. */
 		update: async (accountId: string, change: { name?: string; color?: AgentAccountColor | "" }) => {
 			const updated = unwrap(await client(hostId).PATCH("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } }, body: change }));
-			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			await reloadAccounts();
 			return updated;
 		},
 		replaceApiKey: async (accountId: string, apiKey: string) =>
@@ -238,7 +242,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/reset-credit", {
 				params: { path: { accountId } }, body: { idempotencyKey: crypto.randomUUID() },
 			}));
-			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			await reloadAccounts();
 			return result.outcome;
 		},
 		/** Starts the durable move; the shared interface-transition status shows its progress. */

@@ -683,6 +683,10 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	return r
 }
 
+func (s *Service) setupTokenSupersededLocked(account domain.AgentAccount, r *reading) bool {
+	return r != nil && account.SetupToken() && r.seq <= s.setupTokenReplaced[account.ID]
+}
+
 func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *reading {
 	provider := s.providers[account.Provider]
 	if provider == nil {
@@ -720,6 +724,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 		identity, err = probe.Identity, probe.IdentityErr
 		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
+		r.limitsChanged = errors.Is(probeErr, ports.ErrAgentAccountChanged)
 	} else {
 		identity, err = provider.Identity(ctx, account.Home)
 	}
@@ -781,9 +786,9 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 			}
 		} else {
 			limits, limitsErr = provider.Limits(ctx, account.Home)
+			r.limitsChanged = errors.Is(limitsErr, ports.ErrAgentAccountChanged)
 		}
 		if limitsErr != nil {
-			r.limitsChanged = errors.Is(limitsErr, ports.ErrAgentAccountChanged)
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
 		} else {
@@ -805,7 +810,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		s.mu.Unlock()
 		return r
 	}
-	if account.SetupToken() && r.seq <= s.setupTokenReplaced[account.ID] {
+	if s.setupTokenSupersededLocked(account, r) {
 		s.mu.Unlock()
 		return &reading{limitsChanged: true, limitsErr: ports.ErrAgentAccountChanged.Error()}
 	}
@@ -828,6 +833,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		if prev != nil {
 			r.identity, r.limits = prev.identity, prev.limits
 			r.confirmed, r.confirmedSeq = prev.confirmed, prev.confirmedSeq
+			r.limitsChanged = r.limitsChanged || prev.limitsChanged
 		}
 		switch {
 		case prev != nil && prev.mismatch:
@@ -1829,7 +1835,10 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	if current.ID != account.ID || current.Home != account.Home {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
-	if r != nil && (r.mismatch || r.limitsChanged) {
+	s.mu.Lock()
+	superseded := s.setupTokenSupersededLocked(account, r)
+	s.mu.Unlock()
+	if superseded || (r != nil && (r.mismatch || r.limitsChanged)) {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
 	if r == nil {

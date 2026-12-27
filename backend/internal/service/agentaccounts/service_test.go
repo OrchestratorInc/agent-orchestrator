@@ -42,6 +42,7 @@ func (f *failureSink) count() int {
 // memStore guards its fields with mu: listing accounts can save a color, so a
 // List may write while another reads.
 type memStore struct {
+	onLookup func()
 	mu       sync.Mutex
 	accounts []domain.AgentAccount
 	devices  map[string]domain.AgentAccountLabel
@@ -133,6 +134,9 @@ func (m *memStore) BindSessionAgentAccount(_ context.Context, id domain.SessionI
 	return nil
 }
 func (m *memStore) GetSessionAgentAccount(_ context.Context, id domain.SessionID, _ domain.AgentAccountProvider) (string, bool, error) {
+	if m.onLookup != nil {
+		m.onLookup()
+	}
 	accountID, ok := m.bindings[id]
 	return accountID, ok, nil
 }

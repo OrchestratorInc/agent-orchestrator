@@ -12,7 +12,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
 import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
-import { useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
+import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsQueryKey } from "./useProviderConnections";
 import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
@@ -108,9 +108,13 @@ export function useCloudAgentAccountActions() {
 		}),
 		queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
 	]);
-	const refresh = () => reload(true);
+	const limitsKey = ready ? cloudAgentAccountLimitsQueryKey(baseUrl, userId) : null;
+	const refresh = () => {
+		if (limitsKey) cancelAccountLimitsRefresh(queryClient, limitsKey);
+		return reload(true);
+	};
 	const refreshLimits = useAccountLimitsRefresh(
-		ready ? cloudAgentAccountLimitsQueryKey(baseUrl, userId) : null,
+		limitsKey,
 		async (signal) => {
 			const deadline = new AbortController();
 			const timer = setTimeout(() => deadline.abort(new AoError("CLOUD_LIMITS_REFRESH_TIMEOUT", appI18n.t("settings.agentAccounts.problem.refreshSlow", { provider: "AO Cloud" }))), CLOUD_LIMITS_REFRESH_TIMEOUT_MS);

@@ -229,20 +229,39 @@ func TestAgySessionLimitsKeepTheOriginDuringSwitches(t *testing.T) {
 }
 
 func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
-	provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
-	provider.probe = func(context.Context, string) ports.AgentAccountProbe {
-		result := refreshProbe(0)
-		result.Identity.Email = "a@example.com"
-		result.Limits, result.LimitsErr = nil, ports.ErrAgentAccountChanged
-		return result
-	}
-	store := &memStore{
-		accounts: []domain.AgentAccount{{ID: "a", Provider: domain.AgentAccountProviderAgy, Home: "a", Email: "a@example.com"}},
-		bindings: map[domain.SessionID]string{"session": "a"},
-	}
-	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
-	_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
-	if !errors.Is(err, ports.ErrAgentAccountChanged) || len(limits.Windows) != 0 {
-		t.Fatalf("login conflict: %+v, %v", limits, err)
+	for _, signedIn := range []bool{true, false} {
+		provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+			result := refreshProbe(0)
+			result.Identity = domain.AgentAccountIdentityCheck{SignedIn: signedIn}
+			if signedIn {
+				result.Identity.Email = "a@example.com"
+			}
+			result.Limits, result.LimitsErr = nil, ports.ErrAgentAccountChanged
+			return result
+		}
+		store := &memStore{
+			accounts: []domain.AgentAccount{{ID: "a", Provider: domain.AgentAccountProviderAgy, Home: "a", Email: "a@example.com"}},
+			bindings: map[domain.SessionID]string{"session": "a"},
+		}
+		svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+		_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
+		if !errors.Is(err, ports.ErrAgentAccountChanged) || len(limits.Windows) != 0 {
+			t.Fatalf("login conflict: %+v, %v", limits, err)
+		}
+		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+			return ports.AgentAccountProbe{IdentityErr: context.DeadlineExceeded}
+		}
+		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, ports.ErrAgentAccountChanged) {
+			t.Fatalf("failed probe cleared login conflict: %v", err)
+		}
+		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+			result := refreshProbe(7)
+			result.Identity.Email = "a@example.com"
+			return result
+		}
+		if _, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); err != nil || len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 7 {
+			t.Fatalf("verified login did not recover: %+v, %v", limits, err)
+		}
 	}
 }
