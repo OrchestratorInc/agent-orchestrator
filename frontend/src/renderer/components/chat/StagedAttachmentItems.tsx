@@ -2,13 +2,13 @@ import { useEffect, useRef, type ComponentProps } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
-import { readAttachmentNames } from "../../lib/chat-attachment-names";
+import { attachmentNameLookup } from "../../lib/chat-attachment-names";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { ChatImage, ChatImageAttachmentRow } from "./ChatImage";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
-import { ATTACHMENT_TILE_CLASS, ATTACHMENT_TILE_PILL_CLASS, attachmentName, attachmentPreviewKind, attachmentTypeLabel, attachmentURL, formatAttachmentSize, IMAGE_ATTACHMENT_PATH } from "./messageAttachments";
+import { ATTACHMENT_TILE_CLASS, ATTACHMENT_TILE_PILL_CLASS, attachmentName, attachmentTypeLabel, attachmentURL, formatAttachmentSize, IMAGE_ATTACHMENT_PATH, stagedAttachmentPreviewKind } from "./messageAttachments";
 
 /**
  * The attachments above a user's bubble: one row, capped to the bubble's width,
@@ -83,7 +83,7 @@ export function StagedAttachmentItems({
 }) {
 	if (paths.length === 0) return null;
 	const images = paths.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	const originalNames = readAttachmentNames();
+	const originalName = attachmentNameLookup(sessionId);
 	return (
 		<ChatImageAttachmentRow>
 			<ul aria-label={ariaLabel} className={cn("flex max-w-full flex-wrap gap-2", className)}>
@@ -91,7 +91,7 @@ export function StagedAttachmentItems({
 					<StagedAttachmentItem
 						key={path}
 						path={path}
-						name={originalNames[path] ?? attachmentName(path)}
+						name={originalName(path) ?? attachmentName(path)}
 						imageIndex={images.indexOf(path)}
 						sessionId={sessionId}
 						apiBaseUrl={apiBaseUrl}
@@ -130,7 +130,7 @@ function StagedAttachmentItem({
 	// An image with no preview URL shows as a file chip, but it still can't go.
 	const remove = image ? undefined : onRemove;
 	// The staged copy is named for its MIME type, which can lose the real extension.
-	const previewKind = attachmentPreviewKind(name) ?? attachmentPreviewKind(path);
+	const previewKind = stagedAttachmentPreviewKind(name, path);
 	return image && url ? (
 		<li className="max-w-full">
 			<ChatImage src={url} alt={t("chat.image.numbered", { index: imageIndex + 1 })} onError={local.onError} />

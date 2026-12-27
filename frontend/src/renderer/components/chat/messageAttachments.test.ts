@@ -10,6 +10,7 @@ import {
 	spawnAttachmentPaths,
 	splitInlineImagePaths,
 	stagedAttachmentParts,
+	stagedAttachmentPreviewKind,
 	withAttachmentReferences,
 	withSpawnAttachmentReferences,
 } from "./messageAttachments";
@@ -32,6 +33,13 @@ describe("file chip details", () => {
 });
 
 describe("which files the app can show", () => {
+	it("prefers a recognized staged format to the original filename", () => {
+		expect(stagedAttachmentPreviewKind("configure.ac", "attachment-1.pdf")).toBe("pdf");
+		expect(stagedAttachmentPreviewKind("hello.pyw", "attachment-2.mp4")).toBe("video");
+		expect(stagedAttachmentPreviewKind("notes.docx", "attachment-3.txt")).toBe("text");
+		expect(stagedAttachmentPreviewKind("configure.ac", "attachment-4.bin")).toBe("text");
+	});
+
 	it.each([
 		["text", ["a.txt", "a.md", "a.csv", "a.json", "a.html", "a.scss", "a.c", "a.cpp", "a.h", "A.java", "a.kt", "a.swift", "a.php", ".env", ".env.local", "Dockerfile"]],
 		["pdf", ["a.PDF"]],

@@ -145,13 +145,18 @@ export function textDocumentKind(path: string): TextDocumentKind | undefined {
 }
 
 const TEXT_PREVIEW_PATH = /\.(?:txt|md|mdx|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|jsx|ts|tsx|sql|sh|py|go|rs|diff|patch|csv|tsv)$/i;
-const SOURCE_PREVIEW_PATH = /\.(?:html?|xhtml|scss|sass|less|mjs|cjs|mts|cts|vue|svelte|c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|cs|java|kt|kts|scala|gradle|swift|dart|php|lua|pl|r|bash|zsh|fish|ps1|bat|graphql|proto|tf|env|properties|cfg|jsonc|json5|ndjson|geojson|rst|tex|srt|vtt)$|(?:^|\/)(?:\.env\.[\w.-]+|Dockerfile|Makefile)$/i;
+const SOURCE_PREVIEW_PATH = /\.(?:html?|xhtml|scss|sass|less|mjs|cjs|mts|cts|vue|svelte|c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm|cs|java|kt|kts|scala|gradle|swift|dart|php|pyw|pyx|pxd|pxi|gyp|gypi|xcscheme|xcworkspacedata|puml|plantuml|rbi|vcxproj|slnx|lua|pl|r|bash|zsh|fish|ps1|bat|graphql|proto|tf|env|properties|cfg|jsonc|json5|ndjson|geojson|rst|tex|srt|vtt)$|(?:^|\/)(?:\.env\.[\w.-]+|Dockerfile|Makefile)$/i;
 
 /** How the app can show this file, if it can. HTML shows as source: rendering it needs an isolated origin. */
 export function attachmentPreviewKind(path: string): AttachmentPreviewKind | undefined {
 	const media = fileMediaKind(path);
 	if (media === "video" || media === "pdf" || media === "audio") return media;
-	return officeKind(path) ?? textDocumentKind(path) ?? (TEXT_PREVIEW_PATH.test(path) || SOURCE_PREVIEW_PATH.test(path) ? "text" : undefined);
+	return officeKind(path) ?? textDocumentKind(path) ?? (TEXT_PREVIEW_PATH.test(path) || SOURCE_PREVIEW_PATH.test(path) || attachmentName(path) === "configure.ac" ? "text" : undefined);
+}
+
+export function stagedAttachmentPreviewKind(name: string, path?: string): AttachmentPreviewKind | undefined {
+	const staged = path ? attachmentPreviewKind(path) : undefined;
+	return staged ?? attachmentPreviewKind(name);
 }
 
 const SECRET_FILE = /\.env$|(?:^|\/)(?:\.env|credentials|secrets?)\.[^/]+$/i;

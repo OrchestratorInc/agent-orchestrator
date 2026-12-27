@@ -11,7 +11,7 @@ import { useMediaGalleryItem } from "../MediaViewer";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { AttachmentReader, readTextPrefix, TEXT_PREVIEW_BYTES } from "./AttachmentFilePreview";
-import { attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize, showsContentsOnTile } from "./messageAttachments";
+import { type AttachmentPreviewKind, attachmentPreviewKind, attachmentTypeLabel, formatAttachmentSize, showsContentsOnTile } from "./messageAttachments";
 
 const PdfPreview = lazy(() => import("../PdfPreview").then((module) => ({ default: module.PdfPreview })));
 
@@ -67,13 +67,14 @@ function useFileObjectUrl(file: File | undefined): string | undefined {
 
 /** What the composer's reader shows: the staged copy when there is one, else the picked file. */
 export interface ComposerFileSource {
+	kind: AttachmentPreviewKind | undefined;
 	name: string;
 	file?: File;
 	url?: string;
 }
 
 function openAttachedFile(source: ComposerFileSource, onOpenFile?: (source: ComposerFileSource) => void): (() => void) | undefined {
-	if (!onOpenFile || !(source.file || source.url) || !attachmentPreviewKind(source.name)) return undefined;
+	if (!onOpenFile || !(source.file || source.url) || !source.kind) return undefined;
 	return () => onOpenFile(source);
 }
 
@@ -81,7 +82,7 @@ function openAttachedFile(source: ComposerFileSource, onOpenFile?: (source: Comp
 export function ComposerFileReader({ source, onClose }: { source: ComposerFileSource; onClose: () => void }) {
 	const localUrl = useFileObjectUrl(source.url ? undefined : source.file);
 	const src = source.url ?? localUrl;
-	const kind = attachmentPreviewKind(source.name);
+	const { kind } = source;
 	return src && kind ? <AttachmentReader kind={kind} src={src} name={source.name} onOpenChange={(open) => { if (!open) onClose(); }} /> : null;
 }
 
@@ -104,6 +105,7 @@ export function ComposerAttachmentTile({
 	imageSrc,
 	file,
 	mediaUrl,
+	previewKind,
 	removeLabel,
 	removeDisabled,
 	removeBusy,
@@ -118,6 +120,7 @@ export function ComposerAttachmentTile({
 	file?: File;
 	/** The staged copy's URL (videos, PDFs and text files), used when the picked file is gone. */
 	mediaUrl?: string;
+	previewKind: AttachmentPreviewKind | undefined;
 	removeLabel: string;
 	removeDisabled?: boolean;
 	removeBusy?: boolean;
@@ -126,7 +129,6 @@ export function ComposerAttachmentTile({
 	onOpenFile?: (source: ComposerFileSource) => void;
 }) {
 	const remove = <ComposerTileRemove label={removeLabel} disabled={removeDisabled} busy={removeBusy} onRemove={onRemove} />;
-	const previewKind = attachmentPreviewKind(name);
 	const previewsLocally = Boolean(file) && !imageSrc && (previewKind === "video" || previewKind === "pdf");
 	const localUrl = useFileObjectUrl(previewsLocally ? file : undefined);
 	// The picked file wins while it is in memory, even before its object URL exists; the staged copy is for after.
@@ -137,7 +139,7 @@ export function ComposerAttachmentTile({
 	// so the tile (and its remove control) is not swapped out for a file card and back.
 	if (previewKind === "video" && (src || previewsLocally)) return <VideoTile src={src} name={name} details={details}>{remove}</VideoTile>;
 	return (
-		<FileCard name={name} bytes={bytes} onOpen={openAttachedFile({ name, file, url: mediaUrl }, onOpenFile)}>
+		<FileCard name={name} bytes={bytes} onOpen={openAttachedFile({ name, file, url: mediaUrl, kind: previewKind }, onOpenFile)}>
 			{previewKind === "pdf" && src && showsContentsOnTile(name) ? <PdfThumbnail key={src} src={src} name={name} /> : null}
 			{previewKind === "text" && showsContentsOnTile(name) ? <TextThumbnail file={file} url={mediaUrl} /> : null}
 			{remove}
@@ -362,9 +364,10 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
  * card for any other file, so nothing changes size when the file lands.
  */
 export function ComposerPendingTile({ name, mimeType, file, statusLabel, cancelLabel, onCancel, onOpenFile }: { name: string; mimeType: string; file?: File; statusLabel: string; cancelLabel: string; onCancel: () => void; onOpenFile?: (source: ComposerFileSource) => void }) {
-	const onOpen = openAttachedFile({ name, file }, onOpenFile);
+	const kind = attachmentPreviewKind(name);
+	const onOpen = openAttachedFile({ name, file, kind }, onOpenFile);
 	const cancel = <ComposerTileRemove label={cancelLabel} onRemove={onCancel} />;
-	if (isSupportedImageAttachment(mimeType) || attachmentPreviewKind(name) === "video") {
+	if (isSupportedImageAttachment(mimeType) || kind === "video") {
 		return (
 			<li role="status" aria-label={statusLabel} className={cn(TILE_CLASS, "size-14")}>
 				<span aria-hidden="true" className={cn(SQUARE_CLASS, "block bg-surface motion-safe:animate-pulse")} />

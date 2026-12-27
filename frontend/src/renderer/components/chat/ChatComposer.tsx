@@ -176,7 +176,7 @@ import {
 	type ChatSessionDraft,
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
-import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
+import { attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, stagedAttachmentPreviewKind, withAttachmentReferences } from "./messageAttachments";
 import { CanvasCommentTile, ComposerArtifactTile, ComposerAttachmentTile, ComposerPendingTile, ComposerFileReader, type ComposerFileSource, ComposerTileRemove } from "./ComposerAttachmentTile";
 import { MediaGalleryProvider } from "../MediaViewer";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
@@ -1823,9 +1823,10 @@ export const ChatComposer = memo(function ChatComposer({
 			const preview = file.dataUrl ?? (path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && IMAGE_ATTACHMENT_PATH.test(path)
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined);
 			// A file the app can show previews from the staged copy once the picked file is gone.
-			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && (attachmentPreviewKind(file.name) ?? attachmentPreviewKind(path))
+			const previewKind = stagedAttachmentPreviewKind(file.name, path);
+			const mediaUrl = path && previewSessionId && !isCloudAttachmentReference(path) && assetOrigin !== undefined && previewKind
 				? attachmentURL(assetOrigin, previewSessionId, path) : undefined;
-			return { file, path, preview, mediaUrl };
+			return { file, path, preview, mediaUrl, previewKind };
 		}),
 		[assetOrigin, fileAttachments.attachments, stripConcealed, previewSessionId, visibleRetainedAttachments],
 	);
@@ -4471,7 +4472,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{(staged && !stripConcealed) || pendingAttachments.length > 0 || artifactPreviews.length > 0 ? (
 							<MediaGalleryProvider>
 								<ul className="contents" aria-label="Attached files">
-								{stripAttachments.map(({ file, path, preview, mediaUrl }) => {
+								{stripAttachments.map(({ file, path, preview, mediaUrl, previewKind }) => {
 									const bytes = "bytes" in file ? file.bytes : undefined;
 									const removeLabel = `Remove ${file.name}`;
 									const removeDisabled = controlsDisabled || queuedEditRecovery || draftMutationPending;
@@ -4503,6 +4504,7 @@ export const ChatComposer = memo(function ChatComposer({
 											imageSrc={preview}
 											file={"file" in file ? file.file : undefined}
 											mediaUrl={mediaUrl}
+											previewKind={previewKind}
 											removeLabel={removeLabel}
 											removeDisabled={removeDisabled}
 											removeBusy={removeBusy}

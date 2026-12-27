@@ -25,7 +25,7 @@ import type { ConversationContentSummary, ConversationMessage } from "../../type
 import { useTranslation } from "react-i18next";
 import { attachmentName, attachmentURL, IMAGE_ATTACHMENT_PATH, labelInlineImages, stagedAttachmentParts } from "./messageAttachments";
 import { ChatImageDialog } from "./ChatImage";
-import { readAttachmentNames } from "../../lib/chat-attachment-names";
+import { attachmentNameLookup } from "../../lib/chat-attachment-names";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { withoutAnnotationPlaceholder } from "./ChatTimelineItems";
@@ -198,11 +198,11 @@ function QueuedMessageRowContent({
 		? { body: message.text, attachments: [] as string[] }
 		: stagedAttachmentParts(withoutAnnotationPlaceholder(message.text, references.length));
 	const images = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	const originalNames = readAttachmentNames();
+	const originalName = attachmentNameLookup(attachmentSource?.sessionId);
 	const imageLabel = (index: number) => t("chat.image.numbered", { index });
-	const imageName = (path: string) => originalNames[path] ?? imageLabel(images.indexOf(path) + 1);
+	const imageName = (path: string) => originalName(path) ?? imageLabel(images.indexOf(path) + 1);
 	const fileNames = [
-		...attachments.filter((path) => !images.includes(path)).map((path) => originalNames[path] ?? attachmentName(path)),
+		...attachments.filter((path) => !images.includes(path)).map((path) => originalName(path) ?? attachmentName(path)),
 		...(message.cloudAttachments ?? []).map((attachment) => attachment.fileName),
 	];
 	const typed = labelInlineImages(body, images, imageLabel);
