@@ -58,6 +58,17 @@ func (a *artifactTurns) end(turn *artifactTurn) {
 	delete(a.open, turn)
 }
 
+// endMain drops a main turn whose controller stopped before it finished.
+func (a *artifactTurns) endMain() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for turn := range a.open {
+		if !turn.side {
+			delete(a.open, turn)
+		}
+	}
+}
+
 // claim gives paths to a side turn, taking them back from a main turn that ended first.
 func (a *artifactTurns) claim(ctx context.Context, turn *artifactTurn, paths []string) error {
 	a.mu.Lock()
