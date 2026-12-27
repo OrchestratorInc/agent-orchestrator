@@ -7,7 +7,7 @@ description: Use when a task changes, fixes, tests, records or opens a pull requ
 
 If a person could see or feel the difference: build it locally, prove it on iOS and Android with demo data, show them, and open the pull request only after they say yes.
 
-Scripts are in this folder. Run them with `bash`, from anywhere in the checkout; each prints its usage with `help`. Set `S=.agents/skills/mobile-dev/scripts`, and `R` to the git remote for `OrchestratorInc/agent-orchestrator` (`git remote -v`; it may still show the older `Untrivial-ai` name).
+Scripts are in this folder. Run them with `bash`, from anywhere in the checkout; each prints its usage with `help`. Set `S="$(git rev-parse --show-toplevel)/.agents/skills/mobile-dev/scripts"`, and `R` to the git remote for `OrchestratorInc/agent-orchestrator` (`git remote -v`; it may still show the older `Untrivial-ai` name).
 
 ## First: can anyone see or feel it?
 
@@ -19,7 +19,7 @@ Scripts are in this folder. Run them with `bash`, from anywhere in the checkout;
 
 1. **Agree on the change.** For a bug, reproduce it and find the root cause first. For UI, read `DESIGN.md`, `packages/mobile/lib/tokens.ts` and nearby screens; each platform should feel native. If the request conflicts with `DESIGN.md` or an existing rule in the code, tell the person before building.
 2. **Pick devices** (next section).
-3. **Start the demo lab:** `bash $S/lab.sh start`, then add chats with `lab.sh chat`. After installing a build, pair it with `lab.sh connect ios|android <agent-device command>`.
+3. **Start the demo lab:** `bash "$S"/lab.sh start`, then add chats with `lab.sh chat`. After installing a build, pair it with `lab.sh connect ios|android <agent-device command>`.
 4. **Capture "before"** from the merge base.
 5. **Build the change and test it.** Go through the feature, then the cases that fit from [edge-cases.md](references/edge-cases.md). Run `npm run typecheck` and `npm test` in `packages/mobile`.
 6. **Capture "after"** with the same chat, screen and theme.
@@ -37,12 +37,27 @@ Run `ao device status`. Test one iOS and one Android device, taking the first th
 | 2 | A connected phone that `ao device status` lists | Same |
 | 3 | A connected phone that isn't listed: the person tests by hand | Same |
 
+- `DEVICES_DISABLED`: first ask the person to open this session's **Device tab** and press **Set up tools**. They can then watch and tap the same device you use.
 - Nothing installed for a platform: ask the person to connect their phone by cable, with the steps in [connected-phones.md](references/connected-phones.md). Offer installing a simulator or emulator as the other choice; it is many GB, so wait for their answer.
-- `ao` missing, or devices turned off: tell the person how to turn them on (`ao device setup`, or the Device tab). Without Orchestrator, use the same scripts with a simulator or emulator the person starts.
+- No Orchestrator: use the same scripts with a simulator or emulator the person starts.
 - Nothing for one platform: carry on with the other and write "Not tested on <platform>" in the pull request. iOS builds need a Mac.
 - Nothing for either: keep working on the code and tests, tell the person you can't show them the change, and wait. Open a pull request without captures only if they choose that after being told.
 - While you wait for a device, carry on with the code. Reproduce the bug and capture "before" once one is ready.
 - A person's own phone is theirs: install, open or record on it only after they say so for this task.
+
+Tell the person once that they can follow along in the Device tab.
+
+## While editing
+
+Use a debug app with your own dev server, so changes show up in seconds. From `packages/mobile`:
+
+```bash
+ao device install --platform ios                                # reuses the debug app another session built
+npx expo start --localhost --port 8090                          # a free port of your own, left running
+ao device launch aoagents.ao --platform ios --dev-server 8090   # Android: aoagents.dev
+```
+
+`NO_SAVED_BUILD` means nobody has built this native code yet. Run `bash "$S"/swap-build.sh debug ios` (or `android`; 3 to 12 min) right after that answer, then `ao device install` with the path it prints, which saves it for the project's other sessions. Don't install a debug app from a folder `swap-build.sh native android` has used: it has the test app's id. To pair it on Android, put `AO_MOBILE_APP=aoagents.dev` before `lab.sh connect`.
 
 ## Proof for each kind of change
 
@@ -52,18 +67,18 @@ Run `ao device status`. Test one iOS and one Android device, taking the first th
 | Flow, gesture, animation, keyboard, timing | Video |
 
 ```bash
-bash $S/swap-build.sh native ios                                # once per native version, 3 to 12 min
-bash $S/swap-build.sh js ios "$(git merge-base HEAD $R/main)" /tmp/before.app
-bash $S/swap-build.sh js ios . /tmp/after.app
+bash "$S"/swap-build.sh native ios                                # once per native version, 3 to 12 min
+bash "$S"/swap-build.sh js ios "$(git merge-base HEAD $R/main)" /tmp/before.app
+bash "$S"/swap-build.sh js ios . /tmp/after.app
 ao device install /tmp/before.app --platform ios
-bash $S/lab.sh connect ios <agent-device command>
-bash $S/record.sh start ios <device id> /tmp/before-ios.mp4
-bash $S/lab.sh open <agent-device command> "Plan the week"      # then tap through the flow
-bash $S/record.sh stop /tmp/before-ios.mp4
-bash $S/pr-media.sh pair /tmp/before-ios.mp4 /tmp/after-ios.mp4 /tmp/ios.mp4
+bash "$S"/lab.sh connect ios <agent-device command>
+bash "$S"/record.sh start ios <device id> /tmp/before-ios.mp4
+bash "$S"/lab.sh open <agent-device command> "Plan the week"      # then tap through the flow
+bash "$S"/record.sh stop /tmp/before-ios.mp4
+bash "$S"/pr-media.sh pair /tmp/before-ios.mp4 /tmp/after-ios.mp4 /tmp/ios.mp4
 ```
 
-Android is the same with `android` and `.apk`. Use a debug build with Metro while editing, and these release builds for recording: debug builds stutter. Installing "after" over "before" keeps the pairing. If the native code changed, build each side natively.
+Android is the same with `android` and `.apk`. Record these release builds, not the debug app, which stutters. Installing "after" over "before" keeps the pairing. If the native code changed, build each side natively.
 
 Watch every recording yourself before showing it. Look at frames, not only the final screen. For something small or quick, cut and zoom each side to the same moment with `pr-media.sh clip` before pairing them, and show a slowed copy with `pr-media.sh slow`.
 

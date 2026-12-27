@@ -8,6 +8,7 @@ One native release build, any version of the JavaScript inside it.
   swap-build.sh native ios|android          reuse or make the release build for this native code (3 to 12 min)
   swap-build.sh native ios|android PATH     keep a release .app or .apk you already have
   swap-build.sh js ios|android REF OUT      put REF's JavaScript into it; REF is a git ref, or . for this checkout
+  swap-build.sh debug ios|android           a debug app for your own dev server; prints its path in this checkout
 
 Before and after for a pull request:
 
@@ -87,6 +88,29 @@ native() {
 	echo "$out"
 }
 
+debug() {
+	local platform=$1 log="$cache/debug-$1.log" built out="$mobile/$1/debug-app.$(extension "$1")"
+	mkdir -p "$cache"
+	cd "$mobile"
+	: >"$log"
+	echo "Building $platform. Log: $log" >&2
+	EXPO_NO_GIT_STATUS=1 logged "$log" npx expo prebuild --platform "$platform" --clean
+	if [ "$platform" = ios ]; then
+		logged "$log" xcodebuild -workspace ios/Orchestrator.xcworkspace -scheme Orchestrator -configuration Debug \
+			-sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build \
+			ARCHS="$(uname -m)" CODE_SIGN_IDENTITY=- -quiet
+		built=ios/build/Build/Products/Debug-iphonesimulator/Orchestrator.app
+	else
+		logged "$log" android/gradlew -p android :app:assembleDebug \
+			-PreactNativeArchitectures="$([ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64)" \
+			-Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1536m" --max-workers=4 -q
+		built=android/app/build/outputs/apk/debug/app-debug.apk
+	fi
+	mv "$built" "$out"
+	rm -rf ios/build android/build android/app/build android/app/.cxx
+	echo "$out"
+}
+
 source_tree() {
 	if [ "$1" = . ]; then echo "$mobile"; return; fi
 	local sha tree
@@ -153,5 +177,6 @@ platform=${2:-}
 case "${1:-}:$platform" in
 	native:ios | native:android) native "$platform" "${3:-}" ;;
 	js:ios | js:android) [ $# -eq 4 ] || { usage >&2; exit 2; }; js "$platform" "$3" "$4" ;;
+	debug:ios | debug:android) debug "$platform" ;;
 	*) usage; [ "${1:-}" = help ] || exit 2 ;;
 esac

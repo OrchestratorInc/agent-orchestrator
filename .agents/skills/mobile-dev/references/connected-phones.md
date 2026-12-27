@@ -24,7 +24,7 @@ Give the person only the steps for their phone, then wait for them to say it's c
 
 Run `ao device status` again.
 
-- **The phone is listed:** ask to use it. After a yes, open it with `ao device open --device "<id>"` and test it like an emulator. If that answers `PHONE_NOT_PICKED`, ask them to pick the phone in this session's Device tab, then run it again. This applies to iPhones as soon as Orchestrator lists them.
+- **The phone is listed:** ask the person to pick it in this session's Device tab. Then run `ao device open --platform android` and test it like an emulator. `PHONE_NOT_PICKED` means they haven't picked it yet. iPhones work the same way once Orchestrator lists them.
 - **It isn't listed:** you build and install, they test. Give a numbered checklist of five to ten steps, each with what they should see.
 
 ## Install a separate test app
