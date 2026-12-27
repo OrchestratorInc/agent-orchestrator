@@ -7803,6 +7803,7 @@
 	"projectBots.objectives.tooLong": "목표가 너무 깁니다. 계속하려면 줄여 주세요.",
 	"projectBots.create.cloneFromUrl": "URL에서 복제",
 	"projectBots.create.addFromGitHub": "GitHub에서 추가",
+	"projectBots.create.githubListFailed": "이 컴퓨터에서 GitHub 저장소를 불러오지 못했습니다.",
 	"projectBots.create.changeFolder": "폴더 변경",
 	"projectBots.create.filterRepos": "저장소 필터",
 	"projectBots.create.noReposMatch": "“{{query}}”와 일치하는 저장소가 없습니다.",

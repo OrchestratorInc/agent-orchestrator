@@ -7783,6 +7783,7 @@
 	"projectBots.objectives.tooLong": "Bu hedef çok uzun. Devam etmek için kısaltın.",
 	"projectBots.create.cloneFromUrl": "URL'den klonla",
 	"projectBots.create.addFromGitHub": "GitHub’dan ekle",
+	"projectBots.create.githubListFailed": "Bu makinedeki GitHub depoları listelenemedi.",
 	"projectBots.create.changeFolder": "Klasörü değiştir",
 	"projectBots.create.filterRepos": "Depoları filtrele",
 	"projectBots.create.noReposMatch": "“{{query}}” ile eşleşen depo yok.",

@@ -7785,6 +7785,7 @@
 	"projectBots.objectives.tooLong": "此目标过长。请缩短后继续。",
 	"projectBots.create.cloneFromUrl": "从 URL 克隆",
 	"projectBots.create.addFromGitHub": "从 GitHub 添加",
+	"projectBots.create.githubListFailed": "无法列出此机器上的 GitHub 仓库。",
 	"projectBots.create.changeFolder": "更改文件夹",
 	"projectBots.create.filterRepos": "筛选仓库",
 	"projectBots.create.noReposMatch": "没有与“{{query}}”匹配的仓库。",

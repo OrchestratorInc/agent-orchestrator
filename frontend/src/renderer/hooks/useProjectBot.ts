@@ -336,7 +336,12 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 		};
 		// The first repository to join a project with none becomes its main one, so until then they go one at a time.
 		let hasMain = attached.length > 0;
-		while (!hasMain && missing.length) hasMain = await add(missing.shift()!);
+		const grantedWanted = missing.some((repo) => repo.id);
+		while (!hasMain && missing.length && (!grantedWanted || missing[0]!.id)) hasMain = await add(missing.shift()!);
+		// Every granted one failed: one the App can't reach must not become main in its place.
+		if (!hasMain && grantedWanted) {
+			for (const { url } of missing.splice(0)) failures.push({ repo: url, error: new AoError("CLOUD_REPO_WAITING_FOR_MAIN", `${url} wasn't added: a repository the Orchestrator GitHub App can access has to join first.`) });
+		}
 		await Promise.all(missing.map(add));
 		failures.sort((a, b) => paths.indexOf(a.repo) - paths.indexOf(b.repo));
 		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });

@@ -8081,6 +8081,7 @@
 	"projectBots.objectives.tooLong": "Este objetivo es demasiado largo. Acórtalo para continuar.",
 	"projectBots.create.cloneFromUrl": "Clonar desde URL",
 	"projectBots.create.addFromGitHub": "Añadir desde GitHub",
+	"projectBots.create.githubListFailed": "No se pudieron listar los repositorios de GitHub en esta máquina.",
 	"projectBots.create.changeFolder": "Cambiar carpeta",
 	"projectBots.create.filterRepos": "Filtrar repos",
 	"projectBots.create.noReposMatch": "Ningún repo coincide con «{{query}}».",

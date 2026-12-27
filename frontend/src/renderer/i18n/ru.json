@@ -8351,6 +8351,7 @@
 	"projectBots.objectives.tooLong": "Цель слишком длинная. Сократите её, чтобы продолжить.",
 	"projectBots.create.cloneFromUrl": "Клонировать по URL",
 	"projectBots.create.addFromGitHub": "Добавить с GitHub",
+	"projectBots.create.githubListFailed": "Не удалось получить список репозиториев GitHub на этой машине.",
 	"projectBots.create.changeFolder": "Изменить папку",
 	"projectBots.create.filterRepos": "Фильтр репозиториев",
 	"projectBots.create.noReposMatch": "Нет репозиториев, подходящих под «{{query}}».",

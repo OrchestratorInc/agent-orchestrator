@@ -288,6 +288,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		checkSeq.current[path] = seq;
 		const epoch = machineEpoch.current;
 		const current = () => checkSeq.current[path] === seq && machine.current === hostId && machineEpoch.current === epoch;
+		setNested(({ [path]: _cleared, ...rest }) => rest);
 		void checkRepo(path, hostId).then(
 			() => {
 				if (!current()) return;
@@ -331,8 +332,16 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		if (on) {
 			const name = repositoryNameFromGitUrl(repoUrl);
 			if (!name) return;
+			const now = latest.current;
+			const picked = now.localPicked ?? localPicked;
+			const existing = now.added?.find((repo) => repo.clone && sameRepository(repo.clone.url, repoUrl));
+			if (existing) {
+				setUrlError(undefined);
+				update({ localPicked: picked.includes(existing.key) ? picked : [...picked, existing.key] });
+				return;
+			}
 			// Two repositories of one name would clone into the same folder: the second is cloned from its URL into another.
-			if (latest.current.added?.some((repo) => repo.clone && repo.name === name && repo.clone.parent === cloneParent)) {
+			if (now.added?.some((repo) => repo.clone && picked.includes(repo.key) && repo.name === name && repo.clone.parent === cloneParent)) {
 				setUrlError(t("createProject.cloneDestinationConflict", { path: joinCloneDestination(cloneParent, name) }));
 				return;
 			}
@@ -826,6 +835,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						{!cloud && !adding ? githubFailures.map((account) => (
 							<p key={account.login} className="mb-1 px-3 text-xs text-muted-foreground" data-github-account-failed="">{`${account.login}: ${account.error}`}</p>
 						)) : null}
+						{!cloud && !adding && github.isError ? <p className="mb-1 px-3 text-xs text-muted-foreground" data-github-list-failed="">{t("projectBots.create.githubListFailed")}</p> : null}
 						{long ? (
 							<div className="mb-1 flex h-9 items-center gap-2 rounded-lg bg-interactive-hover px-3">
 								<Search aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />

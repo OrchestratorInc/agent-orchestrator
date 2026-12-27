@@ -7803,6 +7803,7 @@
 	"projectBots.objectives.tooLong": "この目標は長すぎます。続けるには短くしてください。",
 	"projectBots.create.cloneFromUrl": "URL からクローン",
 	"projectBots.create.addFromGitHub": "GitHub から追加",
+	"projectBots.create.githubListFailed": "このマシンの GitHub リポジトリを一覧できませんでした。",
 	"projectBots.create.changeFolder": "フォルダーを変更",
 	"projectBots.create.filterRepos": "リポジトリを絞り込む",
 	"projectBots.create.noReposMatch": "「{{query}}」に一致するリポジトリはありません。",

@@ -119,22 +119,28 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 				if (done.length) void save(done).catch(setSetUpError);
 			}}
 		/>
-	) : setUpError ? (
-		<p role="alert" className="whitespace-pre-line text-sm text-error">{apiErrorMessage(setUpError, t("bots.repos.addFailed"))}</p>
-	) : nested[0] ? (
-		<NestedReposOffer
-			key={nested[0].folder}
-			folder={nested[0].folder}
-			repos={nested[0].repos}
-			disabled={addingNested}
-			onAdd={(inside) => {
-				setAddingNested(true);
-				void addFoldersKeepingOffers(inside, nested.slice(1)).catch(setSetUpError).finally(() => setAddingNested(false));
-			}}
-			onDismiss={() => setNested((current) => current.slice(1))}
-		/>
+	) : setUpError || nested[0] ? (
+		<div className="flex flex-col gap-2">
+			{setUpError ? <p role="alert" className="whitespace-pre-line text-sm text-error">{apiErrorMessage(setUpError, t("bots.repos.addFailed"))}</p> : null}
+			{nested[0] ? (
+				<NestedReposOffer
+					key={nested[0].folder}
+					folder={nested[0].folder}
+					repos={nested[0].repos}
+					disabled={addingNested}
+					onAdd={(inside) => {
+						setAddingNested(true);
+						void addFoldersKeepingOffers(inside, nested.slice(1)).catch(setSetUpError).finally(() => setAddingNested(false));
+					}}
+					onDismiss={() => {
+						setSetUpError(undefined);
+						setNested((current) => current.slice(1));
+					}}
+				/>
+			) : null}
+		</div>
 	) : null;
-	return { add, addFolders, settingUp: Boolean(toSetUp), element };
+	return { add, addFolders, settingUp: Boolean(toSetUp) || addingNested, element };
 }
 
 /**

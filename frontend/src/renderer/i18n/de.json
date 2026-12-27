@@ -7803,6 +7803,7 @@
 	"projectBots.objectives.tooLong": "Dieses Ziel ist zu lang. Kürze es, um fortzufahren.",
 	"projectBots.create.cloneFromUrl": "Von URL klonen",
 	"projectBots.create.addFromGitHub": "Von GitHub hinzufügen",
+	"projectBots.create.githubListFailed": "GitHub-Repositorys auf diesem Rechner konnten nicht aufgelistet werden.",
 	"projectBots.create.changeFolder": "Ordner ändern",
 	"projectBots.create.filterRepos": "Repos filtern",
 	"projectBots.create.noReposMatch": "Keine Repos passen zu „{{query}}“.",

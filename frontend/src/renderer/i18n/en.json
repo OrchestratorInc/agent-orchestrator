@@ -7724,6 +7724,7 @@
 	"projectBots.objectives.tooLong": "This objective is too long. Shorten it to continue.",
 	"projectBots.create.cloneFromUrl": "Clone from URL",
 	"projectBots.create.addFromGitHub": "Add from GitHub",
+	"projectBots.create.githubListFailed": "Couldn't list GitHub repositories on this machine.",
 	"projectBots.create.changeFolder": "Change folder",
 	"projectBots.create.filterRepos": "Filter repos",
 	"projectBots.create.noReposMatch": "No repos match “{{query}}”.",
