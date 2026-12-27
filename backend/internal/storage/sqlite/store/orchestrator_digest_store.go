@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // CreateOrchestratorDigestItem queues one digest line; false when its report is already queued.
@@ -195,6 +196,17 @@ func (s *Store) WakeTurnUser(ctx context.Context, turnID string) (endedIn string
 		said = append(said, texts...)
 	}
 	return endedIn, joined, said, nil
+}
+
+// TurnFromSubagent reports whether a turn brought an orchestrator its own subagents' results.
+func (s *Store) TurnFromSubagent(ctx context.Context, turnID string) (bool, error) {
+	var from bool
+	err := s.readDB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM conversation_messages
+		WHERE turn_id = ? AND role = 'user' AND origin = 'automation' AND authored_by_user = 0 AND instr(text, ?) > 0)`, turnID, orchestratorv2.SubagentNote).Scan(&from)
+	if err != nil {
+		return false, errors.Errorf("read what started turn %s: %w", turnID, err)
+	}
+	return from, nil
 }
 
 // OpenQuestionText is everything a turn's question cards the user has not answered say: questions, context and options.

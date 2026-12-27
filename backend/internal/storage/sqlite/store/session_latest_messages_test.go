@@ -8,6 +8,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // A chat row's line is the person's prompt until the agent replies, then the
@@ -203,6 +204,16 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	expect("start of a tag", "Should I merge now?")
 	say("7", "ote] All green.")
 	expect("bracketed text that is no tag", "[note] All green.")
+	at = at.Add(time.Minute)
+	results := domain.ConversationMessage{ID: "sub", Text: "Why you woke: Research finished.\n\n" + orchestratorv2.SubagentNote, Origin: domain.MessageOriginAutomation}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", results, "turn-sub", at); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"turn-sub": true, "turn-wake-6": false} {
+		if got, err := s.TurnFromSubagent(ctx, id); err != nil || got != want {
+			t.Fatalf("TurnFromSubagent(%s) = %v, %v; want %v", id, got, err, want)
+		}
+	}
 	turn("8", domain.MessageOriginHuman, "[silent](https://x.dev) is documented.")
 	expect("a link that reads like a tag", "[silent](https://x.dev) is documented.")
 }

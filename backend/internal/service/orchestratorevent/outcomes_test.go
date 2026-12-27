@@ -40,6 +40,8 @@ type outcomeRig struct {
 	turnState *domain.TurnState
 	// questions are the cards turns left unanswered, by turn id.
 	questions map[string]string
+	// subagentTurns are the turns that brought a subagent's results.
+	subagentTurns map[string]bool
 	// recordErr fails the next chat message.
 	recordErr error
 }
@@ -52,6 +54,11 @@ type replyStore struct {
 	users     map[string][]string
 	resent    map[string]string
 	open      map[string]string
+	subagents map[string]bool
+}
+
+func (s replyStore) TurnFromSubagent(_ context.Context, turnID string) (bool, error) {
+	return s.subagents[turnID], nil
 }
 
 func (s replyStore) OpenQuestionText(_ context.Context, turnID string) (string, error) {
@@ -75,12 +82,12 @@ func (s replyStore) WakeTurnUser(_ context.Context, turnID string) (string, bool
 
 func newOutcomeRig(t *testing.T) *outcomeRig {
 	t.Helper()
-	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, resent: map[string]string{}, questions: map[string]string{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
+	r := &outcomeRig{flow: newFlow(t), replies: map[string]string{}, users: map[string][]string{}, resent: map[string]string{}, questions: map[string]string{}, subagentTurns: map[string]bool{}, turnOver: new(bool), turnState: new(domain.TurnState), wants: domain.DefaultOrchestratorNotifications()}
 	// The digest tests run with the user's digest on; digest_off_test.go covers it off.
 	r.editConfig(func(c *domain.ProjectConfig) { c.Digest.Enabled = true })
 	r.o = NewOutcomes(OutcomeDeps{
 		ArtifactDir: func(id domain.SessionID) string { return filepath.Join(r.artifacts, string(id)) },
-		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users, resent: r.resent, open: r.questions}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
+		Store:       replyStore{OutcomeStore: r.store, replies: r.replies, turnOver: r.turnOver, turnState: r.turnState, users: r.users, resent: r.resent, open: r.questions, subagents: r.subagentTurns}, Mode: func(context.Context) domain.OrchestratorMode { return r.mode },
 		Record: func(_ context.Context, _ domain.SessionID, msg domain.OrchestratorMessage) error {
 			if err := r.recordErr; err != nil {
 				r.recordErr = nil
@@ -507,13 +514,10 @@ func TestDigestReplyOutsideAWakeEndsAtOnce(t *testing.T) {
 	}
 
 	early.setPaused(true)
+	early.subagentTurns["turn-sub"] = true
 	replied(early, "turn-sub", "[digest] Use Decimal for money.")
-	w.TurnID, w.TriggerKind = "turn-sub", domain.WakeTriggerSubagent
-	if _, err := early.o.endWake(early.ctx, w, "[digest] Use Decimal for money.", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := early.o.releaseHeld(early.ctx, early.now); err != nil || len(early.shown) != 2 || len(early.o.held) != 0 {
-		t.Fatalf("chat %+v held %+v, %v; want a subagent's answer released despite the pause", early.shown, early.o.held, err)
+	if len(early.shown) != 2 || len(early.o.held) != 0 {
+		t.Fatalf("chat %+v held %+v; want a subagent's answer shown despite the pause", early.shown, early.o.held)
 	}
 
 	r := newOutcomeRig(t)
@@ -1363,7 +1367,7 @@ func TestAReplyTagDecidesWhatTheUserHears(t *testing.T) {
 
 func TestRepeatsCardKeepsNamesApart(t *testing.T) {
 	const card = "Delete user_id?"
-	if !repeatsCard("_Delete `user_id`?_", card) || repeatsCard("Delete userid?", card) {
+	if !repeatsCard("_Delete `user_id`?_", card) || !repeatsCard("_Delete_ `user_id`?", card) || repeatsCard("Delete userid?", card) {
 		t.Fatal("want emphasis ignored and the underscore in a name kept")
 	}
 }
