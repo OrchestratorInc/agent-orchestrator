@@ -5391,10 +5391,15 @@ describe("useTaskLaunch on the new chat page", () => {
 		await waitFor(() => expect(ref.task?.agent.value).toBe("claude-code"));
 	});
 
-	it("starts a chat without a project on OpenCode 2 when it was used last, with no provider connections", async () => {
-		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
-			__standalone__: { lastAgent: "opencode-v2", agents: {} },
-		}));
+	it.each([
+		["when it was used last", "opencode-v2"],
+		["when no agent was used before", undefined],
+	])("starts a chat without a project on OpenCode 2 with no provider connections %s", async (_, lastAgent) => {
+		if (lastAgent) {
+			window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+				__standalone__: { lastAgent, agents: {} },
+			}));
+		}
 		const agent = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
 		agent.authentication.reasonCode = "auth_no_connections";
 		h.agentCatalog = { agents: [agent] };
@@ -5424,6 +5429,25 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(h.post).toHaveBeenCalledWith("/api/v1/sessions", expect.objectContaining({
 			body: expect.objectContaining({ harness: agent.id, mode: "chat", prompt: "Say hello" }),
 		}));
+	});
+
+	it("offers OpenCode 2 with no provider connections for a chat without a project but starts on a ready agent", async () => {
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown", usageCount: 9 });
+		openCode.authentication.reasonCode = "auth_no_connections";
+		mockSettingsDefaults({ chatHarnesses: ["codex", "opencode-v2"] });
+		const codex = agentReadiness("codex", "Codex");
+		const unchecked = agentReadiness("codex", "Codex", { installation: "unknown", authentication: "unknown" });
+		h.agentCatalog = { agents: [openCode, { ...unchecked, installation: { ...unchecked.installation, attemptedAt: null, checkedAt: null } }] };
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "__standalone__" }); return null; }
+		const { rerender } = render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.agentChoices).toContainEqual({ id: "opencode-v2", label: "OpenCode" }));
+		expect(task.agent.value).toBe("");
+		h.agentCatalog = { agents: [openCode, codex] };
+		rerender(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		act(() => task.agent.onChange("opencode-v2"));
+		await waitFor(() => expect(task).toMatchObject({ agent: { value: "opencode-v2" }, canSubmit: true }));
 	});
 
 	it("falls back to the agent's own default when the Settings default model is not listed", async () => {

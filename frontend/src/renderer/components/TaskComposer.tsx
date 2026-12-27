@@ -67,6 +67,7 @@ import {
 	DEFAULT_AGENT_PRIORITY_RANK,
 	isLaunchableAgent,
 	isReadyAgent,
+	runsFreeModelsOnly,
 	unknownAgentReadiness,
 } from "../lib/agent-select-options";
 import { awaitsFirstCheck, rememberKnownAgents, withKnownAgents } from "../lib/known-agents";
@@ -838,12 +839,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
 		fallbackAgents: [],
 	}).find(isReadyAgent)?.id ?? "" : "";
-	const configuredDefaultAgent = isStandalone ? readyFallbackAgent
+	// Waits for the first checks, so a typed brief is not held on OpenCode 2 while a ready agent is still being checked.
+	const freeModelsFallbackAgent = isStandalone && (!agentsUnchecked || firstChecksOverdue)
+		? agentCatalog?.agents.find(runsFreeModelsOnly)?.id ?? "" : "";
+	const configuredDefaultAgent = isStandalone ? readyFallbackAgent || freeModelsFallbackAgent
 		: configuredProjectAgent || (isCloudProject ? readyCloudAgent : readyFallbackAgent);
 	const rememberedAgent = listedAgent(persistedPreferences?.lastAgent);
 	const availableAgents = isCloudProject ? cloudAgents : agentCatalog?.agents;
-	// OpenCode 2's free models never report a confirmed sign-in, so the last agent
-	// used for a session without a project only has to be installed and launchable.
+	// The last agent used for a session without a project only has to be installed and launchable.
 	const launchableLastAgent = isStandalone && !hostId ? availableAgents?.find((candidate) =>
 		candidate.id === rememberedAgent && candidate.installation.state === "installed" && isLaunchableAgent(candidate),
 	)?.id : undefined;
@@ -1909,12 +1912,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const agentChoices = useMemo(() => composerAgentChoices({
 		agents: isCloudProject ? cloudAgents : agentCatalog?.agents,
 		cloud: isCloudProject,
+		standalone: isStandalone,
 		hostId,
 		launchableLastAgent,
 		chatAgents: chatSwitchTargets(settings?.chatHarnesses),
 		fallbackAgents: AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent))),
 		reasons: { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup"), cannotStart: t("agentSwitch.cannotStart") },
-	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, launchableLastAgent, settings?.chatHarnesses, t]);
+	}), [agentCatalog?.agents, cloudAgents, hostId, isCloudProject, isStandalone, launchableLastAgent, settings?.chatHarnesses, t]);
 	const catalogProjectId = isCloudProject || isStandalone ? "" : projectId ?? "";
 	// A pick from the picker's other agents: that agent, with the model and effort chosen
 	// alongside it, if any. Its catalog is cached, since the picker lists its models.

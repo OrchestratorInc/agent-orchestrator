@@ -6,6 +6,7 @@ export type AgentInfo = {
 	authentication: {
 		state: "authorized" | "unauthorized" | "unknown" | "not_applicable" | "configured";
 		freshness: "fresh" | "stale" | "checking";
+		reasonCode?: string;
 	};
 	effectiveReadiness: "ready" | "not_ready" | "unknown";
 	builtIn?: boolean;
@@ -269,6 +270,12 @@ export function startsLocally(agent: AgentInfo): boolean {
 	return canStartSessions(agent.id) && agent.installation.state === "installed" && (isReadyAgent(agent) || agent.authentication.state === "configured");
 }
 
+/** OpenCode 2 with no provider connected: its free models still run, but its sign-in never reads as confirmed. */
+export function runsFreeModelsOnly(agent: AgentInfo): boolean {
+	return agent.id === "opencode-v2" && agent.installation.state === "installed" &&
+		agent.authentication.state === "unknown" && agent.authentication.reasonCode === "auth_no_connections";
+}
+
 export type ComposerAgentChoice = { id: string; label: string; unavailable?: string };
 
 /**
@@ -276,9 +283,10 @@ export type ComposerAgentChoice = { id: string; label: string; unavailable?: str
  * that are signed out are still offered dimmed with the reason, so the picker opens their setup. An
  * installed agent that cannot start sessions is listed with that reason, with no setup to open.
  */
-export function composerAgentChoices({ agents, cloud, hostId, launchableLastAgent, chatAgents, fallbackAgents, reasons }: {
+export function composerAgentChoices({ agents, cloud, standalone, hostId, launchableLastAgent, chatAgents, fallbackAgents, reasons }: {
 	agents: readonly AgentInfo[] | undefined;
 	cloud: boolean;
+	standalone?: boolean;
 	hostId?: string;
 	launchableLastAgent?: string;
 	chatAgents: readonly string[];
@@ -290,7 +298,7 @@ export function composerAgentChoices({ agents, cloud, hostId, launchableLastAgen
 	const runs = hostId ? isLaunchableAgent : startsLocally;
 	const offeredForSetup = (agent: AgentInfo) => !cloud && (chatAgents.includes(agent.id) || agent.authentication.state === "unauthorized");
 	return ranked.flatMap((agent) => {
-		if (agent.id === launchableLastAgent || runs(agent)) return [{ id: agent.id, label: agent.label }];
+		if (agent.id === launchableLastAgent || (standalone && runsFreeModelsOnly(agent)) || runs(agent)) return [{ id: agent.id, label: agent.label }];
 		if (!canStartSessions(agent.id)) {
 			return !cloud && agent.installation.state === "installed" ? [{ id: agent.id, label: agent.label, unavailable: reasons.cannotStart }] : [];
 		}
