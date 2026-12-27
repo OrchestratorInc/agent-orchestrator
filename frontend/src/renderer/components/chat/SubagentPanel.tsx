@@ -137,6 +137,7 @@ export function SubagentPanel({
 					session={sessions?.get(launchedSession(open.launch) ?? "")}
 					harness={harness}
 					models={models}
+					modelsHarness={harness}
 					now={now}
 					onBack={inTab ? undefined : back}
 					autoFocusBack={focusBackFor === open.launch.id}
@@ -281,6 +282,7 @@ function SubagentConversation({
 	parentTitle,
 	harness,
 	models,
+	modelsHarness,
 	now,
 	onBack,
 	autoFocusBack,
@@ -293,6 +295,8 @@ function SubagentConversation({
 	parentTitle?: string;
 	harness?: string;
 	models: ChatModel[];
+	/** The agent whose list `models` is; a nested child's `harness` is its parent's instead. */
+	modelsHarness?: string;
 	now: number;
 	/** Unset in the child's own tab, which already names it and closes it. */
 	onBack?: () => void;
@@ -346,16 +350,12 @@ function SubagentConversation({
 	const childHarness = session?.harness ?? agent.harness ?? harness;
 	const ranModel = session?.model || childSnapshot?.turns.findLast((turn) => turn.model)?.model || agent.model;
 	const ranModelLabel = useMemo(() => {
-		// The list is the parent agent's: it names a child's model only when the child runs on that agent.
-		const catalog = childHarness === harness ? models : NO_MODELS;
 		if (!ranModel) return undefined;
-		if (ranModel === "default") {
-			const fallback = catalog.find((model) => model.default)?.displayName;
-			return fallback ? agentModelDisplayLabel(childHarness, fallback) : undefined;
-		}
+		const catalog = childHarness === modelsHarness ? models : NO_MODELS;
+		const listed = catalog.find((model) => (ranModel === "default" ? model.default : model.id === ranModel));
 		// A family alias such as "haiku" can run an older model, so it is never given a version.
-		return agentModelDisplayLabel(childHarness, catalog.find((model) => model.id === ranModel)?.displayName ?? readableModelLabel(ranModel));
-	}, [childHarness, harness, models, ranModel]);
+		return agentModelDisplayLabel(childHarness, listed?.displayName ?? readableModelLabel(ranModel));
+	}, [childHarness, modelsHarness, models, ranModel]);
 	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
@@ -371,6 +371,7 @@ function SubagentConversation({
 				parentTitle={agent.title}
 				harness={agent.harness}
 				models={models}
+				modelsHarness={modelsHarness}
 				now={now}
 				onBack={() => setOpenNested(undefined)}
 				autoFocusBack
