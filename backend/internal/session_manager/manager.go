@@ -6013,12 +6013,16 @@ func (m *Manager) PersistChatModel(ctx context.Context, id domain.SessionID, mod
 // PersistChatEffort keeps the session's durable selection in sync with the
 // effort chosen for the next Chat turn, including clearing the override.
 func (m *Manager) PersistChatEffort(ctx context.Context, id domain.SessionID, effort string) error {
-	updated, err := m.store.UpdateSessionEffort(ctx, id, strings.TrimSpace(effort))
+	return m.persistSessionEffort(ctx, id, strings.TrimSpace(effort))
+}
+
+func (m *Manager) persistSessionEffort(ctx context.Context, id domain.SessionID, effort string) error {
+	updated, err := m.store.UpdateSessionEffort(ctx, id, effort)
 	if err != nil {
-		return errors.Errorf("persist chat effort %s: %w", id, err)
+		return errors.Errorf("persist session effort %s: %w", id, err)
 	}
 	if !updated {
-		return errors.Errorf("persist chat effort %s: %w", id, ErrNotFound)
+		return errors.Errorf("persist session effort %s: %w", id, ErrNotFound)
 	}
 	return nil
 }

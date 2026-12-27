@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
@@ -454,6 +455,7 @@ func TestResumeFailedAsyncChatSpawnRevalidatesSavedTuning(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			launcher := &recordingLauncher{}
 			m, st, _ := newChatManager(t, launcher)
+			m.lcm = lifecycle.New(&transitionLifecycleStore{&transitionStore{fakeStore: st}}, nil)
 			m.dataDir = t.TempDir()
 			m.browserCapabilities = browsersvc.NewAuthority()
 			catalog := ports.AgentModelCatalog{Models: []ports.AgentModelInfo{

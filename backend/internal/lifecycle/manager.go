@@ -2064,6 +2064,9 @@ func (m *Manager) markSpawned(
 		rec.Metadata = mergeMetadata(rec.Metadata, metadata)
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
 			strings.TrimSpace(metadata.ControllerGeneration) != "" {
+			if rec.Harness == domain.HarnessCodex && rec.ProvisionState.IsProvisioning() {
+				rec.Metadata.Effort = metadata.Effort
+			}
 			// A committed Chat controller is the sole session owner. Clear any
 			// terminal identity retained by an older handoff/recovery build so it
 			// cannot confuse runtime observation or a later daemon restart.

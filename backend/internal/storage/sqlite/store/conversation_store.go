@@ -312,12 +312,18 @@ func (s *Store) createConversation(
 	}
 	rootBranchID := options.id + ":root"
 	var latestSequence int64
+	var settings domain.ConversationSettings
 	err := s.inTx(ctx, "insert conversation", func(q *gen.Queries) error {
 		owner, getErr := q.GetSession(ctx, options.session)
 		if getErr != nil {
 			return errors.Errorf("select controller session %s: %w", options.session, getErr)
 		}
+		if scope == domain.ConversationScopeSession && owner.MoveEffortOverride != nil {
+			settings.Model, settings.ReasoningEffort = owner.Model, owner.Effort
+		}
 		if insertErr := q.InsertConversation(ctx, gen.InsertConversationParams{
+			Model:            nullableString(settings.Model),
+			ReasoningEffort:  nullableString(settings.ReasoningEffort),
 			ID:               options.id,
 			Scope:            scope,
 			ProjectID:        optionalProjectID(options.project),
@@ -364,6 +370,7 @@ func (s *Store) createConversation(
 		SessionID:      options.session,
 		ActiveBranchID: rootBranchID,
 		LatestSequence: latestSequence,
+		Settings:       settings,
 		CreatedAt:      options.now,
 		UpdatedAt:      options.now,
 	}, nil

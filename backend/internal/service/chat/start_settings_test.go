@@ -257,3 +257,48 @@ func TestNativeOrchestratorSettingsSaveKeepsRuntimeModelFallback(t *testing.T) {
 		t.Fatalf("shared worker model changed: %+v", got.Config.AgentConfig)
 	}
 }
+
+func TestMovedNativeChatSeedsEffortOnce(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	rec, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		MoveEffortOverride: new(true),
+		Metadata:           domain.SessionMetadata{Model: "selected", Effort: "high", AgentSessionID: "thread-1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := chatsvc.StartConfig{
+		SessionID: rec.ID, ProjectID: testProject, Kind: rec.Kind, Harness: rec.Harness,
+		WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1", HistoryMode: ports.ChatHistoryRequired,
+		Model: rec.Metadata.Model, Effort: rec.Metadata.Effort,
+	}
+	for _, want := range []string{"high", ""} {
+		var resumed ports.ChatResumeConfig
+		provider := &nativeHistoryConversation{fakeConversation: newFakeConversation()}
+		svc := chatsvc.New(chatsvc.Options{
+			Store: st, Sessions: st, Reader: fullSnapshotReader(st),
+			Drivers: fakeRegistry{driver: fakeDriver{conv: provider, resumeCfg: &resumed}},
+			Log:     slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+		})
+		if _, err := svc.Start(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Stop(ctx, rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		conversation, err := st.ConversationForSession(ctx, rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !resumed.RequireHistory || resumed.Model != cfg.Model || resumed.Effort != want || conversation.Settings.ReasoningEffort != want {
+			t.Fatalf("native resume model=%q effort=%q saved=%q, want %q", resumed.Model, resumed.Effort, conversation.Settings.ReasoningEffort, want)
+		}
+		conversation.Settings.ReasoningEffort = ""
+		if err := st.SetConversationSettings(ctx, conversation.ID, conversation.Settings, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

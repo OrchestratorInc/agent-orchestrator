@@ -337,6 +337,14 @@ func TestFailedTerminalSwitchRestoresInheritedEffort(t *testing.T) {
 			if err != nil || !ok || got.Harness != f.rec.Harness || got.Metadata.Effort != "high" || got.MoveEffortOverride == nil || *got.MoveEffortOverride {
 				t.Fatalf("rollback harness=%q effort=%q override=%v err=%v", got.Harness, got.Metadata.Effort, got.MoveEffortOverride, err)
 			}
+			created := f.runtime.created
+			if err := f.manager.SwitchTUIProvider(ctx, got.ID, domain.ProviderSwitchRequest{TargetHarness: got.Harness, Effort: "high"}); err != nil {
+				t.Fatal(err)
+			}
+			picked, ok, err := f.store.GetSession(ctx, got.ID)
+			if err != nil || !ok || picked.MoveEffortOverride == nil || !*picked.MoveEffortOverride || f.runtime.created != created {
+				t.Fatalf("same-level pick must persist without restarting the terminal: %v", err)
+			}
 		})
 	}
 }

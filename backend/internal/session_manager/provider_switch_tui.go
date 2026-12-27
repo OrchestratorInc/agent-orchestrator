@@ -44,6 +44,9 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	sameAgent := rec.Harness == target
 	explicitEffort := request.Effort != ""
 	if sameAgent && !tuiSettingsChange(rec.Metadata, request) {
+		if explicitEffort && rec.MoveEffortOverride != nil && !*rec.MoveEffortOverride {
+			return m.persistSessionEffort(ctx, id, rec.Metadata.Effort)
+		}
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalAlreadyActive, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
 	if sameAgent && rec.Metadata.AgentSessionID == "" {
