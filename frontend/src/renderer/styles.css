@@ -3541,13 +3541,13 @@ html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end]
 }
 
 @keyframes toast-enter {
-	from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+	from { opacity: 0; transform: translateY(var(--toast-enter-y, 8px)) scale(0.98); }
 	to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes toast-exit {
 	from { opacity: 1; transform: translateY(0) scale(1); }
-	to { opacity: 0; transform: translateY(-8px) scale(0.98); }
+	to { opacity: 0; transform: translateY(var(--toast-enter-y, 8px)) scale(0.98); }
 }
 
 @keyframes modal-out {
@@ -10892,6 +10892,11 @@ html[data-window-inactive="true"] .multi-step-loader__shimmer {
  * ease-out, so every card fans out at once and settles back together. A card
  * behind the front one keeps only its edge: its contents fade only once the
  * deck has closed over it, and come back the moment it opens. */
+.toast-stack,
+[data-toast-anchor] {
+	--toast-enter-y: -8px;
+}
+
 .toast-stack {
 	transition: height var(--duration-slow) var(--ease-out), translate var(--duration-moderate) var(--ease-out);
 }

@@ -25,7 +25,6 @@ export function LegacyGlobalToast() {
 	return <GlobalToastStack toasts={toasts} trailing={background.map(([key, move]) => <MoveToast key={key} moveKey={key} move={move} />)} />;
 }
 
-/** Every toast in one stack at the deck's top-right anchor, newest on top. */
 function GlobalToastStack({ toasts, trailing }: { toasts: Toast[]; trailing: ReactNode[] }) {
 	const anchor = useToastAnchor();
 	return (
@@ -33,6 +32,7 @@ function GlobalToastStack({ toasts, trailing }: { toasts: Toast[]; trailing: Rea
 			className="pointer-events-none fixed z-[calc(var(--z-overlay)+1)] flex flex-col items-stretch gap-2"
 			style={{ top: anchor.top, right: anchor.right, width: anchor.width }}
 			data-browser-native-overlay="true"
+			data-toast-anchor=""
 			data-state="open"
 		>
 			{toasts.slice().reverse().map((toast) => <GlobalToastItem key={toast.nonce} toast={toast} />)}

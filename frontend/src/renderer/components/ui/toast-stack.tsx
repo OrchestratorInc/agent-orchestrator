@@ -42,22 +42,14 @@ const PEEK_SCALE = 0.05;
 const MAX_PEEKING = 2;
 const GAP_PX = 6;
 
-/** --space-3: the deck's distance from the edges it sits against. */
 const EDGE_PX = 12;
 const DECK_WIDTH_PX = 360;
-/** Narrower than this beside the inspector or a notice, the deck goes back to the panel's edge. */
 const MIN_COLUMN_PX = 280;
 const RIGHT_RAIL_SELECTOR = '[data-slot="inspector-container"][data-state="expanded"], [data-slot="quick-details-card"][data-state="expanded"]';
 const RAIL_MOTION_SELECTOR = '[data-slot="inspector-container"], [data-slot="inspector-gap"], [data-slot="quick-details-card"]';
 
-/** Where the toast deck floats: its window top and right offsets, width and the height it may grow to. */
 type ToastAnchor = { top: number; right: number; width: number; maxHeight: number };
 
-/**
- * The top-right corner of the work area: below the center panel's top bar and
- * any split pane headers, and left of an open inspector, docked Quick Details
- * or the harness update notice, or under the notice when there is no room beside it.
- */
 function measureToastAnchor(panel: CenterPanelBox | null, notice: ViewportRect | null): ToastAnchor {
 	const viewportWidth = document.documentElement.clientWidth;
 	const viewportHeight = document.documentElement.clientHeight;
@@ -88,7 +80,6 @@ function sameAnchor(a: ToastAnchor, b: ToastAnchor): boolean {
 	return a.top === b.top && a.right === b.right && a.width === b.width && a.maxHeight === b.maxHeight;
 }
 
-/** The deck's anchor, measured again as the panel, the inspector, Quick Details or the window change. */
 export function useToastAnchor(): ToastAnchor {
 	const panel = useCenterPanelBox();
 	const notice = useHarnessUpdateNoticeRect();
@@ -157,7 +148,6 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 		return start;
 	});
 	const fullHeight = open ? offset - GAP_PX : frontHeight + peeking * peek;
-	// The newest card is on top; older ones fan out, or peek out, below it.
 	const placed = ordered.map((item, index) => ({
 		item,
 		index,
