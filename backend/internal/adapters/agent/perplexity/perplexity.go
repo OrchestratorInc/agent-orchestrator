@@ -380,6 +380,10 @@ func terminalTranscriptRows(env map[string]string, nativeID string) ([]bridgesta
 	if !sessionIDPattern.MatchString(nativeID) {
 		return nil, false
 	}
+	runtimeDir, err := perplexityRuntimeDir(env)
+	if err != nil {
+		return nil, false
+	}
 	files, err := runtimeFiles(env, "transcripts", nativeID+".jsonl")
 	if err != nil {
 		return nil, false
@@ -388,6 +392,10 @@ func terminalTranscriptRows(env map[string]string, nativeID string) ([]bridgesta
 	var newest time.Time
 	complete := false
 	for _, file := range files {
+		// Keeps the transcript path inside Perplexity's runtime directory.
+		if !strings.HasPrefix(file, runtimeDir) {
+			continue
+		}
 		info, statErr := os.Stat(file)
 		if statErr != nil || (path != "" && !info.ModTime().After(newest)) {
 			continue
