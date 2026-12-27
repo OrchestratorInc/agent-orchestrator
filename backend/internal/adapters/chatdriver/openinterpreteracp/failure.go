@@ -3,6 +3,7 @@ package openinterpreteracp
 import (
 	"encoding/json"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,8 +25,9 @@ const (
 
 // nativeHomes are the Open Interpreter folders this driver's sessions launched with.
 type nativeHomes struct {
-	mu   sync.Mutex
-	dirs []string
+	mu      sync.Mutex
+	dirs    []string
+	settled map[string]string
 }
 
 func (h *nativeHomes) add(env map[string]string) {
@@ -46,13 +48,31 @@ func (h *nativeHomes) list() []string {
 	return slices.Clone(h.dirs)
 }
 
+func (h *nativeHomes) settledTurn(sessionID string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.settled[sessionID]
+}
+
+func (h *nativeHomes) settle(sessionID, turnID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.settled == nil {
+		h.settled = map[string]string{}
+	}
+	h.settled[sessionID] = turnID
+}
+
 // promptFailure reads Open Interpreter's own record: its ACP server reports a failed turn as a normal end_turn.
 func (h *nativeHomes) promptFailure(sessionID string, response acpsdk.PromptResponse, answered bool) error {
 	if response.StopReason != acpsdk.StopReasonEndTurn {
 		return nil
 	}
 	h.add(nil)
-	message, known := recordedTurnError(h.list(), sessionID)
+	turnID, message, known := recordedTurnError(h.list(), sessionID, h.settledTurn(sessionID))
+	if known {
+		h.settle(sessionID, turnID)
+	}
 	switch {
 	case message != "":
 		return ports.NewChatProviderFailure("Open Interpreter's model request failed", message, nil)
@@ -63,33 +83,42 @@ func (h *nativeHomes) promptFailure(sessionID string, response acpsdk.PromptResp
 		"Open Interpreter ended the turn without a reply. Check its provider, model and sign-in, then retry.", nil)
 }
 
-func recordedTurnError(homes []string, sessionID string) (message string, known bool) {
+func recordedTurnError(homes []string, sessionID, settled string) (turnID, message string, known bool) {
 	if sessionID == "" || strings.ContainsAny(sessionID, `/\*?[`) {
-		return "", false
+		return "", "", false
 	}
 	var path string
+	var newest time.Time
 	for _, home := range homes {
-		if found, _ := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*-"+sessionID+".jsonl")); len(found) > 0 {
-			path = found[0]
-			break
+		root := filepath.Join(home, "sessions")
+		found, _ := fs.Glob(os.DirFS(root), "*/*/*/rollout-*-"+sessionID+".jsonl")
+		for _, name := range found {
+			candidate := filepath.Join(root, filepath.FromSlash(name))
+			// A copied profile holds the same conversation; the live one was written last.
+			if info, err := os.Stat(candidate); err == nil && info.ModTime().After(newest) {
+				path, newest = candidate, info.ModTime()
+			}
 		}
 	}
 	if path == "" {
-		return "", false
+		return "", "", false
 	}
 	// The record is written in the background and can land just after the response.
 	for deadline := time.Now().Add(recordFlushWait); ; time.Sleep(20 * time.Millisecond) {
-		message, known = lastTurnError(path)
-		if known || time.Now().After(deadline) {
-			return message, known
+		turnID, message, known = lastTurnError(path)
+		if known && (turnID == "" || turnID != settled) {
+			return turnID, message, true
+		}
+		if time.Now().After(deadline) {
+			return "", "", false
 		}
 	}
 }
 
-func lastTurnError(path string) (message string, finished bool) {
+func lastTurnError(path string) (turnID, message string, finished bool) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	defer func() { _ = file.Close() }()
 	if info, err := file.Stat(); err == nil && info.Size() > recordTail {
@@ -101,8 +130,9 @@ func lastTurnError(path string) (message string, finished bool) {
 		var entry struct {
 			Type    string `json:"type"`
 			Payload struct {
-				Type  string `json:"type"`
-				Error *struct {
+				Type   string `json:"type"`
+				TurnID string `json:"turn_id"`
+				Error  *struct {
 					Message string `json:"message"`
 				} `json:"error"`
 			} `json:"payload"`
@@ -112,17 +142,17 @@ func lastTurnError(path string) (message string, finished bool) {
 		}
 		switch entry.Payload.Type {
 		case "task_started":
-			return "", false
+			return "", "", false
 		case "turn_aborted":
-			return "", true
+			return entry.Payload.TurnID, "", true
 		case "task_complete":
 			if entry.Payload.Error == nil {
-				return "", true
+				return entry.Payload.TurnID, "", true
 			}
-			return readableError(entry.Payload.Error.Message), true
+			return entry.Payload.TurnID, readableError(entry.Payload.Error.Message), true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 func readableError(text string) string {
