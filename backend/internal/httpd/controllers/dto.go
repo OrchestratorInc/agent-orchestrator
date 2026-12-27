@@ -5906,6 +5906,9 @@ type SwitchSessionAgentAccountRequest struct {
 	// StopTurn cancels a turn in progress, for an agent stuck waiting on the old
 	// account's limit. Otherwise the move waits for the turn to finish.
 	StopTurn bool `json:"stopTurn,omitempty"`
+	// ResumeUsageLimit says the caller resumes the request a usage limit stopped
+	// once the move completes: queued messages wait for it on the new account.
+	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 }
 
 // SessionImportRequest carries opaque handles returned by the local preview.

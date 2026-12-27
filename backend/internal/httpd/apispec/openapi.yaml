@@ -41884,6 +41884,8 @@ components:
         accountId:
           minLength: 1
           type: string
+        resumeUsageLimit:
+          type: boolean
         stopTurn:
           type: boolean
       required:

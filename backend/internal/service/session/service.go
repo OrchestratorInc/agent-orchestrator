@@ -149,6 +149,7 @@ type taskAgentStarter interface {
 // agentAccountCommander keeps account moves optional for focused service fakes.
 type agentAccountCommander interface {
 	StartAccountTransition(context.Context, domain.SessionID, string, domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error)
+	StartAccountTransitionToResume(context.Context, domain.SessionID, string) (domain.SessionInterfaceTransition, error)
 }
 
 // RollbackOutcome reports what happened in a rollback: either the seed row was
@@ -1527,12 +1528,17 @@ func importResumeAPIError(err error) *apierr.Error {
 
 // StartAccountTransition moves the session's agent to another provider account
 // through the durable controller handoff. stopTurn cancels a turn in progress;
-// otherwise the move waits for it to finish.
-func (s *Service) StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, stopTurn bool) (domain.SessionInterfaceTransition, error) {
+// otherwise the move waits for it to finish. resume keeps queued messages behind
+// the usage-limited request the caller resumes after the move.
+func (s *Service) StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, stopTurn, resume bool) (domain.SessionInterfaceTransition, error) {
 	manager, ok := s.manager.(agentAccountCommander)
 	if !ok {
 		return domain.SessionInterfaceTransition{}, apierr.Conflict(
 			"AGENT_ACCOUNT_UNSUPPORTED", "This build cannot move a session to another account", nil)
+	}
+	if resume {
+		transition, err := manager.StartAccountTransitionToResume(ctx, id, accountID)
+		return transition, toAPIError(err)
 	}
 	policy := domain.SessionInterfaceTransitionDrain
 	if stopTurn {

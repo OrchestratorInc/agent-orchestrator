@@ -755,7 +755,9 @@ func (m *Manager) runInterfaceTransition(
 		captureBackgroundFault(context.WithoutCancel(ctx), err, "interface_transition", "durable_completion")
 		return
 	}
-	m.deliverQueuedAfterAccountMove(transition)
+	if !transition.ResumeFollows {
+		m.deliverQueuedAfterAccountMove(transition)
+	}
 }
 
 // hermesNativeConversationID reads the native state.db session id the
@@ -1629,7 +1631,9 @@ func (m *Manager) rollbackInterfaceTransition(
 		return
 	}
 	_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code, cause.Error())
-	m.deliverQueuedAfterAccountMove(transition)
+	if !m.queueWaitsForResume(ctx, transition.SessionID, transition.CreatedAt) {
+		m.deliverQueuedAfterAccountMove(transition)
+	}
 }
 
 // chatHoldsProviderConversation reports whether the session durably holds a
@@ -1931,6 +1935,9 @@ func (m *Manager) settleTransitionMessages(transition domain.SessionInterfaceTra
 	if !ok || !current.Phase.Terminal() {
 		m.wakeTransitionMessageDispatcher()
 		return
+	}
+	if transition.ResumeFollows && current.Phase == domain.SessionInterfaceTransitionCompleted {
+		m.deliverQueuedOnceResumed(transition)
 	}
 	if err := m.deliverTransitionMessages(context.Background(), current); err != nil {
 		m.logger.Error("interface transition: queued-message delivery deferred",

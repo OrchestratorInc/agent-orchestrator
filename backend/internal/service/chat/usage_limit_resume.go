@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -88,4 +89,48 @@ func (s *Service) ResumeWithPicks(ctx context.Context, id domain.SessionID, requ
 		err = errors.Join(err, undo)
 	}
 	return result, true, err
+}
+
+// latestLimitedTurn is the conversation's latest request, when a usage limit
+// stopped it and nothing has run since.
+func latestLimitedTurn(ctx context.Context, turns Store, conversationID string) (domain.ConversationTurn, bool, error) {
+	store, ok := turns.(usageLimitStore)
+	if !ok {
+		return domain.ConversationTurn{}, false, nil
+	}
+	latest, err := store.LatestAutoResumeTurn(ctx, conversationID)
+	if errors.Is(err, domain.ErrNoConversationTurn) {
+		return domain.ConversationTurn{}, false, nil
+	}
+	if err != nil || latest.State != domain.TurnStateFailed || latest.UsageLimit == nil || latest.RolledBackAt != nil {
+		return domain.ConversationTurn{}, false, err
+	}
+	return latest, true, nil
+}
+
+// QueueWaitsForResume reports whether the chat's queue waits behind a request a
+// usage limit stopped. A message queued at or after since, when set, ends the
+// wait: its sender expects it to be delivered now.
+func (s *Service) QueueWaitsForResume(ctx context.Context, id domain.SessionID, since time.Time) (bool, error) {
+	turn, limited := s.limitedTurn(ctx, id)
+	if !limited || since.IsZero() {
+		return limited, nil
+	}
+	queued, err := s.store.ListQueuedBatch(ctx, turn.ConversationID, 0)
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, message := range queued {
+		waiting, err := s.store.TurnByID(ctx, message.TurnID)
+		if err != nil {
+			return false, err
+		}
+		if !waiting.RequestedAt.Before(since) {
+			return false, nil
+		}
+	}
+	return true, nil
 }

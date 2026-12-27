@@ -14763,6 +14763,7 @@ export interface components {
         };
         SwitchSessionAgentAccountRequest: {
             accountId: string;
+            resumeUsageLimit?: boolean;
             stopTurn?: boolean;
         };
         SyncArtifactVersionsRequest: {

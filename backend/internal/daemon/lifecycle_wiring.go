@@ -1099,6 +1099,18 @@ func (c chatLauncher) MarkAccountSwitch(ctx context.Context, id domain.SessionID
 	return c.svc.MarkAccountSwitch(ctx, id, accountID)
 }
 
+// QueueWaitsForResume reports whether queued messages wait behind a request a
+// usage limit stopped.
+func (c chatLauncher) QueueWaitsForResume(ctx context.Context, id domain.SessionID, since time.Time) (bool, error) {
+	return c.svc.QueueWaitsForResume(ctx, id, since)
+}
+
+// ResumeUsageLimitedTurn runs the request a usage limit stopped again.
+func (c chatLauncher) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID) error {
+	_, err := c.svc.ResumeUsageLimitedTurn(ctx, id)
+	return err
+}
+
 // RecordInterfaceTransitionBoundary shows a degraded handoff's boundary notice
 // in the Chat timeline without sending it to the agent.
 func (c chatLauncher) RecordInterfaceTransitionBoundary(ctx context.Context, id domain.SessionID, transitionID, summary string) error {

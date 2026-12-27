@@ -114,6 +114,9 @@ type SessionInterfaceTransition struct {
 	// agent to another provider account; the mode then stays the same.
 	SourceAccountID string `json:"sourceAccountId,omitempty"`
 	TargetAccountID string `json:"targetAccountId,omitempty"`
+	// ResumeFollows is an account move whose caller then resumes the request a
+	// usage limit stopped. It is not stored: a restarted daemon forgets it.
+	ResumeFollows bool `json:"-"`
 	// DegradedKind records a handoff that completed by starting the target
 	// fresh instead of transferring native history. "identity-reset" marks a
 	// harness whose installed adapter never declared a compatible TUI+Chat

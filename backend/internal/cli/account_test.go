@@ -310,7 +310,7 @@ func TestAccountSwitchResume(t *testing.T) {
 	}
 
 	out, state, err := runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume")
-	if err != nil || state.polls != 2 || resumes(state, "demo-1") != 1 || !strings.Contains(out, "moved demo-1 to work\nresumed") {
+	if err != nil || state.polls != 2 || resumes(state, "demo-1") != 1 || !reflect.DeepEqual(state.switches, []switchSessionAccountRequest{{AccountID: "work", Resume: true}}) || !strings.Contains(out, "moved demo-1 to work\nresumed") {
 		t.Fatalf("resume after the move: out = %q requests = %v err = %v", out, state.requests, err)
 	}
 	_, state, err = runAccountCLI(t, "failed", "account", "switch", "demo-1", "work", "--resume")

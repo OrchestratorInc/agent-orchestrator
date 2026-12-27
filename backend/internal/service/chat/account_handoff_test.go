@@ -566,6 +566,66 @@ func TestAccountHandoffMoveKeepsTheHeldQueueOffTheLimitedAccount(t *testing.T) {
 	assertTurnStaysQueued(t, hh.harness, "queued note")
 }
 
+// An orchestrator's request stores no queue hold, and a hold ends with the limit.
+func TestAccountMoveKeepsTheQueueBehindALimitedRequestOffTheOldAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		origin domain.MessageOrigin
+		wait   time.Duration
+	}{
+		{"an orchestrator's request", domain.MessageOriginAutomation, 0},
+		{"a person's request after the limit reset", domain.MessageOriginHuman, 48 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hh := newHandoffHarness(t, domain.HarnessClaudeCode)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var first domain.ConversationTurn
+			for i, text := range []string{"finish this task", "queued note"} {
+				turn, err := hh.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: text, Origin: tc.origin})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if i == 0 {
+					first = turn
+				}
+			}
+			hh.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: first.ProviderTurnID,
+				TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+			failedTurnSnapshot(t, hh.harness, first.ID)
+			hh.advance(tc.wait + time.Second)
+			before := hh.now()
+
+			if _, err := hh.mover.StartAccountTransition(ctx, testSession, handoffTarget, domain.SessionInterfaceTransitionDrain); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); err != nil {
+					t.Fatalf("prepare handoff: %v", err)
+				}
+				hh.svc.AbortChatHandoff(testSession)
+				time.Sleep(100 * time.Millisecond)
+			}
+			if got := hh.conv.sentTexts(); len(got) != 1 {
+				t.Fatalf("the old account received %v, want only the limited request", got)
+			}
+			if err := hh.svc.PrepareChatHandoff(ctx, testSession, domain.SessionInterfaceTransitionDrain); err != nil {
+				t.Fatalf("prepare handoff: %v", err)
+			}
+			if err := hh.svc.Stop(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+			assertTurnStaysQueued(t, hh.harness, "queued note")
+			if waits, err := hh.svc.QueueWaitsForResume(ctx, testSession, before); err != nil || !waits {
+				t.Fatalf("queue waits = %v, %v", waits, err)
+			}
+			if waits, err := hh.svc.QueueWaitsForResume(ctx, testSession, before.Add(-72*time.Hour)); err != nil || waits {
+				t.Fatalf("a message sent during the move waits = %v, %v", waits, err)
+			}
+		})
+	}
+}
+
 func TestAccountHandoffMoveDrainsAQueueNothingHolds(t *testing.T) {
 	hh := newHandoffHarness(t, domain.HarnessClaudeCode)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

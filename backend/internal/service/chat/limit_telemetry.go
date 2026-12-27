@@ -139,19 +139,12 @@ func (c *Controller) reportLimitResolved(source domain.ConversationTurn, resolut
 }
 
 func (s *Service) limitedTurn(ctx context.Context, id domain.SessionID) (domain.ConversationTurn, bool) {
-	store, ok := s.store.(usageLimitStore)
-	if !ok {
-		return domain.ConversationTurn{}, false
-	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if err != nil {
 		return domain.ConversationTurn{}, false
 	}
-	latest, err := store.LatestAutoResumeTurn(ctx, conversation.ID)
-	if err != nil || latest.State != domain.TurnStateFailed || latest.UsageLimit == nil || latest.RolledBackAt != nil {
-		return domain.ConversationTurn{}, false
-	}
-	return latest, true
+	latest, limited, err := latestLimitedTurn(ctx, s.store, conversation.ID)
+	return latest, limited && err == nil
 }
 
 type agentSwitchReport struct {

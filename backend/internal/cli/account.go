@@ -44,6 +44,7 @@ type sessionAgentAccounts struct {
 type switchSessionAccountRequest struct {
 	AccountID string `json:"accountId"`
 	StopTurn  bool   `json:"stopTurn,omitempty"`
+	Resume    bool   `json:"resumeUsageLimit,omitempty"`
 }
 
 type accountTransition struct {
@@ -307,7 +308,7 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 				return usageError{fmt.Errorf("usage: --resume waits for the move, which starts only after this session's own turn ends; move it without --resume")}
 			}
 			var res switchSessionAccountResponse
-			err := ctx.putJSON(cmd.Context(), "agents/accounts/sessions/"+url.PathEscape(sessionID), switchSessionAccountRequest{AccountID: accountID, StopTurn: stopTurn}, &res)
+			err := ctx.putJSON(cmd.Context(), "agents/accounts/sessions/"+url.PathEscape(sessionID), switchSessionAccountRequest{AccountID: accountID, StopTurn: stopTurn, Resume: resume}, &res)
 			out := cmd.OutOrStdout()
 			if resume && refusedWithCode(err, "AGENT_ACCOUNT_UNCHANGED") {
 				if err := ctx.resumeUsageLimit(cmd.Context(), sessionID); err != nil {

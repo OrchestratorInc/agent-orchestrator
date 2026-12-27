@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -938,4 +939,118 @@ func TestAccountTransitionKeepsTheStepLimitForTerminalStarts(t *testing.T) {
 			t.Fatalf("terminal start %d had %s, want at most %s", i, budget.Round(time.Second), interfaceTransitionStepLimit)
 		}
 	}
+}
+
+type limitedQueueChat struct {
+	*transitionChat
+	mu      sync.Mutex
+	limited bool
+	resumed int
+	since   []time.Time
+	drained []bool
+}
+
+func (c *limitedQueueChat) QueueWaitsForResume(_ context.Context, _ domain.SessionID, since time.Time) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.since = append(c.since, since)
+	return c.limited, nil
+}
+
+func (c *limitedQueueChat) DrainChatQueue(context.Context, domain.SessionID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.drained = append(c.drained, c.limited)
+	return nil
+}
+
+func (c *limitedQueueChat) ResumeUsageLimitedTurn(context.Context, domain.SessionID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.limited = false
+	c.resumed++
+	return nil
+}
+
+// drains lists each delivery, true for one that did not wait for the resume.
+func (c *limitedQueueChat) drains() []bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.drained)
+}
+
+func TestAccountTransitionDeliversTheQueueAfterTheResume(t *testing.T) {
+	grace := accountMoveResumeGrace
+	t.Cleanup(func() { accountMoveResumeGrace = grace })
+	for _, tc := range []struct {
+		name          string
+		resumeFollows bool
+		resumes       bool
+		failStart     bool
+		grace         time.Duration
+		want          []bool
+	}{
+		{name: "after the resume", resumeFollows: true, resumes: true, grace: time.Minute, want: []bool{false}},
+		{name: "after the daemon's resume when the caller is gone", resumeFollows: true, grace: 300 * time.Millisecond, want: []bool{false}},
+		{name: "at once without a resume", grace: time.Minute, want: []bool{true}},
+		{name: "not on the old account after a failed move", failStart: true, grace: time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			accountMoveResumeGrace = tc.grace
+			manager, store, _, inner, _, _ := newAccountTransitionManager(t, domain.SessionModeChat)
+			chat := &limitedQueueChat{transitionChat: inner, limited: true}
+			manager.chat = chat
+			if tc.failStart {
+				manager.chat = &usageLimitedQueueChat{limitedQueueChat: chat}
+			}
+			start := func() (domain.SessionInterfaceTransition, error) {
+				if tc.resumeFollows {
+					return manager.StartAccountTransitionToResume(context.Background(), "session-1", "acct-b")
+				}
+				return manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+			}
+			transition, err := start()
+			if err != nil {
+				t.Fatal(err)
+			}
+			settled := awaitTransition(t, store, transition.ID)
+			if (settled.Phase == domain.SessionInterfaceTransitionFailed) != tc.failStart {
+				t.Fatalf("phase = %s %s", settled.Phase, settled.ErrorDetail)
+			}
+			if tc.resumes {
+				time.Sleep(2 * interfaceTransitionPoll)
+				if got := chat.drains(); len(got) != 0 {
+					t.Fatalf("the queue was delivered before the resume: %v", got)
+				}
+				chat.mu.Lock()
+				chat.limited = false
+				chat.mu.Unlock()
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			for len(chat.drains()) < len(tc.want) && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(50 * time.Millisecond)
+			if got := chat.drains(); !slices.Equal(got, tc.want) {
+				t.Fatalf("deliveries = %v, want %v", got, tc.want)
+			}
+			chat.mu.Lock()
+			defer chat.mu.Unlock()
+			if want := tc.resumeFollows && !tc.resumes; (chat.resumed == 1) != want {
+				t.Fatalf("the daemon resumed %d times, want it %v", chat.resumed, want)
+			}
+			if tc.failStart && (len(chat.since) != 1 || !chat.since[0].Equal(transition.CreatedAt)) {
+				t.Fatalf("a failed move asked for messages since %v, want its start %v", chat.since, transition.CreatedAt)
+			}
+		})
+	}
+}
+
+type usageLimitedQueueChat struct{ *limitedQueueChat }
+
+func (c *usageLimitedQueueChat) StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error) {
+	if cfg.Env["CLAUDE_CONFIG_DIR"] == "/accounts/b" {
+		return ChatStarted{}, errors.New("the new account cannot open the conversation")
+	}
+	return c.limitedQueueChat.StartChat(ctx, cfg)
 }

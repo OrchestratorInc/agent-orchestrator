@@ -58,9 +58,16 @@ ao account switch mer-3 <account-id> --resume
 ```
 
 The stopped request runs again first, then the messages queued behind it, in
-order. Nothing is cancelled. If the move worked and the resume did not, run the
-same command again: it does not move the session twice. `--resume` does not go
-with `--stop-turn`, nor with your own session.
+order. Nothing is cancelled. From the moment the move is accepted, none of them
+is sent to the old account, whoever sent them; if the move fails they stay
+queued there. If the move worked and the resume did not, run the same command
+again: it does not move the session twice. If the command timed out, the move
+goes on and the daemon resumes the request itself about 15 seconds after it
+completes, so check the chat first. `--resume` does not go with `--stop-turn`,
+nor with your own session.
+
+Without `--resume` the stopped request stays stopped, and the messages queued
+behind it run on the new account once the move completes.
 
 To move the worker to another agent instead, see `ao session switch --resume`
 in [session.md](session.md).
