@@ -46,9 +46,9 @@ func kimiSourceConfig(targetPath string) ([]byte, error) {
 
 // followKimiCredentials applies the providers and services in the user's own
 // Kimi config to AO's copy: one whose credential AO copied is replaced or
-// removed with the original, and a new one is added. Entries whose credential
-// was entered only in AO's Kimi home, and all other settings, stay. An empty copy
-// is left to seeding.
+// removed with the original, and a new or newly filled in one is taken over.
+// Entries whose credential was entered only in AO's Kimi home, and all other
+// settings, stay. An empty copy is left to seeding.
 func followKimiCredentials(existing, source []byte, copied map[string]bool) ([]byte, error) {
 	var target, user map[string]any
 	if source == nil || kimiConfigCanSeed(existing) {
@@ -63,75 +63,71 @@ func followKimiCredentials(existing, source []byte, copied map[string]bool) ([]b
 	changed := false
 	for _, section := range kimiCredentialSections {
 		entries, originals := kimiTable(target, section), kimiTable(user, section)
+		stale := map[string]bool{}
 		for name, entry := range entries {
 			id := kimiCredentialID(section, name, entry)
-			if !copied[id] || id == kimiCredentialID(section, name, originals[name]) {
-				continue
-			}
-			changed = true
-			if originals[name] != nil {
-				entries[name] = originals[name]
-				continue
-			}
-			delete(entries, name)
-			if section == "providers" {
-				dropKimiModels(target, name)
+			if id != kimiCredentialID(section, name, originals[name]) && (id == "" || copied[id]) {
+				stale[name] = true
 			}
 		}
 		for name, original := range originals {
-			if entries[name] != nil || !kimiEntryHasCredential(original) {
-				continue
+			if entries[name] == nil && kimiEntryHasCredential(original) {
+				stale[name] = true
 			}
+		}
+		for name := range stale {
 			changed = true
-			entries[name] = original
+			entries[name] = originals[name]
+			if originals[name] == nil {
+				delete(entries, name)
+			}
 			if section == "providers" {
-				addKimiModels(target, user, name)
+				followKimiModels(target, user, name, originals[name] != nil)
 			}
 		}
-		if len(entries) == 0 {
-			delete(target, section)
-		} else {
-			target[section] = entries
-		}
+		setKimiTable(target, section, entries)
 	}
 	if !changed {
 		return existing, nil
 	}
+	for setting, section := range map[string]string{"default_model": "models", "default_provider": "providers"} {
+		if name, _ := user[setting].(string); target[setting] == nil && kimiTable(target, section)[name] != nil {
+			target[setting] = name
+		}
+	}
 	return toml.Marshal(target)
 }
 
-func dropKimiModels(config map[string]any, provider string) {
-	if config["default_provider"] == provider {
-		delete(config, "default_provider")
+// followKimiModels gives a provider the models it has in the user's config,
+// none once the provider is gone, and drops a default that went with them.
+func followKimiModels(target, user map[string]any, provider string, exists bool) {
+	models := kimiTable(target, "models")
+	belongs := func(_ string, model any) bool {
+		fields, _ := model.(map[string]any)
+		return fields["provider"] == provider
 	}
-	models := kimiTable(config, "models")
-	for name, model := range models {
-		if fields, _ := model.(map[string]any); fields["provider"] != provider {
-			continue
+	maps.DeleteFunc(models, belongs)
+	if exists {
+		for name, model := range kimiTable(user, "models") {
+			if belongs(name, model) {
+				models[name] = model
+			}
 		}
-		delete(models, name)
-		if config["default_model"] == name {
-			delete(config, "default_model")
-		}
+	} else if target["default_provider"] == provider {
+		delete(target, "default_provider")
 	}
+	if name, ok := target["default_model"].(string); ok && models[name] == nil {
+		delete(target, "default_model")
+	}
+	setKimiTable(target, "models", models)
 }
 
-func addKimiModels(config, user map[string]any, provider string) {
-	models := kimiTable(config, "models")
-	for name, model := range kimiTable(user, "models") {
-		if fields, _ := model.(map[string]any); fields["provider"] != provider {
-			continue
-		}
-		if models[name] == nil {
-			models[name] = model
-		}
-		if config["default_model"] == nil && user["default_model"] == name {
-			config["default_model"] = name
-		}
+func setKimiTable(config map[string]any, name string, table map[string]any) {
+	if len(table) == 0 {
+		delete(config, name)
+		return
 	}
-	if len(models) > 0 {
-		config["models"] = models
-	}
+	config[name] = table
 }
 
 func kimiTable(config map[string]any, name string) map[string]any {
@@ -143,7 +139,7 @@ func kimiTable(config map[string]any, name string) map[string]any {
 
 func kimiEntryHasCredential(entry any) bool {
 	fields, _ := entry.(map[string]any)
-	return fields["oauth"] != nil || kimiCredentialID("", "", entry) != ""
+	return fields["oauth"] != nil || fields["api_key_env"] != nil || kimiCredentialID("", "", entry) != ""
 }
 
 // kimiCredentialID identifies an entry together with the keys written in it,

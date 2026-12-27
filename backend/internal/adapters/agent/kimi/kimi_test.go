@@ -882,7 +882,7 @@ func TestGetAgentHooksReseedsAOManagedConfigWithoutAuth(t *testing.T) {
 func TestGetAgentHooksFollowsCredentialsInUserConfig(t *testing.T) {
 	const (
 		moonshot = "[providers.moonshot]\nbase_url = \"https://old.invalid\"\napi_key = \"first-key\"\n[models.m]\nprovider = \"moonshot\"\n"
-		other    = "[providers.other]\napi_key = \"other-key\"\n"
+		other    = "[providers.other]\napi_key = \"other-key\"\n[models.n]\nprovider = \"other\"\n"
 		service  = "[services.moonshot_search]\napi_key = \"search-key\"\n"
 		before   = "default_model = \"m\"\n" + moonshot + other + service
 		own      = "\n[providers.own]\napi_key = \"ao-only-key\"\n[[hooks]]\nevent = \"Stop\"\ncommand = \"my-hook\"\n"
@@ -898,7 +898,10 @@ func TestGetAgentHooksFollowsCredentialsInUserConfig(t *testing.T) {
 	}{
 		{"all removed", own, []string{""}, kept, nil},
 		{"one removed", own, []string{other}, map[string]string{"own": "ao-only-key", "other": "other-key"}, nil},
-		{"key emptied", own, []string{"[providers.moonshot]\napi_key = \"\"\n"}, map[string]string{"own": "ao-only-key", "moonshot": ""}, "m"},
+		{"key emptied", own, []string{"[providers.moonshot]\napi_key = \"\"\n"}, map[string]string{"own": "ao-only-key", "moonshot": ""}, nil},
+		{"key emptied and filled in again", own, []string{"[providers.moonshot]\napi_key = \"\"\n", moved}, map[string]string{"own": "ao-only-key", "moonshot": "second-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
+		{"default provider removed", own, []string{"default_model = \"n\"\n" + other}, map[string]string{"own": "ao-only-key", "other": "other-key"}, "n"},
+		{"models replaced", own, []string{"default_model = \"new\"\n" + strings.NewReplacer("first-key", "second-key", "old.invalid", "new.invalid", "models.m", "models.new").Replace(moonshot)}, map[string]string{"own": "ao-only-key", "moonshot": "second-key"}, "new"},
 		{"key and address replaced", own, []string{moved}, map[string]string{"own": "ao-only-key", "moonshot": "second-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
 		{"keys swapped", own, []string{strings.NewReplacer("first-key", "other-key", "other-key", "first-key").Replace(before)}, map[string]string{"own": "ao-only-key", "moonshot": "other-key", "other": "first-key", "moonshot_search": "search-key"}, "m"},
 		{"removed and added back", own, []string{"", before}, map[string]string{"own": "ao-only-key", "moonshot": "first-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
