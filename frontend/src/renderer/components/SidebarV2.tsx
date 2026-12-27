@@ -1237,7 +1237,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				</SidebarMenu>
 				</>
 				) : IS_DEV ? (
-					<SidebarMenu className="mb-2 gap-1">
+					<SidebarMenu className="mb-2">
 						<SidebarMenuItem>
 							<SidebarTopNavRow
 								active={selection.isWrapped}
