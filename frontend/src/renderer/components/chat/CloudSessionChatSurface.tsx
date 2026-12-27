@@ -4447,15 +4447,18 @@ export function CloudSessionChatSurface({
 			onSteer={workerTurn && snapshot.capabilities?.includes("steer") ? (text, attachments, clientMessageId, _recoverOnly, mentions, excerpts) => {
 				const files = splitCloudAttachmentReferences(text);
 				const filesSteerable = !files.attachmentIds.length || offering.features.includes(QUEUED_STEER_ATTACHMENTS_FEATURE);
-				if ((files.attachmentIds.length || excerpts?.length) && queuedSteerOffered && filesSteerable) {
+				const quoted = Boolean(excerpts?.length);
+				const steersFromQueue = (files.attachmentIds.length > 0 || quoted) && queuedSteerOffered && filesSteerable;
+				if (steersFromQueue || quoted) {
 					// Sent as a message, which carries its files and quotes, then steered in from the queue: a steer
 					// the agent does not take leaves the message there, and one that comes as the turn ends runs.
+					// A quote that cannot be steered so is queued with the message rather than dropped.
 					const composerEpoch = leaseRef.current.epoch;
 					const key = clientMessageId ?? crypto.randomUUID();
 					const message = cloudComposerMessage(text, text, excerpts, [], snapshot);
 					const display = message.content.length ? { text: message.displayText, content: message.content } : undefined;
 					showSend({
-						clientMessageId: key, kind: "message", steerInto: workerTurn.id,
+						clientMessageId: key, kind: "message", ...(steersFromQueue ? { steerInto: workerTurn.id } : {}),
 						payload: {
 							...cloudMessageBody(message.sentText, display),
 							...(message.attachmentIds.length ? { attachments: sentCloudAttachments(text, message.attachmentIds) } : {}),
@@ -4470,9 +4473,16 @@ export function CloudSessionChatSurface({
 							settleSend(cloud?.orgId, session.id, key, { steerInto: undefined });
 							return { status: "accepted" as const };
 						}
-						const queuedTurnId = eventTurnID(sent.event);
+						const queuedTurnId = steersFromQueue ? eventTurnID(sent.event) : undefined;
 						if (queuedTurnId && composerEpoch !== undefined) steerSendEpochs.current.set(queuedTurnId, composerEpoch);
-						return { status: "accepted" as const, queuedTurnId };
+						return { status: "accepted" as const, ...(queuedTurnId ? { queuedTurnId } : {}) };
+					}, (error: unknown) => {
+						// A 4xx sent nothing; no answer, a server error or a rate limit may have.
+						const status = (error as { status?: unknown } | undefined)?.status;
+						if (typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+							return { status: "not-accepted" as const, reason: error instanceof Error ? error.message : String(error) };
+						}
+						throw error;
 					});
 				}
 				if (attachments?.length || files.attachmentIds.length) return Promise.resolve({ status: "not-accepted" as const, reason: "Cloud steering currently accepts text only." });
