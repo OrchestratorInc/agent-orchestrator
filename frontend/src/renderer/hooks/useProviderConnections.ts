@@ -19,12 +19,12 @@ export const providerConnectionsKey = (baseUrl: string, userId: string) =>
 // A failed reset must never be treated as an initial provider outage.
 const requireProviderIdentity = new WeakSet<object>();
 
-export function initialProviderOutage(client: QueryClient, baseUrl: string, userId: string, result: ReturnType<typeof useProviderConnections>) {
-	if (result.data || result.isFetching || !result.isError) return false;
+export function initialProviderOutageStatus(client: QueryClient, baseUrl: string, userId: string, result: ReturnType<typeof useProviderConnections>) {
+	if (result.data || result.isFetching || !result.isError) return undefined;
 	const status = result.error instanceof CloudCpError ? result.error.status : 0;
-	if (status !== 0 && status !== 404 && status < 500) return false;
+	if (status !== 0 && status !== 404 && status < 500) return undefined;
 	const query = client.getQueryCache().find({ queryKey: providerConnectionsKey(baseUrl, userId) });
-	return query !== undefined && query.state.error === result.error && !requireProviderIdentity.has(query);
+	return query && query.state.error === result.error && !requireProviderIdentity.has(query) ? status : undefined;
 }
 
 export async function invalidateProviderConnections(client: QueryClient, baseUrl: string, userId: string) {
@@ -47,7 +47,12 @@ export function providerConnectionsOptions(client: CloudCpClient, baseUrl: strin
 export function useProviderConnections(enabled = true) {
 	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	const cache = useQueryClient();
-	const result = useQuery({ ...providerConnectionsOptions(client, baseUrl, userId), enabled: ready && enabled });
+	const result = useQuery({
+		...providerConnectionsOptions(client, baseUrl, userId),
+		enabled: ready && enabled,
+		retry: cache.getDefaultOptions().queries?.retry ?? ((count, error) =>
+			count < 3 && !(error instanceof CloudCpError && error.status === 404)),
+	});
 	useEffect(() => {
 		if (!result.data) return;
 		const query = cache.getQueryCache().find({ queryKey: providerConnectionsKey(baseUrl, userId) });

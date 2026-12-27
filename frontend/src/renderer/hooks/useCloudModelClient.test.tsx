@@ -1,6 +1,10 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { AgentModelPicker } from "../components/chat/AgentSwitchPicker";
+import { ReviewerPicker } from "../components/ReviewerPicker";
+import { chatSwitchTargets } from "../lib/agent-switch-targets";
 import { useCloudAgentCatalogOptions, useCloudModelCatalog, useWarmCloudModelCatalogs } from "./useCloudModelCatalog";
 import { useCloudCustomModels } from "./useCloudCustomModels";
 import { providerConnectionsKey } from "./useProviderConnections";
@@ -87,16 +91,22 @@ it.each([
 	cache.clear();
 });
 
-it("isolates a first provider outage from confirmed catalogs and late replies across A-B-A", async () => {
+it.each([
+	{ surface: "catalog", status: 503, useList: () => useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }) },
+	{ surface: "picker", status: 404, useList: () => useQuery(useCloudAgentCatalogOptions("org", true)("codex")!) },
+])("isolates the $surface during a first provider outage from confirmed catalogs and late replies across A-B-A", async ({ status, useList }) => {
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const knownEmpty = ["cloud-agent-models", renderer.baseUrl, "A", "org", "codex", "", ""];
 	cache.setQueryData(knownEmpty, catalog("previous"));
 	const old = Promise.withResolvers<ReturnType<typeof catalog>>();
 	const models = vi.fn(async (id: string) => catalog(id)).mockReturnValueOnce(old.promise);
 	const request = vi.fn(async ({ path, account }: { path: string; account: string }) =>
-		path.endsWith("/me/providers") ? reply({}, 503) : reply(await models(account)));
+		path.endsWith("/me/providers") ? reply({}, status) : reply(await models(account)));
 	vi.stubGlobal("aoBridge", { cloudCp: { request } });
-	const page = renderHook(() => useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }), {
+	const page = renderHook(() => {
+		const result = useList();
+		return "query" in result ? result : { catalog: result.data, query: result };
+	}, {
 		wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
 	});
 	await waitFor(() => expect(models).toHaveBeenCalledOnce());
@@ -117,6 +127,36 @@ it("isolates a first provider outage from confirmed catalogs and late replies ac
 	expect(page.result.current.catalog?.models[0]?.id).toBe("A");
 	expect(cache.getQueryData(knownEmpty)).toEqual(catalog("previous"));
 	expect(models.mock.calls).toEqual([["A"], ["B"], ["B"], ["A"]]);
+	page.unmount();
+	cache.clear();
+});
+
+it.each(["Reviewer", "Agent Switch"])("%s offers the bound Cloud list on a first provider 404", async (picker) => {
+	const cache = new QueryClient();
+	cache.setQueryData(["agent-readiness"], { agents: [] });
+	cache.setQueryData(["chat-unavailable-agents", "", chatSwitchTargets().join(",")], new Set());
+	const request = vi.fn(async ({ path }: { path: string; account: string }) =>
+		path.endsWith("/me/providers") ? reply({}, 404) : reply(catalog("Available")));
+	vi.stubGlobal("aoBridge", { cloudCp: { request } });
+	const pick = vi.fn();
+	const reviewer = picker === "Reviewer";
+	const page = render(<QueryClientProvider client={cache}>
+		{reviewer
+			? <ReviewerPicker ariaLabel="Reviewer" value="codex" defaultHarness="codex" projectId="p" cloudOrgId="org"
+				model="" mode="" effort="" onAgentChange={vi.fn()} onConfigChange={pick} />
+			: <AgentModelPicker currentHarness="claude-code"
+				current={{ models: [], modelId: "", modelLabel: "", onPickModel: vi.fn(), efforts: [], onPickEffort: vi.fn() }}
+				agentSwitch={{ projectId: "p", cloudOrgId: "org", agents: [{ id: "codex", label: "Codex" }], pending: { harness: "codex" }, onPendingChange: pick }} />}
+	</QueryClientProvider>);
+	await waitFor(() => expect(cache.getQueryState(providerConnectionsKey(renderer.baseUrl, "A"))?.status).toBe("error"));
+	const trigger = screen.getByRole("button", { name: reviewer ? /^Reviewer:/ : /Agent, model and reasoning effort/ });
+	await userEvent.hover(trigger);
+	expect(request).toHaveBeenCalledOnce();
+	await userEvent.click(trigger);
+	if (reviewer) await userEvent.click(await screen.findByRole("menuitem", { name: /^Model/ }));
+	await userEvent.click(await screen.findByRole("menuitemradio", { name: /Available/ }));
+	expect(pick).toHaveBeenCalledWith(expect.objectContaining({ model: "Available" }));
+	expect(request.mock.calls.map(([r]) => [r.account, r.path.endsWith("/models")])).toEqual([["A", false], ["A", true]]);
 	page.unmount();
 	cache.clear();
 });

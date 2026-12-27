@@ -108,7 +108,7 @@ it("withholds the previous list when resolving the new default fails and retries
 	const page = renderHook(() => ({
 		actions: useCloudAgentAccountActions(),
 		...useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }),
-		picker: useQuery(useCloudAgentCatalogOptions("org")("codex")!),
+		picker: useQuery(useCloudAgentCatalogOptions("org", true)("codex")!),
 	}), {
 		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 	});
@@ -122,12 +122,49 @@ it("withholds the previous list when resolving the new default fails and retries
 	expect(models).toHaveBeenCalledTimes(1);
 	await act(async () => { expect(await page.result.current.query.refetch()).toBeUndefined(); });
 	expect(page.result.current.catalog).toBeUndefined();
+	expect(page.result.current.picker.data?.models).toEqual([]);
 	expect(models).toHaveBeenCalledTimes(1);
 	await act(async () => { await page.result.current.query.refetch(); });
 	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("B"));
 	expect(page.result.current.picker.data?.models[0]?.id).toBe("B");
 	expect(list).toHaveBeenCalledTimes(4);
 	expect(models).toHaveBeenCalledTimes(2);
+	page.unmount();
+	client.clear();
+});
+
+it("shares one 404 fallback with New Task and replaces it on provider recovery", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const list = cp.client.listUserProviderConnections.mockRejectedValueOnce(new CloudCpError("missing", { status: 404 }))
+		.mockResolvedValueOnce({ providerConnections: [{ id: "restored", provider: "codex", label: "default", validationState: "valid", updatedAt: "t" }] });
+	const models = cp.client.listUserAgentModels.mockResolvedValueOnce({ source: "release", models: [{ id: "temporary" }] })
+		.mockResolvedValueOnce({ source: "worker", models: [{ id: "current" }] });
+	const page = renderHook(() => {
+		const single = useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true });
+		const picker = useQuery(useCloudAgentCatalogOptions("org", true)("codex")!);
+		return [single.catalog?.models[0]?.id, picker.data?.models[0]?.id];
+	}, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+	await waitFor(() => expect(page.result.current).toEqual(["temporary", "temporary"]));
+	expect(list).toHaveBeenCalledOnce();
+	expect(models).toHaveBeenCalledOnce();
+	await act(() => client.invalidateQueries({ queryKey: providerConnectionsKey(cp.baseUrl, cp.userId) }));
+	await waitFor(() => expect(page.result.current).toEqual(["current", "current"]));
+	expect(list).toHaveBeenCalledTimes(2);
+	expect(models).toHaveBeenCalledTimes(2);
+	page.unmount();
+	client.clear();
+});
+
+it.each([403, 503])("keeps open pickers gated on provider status %i", async (status) => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const list = cp.client.listUserProviderConnections.mockRejectedValue(new CloudCpError("failed", { status }));
+	const page = renderHook(() => useQuery(useCloudAgentCatalogOptions("org", true)("codex")!), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(page.result.current.data?.refreshError).toBeTruthy());
+	expect(page.result.current.data?.models).toEqual([]);
+	expect(list).toHaveBeenCalledOnce();
+	expect(cp.client.listUserAgentModels).not.toHaveBeenCalled();
 	page.unmount();
 	client.clear();
 });

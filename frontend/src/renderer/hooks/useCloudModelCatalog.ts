@@ -8,7 +8,7 @@ import type { AgentModelCatalog } from "./useAgentModelsQuery";
 import { cloudModelCatalogGap, type CloudModelCatalog, type CloudModelCatalogGap } from "../lib/cloud-model-catalog";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
-import { initialProviderOutage, providerConnectionsOptions, useProviderConnections } from "./useProviderConnections";
+import { initialProviderOutageStatus, providerConnectionsOptions, useProviderConnections } from "./useProviderConnections";
 
 /** Every Cloud model list query starts with this. */
 export const CLOUD_MODEL_CATALOG_QUERY = "cloud-agent-models";
@@ -86,21 +86,25 @@ export function cloudModelCatalogQueryOptions(scope: {
 	orgId: string;
 	agent: string;
 	connection: CloudCpProviderConnection | undefined;
+	outageAt?: number;
 }) {
+	const temporary = scope.outageAt !== undefined;
 	return queryOptions({
 		queryKey: [
 			...cloudModelCatalogQueryPrefix(scope.baseUrl, scope.userId, scope.orgId, scope.agent),
 			scope.connection?.id ?? "",
 			scope.connection?.updatedAt ?? "",
+			...(temporary ? ["discovery-failed", String(scope.outageAt)] : []),
 		],
 		queryFn: ({ signal }): Promise<CloudModelCatalog> =>
 			scope.client.listUserAgentModels(scope.orgId, scope.agent as CloudCpAgentProvider, { signal }),
 		staleTime: 30_000,
+		...(temporary && { gcTime: 0 }),
 		// A release list is read again on focus however fresh, which starts its
 		// reads again at the shortest wait.
-		refetchOnWindowFocus: (query) => query.state.data?.source === "release" ? "always" : true,
+		refetchOnWindowFocus: temporary ? false : (query) => query.state.data?.source === "release" ? "always" : true,
 		refetchOnReconnect: false,
-		refetchInterval: unverifiedCatalogRefreshMs,
+		refetchInterval: temporary ? false : unverifiedCatalogRefreshMs,
 		retry: false,
 	});
 }
@@ -142,12 +146,16 @@ export function unavailableCloudModels(agent: string, catalog: CloudModelCatalog
  */
 export function useCloudAgentCatalogOptions(orgId: string | undefined, open = false) {
 	const { client, baseUrl, userId, ready } = useCloudCp(Boolean(orgId), { bindAccount: true });
-	const { data, isError } = useProviderConnections(Boolean(orgId));
+	const connections = useProviderConnections(Boolean(orgId));
+	const { data, isError } = connections;
 	const cache = useQueryClient();
+	// Only a missing provider route justifies asking for several catalogs during an outage.
+	const outageAt = open && ready && isError && initialProviderOutageStatus(cache, baseUrl, userId, connections) === 404
+		? connections.errorUpdatedAt : undefined;
 	const retryDiscovery = useCallback(async () => {
-		if (!orgId || !ready || data || !isError) return;
+		if (!orgId || !ready || data || !isError || outageAt !== undefined) return;
 		await cache.prefetchQuery({ ...providerConnectionsOptions(client, baseUrl, userId), retry: false });
-	}, [baseUrl, cache, client, data, isError, orgId, ready, userId]);
+	}, [baseUrl, cache, client, data, isError, orgId, outageAt, ready, userId]);
 	const wasOpen = useRef(open);
 	useEffect(() => {
 		if (open && !wasOpen.current) void retryDiscovery();
@@ -156,7 +164,7 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined, open = fa
 
 	return useCallback((agent: string) => {
 		if (!orgId || !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent)) return undefined;
-		if (!data) {
+		if (!data && outageAt === undefined) {
 			// Hover must never fetch models or reuse a no-default list before discovery.
 			const empty: CloudModelCatalog = { models: [] };
 			return {
@@ -176,13 +184,13 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined, open = fa
 			} as const;
 		}
 		return {
-			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(data, agent) }),
+			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(data, agent), outageAt }),
 			select: (catalog: CloudModelCatalog) => {
 				const listed = cloudCatalogAsAgentCatalog(agent, catalog);
 				return { ...listed, models: [...listed.models, ...unavailableCloudModels(agent, catalog)] };
 			},
 		};
-	}, [baseUrl, client, data, isError, orgId, retryDiscovery, userId]);
+	}, [baseUrl, client, data, isError, orgId, outageAt, retryDiscovery, userId]);
 }
 
 /**
@@ -248,18 +256,12 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 	const supported = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent);
 	const active = enabled && supported && Boolean(orgId);
 	const connection = agentConnection(connections.data, agent);
-	const options = cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection });
-	const initialOutage = active && ready && connections.isError && initialProviderOutage(cache, baseUrl, userId, connections);
+	const outageAt = active && ready && connections.isError && initialProviderOutageStatus(cache, baseUrl, userId, connections) !== undefined
+		? connections.errorUpdatedAt : undefined;
 	const queryEnabled = active && connections.data !== undefined;
 	const query = useQuery({
-		...options,
-		enabled: queryEnabled || initialOutage,
-		...(initialOutage && {
-			queryKey: [...options.queryKey, "discovery-failed", String(connections.errorUpdatedAt)],
-			gcTime: 0,
-			refetchInterval: false as const,
-			refetchOnWindowFocus: false as const,
-		}),
+		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection, outageAt }),
+		enabled: queryEnabled || outageAt !== undefined,
 	});
 	const { refetch } = query;
 	const readAgainKey = readAgainAfterMs?.join(",") ?? "";
@@ -268,7 +270,7 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 		const timers = readAgainKey.split(",").map((delay) => setTimeout(() => { void refetch({ cancelRefetch: false }); }, Number(delay)));
 		return () => { for (const timer of timers) clearTimeout(timer); };
 	}, [queryEnabled, readAgainKey, refetch, baseUrl, userId, orgId, agent, connection?.id, connection?.updatedAt]);
-	if (active && connections.data === undefined && !initialOutage) {
+	if (active && connections.data === undefined && outageAt === undefined) {
 		return {
 			catalog: undefined, gap: connections.isError ? "failed" : undefined,
 			loading: !connections.isError, isFetching: connections.isFetching,
