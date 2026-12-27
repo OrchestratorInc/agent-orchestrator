@@ -104,6 +104,7 @@ import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
 import { useComposerLease } from "./useComposerLease";
+import { SignInNeededBanner } from "./SignInNeededBanner";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
 import { readSessionPeople, useSessionPeople } from "./peopleStore";
@@ -1078,6 +1079,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					onSecondary={canSwitch ? requestSwitch : undefined}
 				/>
 			) : null}
+			{client && orgId && live?.signInsVersion && !terminated ? <SignInNeededBanner key={sessionId} client={client} orgId={orgId} sessionId={sessionId} version={live.signInsVersion} /> : null}
 			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" onPress={() => void conversation.refresh()} /> : null}
 		</>
 	);

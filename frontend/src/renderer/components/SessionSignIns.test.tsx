@@ -1,0 +1,77 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CloudCpSessionSignIn } from "../lib/cloud-cp/types";
+
+const cloud = vi.hoisted(() => ({ listSessionSignIns: vi.fn(), stepSessionSignIn: vi.fn() }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, baseUrl: "https://cloud.test", ready: true }) }));
+vi.mock("./SignInScreen", () => ({ SignInScreen: () => <div data-testid="sign-in-screen" /> }));
+
+import { SessionSignIns } from "./SessionSignIns";
+
+let server: CloudCpSessionSignIn;
+
+/** What the control plane moves to after each step of the person's. */
+function renderSignIns(first: Partial<CloudCpSessionSignIn>, after: Partial<Record<string, Partial<CloudCpSessionSignIn>>> = {}) {
+	server = {
+		id: "in-1", kind: "website", name: "acme.test", reason: "I need to read the invoices", state: "asked",
+		warnings: [], saved: false, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...first,
+	};
+	cloud.listSessionSignIns.mockImplementation(async () => ({ signIns: [server] }));
+	cloud.stepSessionSignIn.mockImplementation(async (_org: string, _session: string, _id: string, step: { action: string }) => {
+		server = { ...server, ...after[step.action] };
+		return server;
+	});
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<SessionSignIns orgId="org-1" sessionId="s-1" version="1" />
+		</QueryClientProvider>,
+	);
+}
+
+const steps = () => cloud.stepSessionSignIn.mock.calls.map((call) => call[3]);
+
+describe("SessionSignIns", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("asks for nothing without a version, as for anyone but the session's starter", async () => {
+		render(<QueryClientProvider client={new QueryClient()}><SessionSignIns orgId="org-1" sessionId="s-1" /></QueryClientProvider>);
+		await Promise.resolve();
+		expect(cloud.listSessionSignIns).not.toHaveBeenCalled();
+	});
+
+	it("saves only when the person ticks it", async () => {
+		renderSignIns({}, { open: { state: "open" }, finish: { state: "loading" } });
+		const card = await screen.findByTestId("sign-in-card");
+		expect(card).toHaveTextContent("The agent says: “I need to read the invoices”");
+		await userEvent.click(within(card).getByRole("button", { name: "Sign in" }));
+		await screen.findByTestId("sign-in-screen");
+		expect(screen.getByRole("dialog")).toHaveTextContent("the agent can use acme.test as you");
+		expect(screen.getByRole("checkbox", { name: "Save for next time" })).not.toBeChecked();
+		await userEvent.click(screen.getByRole("button", { name: "Done" }));
+		await waitFor(() => expect(steps()).toEqual([{ action: "open" }, { action: "finish", save: false }]));
+	});
+
+	it.each([
+		["Escape", () => userEvent.keyboard("{Escape}"), "close"],
+		["the yes", () => userEvent.click(screen.getByRole("button", { name: "Give it for this session" })), "allow"],
+	])("gives a sign-in that keeps the password only on an explicit yes: %s", async (_name, answer, action) => {
+		renderSignIns({ state: "checking", notSaved: "keeps_password" }, { close: { state: "asked" }, allow: { state: "loading" } });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		expect(await screen.findByRole("dialog")).toHaveTextContent("where the agent could read it");
+		expect(screen.queryByTestId("sign-in-screen")).toBeNull();
+		await answer();
+		await waitFor(() => expect(steps()).toEqual([{ action }]));
+	});
+
+	it("says at once that a sign-in can't be saved", async () => {
+		renderSignIns({ state: "checking" }, { check: { state: "signed_in", notSaved: "signed_out" } });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("button", { name: "I'm signed out" }));
+		expect(await screen.findByRole("dialog", { name: "This one can't be saved" })).toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "OK" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(steps()).toEqual([{ action: "check", signedIn: false }]);
+	});
+});

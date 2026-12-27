@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, LogIn, MonitorCog, ScrollText, Share2, TriangleAlert, Wrench } from "@/components/app-icons";
 import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
@@ -15,7 +15,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { CODER_PROVIDER, OWN_CODER_NEEDS_PLAN_FEATURE, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, OWN_CODER_NEEDS_PLAN_FEATURE, SAVED_SIGN_INS_FEATURE, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { COMPOSER_SELECTOR, useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { queryShown } from "../lib/dom-selectors";
 import { useSectionHistory } from "../hooks/useSectionHistory";
@@ -30,6 +30,7 @@ import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { isCloudWorkspaceProject, normalizeWorkingDirectory, projectConfigText } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
+import { SavedSignInsSection } from "./settings/SavedSignInsSection";
 import { SecretsSection } from "./settings/SecretsSection";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
@@ -168,6 +169,7 @@ function useSettingsLayer(
 	});
 	const projectOffering = useCloudOffering(isCloudProjectSettings, cloudOrgId);
 	const projectSecrets = isCloudProjectSettings && projectOffering.features?.includes(SECRETS_FEATURE) === true;
+	const projectSignIns = isCloudProjectSettings && projectOffering.features?.includes(SAVED_SIGN_INS_FEATURE) === true;
 	const isProjectSettings = displaySettings?.scope === "project";
 	// Only a local or self-hosted project shows as an orchestrator, so only its
 	// settings read the mode; a Cloud project's never ask the daemon for it, and
@@ -235,6 +237,7 @@ function useSettingsLayer(
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
 	if (projectSecrets) projectSections.push({ id: "secrets", label: t("settings.secrets.title"), icon: Lock });
+	if (projectSignIns) projectSections.push({ id: "sign-ins", label: t("settings.signIns.title"), icon: LogIn });
 	// Sharing the whole project, as a session's Share does: only the project's
 	// own organization shares it, and only once WorkOS enables sharing for it.
 	const canShareProject = isCloudProjectSettings && cloudOrgId === offering.org?.id && offering.features?.includes(SHARE_FEATURE) === true;
@@ -485,6 +488,9 @@ function useSettingsLayer(
 			}
 			if (displaySettings?.scope === "project" && projectSecrets && cloudOrgId !== undefined && activeProjectSection === "secrets") {
 				return <SecretsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
+			}
+			if (displaySettings?.scope === "project" && projectSignIns && cloudOrgId !== undefined && activeProjectSection === "sign-ins") {
+				return <SavedSignInsSection key={`${cloudOrgId}/${displaySettings.projectId}`} orgId={cloudOrgId} projectId={displaySettings.projectId} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "environment") {
 				return isCloudProjectSettings && cloudOrgId !== undefined

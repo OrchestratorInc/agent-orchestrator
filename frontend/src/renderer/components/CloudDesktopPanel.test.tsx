@@ -42,6 +42,7 @@ describe("CloudDesktopPanel", () => {
 		vi.spyOn(aoBridge.cloudCp, "desktopEndpoint").mockResolvedValue({
 			httpUrl: "http://127.0.0.1:45555/sec/key",
 			wsUrl: "ws://127.0.0.1:45555/sec/key/ws/desktop",
+			signInWsUrl: "ws://127.0.0.1:45555/sec/key/ws/sign-ins/",
 		});
 	});
 

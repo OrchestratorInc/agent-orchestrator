@@ -1,0 +1,292 @@
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import type { ParseKeys, TFunction } from "i18next";
+import { KeyRound, LoaderCircle, Lock, TriangleAlert } from "@/components/app-icons";
+import { useCloudCp } from "../hooks/useCloudCp";
+import type { CloudCpSessionSignIn, CloudCpSessionSignInList, CloudCpSignInStep } from "../lib/cloud-cp/types";
+import { describeCloudError } from "../lib/cloud-error-copy";
+import { cn } from "../lib/utils";
+import { SignInScreen } from "./SignInScreen";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogTitle,
+	settingsDialogBodyClass,
+	settingsDialogContentClass,
+	settingsDialogFooterClass,
+	settingsDialogHeaderClass,
+} from "./ui/dialog";
+import { Label } from "./ui/label";
+
+const POLL_MS = 3_000;
+
+const WARNINGS: Record<string, ParseKeys> = {
+	powerful_account: "signIns.warning.powerfulAccount",
+	untrusted_program: "signIns.warning.untrustedProgram",
+	orchestrator_account: "signIns.warning.orchestratorAccount",
+};
+const PROBLEMS: Record<string, ParseKeys> = {
+	not_private: "signIns.problem.notPrivate",
+	timed_out: "signIns.problem.timedOut",
+	nothing_found: "signIns.problem.nothingFound",
+	own_orchestrator_account: "signIns.problem.ownOrchestratorAccount",
+	load_failed: "signIns.problem.loadFailed",
+};
+const NOT_SAVED: Record<string, ParseKeys> = {
+	signed_out: "signIns.notSaved.signedOut",
+	too_big: "signIns.notSaved.tooBig",
+};
+
+const canSignIn = (signIn: CloudCpSessionSignIn) => signIn.state === "asked" && signIn.problem !== "not_private";
+const problemText = (problem: string, t: TFunction) => t(PROBLEMS[problem] ?? "signIns.problem.windowFailed");
+
+type View = "waiting" | "window" | "check" | "keepsPassword" | "notSaved" | "problem" | "closed";
+
+function viewOf(signIn: CloudCpSessionSignIn): View {
+	switch (signIn.state) {
+		case "opening":
+		case "saving":
+		case "loading":
+			return "waiting";
+		case "open":
+			return "window";
+		case "checking":
+			return signIn.notSaved === "keeps_password" ? "keepsPassword" : "check";
+		case "asked":
+			return signIn.problem ? "problem" : "closed";
+		case "signed_in":
+			// The person already agreed to a kept password not being saved.
+			return signIn.notSaved && signIn.notSaved !== "keeps_password" ? "notSaved" : "closed";
+		default:
+			return "closed";
+	}
+}
+
+const windowIsOpen = (signIn: CloudCpSessionSignIn) => ["opening", "open", "saving", "checking"].includes(signIn.state);
+
+/**
+ * What the session's agent asked its person to sign in to: a card above the
+ * chat box for each, and the private window they sign in in. Only the person
+ * who started the session gets any (version comes with their live state).
+ */
+export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; sessionId: string; version?: string }) {
+	const { t } = useTranslation();
+	const [seen, setSeen] = useState(version);
+	if (version && version !== seen) setSeen(version);
+	const { client, baseUrl, ready } = useCloudCp(Boolean(seen));
+	const queryClient = useQueryClient();
+	const [openId, setOpenId] = useState<string>();
+	const queryKey = ["cloud-session-sign-ins", baseUrl, orgId, sessionId, seen];
+	const list = useQuery({
+		queryKey,
+		enabled: ready && Boolean(seen),
+		placeholderData: keepPreviousData,
+		refetchInterval: openId ? POLL_MS : false,
+		queryFn: ({ signal }) => client.listSessionSignIns(orgId, sessionId, { signal }),
+	});
+	const step = useMutation({
+		mutationFn: ({ id, step: body }: { id: string; step: CloudCpSignInStep }) => client.stepSessionSignIn(orgId, sessionId, id, body),
+		onSuccess: async (next) => {
+			await queryClient.cancelQueries({ queryKey });
+			queryClient.setQueryData<CloudCpSessionSignInList>(queryKey, (current) => ({
+				signIns: (current?.signIns ?? list.data?.signIns ?? []).map((one) => one.id === next.id ? next : one),
+			}));
+		},
+		onError: () => void queryClient.invalidateQueries({ queryKey }),
+	});
+
+	const signIns = list.data?.signIns ?? [];
+	const open = signIns.find((one) => one.id === openId);
+	const starting = step.isPending && step.variables.step.action === "open";
+	const failure = step.error ? describeCloudError(step.error, t, t("signIns.failed")).summary : undefined;
+	const view: View = !open ? "closed" : starting ? "waiting" : failure ? "problem" : viewOf(open);
+	useEffect(() => {
+		if (view === "closed") setOpenId(undefined);
+	}, [view]);
+
+	const start = (id: string) => {
+		setOpenId(id);
+		step.mutate({ id, step: { action: "open" } });
+	};
+
+	return (
+		<>
+			{signIns.filter((one) => one.state === "asked" || windowIsOpen(one)).map((one) => (
+				<SignInCard
+					key={one.id}
+					signIn={one}
+					busy={step.isPending}
+					failure={!openId && step.variables?.id === one.id ? failure : undefined}
+					onContinue={() => setOpenId(one.id)}
+					onDecline={() => step.mutate({ id: one.id, step: { action: "decline" } })}
+					onOpen={() => start(one.id)}
+				/>
+			))}
+			{open && view !== "closed" ? (
+				<SignInDialog
+					key={open.id}
+					busy={step.isPending}
+					failure={failure}
+					screen={(onPage) => <SignInScreen baseUrl={baseUrl} orgId={orgId} sessionId={sessionId} signInId={open.id} onPage={onPage} />}
+					signIn={open}
+					view={view}
+					onAgain={() => start(open.id)}
+					onHide={() => {
+						step.reset();
+						setOpenId(undefined);
+					}}
+					onStep={(body) => step.mutate({ id: open.id, step: body })}
+				/>
+			) : null}
+		</>
+	);
+}
+
+function SignInWarnings({ signIn }: { signIn: CloudCpSessionSignIn }) {
+	const { t } = useTranslation();
+	return signIn.warnings.filter((warning) => Object.hasOwn(WARNINGS, warning)).map((warning) => (
+		<p key={warning} className="flex min-w-0 items-start gap-1.5 text-foreground">
+			<TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-caution" />
+			<span className="min-w-0 text-pretty">{t(WARNINGS[warning]!)}</span>
+		</p>
+	));
+}
+
+function SignInCard({ signIn, busy, failure, onContinue, onDecline, onOpen }: {
+	signIn: CloudCpSessionSignIn;
+	busy: boolean;
+	failure?: string;
+	onContinue: () => void;
+	onDecline: () => void;
+	onOpen: () => void;
+}) {
+	const { t } = useTranslation();
+	const titleId = useId();
+	const started = windowIsOpen(signIn);
+	return (
+		<section
+			aria-labelledby={titleId}
+			data-composer-notice
+			data-testid="sign-in-card"
+			className="flex min-w-0 items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-border bg-surface px-3 py-2.5 text-xs"
+		>
+			<KeyRound aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-muted-foreground" />
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<p id={titleId} className="break-words font-medium text-foreground">{t("signIns.card.title", { name: signIn.name })}</p>
+				{signIn.reason ? <p className="break-words text-muted-foreground">{t("signIns.card.reason", { reason: signIn.reason })}</p> : null}
+				{signIn.replacesSaved ? <p className="text-muted-foreground">{t("signIns.card.replacesSaved")}</p> : null}
+				{signIn.problem && !started ? <p className="text-pretty text-foreground">{problemText(signIn.problem, t)}</p> : null}
+				{started || canSignIn(signIn) ? (
+					<>
+						<p className="text-pretty text-muted-foreground">{started ? t("signIns.card.started") : t("signIns.card.note", { name: signIn.name })}</p>
+						<SignInWarnings signIn={signIn} />
+					</>
+				) : null}
+				{failure ? <p role="alert" className="text-destructive">{failure}</p> : null}
+			</div>
+			<div className="flex shrink-0 items-center gap-2">
+				<Button type="button" variant="secondary" size="sm" disabled={busy} onClick={onDecline}>{t("signIns.card.notNow")}</Button>
+				{started || canSignIn(signIn) ? <Button type="button" variant="accent" size="sm" disabled={busy} onClick={started ? onContinue : onOpen}>{t(started ? "signIns.card.continue" : "signIns.card.signIn")}</Button> : null}
+			</div>
+		</section>
+	);
+}
+
+const WAITING: Partial<Record<CloudCpSessionSignIn["state"], ParseKeys>> = {
+	saving: "signIns.window.saving",
+	loading: "signIns.window.loading",
+};
+
+function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, onStep }: {
+	busy: boolean;
+	failure?: string;
+	screen: (onPage: (address: string) => void) => ReactNode;
+	signIn: CloudCpSessionSignIn;
+	view: Exclude<View, "closed">;
+	onAgain: () => void;
+	onHide: () => void;
+	onStep: (step: CloudCpSignInStep) => void;
+}) {
+	const { t } = useTranslation();
+	const saveId = useId();
+	const [save, setSave] = useState(false);
+	const [page, setPage] = useState("");
+	const live = view === "window" || view === "check";
+	const { name } = signIn;
+	const giveUp = () => {
+		if (view !== "notSaved" && view !== "problem") onStep({ action: "close" });
+		onHide();
+	};
+	const button = (label: string, variant: "accent" | "secondary", onClick: () => void) => (
+		<Button type="button" variant={variant} disabled={busy} onClick={onClick}>{label}</Button>
+	);
+	const words = {
+		waiting: { title: t("signIns.window.title", { name }), about: t(WAITING[signIn.state] ?? "signIns.window.opening") },
+		window: { title: t("signIns.window.title", { name }), about: t("signIns.window.private") },
+		check: { title: t("signIns.check.title"), about: t("signIns.check.about", { name }) },
+		keepsPassword: { title: t("signIns.keepsPassword.title", { name }), about: t("signIns.keepsPassword.about") },
+		notSaved: { title: t("signIns.notSaved.title"), about: `${t(NOT_SAVED[signIn.notSaved ?? ""] ?? "signIns.notSaved.failed")} ${t("signIns.notSaved.nextTime")}` },
+		problem: { title: t("signIns.problem.title", { name }), about: failure ?? problemText(signIn.problem ?? "", t) },
+	}[view];
+
+	return (
+		<Dialog open onOpenChange={(next) => { if (!next) giveUp(); }}>
+			<DialogContent
+				size={live ? "artifact" : "default"}
+				// oxlint-disable-next-line shadcn/require-static-classes -- the shared frame every section dialog uses
+				className={live ? undefined : settingsDialogContentClass}
+				data-testid="sign-in-dialog"
+				showCloseButton={false}
+				onEscapeKeyDown={(event) => { if (live) event.preventDefault(); }}
+				onInteractOutside={(event) => event.preventDefault()}
+			>
+				<header className={settingsDialogHeaderClass}>
+					<DialogTitle className="break-words">{words.title}</DialogTitle>
+					<DialogDescription>
+						<span className="flex items-center gap-1.5 text-pretty">
+							{view === "waiting" ? <LoaderCircle aria-hidden="true" className="size-icon-sm shrink-0 animate-spin motion-reduce:animate-none" /> : null}
+							{view === "window" ? <Lock aria-hidden="true" className="size-icon-sm shrink-0" /> : null}
+							<span>{words.about}</span>
+						</span>
+					</DialogDescription>
+				</header>
+				{live ? (
+					<>
+						{page ? (
+							<p className="flex min-w-0 shrink-0 items-baseline gap-2 border-b border-border px-(--size-modal-padding) py-2 text-xs text-muted-foreground">
+								{t("signIns.window.page")}
+								<span className="min-w-0 truncate font-mono text-foreground" data-testid="sign-in-page">{page}</span>
+							</p>
+						) : null}
+						{screen(setPage)}
+					</>
+				) : null}
+				{view === "window" ? (
+					<div className={cn(settingsDialogBodyClass, "shrink-0 gap-2 border-t border-border text-xs text-muted-foreground")}>
+						<div className="flex items-start gap-2">
+							<Checkbox id={saveId} checked={save} onCheckedChange={(checked) => setSave(checked === true)} />
+							<div className="flex min-w-0 flex-col gap-0.5">
+								<Label htmlFor={saveId}>{t("signIns.window.save")}</Label>
+								<p>{t("signIns.window.saveHint")}</p>
+							</div>
+						</div>
+						<p>{t("signIns.window.actsAsYou", { name })} {t("signIns.window.passwordHint")}</p>
+						<SignInWarnings signIn={signIn} />
+					</div>
+				) : null}
+				<div className={settingsDialogFooterClass}>
+					{view === "waiting" ? button(t("confirm.cancel"), "secondary", giveUp) : null}
+					{view === "window" ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", save }))}</> : null}
+					{view === "check" ? <>{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", signedIn: true }))}</> : null}
+					{view === "keepsPassword" ? <>{button(t("signIns.keepsPassword.no"), "secondary", giveUp)}{button(t("signIns.keepsPassword.yes"), "accent", () => onStep({ action: "allow" }))}</> : null}
+					{view === "notSaved" ? button(t("signIns.notSaved.ok"), "accent", onHide) : null}
+					{view === "problem" ? <>{button(t("common.close"), "secondary", onHide)}{canSignIn(signIn) ? button(t("signIns.problem.again"), "accent", onAgain) : null}</> : null}
+				</div>
+			</DialogContent>
+		</Dialog>
+	);
+}

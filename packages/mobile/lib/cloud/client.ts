@@ -40,6 +40,7 @@ import type {
 	CloudProviderConnection,
 	CloudSendMessageInput,
 	CloudSession,
+	CloudSessionSignIn,
 	CloudSessionPin,
 	CloudSessionPreferences,
 	CloudSessionPullRequests,
@@ -371,6 +372,8 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudPage<CloudSession>>("GET", `${org(orgId)}/sessions`, { query: { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 }, signal: list.signal }),
 		getSession: (orgId: string, sessionId: string, signal?: AbortSignal) =>
 			json<{ session: CloudSession }>("GET", session(orgId, sessionId), { signal }),
+		listSessionSignIns: (orgId: string, sessionId: string, signal?: AbortSignal) =>
+			json<{ signIns: CloudSessionSignIn[] }>("GET", `${session(orgId, sessionId)}/sign-ins`, { signal }),
 
 		// ---- Shared with the caller
 		/** Every project or session people in other organizations shared with the caller, by link, directly, or through a team. */

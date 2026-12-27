@@ -807,7 +807,11 @@ export type CloudSessionLive = {
 	canConfigure: boolean;
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
+	/** Changes with the sign-ins the agent asks for; only the person who started the session gets it. */
+	signInsVersion?: string;
 };
+
+export type CloudSessionSignIn = { id: string; name: string; state: string };
 
 /** A person the control plane names. */
 export type CloudPersonRef = { userId: string; name: string };
