@@ -9,7 +9,7 @@ type Case struct {
 	Board, Finished contract.CIState
 }
 
-// Cases covers current runs, unfinished checks and incomplete lists.
+// Cases covers current runs and unfinished checks.
 func Cases() []Case {
 	failed := run("lint", "FAILURE", 1, 1)
 	passed := run("lint", "SUCCESS", 2, 1)
