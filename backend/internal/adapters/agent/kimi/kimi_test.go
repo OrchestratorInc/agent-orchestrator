@@ -876,6 +876,68 @@ func TestGetAgentHooksReseedsAOManagedConfigWithoutAuth(t *testing.T) {
 	}
 }
 
+// A key removed or replaced in the user's Kimi config must not live on in AO's
+// copy. A key entered only in AO's Kimi home is the user's and stays.
+func TestGetAgentHooksFollowsAPIKeyRemovedFromUserConfig(t *testing.T) {
+	const ownProvider = "\n[providers.own]\napi_key = \"ao-only-key\"\n"
+	for _, tt := range []struct {
+		name, addToCopy, after string
+		want, gone             []string
+	}{
+		{"removed", "", "# empty\n", nil, []string{"first-key", "[providers.moonshot]"}},
+		{"replaced", "", "[providers.moonshot]\napi_key = \"second-key\"\n", []string{"second-key"}, []string{"first-key"}},
+		{"own key kept", ownProvider, "", []string{"ao-only-key"}, []string{"first-key"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			userHome, aoHome := t.TempDir(), t.TempDir()
+			t.Setenv(kimiCodeHomeEnv, userHome)
+			source, target := filepath.Join(userHome, "config.toml"), filepath.Join(aoHome, "config.toml")
+			run := func() string {
+				t.Helper()
+				if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
+					WorkspacePath: t.TempDir(),
+					Env:           map[string]string{kimiCodeHomeEnv: aoHome},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			if err := os.WriteFile(source, []byte("[providers.moonshot]\napi_key = \"first-key\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			first := run()
+			if !strings.Contains(first, "first-key") {
+				t.Fatalf("key was not copied:\n%s", first)
+			}
+			if err := os.WriteFile(target, []byte(first+tt.addToCopy), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(source, []byte(tt.after), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got := run()
+			for _, want := range append(tt.want, "ao hooks kimi session-start") {
+				if !strings.Contains(got, want) {
+					t.Fatalf("config is missing %q:\n%s", want, got)
+				}
+			}
+			for _, gone := range tt.gone {
+				if strings.Contains(got, gone) {
+					t.Fatalf("config still has %q:\n%s", gone, got)
+				}
+			}
+			record, err := os.ReadFile(filepath.Join(aoHome, kimiCopiedKeysFileName))
+			if err != nil || strings.Contains(string(record), "-key") {
+				t.Fatalf("record = %q, err %v", record, err)
+			}
+		})
+	}
+}
+
 func TestGetAgentHooksRewritesManagedKimiConfigBlock(t *testing.T) {
 	workspace := t.TempDir()
 	kimiHome := t.TempDir()
