@@ -34,7 +34,7 @@ vi.mock("@pierre/diffs/react", () => ({
 	File: ({ edit, editStateKey, file, lineAnnotations, onEditChange, options, renderAnnotation, renderGutterUtility, selectedLines }: {
 		edit?: boolean;
 		editStateKey?: string;
-		file: { name: string; contents: string };
+		file: { name: string; lang?: string; contents: string };
 		lineAnnotations?: Array<{ lineNumber: number; metadata?: unknown }>;
 		onEditChange?: (event: { file: { contents: string } }) => void;
 		options: { enableGutterUtility?: boolean; onPostRender?: () => void; overflow: string; unsafeCSS?: string };
@@ -42,7 +42,7 @@ vi.mock("@pierre/diffs/react", () => ({
 		renderGutterUtility?: (getHoveredLine: () => { lineNumber: number }) => ReactNode;
 		selectedLines?: { start: number; end: number } | null;
 	}) => (annotationLists.push(lineAnnotations),
-		<div data-testid="pierre-file" data-selected-lines={selectedLines ? `${selectedLines.start}-${selectedLines.end}` : undefined} data-edit={String(Boolean(edit))} data-edit-state-key={editStateKey} data-file-name={file.name} data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-overflow={options.overflow} data-surface-css={options.unsafeCSS}>
+		<div data-testid="pierre-file" data-selected-lines={selectedLines ? `${selectedLines.start}-${selectedLines.end}` : undefined} data-edit={String(Boolean(edit))} data-edit-state-key={editStateKey} data-file-lang={file.lang} data-file-name={file.name} data-gutter-enabled={String(Boolean(options.enableGutterUtility))} data-overflow={options.overflow} data-surface-css={options.unsafeCSS}>
 			{createElement("diffs-container", { ref: (element: HTMLElement | null) => {
 				if (!element || element.shadowRoot) return;
 				const root = element.attachShadow({ mode: "open" });
@@ -367,5 +367,13 @@ describe("ReadOnlyFileView", () => {
 	it("shows a too-large fallback instead of attempting to render truncated content", () => {
 		render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ contentTruncated: true, size: 5_000_000 })} sessionId="sess-1" />);
 		expect(screen.getByText(/too large to preview/i)).toBeInTheDocument();
+	});
+
+	it("passes dockerfile highlighting for Containerfile and preserves recognized suffixes", () => {
+		const { rerender } = render(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ path: "infra/Containerfile", content: "FROM alpine\n" })} sessionId="sess-1" />);
+		expect(screen.getByTestId("pierre-file")).toHaveAttribute("data-file-lang", "dockerfile");
+
+		rerender(<ReadOnlyFileView annotation={annotation()} detail={baseDetail({ path: "Containerfile.md", content: "# notes\n" })} sessionId="sess-1" />);
+		expect(screen.getByTestId("pierre-file")).toHaveAttribute("data-file-lang", "markdown");
 	});
 });

@@ -76,6 +76,10 @@ describe("paths and labels", () => {
 	it("maps paths to highlighter languages", () => {
 		expect(languageForPath("a/b.tsx")).toBe("tsx");
 		expect(languageForPath("Dockerfile")).toBe("shell");
+		expect(languageForPath("Containerfile")).toBe("shell");
+		expect(languageForPath("infra/containerfile")).toBe("shell");
+		expect(languageForPath("Containerfile.md")).toBe("md");
+		expect(languageForPath("typing.pyi")).toBe("pyi");
 		expect(languageForPath("LICENSE")).toBeUndefined();
 	});
 });

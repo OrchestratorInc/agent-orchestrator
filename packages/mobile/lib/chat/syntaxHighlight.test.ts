@@ -18,4 +18,9 @@ describe("mobile Chat syntax highlighting", () => {
 		expect(highlightCode("+added\n-removed\n", "diff")?.map((token) => token.kind)).toEqual(["addition", "deletion"]);
 		expect(highlightCode("opaque", "made-up-language")).toBeUndefined();
 	});
+
+	it("aliases Python stub files to python highlighting", () => {
+		const stub = "def f(x: int) -> None: ... # stub";
+		expect(highlightCode(stub, "pyi")).toEqual(highlightCode(stub, "python"));
+	});
 });
