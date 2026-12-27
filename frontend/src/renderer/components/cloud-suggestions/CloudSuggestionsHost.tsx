@@ -27,7 +27,6 @@ import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { isMacPlatform } from "../../lib/platform";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
-import { MoveSessionsDialog } from "./MoveSessionsDialog";
 
 /** How often the engine re-reads this Mac and re-evaluates. */
 const CYCLE_MS = 10_000;
@@ -396,7 +395,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		});
 	}, [pendingMove, queryClient]);
 
-	return <MoveSessionsDialog />;
+	return null;
 });
 
 const EMPTY_ACTIVE_PROJECT_IDS: string[] = [];

@@ -58,7 +58,7 @@ function rowStatus(move: SessionMove): RowStatus {
  * cloud, Move N). Each row runs the same checks and the same move as the
  * single-session dialog (useSessionMove); the sessions move one after another
  * so a failure is reported on its own row and the rest still move. Mounted
- * once, by CloudSuggestionsHost.
+ * once, beside the shell.
  */
 export function MoveSessionsDialog() {
 	const request = useCloudSuggestionsStore((state) => state.batchMove);
