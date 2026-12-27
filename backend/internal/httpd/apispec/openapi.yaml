@@ -31142,6 +31142,10 @@ components:
           - mergeable
           - merged
           type: string
+        spawnWarnings:
+          items:
+            $ref: '#/components/schemas/SpawnWarning'
+          type: array
         staleBinary:
           $ref: '#/components/schemas/SessionStaleBinary'
         status:
@@ -36469,6 +36473,8 @@ components:
           type: string
         digest:
           $ref: '#/components/schemas/DomainDigestConfig'
+        disableFetchBeforeSpawn:
+          type: boolean
         doneReports:
           type: string
         env:
@@ -38475,6 +38481,10 @@ components:
           - mergeable
           - merged
           type: string
+        spawnWarnings:
+          items:
+            $ref: '#/components/schemas/SpawnWarning'
+          type: array
         staleBinary:
           $ref: '#/components/schemas/SessionStaleBinary'
         status:
@@ -39603,6 +39613,7 @@ components:
           - pending
           - running
           - done
+          - warning
           type: string
       required:
       - id
@@ -41314,6 +41325,19 @@ components:
       - session
       - promptBytes
       - systemPromptBytes
+      type: object
+    SpawnWarning:
+      properties:
+        branch:
+          type: string
+        code:
+          type: string
+        remote:
+          type: string
+        repo:
+          type: string
+      required:
+      - code
       type: object
     StageSessionAttachmentsRequest:
       properties:

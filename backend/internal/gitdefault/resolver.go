@@ -50,10 +50,11 @@ const (
 // Resolution is an authoritative branch plus the ref that can safely seed a
 // new worktree. Remote is empty only for repositories initialized by AO.
 type Resolution struct {
-	Branch string
-	Remote string
-	Ref    string
-	Source Source
+	Branch      string
+	Remote      string
+	Ref         string
+	Source      Source
+	FetchFailed bool
 }
 
 // Runner executes Git. Supplying one keeps the resolver testable at the
@@ -176,7 +177,7 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 				if err := r.setCachedRemoteHead(ctx, repo, remote, branch); err != nil {
 					return Resolution{}, err
 				}
-				return Resolution{Branch: branch, Remote: remote, Ref: ref, Source: SourceCachedRemoteHead}, nil
+				return Resolution{Branch: branch, Remote: remote, Ref: ref, Source: SourceCachedRemoteHead, FetchFailed: true}, nil
 			}
 		}
 	}

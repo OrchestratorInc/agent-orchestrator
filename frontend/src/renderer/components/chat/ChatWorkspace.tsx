@@ -295,7 +295,7 @@ import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswer
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
-import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
+import { ImportedAgentBlocked, ReauthBanner, SpawnWarningNotice, ThreadStateBanner, VersionSwitchChip } from "./ChatStatusBanners";
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
@@ -3359,6 +3359,9 @@ function ChatWorkspaceContent({
 									) : null}
 									{connectorDock}
 									{goalDock}
+									<div className={cn("pointer-events-none absolute left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 flex-col items-center gap-1.5", conversationEmpty ? "top-full mt-1.5" : "bottom-full mb-1.5")}>
+										<SpawnWarningNotice warnings={session?.spawnWarnings} />
+									</div>
 									{importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
@@ -5261,7 +5264,7 @@ export function Timeline({
 		startup &&
 			(startup.failed ||
 				!(turn?.state === "running" && turn.id === openingTurnId &&
-					startup.steps.length > 0 && startup.steps.every((step) => step.status === "done"))),
+					startup.steps.length > 0 && startup.steps.every((step) => step.status === "done" || step.status === "warning"))),
 	);
 	const queued = useMemo(() => {
 		const ids = queuedTurnIds(snapshot);

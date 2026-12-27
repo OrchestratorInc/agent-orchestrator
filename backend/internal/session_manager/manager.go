@@ -434,6 +434,7 @@ type Store interface {
 	DeleteSessionWorktrees(ctx context.Context, id domain.SessionID) error
 	SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error)
 	SetSessionProvisionSteps(ctx context.Context, id domain.SessionID, steps []domain.SessionProvisionStep, now time.Time) error
+	SetSessionSpawnWarnings(ctx context.Context, id domain.SessionID, warnings []domain.SpawnWarning, now time.Time) error
 	SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error)
 	SetSessionTaskBranch(ctx context.Context, id domain.SessionID, expectedBranch, branch string, repoBranches map[string]string, now time.Time) (bool, error)
 	SetSessionBranchNaming(ctx context.Context, id domain.SessionID, naming bool) error
@@ -2096,7 +2097,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project, strings.TrimSpace(cfg.BaseBranch) != "")
+		baseRefs, spawnWarnings := m.refreshDefaultBranchesBestEffort(ctx, project, strings.TrimSpace(cfg.BaseBranch) != "")
+		m.recordSpawnWarnings(ctx, id, spawnWarnings)
+		rec.SpawnWarnings = spawnWarnings
 		m.fetchRequestedBranchBestEffort(ctx, project, cfg.Branch)
 		fetched(nil)
 		created := BeginSpawnStep(ctx, SpawnStepWorktree)
@@ -3111,16 +3114,16 @@ func (m *Manager) fetchRequestedBranchBestEffort(ctx context.Context, project do
 	}
 }
 
-func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord, explicitBaseOverride bool) map[string]string {
+func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord, explicitBaseOverride bool) (map[string]string, []domain.SpawnWarning) {
 	if project.Kind.WithDefault() == domain.ProjectKindScratch {
-		return nil
+		return nil, nil
 	}
 	if strings.TrimSpace(project.Path) == "" {
-		return nil
+		return nil, nil
 	}
 	refresher, ok := m.workspace.(ports.WorkspaceDefaultBranchRefresher)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	baseRefs := make(map[string]string)
 	targets := []defaultBranchRefreshTarget{{
@@ -3159,6 +3162,11 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 			return budgeted.ResolveDefaultBranchWithin(ctx, fetchCtx, repoPath, configuredBranch)
 		}
 	}
+	if project.Config.DisableFetchBeforeSpawn {
+		if local, ok := m.workspace.(ports.WorkspaceDefaultBranchLocalResolver); ok {
+			resolve = local.ResolveDefaultBranchLocal
+		}
+	}
 
 	// Resolve every canonical ref before the fetches below. This preserves
 	// each repository's own inferred origin/HEAD even if an earlier fetch uses
@@ -3182,10 +3190,15 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 		}
 	}
 
+	if project.Config.DisableFetchBeforeSpawn {
+		return baseRefs, nil
+	}
+	var warnings []domain.SpawnWarning
 	for _, target := range targets {
-		if target.resolved.BaseRef == "" {
+		if target.resolved.BaseRef == "" || target.resolved.Remote == "" {
 			continue
 		}
+		resolverFailed := target.resolved.FetchFailed
 		// Resolving an automatic default can itself fetch the branch; fetching
 		// it again straight after would only repeat the download.
 		if target.resolved.Fetched {
@@ -3196,22 +3209,42 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 			// A base fetched moments ago for another start of the same project is
 			// fresh enough; the refresh is best effort either way.
 			if m.defaultBranchFetchedRecently(target.repoPath, target.resolved.BaseRef) {
+				if resolverFailed {
+					warnings = append(warnings, staleBaseWarning(target.resolved, target.repoPath))
+				}
 				continue
 			}
 			// A base fetched within the fresh window starts this session as it is;
 			// the download runs in the background for the starts after it.
 			if m.defaultBranchFresh(target.repoPath, target.resolved.BaseRef) {
+				if resolverFailed {
+					warnings = append(warnings, staleBaseWarning(target.resolved, target.repoPath))
+				}
 				m.fetchDefaultBranchInBackground(project.ID, refresher, target)
 				continue
 			}
 		}
 		if err := refresher.FetchDefaultBranch(fetchCtx, target.repoPath, target.resolved); err != nil {
 			m.logDefaultBranchFetchFailure(project.ID, target, err)
+			warnings = append(warnings, staleBaseWarning(target.resolved, target.repoPath))
 			continue
 		}
 		m.recordDefaultBranchFresh(target.repoPath, target.resolved.BaseRef)
 	}
-	return baseRefs
+	return baseRefs, warnings
+}
+
+func staleBaseWarning(target ports.WorkspaceDefaultBranch, repoPath string) domain.SpawnWarning {
+	return domain.SpawnWarning{Code: domain.SpawnWarningDefaultBranchFetchFailed, Remote: target.Remote, Branch: target.Branch, Repo: filepath.Base(repoPath)}
+}
+
+func (m *Manager) recordSpawnWarnings(ctx context.Context, id domain.SessionID, warnings []domain.SpawnWarning) {
+	if warnings == nil {
+		warnings = []domain.SpawnWarning{}
+	}
+	if err := m.store.SetSessionSpawnWarnings(ctx, id, warnings, m.clock()); err != nil {
+		m.logger.Warn("spawn: record spawn warnings", "sessionID", id, "error", err)
+	}
 }
 
 // fetchDefaultBranchInBackground refreshes a base off the spawn's path. It has
@@ -3335,6 +3368,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			RequireNewBranch: cfg.RequireNewBranch,
 			BaseBranch:       baseBranch,
 			BaseRef:          baseRefs[filepath.Clean(project.Path)],
+			LocalBaseOnly:    project.Config.DisableFetchBeforeSpawn,
 			Walled:           cfg.Walled,
 		}
 		if cfg.Fork != nil {
@@ -3385,6 +3419,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		RootRepoPath:     project.Path,
 		BaseBranch:       project.Config.WorktreeBaseBranch(),
 		BaseRef:          baseRefs[filepath.Clean(project.Path)],
+		LocalBaseOnly:    project.Config.DisableFetchBeforeSpawn,
 		StartRef:         startRef,
 		Repos:            childRepos,
 	})

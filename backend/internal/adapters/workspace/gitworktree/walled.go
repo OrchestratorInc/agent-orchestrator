@@ -29,11 +29,7 @@ var (
 // It borrows source's objects and has only the refs the session starts from.
 func (w *Workspace) openWalledRepo(ctx context.Context, source, root string, cfg *ports.WorkspaceConfig) (string, error) {
 	repo := box.Repo(root)
-	resolve := w.resolveWorktreeRefsWithBudget
-	if cfg.BaseRef != "" {
-		resolve = w.resolveWorktreeRefsLocalWithBudget
-	}
-	refs, err := resolve(ctx, source, cfg.Branch, cfg.BaseBranch)
+	refs, err := w.resolveSeedRefs(ctx, source, *cfg)
 	if err != nil {
 		return "", err
 	}

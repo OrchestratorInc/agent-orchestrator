@@ -593,6 +593,10 @@ type SessionRecord struct {
 	// boundary, and kept after the start settles. A step still running when the
 	// session reads ProvisionState failed is the step that failed.
 	ProvisionSteps []SessionProvisionStep `json:"provisionSteps,omitempty"`
+	// SpawnWarnings are non-fatal problems the spawn worked around, such as a
+	// default-branch fetch that failed so the worktree may start from a stale
+	// local base. The spawn succeeded; these tell the user what may be off.
+	SpawnWarnings []SpawnWarning `json:"spawnWarnings,omitempty"`
 	// BranchState is what the daemon last observed about the session branch:
 	// its commits on top of the base and whether they reached the remote. The
 	// branch-state reconcile writes it only when a fact changes; nil until the first
@@ -694,6 +698,17 @@ const (
 	SessionProvisionStepAgent    SessionProvisionStepID = "agent"
 )
 
+// SpawnWarningDefaultBranchFetchFailed marks a spawn that waited for a base fetch which failed.
+const SpawnWarningDefaultBranchFetchFailed = "default_branch_fetch_failed"
+
+// SpawnWarning is a non-fatal problem a spawn worked around; the UI translates it by Code.
+type SpawnWarning struct {
+	Code   string `json:"code"`
+	Remote string `json:"remote,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Repo   string `json:"repo,omitempty"`
+}
+
 // SessionProvisionStepStatus is how far one start-up stage has got.
 type SessionProvisionStepStatus string
 
@@ -702,12 +717,13 @@ const (
 	SessionProvisionStepPending SessionProvisionStepStatus = "pending"
 	SessionProvisionStepRunning SessionProvisionStepStatus = "running"
 	SessionProvisionStepDone    SessionProvisionStepStatus = "done"
+	SessionProvisionStepWarning SessionProvisionStepStatus = "warning"
 )
 
 // SessionProvisionStep is one row of a start's checklist.
 type SessionProvisionStep struct {
 	ID        SessionProvisionStepID     `json:"id" enum:"fetch,worktree,setup,agent"`
-	Status    SessionProvisionStepStatus `json:"status" enum:"pending,running,done"`
+	Status    SessionProvisionStepStatus `json:"status" enum:"pending,running,done,warning"`
 	StartedAt *time.Time                 `json:"startedAt,omitempty"`
 	EndedAt   *time.Time                 `json:"endedAt,omitempty"`
 }

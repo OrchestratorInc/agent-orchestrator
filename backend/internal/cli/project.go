@@ -148,6 +148,9 @@ type projectConfig struct {
 	// The auto-fix defaults for new sessions round-trip so a CLI edit keeps them.
 	AutoInjectCI     *bool `json:"autoInjectCI,omitempty"`
 	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`
+	// DisableFetchBeforeSpawn must round-trip through set-config so a CLI edit
+	// of another field never silently re-enables the pre-spawn fetch.
+	DisableFetchBeforeSpawn bool `json:"disableFetchBeforeSpawn,omitempty"`
 	// WorkersRequestReview must round-trip through set-config so a CLI edit
 	// of another field never silently turns it off.
 	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
@@ -438,14 +441,17 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 		Args:  configIDArg(noun),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
+			var baseRevision string
 			current := func() (projectConfig, error) {
-				return ctx.currentProjectConfig(cmd.Context(), id)
+				cfg, revision, err := ctx.currentProjectConfigAt(cmd.Context(), id)
+				baseRevision = revision
+				return cfg, err
 			}
 			config, err := buildProjectConfig(opts, cmd.Flags().Changed, current)
 			if err != nil {
 				return err
 			}
-			req := setConfigRequest{Config: config}
+			req := setConfigRequest{Config: config, BaseRevision: baseRevision}
 			var res projectResult
 			if err := ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/config", req, &res); err != nil {
 				return err

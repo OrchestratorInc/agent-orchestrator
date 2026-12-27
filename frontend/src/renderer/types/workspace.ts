@@ -110,7 +110,7 @@ export type SessionMode = "chat" | "tui";
 /** One stage of an asynchronous Chat start. */
 export type SessionProvisionStep = {
 	id: "fetch" | "worktree" | "setup" | "agent";
-	status: "pending" | "running" | "done";
+	status: "pending" | "running" | "done" | "warning";
 	startedAt?: string;
 	endedAt?: string;
 };
@@ -230,6 +230,7 @@ export type WorkspaceSession = {
 	 * "running" on a failed session is the step that failed.
 	 */
 	provisionSteps?: SessionProvisionStep[];
+	spawnWarnings?: { code: string; remote?: string; branch?: string; repo?: string }[];
 	/**
 	 * The daemon has a recorded workspace for this session, so workspace reads
 	 * can succeed. Absent from older daemons, which is treated as published.

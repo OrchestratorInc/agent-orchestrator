@@ -88,12 +88,13 @@ export function SessionStartup({
 										"min-w-0 truncate",
 										status === "pending" && "text-passive",
 										status === "running" && "text-foreground",
-										status === "done" && "text-muted-foreground",
+										(status === "done" || status === "warning") && "text-muted-foreground",
 										status === "failed" && "text-destructive",
 									)}
 								>
 									{label}
 								</span>
+									{status === "warning" ? <span aria-hidden="true" className="shrink-0 text-xs text-warning">{t("chat.startup.status.warning")}</span> : null}
 							</li>
 						);
 					})}

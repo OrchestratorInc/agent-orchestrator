@@ -298,3 +298,17 @@ function VersionSwitchPopover({ staleBinary, hostId, harness, agentStopped }: { 
 		</div>
 	);
 }
+
+export const SpawnWarningNotice = memo(function SpawnWarningNotice({ warnings }: { warnings?: { code: string; remote?: string; branch?: string; repo?: string }[] }) {
+	const { t } = useTranslation();
+	if (!warnings?.length) return null;
+	return (
+		<div role="status" data-testid="spawn-warning-notice" className="pointer-events-none flex w-max max-w-full flex-col items-center gap-0.5 rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground">
+			{warnings.map((warning) => (
+				<span key={`${warning.code}:${warning.repo ?? ""}`}>
+					{warning.code === "default_branch_fetch_failed" ? t("chat.spawnWarning.default_branch_fetch_failed", { remote: warning.remote, branch: warning.branch, repo: warning.repo }) : null}
+				</span>
+			))}
+		</div>
+	);
+});
