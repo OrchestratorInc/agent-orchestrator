@@ -115,9 +115,24 @@ export function cellWrap(text: string): "anywhere" | "never" | undefined {
 	return /^\s*\S{1,12}\s*$/.test(text) ? "never" : undefined;
 }
 
+/** A cell's text as the settled reply counts it: an image has none, a formula is its source. */
+function cellText(html: string): string {
+	let text = "";
+	let drawn = 0;
+	for (const [index, part] of html.split(/(<[^>]*>)/).entries()) {
+		if (index % 2 === 0) text += drawn ? "" : part;
+		else if (drawn) drawn += part.startsWith("</") ? -1 : VOID.test(part) ? 0 : 1;
+		else if (part.startsWith("<br")) text += "\n";
+		else if (part.startsWith(`<span data-words-island="${IMAGE_ISLAND}"`) || part.startsWith("<span data-math=")) {
+			drawn = 1;
+			text += / data-tex="([^"]*)"/.exec(part)?.[1] ?? "";
+		}
+	}
+	return unescapeHtml(text);
+}
+
 export function cellIslands(html: string): string {
-	const text = html.split(/(<[^>]*>)/).map((part, index) => index % 2 === 0 ? part : part.startsWith("<br") ? "\n" : "").join("");
-	const wrap = cellWrap(unescapeHtml(text));
+	const wrap = cellWrap(cellText(html));
 	const cell = proseIslands(html);
 	return wrap ? cell.replace(/^<t[dh]/, `$& data-cell-wrap="${wrap}"`) : cell;
 }
