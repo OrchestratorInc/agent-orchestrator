@@ -23,27 +23,42 @@ func Dir(ctx context.Context, dir string) (int64, error) {
 		}
 		if info, err := d.Info(); err == nil {
 			if key, nlink, blocks, ok := hardlink(info); ok {
-				entry := hardlinks[key]
-				entry.nlink = nlink
-				entry.blocks = blocks
-				entry.seen++
-				hardlinks[key] = entry
+				recordHardlink(hardlinks, key, nlink, blocks)
 			} else {
 				size += freed(info)
 			}
 		}
 		return nil
 	})
-	for _, entry := range hardlinks {
-		if entry.seen == entry.nlink {
-			size += entry.blocks
-		}
-	}
+	size += sumHardlinkBlocks(hardlinks)
 	return size, err
 }
 
 type hardlinkStat struct {
-	nlink  uint64
-	blocks int64
-	seen   uint64
+	nlink    uint64
+	blocks   int64
+	seen     uint64
+	unstable bool
+}
+
+func recordHardlink(hardlinks map[any]hardlinkStat, key any, nlink uint64, blocks int64) {
+	entry := hardlinks[key]
+	if entry.seen == 0 {
+		entry.nlink = nlink
+	} else if entry.nlink != nlink {
+		entry.unstable = true
+	}
+	entry.blocks = blocks
+	entry.seen++
+	hardlinks[key] = entry
+}
+
+func sumHardlinkBlocks(hardlinks map[any]hardlinkStat) int64 {
+	var size int64
+	for _, entry := range hardlinks {
+		if !entry.unstable && entry.seen == entry.nlink {
+			size += entry.blocks
+		}
+	}
+	return size
 }

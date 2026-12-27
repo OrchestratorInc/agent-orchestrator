@@ -37,3 +37,25 @@ func TestDirCountsHardlinksWhoseLinksAreAllInside(t *testing.T) {
 		t.Fatalf("Dir() = %d, want %d for a file whose two links are both inside the directory", got, want)
 	}
 }
+
+func TestSumHardlinkBlocksExcludesGroupsWithChangedLinkCount(t *testing.T) {
+	hardlinks := map[any]hardlinkStat{}
+	recordHardlink(hardlinks, "inode", 3, 65536)
+	recordHardlink(hardlinks, "inode", 2, 65536)
+	if got := sumHardlinkBlocks(hardlinks); got != 0 {
+		t.Fatalf("sumHardlinkBlocks() = %d, want 0 for an inode whose link count changed during the walk", got)
+	}
+
+	stable := map[any]hardlinkStat{}
+	recordHardlink(stable, "inode", 2, 65536)
+	recordHardlink(stable, "inode", 2, 65536)
+	if got := sumHardlinkBlocks(stable); got != 65536 {
+		t.Fatalf("sumHardlinkBlocks() = %d, want 65536 for a stable group", got)
+	}
+
+	single := map[any]hardlinkStat{}
+	recordHardlink(single, "inode", 1, 4096)
+	if got := sumHardlinkBlocks(single); got != 4096 {
+		t.Fatalf("sumHardlinkBlocks() = %d, want 4096 for a stable single-link file", got)
+	}
+}
