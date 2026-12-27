@@ -90,7 +90,7 @@ export const revealedSecretsCheck = (ignore: string[]) => `/*ao-vault:revealed $
   const ignore = ${JSON.stringify(ignore)};
   for (const el of document.querySelectorAll("input, textarea")) {
     const kind = el.__aoVaultFilled;
-    if (!kind || !el.value || ignore.includes(kind) || !el.isConnected) continue;
+    if (!kind || ignore.includes(kind) || !el.isConnected) continue;
     if (el.tagName === "INPUT" && el.type === "password") continue;
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);

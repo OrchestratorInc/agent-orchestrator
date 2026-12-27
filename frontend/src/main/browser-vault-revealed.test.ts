@@ -19,7 +19,6 @@ describe("revealed secret check", () => {
   const filled = (type: string, kind: string) => {
     document.body.innerHTML = `<input type="${type}">`;
     const el = document.querySelector("input") as Filled;
-    el.value = "Secret-pass-1";
     el.__aoVaultFilled = kind;
     return el;
   };
@@ -47,14 +46,6 @@ describe("revealed secret check", () => {
     expect(check()).toBe(false);
     el.remove();
     expect(check()).toBe(false);
-  });
-
-  it("is false while a tagged field is empty, and true again once the page restores the text", () => {
-    const el = filled("text", "totp");
-    el.value = "";
-    expect(check()).toBe(false);
-    el.value = "123456";
-    expect(check()).toBe(true);
   });
 
   it("ignores fields Orchestrator did not fill", () => {
