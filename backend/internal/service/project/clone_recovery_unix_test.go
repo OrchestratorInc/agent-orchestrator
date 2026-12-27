@@ -187,11 +187,13 @@ func TestCloneForMoveReturnsTheProjectAnEarlierRequestMade(t *testing.T) {
 		"app":      {RemoteURL: server.URL + "/acme/app.git", DestinationParent: parent},
 		"shop/web": {RemoteURL: server.URL + "/acme/api.git", WorkspaceRemoteURLs: []string{server.URL + "/acme/web.git"}, DestinationParent: parent, Name: ptr("shop")},
 	} {
-		if err := os.RemoveAll(filepath.Join(parent, folder)); err != nil {
-			t.Fatal(err)
+		for _, lost := range []string{filepath.Join(folder, ".git"), folder} {
+			if err := os.RemoveAll(filepath.Join(parent, lost)); err != nil {
+				t.Fatal(err)
+			}
+			_, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+			wantCode(t, err, "PROJECT_PATH_MISSING")
 		}
-		_, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
-		wantCode(t, err, "PROJECT_PATH_MISSING")
 	}
 }
 
@@ -291,8 +293,9 @@ func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {
 
 func TestFailedWorkspaceCloneKeepsFoldersAnotherRequestRegistered(t *testing.T) {
 	for name, register := range map[string]projectsvc.AddInput{
-		"the workspace":               {Path: ".", AsWorkspace: true},
-		"a project in its repository": {Path: "api/tools"},
+		"the workspace":               {Path: "shop", AsWorkspace: true},
+		"a project in its repository": {Path: "shop/api/tools"},
+		"its repository by a link":    {Path: "link"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			configureCommitter(t)
@@ -319,8 +322,11 @@ func TestFailedWorkspaceCloneKeepsFoldersAnotherRequestRegistered(t *testing.T) 
 					t.Fatal("the second repository was never cloned")
 				}
 			}
-			register.Path = filepath.Join(parent, "shop", register.Path)
-			if !register.AsWorkspace {
+			register.Path = filepath.Join(parent, register.Path)
+			if err := os.Symlink(filepath.Join(parent, "shop", "api"), filepath.Join(parent, "link")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(register.Path); err != nil {
 				gitRepoWithCommit(t, register.Path)
 			}
 			_, addErr := m.Add(t.Context(), register)

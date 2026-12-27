@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -185,8 +186,11 @@ func (s *Service) moveCloneOf(ctx context.Context, moveID string, in projectsvc.
 	if errors.Is(context.Cause(ctx), errMoveCancelled) {
 		return "", nil, errMoveCancelled
 	}
+	maps.DeleteFunc(s.cloudMoves.clones, func(_ string, c *moveClone) bool {
+		return !c.endedAt.IsZero() && s.clock().Sub(c.endedAt) > moveCloneKept
+	})
 	clone = s.cloudMoves.clones[key]
-	if clone == nil || clone.cancelled || (!clone.endedAt.IsZero() && s.clock().Sub(clone.endedAt) > moveCloneKept) {
+	if clone == nil || clone.cancelled {
 		labels := make([]string, len(remoteURLs))
 		for i, remoteURL := range remoteURLs {
 			labels[i] = repositoryLabel(remoteURL)

@@ -181,8 +181,8 @@ func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bo
 		return Project{}, false, nil
 	}
 	for _, folder := range folders {
-		if exists, err := folderExists(folder); err == nil && !exists {
-			return Project{}, false, apierr.Conflict("PROJECT_PATH_MISSING", folder+" belongs to a project here, but the folder is missing. Restore the folder or remove the project, then try again.", map[string]any{"path": folder})
+		if _, err := os.Stat(filepath.Join(folder, ".git")); errors.Is(err, os.ErrNotExist) {
+			return Project{}, false, apierr.Conflict("PROJECT_PATH_MISSING", folder+" belongs to a project here, but the folder or its Git data is missing. Restore it or remove the project, then try again.", map[string]any{"path": folder})
 		}
 	}
 	return m.projectFromRow(ctx, row), true, nil
@@ -303,7 +303,7 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput, onProgress 
 	return m.Add(ctx, AddInput{Path: root, ProjectID: in.ProjectID, Name: &name, Config: in.Config, AsWorkspace: true})
 }
 
-// rollBackWorkspaceClone keeps every folder when another request registered root meanwhile, and one that holds a
+// rollBackWorkspaceClone keeps every folder when another request registered root meanwhile, and one that is or holds a
 // registered project.
 func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepared []ClonePreparationResult) {
 	m.addMu.Lock()
@@ -323,7 +323,8 @@ func (m *Service) rollBackWorkspaceClone(ctx context.Context, root string, prepa
 	}
 	for _, clone := range prepared {
 		if slices.ContainsFunc(projects, func(p domain.ProjectRecord) bool {
-			return isDescendantPath(comparablePath(p.Path), comparablePath(clone.Path))
+			registered, cloned := comparablePath(p.Path), comparablePath(clone.Path)
+			return samePath(registered, cloned) || isDescendantPath(registered, cloned)
 		}) {
 			removeClonePreparationMarker(clone.Path)
 			continue
