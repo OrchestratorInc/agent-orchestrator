@@ -181,10 +181,10 @@ func checkOpenCodeV2Import(t *testing.T, calls [][]string, capture, provider, ke
 	if len(calls) != len(want) || !slices.Equal(calls[0], want[0]) || !slices.Equal(calls[1], want[1]) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
-	if home, err := os.ReadFile(filepath.Join(capture, "home")); err != nil || filepath.Base(string(home)) != "opencode-v2-home" {
+	if home, err := os.ReadFile(filepath.Join(capture, "home")); err != nil || string(home) != os.Getenv("XDG_DATA_HOME") {
 		t.Fatalf("XDG_DATA_HOME = %q, %v", home, err)
 	}
-	if db, err := os.ReadFile(filepath.Join(capture, "db")); err != nil || string(db) != "opencode.db" {
+	if db, err := os.ReadFile(filepath.Join(capture, "db")); err != nil || string(db) != filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home", "opencode", "opencode.db") {
 		t.Fatalf("OPENCODE_DB = %q, %v", db, err)
 	}
 }

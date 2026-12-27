@@ -16,6 +16,7 @@ import { clearChatFlash, flashChatMessage } from "../../lib/chat-flash";
 import "./chat-find.css";
 import { ForkableTurnContext, ForkTextCopyNotice, LatestForkTurnContext } from "../SessionForkControls";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
+import { TurnEndAnnouncement } from "./TurnEndAnnouncement";
 import { TurnWorkSummary } from "./TurnWorkSummary";
 import { HistoryAnchorSnapshot } from "./HistoryAnchorSnapshot";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
@@ -167,6 +168,7 @@ import { TerminalPane } from "../TerminalPane";
 import {
 	ActivityRow,
 	ApprovalCard,
+	approvalAnnouncement,
 	AssistantMessage,
 	CompactionMarker,
 	LiveWorkingMarkOverride,
@@ -261,6 +263,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
+import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { accountFailure, daemonTurnIds, isHumanSteer, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -288,7 +291,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory, QueuedAnswers } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
@@ -2651,6 +2654,15 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
+	const requestAnnouncement = useMemo(
+		() =>
+			stablePendingApproval
+				? approvalAnnouncement(stablePendingApproval)
+				: stablePendingUserInput
+					? questionAnnouncement(stablePendingUserInput, snapshot.harness)
+					: undefined,
+		[snapshot.harness, stablePendingApproval, stablePendingUserInput],
+	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
 	// Starting the queue sends its earliest turn, which may be one the dock does not
@@ -3365,6 +3377,8 @@ function ChatWorkspaceContent({
 										onFloatingStackResize={followComposerReserve}
 										approval={composerApproval}
 										elicitation={composerElicitation}
+										requestAnnouncement={requestAnnouncement}
+										requestAnnouncementId={(stablePendingApproval ?? stablePendingUserInput)?.id}
 										onSend={handleComposerSend}
 										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
@@ -5210,6 +5224,7 @@ export function Timeline({
 	const turn = activeTurn(snapshot, { controllerStopped });
 	// The daemon refuses a retry while any turn is open, settled on screen or not.
 	const durableTurn = activeTurn(snapshot);
+	const restingAtEnd = useRef(true);
 	const [scrollbar, setScrollbar] = useState({
 		percent: 0,
 		/** Nothing below the viewport: there is no "latest" left to jump to. */
@@ -5659,6 +5674,7 @@ export function Timeline({
 	const stableStartMessageEdit = useLatestCallback(startMessageEdit);
 	const stableSubmitMessageEdit = useLatestCallback(submitMessageEdit);
 
+	const replyStartFor = useMemo(() => indexSplitReplies(snapshot.items), [snapshot.items]);
 	const readable = useMemo(() => readableItems(snapshot), [snapshot]);
 	const items = useStableList(readable, itemKey, sameContent);
 	const editedMessageVisible = Boolean(
@@ -6500,6 +6516,7 @@ export function Timeline({
 			scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
 		}));
 		const atEnd = maxScroll - node.scrollTop <= 2;
+		restingAtEnd.current = atEnd;
 		const next = {
 			percent: Math.round(fraction * 100),
 			atEnd,
@@ -6672,16 +6689,25 @@ export function Timeline({
 	}, [virtualized, virtualizer, syncPromptSpacer, followOrSnapToEnd, markWritten, updateScrollbar]);
 
 	// The composer's floating boxes resized: a reader at the end snaps now, unless new rows in this commit bring their own follow.
+	// So does one at the end without the follow (a fold there released it), or the boxes grow over the last rows.
 	useLayoutEffect(() => {
 		if (!composerReserveRef) return;
 		composerReserveRef.current = () => {
 			const node = scroller.current;
-			if (!node || !pinnedRef.current || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!node || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!pinnedRef.current) {
+				if (!restingAtEnd.current) return;
+				node.scrollTop = node.scrollHeight;
+				markWritten(node.scrollTop);
+				lastScrollTop.current = node.scrollTop;
+				updateScrollbar();
+				return;
+			}
 			viewportResize.current = {};
 			restoreViewportResize();
 		};
 		return () => { composerReserveRef.current = null; };
-	}, [composerReserveRef, restoreViewportResize]);
+	}, [composerReserveRef, restoreViewportResize, markWritten, updateScrollbar]);
 
 	// Streamed text grows the content without a new sequence. While following, let
 	// the reply fill the prompt spacer first (the view holds still), then follow the
@@ -7585,6 +7611,7 @@ export function Timeline({
 				<DraftAnnotationMarkers draftScope={draftScope} conversationId={snapshot.conversationId}
 					contentRef={scrollContent} viewportRef={scroller} activeId={editingAnnotation?.excerpt.id} onOpen={openAnnotation} onActiveRemoved={closeEditingAnnotation} />
 			)}
+			<TurnEndAnnouncement quiet={hideWakeTurns} turns={groups} viewportRef={scroller} />
 			<div
 				ref={scrollerRef}
 				tabIndex={-1}
@@ -7599,7 +7626,7 @@ export function Timeline({
 				onPointerDown={onViewportPointerDown}
 				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
-				aria-live="polite"
+				aria-live="off"
 				aria-label="Conversation"
 				data-telemetry-surface="chat"
 				style={virtualized ? { overflowAnchor: "none" } : undefined}
@@ -7653,6 +7680,7 @@ export function Timeline({
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
 									group={turn}
+									replyStart={replyStartFor(turn.items)}
 									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"
@@ -8064,6 +8092,7 @@ const LIVE_ROW_EXIT_MS = MOTION_MS.fast;
  */
 const TurnGroup = memo(function TurnGroup({
 	group,
+	replyStart,
 	reserveWorkingRow,
 	harness,
 	activityDisclosureOverrides,
@@ -8107,6 +8136,7 @@ const TurnGroup = memo(function TurnGroup({
 	hideWakeTurns = false,
 }: {
 	group: TimelineGroup;
+	replyStart?: number;
 	reserveWorkingRow: boolean;
 	harness: string;
 	activityDisclosureOverrides: Readonly<Record<string, boolean>>;
@@ -8260,10 +8290,11 @@ const TurnGroup = memo(function TurnGroup({
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
 	// So does a subagent team, which says who did the work and opens each of them.
-	const keepMidTurnReplies = bubbleReplies || Boolean(group.splitBySteer);
+	const keepReply = (run: TimelineRun) => isReplyRun(run) && !rendersNothing(run) &&
+		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (keepMidTurnReplies && isReplyRun(run) && !rendersNothing(run)) || (bubbleReplies && isPendingQuestionRun(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || keepReply(run) || (bubbleReplies && isPendingQuestionRun(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -8667,9 +8698,15 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live && !quiet} stateKey={group.turnId} /> : null}
+			{group.plan && !bubbleReplies ? (
+				<TurnPlan
+					plan={group.plan}
+					live={group.live && !quiet}
+					stopped={Boolean(group.outcome && group.outcome.state !== "completed" && group.outcome.state !== "recovered")}
+					stateKey={group.turnId}
+				/>
+			) : null}
 			</TurnResults>
-			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
 			    turn is not stuck without a way back. A stopped or failed turn carries
 			    it on its outcome's row instead. One whose compaction row already said
@@ -8706,16 +8743,6 @@ const TurnGroup = memo(function TurnGroup({
 		</TurnCommandRuns.Provider>
 	);
 });
-
-/** The one live state that has no row of its own: a decision the reader has to make. */
-function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
-	if (!blocked) return null;
-	return (
-		<span role="alert" className="sr-only">
-			The agent is waiting for your decision.
-		</span>
-	);
-}
 
 const TimelineItem = memo(function TimelineItem({
 	item,

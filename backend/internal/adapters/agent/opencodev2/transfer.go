@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,11 +35,29 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 	if err != nil {
 		return nil, err
 	}
-	home, err := sessionDataHome(ctx, binary, id, env)
+	home, err := prepareSessionStore(ctx, binary, id, env, true)
 	if err != nil {
 		return nil, err
 	}
-	out, err := runSessionCommand(ctx, binary, home, "", env, "session", "export", id, "--standalone")
+	return exportSession(ctx, binary, home, "", id, env, true)
+}
+
+func restoreSessionMedia(ctx context.Context, binary, home, id string, env map[string]string, previousHomes ...string) ([]string, error) {
+	hashes, err := opencode.RestoreV2SessionMedia(ctx, home, id, env, previousHomes...)
+	if len(hashes) == 0 || !errors.Is(err, os.ErrNotExist) {
+		return hashes, err
+	}
+	// A fresh project may not have a data directory yet. Let OpenCode create
+	// its own root before we restore files inside it, even on the first resume.
+	if _, initErr := runSessionCommand(ctx, binary, home, home, env, "debug", "paths"); initErr != nil {
+		return hashes, errors.Join(err, initErr)
+	}
+	return opencode.RestoreV2SessionMedia(ctx, home, id, env, previousHomes...)
+}
+
+func exportSession(ctx context.Context, binary, home, cwd, id string, env map[string]string, requireMedia bool, previousHomes ...string) ([]byte, error) {
+	hashes, restoreErr := restoreSessionMedia(ctx, binary, home, id, env, previousHomes...)
+	out, err := runSessionCommand(ctx, binary, home, cwd, env, "session", "export", id, "--standalone")
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +68,52 @@ func (p *Plugin) ExportConversation(ctx context.Context, id string, env map[stri
 	if got != id {
 		return nil, errors.Errorf("opencode-v2: export of %s returned session %s", id, got)
 	}
+	if mediaErr := errors.Join(restoreErr, verifySessionMedia(out, hashes)); mediaErr != nil {
+		if requireMedia {
+			return nil, errors.Errorf("opencode-v2: verify exported attachments: %w", mediaErr)
+		}
+		slog.WarnContext(ctx, "opencode-v2: resuming previous conversation with unavailable attachments", "error", mediaErr)
+	}
 	return out, nil
+}
+
+// OpenCode can return the right session ID but substitute text for unavailable media.
+func verifySessionMedia(doc []byte, hashes []string) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	var exported struct {
+		Messages []struct {
+			Files   []struct{ Data []byte }
+			Content []struct {
+				State struct{ Content []struct{ URI string } }
+			}
+		}
+	}
+	if err := json.Unmarshal(doc, &exported); err != nil {
+		return errors.Errorf("opencode-v2: read exported attachments: %w", err)
+	}
+	found := make(map[string]bool)
+	for _, m := range exported.Messages {
+		for _, f := range m.Files {
+			found[fmt.Sprintf("%x", sha256.Sum256(f.Data))] = true
+		}
+		for _, part := range m.Content {
+			for _, item := range part.State.Content {
+				if _, b64, ok := strings.Cut(item.URI, ";base64,"); ok {
+					if data, err := base64.StdEncoding.DecodeString(b64); err == nil {
+						found[fmt.Sprintf("%x", sha256.Sum256(data))] = true
+					}
+				}
+			}
+		}
+	}
+	for _, hash := range hashes {
+		if !found[hash] {
+			return errors.New("opencode-v2: session export is missing an attachment")
+		}
+	}
+	return nil
 }
 
 var privateSnapshotEnv = map[string]string{"OPENCODE_CONFIG_PROJECT_DISABLE": "1", "OPENCODE_DATA_DIR": ""}
@@ -54,10 +121,24 @@ var privateSnapshotEnv = map[string]string{"OPENCODE_CONFIG_PROJECT_DISABLE": "1
 const sessionImportLock = ".opencode-session-import.lock"
 
 func sessionDataHome(ctx context.Context, binary, id string, env map[string]string) (string, error) {
-	home, err := DataHome(ctx)
-	database := launchEnv(env, "OPENCODE_DB")
-	if err != nil || id == "" || database == "" || database == opencode.V2DatabaseName || database == ":memory:" {
+	home, err := prepareSessionStore(ctx, binary, id, env, false)
+	if err != nil || id == "" {
 		return home, err
+	}
+	if _, err := restoreSessionMedia(ctx, binary, home, id, env); err != nil {
+		slog.WarnContext(ctx, "opencode-v2: could not restore session attachments", "error", err)
+	}
+	return home, ctx.Err()
+}
+
+func prepareSessionStore(ctx context.Context, binary, id string, env map[string]string, requireMedia bool) (string, error) {
+	home, err := DataHome(ctx)
+	if err != nil || id == "" {
+		return home, err
+	}
+	database := launchEnv(env, "OPENCODE_DB")
+	if database == "" || database == opencode.V2DatabaseName || database == ":memory:" {
+		return home, ctx.Err()
 	}
 	lock, err := datadirlock.AcquireNamed(ctx, home, sessionImportLock, time.Minute)
 	if err != nil {
@@ -69,18 +150,22 @@ func sessionDataHome(ctx context.Context, binary, id string, env map[string]stri
 		return home, err
 	}
 	defer func() { _ = os.RemoveAll(snapshot) }()
-	doc, err := runSessionCommand(ctx, binary, snapshot, snapshot, privateSnapshotEnv, "session", "export", id, "--standalone")
+	// Both commands need the session’s media root, but each still has its own database.
+	recipient := maps.Clone(privateSnapshotEnv)
+	for _, key := range []string{"XDG_DATA_HOME", "HOME", "USERPROFILE"} {
+		if value, ok := env[key]; ok {
+			recipient[key] = value
+		}
+	}
+	doc, err := exportSession(ctx, binary, snapshot, snapshot, id, recipient, requireMedia, home, filepath.Dir(home))
 	if err != nil {
 		return "", errors.Errorf("opencode-v2: export previous session: %w", err)
-	}
-	if got, err := ExportedSessionID(doc); err != nil || got != id {
-		return "", errors.Errorf("opencode-v2: previous database did not export session %q", id)
 	}
 	file := filepath.Join(snapshot, "session.json")
 	if err := os.WriteFile(file, doc, 0o600); err != nil {
 		return "", err
 	}
-	if _, err := runSessionCommand(ctx, binary, home, home, privateSnapshotEnv, sessionImportArgs(doc, file)...); err != nil {
+	if _, err := runSessionCommand(ctx, binary, home, home, recipient, sessionImportArgs(doc, file)...); err != nil {
 		return "", errors.Errorf("opencode-v2: preserve previous session: %w", err)
 	}
 	return home, nil
@@ -177,12 +262,13 @@ func (p *Plugin) ImportConversation(ctx context.Context, data []byte, cwd string
 		return "", err
 	}
 	defer func() { _ = lock.Release() }()
-	previous, err := p.run(ctx, cwd, env, "session", "export", id, "--standalone")
+	binary, err := p.ResolveBinary(ctx)
+	if err != nil {
+		return "", err
+	}
+	previous, err := exportSession(ctx, binary, home, cwd, id, env, true)
 	switch {
 	case err == nil:
-		if got, idErr := ExportedSessionID(previous); idErr != nil || got != id {
-			return "", errors.Errorf("opencode-v2: the conversation here could not be backed up, so it was not replaced: its export is not session %s", id)
-		}
 		if _, err := p.run(ctx, cwd, env, "session", "delete", id, "--standalone"); err != nil {
 			// The delete may have removed it before it failed.
 			return "", p.putBack(ctx, id, previous, cwd, env, err)

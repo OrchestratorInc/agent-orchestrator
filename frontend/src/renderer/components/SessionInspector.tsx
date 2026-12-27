@@ -1497,6 +1497,12 @@ const SummaryView = memo(function SummaryView({
 		: t("inspector.artifact");
 	const branchPR = sessionBranchPR(session, prSummaries);
 	const openPRNumber = branchPR?.number;
+	const branch = session.branchState;
+	const merged = prSummaries.some((pr) => {
+		if (!branch || pr.state !== "merged" || !pr.headSha) return false;
+		if (branch.remoteHead) return pr.headSha === branch.remoteHead;
+		return !branchPR && !branch.remoteBranch && pr.headSha === branch.head && Boolean(branch.base) && pr.targetBranch === branch.base;
+	});
 	// One PR on screen: the one picked, else the PR the branch updates, else the
 	// newest open one; with several, pills over the card pick another. Until a
 	// pick, it follows the branch, which settles once the PR details load.
@@ -1559,7 +1565,7 @@ const SummaryView = memo(function SummaryView({
 					openPRConflicting={branchPR?.mergeability.state === "conflicting"}
 					hostId={hostId}
 					onOpenFile={onOpenReviewFile}
-					merged={prSummaries.some((pr) => pr.state === "merged" && pr.headSha === session.branchState?.remoteHead)}
+					merged={merged}
 					onOpenFiles={onOpenFiles}
 					openPRNumber={openPRNumber}
 					shippedHeadShas={prSummaries.filter((pr) => pr.state === "merged" || pr.state === "closed").map((pr) => pr.headSha)}

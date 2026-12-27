@@ -12,6 +12,7 @@ import type {
 import { samePullRequest, type PullRequestRef } from "../../../shared/chat/pull-request-automation";
 import { pullRequestFeedbackOf } from "./automationMessages";
 import { isOrchestratorPlumbing } from "../../../shared/chat/activity-step";
+import { indexSplitReplies } from "../../../shared/chat/split-replies";
 import { summarizeRun } from "../../../shared/chat/activity-summary";
 import { summarizeAOActions } from "./aoActions";
 
@@ -19,6 +20,7 @@ export type ConversationGroup = {
 	key: string;
 	turnId?: string;
 	anchor: number;
+	replyStart?: number;
 	items: ConversationItem[];
 	turn?: ConversationTurn;
 	/** The turn's plan when this turn should show it; see attachCurrentPlans. */
@@ -238,7 +240,10 @@ export function groupConversationByTurn(
 	groups.sort((left, right) => left.anchor - right.anchor);
 	// The plan draws under the turn's last rows, below any seam.
 	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
-	return mergeQueuedPullRequestFeedback(groups.flatMap((group) => splitAtSteers(group, cutAt.get(group))));
+	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group)));
+	const replyStartFor = indexSplitReplies(snapshot.items);
+	for (const part of parts) part.replyStart = replyStartFor(part.items);
+	return mergeQueuedPullRequestFeedback(parts);
 }
 
 const NO_SEAMS: ReadonlySet<string> = new Set();
@@ -519,20 +524,21 @@ function settledActivityStatus(state: ConversationTurn["state"]): ConversationAc
  * settles the work folds behind "Worked for", leaving the final reply and any
  * notices visible. Queued turns (and turns with no daemon record) stay flat.
  */
-export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined): TurnItemPartition | undefined {
+export function partitionTurnItems(items: ConversationItem[], turn: ConversationTurn | undefined, replyStart?: number): TurnItemPartition | undefined {
 	if (!turn || turn.state === "queued") return undefined;
 	const settled = turn.state !== "running";
 	const firstWork = items.findIndex((item) => !isHumanItem(item));
 	const leading = firstWork < 0 ? items.length : firstWork;
 	const prompt = items.slice(0, leading);
-	let rest = items.slice(leading);
+	const rest = items.slice(leading);
 	if (!settled) return { settled, prompt, work: rest, notices: [], final: [] };
 	let final: ConversationItem[] = [];
 	for (let index = rest.length - 1; index >= 0; index -= 1) {
 		const item = rest[index];
 		if (item.kind === "message" && item.role === "assistant" && item.text.trim() !== "") {
-			final = [item];
-			rest = rest.filter((_, i) => i !== index);
+			let start = index;
+			while (replyStart !== undefined && start > 0 && rest[start - 1].sequence >= replyStart) start--;
+			final = rest.splice(start, index - start + 1);
 			break;
 		}
 	}

@@ -332,6 +332,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	openLogFile(cfg.DataDir)
 	defer func() { _ = dataDirLock.Release() }()
 
+	// Only the exclusive daemon can reclaim profiles left by an interrupted helper.
+	if dataDirLock != nil {
+		if err := os.RemoveAll(sessionmanager.BackgroundTaskRoot(cfg.DataDir)); err != nil {
+			log.Warn("remove abandoned background task workspaces", "err", err)
+		}
+	}
+
 	// Open the durable store and bring up the CDC substrate: DB triggers capture
 	// changes into change_log, the poller tails it, and the broadcaster fans
 	// events out to live transports.

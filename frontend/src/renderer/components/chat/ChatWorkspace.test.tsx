@@ -1872,7 +1872,7 @@ describe("ChatWorkspace timeline", () => {
 			<ChatWorkspace snapshot={snapshot} newWorkDisabled onDecide={onDecide} />,
 		);
 
-		const approval = screen.getByRole("group", { name: "Approval request drain-approval" });
+		const approval = screen.getByRole("group", { name: "Do you want to run this command?" });
 		await user.click(within(approval).getByRole("button", { name: /Allow once/ }));
 		expect(onDecide).toHaveBeenCalledWith("drain-approval", "allow_once");
 	});
@@ -2199,6 +2199,33 @@ describe("ChatWorkspace timeline", () => {
 
 		await user.click(worked);
 		expect(screen.getByText("I found the relevant component.")).toBeVisible();
+	});
+
+	it("keeps all parts of a reply split by reasoning outside the folded work", () => {
+		const turnId = "split-reply";
+		const prompt = { ...humanMessage("How does pagination work?"), turnId };
+		const answer = { ...prompt, role: "assistant", origin: "provider" } as const;
+		const thought = { kind: "activity", turnId, activityKind: "reasoning", status: "completed", summary: "Reasoning", revision: 1, createdAt: prompt.createdAt } as const;
+		render(<ChatWorkspace snapshot={{
+			...chatFixtureEmpty,
+			latestSequence: 8,
+			turns: [{ id: turnId, state: "completed", requestedAt: prompt.createdAt }],
+			items: [
+				prompt,
+				{ ...answer, id: "note", sequence: 2, text: "Checking pagination." },
+				{ ...thought, id: "test", sequence: 3, activityKind: "command", summary: "npm test" },
+				{ ...answer, id: "opening", sequence: 4, text: "Each page contains 30 sessions." },
+				{ ...thought, id: "first", sequence: 5 },
+				{ ...answer, id: "middle", sequence: 6, text: "Pass the cursor for the next page." },
+				{ ...thought, id: "second", sequence: 7 },
+				{ ...answer, id: "closing", sequence: 8, text: "All 12 tests passed." },
+			],
+		}} />);
+		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText("Checking pagination.")).not.toBeInTheDocument();
+		expect(screen.getByText("Each page contains 30 sessions.")).toBeVisible();
+		expect(screen.getByText("Pass the cursor for the next page.")).toBeVisible();
+		expect(screen.getByText("All 12 tests passed.")).toBeVisible();
 	});
 
 	it("draws a bubbles chat's settled turn as its reply in a bubble, with no Worked for", () => {
@@ -4733,7 +4760,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getAllByTestId("live-working-label")).toHaveLength(1);
 		expect(screen.getByTestId("live-working-timer")).toHaveTextContent(/^\d+[smh]/);
 		const approval = screen.getByRole("group", {
-			name: "Approval request approval-1",
+			name: "Do you want to run this command?",
 		});
 		const composer = approval.closest("form");
 		expect(composer).toHaveClass("cursor-chat-composer");
@@ -4796,6 +4823,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("shows an unbound pending approval in the composer", () => {
 		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending");
 		snapshot.items.push({
 			kind: "activity",
 			id: "approval-unbound",
@@ -4816,7 +4844,7 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={snapshot} onDecide={vi.fn()} onInterrupt={vi.fn()} />);
 
 		const approval = screen.getByRole("group", {
-			name: "Approval request 0",
+			name: "Do you want to run this command?",
 		});
 		expect(approval.closest("form")).toHaveClass("cursor-chat-composer");
 		expect(screen.queryByLabelText("Message the agent")).not.toBeInTheDocument();
@@ -4849,7 +4877,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Do you want to allow these file changes?")).toBeInTheDocument();
 		expect(screen.queryByText("Do you want to run this command?")).not.toBeInTheDocument();
 		const approval = screen.getByRole("group", {
-			name: "Approval request opaque-request",
+			name: "Do you want to allow these file changes?",
 		});
 		approval.focus();
 		fireEvent.keyDown(approval, { key: "Enter" });
@@ -4881,7 +4909,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
 
-		const approval = screen.getByRole("group", { name: "Approval request question-request" });
+		const approval = screen.getByRole("group", { name: "Do you want to use this tool?" });
 		expect(within(approval).queryByRole("button", { name: /Allow once/ })).not.toBeInTheDocument();
 		for (const label of [/A 10-line bio for your portfolio/, /10 lines of code/, /A general 10-line poem/]) {
 			expect(within(approval).getByRole("button", { name: label })).toBeInTheDocument();
@@ -4915,7 +4943,7 @@ describe("ChatWorkspace timeline", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
 
-		const approval = screen.getByRole("group", { name: "Approval request plan-request" });
+		const approval = screen.getByRole("group", { name: "Ready to code?" });
 		expect(within(approval).getByText("Ready to code?")).toBeInTheDocument();
 		expect(within(approval).getByText("Update the approval card")).toBeInTheDocument();
 		expect(within(approval).queryByText("Do you want to run this command?")).not.toBeInTheDocument();
@@ -4952,7 +4980,7 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={snapshot} onDecide={onDecide} onInterrupt={vi.fn()} />);
 
 		const approval = screen.getByRole("group", {
-			name: "Approval request unknown-request",
+			name: "Do you want to run this command?",
 		});
 		expect(within(approval).queryByRole("button", { name: /Allow once/ })).not.toBeInTheDocument();
 		const providerDecision = within(approval).getByRole("button", {
@@ -5345,7 +5373,7 @@ describe("ChatWorkspace timeline", () => {
 					return slides || (element as Element).hasAttribute("data-turn-live-row");
 				});
 				expect(settleMotion).toHaveLength(0);
-				expect(screen.getByText("The report script is ready.")).toBeInTheDocument();
+				expect(within(screen.getByRole("log")).getByText("The report script is ready.")).toBeInTheDocument();
 			} finally {
 				Element.prototype.animate = original;
 			}
