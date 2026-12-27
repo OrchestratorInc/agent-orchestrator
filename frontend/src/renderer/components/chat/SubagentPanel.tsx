@@ -28,6 +28,7 @@ import { SubagentComposer } from "./SubagentComposer";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { isSubagentSpawn, isUnfinished, launchedSession, nestedSubagents, readSubagent, sessionChildTranscript, type Subagent, type SubagentEntry, type SubagentRef, type SubagentSession } from "./subagent-team";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
+import { agentModelDisplayLabel, recordedModelName } from "../../lib/agent-model-choices";
 import { BubbleReplies, ChatHostId, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import { ChatLinkSessionScope, ChatSubagentLinks } from "./ChatMarkdown";
 import { useWorkerUpdateIndex } from "./WorkerUpdates";
@@ -341,6 +342,18 @@ function SubagentConversation({
 		[nested],
 	);
 	const elapsed = elapsedLabel(agent, now);
+	const childHarness = session?.harness ?? agent.harness ?? harness;
+	const ranModel = session?.model || childSnapshot?.turns.findLast((turn) => turn.model)?.model || agent.model;
+	const ranModelLabel = useMemo(() => {
+		// The list is the parent agent's: it names a child's model only when the child runs on that agent.
+		const catalog = childHarness === harness ? models : NO_MODELS;
+		if (!ranModel) return undefined;
+		if (ranModel === "default") {
+			const fallback = catalog.find((model) => model.default)?.displayName;
+			return fallback ? agentModelDisplayLabel(childHarness, fallback) : undefined;
+		}
+		return recordedModelName(childHarness ?? "", ranModel, catalog.map((model) => ({ id: model.id, label: model.displayName })));
+	}, [childHarness, harness, models, ranModel]);
 	const backLabel = parentTitle ?? t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
@@ -366,8 +379,6 @@ function SubagentConversation({
 	}
 	// One working in its parent's folder links to files there.
 	const linkScope = subagentKind && !session?.workspacePublished ? undefined : childSession;
-	const ranModel = session?.model || childSnapshot?.turns.findLast((turn) => turn.model)?.model || agent.model;
-	const ranModelLabel = ranModel ? models.find((model) => model.id === ranModel)?.displayName ?? ranModel : undefined;
 
 	return (
 		<>

@@ -190,10 +190,13 @@ describe("SubagentPanel", () => {
 		panel({
 			subagents: [onSonnet],
 			openId: "s",
-			models: [{ id: "opus", displayName: "Opus", default: true }, { id: "sonnet", displayName: "Sonnet", default: false }],
+			models: [
+				{ id: "claude-opus-5-6", displayName: "Claude Opus 5.6", default: true },
+				{ id: "claude-sonnet-5-6", displayName: "Claude Sonnet 5.6", default: false },
+			],
 		});
 		const composer = within(screen.getByTestId("subagent-read-only-composer"));
-		expect(composer.getByTestId("subagent-read-only-model")).toHaveTextContent("Sonnet");
+		expect(composer.getByTestId("subagent-read-only-model")).toHaveTextContent("Sonnet 5.6");
 		expect(composer.queryByRole("button", { name: /model/i })).not.toBeInTheDocument();
 	});
 
