@@ -94,6 +94,15 @@ describe("ContextMeter", () => {
 			}
 		});
 
+		it("stays open when a key opens it before the hover delay", async () => {
+			const user = userEvent.setup();
+			render(<ContextMeter usage={usage()} onCompact={vi.fn()} />);
+			act(() => screen.getByRole("progressbar").focus());
+			await user.keyboard("{Enter}");
+			await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+			expect(screen.getByRole("button", { name: "Compact now" })).toHaveFocus();
+		});
+
 		it("returns focus to the meter after compacting from the keyboard", async () => {
 			const user = userEvent.setup();
 			const onCompact = vi.fn().mockResolvedValue(undefined);
