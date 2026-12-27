@@ -294,8 +294,8 @@ describe("CloudSessionChatSurface", () => {
 				expect(cloudMocks.listAgentAccounts).toHaveBeenCalledTimes(2);
 			});
 
-			it.each([true, false])("recognizes the private session's live creator during a failed identity lookup without enabling account changes (accounts %s)", async (managed) => {
-				cloudSetup.agentAccounts = managed;
+			it.each(["known accounts", "legacy", "unknown accounts"])("checks the live creator during an identity outage without assuming a default login (%s)", async (scenario) => {
+				cloudSetup.agentAccounts = scenario === "known accounts";
 				cloudSetup.meUserId = "";
 				cloudLive.current = {
 					type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false,
@@ -306,15 +306,30 @@ describe("CloudSessionChatSurface", () => {
 				const login = { id: "a-1", provider: "codex", label: "default", validationState: "valid" };
 				queryClient.setQueryData(["cloud-provider-connections", cloudSetup.baseUrl, "user-1"], [login]);
 				cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
-				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [{ ...login, agent: "codex", validationState: "invalid" }] });
-				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+				if (scenario !== "unknown accounts") {
+					cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [{ ...login, agent: "codex", validationState: "invalid" }] });
+				}
+				const draw = () => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession }} /></QueryClientProvider>;
+				const view = render(draw());
 				await waitFor(() => expect(cloudMocks.listChatEvents).toHaveBeenCalled());
 				await waitFor(() => expect(queryClient.isFetching({ queryKey: ["cloud-chat-events"] })).toBe(0));
 				failTurn(queryClient);
-				await waitFor(() => expect(chat().snapshot.turns[0]?.failureCode).toBe("auth_required"));
-				expect(cloudMocks.listUserProviderConnections).toHaveBeenCalledOnce();
+				await waitFor(() => expect(cloudMocks.listUserProviderConnections).toHaveBeenCalledOnce());
+				await waitFor(() => expect(chat().snapshot.turns[0]?.state).toBe("failed"));
 				expect(chat().agentSwitch?.account).toBeUndefined();
 				expect(cloudMocks.switchSessionAgentAccount).not.toHaveBeenCalled();
+				if (!cloudSetup.agentAccounts) {
+					expect(chat().snapshot.turns[0]?.failureCode).toBeUndefined();
+					cloudSetup.meUserId = "user-1";
+					cloudSetup.agentAccounts = scenario === "unknown accounts";
+					view.rerender(draw());
+				}
+				if (scenario === "unknown accounts") {
+					await waitFor(() => expect(chat().agentSwitch?.account?.value).toBe("a-1"));
+					expect(chat().snapshot.turns[0]?.failureCode).toBeUndefined();
+				} else {
+					await waitFor(() => expect(chat().snapshot.turns[0]?.failureCode).toBe("auth_required"));
+				}
 			});
 
 			it.each(["after an external switch", "when the owner becomes known"])("refreshes the failed turn's binding %s", async (scenario) => {

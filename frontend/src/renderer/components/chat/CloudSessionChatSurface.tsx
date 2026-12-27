@@ -2781,7 +2781,8 @@ export function CloudSessionChatSurface({
 		item.provider === session.provider && item.label === "default" && item.validationState === "valid");
 	const matchesDefault = !agentAccounts ||
 		(bound?.isDefault && bound.validationState === "valid" && bound.id === connection?.id && bound.updatedAt === connection.updatedAt);
-	const allowFallback = ready && Boolean(accountSwitch.meUserId) && ownLogin && !session.isTerminated && !accountMoving &&
+	const identityConfirmed = Boolean(accountSwitch.meUserId) && ownLogin;
+	const allowFallback = ready && identityConfirmed && !session.isTerminated && !accountMoving &&
 		!accountSwitch.moving && providerConnections.isSuccess && providerConnections.fetchStatus === "idle" &&
 		Boolean(connection?.id && connection.updatedAt && matchesDefault);
 	const catalogQuery = useQuery({
@@ -3348,7 +3349,7 @@ export function CloudSessionChatSurface({
 	const restoreInFlight = useSessionRestoreInFlight(session);
 	const agentSignedOut = agentAccounts
 		? bound?.validationState === "invalid"
-		: ownLogin && providerConnections.isSuccess && !connection;
+		: identityConfirmed && providerConnections.isSuccess && !connection;
 	const snapshot = useMemo(() => {
 		// While the shown branch is unknown the conversation waits rather than showing every branch's turns.
 		const projected = toSnapshot(session, chatControls.branchesUnknown ? [] : withEndedTurns(log.events, activeEndedTurns(endedTurns[session.id])), me, {
