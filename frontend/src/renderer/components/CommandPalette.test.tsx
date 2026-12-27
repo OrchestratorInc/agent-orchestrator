@@ -1393,6 +1393,40 @@ describe("CommandPalette PR and review actions", () => {
 		});
 	});
 
+	it("opens the PR's worker on Enter before and after late transcript matches land", async () => {
+		const archived = ctx.workspaces[0].sessions[2];
+		archived.prs = [{ ...openPr, number: 13300, state: "merged", url: "https://github.com/o/r/pull/13300" }];
+		let answer = () => {};
+		const late = new Promise<void>((resolve) => { answer = resolve; });
+		getMock.mockImplementation(async (path: string) => {
+			if (path !== "/api/v1/conversations/search" && path !== "/api/v1/search/sessions") return { data: undefined };
+			await late;
+			return path === "/api/v1/conversations/search"
+				? { data: { results: [{ messageId: "chat-1", sessionId: "w-fix", projectId: "proj-1", title: "Release chat", text: "merged #\x0213300\x03 today" }] } }
+				: { data: { results: [{ sessionId: "w-merge", projectId: "proj-1", harness: "codex", kind: "tool", messageId: "m1", seq: 1, snippet: "took 13300 ms", highlights: [{ start: 5, end: 10 }], sessionName: "timing run", rank: 1, createdAt: "2026-06-10T00:00:00Z" }], total: 1, sort: "relevance", coverage: { state: "ready" } } };
+		});
+		const worker = { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "w-archived" } };
+		try {
+			const input = await openPaletteWithQuery("#13300");
+			fireEvent.keyDown(input, { key: "Enter" });
+			expect(navigateMock).toHaveBeenLastCalledWith(worker);
+			await waitFor(() => expect(paletteInput()).toBeNull());
+			navigateMock.mockClear();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			const reopened = await screen.findByPlaceholderText(/search sessions/i);
+			fireEvent.change(reopened, { target: { value: "#13300" } });
+			await waitFor(() => expect(getMock.mock.calls.some(([path]) => path === "/api/v1/conversations/search")).toBe(true), { timeout: 2_000 });
+			await act(async () => answer());
+			await screen.findByText(rowTitle("timing run"), {}, { timeout: 2_000 });
+			await screen.findByText(rowTitle("Release chat"), {}, { timeout: 2_000 });
+			fireEvent.keyDown(reopened, { key: "Enter" });
+			expect(navigateMock).toHaveBeenLastCalledWith(worker);
+			expect(restoreMock).not.toHaveBeenCalled();
+		} finally {
+			archived.prs = [];
+		}
+	});
+
 	it("reads the current state of an archived worker's PR once it is named, and opening the worker only navigates", async () => {
 		const archived = ctx.workspaces[0].sessions[2];
 		archived.prs = [{ ...openPr, number: 88, url: "https://github.com/o/r/pull/88" }];

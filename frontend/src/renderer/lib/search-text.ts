@@ -1,4 +1,4 @@
-const NON_ASCII = /[^\x00-\x7f]/;
+export const NON_ASCII = /[^\x00-\x7f]/;
 const LOOKALIKES: Record<string, string> = { "‘": "'", "’": "'", "“": "\"", "”": "\"", "‐": "-", "‑": "-", "–": "-", "—": "-", "ß": "ss", "ẞ": "ss" };
 
 function foldCharacter(char: string): string {
@@ -7,7 +7,7 @@ function foldCharacter(char: string): string {
 
 /** Text as searches compare it: case, accents, width and curly punctuation set aside, as the daemon's index does. */
 export function foldSearchText(text: string): string {
-	return NON_ASCII.test(text) ? Array.from(text, foldCharacter).join("") : text.toLowerCase();
+	return text.replace(/[^\x00-\x7f]/gu, foldCharacter).toLowerCase();
 }
 
 /** Folded text, with where each of its UTF-16 units starts and ends in the original. */

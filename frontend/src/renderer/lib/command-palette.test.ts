@@ -616,14 +616,13 @@ describe("buildCommands PR actions", () => {
 				sessions: [session({ id: "w-mix", title: "mixed prs", prs: [merged, closed, pr(9)] })],
 			},
 		];
-		const ids = new Set(buildCommands({ workspaces: ws }).map((item) => item.id));
-		expect(ids.has("pr-open:w-mix:9")).toBe(true);
-		expect(ids.has("pr-copy:w-mix:9")).toBe(true);
-		expect(ids.has("pr-review:w-mix:9")).toBe(true);
-		expect(ids.has("pr-open:w-mix:7")).toBe(true);
-		expect(ids.has("pr-copy:w-mix:8")).toBe(true);
-		expect(ids.has("pr-review:w-mix:7")).toBe(false);
-		expect(ids.has("pr-review:w-mix:8")).toBe(false);
+		const items = buildCommands({ workspaces: ws });
+		const found = (query: string) => displayGroups(items, query).flatMap((group) => group.items.map((item) => item.id));
+		expect(found("#9")).toEqual(["pr:w-mix:9", "pr-open:w-mix:9", "pr-copy:w-mix:9", "pr-review:w-mix:9"]);
+		expect(found("#7")).toEqual(["pr:w-mix:7", "pr-open:w-mix:7", "pr-copy:w-mix:7"]);
+		expect(found("#8")).toEqual(["pr:w-mix:8", "pr-open:w-mix:8", "pr-copy:w-mix:8"]);
+		expect(found("open #7")).toEqual(["pr-open:w-mix:7"]);
+		expect(found("copy #7")).toEqual(["pr-copy:w-mix:7"]);
 	});
 
 	it("surfaces the action items for open pr / copy pr / review queries but hides them untyped", () => {

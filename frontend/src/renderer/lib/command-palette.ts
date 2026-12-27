@@ -24,7 +24,7 @@ import {
 } from "./session-reviews";
 import { canonicalPRUrl, newerPRState, prRepositoryFromUrl, prRepositoryLabels } from "./pr-display";
 import { matchPullRequest, parsePullRequestQuery, pullRequestMentionRank, type PullRequestIdentity } from "./pull-request-query";
-import { foldSearchText, foldWithOffsets } from "./search-text";
+import { foldSearchText, foldWithOffsets, NON_ASCII } from "./search-text";
 import { parseArtifactLink, parseSessionLink } from "./session-links";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
@@ -175,6 +175,8 @@ export type CommandItem = {
 	status?: { className: string; breathe: boolean };
 	/** The pull request a row is about; `state` is absent when it is not known to be current. */
 	pullRequest?: PullRequestIdentity & { state?: PRState };
+	/** Rows listed after this one only once a search names its pull request. */
+	onceNamed?: () => CommandItem[];
 	/** What a search can name this row by exactly: a session id, an issue, a repository. Lowercase. */
 	names?: readonly string[];
 	/** A session row's agent, drawn as its logo. */
@@ -446,6 +448,7 @@ function sessionCommand(
 	session: WorkspaceSession,
 	group: SessionCommandGroup,
 	t: TFunction,
+	archivedLabel: string,
 ): CommandItem {
 	return {
 		id: `${SESSION_ID_PREFIX[group]}:${session.id}`,
@@ -456,7 +459,7 @@ function sessionCommand(
 		zone: attentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
-		...(isArchivedSession(session) ? { state: t("artifacts.archivedSession") } : {}),
+		...(isArchivedSession(session) ? { state: archivedLabel } : {}),
 		keywords: [workspace.name, sessionBranchPresentation(session).branch ?? "", session.issueId ?? ""],
 		names: [session.id.toLowerCase(), ...issueNames(session.issueId)],
 		action: { kind: "navigate", target: jumpTarget(workspace, session) },
@@ -614,6 +617,8 @@ const IMPORT_SESSION_KEYWORDS = ["import", "chats", "sessions", "conversations",
 export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n.t): CommandItem[] {
 	const { workspaces, currentProjectId, currentSessionId, currentHostId, restartingProjectIds } = ctx;
 	const items: CommandItem[] = [];
+	// Translated once: thousands of archived sessions share it.
+	const archivedLabel = t("artifacts.archivedSession");
 
 	const currentProject = currentProjectId
 		? workspaces.find((workspace) => workspace.id === currentProjectId
@@ -731,7 +736,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	const attentionIds = new Set(attentionSessions.map(({ session }) => session.id));
 
 	for (const { workspace, session } of attentionSessions) {
-		items.push(sessionCommand(workspace, session, "attention", t));
+		items.push(sessionCommand(workspace, session, "attention", t, archivedLabel));
 	}
 
 	// Cloud standalone agents belong to Sessions, not projects; their sessions are listed.
@@ -757,7 +762,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		.map((entry, index) => ({ ...entry, index, at: lastInteraction(entry.session) }))
 		.sort((a, b) => b.at - a.at || a.index - b.index);
 	for (const { workspace, session } of sessionRows) {
-		items.push({ ...sessionCommand(workspace, session, "sessions", t), searchOnly: !sessionIsActive(session) });
+		items.push({ ...sessionCommand(workspace, session, "sessions", t, archivedLabel), searchOnly: !sessionIsActive(session) });
 	}
 
 	items.push(...pullRequestCommands(ctx, currentProject, t));
@@ -980,28 +985,31 @@ function pullRequestCommands(ctx: CommandPaletteContext, currentProject: Workspa
 			action: { kind: "navigate", target: jumpTarget(owner.workspace, owner.session) },
 		}));
 		const [owner] = owners;
-		if (pr.url) {
-			items.push({
-				id: idFor("pr-open", owner.session),
-				group: "prs",
-				title: openTitle.replace("{n}", String(number)),
-				subtitle: subtitleFor(owner),
-				keywords: [...keywordsFor(owner), "open", "open pr", "github", "browser"],
-				pullRequest,
-				searchOnly: true,
-				action: { kind: "open-pr", url: pr.url },
-			}, {
-				id: idFor("pr-copy", owner.session),
-				group: "prs",
-				title: copyTitle.replace("{n}", String(number)),
-				subtitle: subtitleFor(owner),
-				keywords: [...keywordsFor(owner), "copy", "copy pr", "url", "link", "share"],
-				pullRequest,
-				searchOnly: true,
-				action: { kind: "copy-pr-url", url: pr.url },
-			});
+		const linkRows = (): CommandItem[] => [{
+			id: idFor("pr-open", owner.session),
+			group: "prs",
+			title: openTitle.replace("{n}", String(number)),
+			subtitle: subtitleFor(owner),
+			keywords: [...keywordsFor(owner), "open", "open pr", "github", "browser"],
+			pullRequest,
+			searchOnly: true,
+			action: { kind: "open-pr", url: pr.url },
+		}, {
+			id: idFor("pr-copy", owner.session),
+			group: "prs",
+			title: copyTitle.replace("{n}", String(number)),
+			subtitle: subtitleFor(owner),
+			keywords: [...keywordsFor(owner), "copy", "copy pr", "url", "link", "share"],
+			pullRequest,
+			searchOnly: true,
+			action: { kind: "copy-pr-url", url: pr.url },
+		}];
+		if (state !== "open" && state !== "draft") {
+			// Built on demand: years of finished PRs would triple the rows every keystroke scores.
+			if (pr.url) items[items.length - 1]!.onceNamed = linkRows;
+			return items;
 		}
-		if (!unfinished(entry)) return items;
+		if (pr.url) items.push(...linkRows());
 		for (const reviewed of owners) {
 			const { session } = reviewed;
 			// Review state still loading: no mutating row until it is known to be safe.
@@ -1085,6 +1093,7 @@ function contentMatchScore(q: string, item: CommandItem): number {
 }
 
 const HAS_LETTER = /\p{L}/u;
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]/u;
 
 /** A typed word of 4+ letters missing at most two letters of a word in text: "sidbar" for "sidebar". */
 function nearMissIn(word: string, words: readonly string[]): boolean {
@@ -1094,21 +1103,31 @@ function nearMissIn(word: string, words: readonly string[]): boolean {
 }
 
 function wordsOf(text: string): string[] {
-	return text.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
+	// Unicode classes are many times slower, and most rows are plain ASCII.
+	return text.split(NON_ASCII.test(text) ? /[^\p{L}\p{N}\p{M}]+/u : /[^A-Za-z0-9]+/).filter(Boolean);
 }
 
 /** Where `q` starts a word of `text` (at its start or after a non-letter), or -1. */
 function wordStartIndex(text: string, q: string): number {
 	let at = text.indexOf(q);
-	while (at > 0 && /[\p{L}\p{N}\p{M}]/u.test(text[at - 1] ?? "")) at = text.indexOf(q, at + 1);
+	while (at > 0 && WORD_CHARACTER.test(text[at - 1] ?? "")) at = text.indexOf(q, at + 1);
 	return at;
+}
+
+/** Whether `q`, itself one word, stands alone in `text`. */
+function holdsWord(text: string, q: string): boolean {
+	for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + 1)) {
+		if (!WORD_CHARACTER.test(text[at - 1] ?? "") && !WORD_CHARACTER.test(text[at + q.length] ?? "")) return true;
+	}
+	return false;
 }
 
 /** Loose letters in order, starting at the start of one of the title's words. */
 function wordAnchoredSubsequence(q: string, title: string): boolean {
 	for (let at = 0; at < title.length; at++) {
+		if (title[at] !== q[0]) continue;
 		const wordStart = at === 0 || !/[\p{L}\p{N}]/u.test(title[at - 1] ?? "");
-		if (wordStart && title[at] === q[0] && isSubsequence(q, title.slice(at))) return true;
+		if (wordStart && isSubsequence(q, title.slice(at))) return true;
 	}
 	return false;
 }
@@ -1173,55 +1192,83 @@ function namesPullRequest(query: string, item: CommandItem): boolean {
 /** A PR row's score, or undefined to match it as any other row. */
 function pullRequestScore(query: string, item: CommandItem, pr: NonNullable<CommandItem["pullRequest"]>): number | undefined {
 	const named = parsePullRequestQuery(query);
-	const opensWorker = item.action?.kind === "navigate";
-	const finished = pr.state === undefined || pr.state === "merged" || pr.state === "closed";
-	// Until a finished PR is named only its worker row is listed, or years of them bury the rest.
-	if (!named) return finished && !opensWorker ? 0 : undefined;
+	if (!named) return undefined;
 	const match = matchPullRequest(named, pr);
-	if (!match || (match === "partial" && finished && !opensWorker)) return 0;
+	if (!match) return 0;
 	const { title, extras } = rowText(item);
 	if (!named.words.every((word) => wordStartIndex(title, word) >= 0 || wordStartIndex(extras, word) >= 0)) return 0;
 	return match === "named" ? NAMED_PULL_REQUEST_SCORE : PARTIAL_PULL_REQUEST_SCORE;
 }
 
-type RowText = { title: string; extras: string; keywords: string[]; titleWords: string[]; extraWords: string[] };
+type SearchText = { query: string; q: string; words: string[]; plainWords: string[]; hasLetter: boolean; isWord: boolean };
+let searchText: SearchText | undefined;
+
+/** The typed search, folded and split once rather than for every row. */
+function readSearch(query: string): SearchText {
+	if (searchText?.query !== query) {
+		const q = foldSearchText(query).trim().replace(/\s+/g, " ");
+		const plainWords = wordsOf(q);
+		const rewritten = plainWords.join(" ") !== q && plainWords.some((word) => word.length > 1);
+		searchText = { query, q, words: q.split(" "), plainWords: rewritten ? plainWords : [], hasLetter: HAS_LETTER.test(q), isWord: plainWords.length === 1 && plainWords[0] === q };
+	}
+	return searchText;
+}
+
+/** A row's folded text and its scores for one search. Words are split only when a match needs them. */
+class RowText {
+	readonly title: string;
+	readonly extras: string;
+	readonly lastInteraction: number;
+	query: string | undefined;
+	score = 0;
+	tier: number | undefined;
+	#titleWords: string[] | undefined;
+	#extraWords: string[] | undefined;
+
+	constructor(item: CommandItem) {
+		this.title = foldSearchText(item.title);
+		this.extras = foldSearchText([item.subtitle ?? "", ...(item.keywords ?? [])].join(" "));
+		this.lastInteraction = Date.parse(item.lastInteractionAt ?? "") || 0;
+	}
+
+	get titleWords(): string[] {
+		return (this.#titleWords ??= wordsOf(this.title));
+	}
+
+	get extraWords(): string[] {
+		return (this.#extraWords ??= wordsOf(this.extras));
+	}
+}
+
+// Kept while the row lives: every keystroke scores every row.
 const rowTexts = new WeakMap<CommandItem, RowText>();
 
-/** A row's folded text, kept while the row lives: every keystroke scores every row. */
 function rowText(item: CommandItem): RowText {
-	const known = rowTexts.get(item);
-	if (known) return known;
-	const title = foldSearchText(item.title);
-	const keywords = (item.keywords ?? []).map(foldSearchText);
-	const extras = [foldSearchText(item.subtitle ?? ""), ...keywords].join(" ");
-	const text = { title, extras, keywords, titleWords: wordsOf(title), extraWords: wordsOf(extras) };
-	rowTexts.set(item, text);
+	let text = rowTexts.get(item);
+	if (!text) rowTexts.set(item, (text = new RowText(item)));
 	return text;
 }
 
-let scored: { query: string; scores: WeakMap<CommandItem, number>; tiers: WeakMap<CommandItem, number> } | undefined;
-
 /** A row's score, worked out once per search: filtering and sorting ask for it many times. */
 function commandMatchScore(query: string, item: CommandItem, ignorePosition = false): number {
-	if (scored?.query !== query) scored = { query, scores: new WeakMap(), tiers: new WeakMap() };
-	const known = ignorePosition ? scored.tiers : scored.scores;
-	let score = known.get(item);
-	if (score === undefined) {
-		score = scoreCommandMatch(query, item, ignorePosition);
-		known.set(item, score);
+	const text = rowText(item);
+	if (text.query !== query) {
+		text.query = query;
+		text.score = scoreCommandMatch(query, item, text, false);
+		text.tier = undefined;
 	}
-	return score;
+	return ignorePosition ? (text.tier ??= scoreCommandMatch(query, item, text, true)) : text.score;
 }
 
-function scoreCommandMatch(query: string, item: CommandItem, ignorePosition: boolean): number {
-	const q = foldSearchText(query).trim().replace(/\s+/g, " ");
+function scoreCommandMatch(query: string, item: CommandItem, text: RowText, ignorePosition: boolean): number {
+	const { q, words, plainWords, hasLetter, isWord } = readSearch(query);
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
 	if (item.pullRequest) {
 		const score = pullRequestScore(query, item, item.pullRequest);
 		if (score !== undefined) return score;
 	}
-	const { title, extras, keywords, titleWords, extraWords } = rowText(item);
+	const { title, extras } = text;
 
 	if (item.group === "files") {
 		const titleIdx = title.indexOf(q);
@@ -1235,27 +1282,28 @@ function scoreCommandMatch(query: string, item: CommandItem, ignorePosition: boo
 	if (title.startsWith(q)) return 1000;
 	const wordAt = wordStartIndex(title, q);
 	if (wordAt > 0) return ignorePosition ? 900 : 900 - wordAt;
-	if (keywords.includes(q)) return 650;
-	if (extraWords.includes(q)) return 600;
+	const inExtras = wordStartIndex(extras, q) >= 0;
+	if (inExtras && item.keywords?.some((keyword) => foldSearchText(keyword) === q)) return 650;
+	if (inExtras && isWord && holdsWord(extras, q)) return 600;
 	if (q.length >= MIN_ID_PREFIX && item.names?.some((name) => name.startsWith(q))) return 550;
-	if (wordStartIndex(extras, q) >= 0) return 500;
+	if (inExtras) return 500;
 	const titleIdx = title.indexOf(q);
 	if (titleIdx > 0) return ignorePosition ? 450 : 400 - Math.min(titleIdx, 50);
 	// Every word somewhere, in any order: "add codex account", "hide sidebar",
 	// "toggle sidbar".
-	const words = q.split(" ");
-	const inTitle = (word: string) => title.includes(word) || nearMissIn(word, titleWords);
-	if (words.length > 1 && words.every((word) => inTitle(word) || wordStartIndex(extras, word) >= 0 || nearMissIn(word, extraWords))) {
+	const nearTitle = (word: string) => isSubsequence(word, title) && nearMissIn(word, text.titleWords);
+	const inTitle = (word: string) => title.includes(word) || nearTitle(word);
+	if (words.length > 1 && words.every((word) => inTitle(word) || wordStartIndex(extras, word) >= 0 || (isSubsequence(word, extras) && nearMissIn(word, text.extraWords)))) {
 		return 300 + Math.round((100 * words.filter(inTitle).length) / words.length);
 	}
 	// The same words joined or wrapped otherwise: "fix-login", "(login)", "login, fix".
-	const plainWords = wordsOf(q);
-	if (plainWords.length > 0 && plainWords.join(" ") !== q && plainWords.some((word) => word.length > 1)) {
-		const listed = [...titleWords, ...extraWords];
-		if (plainWords.every((word) => listed.some((other) => (HAS_LETTER.test(word) && word.length > 1 ? other.startsWith(word) : other === word)))) return 290;
-	}
+	const holds = (word: string) => {
+		const same = HAS_LETTER.test(word) && word.length > 1 ? (other: string) => other.startsWith(word) : (other: string) => other === word;
+		return (title.includes(word) && text.titleWords.some(same)) || (extras.includes(word) && text.extraWords.some(same));
+	};
+	if (plainWords.length > 0 && plainWords.every(holds)) return 290;
 	// Digits in order are not a likeness: "133" is not a loose "13231".
-	if (!HAS_LETTER.test(q)) return 0;
+	if (!hasLetter) return 0;
 	if (wordAnchoredSubsequence(q, title)) return 200;
 	// Loose letters scattered across every keyword match almost anything ("side"
 	// in "subscriptions"), so only a short query may match them.
@@ -1274,9 +1322,7 @@ function attentionRank(item: CommandItem): number {
 function compareSessionMatches(query: string, a: CommandItem, b: CommandItem): number {
 	const byTier = commandMatchScore(query, b, true) - commandMatchScore(query, a, true);
 	if (byTier) return byTier;
-	const aAt = Date.parse(a.lastInteractionAt ?? "") || 0;
-	const bAt = Date.parse(b.lastInteractionAt ?? "") || 0;
-	return bAt - aAt || matchScore(query, b) - matchScore(query, a);
+	return rowText(b).lastInteraction - rowText(a).lastInteraction || matchScore(query, b) - matchScore(query, a);
 }
 
 function isSessionMatch(item: CommandItem): boolean {
@@ -1382,7 +1428,10 @@ export function displayGroups(
 	t: TFunction = appI18n.t,
 	searchGroupRows: number = SEARCH_GROUP_ROWS,
 ): DisplayGroup[] {
-	const local = items.filter((item) => !SEARCH_GROUPS.has(item.group));
+	const named = parsePullRequestQuery(query);
+	const local = items
+		.filter((item) => !SEARCH_GROUPS.has(item.group))
+		.flatMap((item) => (named && item.onceNamed && item.pullRequest && matchPullRequest(named, item.pullRequest) === "named" ? [item, ...item.onceNamed()] : [item]));
 	// The daemon already matched these, so rank them without dropping any.
 	const searched = rankCommandMatches(items.filter((item) => SEARCH_GROUPS.has(item.group)), query);
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
