@@ -2617,7 +2617,7 @@ describe("HarnessSettingsSection", () => {
 		accountMocks.enabled = true;
 		const calls = mockClaudeLogin({ probeStatus });
 		const device = { provider: "claude", id: "device", default: true, device: true, loggedIn: false, signedIn: false };
-		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+		const get = vi.mocked(apiClient.GET).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, params) => {
 			if (path !== "/api/v1/agents/accounts") return get(path, params);
 			const signedIn = calls.probe > 0 && probeStatus === "configured";
