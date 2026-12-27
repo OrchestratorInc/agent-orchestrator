@@ -493,6 +493,7 @@ func TestPreparedCleanSnapshotDoesNotBlockDeferredTurnAndRollbackAwaitsRefWrite(
 		ProviderTurnID: turn.ProviderTurnID,
 		TurnState:      domain.TurnStateCompleted,
 	})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
 	awaitTurnSettled(t, h, turn.ID)
 
 	if _, err := h.svc.Rollback(ctx, testSession, turn.ID, preview.PlanID); err != nil {
