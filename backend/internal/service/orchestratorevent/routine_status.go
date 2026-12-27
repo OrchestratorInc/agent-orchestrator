@@ -7,6 +7,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/cron"
 )
 
 // RoutineStatus is a routine as the routines panel shows it.
@@ -61,7 +62,7 @@ func (s *RoutineStatuses) List(ctx context.Context, projectID domain.ProjectID) 
 	now := s.now().In(s.loc)
 	out := make([]RoutineStatus, 0, len(project.Config.Routines))
 	for _, r := range project.Config.Routines {
-		status := RoutineStatus{Routine: r, ScheduleText: domain.DescribeCron(r.Schedule), Run: byID[r.ID]}
+		status := RoutineStatus{Routine: r, ScheduleText: cron.Describe(r.Schedule), Run: byID[r.ID]}
 		if r.Timezone != "" {
 			status.ScheduleText += " (" + r.Timezone + ")"
 		}

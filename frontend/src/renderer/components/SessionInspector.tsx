@@ -741,13 +741,15 @@ export const SessionInspector = memo(function SessionInspector({
 	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
 	// Likewise keep a Computer Use selection while the session's timeline loads.
 	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
-	useEffect(() => {
+	useLayoutEffect(() => {
+		// A closed sidebar saves no fallback, or opening a PR would bring up a Files tab nobody asked for.
+		if (!isInspectorVisible) return;
 		// Until the session loads, its tabs are unknown: keep the requested view.
 		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas || awaitingComputerUse) return;
 		fallbackViewRef.current = view;
 		setInternalView(view);
 		onViewChange?.(view);
-	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
+	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, isInspectorVisible, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const storedSummary = !summaryShown && storedOpenTabs?.includes("summary") === true;
 	const dockedSummary = !summaryShown && dockedSet.has("summary");
 	useEffect(() => {

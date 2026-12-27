@@ -1676,7 +1676,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		const tail = items[items.length - 1];
 		const roomStyle = roomStyleFor(drawsRoomItem([said]));
-		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" }) : undefined;
+		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" && tail.text !== "" }) : undefined;
 		return <OrchestratorTurnContext.Provider value>
 			<View style={roomStyle}>
 				{renderRows(said)}
@@ -1707,12 +1707,13 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	// leaving the notices and the final reply in view.
 	const roomStyle = roomStyleFor(drawsRoomItem([partition.prompt, partition.settled ? [] : partition.work, partition.notices, partition.final]));
 	const showsLive = liveTurn && !partition.settled;
+	const emptyEarlier = !endsTurn && partition.work.length === 0 && partition.notices.length === 0 && partition.final.length === 0;
 	const work = showsLive && (live.step || live.waiting.size) ? partition.work.filter((item) => item.id !== live.step?.id && !live.waiting.has(item.id)) : partition.work;
 	const tail = partition.work[partition.work.length - 1];
 	const writing = tail?.kind === "message" && tail.role === "assistant";
 	return <View style={roomStyle}>
 		{renderRows(partition.prompt)}
-		{showsLive ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
+		{showsLive || emptyEarlier ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
 		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(work)}
 		{showsLive ? <LiveStatusRow turn={group.turn} step={live.step} stepStartedAt={live.stepStartedAt} blocked={blocked} writing={writing} /> : null}
 		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}{roomEnd(roomStyle)}

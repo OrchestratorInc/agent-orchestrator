@@ -1,4 +1,6 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
+import { Worker } from "node:worker_threads";
+import type { WrappedStats } from "./shared/wrapped";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
@@ -3831,6 +3833,21 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
+if (isDev) {
+	ipcMain.handle("wrapped:stats", (event) => {
+		if (event.sender !== getShellWebContents()) throw new AoError("WRAPPED_UNTRUSTED_IPC", "Untrusted wrapped stats request.");
+		return new Promise<WrappedStats | null>((resolve, reject) => {
+			const worker = new Worker(path.join(__dirname, "wrapped-worker.js"));
+			const onExit = (code: number) => reject(new AoError("WRAPPED_WORKER_EXITED", `Wrapped worker exited without a result (${code}).`));
+			worker.once("exit", onExit);
+			worker.once("error", reject);
+			worker.once("message", (stats: WrappedStats | null) => {
+				worker.off("exit", onExit);
+				resolve(stats);
+			});
+		});
+	});
+}
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"
