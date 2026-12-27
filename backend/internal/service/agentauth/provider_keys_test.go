@@ -106,10 +106,10 @@ func TestRemoveProviderKeyWithdrawsOnlyWhatAOPublished(t *testing.T) {
 	if _, err := svc.SaveProviderKey(t.Context(), "XAI_API_KEY", "xai-secret", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RemoveProviderKey(t.Context(), "LLM_API_KEY"); err != nil {
+	if _, err := svc.RemoveProviderKey(t.Context(), "LLM_API_KEY", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RemoveProviderKey(t.Context(), "XAI_API_KEY"); err != nil {
+	if _, err := svc.RemoveProviderKey(t.Context(), "XAI_API_KEY", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := withdrawn["LLM_MODEL"]; !ok {
@@ -257,7 +257,7 @@ func TestDeviceWithdrawalNeverBlocksRemoval(t *testing.T) {
 	if _, err := svc.SaveProviderKey(t.Context(), "GROQ_API_KEY", "", true); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := svc.RemoveProviderKey(t.Context(), "GROQ_API_KEY")
+	removed, err := svc.RemoveProviderKey(t.Context(), "GROQ_API_KEY", "")
 	if err != nil {
 		t.Fatalf("removal failed: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestSuccessfulWithdrawalReportsNoFailure(t *testing.T) {
 	if key, err := svc.SaveProviderKey(t.Context(), "GROQ_API_KEY", "", false); err != nil || key.WithdrawFailed {
 		t.Fatalf("turning sharing off = %+v, %v", key, err)
 	}
-	if key, err := svc.RemoveProviderKey(t.Context(), "GROQ_API_KEY"); err != nil || key.WithdrawFailed {
+	if key, err := svc.RemoveProviderKey(t.Context(), "GROQ_API_KEY", ""); err != nil || key.WithdrawFailed {
 		t.Fatalf("removal = %+v, %v", key, err)
 	}
 	keys, err := svc.ProviderKeys(t.Context())
@@ -419,7 +419,7 @@ func TestPublishingAReplacementTakesOverTheUsersName(t *testing.T) {
 	if users, _ := providerkeys.UserValueNames(dir); users["GROQ_API_KEY"] {
 		t.Fatal("AO's published replacement is still marked as the user's")
 	}
-	if _, err := svc.RemoveProviderKey(t.Context(), "GROQ_API_KEY"); err != nil {
+	if _, err := svc.RemoveProviderKey(t.Context(), "GROQ_API_KEY", ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(unpublished) != 1 || unpublished[0] != "groq-replacement" {
@@ -489,5 +489,57 @@ func TestKeyLoginReportsAWithdrawalThatFailed(t *testing.T) {
 	}
 	if found, err := svc.Login(t.Context(), "goose", off.ID); err != nil || !found.WithdrawFailed {
 		t.Fatalf("polled login = %+v, %v; want the warning kept", found, err)
+	}
+}
+
+func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
+	stubDeviceEnvironment(t)
+	var unpublished []string
+	unpublishProviderKey = func(_ context.Context, _, value string) error {
+		unpublished = append(unpublished, value)
+		return nil
+	}
+	t.Setenv("COMMAND_CODE_API_KEY", "")
+	t.Cleanup(func() { _ = providerkeys.RestoreInherited("COMMAND_CODE_API_KEY") })
+	dir := t.TempDir()
+	svc := NewWithAgentResolver(nil, nil, nil, dir)
+
+	first, err := svc.SaveProviderKey(t.Context(), "COMMAND_CODE_API_KEY", "sk-first-secret-1111", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Revision == "" {
+		t.Fatal("saved key revision is empty")
+	}
+
+	second, err := svc.SaveProviderKey(t.Context(), "COMMAND_CODE_API_KEY", "sk-second-secret-2222", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Revision == "" || second.Revision == first.Revision {
+		t.Fatalf("replacement revision = %q, first = %q; want distinct non-empty revision", second.Revision, first.Revision)
+	}
+
+	_, err = svc.RemoveProviderKey(t.Context(), "COMMAND_CODE_API_KEY", first.Revision)
+	var apiErr *apierr.Error
+	if !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindConflict || apiErr.Code != "PROVIDER_KEY_CHANGED" {
+		t.Fatalf("stale revision removal error = %v, want conflict PROVIDER_KEY_CHANGED", err)
+	}
+	if keys, _ := providerkeys.Load(dir); keys["COMMAND_CODE_API_KEY"] != "sk-second-secret-2222" {
+		t.Fatalf("stored key = %q, want replacement preserved", keys["COMMAND_CODE_API_KEY"])
+	}
+	if len(unpublished) != 0 {
+		t.Fatalf("unpublished = %v, want none on stale revision", unpublished)
+	}
+
+	removed, err := svc.RemoveProviderKey(t.Context(), "COMMAND_CODE_API_KEY", second.Revision)
+	if err != nil {
+		t.Fatalf("matching revision removal err = %v", err)
+	}
+	if removed.Configured || removed.Revision != "" {
+		t.Fatalf("removed = %+v, want unconfigured with empty revision", removed)
+	}
+	if keys, _ := providerkeys.Load(dir); keys["COMMAND_CODE_API_KEY"] != "" {
+		t.Fatalf("stored key after matching removal = %q, want empty", keys["COMMAND_CODE_API_KEY"])
 	}
 }
