@@ -79,6 +79,17 @@ type providerRuntime struct {
 	usage ports.ChatUsage
 }
 
+// failedResponseClient turns a request error, which would end the coordinator, into a failed turn.
+type failedResponseClient struct{ providerClient }
+
+func (client failedResponseClient) Respond(ctx context.Context, request llm.Request, options llm.RequestOptions) (llm.Response, error) {
+	response, err := client.providerClient.Respond(ctx, request, options)
+	if err == nil || ctx.Err() != nil {
+		return response, err
+	}
+	return llm.Response{ID: uuid.NewString(), Failure: &llm.Failure{Code: "provider_error", Message: err.Error()}}, nil
+}
+
 // RunProvider runs the embedded Unreal Agent harness over AO's private JSONL protocol.
 func RunProvider(ctx context.Context, configPath string, input io.Reader, output io.Writer) error {
 	cfg, err := readProviderConfig(configPath)
@@ -104,7 +115,7 @@ func runProvider(ctx context.Context, cfg providerConfig, input io.Reader, outpu
 		return err
 	}
 	runtime := &providerRuntime{
-		ctx: ctx, cfg: cfg, store: store, client: client, model: model, journal: journal,
+		ctx: ctx, cfg: cfg, store: store, client: failedResponseClient{client}, model: model, journal: journal,
 		pendingTools: make(map[string]domain.ActivityKind),
 	}
 	if runtime.active, err = runtime.readActiveTurn(); err != nil {
