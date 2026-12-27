@@ -91,7 +91,7 @@ export const MAX_FINISH_ATTEMPTS = 200;
 type MoveKey = { kind: "complete" | "cancel"; host?: string; sessionId: string } | { kind: "delete-cloud" | "cancel-here"; orgId: string; cloudSessionId: string };
 
 function key(move: MoveKey): string {
-	return move.kind === "complete" || move.kind === "cancel"
+	return "sessionId" in move
 		? `${move.kind}:${move.host ?? ""}:${move.sessionId}`
 		: `${move.kind}:${move.orgId}:${move.cloudSessionId}`;
 }
