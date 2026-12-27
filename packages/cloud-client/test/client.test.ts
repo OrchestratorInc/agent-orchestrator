@@ -76,9 +76,9 @@ describe("CloudClient", () => {
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
     await client.listSessionSignIns("org/1", "s/1");
     await client.openSessionSignIn("org/1", "s/1", "in/1");
-    await client.finishSessionSignIn("org/1", "s/1", "in/1", false);
-    await client.checkSessionSignIn("org/1", "s/1", "in/1", true);
-    await client.allowSessionSignIn("org/1", "s/1", "in/1");
+    await client.finishSessionSignIn("org/1", "s/1", "in/1", "window-1", false);
+    await client.checkSessionSignIn("org/1", "s/1", "in/1", "window-1", true);
+    await client.allowSessionSignIn("org/1", "s/1", "in/1", "window-1");
     await client.closeSessionSignIn("org/1", "s/1", "in/1");
     await client.declineSessionSignIn("org/1", "s/1", "in/1");
     await client.listSavedSignIns("org/1", "project/1");
@@ -89,9 +89,9 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url), init?.body ?? null])).toEqual([
       ["GET", session, null],
       ["POST", `${session}/in%2F1/open`, null],
-      ["POST", `${session}/in%2F1/finish`, '{"save":false}'],
-      ["POST", `${session}/in%2F1/check`, '{"signedIn":true}'],
-      ["POST", `${session}/in%2F1/allow`, null],
+      ["POST", `${session}/in%2F1/finish`, '{"windowId":"window-1","save":false}'],
+      ["POST", `${session}/in%2F1/check`, '{"windowId":"window-1","signedIn":true}'],
+      ["POST", `${session}/in%2F1/allow`, '{"windowId":"window-1"}'],
       ["POST", `${session}/in%2F1/close`, null],
       ["POST", `${session}/in%2F1/decline`, null],
       ["GET", project, null],

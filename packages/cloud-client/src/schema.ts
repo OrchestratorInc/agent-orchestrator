@@ -3679,7 +3679,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Let the agent have a sign-in for this session although the password or code the person typed is in its files, where the agent can read it (state checking with notSaved keeps_password). Only for a person who was told so and agreed. It is never saved. closeSessionSignIn is the no. A conflict for any other sign-in. */
+        /** @description Let the agent have a sign-in for this session although the password or code the person typed is in its files, where the agent can read it (state checking with notSaved keeps_password). Only for a person who was told so and agreed. It is never saved. closeSessionSignIn is the no. A conflict for any other sign-in or window. */
         post: operations["allowSessionSignIn"];
         delete?: never;
         options?: never;
@@ -7596,6 +7596,11 @@ export interface components {
              * @enum {string}
              */
             state: "asked" | "opening" | "open" | "saving" | "checking" | "loading" | "signed_in" | "declined" | "ended";
+            /**
+             * Format: uuid
+             * @description The private window that is open, while there is one (states opening, open, saving and checking). Each openSessionSignIn makes a new one. finish, check and allow name the window the person answered for, and are a conflict for any other, so that a late answer never counts for a later window.
+             */
+            windowId?: string;
             /** @description What the person should know before signing in, besides that the agent can act as them there. powerful_account: the account can reach much more, such as email, a cloud console, a code host or a payment dashboard. untrusted_program: the agent installed or built this program, so it can read what is typed into it. orchestrator_account: this is Orchestrator itself, whose full account could approve the agent's own requests; use a test account. A client shows nothing for a value it does not know. */
             warnings: string[];
             /** @description Whether it is saved for the person's next sessions in the project. */
@@ -7619,13 +7624,23 @@ export interface components {
             updatedAt: string;
         };
         FinishSessionSignInInput: {
+            windowId: components["schemas"]["SignInWindowId"];
             /** @description Whether to keep the sign-in for the person's next sessions in the project. A client offers it off by default. */
             save: boolean;
         };
         CheckSessionSignInInput: {
+            windowId: components["schemas"]["SignInWindowId"];
             /** @description Whether the person sees themselves signed in in the saved copy. */
             signedIn: boolean;
         };
+        AllowSessionSignInInput: {
+            windowId: components["schemas"]["SignInWindowId"];
+        };
+        /**
+         * Format: uuid
+         * @description The windowId of the SessionSignIn that the person was shown and answers for.
+         */
+        SignInWindowId: string;
         SavedSignInList: {
             signIns: components["schemas"]["SavedSignIn"][];
         };
@@ -19988,7 +20003,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowSessionSignInInput"];
+            };
+        };
         responses: {
             /** @description The sign-in, on its way to the agent's desktop. */
             202: {

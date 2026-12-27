@@ -412,19 +412,19 @@ export class CloudClient {
     return this.signInAction(orgId, sessionId, signInId, "open", undefined, options);
   }
 
-  /** The person is signed in. Saving it for their next sessions is their explicit choice. */
-  finishSessionSignIn(orgId: string, sessionId: string, signInId: string, save: boolean, options: RequestOptions = {}): Promise<SessionSignIn> {
-    return this.signInAction(orgId, sessionId, signInId, "finish", { save }, options);
+  /** The person is signed in, in the window with this windowId. Saving it for their next sessions is their explicit choice. */
+  finishSessionSignIn(orgId: string, sessionId: string, signInId: string, windowId: string, save: boolean, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "finish", { windowId, save }, options);
   }
 
   /** Whether the person sees themselves signed in in the saved copy. */
-  checkSessionSignIn(orgId: string, sessionId: string, signInId: string, signedIn: boolean, options: RequestOptions = {}): Promise<SessionSignIn> {
-    return this.signInAction(orgId, sessionId, signInId, "check", { signedIn }, options);
+  checkSessionSignIn(orgId: string, sessionId: string, signInId: string, windowId: string, signedIn: boolean, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "check", { windowId, signedIn }, options);
   }
 
   /** The person agreed that the agent gets a sign-in with their typed password in it. */
-  allowSessionSignIn(orgId: string, sessionId: string, signInId: string, options: RequestOptions = {}): Promise<SessionSignIn> {
-    return this.signInAction(orgId, sessionId, signInId, "allow", undefined, options);
+  allowSessionSignIn(orgId: string, sessionId: string, signInId: string, windowId: string, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "allow", { windowId }, options);
   }
 
   closeSessionSignIn(orgId: string, sessionId: string, signInId: string, options: RequestOptions = {}): Promise<SessionSignIn> {
@@ -437,7 +437,7 @@ export class CloudClient {
 
   private signInAction(
     orgId: string, sessionId: string, signInId: string, action: "open" | "finish" | "check" | "allow" | "close" | "decline",
-    body: { save: boolean } | { signedIn: boolean } | undefined, options: RequestOptions,
+    body: { windowId: string; save?: boolean; signedIn?: boolean } | undefined, options: RequestOptions,
   ): Promise<SessionSignIn> {
     return this.request(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/sign-ins/${encodeURIComponent(signInId)}/${action}`), {
       method: "POST", ...(body ? { body } : {}), signal: options.signal,

@@ -7587,7 +7587,13 @@ paths:
         code the person typed is in its files, where the agent can read it
         (state checking with notSaved keeps_password). Only for a person who
         was told so and agreed. It is never saved. closeSessionSignIn is the
-        no. A conflict for any other sign-in.
+        no. A conflict for any other sign-in or window.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AllowSessionSignInInput"
       responses:
         "202":
           description: The sign-in, on its way to the agent's desktop.
@@ -15830,6 +15836,15 @@ components:
             (allowSessionSignIn). loading: it is being put on the agent's
             desktop. signed_in: the agent's desktop has it. declined: the person said no. ended:
             it is not on the agent's desktop any more (endedReason).
+        windowId:
+          type: string
+          format: uuid
+          description: >-
+            The private window that is open, while there is one (states
+            opening, open, saving and checking). Each openSessionSignIn makes a
+            new one. finish, check and allow name the window the person
+            answered for, and are a conflict for any other, so that a late
+            answer never counts for a later window.
         warnings:
           type: array
           description: >-
@@ -15892,19 +15907,34 @@ components:
     FinishSessionSignInInput:
       type: object
       additionalProperties: false
-      required: [save]
+      required: [windowId, save]
       properties:
+        windowId:
+          $ref: "#/components/schemas/SignInWindowId"
         save:
           type: boolean
           description: Whether to keep the sign-in for the person's next sessions in the project. A client offers it off by default.
     CheckSessionSignInInput:
       type: object
       additionalProperties: false
-      required: [signedIn]
+      required: [windowId, signedIn]
       properties:
+        windowId:
+          $ref: "#/components/schemas/SignInWindowId"
         signedIn:
           type: boolean
           description: Whether the person sees themselves signed in in the saved copy.
+    AllowSessionSignInInput:
+      type: object
+      additionalProperties: false
+      required: [windowId]
+      properties:
+        windowId:
+          $ref: "#/components/schemas/SignInWindowId"
+    SignInWindowId:
+      type: string
+      format: uuid
+      description: The windowId of the SessionSignIn that the person was shown and answers for.
     SavedSignInList:
       type: object
       additionalProperties: false
