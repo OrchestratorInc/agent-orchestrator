@@ -59,6 +59,7 @@ export type BrowserIpcContext = {
   options: BrowserViewHostOptions;
   entries: Map<string, BrowserSessionEntry>;
   clearingCookiePartitions: Set<string>;
+  isPartitionBusy: (partition: string) => boolean;
   ipcDisposers: Array<() => void>;
   shellWebContents: WebContents;
   historyFaviconCache: WeakMap<Session, Map<string, Promise<string | undefined>>>;
@@ -314,9 +315,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
         session.profileSwitching || !origin || !canOpenInUserBrowser(origin)) {
       throw browserError("BROWSER_URL_FORBIDDEN", "Cannot clear cookies for this tab.");
     }
-    if (clearingCookiePartitions.has(session.profilePartition) || [...entries.values()].some(
-      other => other.profilePartition === session.profilePartition && other.agentBrowserCommands > 0,
-    )) {
+    if (clearingCookiePartitions.has(session.profilePartition) || ctx.isPartitionBusy(session.profilePartition)) {
       throw browserError("BROWSER_PROFILE_ACTIVE", "This browser profile is busy.");
     }
     const host = new URL(origin).hostname;

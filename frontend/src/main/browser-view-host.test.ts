@@ -3499,14 +3499,18 @@ describe("browser profile partitions and replacement", () => {
 		await invoke("browser:ensure", "worker-2");
 		let release!: () => void;
 		vi.mocked(runtime.runAction).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({}); }));
-		const command = host.execute("worker-2", "open", { url: "https://example.com/" });
+		const controller = new AbortController();
+		const command = host.execute("worker-2", "open", { url: "https://example.com/" }, controller.signal);
 		await vi.waitFor(() => expect(release).toBeDefined());
 		try {
 			await expect(clear()).rejects.toMatchObject({ code: "BROWSER_PROFILE_ACTIVE" });
+			controller.abort();
+			await expect(command).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+			await expect(clear()).rejects.toMatchObject({ code: "BROWSER_PROFILE_ACTIVE" });
 		} finally {
 			release();
-			await command;
 		}
+		await new Promise<void>(resolve => setImmediate(resolve));
 		const { clearData } = views[0]!.webContents.session;
 		expect(clearData).not.toHaveBeenCalled();
 		clearData.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));

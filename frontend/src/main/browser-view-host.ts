@@ -209,6 +209,7 @@ export function createBrowserViewHost(
   const agentIdleReleaseMs = options.agentIdleReleaseMs ?? DEFAULT_AGENT_IDLE_RELEASE_MS;
   const entries = new Map<string, BrowserSessionEntry>();
   const clearingCookiePartitions = new Set<string>();
+  const nativeOperations = new Map<Promise<unknown>, string>();
   const historyFaviconCache = new WeakMap<
     Session,
     Map<string, Promise<string | undefined>>
@@ -1200,10 +1201,9 @@ export function createBrowserViewHost(
     // poison the session queue. Keep the tail chained to the actual operation,
     // even when an aborted caller stops awaiting it, so later native work can
     // never overtake an operation already in progress.
-    session.nativeOperationQueue = queued.then(
-      () => undefined,
-      () => undefined,
-    );
+    nativeOperations.set(queued, session.profilePartition);
+    const settled = () => { nativeOperations.delete(queued); };
+    session.nativeOperationQueue = queued.then(settled, settled);
     return abortableBrowserResult(queued, signal);
   };
 
@@ -3783,6 +3783,9 @@ export function createBrowserViewHost(
     options,
     entries,
     clearingCookiePartitions,
+    isPartitionBusy: partition =>
+      [...nativeOperations.values()].includes(partition) ||
+      [...entries.values()].some(session => session.profilePartition === partition && session.agentBrowserCommands > 0),
     ipcDisposers,
     shellWebContents,
     historyFaviconCache,
