@@ -1805,6 +1805,7 @@ export function CloudSessionChatSurface({
 	const previousAccountCatalogExists = queryClient.getQueryCache().findAll({ queryKey: modelQueryScope }).some((query) =>
 		query.state.data !== undefined && JSON.stringify(query.queryKey) !== JSON.stringify(modelQueryKey));
 	const modelsRefreshing = accountSwitch.bindingLoading || (accountSwitch.accountBindingReady && modelsQuery.isFetching && modelsQuery.data === undefined && previousAccountCatalogExists);
+	const modelChoicesUnavailable = modelsRefreshing || (accountSwitch.accountBindingReady && modelsQuery.isError && previousAccountCatalogExists);
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
@@ -2287,21 +2288,21 @@ export function CloudSessionChatSurface({
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.
-			const picked = !modelsRefreshing && selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
+			const picked = !modelChoicesUnavailable && selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
 			// The list may have been read again while the message waited.
 			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
-			const turnModel = modelsRefreshing ? undefined : cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
+			const turnModel = modelChoicesUnavailable ? undefined : cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" &&
-				(modelsQuery.data?.modes?.includes("plan") || modelsRefreshing)
+				(modelsQuery.data?.modes?.includes("plan") || modelsRefreshing || modelsQuery.isError)
 				? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const request = {
 				text,
 				...(attachmentIds?.length ? { attachmentIds } : {}),
-				...(!modelsRefreshing && selectedSettings.model ? { model: selectedSettings.model } : {}),
-				...(!modelsRefreshing && selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
+				...(!modelChoicesUnavailable && selectedSettings.model ? { model: selectedSettings.model } : {}),
+				...(!modelChoicesUnavailable && selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
 				...(selectedSettings.fastMode && turnModel?.supportsFast ? { fastMode: true } : {}),
 				...(mode ? { mode } : {}),
 				...(approvalMode && mode !== "read-only" ? { approvalMode } : {}),
@@ -2994,7 +2995,7 @@ export function CloudSessionChatSurface({
 			: unavailablePickReason;
 	// Claude's model and effort as provider options, the shape local Claude Chat gets from its agent.
 	// Effort levels are named as the local chat and New Task name them ("Extra high" for xhigh).
-	const claudeOptions: ChatConfigOption[] = !modelsRefreshing && session.provider === "claude-code" && listedModels.length > 0 ? [
+	const claudeOptions: ChatConfigOption[] = !modelChoicesUnavailable && session.provider === "claude-code" && listedModels.length > 0 ? [
 		{ id: "model", name: "Model", category: "model", type: "select", currentValue: selectedModel?.id, choices: [
 			...(unavailablePick ? [{ value: unavailablePick, name: unavailablePick, unavailableReason: unavailablePickReason }] : []),
 			...(unnamedPick ? [{ value: unnamedPick, name: unnamedPick }] : []),
@@ -3007,7 +3008,7 @@ export function CloudSessionChatSurface({
 			? [{ id: "fast", name: "Fast mode", category: "model_config", type: "boolean" as const, currentBoolean: Boolean(shownSettings.fastMode), choices: [] }]
 			: []),
 	] : [];
-	const providerOptions = modelsRefreshing ? [] : [...(planOptions ?? []), ...claudeOptions];
+	const providerOptions = modelChoicesUnavailable ? [] : [...(planOptions ?? []), ...claudeOptions];
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const openArtifactFromChat = useCallback((path: string) => {
 		if (cloudOrgId && !artifactAtPath(session.artifactFiles, path)) {
@@ -3109,7 +3110,7 @@ export function CloudSessionChatSurface({
 		account,
 		modelsRefreshing,
 	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, modelsRefreshing, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
-	const pickerModels = useMemo(() => modelsRefreshing ? [] : [
+	const pickerModels = useMemo(() => modelChoicesUnavailable ? [] : [
 		...listedModels,
 		...(fallbackCatalog ? unavailableCloudModels(session.provider, fallbackCatalog) : [])
 			.filter((model) => !listedModels.some((listed) => listed.id === model.id))

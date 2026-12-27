@@ -624,6 +624,33 @@ describe("CloudSessionChatSurface", () => {
 				await act(async () => resolveRefresh({ modes: ["default", "plan"], models: [{ id: "opus", displayName: "Opus", default: true }] }));
 			});
 
+			it("keeps a selected Plan send read-only when the credential refresh fails", async () => {
+				const claudeSession = { ...cloudSession, provider: "claude-code" as const, cloud: { orgId: "org-1", createdByUserId: "user-1", permissionMode: "trusted" as const } };
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+					{ id: "claude-account", agent: "claude-code", name: "Work", validationState: "valid", updatedAt: "credential-a" },
+				] });
+				cloudMocks.getSessionAgentAccount.mockResolvedValue({ accountId: "claude-account", agent: "claude-code", boundAt: "binding-a" });
+				cloudMocks.listChatModels.mockReset()
+					.mockResolvedValueOnce({ modes: ["default", "plan"], models: [{ id: "opus", displayName: "Opus", default: true }] })
+					.mockRejectedValueOnce(new Error("Catalog unavailable"));
+				localStorage.setItem("cloud-chat-settings:org-1:session-1:claude-code", JSON.stringify({
+					model: "opus", executionMode: "plan",
+				}));
+				cloudMocks.sendSessionMessage.mockResolvedValue({ event: {} });
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={claudeSession} /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].configOptions).toContainEqual(expect.objectContaining({ id: "mode" })));
+				act(() => queryClient.setQueryData(cloudAgentAccountsQueryKey, [
+					{ id: "claude-account", agent: "claude-code", name: "Work", validationState: "valid", updatedAt: "credential-b" },
+				]));
+				await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(2));
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toContain("Catalog unavailable"));
+				await cloudMocks.chatProps.mock.lastCall?.[0].onSend("outline", [], "plan-after-failure");
+				expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, {
+					text: "outline", mode: "read-only",
+				}, { idempotencyKey: "plan-after-failure" });
+			});
+
 			it("keeps the saved model when the new account reports a different native model", async () => {
 				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
 					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid", updatedAt: "credential-a" },
