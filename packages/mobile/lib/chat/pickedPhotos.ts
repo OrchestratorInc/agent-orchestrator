@@ -1,8 +1,9 @@
 import * as ImagePicker from "expo-image-picker";
+import { checkedThumbnail } from "./usePreviewItems";
 import { localPreview } from "./localPreview";
 import type { ComposerImageAsset } from "./composerImages";
 
-type Selection = { token: string; count: number; index: number; uri?: string; mimeType?: string };
+type Selection = { token: string; count: number; index: number; thumbnail?: string; uri?: string; mimeType?: string };
 type Picker = { addListener(name: string, callback: (selection: Selection) => void): { remove(): void } };
 let pick = 0;
 
@@ -24,7 +25,7 @@ export async function pickWithPreviews(options: ImagePicker.ImagePickerOptions, 
 				prepare: async () => (await result)[index] ?? { uri: "" },
 			})));
 		}
-		const uri = localPreview(event.uri, event.mimeType, true);
+		const uri = checkedThumbnail(event.thumbnail) ?? localPreview(event.uri, event.mimeType);
 		if (uri) supply[event.index]?.(uri);
 	});
 	try {

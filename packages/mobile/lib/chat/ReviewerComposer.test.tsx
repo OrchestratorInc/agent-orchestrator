@@ -5,7 +5,6 @@ import type { ComponentProps } from "react";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 const { paste, platform } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, platform: { OS: "android" } }));
 vi.mock("react-native", () => ({
-	NativeModules: { AOImagePaste: { thumbnailForContent: async () => "data:image/jpeg;base64,YQ==" } },
 	Platform: platform,
 	ActivityIndicator: "ActivityIndicator", Image: "Image", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
@@ -169,7 +168,7 @@ it("shows a provider image before encoding, gates Send and retains the same tile
 		await act(async () => { renderer = create(<ReviewerComposer {...props()} attachmentKey="reviewer.test.hold" onSend={onSend} />); });
 		act(() => renderer.root.findByType(ChatAttachmentMenu).props.onChoosePhoto());
 		const { localSelectionToken: token } = vi.mocked(launchImageLibraryAsync).mock.calls[0][0] as { localSelectionToken: string };
-		await act(async () => selection({ token, count: 1, index: 0, uri: "content://photos/x", mimeType: "image/png" }));
+		await act(async () => selection({ token, count: 1, index: 0, thumbnail: "data:image/jpeg;base64,YQ==", mimeType: "image/png" }));
 		const send = () => renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props.onPress();
 		const tile = () => renderer.root.findAll((node) => !!node.props.recyclingKey)[0];
 		const key = tile().props.recyclingKey;

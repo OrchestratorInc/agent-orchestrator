@@ -38,7 +38,7 @@ export function imageReceiptCases(reviewer: boolean, setup: (host: string, key: 
 			vi.mocked(launchImageLibraryAsync).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }) as never);
 			act(() => { p.renderer().root.findByType(ChatAttachmentMenu).props.onChoosePhoto(); });
 			const { localSelectionToken: token } = vi.mocked(launchImageLibraryAsync).mock.calls.at(-1)![0] as { localSelectionToken: string };
-			const event = { token, count: 1, index: 0, uri: "content://photos/new", mimeType: "image/png" };
+			const event = { token, count: 1, index: 0, thumbnail: "data:image/jpeg;base64,YQ==", mimeType: "image/png" };
 			if (scenario !== "cancelled") await act(async () => selection(event));
 			const id = held().at(-1)?.id;
 			if (scenario === "removed") act(() => removeComposerAttachment(key, id!));

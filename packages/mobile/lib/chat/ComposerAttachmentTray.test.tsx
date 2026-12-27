@@ -137,15 +137,12 @@ it("keeps file progress in the icon row and photo progress over the image", asyn
 	expect(indicators.map(node => node.props.style?.position)).toEqual([undefined, "absolute"]);
 });
 
-it("never opens the provider stream in the renderer or replaces finished bytes with a late thumbnail", async () => {
-	const thumbnail = Promise.withResolvers<string>();
-	fixtures.thumbnail.mockReturnValueOnce(thumbnail.promise);
+it("never opens the provider stream in the renderer or the optional thumbnail reader", async () => {
 	const item = { ...photo, pending: true, previewUri: "content://photos/one" };
 	await act(async () => { renderer = create(<ComposerAttachmentTray items={[item]} onRemove={vi.fn()} />); });
 	const sources = () => renderer!.root.findAll((node) => String(node.type) === "Image").map(node => node.props.source.uri);
-	expect(fixtures.thumbnail).toHaveBeenCalledWith(item.previewUri);
+	expect(fixtures.thumbnail).not.toHaveBeenCalled();
 	expect(sources()).toEqual([]);
 	await act(async () => renderer!.update(<ComposerAttachmentTray items={[photo]} onRemove={vi.fn()} />));
-	await act(async () => thumbnail.resolve("data:image/jpeg;base64,YQ=="));
 	expect(sources()).toEqual([photo.previewUri]);
 });

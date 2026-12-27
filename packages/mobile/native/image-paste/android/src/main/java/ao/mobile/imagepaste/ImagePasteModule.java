@@ -22,7 +22,6 @@ import android.widget.EditText;
 import androidx.core.view.ContentInfoCompat;
 import androidx.core.view.ViewCompat;
 import com.facebook.react.bridge.Arguments;
-import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReactMethod;
@@ -42,9 +41,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -311,36 +307,6 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
     return image;
   }
 
-  // Picker and share previews are optional. Bound work independently from
-  // the paste reader so a slow provider cannot stall keyboard input.
-  private final ExecutorService previews = new ThreadPoolExecutor(
-      1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(MAX_IMAGES));
-
-  @ReactMethod public void thumbnailForContent(String source, Promise promise) {
-    try {
-      previews.execute(() -> {
-        String result = null;
-        try {
-          Uri uri = Uri.parse(source);
-          ContentResolver resolver = getReactApplicationContext().getContentResolver();
-          if (isForeignContent(uri, ownAuthorities()) && PASSTHROUGH_TYPES.contains(resolver.getType(uri))) {
-            try (InputStream input = resolver.openInputStream(uri)) {
-              if (input != null) {
-                byte[] bytes = PreviewBytes.read(input);
-                if (bytes != null) result = thumbnail(bytes);
-              }
-            }
-          }
-        } catch (Exception ignored) {
-          // A denied, malformed or expired selection keeps its placeholder.
-        }
-        promise.resolve(result);
-      });
-    } catch (java.util.concurrent.RejectedExecutionException busy) {
-      promise.resolve(null);
-    }
-  }
-
   private static String thumbnail(byte[] bytes) {
     Bitmap bitmap = null;
     try {
@@ -367,7 +333,6 @@ public final class ImagePasteModule extends ReactContextBaseJavaModule {
   @Override public void invalidate() {
     super.invalidate();
     reader.shutdown();
-    previews.shutdownNow();
     UiThreadUtil.runOnUiThread(() -> {
       for (Integer tag : new ArrayList<>(bindings.keySet())) detachNow(tag);
     });

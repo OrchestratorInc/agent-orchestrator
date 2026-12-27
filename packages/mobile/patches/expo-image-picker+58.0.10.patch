@@ -9,21 +9,160 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
 
      // region JS API
 
-@@ -218,6 +219,14 @@
-         val outputFile = createOutputFile(cacheDirectory, compressFormat.toImageFileExtension())
-         result = launchPicker {
+@@ -220,7 +221,16 @@
            cropImageLauncher.launch(CropImageContractOptions(sourceUri.toString(), options, outputFile, compressFormat))
-+        }
-+      }
-+      options.localSelectionToken?.let { token ->
-+        result.data.forEachIndexed { index, (_, uri) ->
-+          if (uri.scheme == "content") {
-+            val type = runCatching { appContext.reactContext?.contentResolver?.getType(uri) }.getOrNull()
-+            sendEvent("onLocalSelection", mapOf("token" to token, "index" to index, "count" to result.data.size, "uri" to uri.toString(), "mimeType" to type))
-+          }
          }
        }
-       mediaHandler.readExtras(result.data, options)
+-      mediaHandler.readExtras(result.data, options)
++      val token = options.localSelectionToken
++      if (token == null) {
++        mediaHandler.readExtras(result.data, options)
++      } else {
++        val selection = mapOf("token" to token, "count" to result.data.size)
++        sendEvent("onLocalSelection", selection + ("index" to 0))
++        mediaHandler.readExtras(result.data, options) { index, thumbnail ->
++          sendEvent("onLocalSelection", selection + mapOf("index" to index, "thumbnail" to thumbnail))
++        }
++      }
+     } catch (cause: OperationCanceledException) {
+       return ImagePickerResponse(canceled = true)
+     } finally {
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
+@@ -1,6 +1,7 @@
+ package expo.modules.imagepicker
+
+ import android.content.Context
++import android.graphics.Bitmap
+ import android.media.MediaMetadataRetriever
+ import android.net.Uri
+ import android.provider.OpenableColumns
+@@ -11,7 +12,12 @@
+ import expo.modules.imagepicker.exporters.ImageExporter
+ import expo.modules.imagepicker.exporters.RawImageExporter
+ import expo.modules.kotlin.providers.AppContextProvider
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.runInterruptible
++import java.io.ByteArrayOutputStream
+ import java.io.File
++import java.io.IOException
++import java.io.InputStream
+
+ internal class MediaHandler(
+   private val appContextProvider: AppContextProvider
+@@ -21,12 +27,31 @@
+
+   internal suspend fun readExtras(
+     bareResult: MediaList,
+-    options: ImagePickerOptions
++    options: ImagePickerOptions,
++    preview: ((Int, String) -> Unit)? = null
+   ): ImagePickerResponse {
+-    val results = bareResult.map { (mediaType, uri) ->
++    val results = bareResult.mapIndexed { index, (mediaType, uri) ->
+       when (mediaType) {
+         MediaType.VIDEO -> handleVideo(uri)
+-        MediaType.IMAGE -> handleImage(uri, options)
++        MediaType.IMAGE -> if (options.localSelectionToken != null && uri.scheme == "content") {
++          // Decode and EXIF both need the source. A provider may only grant one open.
++          val file = File.createTempFile("ao-selection-", ".tmp", cacheDirectory)
++          try {
++            runInterruptible(Dispatchers.IO) {
++              val limit = (if (options.base64) 10 else 50) * 1024 * 1024
++              stageSelection(file, limit) { context.contentResolver.openInputStream(uri) }
++            }
++            handleImage(uri, options, Uri.fromFile(file)) { bitmap ->
++              if (preview != null && file.length() <= 2 * 1024 * 1024) {
++                runCatching { thumbnail(bitmap)?.let { preview(index, it) } }
++              }
++            }
++          } finally {
++            file.delete()
++          }
++        } else {
++          handleImage(uri, options)
++        }
+         null -> ImagePickerAsset(
+           type = null,
+           uri = uri.toString()
+@@ -45,17 +70,19 @@
+
+   private suspend fun handleImage(
+     sourceUri: Uri,
+-    options: ImagePickerOptions
++    options: ImagePickerOptions,
++    input: Uri = sourceUri,
++    preview: ((Bitmap) -> Unit)? = null
+   ): ImagePickerAsset {
+     val exporter: ImageExporter = if (options.quality == ImagePickerConstants.MAXIMUM_QUALITY) {
+       RawImageExporter()
+     } else {
+-      CompressionImageExporter(appContextProvider, options.quality)
++      CompressionImageExporter(appContextProvider, options.quality, preview)
+     }
+     val mimeType = requireNotNull(getType(context.contentResolver, sourceUri)) // this won't be null due to previous checks
+     val outputFile = createOutputFile(cacheDirectory, mimeType.toImageFileExtension())
+
+-    val exportedImage = exporter.exportAsync(sourceUri, outputFile, context.contentResolver)
++    val exportedImage = exporter.exportAsync(input, outputFile, context.contentResolver)
+     val base64 = options.base64.takeIf { it }
+       ?.let { exportedImage.data(context.contentResolver) }
+       ?.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) }
+@@ -146,3 +173,32 @@
+   val fileName: String?,
+   val fileSize: Long?
+ )
++
++private fun thumbnail(bitmap: Bitmap): String? {
++  val scale = minOf(1.0, 320.0 / maxOf(bitmap.width, bitmap.height))
++  val small = Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).toInt()), maxOf(1, (bitmap.height * scale).toInt()), true)
++  try {
++    val bytes = ByteArrayOutputStream()
++    if (!small.compress(Bitmap.CompressFormat.JPEG, 75, bytes) || bytes.size() > 128 * 1024) return null
++    return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
++  } finally {
++    if (small !== bitmap) small.recycle()
++  }
++}
++
++private fun stageSelection(file: File, limit: Int, open: () -> InputStream?) {
++  val source = open() ?: throw IOException("Could not read the selected photo.")
++  source.use { input ->
++    file.outputStream().use { output ->
++      val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
++      var remaining = limit
++      while (true) {
++        val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
++        if (count < 0) break
++        if (count > remaining) throw IOException("Photo exceeds the ${limit / (1024 * 1024)} MB limit.")
++        output.write(buffer, 0, count)
++        remaining -= count
++      }
++    }
++  }
++}
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/exporters/CompressionImageExporter.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/exporters/CompressionImageExporter.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/exporters/CompressionImageExporter.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/exporters/CompressionImageExporter.kt
+@@ -23,7 +23,8 @@
+ class CompressionImageExporter(
+   private val appContextProvider: AppContextProvider,
+   @FloatRange(from = 0.0, to = 1.0)
+-  quality: Double
++  quality: Double,
++  private val preview: ((Bitmap) -> Unit)? = null
+ ) : ImageExporter {
+   private val compressQuality = (quality * 100).toInt()
+
+@@ -33,6 +34,7 @@
+     contentResolver: ContentResolver
+   ): ImageExportResult {
+     val bitmap = readBitmap(source)
++    preview?.invoke(bitmap)
+     val compressFormat = output.toBitmapCompressFormat()
+     writeImage(bitmap, output, compressFormat)
+     copyExifData(source, output, contentResolver)
 diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
 --- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
 +++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt

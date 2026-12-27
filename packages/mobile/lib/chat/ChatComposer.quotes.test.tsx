@@ -8,7 +8,6 @@ const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null a
 vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
-	NativeModules: { AOImagePaste: { thumbnailForContent: async () => "data:image/jpeg;base64,YQ==" } },
 	Platform: { OS: "ios" },
 	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: () => {} }) },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
