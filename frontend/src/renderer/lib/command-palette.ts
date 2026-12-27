@@ -925,7 +925,8 @@ export function unpolledPullRequestUrls(workspaces: readonly WorkspaceSummary[],
 	const named = parsePullRequestQuery(query);
 	if (!named) return [];
 	return pullRequestEntries(workspaces)
-		.filter((entry) => entry.unpolled && entry.url && matchPullRequest(named, entry) === "named")
+		// The daemon reads github.com only.
+		.filter((entry) => entry.unpolled && entry.url.startsWith("https://github.com/") && matchPullRequest(named, entry) === "named")
 		.map((entry) => entry.url)
 		.slice(0, MAX_PULL_REQUEST_READS);
 }
@@ -1187,6 +1188,18 @@ const PARTIAL_PULL_REQUEST_SCORE = 950;
 /** Whether the search names this row's pull request, by number or link. */
 function namesPullRequest(query: string, item: CommandItem): boolean {
 	return Boolean(item.pullRequest) && commandMatchScore(query, item) >= NAMED_PULL_REQUEST_SCORE;
+}
+
+/** The sessions a search's named pull requests open. */
+export function namedPullRequestSessions(items: readonly CommandItem[], query: string): Set<string> {
+	const sessions = new Set<string>();
+	if (!parsePullRequestQuery(query)) return sessions;
+	for (const item of items) {
+		if (item.action?.kind !== "navigate" || !namesPullRequest(query, item)) continue;
+		const { target } = item.action;
+		if ("params" in target && "sessionId" in target.params) sessions.add(target.params.sessionId);
+	}
+	return sessions;
 }
 
 /** A PR row's score, or undefined to match it as any other row. */

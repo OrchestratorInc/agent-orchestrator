@@ -1,5 +1,5 @@
 export const NON_ASCII = /[^\x00-\x7f]/;
-const LOOKALIKES: Record<string, string> = { "‘": "'", "’": "'", "“": "\"", "”": "\"", "‐": "-", "‑": "-", "–": "-", "—": "-", "ß": "ss", "ẞ": "ss" };
+const LOOKALIKES: Record<string, string> = { "‘": "'", "’": "'", "“": "\"", "”": "\"", "‐": "-", "‑": "-", "–": "-", "—": "-", "ß": "ss", "ẞ": "ss", "ς": "σ" };
 
 function foldCharacter(char: string): string {
 	return LOOKALIKES[char] ?? char.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();

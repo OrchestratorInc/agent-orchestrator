@@ -24,6 +24,7 @@ import {
 	buildSessionActions,
 	buildSessionSearchCommands,
 	arrangeTextMatches,
+	namedPullRequestSessions,
 	unpolledPullRequestUrls,
 	buildWorkspaceFileCommands,
 	goToCommands,
@@ -874,8 +875,14 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		const shownRootItems = currentSession
 			? rootItems.map((item) => (item.group === "current" || item.id === "current-copy-branch" ? { ...item, searchOnly: true } : item))
 			: rootItems;
+		// The daemon puts a pasted PR link's owner first even when nothing in it matched; its PR row already opens it.
+		const owners = namedPullRequestSessions(rootItems, query);
+		const ownerOnly = new Set(sessionSearchHits
+			.filter((hit) => !hit.hostId && !hit.sessionMatches && !hit.messageId && !hit.reviewId && owners.has(hit.sessionId))
+			.map((hit) => hit.sessionId));
 		// A message the session-text group already lists is not repeated as a chat row.
-		const textMatches = arrangeTextMatches(query, chatItems, sessionSearchItems);
+		const textMatches = arrangeTextMatches(query, chatItems, sessionSearchItems.filter(({ action }) =>
+			action?.kind !== "open-search-result" || action.hostId || !ownerOnly.has(action.sessionId)));
 		const rankedGroups = displayGroups([...shownRootItems, ...rootContextItems, ...artifactItems, ...textMatches.chats], query, t);
 		const pullRequestRows = rankedGroups.find((group) => group.id === "prs")?.items ?? [];
 		// The open session's menu offers its main PR too; the Pull requests group says it once.
@@ -906,12 +913,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		const repeated = new Set(sessionSearchHits
 			.filter((hit) => !hit.hostId && listed.has(hit.sessionId) && (recents || (hit.namedForQuery && !hit.messageId)))
 			.map((hit) => hit.sessionId));
-		// The daemon puts a pasted PR link's owner first; its PR row already opens it.
-		const pullRequestOwners = new Set(pullRequestRows.flatMap(({ action }) =>
-			action?.kind === "navigate" && "params" in action.target && "sessionId" in action.target.params ? [action.target.params.sessionId] : []));
-		for (const hit of recents ? [] : sessionSearchHits) {
-			if (!hit.hostId && !hit.sessionMatches && !hit.reviewId && pullRequestOwners.has(hit.sessionId)) repeated.add(hit.sessionId);
-		}
 		const searchRows = textMatches.sessions
 			.filter((item) => item.action?.kind !== "open-search-result" || item.action.hostId || !repeated.has(item.action.sessionId))
 			.slice(0, recents ? PALETTE_RECENTS_LIMIT : undefined);

@@ -1447,10 +1447,30 @@ describe("CommandPalette PR and review actions", () => {
 	const pastHit = (sessionId: string, sessionName: string) => ({ sessionId, projectId: "proj-1", harness: "codex", kind: "tool", messageId: `m-${sessionId}`, seq: 1, snippet: "a needle", highlights: [{ start: 2, end: 8 }], sessionName, rank: 1, createdAt: "2026-06-10T00:00:00Z" });
 	const selectedTitle = () => document.querySelector("[cmdk-item][aria-selected='true'] [data-slot='command-item-title']")?.textContent;
 
+	it("keeps a PR owner's chat match when its past-session row matched nothing itself", async () => {
+		ctx.workspaces[0].sessions[1].prs = [{ ...openPr, number: 13300, url: "https://github.com/o/r/pull/13300" }];
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/conversations/search") return { data: { results: [chatHit("w-fix", "Release chat")] } };
+			if (path === "/api/v1/search/sessions") {
+				return { data: { results: [{ ...pastHit("w-fix", "past fix"), messageId: "", kind: "session", snippet: "", highlights: [] }, pastHit("w-archived", "other run")], total: 2, sort: "relevance", coverage: { state: "ready" } } };
+			}
+			return { data: undefined };
+		});
+		try {
+			await openPaletteWithQuery("https://github.com/o/r/pull/13300");
+			await screen.findByText(rowTitle("other run"), {}, { timeout: 2_000 });
+			expect(await screen.findByText(rowTitle("Release chat"))).toBeInTheDocument();
+			expect(screen.queryByText(rowTitle("past fix"))).toBeNull();
+		} finally {
+			ctx.workspaces[0].sessions[1].prs = [];
+		}
+	});
+
 	it.each([
-		["the row chosen with the arrow keys", true, "Second chat", "past fix"],
-		["the row highlighted on its own", false, "First chat", "First chat"],
-	])("keeps %s when past sessions arrive after chats", async (_name, arrow, before, after) => {
+		["the row chosen with the arrow keys", "arrow", "Second chat", "past fix"],
+		["the row chosen with the pointer", "pointer", "Second chat", "past fix"],
+		["the row highlighted on its own", "none", "First chat", "First chat"],
+	])("keeps %s when past sessions arrive after chats", async (_name, choose, before, after) => {
 		let answerPast = () => {};
 		const past = new Promise<void>((resolve) => { answerPast = resolve; });
 		getMock.mockImplementation(async (path: string) => {
@@ -1463,7 +1483,8 @@ describe("CommandPalette PR and review actions", () => {
 		});
 		const input = await openPaletteWithQuery("needle");
 		await screen.findByText(rowTitle("Second chat"), {}, { timeout: 2_000 });
-		if (arrow) fireEvent.keyDown(input, { key: "ArrowDown" });
+		if (choose === "arrow") fireEvent.keyDown(input, { key: "ArrowDown" });
+		if (choose === "pointer") fireEvent.pointerMove(screen.getByText(rowTitle("Second chat")).closest("[cmdk-item]")!);
 		await waitFor(() => expect(selectedTitle()).toBe(before));
 		expect(input).toHaveAttribute("aria-activedescendant", document.querySelector("[cmdk-item][aria-selected='true']")?.id);
 		await act(async () => answerPast());

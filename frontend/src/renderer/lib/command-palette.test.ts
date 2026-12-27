@@ -22,6 +22,7 @@ import {
 	MAX_ATTENTION_SEARCH_RESULTS,
 	MAX_SEARCH_RESULTS,
 	type CommandItem,
+	unpolledPullRequestUrls,
 } from "./command-palette";
 import type { PRReviewState } from "./session-reviews";
 import {
@@ -379,6 +380,18 @@ describe("buildCommands pull requests", () => {
 		expect(rows("#13301", list)[0]?.state).toBe("Merged");
 	});
 
+	it("reads back only PRs the daemon can read, so GitLab ones keep no read slot", () => {
+		const archived = (id: string, url: string) => session({ id, title: id, isTerminated: true, prs: [pr(5, url)] });
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: [
+				...Array.from({ length: 6 }, (_, index) => archived(`gl-${index}`, `https://gitlab.com/acme/repo-${index}/-/merge_requests/5`)),
+				archived("gh", "https://github.com/acme/web/pull/5"),
+			],
+		}];
+		expect(unpolledPullRequestUrls(list, "#5")).toEqual(["https://github.com/acme/web/pull/5"]);
+	});
+
 	it("offers one Open and one Copy for a PR two workers share, and a unique id for one number in two repositories", () => {
 		const shared = pr(7, "https://github.com/acme/web/pull/7");
 		const list: WorkspaceSummary[] = [{
@@ -426,6 +439,7 @@ describe("finding a session or project however it is typed", () => {
 			session({ id: "web-17", title: "Fix login redirect", issueId: "github:acme/web-app#512" }),
 			session({ id: "web-18", title: "Cafe\u0301 menu" }),
 			session({ id: "web-19", title: "Straße worker's cache" }),
+			session({ id: "web-20", title: "ΟΔΟΣ map" }),
 		],
 	}];
 	const first = (query: string) => displayGroups(buildCommands({ workspaces: list }), query)[0]?.items[0]?.title;
@@ -449,6 +463,7 @@ describe("finding a session or project however it is typed", () => {
 		["full-width letters", "ｃａｆｅ", "Cafe\u0301 menu"],
 		["a curly apostrophe", "worker’s", "Straße worker's cache"],
 		["a folded letter", "strasse", "Straße worker's cache"],
+		["a final sigma", "οδος", "ΟΔΟΣ map"],
 	])("%s", (_name, query, title) => {
 		expect(first(query)).toBe(title);
 	});
