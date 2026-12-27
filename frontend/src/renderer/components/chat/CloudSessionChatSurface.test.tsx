@@ -4582,15 +4582,45 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "haiku", approvalMode: "auto" });
 		});
 
-		it("drops a save still waiting when the agent is switched, also once another chat is open", async () => {
+		it("keeps a chat's unsaved model for its next mode save after another chat saved its own", async () => {
+			cloudMocks.setSessionChatSettings.mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
+			const mine = live({ model: "opus", approvalMode: "default" });
+			const view = await open(mine);
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "sonnet" }, "model"));
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(1));
+			await view.show(live({ model: "opus", approvalMode: "default" }), "claude-code", "session-2");
+			await waitFor(() => expect(chat().snapshot.settings?.approvalMode).toBe("default"));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "haiku" }, "model"));
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", "session-2", { model: "haiku", approvalMode: "default" }));
+			await view.show(mine);
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, approvalMode: "auto" }, "approvalMode"));
+			await waitFor(() => expect(cloudMocks.setSessionChatSettings).toHaveBeenLastCalledWith("org-1", session.id, { model: "sonnet", approvalMode: "auto" }));
+		});
+
+		it("sends a waiting message with the stricter mode and its own chat's lease when another chat is opened", async () => {
+			keep({ approvalMode: "bypass-permissions" });
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [prompt(1, { approvalMode: "accept-edits", authorUserId: "user-1" })], hasMore: false, nextAfter: 1 });
+			const view = await open();
+			const sent = chat().onSend("go", [], "left");
+			const other = { ...live({}), viewers: [{ userId: "someone", name: "Someone" }], composer: { holder: { userId: "user-1", name: "Me" }, epoch: 9, waitlist: [] } } as unknown as CloudCpSessionLive;
+			await view.show(other, "claude-code", "session-2");
+			await act(async () => { await sent; });
+			const [, target, request] = cloudMocks.sendSessionMessage.mock.lastCall!;
+			expect(target).toBe(session.id);
+			expect(request.approvalMode).toBe("accept-edits");
+			expect(request).not.toHaveProperty("composerEpoch");
+		});
+
+		it("drops a save still waiting when the agent is switched, also once another chat is open or it is switched back", async () => {
 			const answers: (() => void)[] = [];
 			cloudMocks.setSessionChatSettings.mockReset().mockImplementation(() => new Promise<object>((resolve) => { answers.push(() => resolve({})); }));
-			const view = await open(live({ approvalMode: "default" }));
-			pick("accept-edits");
-			pick("bypass-permissions");
+			const view = await open(live({ model: "opus" }));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "sonnet" }, "model"));
+			act(() => chat().onChooseSettings({ ...chat().snapshot.settings, model: "haiku" }, "model"));
 			await waitFor(() => expect(answers).toHaveLength(1));
 			await view.show(live({}), "codex");
 			await view.show(live({}), "codex", "session-2");
+			await view.show(live({ model: "opus" }));
 			await act(async () => { answers[0]?.(); });
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 			expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(1);

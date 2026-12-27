@@ -793,7 +793,8 @@ export function useCloudConversation(input: {
 		if (own.ready || own.kept.unsavedApproval || own.settings.plan || own.session?.isTerminated) return own;
 		const shown = () => latest.current.key === own.key;
 		const ready = liveMissing.current !== own.key && await cloudSettingsReady(() => !shown() || latest.current.ready || Boolean(latest.current.kept.unsavedApproval));
-		if (!shown()) return own;
+		// Another chat was opened meanwhile: Cloud's mode never came for this one.
+		if (!shown()) return own.session ? { ...own, settings: { ...own.settings, approvalMode: stricterApproval(own.session.harness, own.settings.approvalMode, own.sentApproval) } } : own;
 		const now = latest.current;
 		if (ready || !now.session) return now;
 		liveMissing.current = own.key;

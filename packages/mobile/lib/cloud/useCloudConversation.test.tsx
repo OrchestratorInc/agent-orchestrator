@@ -1168,6 +1168,24 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.sentMode()).toBeUndefined();
 	});
 
+	it("sends a waiting message with the stricter mode when another chat is opened", async () => {
+		keep({ approvalMode: "bypass-permissions" });
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" })]));
+		function Switching({ sessionId }: { sessionId: string }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId, active: true });
+			return null;
+		}
+		act(() => { renderer = create(<Switching sessionId="s1" />); });
+		await settle();
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		act(() => { renderer!.update(<Switching sessionId="s2" />); });
+		await act(async () => { await sent; });
+		expect(client.sendMessage.mock.lastCall?.[1]).toBe("s1");
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
 	it("follows a stricter mode sent from another device while the live settings are still missing", async () => {
 		vi.useFakeTimers();
 		keep({ approvalMode: "bypass-permissions" });
