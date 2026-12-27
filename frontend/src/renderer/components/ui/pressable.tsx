@@ -8,6 +8,11 @@ import { cn } from "../../lib/utils";
  * layout and color; this only fixes the shared behaviour (button type, no
  * press motion, left-aligned text).
  *
+ * Controls keep the arrow cursor, so a hover is the only sign a row can be
+ * clicked: give it one, usually by brightening its muted parts (`group` here,
+ * `group-hover:text-foreground` on a muted icon, chevron or time), or a hover
+ * from its row or card.
+ *
  * Use `Button` for actions. Use `NavRowHighlight` inside a Pressable row when
  * it needs the sidebar's growing hover pill.
  */

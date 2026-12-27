@@ -479,7 +479,7 @@ describe("queued message attachments", () => {
 		let failWriteProof = true;
 		let failWrite = false;
 		const read = vi.spyOn(storage, "getItem").mockImplementation((key) => {
-			if (failRead) { failRead = false; throw new Error("read unavailable"); }
+			if (failRead && key.startsWith("ao.chat.draft")) { failRead = false; throw new Error("read unavailable"); }
 			return getItem(key);
 		});
 		const write = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
@@ -506,7 +506,7 @@ describe("queued message attachments", () => {
 		const getItem = storage.getItem.bind(storage);
 		let failRead = false;
 		const read = vi.spyOn(storage, "getItem").mockImplementation((key) => {
-			if (failRead) { failRead = false; throw new Error("read unavailable"); }
+			if (failRead && key.startsWith("ao.chat.draft")) { failRead = false; throw new Error("read unavailable"); }
 			return getItem(key);
 		});
 		edit.mockImplementationOnce(async () => { failRead = true; });

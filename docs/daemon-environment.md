@@ -1,6 +1,6 @@
 # Daemon environment: the GUI-launch PATH/credentials problem
 
-Status: proposed
+Status: implemented in `frontend/src/shared/shell-env.ts`, used by `frontend/src/main.ts`
 Scope: desktop (Electron) launch of the AO daemon on macOS (and any GUI-launched
 desktop platform)
 
@@ -9,10 +9,7 @@ desktop platform)
 When the desktop app is launched from Finder/Dock/Spotlight, the daemon it spawns
 inherits a stunted environment (minimal `PATH`, no shell-exported credentials).
 The daemon then cannot find `git`/the agent CLIs, and the agents it launches
-cannot see API keys. Packaged macOS/Linux builds carry their own tmux and do
-not depend on a machine installation; development and standalone daemon runs
-still resolve tmux from `PATH`, and on macOS then from the Homebrew and MacPorts
-install paths a minimal `PATH` omits. The same app launched from a terminal works,
+cannot see API keys. The same app launched from a terminal works,
 because a terminal-started process inherits the shell's fully-populated
 environment. The fix is to resolve the user's login-shell environment once at
 startup and use it as the base for the daemon's environment.
@@ -22,7 +19,7 @@ startup and use it as the base for the daemon's environment.
 The Electron supervisor spawns the Go daemon with the environment it forwards in
 `daemonEnv()` (`frontend/src/main.ts`), which is essentially `...process.env`
 plus AO's telemetry defaults. The daemon, in turn, is the parent of every agent
-session (it execs `tmux`, which runs `claude`/`codex`, etc.), and the agent's
+session (it starts a terminal host, which runs `claude`/`codex`, etc.), and the agent's
 `PATH` is derived from the daemon's own `PATH`
 (`runtimeEnv` -> `HookPATH(m.executable, os.Getenv, ...)` in
 `backend/internal/session_manager/manager.go`).
@@ -54,7 +51,7 @@ entries in that isolated directory.
 So whatever environment the daemon receives propagates to the entire stack:
 
 ```
-launchd (or terminal) -> Electron main -> daemon -> tmux -> agent (claude/codex)
+launchd (or terminal) -> Electron main -> daemon -> terminal host -> agent (claude/codex)
 ```
 
 When that environment is impoverished, everything downstream breaks.
@@ -69,13 +66,11 @@ All of these were traced to the same root cause:
 - Sessions stuck `idle` + `is_terminated = 0` in the store, never reaped, and
   therefore not restorable (`Restore` requires `IsTerminated`, otherwise
   `ErrNotRestorable`).
-- `tmux list-sessions` showing sessions as alive-but-unreachable or dead,
-  depending on which socket universe was inspected.
 
 The unifying cause: the running, GUI-launched daemon cannot execute
-`/opt/homebrew/bin/tmux` (and friends), so its liveness probes error
-(`ProbeFailed`, never `ProbeDead`, so the reaper never terminates the row) and
-its terminal attaches cannot spawn `tmux attach`.
+programs outside the minimal `PATH`. These symptoms were seen while terminals
+still ran in tmux from `/opt/homebrew/bin`; the same launch still leaves the
+agent CLIs and `git` unresolved.
 
 ## Root cause: GUI apps do not inherit the shell environment
 
@@ -106,8 +101,7 @@ single most common macOS-Electron footgun; it is why packages like `fix-path` an
 
 Forwarding the environment is not the bug. The daemon and agents genuinely need:
 
-- `PATH` to resolve `git`, `node`, and the agent CLIs (plus tmux in development
-  and standalone daemon runs);
+- `PATH` to resolve `git`, `node`, and the agent CLIs;
 - `HOME` for config/credentials (`~/.gitconfig`, `~/.claude`, `~/.codex`, ssh
   keys);
 - shell-exported credentials (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GH_TOKEN`,
@@ -165,7 +159,7 @@ GH_TOKEN=ghp_...
 LANG=en_US.UTF-8
 ```
 
-The daemon can now resolve `/opt/homebrew/bin/tmux`, and agents inherit the
+The daemon can now resolve programs in `/opt/homebrew/bin`, and agents inherit the
 credentials.
 
 ### Implementation details
@@ -187,8 +181,8 @@ parent that hands env to the daemon.
 - **Fallback on any failure.** If the probe fails, times out, or exits nonzero,
   fall back to a static base: prepend
   `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` and pull
-  through known credential vars. A weird shell config then degrades to "tmux
-  and git resolve" rather than "broken."
+  through known credential vars. A weird shell config then degrades to "git
+  resolves" rather than "broken."
 
 ### Platform scope
 
@@ -207,9 +201,8 @@ it. We shell out once to the user's own shell and adopt its result.
   is correct and the noise is dropped.
 - Fallback test: simulate probe failure/timeout; assert the static PATH floor and
   credential pass-through are applied.
-- Manual: launch the packaged app from Finder (not a terminal) on a machine
-  without tmux on `PATH`; confirm a new session spawns and attaches through the
-  bundled `resources/tmux/bin/tmux`, while `git`/agent binaries still resolve.
+- Manual: launch the packaged app from Finder (not a terminal); confirm a new
+  session spawns and attaches, and `git`/agent binaries resolve.
 
 ## Relevant code
 
@@ -217,16 +210,6 @@ it. We shell out once to the user's own shell and adopt its result.
   spawn.
 - `backend/internal/session_manager/manager.go` - `runtimeEnv` / `HookPATH`
   (agent `PATH` derived from the daemon's `PATH`); `spawnEnv`.
-- `frontend/scripts/build-tmux.mjs` - pinned, checksum-verified static dependency
-  build copied into the macOS/Linux package.
-- `frontend/src/shared/bundled-tmux.ts` and `frontend/src/main.ts` - packaged
-  resource resolution, durable versioned staging under the AO data directory,
-  and `AO_TMUX_BINARY`/AO-owned socket injection.
-- `backend/internal/tmuxbin/resolve.go` - shared tmux lookup for the runtime,
-  spawn gate, `ao doctor`, and system check: `AO_TMUX_BINARY` (fail-closed),
-  then the packaged `resources/tmux/bin/tmux`, then `PATH`, then on macOS
-  `/opt/homebrew/bin/tmux`, `/usr/local/bin/tmux`, and `/opt/local/bin/tmux`.
 - `backend/internal/observe/reaper/reaper.go`,
   `backend/internal/lifecycle/runtime.go` - liveness -> termination
-  (`ProbeFailed` never terminates, so a daemon that cannot run `tmux` strands
-  sessions).
+  (`ProbeFailed` never terminates).

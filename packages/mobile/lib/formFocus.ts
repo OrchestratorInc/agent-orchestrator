@@ -1,4 +1,3 @@
-import type { TextFieldRef } from "@expo/ui/swift-ui";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
 /** How long a blurred field gets to say it has let go before the submit goes ahead anyway. */
@@ -7,9 +6,12 @@ export const BLUR_SETTLE_MS = 300;
 /** How many fields in a row a submit lets go of (one per tap during the wait) before going ahead. */
 export const MAX_RELEASES = 5;
 
+/** What tracking needs of a SwiftUI text or secure field's ref: a way to let go of focus. */
+export type FocusableField = { blur(): Promise<void> };
+
 /** What one SwiftUI text field takes to be tracked: its ref and its focus callback. */
 export type TrackedField = {
-	ref(field: TextFieldRef | null): void;
+	ref(field: FocusableField | null): void;
 	onFocusChange(focused: boolean): void;
 };
 
@@ -48,7 +50,7 @@ export type FormFocus = {
 export function useFormFocus(): FormFocus {
 	const [locked, setLocked] = useState(false);
 	const core = useMemo(() => {
-		const refs = new Map<string, TextFieldRef>();
+		const refs = new Map<string, FocusableField>();
 		const fields = new Map<string, TrackedField>();
 		let focused: string | null = null;
 		let letGo: (() => void) | null = null;

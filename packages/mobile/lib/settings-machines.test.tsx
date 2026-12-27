@@ -44,6 +44,7 @@ vi.mock("expo-router", async () => {
 		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
 		useRouter: () => router,
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
+		useIsFocused: () => true,
 	};
 });
 vi.mock("react-native", () => ({
@@ -74,10 +75,12 @@ vi.mock("./emulatedMachines", () => ({
 	useEmulatedMachines: () => fixtures.emulating,
 }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("./experiments/store", () => ({ experimentsAvailable: () => [], useExperimentsState: () => ({ enabled: false, chosen: {} }) }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "1.0", nativeBuildVersion: "1" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-device", () => ({ modelName: "Phone" }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
+vi.mock("expo-linking", () => ({}));
 vi.mock("expo-updates", () => ({ isEnabled: false, updateId: null, channel: null, runtimeVersion: "1", useUpdates: () => ({}) }));
 vi.mock("./account", async () => {
 	const React = await import("react");
@@ -568,8 +571,8 @@ describe("Settings", () => {
 	it.each(["ios", "android"])("leaves Settings by the header's back button on %s", async (platform) => {
 		fixtures.platform.OS = platform;
 		const root = await renderSettings();
-		const buttons = root.findAllByType("NativeHeaderButton" as never);
-		expect(buttons.map((button) => button.props.label)).toEqual(platform === "ios" ? ["Back"] : []);
+		const buttons = root.findAllByType("StackToolbarButton" as never).filter((button) => button.props.accessibilityLabel === "Back");
+		expect(buttons).toHaveLength(platform === "ios" ? 1 : 0);
 		if (platform === "ios") {
 			act(() => buttons[0].props.onPress());
 			expect(fixtures.back).toHaveBeenCalledOnce();

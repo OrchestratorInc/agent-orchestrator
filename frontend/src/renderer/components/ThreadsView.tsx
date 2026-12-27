@@ -118,8 +118,7 @@ function ThreadsPage() {
 								))}
 								{list.hasNextPage ? (
 									<li className="flex justify-center pt-2">
-										<Button data-threads-load-more="" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} size="sm" type="button" variant="quiet">
-											{list.isFetchingNextPage ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
+										<Button data-threads-load-more="" loading={list.isFetchingNextPage} loadingLabel={t("common.loading")} onClick={() => void list.fetchNextPage()} size="sm" type="button" variant="quiet">
 											{t("threads.loadMore")}
 										</Button>
 									</li>

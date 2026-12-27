@@ -29,6 +29,8 @@ const (
 installer="$(mktemp)"
 trap 'rm -f -- "$installer"' EXIT
 curl -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$1" -o "$installer"
+# With --retry, curl on macOS 27 exits 0 after a failed download.
+[[ -s "$installer" ]] || exit 1
 shift
 bash "$installer" "$@"`
 	launchdRun = `( sleep 1800; echo "The update took longer than 30 minutes." >&2; kill $$ ) &

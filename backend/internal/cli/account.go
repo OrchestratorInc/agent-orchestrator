@@ -35,9 +35,10 @@ type agentAccountsResponse struct {
 }
 
 type sessionAgentAccounts struct {
-	Claude string `json:"claude,omitempty"`
-	Codex  string `json:"codex,omitempty"`
-	Agy    string `json:"agy,omitempty"`
+	Claude   string `json:"claude,omitempty"`
+	Codex    string `json:"codex,omitempty"`
+	Agy      string `json:"agy,omitempty"`
+	Opencode string `json:"opencode,omitempty"`
 }
 
 type switchSessionAccountRequest struct {
@@ -68,7 +69,7 @@ var accountSwitchPoll = time.Second
 func newAccountCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "account",
-		Short: "List Claude Code and Codex subscription accounts, set the default, and move a session to another account",
+		Short: "List Claude Code, Codex, Antigravity (agy) and OpenCode subscription accounts, set the default, and move a session to another account",
 	}
 	cmd.AddCommand(newAccountListCommand(ctx), newAccountDefaultCommand(ctx), newAccountShowCommand(ctx), newAccountSwitchCommand(ctx))
 	return cmd
@@ -84,8 +85,11 @@ func accountProvider(agent string) (string, error) {
 		return "codex", nil
 	case "agy":
 		return "agy", nil
+	case "opencode", "opencode-v2":
+		// Both OpenCode harnesses use the same OpenCode account provider.
+		return "opencode", nil
 	}
-	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, or agy, got %q", agent)}
+	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, agy, or opencode, got %q", agent)}
 }
 
 func newAccountListCommand(ctx *commandContext) *cobra.Command {
@@ -121,9 +125,9 @@ func newAccountListCommand(ctx *commandContext) *cobra.Command {
 			return writeAccountList(cmd, accounts)
 		},
 	}
-	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, or agy")
+	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, agy, or opencode")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Read each account's sign-in and limits again instead of using cached values")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -221,7 +225,7 @@ func dash(s string) string {
 }
 
 func newAccountDefaultCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	return markJSON(&cobra.Command{
 		Use:   "default <account-id>",
 		Short: "Make an account the default for new sessions of its agent",
 		Args:  exactArgs(1),
@@ -232,14 +236,12 @@ func newAccountDefaultCommand(ctx *commandContext) *cobra.Command {
 			}
 			for _, account := range res.Accounts {
 				if account.ID == args[0] {
-					_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s (%s) is now the default for new %s sessions\n", account.ID, accountLabel(account), accountAgentLabel(account.Provider))
-					return err
+					return ctx.printResult(cmd.OutOrStdout(), account, fmt.Sprintf("%s (%s) is now the default for new %s sessions", account.ID, accountLabel(account), accountAgentLabel(account.Provider)))
 				}
 			}
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s is now the default\n", args[0])
-			return err
+			return ctx.printResult(cmd.OutOrStdout(), agentAccount{ID: args[0], Default: true}, args[0]+" is now the default")
 		},
-	}
+	})
 }
 
 func newAccountShowCommand(ctx *commandContext) *cobra.Command {
@@ -264,11 +266,11 @@ func newAccountShowCommand(ctx *commandContext) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			out := cmd.OutOrStdout()
-			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\nagy: %s\n", dash(res.Claude), dash(res.Codex), dash(res.Agy))
+			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\nagy: %s\nopencode: %s\n", dash(res.Claude), dash(res.Codex), dash(res.Agy), dash(res.Opencode))
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "Output JSON")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -300,8 +302,7 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if !wait {
-				_, err := fmt.Fprintf(out, "moving %s to %s (transition %s, %s)\n", sessionID, accountID, res.Transition.ID, res.Transition.Phase)
-				return err
+				return ctx.printResult(out, res, fmt.Sprintf("moving %s to %s (transition %s, %s)", sessionID, accountID, res.Transition.ID, res.Transition.Phase))
 			}
 			done, err := ctx.awaitAccountSwitch(cmd.Context(), sessionID, res.Transition, timeout)
 			if err != nil {
@@ -314,10 +315,10 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 				}
 				return fmt.Errorf("move of %s to %s ended %s: %s", sessionID, accountID, done.Phase, dash(detail))
 			}
-			_, err = fmt.Fprintf(out, "moved %s to %s\n", sessionID, accountID)
-			return err
+			return ctx.printResult(out, switchSessionAccountResponse{SessionID: sessionID, Transition: done}, fmt.Sprintf("moved %s to %s", sessionID, accountID))
 		},
 	}
+	markJSON(cmd)
 	cmd.Flags().BoolVar(&stopTurn, "stop-turn", false, "Stop a turn in progress now instead of waiting for it to finish")
 	cmd.Flags().BoolVar(&wait, "wait", false, "Wait until the move completes or fails")
 	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Minute, "How long --wait waits")

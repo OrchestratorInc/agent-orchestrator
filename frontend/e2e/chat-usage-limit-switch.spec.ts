@@ -9,6 +9,7 @@ const now = "2026-10-19T12:00:00Z";
 interface SwitchRequest {
 	targetHarness: string;
 	resumeTurnId?: string;
+	queueWhenBusy?: boolean;
 	message?: { text: string; clientMessageId: string; continuation?: boolean };
 }
 
@@ -24,6 +25,7 @@ async function installLimitedChat(page: Page, resetsAt?: string) {
 		workers: [{ id: sessionId, provider: "codex", title: "Usage limit worker", mode: "chat", status: "idle", activity: "idle" }],
 	});
 	const requests: SwitchRequest[] = [];
+	const picks: SwitchRequest[] = [];
 	const retries: string[] = [];
 	await page.route("http://127.0.0.1:8080/api/v1/**", async (route: Route) => {
 		const pathname = new URL(route.request().url()).pathname;
@@ -85,7 +87,13 @@ async function installLimitedChat(page: Page, resetsAt?: string) {
 			return;
 		}
 		if (pathname === `/api/v1/sessions/${sessionId}/provider-switch` && method === "POST") {
-			requests.push(route.request().postDataJSON() as SwitchRequest);
+			const request = route.request().postDataJSON() as SwitchRequest;
+			if (request.queueWhenBusy && !request.message) {
+				picks.push(request);
+				await route.fulfill({ json: { status: "ok", settingsUpdated: true } });
+				return;
+			}
+			requests.push(request);
 			await route.fulfill({ status: 409, json: { error: "conflict", code: "PROVIDER_SWITCH_busy", message: "stop here" } });
 			return;
 		}
@@ -114,7 +122,7 @@ async function installLimitedChat(page: Page, resetsAt?: string) {
 	});
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
 	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible({ timeout: 15_000 });
-	return { requests, retries };
+	return { requests, retries, picks };
 }
 
 const picker = (page: Page) => page.getByRole("button", { name: "Agent, model and reasoning effort for the next message" });
@@ -143,12 +151,14 @@ test("a chat stopped by a usage limit can still pick another agent while a messa
 });
 
 test("Resume goes to the agent picked in the composer, not the one that hit the limit @P0", async ({ page }) => {
-	const { requests, retries } = await installLimitedChat(page);
+	const { requests, retries, picks } = await installLimitedChat(page);
 	await picker(page).click();
 	await page.getByRole("radiogroup", { name: "Agents" }).getByRole("radio", { name: "Claude Code", exact: true }).click();
 	await page.keyboard.press("Escape");
 	await expect(picker(page)).toContainText("Claude Code");
 	await expect(page.getByRole("menu")).toHaveCount(0);
+	await expect.poll(() => picks.map((pick) => pick.targetHarness)).toEqual(["claude-code"]);
+	expect(requests).toEqual([]);
 	await capture(page, "before-resume");
 	await page.getByRole("button", { name: "Resume", exact: true }).click();
 	await expect.poll(() => requests.length).toBe(1);

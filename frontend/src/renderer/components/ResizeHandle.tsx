@@ -93,6 +93,7 @@ export function ResizeHandle({ className, side, edge, span: panelSpan, lineCente
 				ref={lineRef}
 				aria-hidden="true"
 				data-resize-line=""
+				// oxlint-disable-next-line ao/no-hover-motion, ao/no-decorative-gradient -- the grip's hover line (DESIGN.md §3): it grows in and fades out at both ends; it is an indicator, not a control that moves
 				className="pointer-events-none absolute inset-y-5 left-[calc(50%-1px)] w-0.5 [--resize-line:color-mix(in_oklab,var(--color-foreground)_28%,transparent)] bg-[linear-gradient(to_bottom,transparent,var(--resize-line),transparent)] origin-center scale-y-90 opacity-0 transition-[opacity,scale] duration-fast ease-out group-hover/resize:scale-y-100 group-hover/resize:opacity-100 motion-reduce:transition-none"
 			/>
 		</div>

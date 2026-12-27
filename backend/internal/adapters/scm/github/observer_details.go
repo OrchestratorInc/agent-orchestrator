@@ -1,6 +1,8 @@
 package github
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"unicode/utf8"
 
@@ -77,15 +79,22 @@ func pullRequestDetailsFromGraphQL(pr map[string]any) *domain.PullRequestDetails
 				continue
 			}
 			author, _ := node["author"].(map[string]any)
-			body, _ := truncateUTF8(str(node["body"]), domain.MaxPullRequestCommentBodyBytes)
-			details.Conversation = append(details.Conversation, domain.PullRequestConversationComment{
-				ID:        id,
-				Author:    str(author["login"]),
-				IsBot:     isBotAuthor(author),
-				Body:      body,
-				URL:       str(node["url"]),
-				CreatedAt: parseGitHubTime(str(node["createdAt"])),
-			})
+			full := str(node["body"])
+			body, truncated := truncateUTF8(full, domain.MaxPullRequestCommentBodyBytes)
+			comment := domain.PullRequestConversationComment{
+				ID:            id,
+				Author:        str(author["login"]),
+				IsBot:         isBotAuthor(author),
+				Body:          body,
+				BodyTruncated: truncated,
+				URL:           str(node["url"]),
+				CreatedAt:     parseGitHubTime(str(node["createdAt"])),
+			}
+			if truncated {
+				sum := sha256.Sum256([]byte(full))
+				comment.BodyHash = hex.EncodeToString(sum[:8])
+			}
+			details.Conversation = append(details.Conversation, comment)
 		}
 		if extra := len(details.Conversation) - domain.MaxPullRequestConversationComments; extra > 0 {
 			details.Conversation = details.Conversation[extra:]

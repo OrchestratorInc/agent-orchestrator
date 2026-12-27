@@ -4,6 +4,7 @@ package notify
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -31,7 +32,6 @@ type Store interface {
 		at time.Time,
 	) ([]domain.NotificationRecord, error)
 	ReconcileResolvedNotifications(ctx context.Context, at time.Time) ([]domain.NotificationRecord, error)
-	ResolveNotificationBySourceKey(ctx context.Context, sourceKey string, at time.Time) ([]domain.NotificationRecord, error)
 }
 
 // Publisher pushes notification events to live dashboard subscribers.
@@ -53,7 +53,12 @@ type Manager struct {
 	barrier   sync.Locker
 	clock     func() time.Time
 	newID     func() string
+	owner     func(context.Context, domain.SessionID) (domain.SessionID, string)
 	telemetry *notifytelemetry.Recorder
+	onRepeat  func(domain.NotificationRecord)
+	hidden    func(context.Context, domain.SessionID) bool
+	// orchestrator is set after the manager already receives intents.
+	orchestrator atomic.Pointer[OrchestratorWaiting]
 }
 
 // Deps configures a Manager.
@@ -64,13 +69,18 @@ type Deps struct {
 	Barrier sync.Locker
 	Clock   func() time.Time
 	NewID   func() string
+	// Owner names the chat a subagent's notification belongs to, with its
+	// display name. Any other session owns its own.
+	Owner func(context.Context, domain.SessionID) (domain.SessionID, string)
 	// Telemetry emits ao.notifications.sent (channel in_app). Nil sends nothing.
 	Telemetry *notifytelemetry.Recorder
+	// Hidden reports a session the user must not be notified about, such as a routine worker.
+	Hidden func(context.Context, domain.SessionID) bool
 }
 
 // New constructs a write-side notification manager.
 func New(d Deps) *Manager {
-	m := &Manager{store: d.Store, publisher: d.Publisher, barrier: d.Barrier, clock: d.Clock, newID: d.NewID, telemetry: d.Telemetry}
+	m := &Manager{store: d.Store, publisher: d.Publisher, barrier: d.Barrier, clock: d.Clock, newID: d.NewID, owner: d.Owner, telemetry: d.Telemetry, hidden: d.Hidden}
 	if m.barrier == nil {
 		m.barrier = &sync.Mutex{}
 	}
@@ -83,38 +93,79 @@ func New(d Deps) *Manager {
 	return m
 }
 
+// OnRepeatedQuestion sets what hears of a question that an open notification
+// already covers. It must not block. Set it before the first Notify.
+func (m *Manager) OnRepeatedQuestion(hear func(domain.NotificationRecord)) { m.onRepeat = hear }
+
+// OrchestratorWaiting says how a V2 orchestrator's needs-input notification reads: its name and the question source asks.
+// muted keeps it out of the app and the phone; ok is false for any other session.
+type OrchestratorWaiting func(ctx context.Context, id, source domain.SessionID) (name, question string, muted, ok bool)
+
+// SetOrchestratorWaiting sets what reads a V2 orchestrator's needs-input notifications.
+func (m *Manager) SetOrchestratorWaiting(read OrchestratorWaiting) { m.orchestrator.Store(&read) }
+
 // Notify stores one notification intent and publishes it after persistence.
 // Duplicate unread rows are treated as a clean no-op.
 func (m *Manager) Notify(ctx context.Context, intent Intent) error {
+	_, _, err := m.NotifyRecord(ctx, intent)
+	return err
+}
+
+// NotifyRecord is Notify that also returns the stored row, and false when an open duplicate already covered it.
+func (m *Manager) NotifyRecord(ctx context.Context, intent Intent) (domain.NotificationRecord, bool, error) {
 	if m == nil || m.store == nil {
-		return errors.New("notify: store is required")
+		return domain.NotificationRecord{}, false, errors.New("notify: store is required")
+	}
+	if intent.SessionID != "" && m.hidden != nil && m.hidden(ctx, intent.SessionID) {
+		return domain.NotificationRecord{}, false, nil
 	}
 	if intent.CreatedAt.IsZero() {
 		intent.CreatedAt = m.clock().UTC()
 	}
+	source := intent.SessionID
+	if m.owner != nil {
+		if id, name := m.owner(ctx, intent.SessionID); id != intent.SessionID {
+			intent.SessionID, intent.SessionDisplayName = id, name
+		}
+	}
+	if read := m.orchestrator.Load(); read != nil && intent.Type == domain.NotificationNeedsInput {
+		if name, question, muted, ok := (*read)(ctx, intent.SessionID, source); ok {
+			intent.SessionDisplayName, intent.Body = name, domain.NotificationLine(question)
+			intent.BotOnly = intent.BotOnly || muted
+		}
+	}
 	rec, err := enrich(intent)
 	if err != nil {
-		return errors.Errorf("notify enrich: %w", err)
+		return domain.NotificationRecord{}, false, errors.Errorf("notify enrich: %w", err)
 	}
 	rec.ID = m.newID()
 	m.barrier.Lock()
 	defer m.barrier.Unlock()
-	created, inserted, err := m.store.CreateNotification(ctx, rec)
-	if err != nil {
-		return errors.Errorf("notify store: %w", err)
+	var created domain.NotificationRecord
+	var inserted bool
+	if !intent.BotOnly {
+		created, inserted, err = m.store.CreateNotification(ctx, rec)
+		if err != nil {
+			return domain.NotificationRecord{}, false, errors.Errorf("notify store: %w", err)
+		}
 	}
 	if !inserted {
-		return nil
+		if rec.Type == domain.NotificationNeedsInput && m.onRepeat != nil {
+			rec.ChatRequestID, rec.ChatRequestSessionID = intent.ChatRequestID, source
+			m.onRepeat(rec)
+		}
+		return rec, false, nil
 	}
 	// In-app notifications are never held out.
 	m.telemetry.Sent(ctx, created, notifytelemetry.ChannelInApp, false)
 	if m.publisher == nil {
-		return nil
+		return created, true, nil
 	}
+	created.ChatRequestID, created.ChatRequestSessionID = intent.ChatRequestID, source
 	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationCreated, Record: created}); err != nil {
-		return errors.Errorf("notify publish: %w", err)
+		return created, true, errors.Errorf("notify publish: %w", err)
 	}
-	return nil
+	return created, true, nil
 }
 
 // Resolve closes every open notification the resolution matches and publishes
@@ -138,13 +189,14 @@ func (m *Manager) Resolve(ctx context.Context, res Resolution) error {
 		resolved []domain.NotificationRecord
 		err      error
 	)
-	if res.SourceKey != "" {
-		resolved, err = m.store.ResolveNotificationBySourceKey(ctx, res.SourceKey, at)
-	} else if res.PRURL != "" {
+	if res.PRURL != "" {
 		resolved, err = m.store.ResolvePRNotifications(ctx, res.PRURL, res.Type, at)
 	} else {
 		if res.SessionID == "" {
 			return errors.New("notify resolve: session id or pr url is required")
+		}
+		if m.owner != nil {
+			res.SessionID, _ = m.owner(ctx, res.SessionID)
 		}
 		resolved, err = m.store.ResolveSessionNotifications(ctx, res.SessionID, res.Type, at)
 	}
@@ -179,6 +231,12 @@ func (m *Manager) publishResolved(ctx context.Context, resolved []domain.Notific
 		if err := m.publisher.Publish(ctx, event); err != nil {
 			return errors.Errorf("notify publish resolved: %w", err)
 		}
+	}
+	if len(resolved) == 0 {
+		return nil
+	}
+	if err := m.publisher.Publish(ctx, domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		return errors.Errorf("notify publish read changed: %w", err)
 	}
 	return nil
 }

@@ -725,7 +725,7 @@ function FactRow({
 			{title ? <span className="sr-only">{title} </span> : null}
 			<span className="min-w-0 flex-1">{value}</span>
 			{signals && signals.length > 0 ? <ReadinessSignals signals={signals} /> : null}
-			{details ? <ChevronIcon aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" direction={open ? "up" : "down"} /> : null}
+			{details ? <ChevronIcon aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover/fact:text-foreground" direction={open ? "up" : "down"} /> : null}
 		</>
 	);
 	return (
@@ -737,7 +737,7 @@ function FactRow({
 					<button
 						aria-controls={open ? regionId : undefined}
 						aria-expanded={open}
-						className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+						className="group/fact flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 						onClick={() => setOpen((value) => !value)}
 						type="button"
 					>

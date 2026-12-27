@@ -2,10 +2,11 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const (
@@ -50,7 +51,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 		return nil, err
 	}
 	here := map[string]bool{}
-	if caller := callerSession(); caller != "" {
+	if caller := s.cfg.callerSession(); caller != "" {
 		var mine struct {
 			Connectors []map[string]any `json:"connectors"`
 		}
@@ -64,7 +65,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 	}
 	out := make([]any, 0, len(all.Connectors))
 	for _, one := range all.Connectors {
-		row := keep(one, "key", "name", "transport", "status", "enabled", "projectId")
+		row := keep(one, "key", "name", "transport", "status", "enabled", "projectId", "projectIds", "excludedProjectIds")
 		key, _ := one["key"].(string)
 		row["inThisSession"] = here[key]
 		out = append(out, row)
@@ -73,7 +74,7 @@ func callConnectorList(ctx context.Context, s *server, _ map[string]any) (any, e
 }
 
 func callConnectorPropose(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	if caller == "" {
 		return nil, errors.New("connector_propose works only inside an Orchestrator session")
 	}

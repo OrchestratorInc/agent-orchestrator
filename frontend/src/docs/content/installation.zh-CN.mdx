@@ -12,6 +12,17 @@ translatedFrom: 282b3a04bf68
 
 桌面应用是标准的安装方式。它管理本地守护进程，不需要全局的 `ao` 命令，并会在启动后和运行期间检查更新。
 
+<span id="install-the-cli-only" />
+## 只安装 CLI
+
+在 macOS 和 Linux（arm64 / x64）上，可以不安装桌面应用，只安装 `ao` 及其守护进程。安装脚本会从最新版本下载主机包，校验 SHA-256，安装到 `~/.ao/host`，并写入 `~/.local/bin/ao`。不需要 `sudo`。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+然后在仓库中运行 `ao setup`。之后用 `ao update` 更新。选项请参阅[英文版](https://docs.orchestrator.inc/installation#install-the-cli-only)。
+
 <span id="optional-macos-install-with-homebrew" />
 <span id="install-with-a-package-manager" />
 ## 用包管理器安装
@@ -90,7 +101,6 @@ ao task start "<brief>" --wait
 | Git | 仓库项目 | 创建和管理隔离的工作树与分支。 |
 | GitHub CLI `gh` | GitHub 项目 | 使用你现有的认证执行仓库和拉取请求操作。 |
 | 外部编程代理（在 Orchestrator 中称为 harness） | 使用已安装 CLI 的代理会话 | 安装受支持的工具，例如 Claude Code、Codex、Cursor、Aider 或 OpenCode。当前列表和界面支持情况请参阅[代理目录](/plugins/agents)。Unreal Agent 内置于 Orchestrator，可在 macOS 和 Linux 上用于 Chat。 |
-| tmux | macOS 预检，以及旧版或回退的终端会话 | macOS 和 Linux 的桌面安装包已包含它。从源码启动时可能需要系统中的 tmux；请参阅 [Runtime](/plugins/runtimes)。 |
 
 Orchestrator 使用你电脑上已经安装并登录的编程代理。**Settings → Agents** 会显示每个受支持代理的就绪状态，并为支持的代理提供 **Install** 和 **Login**。Unreal Agent 是一个例外：它是内置的、仅用于 Chat 的代理，有自己的平台和权限限制。请参阅[代理目录](/plugins/agents)。
 
@@ -190,10 +200,10 @@ Orchestrator 的所有应用状态默认都存放在 `~/.ao` 下，包括守护�
 		运行 `gh auth status`。确认当前账户能够访问该仓库及其拉取请求。
 	</Accordion>
 	<Accordion title="在 macOS 或 Linux 上无法启动 Terminal UI">
-		打包的构建已包含 tmux。新会话通常使用原生 PTY 宿主；macOS 仍会检查 tmux 是否可用，较旧的会话可能需要它。源码安装和回退行为请参阅[运行时诊断](/plugins/runtimes/tmux)。
+		Orchestrator 在自己的原生终端宿主中运行每个会话，不需要额外的终端工具。请查看会话上的错误信息，运行 `ao doctor`，并确认代理能在普通终端中启动。请参阅[运行时](/plugins/runtimes)。
 	</Accordion>
 	<Accordion title="找不到 `ao` 命令">
-		桌面应用不需要这个命令。应用自带 `ao`，但不会把它加入 `PATH`；请参阅 [`ao` 命令在哪里](#where-ao-is)。官方 Homebrew cask 会为你链接它。如果旧版 npm 包中的旧 `ao` 在 `PATH` 中排在前面，`ao doctor` 会报告它找到的是哪个 `ao`。
+		桌面应用不需要这个命令。应用自带 `ao`，并会在首次启动时尽可能把它链接到你的 `PATH`；请参阅 [`ao` 命令在哪里](#where-ao-is)。官方 Homebrew cask 总会为你链接它。如果旧版 npm 包中的旧 `ao` 在 `PATH` 中排在前面，`ao doctor` 会报告它找到的是哪个 `ao`。
 	</Accordion>
 	<Accordion title="macOS 提示无法验证开发者">
 		在访达中右键点按 Orchestrator，选择“打开”，然后在确认对话框中再次选择“打开”。如果 macOS 仍然阻止该应用，请运行以下诊断命令，并在提交 issue 时附上输出：

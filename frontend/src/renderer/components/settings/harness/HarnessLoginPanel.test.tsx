@@ -319,7 +319,7 @@ describe("HarnessLoginPanel", () => {
 		expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
 	});
 
-	it.each(["kiro", "cursor", "continue", "grok", "command-code"] as const)("offers %s browser sign-in inline", (agentId) => {
+	it.each(["kiro", "cursor", "grok", "command-code"] as const)("offers %s browser sign-in inline", (agentId) => {
 		render(<HarnessLoginPanel agentId={agentId} methods={[{ id: "browser", label: `${agentId} account in browser`, secret: false }]} onVerify={vi.fn().mockResolvedValue(false)} onClose={vi.fn()} onTerminal={vi.fn()} />);
 		expect(screen.getByRole("button", { name: `${agentId} account in browser` })).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Continue in browser" })).toBeNull();
@@ -462,6 +462,33 @@ describe("HarnessLoginPanel", () => {
 		vi.mocked(getAgentUILogin).mockResolvedValue({ ...claude, status: "succeeded", acceptsCode: false, loginUrl: undefined });
 		await waitFor(() => expect(onClose).toHaveBeenCalledWith(true), { timeout: 3_000 });
 		expect(onVerify).toHaveBeenCalledTimes(1);
+	});
+
+	it("opens a local sign-in link only when the daemon ran the login without a browser", async () => {
+		const link = "https://accounts.google.com/o/oauth2/auth?client_id=x&redirect_uri=y&response_type=code&state=z";
+		const agy: AgentLoginSnapshot = { ...snapshot, agentId: "agy", method: "browser", loginUrl: link, deviceCode: undefined, acceptsCode: true };
+		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		const methods = [{ id: "browser", label: "Google account in browser", secret: false }];
+		const user = userEvent.setup();
+
+		// Agy's menu sign-in opens the browser itself: the panel must not open a second tab.
+		vi.mocked(startAgentUILogin).mockResolvedValue(agy);
+		vi.mocked(getAgentUILogin).mockResolvedValue(agy);
+		const first = render(<HarnessLoginPanel agentId="agy" methods={methods} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		await user.click(screen.getByRole("button", { name: "Google account in browser" }));
+		await screen.findByLabelText("Sign-in code");
+		expect(open).not.toHaveBeenCalled();
+		first.unmount();
+
+		// `agy login --no-browser` opens nothing: the panel opens the link once.
+		const noBrowser = { ...agy, id: "login-2", panelOpensLink: true };
+		vi.mocked(startAgentUILogin).mockResolvedValue(noBrowser);
+		vi.mocked(getAgentUILogin).mockResolvedValue(noBrowser);
+		render(<HarnessLoginPanel agentId="agy" methods={methods} onVerify={vi.fn()} onClose={vi.fn()} onTerminal={vi.fn()} />);
+		await user.click(screen.getByRole("button", { name: "Google account in browser" }));
+		await waitFor(() => expect(open).toHaveBeenCalledOnce());
+		expect(open).toHaveBeenCalledWith(link);
+		expect(await screen.findByLabelText("Sign-in code")).toBeVisible();
 	});
 
 	it("starts device-code sign-in on selection and opens the sign-in page without a terminal", async () => {
@@ -749,5 +776,14 @@ describe("HarnessLoginPanel", () => {
 			expect(await screen.findByLabelText("API key")).toBeVisible();
 			expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
 		});
+	});
+
+	it("shows View documentation instead of Open terminal login when documentationUrl is provided without onTerminal", async () => {
+		const user = userEvent.setup();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		render(<HarnessLoginPanel agentId="aider" methods={[{ id: "env_OPENAI_API_KEY", label: "OpenAI API key", secret: true }]} documentationUrl="https://aider.chat/docs/config/api-keys.html" onVerify={vi.fn()} onClose={vi.fn()} />);
+		expect(screen.queryByRole("button", { name: "Open terminal login" })).toBeNull();
+		await user.click(screen.getByRole("button", { name: "View documentation" }));
+		expect(openExternal).toHaveBeenCalledWith("https://aider.chat/docs/config/api-keys.html");
 	});
 });

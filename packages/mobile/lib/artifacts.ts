@@ -168,12 +168,13 @@ export function canShowArtifactHistory(artifact: Pick<SessionArtifact, "path" | 
 }
 
 /** One entry in an artifact's long-press or header menu. */
-export type ArtifactMenuAction = "open" | "share-link" | "copy-link" | "publish" | "ask" | "copy" | "history" | "delete";
+export type ArtifactMenuAction = "open" | "share-link" | "copy-link" | "publish" | "ask" | "copy" | "download" | "history" | "delete";
 
 /**
  * What an artifact's menu offers, in order. The viewer already shows the file,
  * so it leaves out Open. A published file offers its public link, and
- * `canPublish` adds the page that publishes it or manages its link.
+ * `canPublish` adds the page that publishes it or manages its link. Any file
+ * can be downloaded to the phone, as on the desktop.
  */
 export function artifactMenuActions(artifact: Pick<SessionArtifact, "path" | "kind" | "size" | "shareUrl">, { inViewer = false, canPublish = false }: { inViewer?: boolean; canPublish?: boolean } = {}): ArtifactMenuAction[] {
 	return [
@@ -183,6 +184,7 @@ export function artifactMenuActions(artifact: Pick<SessionArtifact, "path" | "ki
 		// Any file can be asked about as a whole; text can also be quoted from the viewer.
 		"ask",
 		...(canCopyArtifact(artifact) && artifact.size <= MAX_ARTIFACT_TEXT_BYTES ? ["copy" as const] : []),
+		"download",
 		...(canShowArtifactHistory(artifact) ? ["history" as const] : []),
 		"delete",
 	];

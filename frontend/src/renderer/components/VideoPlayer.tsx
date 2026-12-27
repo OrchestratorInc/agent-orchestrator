@@ -6,6 +6,7 @@ import { cn } from "../lib/utils";
 import { bufferedRanges, FRAME_STEP_SECONDS, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 import { Button } from "./ui/button";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "./ui/option-menu";
+import { Skeleton } from "./ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 import { VideoSeekBar } from "./VideoSeekBar";
 
@@ -14,6 +15,13 @@ export const SKIP_SECONDS = 5;
 export const VOLUME_STEP = 0.05;
 /** Videos start at half volume, so one with loud audio does not blast when it autoplays. */
 export const DEFAULT_VOLUME = 0.5;
+/**
+ * How long playback may wait for data before the spinner shows. Resuming after
+ * a pause, or a seek, often waits a moment while the decoder catches up from
+ * the last keyframe; showing the spinner for that read as constant buffering.
+ * The same 200 ms a busy button waits before showing it is working (DESIGN.md).
+ */
+export const WAITING_SPINNER_DELAY_MS = 200;
 /** Controls a narrow player leaves out; see the controls row. */
 export const COMPACT_HIDDEN = "@max-[26rem]:hidden";
 
@@ -73,7 +81,7 @@ export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLab
 }
 
 /** Plays a video with the app's own controls instead of Chromium's. */
-export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, controlsClassName, preload = "metadata" }: {
+export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, aspectRatio, controlsClassName, poster, placeholder = false, preload = "metadata" }: {
 	/**
 	 * False while the player is mounted in a hidden pane, such as an inactive file
 	 * tab. It then does not autoplay, and pauses if it was playing.
@@ -88,12 +96,23 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	onError?: () => void;
 	className?: string;
 	videoClassName?: string;
+	/** The frame's aspect ratio (CSS `aspect-ratio`, such as "1280 / 800"), which holds its shape before the file loads. */
+	aspectRatio?: string;
+	/**
+	 * The video's first frame as an image, drawn over the frame until playback
+	 * starts or the person seeks. A <video> that has just mounted, or that a
+	 * hidden view kept, is black until Chromium decodes a frame for it; an image
+	 * paints at once.
+	 */
+	poster?: string;
+	/** Shows the loading shimmer over the frame until its first frame or poster is in. */
+	placeholder?: boolean;
 	/** Extra classes for the seek bar and buttons under the video, such as an inset when the video runs edge to edge. */
 	controlsClassName?: string;
 	/**
 	 * "auto" for a file on this machine or the daemon, which loads fast and then
-	 * plays and seeks without waiting; chat threads with several videos keep
-	 * "metadata" so only the one played loads.
+	 * plays and seeks without waiting; chat threads keep "metadata" for large or
+	 * remote videos so only the one played loads (small local ones load whole).
 	 */
 	preload?: "auto" | "metadata";
 }) {
@@ -103,6 +122,9 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	const seekTrackRef = useRef<HTMLDivElement>(null);
 	const [playing, setPlaying] = useState(false);
 	const [started, setStarted] = useState(false);
+	// The first frame has loaded, and the poster has given way to the video.
+	const [frameReady, setFrameReady] = useState(false);
+	const [posterDone, setPosterDone] = useState(false);
 	const [waiting, setWaiting] = useState(false);
 	const [time, setTime] = useState(0);
 	const [duration, setDuration] = useState(0);
@@ -123,11 +145,23 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		setShownSrc(src);
 		setPlaying(false);
 		setStarted(false);
+		setFrameReady(false);
+		setPosterDone(false);
 		setWaiting(false);
 		setTime(0);
 		setDuration(0);
 		setBuffered([]);
 	}
+	// The spinner shows only once a wait outlasts WAITING_SPINNER_DELAY_MS.
+	const [waitShown, setWaitShown] = useState(false);
+	useEffect(() => {
+		if (!waiting) return;
+		const timer = window.setTimeout(() => setWaitShown(true), WAITING_SPINNER_DELAY_MS);
+		return () => {
+			window.clearTimeout(timer);
+			setWaitShown(false);
+		};
+	}, [waiting]);
 	const seekable = Number.isFinite(duration) && duration > 0;
 	// Whether an event comes from the element showing the current file version.
 	// Compared by its source, not videoRef: a hidden <Activity> detaches refs, and
@@ -226,6 +260,8 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 		const video = videoRef.current;
 		if (!video || !Number.isFinite(video.duration)) return;
 		const next = Math.min(Math.max(to, 0), video.duration);
+		// The person moved the playhead: show that frame, not the first.
+		setPosterDone(true);
 		seekVideo(video, next);
 		setTime(next);
 		seekTrackRef.current?.style.setProperty("--slider-value", trackPercent(next, video.duration));
@@ -292,7 +328,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					ref={videoRef}
 					aria-label={label}
 					autoPlay={visible && autoplay}
-					className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", videoClassName)}
+					className={cn("min-h-0 w-full flex-1 rounded-md object-contain outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", aspectRatio && "aspect-(--video-aspect-ratio)", videoClassName)}
 					crossOrigin={crossOrigin}
 					data-pointer-control=""
 					key={src}
@@ -312,6 +348,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 						setAutoplay(false);
 					}}
 					onError={onError}
+					onLoadedData={() => setFrameReady(true)}
 					onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
 					onPause={(event) => {
 						// The element a new file version replaced can still report its pause.
@@ -330,7 +367,11 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 						setStarted(true);
 						setAutoplay(true);
 					}}
-					onPlaying={() => setWaiting(false)}
+					onPlaying={() => {
+						setWaiting(false);
+						// Only once frames are moving: until then the poster covers a black frame.
+						setPosterDone(true);
+					}}
 					onProgress={(event) => syncBuffered(event.currentTarget)}
 					onSeeked={() => setWaiting(false)}
 					onTimeUpdate={(event) => {
@@ -348,10 +389,16 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					// A hidden pane only needs the length; it loads the rest once shown.
 					preload={visible ? preload : "metadata"}
 					src={src}
+					style={{ "--video-aspect-ratio": aspectRatio } as CSSProperties}
 					tabIndex={0}
 				/>
+				{poster && !posterDone ? (
+					<img alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 size-full object-contain" data-video-poster="" decoding="sync" draggable={false} src={poster} />
+				) : placeholder && !frameReady ? (
+					<Skeleton aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-none motion-reduce:animate-none" data-media-loading="" />
+				) : null}
 				{/* A video about to autoplay shows no mark before it starts. */}
-				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting && waitShown} />
 			</div>
 			<TooltipProvider>
 				<div className={cn("flex shrink-0 flex-col gap-1 pt-2", controlsClassName)}>

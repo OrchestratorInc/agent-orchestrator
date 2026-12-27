@@ -27,7 +27,34 @@ var findBlockCache = struct {
 	bytes  int
 }{blocks: map[[sha256.Size]byte][]string{}}
 
+// remoteControlNoticeOnly reports a reply that is only the Remote Control
+// notices claude-agent-acp 0.118.0 wrote on each wake (#11676). The chat hides
+// those replies, so find skips them. Keep in step with isRemoteControlNoticeOnly
+// in frontend/src/renderer/lib/remote-control-notice.ts.
+func remoteControlNoticeOnly(text string) bool {
+	if !strings.Contains(text, "Remote Control") {
+		return false
+	}
+	notices, inNotice := 0, false
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.TrimSpace(line) == "":
+			inNotice = false
+		case strings.HasPrefix(line, "> **Remote Control connected:** "),
+			strings.HasPrefix(line, "> **Could not start Remote Control:** "):
+			notices++
+			inNotice = true
+		case !inNotice || !strings.HasPrefix(line, ">"):
+			return false
+		}
+	}
+	return notices > 0
+}
+
 func findMessageBlocks(message domain.ConversationMessage) []string {
+	if message.Role == domain.MessageRoleAssistant && remoteControlNoticeOnly(message.Text) {
+		return nil
+	}
 	source := findMessageText(message)
 	var parse func(string) []string
 	switch message.Role {

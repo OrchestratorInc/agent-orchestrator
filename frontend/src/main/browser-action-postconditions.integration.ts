@@ -19,6 +19,7 @@ function requiredEnvironmentVariable(name: string): string {
 const fixturePath = requiredEnvironmentVariable("AO_BROWSER_POSTCONDITION_FIXTURE");
 const userDataPath = requiredEnvironmentVariable("AO_BROWSER_POSTCONDITION_USER_DATA");
 app.setPath("userData", userDataPath);
+const artifactAppLink = "ao-app://shared-artifact?url=https%3A%2F%2Forchestrator.inc%2Fartifact%2Fabc123";
 
 // Exercise the extension's actual input loop against Chromium, rather than a
 // fake that cannot observe click default actions such as form submission.
@@ -145,6 +146,7 @@ async function run(): Promise<void> {
 	await app.whenReady();
 	const fixture = await readFile(fixturePath, "utf8");
 	const dragFixture = await readFile(path.join(path.dirname(fixturePath), "drag-regions.html"), "utf8");
+	let artifactRedirects = 0;
 	const server = createServer((request, response) => {
 		if (request.url?.startsWith("/native-tab?")) {
 			const name = new URL(request.url, "http://fixture").searchParams.get("name");
@@ -165,6 +167,19 @@ async function run(): Promise<void> {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 			response.end(`<!doctype html><title>Native popup child</title><h1>Child report</h1>
 				<button onclick="this.textContent='Child changed'">Change child</button>`);
+			return;
+		}
+		if (request.url === "/artifact-link") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>Artifact link</title><style>html,body{margin:0}a{display:block;height:100vh}</style>
+				<a id="open" href="${artifactAppLink}">Open on orchestrator</a>
+				<script>window.blurs = 0; addEventListener("blur", () => window.blurs++);</script>`);
+			return;
+		}
+		if (request.url === "/artifact-redirect") {
+			artifactRedirects++;
+			response.writeHead(302, { location: artifactAppLink });
+			response.end();
 			return;
 		}
 		if (request.url === "/drag-regions") {
@@ -381,6 +396,7 @@ async function run(): Promise<void> {
 					throw new Error(`unexpected integration action: ${action}`);
 			}
 		},
+		reconcileTargets: () => undefined,
 		closeSession: async () => undefined,
 		dispose: async () => undefined,
 	} as unknown as AgentBrowserRuntime;
@@ -494,6 +510,17 @@ async function run(): Promise<void> {
 		const opener = activeWebContents();
 		await opener.executeJavaScript("guardEnabled = false");
 		await opener.loadURL(`http://127.0.0.1:${address.port}/destination`);
+		const ensure = ipcHandlers.get("browser:ensure");
+		const openTab = ipcHandlers.get("browser:openTab");
+		const selectTab = ipcHandlers.get("browser:selectTab");
+		const getTabs = ipcHandlers.get("browser:getTabs");
+		assert.ok(ensure && openTab && selectTab && getTabs);
+		const sender = { sender: shellWebContents };
+		const { viewId } = await ensure(sender, "integration-session") as { viewId: string };
+		const { activeTabId: openerTabId } = getTabs(sender, viewId) as BrowserTabsState;
+		const { activeTabId: unrelatedTabId } = await openTab(sender, { viewId, url: dragURL }) as BrowserTabsState;
+		assert.notEqual(unrelatedTabId, openerTabId);
+		await selectTab(sender, { viewId, tabId: openerTabId });
 		const popupURL = `http://localhost:${address.port}/popup`;
 		async function deadline<T>(pending: Promise<T>): Promise<T> {
 			let timer: ReturnType<typeof setTimeout> | undefined;
@@ -527,8 +554,9 @@ async function run(): Promise<void> {
 			assert.equal(popup.session, opener.session, "popup must share its opener's browser profile");
 			assert.deepEqual(await popup.executeJavaScript("({require: typeof require, process: typeof process})"),
 				{require: "undefined", process: "undefined"});
-			const tabs = await host.execute("integration-session", "tabs") as BrowserTabsState;
-			assert.equal(tabs.tabs.length, 2);
+			const tabs = getTabs(sender, viewId) as BrowserTabsState;
+			assert.equal(tabs.tabs.length, 3);
+			assert.equal(tabs.activeTabId, tabs.tabs[2].id, "the popup must be the active tab");
 			const closed = new Promise<void>(resolve => popup.once("destroyed", () => resolve()));
 			await opener.executeJavaScript(`
 				window.authComplete = new Promise(resolve => addEventListener('message', event => {
@@ -549,15 +577,81 @@ async function run(): Promise<void> {
 					checkClosed();
 				})
 			`)), true);
-			const remaining = await host.execute("integration-session", "tabs") as BrowserTabsState;
-			assert.equal(remaining.tabs.length, 1, "self-closed guest must leave AO's tab registry");
-			assert.equal(remaining.activeTabId, remaining.tabs[0].id);
+			const remaining = getTabs(sender, viewId) as BrowserTabsState;
+			assert.deepEqual(remaining.tabs.map(tab => tab.id), [openerTabId, unrelatedTabId],
+				"self-closed guest must leave AO's tab registry");
+			assert.equal(remaining.activeTabId, openerTabId, "an active popup must return to its opener on self-close");
 		}
 		assert.equal(await opener.executeJavaScript("window.open('file:///etc/passwd') === null", true), true);
-		assert.equal((await host.execute("integration-session", "tabs") as BrowserTabsState).tabs.length, 1);
+		assert.equal((getTabs(sender, viewId) as BrowserTabsState).tabs.length, 2);
 		process.stdout.write("browser popup handle, cross-origin messaging, shared browser profile and self-close integration passed\n");
 
 		host.destroyAll();
+		const opened: string[] = [];
+		const linkHost = createBrowserViewHost({
+			...hostOptions,
+			shellWebContents: { ...(shellWebContents as object), focus: () => window.webContents.focus() } as never,
+			openSessionLink: (url) => opened.push(url),
+		});
+		try {
+			await linkHost.execute("artifact-link", "open", { url: `http://127.0.0.1:${address.port}/artifact-link` });
+			const { viewId } = await ipcHandlers.get("browser:ensure")!({ sender: shellWebContents }, "artifact-link") as { viewId: string };
+			ipcEvents.get("browser:setBounds")!({ sender: shellWebContents }, {
+				viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true,
+			});
+			const contents = activeWebContents();
+			window.show();
+			window.focus();
+			await waitForFirstFrame(contents);
+			const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+			const openedCount = async (count: number) => {
+				const limit = Date.now() + 5_000;
+				while (opened.length < count && Date.now() < limit) await settle(25);
+				await settle(100);
+				assert.deepEqual(opened, Array(count).fill(artifactAppLink));
+			};
+			const followFromScript = () => contents.executeJavaScript("setTimeout(() => { location.href = document.getElementById('open').href; }, 0); 0");
+
+			await followFromScript();
+			await settle(300);
+			await openedCount(0);
+
+			contents.focus();
+			await settle(200);
+			const focused = await contents.executeJavaScript("document.hasFocus()") as boolean;
+			for (const type of ["mouseDown", "mouseUp"] as const) contents.sendInputEvent({ type, x: 100, y: 100, button: "left", clickCount: 1 });
+			await openedCount(1);
+			assert.ok(focused || !process.env.CI, "CI must check that the page loses focus");
+			if (focused) assert.ok(await contents.executeJavaScript("window.blurs") > 0, "the page must lose focus, or it offers a download");
+
+			await settle(1_100);
+			await followFromScript();
+			await settle(300);
+			await openedCount(1);
+
+			contents.focus();
+			contents.sendInputEvent({ type: "keyDown", keyCode: "a" });
+			await followFromScript();
+			await settle(300);
+			await openedCount(1);
+
+			await contents.executeJavaScript("document.getElementById('open').focus()");
+			contents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
+			contents.sendInputEvent({ type: "char", keyCode: "\r" });
+			contents.sendInputEvent({ type: "keyUp", keyCode: "Enter" });
+			await openedCount(2);
+
+			contents.focus();
+			await contents.executeJavaScript("document.activeElement.blur()");
+			contents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
+			await contents.executeJavaScript("setTimeout(() => { location.href = '/artifact-redirect'; }, 0); 0");
+			await settle(300);
+			assert.equal(artifactRedirects, 1);
+			await openedCount(2);
+			process.stdout.write(`browser shared artifact link integration passed (page focus checked: ${focused})\n`);
+		} finally {
+			linkHost.destroyAll();
+		}
 		const nativeRuntimeDataDir = path.join(userDataPath, "native-runtime");
 		nativeRuntime = new AgentBrowserRuntime({
 			binaryPath: path.resolve("agent-browser", process.platform === "win32" ? "agent-browser.exe" : "agent-browser"),

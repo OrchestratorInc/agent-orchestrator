@@ -67,7 +67,7 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&artifact, "artifact", false, "also keep the page as a session artifact; only when the user asks to keep it")
 	cmd.Flags().IntVar(&width, "width", mcpserver.DefaultRenderWidth, "with --check: viewport width in CSS pixels, 240-1600; use 390 for phones")
 	cmd.Flags().StringVar(&out, "out", "", "with --check: PNG path to write (default: a new file in the temp directory)")
-	return cmd
+	return markJSON(cmd)
 }
 
 func renderSessionID() (string, error) {
@@ -105,6 +105,9 @@ func (c *commandContext) publishRender(cmd *cobra.Command, file, title string, h
 	resp, err := c.postRender(cmd.Context(), sessionID, html, title, height, artifact)
 	if err != nil {
 		return err
+	}
+	if c.json {
+		return writeJSON(cmd.OutOrStdout(), resp)
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), mcpserver.ShownText(resp.RenderID)); err != nil {
 		return err
@@ -171,6 +174,13 @@ func (c *commandContext) checkRender(cmd *cobra.Command, file string, width int,
 		return err
 	}
 	w := cmd.OutOrStdout()
+	if c.json {
+		return writeJSON(w, map[string]any{
+			"path": saved, "width": resp.Screenshot.Width, "height": resp.Screenshot.Height,
+			"contentHeight": resp.ContentHeight, "network": resp.Network,
+			"missingImages": missing, "consoleMessages": resp.ConsoleMessages,
+		})
+	}
 	if _, err := fmt.Fprintf(w, "Saved %s (%dx%d)\n", saved, resp.Screenshot.Width, resp.Screenshot.Height); err != nil {
 		return err
 	}

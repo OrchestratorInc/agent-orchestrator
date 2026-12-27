@@ -23,7 +23,7 @@ function summary(sides: SideCloseEntry[] = [], revision = 0, recovery: SideClose
 function entry(status: SideCloseEntry["status"], version = 1, id = "side", operationId?: string): SideCloseEntry { return { id, sessionId: "session", label: id === "side" ? "Side" : id, status, version, operationId }; }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 async function publish(next: SideCloseState) { state = next; await act(async () => { for (const listener of listeners) listener({ ...next, sessionId: null }); }); }
-function snapshot(id = "side", sideState = "ready", queued = false) { return { side: { ...row(id), state: sideState }, messages: [], turns: queued ? [{ id: `${id}-queued`, state: "queued", text: `${id} queued text`, createdAt: "2026-01-01T00:00:00Z" }] : [], activities: [] }; }
+function snapshot(id = "side", sideState = "ready", queued = false) { return { side: { ...row(id), state: sideState }, messages: [], turns: queued ? [{ id: `${id}-running`, state: "running", text: "", createdAt: "2025-12-31T00:00:00Z" }, { id: `${id}-queued`, state: "queued", text: `${id} queued text`, createdAt: "2026-01-01T00:00:00Z" }] : [], activities: [] }; }
 
 beforeEach(() => {
  vi.resetAllMocks(); listeners.clear(); daemonListeners.clear(); state = summary(); rows = [row()];
@@ -142,9 +142,9 @@ it("keeps duplicate confirmation busy with one main operation and an accessible 
  render(<Panel />); await screen.findByLabelText("Side chat question"); await deleteFromPanel();
  expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true");
  expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Deleting side chat");
- expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+ expect(screen.getByRole("button", { name: "Deleting side chat" })).toBeDisabled();
  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
- fireEvent.click(screen.getByRole("button", { name: "Delete" })); expect(requestClose).toHaveBeenCalledOnce();
+ fireEvent.click(screen.getByRole("button", { name: "Deleting side chat" })); expect(requestClose).toHaveBeenCalledOnce();
  await act(async () => reply.resolve(summary([entry("closed", 2)], 2)));
  await screen.findByText("No side chat opened."); await waitFor(() => expect(screen.getByRole("button", { name: "New side chat" })).toHaveFocus());
  expect(screen.queryByRole("button", { name: "Retry close" })).not.toBeInTheDocument();
@@ -254,7 +254,7 @@ it("does not let an older same-side completion dismiss a later busy dialog", asy
  await deleteFromPanel(); expect(requestClose).toHaveBeenCalledTimes(2);
  await publish(summary([entry("closing", 3)], 3));
  await act(async () => first.resolve(summary([entry("rejected_open", 2)], 2)));
- expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+ expect(screen.getByRole("button", { name: "Deleting side chat" })).toBeDisabled();
  await act(async () => second.resolve(summary([entry("closed", 4)], 4))); await screen.findByText("No side chat opened.");
 });
 
@@ -317,7 +317,7 @@ it("keeps confirmation busy and prevents duplicate dispatch while initial hydrat
  const hydration = deferred<SideCloseState>(); getState.mockReturnValue(hydration.promise);
  render(<Panel />); await screen.findByRole("tab", { name: "Side" }); await deleteFromPanel();
  expect(screen.getByRole("dialog")).toHaveAttribute("aria-busy", "true");
- fireEvent.click(screen.getByRole("button", { name: "Delete" })); expect(requestClose).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button", { name: "Deleting side chat" })); expect(requestClose).not.toHaveBeenCalled();
  await act(async () => hydration.resolve(summary())); await screen.findByText("No side chat opened.");
  expect(requestClose).toHaveBeenCalledOnce();
 });
