@@ -617,23 +617,46 @@ func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
 	}
 }
 
+type fixtureTransport struct {
+	server *httptest.Server
+}
+
+func (f fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	local := req.Clone(req.Context())
+	local.URL.Host = f.server.Listener.Addr().String()
+	local.Host = local.URL.Host
+	return f.server.Client().Transport.RoundTrip(local)
+}
+
 func TestCloudExportOnlyAllowsAnonymousAutomaticAfterSuccessfulProbe(t *testing.T) {
 	svc := New(t.TempDir(), testBaseURL)
 	svc.lookupIP = syntheticLookup
 	for key, status := range map[string]Status{"anonymous": StatusConnected, "required": StatusNeedsSignIn} {
-		c, err := svc.Create(t.Context(), httpInput(key))
+		// Probe the actual MCP handler over TLS. Route example.com only to
+		// this fixture, keeping both the provider and DNS entirely local.
+		fixture := newFakeServer(t, status == StatusNeedsSignIn)
+		server := httptest.NewTLSServer(fixture.Config.Handler)
+		t.Cleanup(server.Close)
+		svc.http.Transport = fixtureTransport{server}
+		in := httpInput(key)
+		in.URL = "https://example.com/mcp"
+		c, err := svc.Create(t.Context(), in)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.setStatus(c.ID, status, "", ""); err != nil {
-			t.Fatal(err)
+		probed, err := svc.Test(t.Context(), c.ID)
+		if err != nil || probed.Status != status || probed.SignedIn {
+			t.Fatalf("anonymous probe %s = %s, %s, %v", key, probed.Status, probed.StatusError, err)
+		}
+		if status == StatusConnected && (len(probed.Tools) != 1 || probed.Tools[0] != "echo") {
+			t.Error("anonymous probe did not discover the fixture tool")
 		}
 	}
 	got, err := svc.CloudExport(t.Context(), true)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("export: %v", err)
 	}
-	if got[0].URL != httpInput("anonymous").URL || got[0].SignInMissing || len(got[0].Headers) != 0 {
+	if got[0].URL != "https://example.com/mcp" || got[0].SignInMissing || len(got[0].Headers) != 0 {
 		t.Error("anonymous connection was not available")
 	}
 	if !got[1].SignInMissing || got[1].URL != "" || got[1].Headers != nil {
