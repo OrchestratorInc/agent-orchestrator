@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -63,6 +64,9 @@ func TestJCodeFirstInstallRunsTheOfficialInstallerIntoAManagedRelease(t *testing
 	var scripts []ports.InstallScriptCommand
 	s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
 		scripts = append(scripts, command)
+		if s.harnessGate(domain.HarnessJCode).TryLock() {
+			t.Error("release cleanup and launches can run during the install")
+		}
 		// Like jcode.sh/install: the launcher goes to $JCODE_INSTALL_DIR.
 		bin := envValue(command.Env, "JCODE_INSTALL_DIR")
 		if err := os.MkdirAll(bin, 0o755); err != nil {

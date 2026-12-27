@@ -97,9 +97,12 @@ func jcodeLocalOllamaModels(ctx context.Context, request ports.AgentModelDiscove
 	}
 	status, err := modelCommand(ctx, request.Binary, []string{"--no-update", "auth", "status", "--json"}, request.WorkingDir, env).Output()
 	if err != nil {
-		return listed, nil //nolint:nilerr // without jcode's mode report, its own list stands
+		return nil, errors.Errorf("read jcode's Ollama mode: %w", err)
 	}
-	inventory, ok := jcode.OllamaInventoryURL(status)
+	inventory, ok, err := jcode.OllamaInventoryURL(status)
+	if err != nil {
+		return nil, errors.Errorf("read jcode's Ollama mode: %w", err)
+	}
 	if !ok {
 		return listed, nil
 	}

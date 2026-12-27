@@ -807,7 +807,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		return Job{}, errors.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	var releaseHarness func()
-	requiresHarnessGate := target == TargetDroid || target == TargetFX || operation == AgentOperationReinstall || operation == AgentOperationUpdate
+	requiresHarnessGate := target == TargetDroid || target == TargetFX || target == TargetJCode || operation == AgentOperationReinstall || operation == AgentOperationUpdate
 	if requiresHarnessGate {
 		s.mu.Lock()
 		if current, ok := s.jobs[target]; ok && activeStatus(current.Status) {

@@ -37,14 +37,15 @@ type jcodeProviderStatus struct {
 // local Ollama provider, from `jcode auth status --json` output. It is false
 // unless jcode reports Ollama available as a plain local endpoint on a
 // loopback host at Ollama's OpenAI-compatible /v1 path.
-func OllamaInventoryURL(authStatusJSON []byte) (string, bool) {
+func OllamaInventoryURL(authStatusJSON []byte) (string, bool, error) {
 	var status struct {
 		Providers []jcodeProviderStatus `json:"providers"`
 	}
-	if json.Unmarshal(authStatusJSON, &status) != nil {
-		return "", false
+	if err := json.Unmarshal(authStatusJSON, &status); err != nil {
+		return "", false, err
 	}
-	return ollamaInventoryURL(status.Providers)
+	inventory, ok := ollamaInventoryURL(status.Providers)
+	return inventory, ok, nil
 }
 
 func ollamaInventoryURL(providers []jcodeProviderStatus) (string, bool) {

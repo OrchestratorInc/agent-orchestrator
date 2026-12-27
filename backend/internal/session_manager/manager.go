@@ -4513,8 +4513,9 @@ func (m *Manager) quitAgentBestEffort(ctx context.Context, agent ports.Agent, re
 	if !canInspect || !canSend {
 		return
 	}
-	deadline := time.Now().Add(agentQuitLimit)
-	for time.Now().Before(deadline) {
+	ctx, cancel := context.WithTimeout(ctx, agentQuitLimit)
+	defer cancel()
+	for ctx.Err() == nil {
 		alive, err := inspector.IsChildAlive(ctx, handle)
 		if err == nil && !alive {
 			return
@@ -4526,9 +4527,7 @@ func (m *Manager) quitAgentBestEffort(ctx context.Context, agent ports.Agent, re
 			m.logger.Warn("agent quit before teardown failed", "sessionID", rec.ID, "error", err)
 			return
 		}
-		if sleepContext(ctx, agentQuitKeyInterval) != nil {
-			return
-		}
+		_ = sleepContext(ctx, agentQuitKeyInterval)
 	}
 	m.logger.Warn("agent did not quit before teardown", "sessionID", rec.ID)
 }
