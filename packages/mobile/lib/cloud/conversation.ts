@@ -497,7 +497,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			const message = str(payload.message);
 			// Codex can ask without waiting: its turn ends and the question stays open, so it belongs to no turn.
 			const activity: ConversationActivity = {
-				kind: "activity", id: `cloud-input-${requestId}`, ...(payload.async === true ? {} : { turnId }), sequence: event.sequence, revision: 1,
+				kind: "activity", id: `cloud-input-${requestId}`, ...(payload.async !== true ? { turnId } : session.kind === "orchestrator" ? { askedInTurnId: turnId } : {}), sequence: event.sequence, revision: 1,
 				activityKind: "user_input", status: "pending", summary: message || "Agent question",
 				requestId, detail: { inputMode, message, schema, url: inputMode === "url" ? str(payload.url) : undefined },
 				createdAt: event.createdAt,

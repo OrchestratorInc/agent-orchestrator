@@ -309,6 +309,8 @@ export type ConversationActivity = {
 	providerItemId?: string;
 	decisions?: DecisionOption[];
 	inputResponse?: InputResponse;
+	/** The turn that asked a question which outlives it, and so carries no turnId. */
+	askedInTurnId?: string;
 	createdAt: string;
 };
 

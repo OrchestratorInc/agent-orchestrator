@@ -219,8 +219,19 @@ export function groupConversationByTurn(
 		const seam = seams.has(item.id);
 		const turnId = drawnTurnId(item, carried);
 		if (!turnId) {
+			const askedIn = item.kind === "activity" && item.status !== "pending" ? item.askedInTurnId : undefined;
+			const asking = askedIn ? byTurn.get(askedIn) : undefined;
+			if (asking && !seam) {
+				asking.items.push(item);
+				continue;
+			}
+			if (askedIn) {
+				// None of its turn is drawn above it: it goes just before what the turn says next.
+				groups.push({ key: `loose-${item.sequence}`, anchor: asking?.anchor ?? turns.get(askedIn)?.anchorSequence ?? firstSequence.get(askedIn) ?? item.sequence, items: [item] });
+				continue;
+			}
 			const previous = groups.at(-1);
-			if (previous && !previous.turnId && !seam) previous.items.push(item);
+			if (previous && !previous.turnId && !seam && previous.anchor === previous.items[0].sequence) previous.items.push(item);
 			else groups.push({ key: `loose-${item.sequence}`, anchor: item.sequence, items: [item] });
 			continue;
 		}
