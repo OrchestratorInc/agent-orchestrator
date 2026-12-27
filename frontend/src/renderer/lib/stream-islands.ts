@@ -108,3 +108,17 @@ function proseHtml(html: string, emoji: boolean): string {
 
 export const proseIslands = (html: string) => proseHtml(html, true);
 export const headingIslands = (html: string) => proseHtml(html, false);
+
+/** How a table cell wraps: a long run of text breaks anywhere, a short value never does, the rest breaks between words. */
+export function cellWrap(text: string): "anywhere" | "never" | undefined {
+	if (/\S{16}/.test(text)) return "anywhere";
+	return /^\s*\S{1,12}\s*$/.test(text) ? "never" : undefined;
+}
+
+export function cellIslands(html: string): string {
+	const wrap = cellWrap(unescapeHtml(html.replace(/<[^>]*>/g, "")));
+	const cell = proseIslands(html);
+	return wrap ? cell.replace(/^<t[dh]/, `$& data-cell-wrap="${wrap}"`) : cell;
+}
+
+export const tableScroller = (html: string) => `<div data-markdown="table-scroller" data-no-swipe-nav="">${html}</div>`;

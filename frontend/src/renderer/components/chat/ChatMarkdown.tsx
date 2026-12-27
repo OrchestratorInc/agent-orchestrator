@@ -63,7 +63,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { isHostLocalWebLink } from "../../lib/loopback";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
-import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
+import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, cellIslands, cellWrap, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, tableScroller, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
@@ -645,8 +645,9 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 				inlineCode: codeIsland,
 				p: proseIslands,
 				li: proseIslands,
-				td: proseIslands,
-				th: proseIslands,
+				table: tableScroller,
+				td: cellIslands,
+				th: cellIslands,
 				h1: headingIslands,
 				h2: headingIslands,
 				h3: headingIslands,
@@ -1280,12 +1281,12 @@ const COMPONENTS: Components = {
 	),
 	thead: ({ children }) => <thead className="bg-raised/40">{children}</thead>,
 	th: ({ children, node: _node, ...props }) => (
-		<th {...props} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
+		<th {...props} data-cell-wrap={cellWrap(textOf(children))} className="border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground">
 			{compactEmoji(children)}
 		</th>
 	),
 	td: ({ children, node: _node, ...props }) => (
-		<td {...props} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
+		<td {...props} data-cell-wrap={cellWrap(textOf(children))} className="border-b border-border/60 px-2.5 py-1.5 align-top">{compactEmoji(children)}</td>
 	),
 
 	blockquote: ({ children }) => (
