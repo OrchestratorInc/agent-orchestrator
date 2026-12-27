@@ -228,8 +228,57 @@ func TestAgySessionLimitsKeepTheOriginDuringSwitches(t *testing.T) {
 	}
 }
 
+func TestSessionLimitsUnverifiedRequiresUnchangedBinding(t *testing.T) {
+	for _, change := range []string{"none", "rebound", "unbound", "home", "login", "folder"} {
+		t.Run(change, func(t *testing.T) {
+			store := &memStore{
+				accounts: []domain.AgentAccount{
+					{ID: "a", Provider: domain.AgentAccountProviderAgy, Home: "a", Email: "a@example.com"},
+					{ID: "b", Provider: domain.AgentAccountProviderAgy, Home: "b", Email: "b@example.com"},
+				},
+				bindings: map[domain.SessionID]string{"session": "a"},
+			}
+			provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+			provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+				result := refreshProbe(99)
+				reset := time.Unix(2_000_000_000, 0)
+				result.Limits.AutoResumeResetsAt = &reset
+				result.Identity.Email = "A@example.com"
+				result.LimitsErr = ports.ErrAgentAccountLimitsUnverified
+				switch change {
+				case "rebound":
+					store.bindings["session"] = "b"
+				case "unbound":
+					delete(store.bindings, "session")
+				case "home":
+					store.accounts[0].Home = "other"
+				case "login":
+					store.accounts[0].Email = "other@example.com"
+				case "folder":
+					result.Identity.Email = "other@example.com"
+				}
+				return result
+			}
+			svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+			log := &fakeLimitLog{}
+			svc.SetLimitLog(log)
+			id, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
+			if id != "a" || !errors.Is(err, ports.ErrAgentAccountChanged) || errors.Is(err, ports.ErrAgentAccountLimitsUnverified) != (change == "none") {
+				t.Fatalf("conflict for %q: %v", id, err)
+			}
+			if !reflect.DeepEqual(limits, domain.AgentAccountLimits{}) || svc.cachedReading("a").limits != nil || len(log.all()) != 0 {
+				t.Fatal("unverified limits escaped the probe")
+			}
+		})
+	}
+}
+
 func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 	for _, signedIn := range []bool{true, false} {
+		want := ports.ErrAgentAccountChanged
+		if signedIn {
+			want = ports.ErrAgentAccountLimitsUnverified
+		}
 		provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
 		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
 			result := refreshProbe(0)
@@ -237,7 +286,7 @@ func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 			if signedIn {
 				result.Identity.Email = "a@example.com"
 			}
-			result.Limits, result.LimitsErr = nil, ports.ErrAgentAccountChanged
+			result.Limits, result.LimitsErr = nil, want
 			return result
 		}
 		store := &memStore{
@@ -246,13 +295,16 @@ func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 		}
 		svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
 		_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true)
-		if !errors.Is(err, ports.ErrAgentAccountChanged) || len(limits.Windows) != 0 {
+		if !errors.Is(err, want) || len(limits.Windows) != 0 {
 			t.Fatalf("login conflict: %+v, %v", limits, err)
+		}
+		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, false); !errors.Is(err, want) {
+			t.Fatalf("cached conflict: %v", err)
 		}
 		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
 			return ports.AgentAccountProbe{IdentityErr: context.DeadlineExceeded}
 		}
-		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, ports.ErrAgentAccountChanged) {
+		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, want) {
 			t.Fatalf("failed probe cleared login conflict: %v", err)
 		}
 		partial := func(context.Context, string) ports.AgentAccountProbe {
@@ -262,7 +314,7 @@ func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 			}
 		}
 		provider.probe = partial
-		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, ports.ErrAgentAccountChanged) {
+		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, want) {
 			t.Fatalf("failed CLI check cleared login conflict: %v", err)
 		}
 		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
@@ -278,13 +330,13 @@ func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 				provider.probe = partial
 				svc.read(ctx, store.accounts[0])
 				conflict := partial(ctx, home)
-				conflict.LimitsErr = ports.ErrAgentAccountChanged
+				conflict.LimitsErr = want
 				return conflict
 			}
-			if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, ports.ErrAgentAccountChanged) {
+			if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, want) {
 				t.Fatalf("newer partial check masked the conflict: %v", err)
 			}
-			if cached := svc.cachedReading("a"); !cached.limitsChanged || cached.limits != nil {
+			if cached := svc.cachedReading("a"); !errors.Is(cached.limitsConflict, want) || cached.limits != nil {
 				t.Fatalf("cache retained conflicting limits: %+v", cached)
 			}
 		}

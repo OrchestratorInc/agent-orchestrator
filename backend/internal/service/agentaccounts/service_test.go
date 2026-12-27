@@ -2141,7 +2141,7 @@ func TestLateLimitsDoNotConfirmAnUnverifiedDeviceLogin(t *testing.T) {
 				}
 				return first
 			}
-			if got := svc.read(t.Context(), account); got.limits != nil || got.limitsChanged != (change == "conflict") {
+			if got := svc.read(t.Context(), account); got.limits != nil || (got.limitsConflict != nil) != (change == "conflict") {
 				t.Fatalf("late usage crossed a login change: %+v", got)
 			}
 		})

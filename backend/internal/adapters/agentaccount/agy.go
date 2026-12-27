@@ -97,9 +97,11 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	if err != nil {
 		return ports.AgentAccountProbe{IdentityErr: err}
 	}
-	if !found || !current.SignedIn || !strings.EqualFold(current.Email, identity.Email) ||
-		(identity.Email != "" && usage.Identity.Email != "" && !strings.EqualFold(usage.Identity.Email, identity.Email)) {
+	if !found || !current.SignedIn || !strings.EqualFold(current.Email, identity.Email) {
 		return ports.AgentAccountProbe{Identity: current, LimitsErr: ports.ErrAgentAccountChanged}
+	}
+	if current.Email != "" && usage.Identity.Email != "" && !strings.EqualFold(usage.Identity.Email, current.Email) {
+		return ports.AgentAccountProbe{Identity: current, LimitsErr: ports.ErrAgentAccountLimitsUnverified}
 	}
 	probe := ports.AgentAccountProbe{Identity: current, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
 	switch {

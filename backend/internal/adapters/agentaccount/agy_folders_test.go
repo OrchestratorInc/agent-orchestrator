@@ -401,7 +401,7 @@ func TestAgyFolderUsageRejectsAnotherLogin(t *testing.T) {
 		{"same login", "A@example.com", "a@example.com", false},
 		{"legacy without log email", "", "a@example.com", false},
 		{"other login reported during round trip", "b@example.com", "a@example.com", true},
-		{"folder changed while reading", "", "b@example.com", true},
+		{"folder changed while reading", "c@example.com", "b@example.com", true},
 		{"signed out while reading", "", "", true},
 		{"malformed sign-in while reading", "", "invalid", true},
 	} {
@@ -440,6 +440,9 @@ echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G
 			if tc.reject {
 				if !errors.Is(got.LimitsErr, ports.ErrAgentAccountChanged) || got.Limits != nil || got.Identity.Plan != "" {
 					t.Fatalf("misattributed usage: %+v", got)
+				}
+				if errors.Is(got.LimitsErr, ports.ErrAgentAccountLimitsUnverified) != (tc.after == "a@example.com") {
+					t.Fatalf("wrong conflict type: %v", got.LimitsErr)
 				}
 			} else if got.LimitsErr != nil || got.Limits == nil || len(got.Limits.Windows) != 1 {
 				t.Fatalf("valid reading lost: %+v", got)

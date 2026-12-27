@@ -151,11 +151,11 @@ type reading struct {
 	// identityProblem and limitsProblem say what kind of failure each error is.
 	identityProblem domain.AgentAccountProblemKind
 	// mismatch: the folder is signed in, but as another login than its own.
-	mismatch      bool
-	limits        *domain.AgentAccountLimits
-	limitsErr     string
-	limitsChanged bool
-	limitsProblem domain.AgentAccountProblemKind
+	mismatch       bool
+	limits         *domain.AgentAccountLimits
+	limitsErr      string
+	limitsConflict error
+	limitsProblem  domain.AgentAccountProblemKind
 	// failures counts checks in a row that failed on their own.
 	failures     int
 	at           time.Time
@@ -167,6 +167,17 @@ type reading struct {
 	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
 	renewalPending     bool
 	backgroundInterval time.Duration
+}
+
+func limitsConflict(err error) error {
+	switch {
+	case errors.Is(err, ports.ErrAgentAccountLimitsUnverified):
+		return ports.ErrAgentAccountLimitsUnverified
+	case errors.Is(err, ports.ErrAgentAccountChanged):
+		return ports.ErrAgentAccountChanged
+	default:
+		return nil
+	}
 }
 
 // failedOnItsOwn reports a reading whose check failed in a way the next check
@@ -725,7 +736,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 		identity, err = probe.Identity, probe.IdentityErr
 		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
-		r.limitsChanged = errors.Is(probeErr, ports.ErrAgentAccountChanged)
+		r.limitsConflict = limitsConflict(probeErr)
 	} else {
 		identity, err = provider.Identity(ctx, account.Home)
 	}
@@ -787,7 +798,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 			}
 		} else {
 			limits, limitsErr = provider.Limits(ctx, account.Home)
-			r.limitsChanged = errors.Is(limitsErr, ports.ErrAgentAccountChanged)
+			r.limitsConflict = limitsConflict(limitsErr)
 		}
 		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
@@ -813,7 +824,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	}
 	if s.setupTokenSupersededLocked(account, r) {
 		s.mu.Unlock()
-		return &reading{limitsChanged: true, identityErr: ports.ErrAgentAccountChanged.Error()}
+		return &reading{limitsConflict: ports.ErrAgentAccountChanged, identityErr: ports.ErrAgentAccountChanged.Error()}
 	}
 	if err == nil && r.limits != nil && r.limitsErr == "" {
 		email, plan := identity.Email, identity.Plan
@@ -825,7 +836,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 		defer s.recordLimits(ctx, account, email, identity.OrgID, plan, *r.limits)
 	}
-	if r.limits != nil || r.limitsChanged {
+	if r.limits != nil || r.limitsConflict != nil {
 		r.limitsSeq = r.seq
 	}
 	prev := s.readings[account.ID]
@@ -839,11 +850,13 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		if r.limitsSeq > prev.limitsSeq {
 			updated := *prev
 			updated.limitsSeq = r.limitsSeq
-			if r.limitsChanged || !sameLogin {
-				updated.limitsChanged = r.limitsChanged || prev.limitsChanged
+			if r.limitsConflict != nil || !sameLogin {
+				if r.limitsConflict != nil {
+					updated.limitsConflict = r.limitsConflict
+				}
 				updated.limits = nil
 			} else if prev.identityErr == "" && prev.limitsProblem != "" {
-				updated.limitsChanged = false
+				updated.limitsConflict = nil
 				updated.limits = r.limits
 				if s.loginConfirmed != nil {
 					defer s.loginConfirmed(account, r.at)
@@ -857,7 +870,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		return prev
 	}
 	if prev != nil && prev.limitsSeq > r.limitsSeq {
-		r.limitsSeq, r.limitsChanged = prev.limitsSeq, prev.limitsChanged
+		r.limitsSeq, r.limitsConflict = prev.limitsSeq, prev.limitsConflict
 	}
 	if err != nil {
 		if prev != nil {
@@ -874,7 +887,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 	} else if prev != nil && !sameLogin {
 		r.limitsSeq = max(r.limitsSeq, prev.confirmedSeq)
-	} else if sameLogin && !r.limitsChanged && r.limitsProblem != "" {
+	} else if sameLogin && r.limitsConflict == nil && r.limitsProblem != "" {
 		r.limits = prev.limits
 	}
 	if r.failedOnItsOwn() {
@@ -1862,17 +1875,23 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	if err != nil {
 		return account.ID, domain.AgentAccountLimits{}, err
 	}
-	if current.ID != account.ID || current.Home != account.Home {
+	if current.ID != account.ID || current.Home != account.Home || !strings.EqualFold(current.Email, account.Email) {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
 	s.mu.Lock()
 	superseded := s.setupTokenSupersededLocked(account, r)
 	s.mu.Unlock()
-	if superseded || (r != nil && (r.mismatch || r.limitsChanged)) {
+	if superseded || (r != nil && r.mismatch) {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
 	if r == nil {
 		return account.ID, domain.AgentAccountLimits{}, errors.New("account limits are unavailable")
+	}
+	if r.limitsConflict != nil {
+		if !r.identity.SignedIn || (current.Email != "" && !strings.EqualFold(current.Email, r.identity.Email)) {
+			return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
+		}
+		return account.ID, domain.AgentAccountLimits{}, r.limitsConflict
 	}
 	if r.identityErr != "" {
 		return account.ID, domain.AgentAccountLimits{}, errors.Errorf("read account identity: %s", r.identityErr)

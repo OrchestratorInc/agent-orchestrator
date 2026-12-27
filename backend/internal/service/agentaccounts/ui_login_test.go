@@ -229,7 +229,7 @@ func TestSetupTokenReplacement(t *testing.T) {
 		}
 		claude.limitsErr = nil
 	}
-	if late := svc.read(ctx, account); !late.limitsChanged || late.limits != nil || late.knownUnusable() {
+	if late := svc.read(ctx, account); late.limitsConflict == nil || late.limits != nil || late.knownUnusable() {
 		t.Fatalf("late usage after replacement = %+v", late)
 	}
 	if cached := svc.cachedReading(account.ID); cached == nil || cached.limits != nil {
