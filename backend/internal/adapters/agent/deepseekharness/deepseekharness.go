@@ -152,7 +152,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err != nil {
 		return nil, err
 	}
-	argv, err := headlessArgv(binary, cfg.DataDir)
+	argv, err := headlessArgv(ctx, binary, cfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -197,14 +197,17 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	argv, err := headlessArgv(binary, cfg.DataDir)
+	argv, err := headlessArgv(ctx, binary, cfg.DataDir)
 	if err != nil {
 		return nil, false, err
 	}
 	return resolveWindowsShimArgv(append(argv, "--session-id", agentSessionID, task), exec.LookPath), true, nil
 }
 
-func headlessArgv(binary, dataDir string) ([]string, error) {
+func headlessArgv(ctx context.Context, binary, dataDir string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	argv := append(make([]string, 0, 8), binary, "--profile", headlessProfile)
 	if strings.TrimSpace(dataDir) == "" {
 		return argv, nil
