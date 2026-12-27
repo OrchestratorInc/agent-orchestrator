@@ -58,9 +58,10 @@ export function useHarnessPages(selectedAgentId: AgentId | null, onDetailChange?
 	return { layoutRef, detailRef, split, highlightedAgentId, highlight, focusPrimaryAction };
 }
 
-export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages, agentIds, row, selectedAgentId, onOpen, onBack, tabs, tab, onTabChange }: {
+export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages, agentIds, emptyText, row, selectedAgentId, onOpen, onBack, tabs, tab, onTabChange }: {
 	pages: ReturnType<typeof useHarnessPages>;
 	agentIds: readonly Agent[];
+	emptyText?: string;
 	row: (agentId: Agent) => { statusId: string; status?: string; avatarClassName: string | false; muted: boolean; mark?: ReactNode };
 	selectedAgentId: Agent | null;
 	onOpen: (agentId: Agent) => void;
@@ -97,7 +98,7 @@ export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages,
 						{split ? null : <ChevronRight className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" />}
 					</Pressable>;
 				})}
-				{agentIds.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.noResults")}</p> : null}
+				{agentIds.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{emptyText ?? t("settings.harness.noResults")}</p> : null}
 			</div>
 		) : null}
 		{selectedAgentId ? (

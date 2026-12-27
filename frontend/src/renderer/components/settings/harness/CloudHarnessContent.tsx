@@ -178,6 +178,7 @@ function CloudHarnessPages({ agents, connections, focusAgentId, focusHandledRef,
 	return <HarnessPages
 		pages={pages}
 		agentIds={rows}
+		emptyText={listed.length === 0 ? t("settings.harness.cloud.noneOffered") : undefined}
 		row={(agentId) => {
 			const loggedIn = isCloudHarnessConnected(connections, agentId);
 			const onEndpoint = !loggedIn && endpointHarnesses.has(agentId);

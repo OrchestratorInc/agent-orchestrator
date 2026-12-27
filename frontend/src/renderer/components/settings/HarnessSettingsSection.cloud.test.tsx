@@ -186,6 +186,13 @@ describe("Cloud harness tab", () => {
 		expect(document.querySelector('button[data-agent="codex"]')).not.toBeNull();
 	});
 
+	it("says Cloud offers no harnesses, not that a search found none, when its list is empty", async () => {
+		cloudAgentsState.agents = [];
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
+		expect(await screen.findByText("Cloud offers no harnesses for this organization.")).toBeInTheDocument();
+		expect(screen.queryByText("No harnesses match your search.")).toBeNull();
+	});
+
 	it("leaves an open harness on a narrow page when Cloud stops listing it", async () => {
 		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection initialView="cloud" /></TooltipProvider></QueryClientProvider>);
 		fireEvent.click(await screen.findByRole("button", { name: /Codex/ }));

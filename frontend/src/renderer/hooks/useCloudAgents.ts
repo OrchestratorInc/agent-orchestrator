@@ -54,5 +54,6 @@ export function useCloudAgents(orgId: string | undefined): { agents: readonly Cl
 			}
 		},
 	});
-	return { agents: query.data ?? (query.error ? CLOUD_AGENT_PROVIDERS : undefined), error: query.error };
+	if (query.data) return { agents: query.data, error: null };
+	return { agents: query.error ? CLOUD_AGENT_PROVIDERS : undefined, error: query.error };
 }

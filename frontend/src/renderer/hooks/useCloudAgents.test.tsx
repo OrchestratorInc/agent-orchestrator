@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp";
 import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
@@ -20,9 +20,9 @@ function Probe({ onState }: { onState: (state: ReturnType<typeof useCloudAgents>
 	return null;
 }
 
-function run() {
+function run(queryClient = new QueryClient()) {
 	const states: Array<ReturnType<typeof useCloudAgents>> = [];
-	render(<QueryClientProvider client={new QueryClient()}><Probe onState={(state) => states.push(state)} /></QueryClientProvider>);
+	render(<QueryClientProvider client={queryClient}><Probe onState={(state) => states.push(state)} /></QueryClientProvider>);
 	return states;
 }
 
@@ -60,5 +60,18 @@ describe("useCloudAgents", () => {
 		const states = run();
 		await waitFor(() => expect(states.at(-1)?.agents).toEqual(["codex"]), { timeout: 4_000 });
 		expect(states.at(-1)?.error).toBeNull();
+	});
+
+	it("keeps the last list without an error when a refresh fails", async () => {
+		listCloudAgents.mockResolvedValueOnce({ agents: [profile("codex")] }).mockRejectedValueOnce(new CloudCpError("forbidden", { status: 403 }));
+		const queryClient = new QueryClient();
+		const states = run(queryClient);
+		await waitFor(() => expect(states.at(-1)?.agents).toEqual(["codex"]));
+		await act(async () => {
+			await queryClient.refetchQueries({ queryKey: ["cloud-agents"] });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(queryClient.getQueryState(["cloud-agents", "org-1"])?.status).toBe("error");
+		expect(states.at(-1)).toEqual({ agents: ["codex"], error: null });
 	});
 });
