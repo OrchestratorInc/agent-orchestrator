@@ -3822,7 +3822,6 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
-ipcMain.on("app:flushStorage", (event) => event.sender.session.flushStorageData());
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"
@@ -4620,6 +4619,7 @@ onDaemonReady = () => {
 };
 if (daemonStatus.state === "ready") onDaemonReady();
 
+ipcMain.on("app:flushStorage", (event) => event.sender.session.flushStorageData());
 ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: string; defaultPath?: string }) => {
 	const title = typeof input === "string"
 		? input
