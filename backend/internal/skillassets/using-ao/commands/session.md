@@ -279,6 +279,20 @@ ao session answer mer-3 "Postgres"
 
 Terminate a session and move it to the archive, as Archive in the app does. Alias: `archive`.
 
+When the user asks you to archive sessions:
+
+- Do it yourself, once for each session they mean, and say which ones you
+  couldn't. After an error, check `ao session get <id>`, since the session may
+  have ended anyway.
+- Before archiving one that is still working or has an open PR, ask first,
+  unless they clearly included it.
+- On the user's computer, `ao session restore <id>` brings it back, unless it
+  never got a workspace, such as one that failed to start.
+- In Orchestrator Cloud, the user restores it from Archive in the app. Unpushed
+  work is usually kept but not guaranteed, so if a worker may have some, ask it
+  to push and wait for its answer first. If the user's limits on publishing rule
+  that out, tell them the risk and archive it only once they agree.
+
 **Syntax:**
 ```
 ao session kill <id> [flags]
