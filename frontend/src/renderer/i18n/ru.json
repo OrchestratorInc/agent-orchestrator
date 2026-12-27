@@ -8360,6 +8360,7 @@
 	"cloudDesktop.downloadScreenshot": "Скачать снимок экрана",
 	"cloudDesktop.takeControl": "Взять управление",
 	"cloudDesktop.giveBack": "Вернуть",
+	"cloudDesktop.controlWarning": "Агент и его программы могут прочитать всё, что вы здесь вводите, включая пароли. Если нужно войти в аккаунт, используйте тестовый.",
 	"cloudDesktop.startDesktop": "Запустить рабочий стол",
 	"cloudDesktop.retry": "Повторить",
 	"cloudDesktop.idleTitle": "Изолированный облачный рабочий стол",

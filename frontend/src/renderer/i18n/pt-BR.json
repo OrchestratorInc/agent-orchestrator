@@ -8089,6 +8089,7 @@
 	"cloudDesktop.downloadScreenshot": "Baixar captura de tela",
 	"cloudDesktop.takeControl": "Assumir o controle",
 	"cloudDesktop.giveBack": "Devolver",
+	"cloudDesktop.controlWarning": "O agente e os programas dele podem ler o que você digita aqui, inclusive senhas. Se precisar fazer login, use uma conta de teste.",
 	"cloudDesktop.startDesktop": "Iniciar desktop",
 	"cloudDesktop.retry": "Tentar novamente",
 	"cloudDesktop.idleTitle": "Desktop na nuvem isolado",
