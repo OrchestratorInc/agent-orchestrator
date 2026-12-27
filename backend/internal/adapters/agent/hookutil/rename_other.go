@@ -2,6 +2,4 @@
 
 package hookutil
 
-import "os"
-
-func renameWhenFree(from, to string) error { return os.Rename(from, to) }
+func renameHeldFile(_, _ string) (bool, error) { return false, nil }

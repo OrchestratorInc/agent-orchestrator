@@ -12,12 +12,12 @@ import (
 )
 
 // Windows refuses to rename a file another process is briefly reading.
-func renameWhenFree(from, to string) error {
+func renameHeldFile(from, to string) (bool, error) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		err := os.Rename(from, to)
 		if err == nil || !heldOpen(err) || time.Now().After(deadline) {
-			return err
+			return true, err
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

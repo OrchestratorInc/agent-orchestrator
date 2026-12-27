@@ -213,7 +213,10 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return renameWhenFree(tmpName, path)
+	if handled, err := renameHeldFile(tmpName, path); handled {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 // FinalAssistantTextJS is shared by the JavaScript extensions AO installs for
