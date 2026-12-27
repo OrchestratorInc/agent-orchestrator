@@ -290,6 +290,7 @@ vi.mock("./ChatWorkspace", async () => {
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
+					<div data-testid="model-list">{models.map((model) => model.id).join(",")}</div>
 					<div
 						data-testid="chat-agent-input"
 						data-disabled={agentInputDisabled ? "true" : "false"}
@@ -1945,6 +1946,52 @@ describe("SessionChatSurface link routing", () => {
 		expect(screen.getByTestId("config-option-mode")).toHaveTextContent("build,plan");
 	});
 
+	it.each(["binding", "list"])("hides device choices while refreshing a stale local %s", async (read) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const binding = ["agent-accounts", "session", session.id];
+		const key = read === "binding" ? binding : ["agent-accounts"];
+		client.setQueryData(binding, { claude: "a" });
+		const accounts = [{ provider: "claude", id: "a", device: true, default: true, signedIn: true }];
+		client.setQueryData(["agent-accounts"], accounts);
+		await client.invalidateQueries({ queryKey: key, exact: true });
+		client.setQueryData(["agent-models", "claude-code", ""], { models: [{ id: "device-only", label: "Device" }] });
+		conversationState.snapshot = { capabilities: [], harness: "claude-code" };
+		conversationState.models = [{ id: "live", displayName: "Live", default: true }];
+		const pending = Promise.withResolvers<unknown>();
+		const endpoint = read === "binding" ? "/api/v1/agents/accounts/sessions/{sessionId}" : "/api/v1/agents/accounts";
+		getMock.mockImplementation(async (path: string) => path === endpoint ? pending.promise : { data: {} });
+		render(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		await waitFor(() => expect(client.isFetching({ queryKey: key, exact: true })).toBe(1));
+		expect(screen.getByTestId("model-list")).toHaveTextContent(/^live$/);
+		await act(async () => pending.resolve({ data: read === "binding" ? { claude: "a" } : { accounts } }));
+		await waitFor(() => expect(screen.getByTestId("model-list")).toHaveTextContent(/^device-only$/));
+	});
+
+	it("drops a late device fallback after a local chat switches logins and keeps its controller's list", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const device = { provider: "claude", id: "a", device: true, default: true, signedIn: true };
+		const key = ["agent-accounts", "session", session.id];
+		client.setQueryData(["agent-accounts"], [device]);
+		client.setQueryData(key, { claude: "a" });
+		conversationState.snapshot = { capabilities: [], harness: "claude-code" };
+		conversationState.models = [{ id: "live", displayName: "Live", default: true }];
+		const pending = Promise.withResolvers<unknown>();
+		const catalog = vi.fn(() => pending.promise);
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/agents/{agent}/models" ? catalog() : { data: {} });
+		render(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
+		await waitFor(() => expect(catalog).toHaveBeenCalledOnce());
+		await act(async () => {
+			client.setQueryData(["agent-accounts"], [device, { ...device, id: "b", device: false, default: false }]);
+			client.setQueryData(key, { claude: "b" });
+		});
+		await waitFor(() => expect(sideMocks.agentSwitch?.account?.value).toBe("b"));
+		await act(async () => pending.resolve({ data: { agentId: "claude-code", models: [{ id: "device-only", label: "Device" }] } }));
+		await waitFor(() => expect(client.isFetching()).toBe(0));
+		await act(async () => { client.setQueryData(["agent-models", "claude-code", ""], { models: [{ id: "device-only", label: "Device" }] }); });
+		await waitFor(() => expect(screen.getByTestId("model-list")).toHaveTextContent(/^live$/));
+		expect(catalog).toHaveBeenCalledOnce();
+	});
+
 	it("matches Claude's family aliases to the catalog models switched off in Settings", async () => {
 		conversationState.snapshot = { capabilities: ["config_options"], harness: "claude-code" };
 		configState.loaded = true;
@@ -1963,6 +2010,9 @@ describe("SessionChatSurface link routing", () => {
 				: { data: {}, error: undefined, response: { status: 200 } });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 
+		queryClient.setQueryData(["agent-accounts"], [{ id: "cli", provider: "claude", device: true, default: true, signedIn: true }]);
+		queryClient.setQueryData(["agent-accounts", "session", session.id], { claude: "cli" });
+		queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
 		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
 
 		await waitFor(() => expect(screen.getByTestId("config-option-model")).toHaveTextContent("default,sonnet,haiku"));
@@ -1986,6 +2036,9 @@ describe("SessionChatSurface link routing", () => {
 				: { data: {}, error: undefined, response: { status: 200 } });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 
+		queryClient.setQueryData(["agent-accounts"], [{ id: "cli", provider: "claude", device: true, default: true, signedIn: true }]);
+		queryClient.setQueryData(["agent-accounts", "session", session.id], { claude: "cli" });
+		queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
 		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
 
 		await waitFor(() => expect(queryClient.isFetching()).toBe(0));

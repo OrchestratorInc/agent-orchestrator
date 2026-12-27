@@ -558,10 +558,28 @@ describe("steers split a turn", () => {
 	// The early copy of a steer just sent has its own id; keyed by the send's key,
 	// its part keeps its row when the real steer replaces it.
 	it("keys a steer's part by the send's key when it has one", () => {
-		const early = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("optimistic:5", 5.5, { clientMessageId: "mobile-k" })]));
-		const real = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 6, { clientMessageId: "mobile-k" })]));
+		const early = groupConversationByTurn(chat("running", [user("u", 1, "go"), command("ls", 2), steer("optimistic:5", 5.5, { clientMessageId: "mobile-k" })]));
+		const real = groupConversationByTurn(chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 6, { clientMessageId: "mobile-k" })]));
 		expect(early.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:mobile-k"]);
 		expect(real.map((group) => group.key)).toEqual(early.map((group) => group.key));
+	});
+
+	it("clubs consecutive steers with no agent work between them into one segment", () => {
+		const afterWork = groupConversationByTurn(chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 10), steer("s2", 12), steer("s3", 14)]));
+		expect(afterWork.map(ids)).toEqual([["u", "ls"], ["s1", "s2", "s3"]]);
+		expect(afterWork.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:s1"]);
+		expect(afterWork.map((group) => group.turn?.state)).toEqual(["completed", "running"]);
+
+		const beforeWork = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 10), steer("s2", 12)]));
+		expect(beforeWork.map(ids)).toEqual([["u", "s1", "s2"]]);
+		expect(beforeWork.map((group) => group.key)).toEqual(["turn-t"]);
+
+		const settledWithEmptyPlaceholder = groupConversationByTurn(chat("completed", [user("u", 1, "go"), reply("empty", 2, "   "), steer("s1", 10), reply("r1", 12, "Done")]));
+		expect(settledWithEmptyPlaceholder.map(ids)).toEqual([["u", "empty", "s1", "r1"]]);
+		const part = partitionTurnItems(settledWithEmptyPlaceholder[0].items, settledWithEmptyPlaceholder[0].turn)!;
+		expect(part.prompt.map((item) => item.id)).toEqual(["u", "s1"]);
+		expect(part.work).toEqual([]);
+		expect(part.final.map((item) => item.id)).toEqual(["r1"]);
 	});
 
 	it("starts a new segment at each steer the person typed, so it never folds into Worked for", () => {

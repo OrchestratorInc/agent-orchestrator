@@ -96,7 +96,7 @@ func (s *Service) UnlinkAccount(ctx context.Context, accountID string) error {
 		if reference.AccountID != accountID {
 			continue
 		}
-		if _, err := s.removeProviderKey(ctx, name); err != nil {
+		if _, err := s.removeProviderKey(ctx, name, ""); err != nil {
 			return err
 		}
 	}

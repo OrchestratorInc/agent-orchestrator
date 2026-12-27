@@ -36,7 +36,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	...composerStyleRules(t),
 	floating: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: "transparent" },
 	row: { flexDirection: "row", alignItems: "center" },
-	placeholder: { color: t.textFaint, minHeight: COMPOSER_FIELD_HEIGHT, marginLeft: COMPOSER_CORNER_COLUMN - touchTarget },
+	placeholder: { color: t.textTertiary, minHeight: COMPOSER_FIELD_HEIGHT, marginLeft: COMPOSER_CORNER_COLUMN - touchTarget },
 	round: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	inactive: { opacity: stateOpacity.disabled },
 	disc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
