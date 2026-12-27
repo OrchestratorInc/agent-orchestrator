@@ -6623,7 +6623,7 @@ describe("agent browser runtime", () => {
 			// Another page has its own batch, so the shell's count follows it.
 			sent.length = 0;
 			agent.emitConsoleMessage(0, report({ annotate: true, url: "https://other.example/" }));
-			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 0, screenshotCount: 0, hasDraft: false } });
+			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 0, screenshotCount: 0, hasDraft: false, tabId: "a1", pageKey: "https://other.example/", stale: true } });
 			// Late messages about the page it left touch neither this page's count nor its batch.
 			const batch = (url: string) => ({
 				version: 1,
@@ -6640,7 +6640,7 @@ describe("agent browser runtime", () => {
 			// Nor does a discard from a viewer that knows no page yet.
 			sendFromTab("browser:annotation:discard", agent.id, { pageUrl: "" });
 			expect(agent.send).not.toHaveBeenCalled();
-			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: { viewId, count: 1, screenshotCount: 0, hasDraft: false } });
+			expect(sent).toContainEqual({ channel: "browser:annotation:state", payload: expect.objectContaining({ count: 1, pageKey: "https://other.example/" }) });
 			// A person's tab annotates as before, as no remote page.
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 			await invoke("browser:annotation:setMode", { viewId, enabled: true });
@@ -6657,6 +6657,70 @@ describe("agent browser runtime", () => {
 			const submitted = sent.find(({ channel }) => channel === "browser:annotation:submitted");
 			expect(submitted?.payload).not.toHaveProperty("snapshot");
 			expect(capturePage).not.toHaveBeenCalled();
+		});
+
+		const annotateAgentPage = async () => {
+			const host = await openAgent();
+			await host.invoke("browser:selectTab", { viewId: host.viewId, tabId: "a1" });
+			const showPage = (url: string) => host.agent.emitConsoleMessage(0, report({ annotate: true, url }));
+			showPage(pageA);
+			await settle();
+			await host.invoke("browser:annotation:setMode", { viewId: host.viewId, enabled: true });
+			const last = (channel: string) => host.sent.filter((message) => message.channel === channel).at(-1)?.payload as Record<string, unknown> | undefined;
+			const act = (action: string, batch: object) => host.invoke("browser:annotation:action", { viewId: host.viewId, action, ...batch });
+			const actions = () => host.agent.send.mock.calls.filter(([channel]) => channel === "browser:annotation:action");
+			return { ...host, showPage, last, act, actions };
+		};
+		const pageA = "https://a.example/";
+		const pageB = "https://b.example/";
+
+		it.each(["submit", "discard-all"])("only lets the toolbar %s the batch it shows, once every side is on that page", async (action) => {
+			const { showPage, last, act, actions } = await annotateAgentPage();
+			const shown = { tabId: "a1", pageKey: pageA };
+			expect(last("browser:annotation:state")).toMatchObject(shown);
+			expect(last("browser:annotation:state")).not.toHaveProperty("stale");
+			await act(action, shown);
+			expect(actions()).toEqual([["browser:annotation:action", action, { pageUrl: pageA }]]);
+			// The agent moved on: neither the batch it showed nor the one the overlay has yet to load may go.
+			showPage(pageB);
+			expect(last("browser:annotation:state")).toMatchObject({ tabId: "a1", pageKey: pageB, stale: true });
+			await act(action, shown);
+			await act(action, { tabId: "a1", pageKey: pageB });
+			await act(action, { tabId: "t1", pageKey: pageA });
+			await act(action, {});
+			expect(actions()).toHaveLength(1);
+			showPage(pageA);
+			expect(last("browser:annotation:state")).not.toHaveProperty("stale");
+		});
+
+		it("keeps annotating the next page when the last page's submit or cancel arrives late", async () => {
+			const { invoke, invokeFromTab, sendFromTab, agent, viewId, showPage, last, sent } = await annotateAgentPage();
+			sendFromTab("browser:annotation:cancel", agent.id, { reason: "navigation", run: 1 });
+			showPage(pageB);
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			sent.length = 0;
+			await invokeFromTab("browser:annotation:submit", agent.id, { session: submittedAnnotationSession(pageA), run: 1 });
+			expect(last("browser:annotation:submitted")).toMatchObject({ pageKey: pageA, annotating: true, session: submittedAnnotationSession(pageA) });
+			sendFromTab("browser:annotation:cancel", agent.id, { reason: "cancel", run: 1 });
+			expect(last("browser:annotation:canceled")).toBeUndefined();
+			// Still on: a discard leaves the overlay annotating.
+			await invoke("browser:annotation:discard", { viewId });
+			expect(agent.send).toHaveBeenLastCalledWith("browser:annotation:setMode", expect.objectContaining({ enabled: true, run: 2, pageUrl: pageB }));
+			await invokeFromTab("browser:annotation:submit", agent.id, { session: submittedAnnotationSession(pageB), run: 2 });
+			expect(last("browser:annotation:submitted")).not.toHaveProperty("annotating");
+		});
+
+		it("clears a sent batch without stopping annotating that started again on its page", async () => {
+			const { invoke, invokeFromTab, agent, viewId, last } = await annotateAgentPage();
+			await invokeFromTab("browser:annotation:submit", agent.id, { session: submittedAnnotationSession(pageA), run: 1 });
+			const { sessionToken } = last("browser:annotation:submitted") as { sessionToken: string };
+			await invoke("browser:annotation:setMode", { viewId, enabled: true });
+			await invoke("browser:annotation:complete", { viewId, tabId: "a1", pageKey: pageA, sessionToken, success: true });
+			expect(agent.send).toHaveBeenLastCalledWith(
+				"browser:annotation:setMode",
+				expect.objectContaining({ enabled: true, run: 2, session: expect.objectContaining({ annotations: [] }) }),
+			);
+			expect(last("browser:annotation:state")).toMatchObject({ count: 0 });
 		});
 
 		it.each(["t1", "a2"])("stops annotating an agent tab, keeping its comment, when %s comes to the front", async (tabId) => {
@@ -7637,7 +7701,7 @@ describe("browser annotation IPC", () => {
 
 		await invoke("browser:annotation:setMode", { viewId: "1:sess-1", enabled: true });
 
-		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true });
+		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, run: 1 });
 	});
 
 	it("ignores annotation mode changes for views owned by a different renderer", async () => {
@@ -7646,7 +7710,7 @@ describe("browser annotation IPC", () => {
 
 		await invoke("browser:annotation:setMode", { viewId: "2:sess-1", enabled: true });
 
-		expect(webContents.send).not.toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true });
+		expect(webContents.send).not.toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, run: 1 });
 	});
 
 	it("focuses the preview webContents when annotation mode is enabled, so a keypress reaches it without a prior click", async () => {
@@ -7722,7 +7786,7 @@ describe("browser annotation IPC", () => {
 			channel: "browser:annotation:canceled",
 			payload: expect.anything(),
 		});
-		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, session });
+		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, run: 1, session });
 		expect(webContents.focus).toHaveBeenCalledOnce();
 	});
 
@@ -7738,7 +7802,7 @@ describe("browser annotation IPC", () => {
 		webContentsListeners.get("did-stop-loading")?.();
 
 		expect(sent).not.toContainEqual({ channel: "browser:annotation:canceled", payload: expect.anything() });
-		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true });
+		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, run: 1 });
 		expect(webContents.focus).toHaveBeenCalledOnce();
 	});
 
@@ -7755,7 +7819,7 @@ describe("browser annotation IPC", () => {
 		webContentsListeners.get("did-stop-loading")?.();
 
 		expect(sent).not.toContainEqual({ channel: "browser:annotation:canceled", payload: expect.anything() });
-		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, session });
+		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, run: 1, session });
 	});
 
 	it("cancels a draft when a page-driven main-frame navigation targets another document", async () => {
@@ -7828,7 +7892,7 @@ describe("browser annotation IPC", () => {
 		webContentsListeners.get("did-stop-loading")?.();
 
 		expect(sent).not.toContainEqual({ channel: "browser:annotation:canceled", payload: expect.anything() });
-		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, session });
+		expect(webContents.send).toHaveBeenCalledWith("browser:annotation:setMode", { enabled: true, run: 1, session });
 	});
 
 	it("forwards a single-element preview annotation submission to the renderer-owned view", async () => {

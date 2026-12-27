@@ -20,6 +20,7 @@ import {
 import { clearStaleFavicon } from "./favicons";
 import {
   annotationSessionFor,
+  sendAnnotationMode,
   cancelAnnotation,
   isSameAnnotationPage,
   pushAnnotationState,
@@ -237,13 +238,7 @@ export function wireNavEvents(
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     const annotationSession = annotationSessionFor(entry);
-    contents.send("browser:annotation:setMode", {
-      enabled: entry.annotationEnabled,
-      ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
-      ...(annotationSession ? { session: annotationSession } : {}),
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-      ...(entry.annotationDictation ? { dictation: true } : {}),
-    });
+    sendAnnotationMode(entry, annotationSession);
     if (entry.annotationEnabled) contents.focus();
     pushAnnotationState(options, entry, annotationSession);
     recordHistory(contents.getURL(), contents.getTitle(), false);

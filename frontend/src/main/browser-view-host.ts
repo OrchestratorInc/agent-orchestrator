@@ -145,6 +145,7 @@ import {
 import {
   annotationPageKey,
   annotationSessionFor,
+  sendAnnotationMode,
   cancelAnnotation,
   isSameAnnotationPage,
   isValidAnnotationSession,
@@ -681,6 +682,7 @@ export function createBrowserViewHost(
         finalUpdate: true,
       },
       annotationEnabled: false,
+      annotationRun: 0,
       annotationSessions: new Map(),
       documentGeneration: 0,
       navigationGeneration: 0,
@@ -3610,27 +3612,17 @@ export function createBrowserViewHost(
         entry.annotationEnabled = false;
         if (input.theme) entry.annotationTheme = input.theme;
         if (input.dictation !== undefined) entry.annotationDictation = input.dictation === true;
-        const annotationSession = annotationSessionFor(entry);
-        entry.view.webContents.send("browser:annotation:setMode", {
-          enabled: false,
-          ...(annotationSession ? { session: annotationSession } : {}),
-          ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-          ...(entry.annotationDictation ? { dictation: true } : {}),
-        });
+        sendAnnotationMode(entry, annotationSessionFor(entry));
       }
       return;
     }
     active.annotationEnabled = true;
+    active.annotationRun += 1;
     if (input.theme) active.annotationTheme = input.theme;
     if (input.dictation !== undefined) active.annotationDictation = input.dictation === true;
     const annotationSession = annotationSessionFor(active);
-    active.view.webContents.send("browser:annotation:setMode", {
-      enabled: true,
-      ...(remote ? { remote: true, pageUrl: active.remote?.url } : {}),
-      ...(annotationSession ? { session: annotationSession } : {}),
-      ...(active.annotationTheme ? { theme: active.annotationTheme } : {}),
-      ...(active.annotationDictation ? { dictation: true } : {}),
-    });
+    sendAnnotationMode(active, annotationSession);
+    if (remote) pushAnnotationState(options, active, annotationSession);
     active.view.webContents.focus();
   };
 
@@ -3652,6 +3644,10 @@ export function createBrowserViewHost(
   // page can arrive when the tab already shows another.
   const onAnnotatedPage = (entry: BrowserEntry, pageKey: string): boolean =>
     entry.agentTab === undefined || annotationPageKey(entry) === pageKey;
+
+  // A page answers late: annotating may have been turned on again since.
+  const ownsAnnotationMode = (entry: BrowserEntry, payload: { run?: number } | undefined): boolean =>
+    payload?.run === undefined || payload.run === entry.annotationRun;
 
   const forwardAnnotationSubmit = async (
     event: IpcMainInvokeEvent,
@@ -3678,7 +3674,7 @@ export function createBrowserViewHost(
       payload.session,
     );
     await withBrowserOperation(browserSession, async () => {
-      entry.annotationEnabled = false;
+      if (ownsAnnotationMode(entry, payload)) entry.annotationEnabled = false;
       // Captured now, before returning: the preload only tears down the
       // highlight overlay after this handler resolves, so the frame we grab
       // here still has the selection ring(s) on it and not the prompt box
@@ -3700,6 +3696,7 @@ export function createBrowserViewHost(
         sessionToken,
         session: payload.session,
         ...(snapshot ? { snapshot } : {}),
+        ...(activeEntry(browserSession).annotationEnabled ? { annotating: true } : {}),
       };
       shellWebContents.send("browser:annotation:submitted", forwarded);
     });
@@ -3711,8 +3708,11 @@ export function createBrowserViewHost(
   ): void => {
     const entry = tabsByWebContentsId.get(event.sender.id);
     const viewId = entry?.state.viewId;
-    if (!viewId || !entry) return;
+    if (!viewId || !entry || !ownsAnnotationMode(entry, payload)) return;
     entry.annotationEnabled = false;
+    // A tab left behind has nothing to say about the one being annotated.
+    const browserSession = entries.get(viewId);
+    if (browserSession?.tabs.size && activeEntry(browserSession).annotationEnabled) return;
     const forwarded: BrowserAnnotationCancelPayload = {
       viewId,
       reason: payload?.reason ?? "cancel",
@@ -3737,12 +3737,7 @@ export function createBrowserViewHost(
 
   const discardAnnotationSession = (entry: BrowserEntry): void => {
     entry.annotationSessions.delete(annotationPageKey(entry));
-    entry.view.webContents.send("browser:annotation:setMode", {
-      enabled: entry.annotationEnabled,
-      ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-      ...(entry.annotationDictation ? { dictation: true } : {}),
-    });
+    sendAnnotationMode(entry);
     pushAnnotationState(options, entry);
   };
 
@@ -3768,9 +3763,8 @@ export function createBrowserViewHost(
     const stored = entry.annotationSessions.get(input.pageKey);
     if (!stored || stored.token !== input.sessionToken) return;
     if (input.success) entry.annotationSessions.delete(input.pageKey);
-    // Annotating already started again on the agent's next page.
-    if (entry.annotationEnabled && !onAnnotatedPage(entry, input.pageKey)) return;
-    entry.annotationEnabled = false;
+    // Annotating started again meanwhile: only the batch that was sent goes, not the mode.
+    if (entry.annotationEnabled && (!input.success || !onAnnotatedPage(entry, input.pageKey))) return;
     const active = activeEntry(browserSession) === entry;
     // The page keeps its own copy of the batch and only drops it when handed
     // a replacement, so a sent batch is replaced even on a background tab.
@@ -3778,12 +3772,7 @@ export function createBrowserViewHost(
     const pageSession = input.success
       ? createBrowserAnnotationSession(stored.session.page.url, stored.session.page.title)
       : annotationSessionFor(entry);
-    entry.view.webContents.send("browser:annotation:setMode", {
-      enabled: false,
-      ...(pageSession ? { session: pageSession } : {}),
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-      ...(entry.annotationDictation ? { dictation: true } : {}),
-    });
+    sendAnnotationMode(entry, pageSession);
     if (active) pushAnnotationState(options, entry);
   };
 
@@ -3805,7 +3794,14 @@ export function createBrowserViewHost(
     if (!browserSession || !browserSession.tabs.size) return;
     const entry = activeEntry(browserSession);
     if (!entry.annotationEnabled) return;
-    entry.view.webContents.send("browser:annotation:action", input.action);
+    if (entry.agentTab === undefined || (input.action !== "submit" && input.action !== "discard-all")) {
+      entry.view.webContents.send("browser:annotation:action", input.action);
+      return;
+    }
+    // The toolbar, this process and the overlay each learn of the agent's next page in their own time.
+    const pageKey = annotationPageKey(entry);
+    if (input.tabId !== entry.tabId || input.pageKey !== pageKey || entry.annotationPage !== pageKey) return;
+    entry.view.webContents.send("browser:annotation:action", input.action, { pageUrl: pageKey });
   };
 
   registerBrowserIpcHandlers({

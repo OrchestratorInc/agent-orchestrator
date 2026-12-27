@@ -387,7 +387,7 @@ export function parseBrowserFeedback(message: string): BrowserFeedback | null {
 		else if (line.startsWith("Comment: ")) current.comment = line.slice("Comment: ".length).trim();
 		else if (readingChanges && line.startsWith("- ")) current.changes.push(line.slice(2).trim());
 	}
-	return { pageTitle: after("Page: ") || "Untitled page", pageUrl: after("URL: "), items, screenshotCount };
+	return { pageTitle: quotedField(after("Page: ")) || "Untitled page", pageUrl: after("URL: "), items, screenshotCount };
 }
 
 function readUserAction(text: string): Automation | null {

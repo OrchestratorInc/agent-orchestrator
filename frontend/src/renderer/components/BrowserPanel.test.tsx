@@ -69,7 +69,7 @@ const hookState = vi.hoisted(() => ({
 	setAnnotationMode: vi.fn(),
 	annotationAction: vi.fn(),
 	annotationMode: false,
-	annotationState: { count: 0, screenshotCount: 0, hasDraft: false },
+	annotationState: { count: 0, screenshotCount: 0, hasDraft: false } as { count: number; screenshotCount: number; hasDraft: boolean; stale?: true },
 	runtimeState: { connected: true, connecting: false, rejected: false } as BrowserRuntimeState | null,
 	tabs: [
 		{ id: "t1", url: "", title: "", active: true },
@@ -168,6 +168,7 @@ it("keeps a dragged browser tab inside the current tab strip bounds", () => {
 	expect(constrain(760, 1060, -300)).toMatchObject({ x: 110, y: 0 });
 });
 
+let annotationCount = 0;
 function annotationPayload(
 	body: string,
 	options: { selector?: string; tag?: string; width?: number; height?: number } = {},
@@ -187,7 +188,7 @@ function annotationPayload(
 			page: { url: "http://localhost:5173/", title: "Preview" },
 			annotations: [
 				{
-					id: "annotation-1",
+					id: `annotation-${(annotationCount += 1)}`,
 					number: 1,
 					kind: "comment",
 					body,
@@ -1880,6 +1881,15 @@ describe("BrowserPanel", () => {
 		expect(hookState.annotationAction).toHaveBeenCalledWith("discard-all");
 	});
 
+	it("offers neither Send nor Discard while the agent's page and the overlay disagree on the batch", () => {
+		hookState.navState = { ...hookState.navState, url: "https://example.test/docs" };
+		hookState.annotationMode = true;
+		hookState.annotationState = { count: 2, screenshotCount: 0, hasDraft: false, stale: true };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		expect(screen.getByRole("button", { name: "Send annotations" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Discard all comments" })).toBeDisabled();
+	});
+
 	it("renders the empty annotation placeholder text in the annotation context area", async () => {
 		hookState.navState = { ...hookState.navState, url: "https://example.test/docs" };
 		hookState.annotationMode = true;
@@ -2303,9 +2313,10 @@ describe("BrowserPanel", () => {
 	it("replaces a failed batch that is submitted again", async () => {
 		postMock.mockResolvedValueOnce({ error: { message: "Away." } }).mockResolvedValue({ data: {} });
 		const { result } = renderHook(() => useBrowserAnnotationQueue({ sessionId: "sess-1", navUrl: "http://localhost:5173/" }));
-		act(() => result.current.enqueue(annotationPayload("Make it blue.")));
+		const payload = annotationPayload("Make it blue.");
+		act(() => result.current.enqueue(payload));
 		await waitFor(() => expect(result.current.status).toBe("error"));
-		act(() => result.current.enqueue({ ...annotationPayload("Make it blue."), sessionToken: "again" }));
+		act(() => result.current.enqueue({ ...payload, sessionToken: "again" }));
 		await waitFor(() => expect(result.current.status).toBe("sent"));
 		expect(postMock).toHaveBeenCalledTimes(2);
 	});
@@ -2326,6 +2337,33 @@ describe("BrowserPanel", () => {
 		const calls = sendSessionMessage.mock.calls;
 		expect(calls).toHaveLength(3);
 		expect(calls[2]).toEqual(calls[1]);
+	});
+
+	it.each([false, true])("sends only what is new of a failed Cloud batch submitted again with another comment (queue reset: %s)", async (reset) => {
+		const sendSessionMessage = vi.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Cloud is away.")).mockResolvedValue({});
+		const cloud = { client: { sendSessionMessage }, baseUrl: "https://cloud.test", orgId: "org-1", attachments: false };
+		const { result, rerender } = renderHook(({ navUrl }) => useBrowserAnnotationQueue({ sessionId: "sess-1", cloud, navUrl }), {
+			initialProps: { navUrl: "https://agent.example/" },
+		});
+		const words = Array.from({ length: 1_500 }, (_, index) => `w${index}`);
+		const payload = annotationPayload(words.join(" "));
+		act(() => result.current.enqueue(payload));
+		await waitFor(() => expect(result.current.status).toBe("error"));
+		if (reset) {
+			rerender({ navUrl: "" });
+			rerender({ navUrl: "https://agent.example/" });
+		}
+		const annotations = [...payload.session.annotations, ...annotationPayload("One more thing.").session.annotations];
+		act(() => result.current.enqueue({ ...payload, sessionToken: "again", session: { ...payload.session, annotations } }));
+		await waitFor(() => expect(result.current.status).toBe("sent"));
+
+		const calls = sendSessionMessage.mock.calls;
+		expect(calls[2]).toEqual(calls[1]);
+		// Every word once and in order: the untried rest goes on where the tried message ended.
+		const comments = [calls[0], ...calls.slice(2)].flatMap((call) => [...(call[2].text as string).matchAll(/^Comment: (.*)$/gm)].map(([, comment]) => comment));
+		expect(comments.length).toBeGreaterThan(3);
+		expect(comments.join(" ")).toBe(`${words.join(" ")} One more thing.`);
+		expect(new Set(calls.map((call) => call[3].idempotencyKey)).size).toBe(calls.length - 1);
 	});
 
 	it("sends a Cloud session's annotations without the picture where the control plane takes no files", async () => {

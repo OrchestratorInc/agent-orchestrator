@@ -525,6 +525,10 @@ export type BrowserEntry = {
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
+  // Counts the times annotating was turned on here.
+  annotationRun: number;
+  // The page (annotationPageKey) the overlay was last turned on for.
+  annotationPage?: string;
   annotationSessions: Map<
     string,
     { session: BrowserAnnotationSession; token: string }

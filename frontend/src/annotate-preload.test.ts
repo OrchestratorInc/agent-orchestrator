@@ -1336,6 +1336,59 @@ describe("annotation on an agent tab's viewer", () => {
 		expect(document.querySelector("[data-ao-annotation-root]")).toBeNull();
 	});
 
+	it("leaves the batch alone when the toolbar's action was meant for another page", async () => {
+		electronMocks.listeners.get("browser:annotation:action")!({}, "discard-all");
+		await saveComment();
+		const act = (action: string, pageUrl: string) => electronMocks.listeners.get("browser:annotation:action")!({}, action, { pageUrl });
+		electronMocks.send.mockClear();
+		electronMocks.invoke.mockClear();
+		act("discard-all", "https://left.example/");
+		act("submit", "https://left.example/");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(electronMocks.send).not.toHaveBeenCalledWith("browser:annotation:discard", expect.anything());
+		expect(electronMocks.invoke).not.toHaveBeenCalled();
+		act("discard-all", page.url);
+		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:discard", expect.objectContaining({ pageUrl: page.url }));
+	});
+
+	it("says which run of annotating a submit or cancel ends", async () => {
+		const mode = (run: number) => electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, run });
+		electronMocks.listeners.get("browser:annotation:action")!({}, "discard-all");
+		mode(7);
+		await saveComment();
+		electronMocks.invoke.mockClear();
+		// Turned on again while the submit is still on its way.
+		let arrive = (): void => undefined;
+		electronMocks.invoke.mockImplementationOnce(() => new Promise<void>((resolve) => { arrive = () => resolve(); }));
+		electronMocks.listeners.get("browser:annotation:action")!({}, "submit");
+		await vi.waitFor(() => expect(electronMocks.invoke).toHaveBeenCalledWith("browser:annotation:submit", expect.objectContaining({ run: 7 })));
+		mode(8);
+		arrive();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(overlayRoot()).not.toBeNull();
+		electronMocks.send.mockClear();
+		fromViewer({ aoAnnotatePage: { url: "https://next.example/", title: "Next" } });
+		expect(electronMocks.send).toHaveBeenCalledWith("browser:annotation:cancel", { reason: "navigation", run: 8 });
+	});
+
+	it("asks for more elements than a viewer finds at once in groups, and marks them all", async () => {
+		electronMocks.listeners.get("browser:annotation:action")!({}, "discard-all");
+		await saveComment();
+		const [saved] = latestSession().annotations;
+		const annotations = Array.from({ length: 70 }, (_, index) => ({
+			...saved!,
+			id: `many-${index}`,
+			number: index + 1,
+			target: { ...saved!.target, context: { ...saved!.target.context, selector: `#item-${index}`, locator: `[["#item-${index}"]]` } },
+		}));
+		setRemoteMode(false);
+		requests = [];
+		electronMocks.listeners.get("browser:annotation:setMode")!({}, { enabled: true, remote: true, session: { ...latestSession(), annotations } });
+		await vi.waitFor(() => expect(overlayRoot().querySelectorAll(".marker")).toHaveLength(70));
+		const groups = asked("locate").map(({ selectors }) => (selectors as string[]).length);
+		expect(groups.slice(0, 2)).toEqual([64, 6]);
+	});
+
 	it("drops a pick asked for before annotating was turned off and on again", async () => {
 		const canvas = document.getElementById("c")!;
 		canvas.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 130, clientY: 215 }));

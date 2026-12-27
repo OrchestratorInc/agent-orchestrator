@@ -82,6 +82,20 @@ export function cancelAnnotation(
   });
 }
 
+/** Tells the tab's overlay whether it is annotating, and with which batch. */
+export function sendAnnotationMode(entry: BrowserEntry, session?: BrowserAnnotationSession): void {
+  const enabled = entry.annotationEnabled;
+  if (enabled) entry.annotationPage = annotationPageKey(entry);
+  entry.view.webContents.send("browser:annotation:setMode", {
+    enabled,
+    ...(enabled ? { run: entry.annotationRun } : {}),
+    ...(entry.agentTab !== undefined ? { remote: true, pageUrl: entry.remote?.url } : {}),
+    ...(session ? { session } : {}),
+    ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+    ...(entry.annotationDictation ? { dictation: true } : {}),
+  });
+}
+
 // An agent tab's key keeps the hash: its page may route by it, and nothing
 // here sees the page's elements change.
 export function annotationPageKey(entry: BrowserEntry, url = annotationPageUrl(entry)): string {
@@ -123,11 +137,14 @@ export function pushAnnotationState(
   entry: BrowserEntry,
   annotationSession = annotationSessionFor(entry),
 ): void {
+  const pageKey = annotationPageKey(entry);
   const payload: BrowserAnnotationStatePayload = {
     viewId: entry.state.viewId,
     count: annotationSession?.annotations.length ?? 0,
     screenshotCount: annotationSession?.screenshots.length ?? 0,
     hasDraft: Boolean(annotationSession?.draft),
+    ...(entry.agentTab !== undefined ? { tabId: entry.tabId, pageKey } : {}),
+    ...(entry.agentTab !== undefined && entry.annotationEnabled && entry.annotationPage !== pageKey ? { stale: true } : {}),
   };
   shellContents(options).send("browser:annotation:state", payload);
 }

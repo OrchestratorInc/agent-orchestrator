@@ -49,6 +49,8 @@ let composerAnchorRect: AnnotationRectLike | null = null;
 type AdjustmentLockName = "ratio" | "paddingHorizontal" | "paddingVertical" | "marginHorizontal" | "marginVertical";
 const emptyAdjustmentLocks = () => ({ ratio: false, paddingHorizontal: false, paddingVertical: false, marginHorizontal: false, marginVertical: false, ratioValue: 0 });
 let adjustmentLocks = emptyAdjustmentLocks();
+/** Main's number for the current run of annotating, sent back with what ends it. */
+let modeRun: number | undefined;
 let nextLocalId = 0;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 /** Whether the composer may dictate (macOS only), as the shell last said. */
@@ -182,18 +184,19 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 	if (input?.theme) theme = input.theme;
 	dictationAllowed = input?.dictation === true;
 	const nextEnabled = Boolean(input?.enabled);
+	if (nextEnabled) modeRun = input.run;
 	// Only a viewer that answers the overlay is annotated remotely; main checks
 	// its report before turning annotation on.
 	if (nextEnabled) remote = input?.remote === true && document.documentElement?.dataset.aoAnnotate === "1";
 	if (nextEnabled && input?.remote === true && !remote) {
-		ipcRenderer.send("browser:annotation:cancel", { reason: "cancel" });
+		ipcRenderer.send("browser:annotation:cancel", { reason: "cancel", run: modeRun });
 		return;
 	}
 	const mainPage = nextEnabled && remote ? (input?.pageUrl ?? null) : null;
 	// Main has yet to hear of this page, so it could not hand over its saved batch.
 	if (mainPage !== null && remotePage.url !== "" && !samePage(mainPage, remotePage.url)) {
 		if (enabled) setEnabled(false, "navigation");
-		else ipcRenderer.send("browser:annotation:cancel", { reason: "navigation" });
+		else ipcRenderer.send("browser:annotation:cancel", { reason: "navigation", run: modeRun });
 		return;
 	}
 	heldPageUrl = mainPage;
@@ -215,8 +218,10 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 	setEnabled(nextEnabled, "disabled");
 });
 
-ipcRenderer.on("browser:annotation:action", (_event, action: string) => {
+ipcRenderer.on("browser:annotation:action", (_event, action: string, batch?: { pageUrl: string }) => {
 	if (!enabled) return;
+	// The person chose this for the batch the toolbar showed, which may not be the one here.
+	if (batch && !samePage(batch.pageUrl, (heldSession ?? session).page.url)) return;
 	if (action === "capture") void captureScreenshot();
 	else if (action === "preview-original") setOriginalPreview(true);
 	else if (action === "restore-preview") setOriginalPreview(false);
@@ -265,7 +270,7 @@ function setEnabled(next: boolean, reason: BrowserAnnotationCancelReason): void 
 	} else {
 		removeListeners();
 		cleanupOverlay();
-		if (reason !== "disabled") ipcRenderer.send("browser:annotation:cancel", { reason });
+		if (reason !== "disabled") ipcRenderer.send("browser:annotation:cancel", { reason, run: modeRun });
 	}
 }
 
@@ -428,11 +433,12 @@ async function submitBatch(): Promise<void> {
 	// The agent's page can move during these waits and annotating start again there.
 	const batch = session;
 	const run = remoteRun;
+	const mode = modeRun;
 	root.querySelectorAll<HTMLElement>(".chrome").forEach((item) => { item.hidden = true; });
 	await waitForPaint();
 	if (batch === discardedSession) return;
-	await ipcRenderer.invoke("browser:annotation:submit", { session: batch });
-	if (run === remoteRun) setEnabled(false, "disabled");
+	await ipcRenderer.invoke("browser:annotation:submit", { session: batch, run: mode });
+	if (run === remoteRun && mode === modeRun) setEnabled(false, "disabled");
 }
 
 async function captureScreenshot(): Promise<void> {
@@ -2025,6 +2031,8 @@ let hoverNext: { x: number; y: number } | null = null;
 let hoverAt: { x: number; y: number } | null = null;
 let hoverStale = false;
 const MAX_REMOTE_LOCATOR = 4_096;
+/** The most elements a viewer finds for one question. */
+const MAX_REMOTE_LOCATE = 64;
 let relocateTimer: ReturnType<typeof setInterval> | null = null;
 let relocateSoon: ReturnType<typeof setTimeout> | null = null;
 const REMOTE_PRESS_EVENTS = ["pointerdown", "pointerup", "mousedown", "mouseup", "dblclick", "auxclick", "contextmenu"] as const;
@@ -2090,7 +2098,7 @@ function startRemotePage(): void {
 	else if (!samePage(session.page.url, remotePage.url)) session = createBrowserAnnotationSession(pageUrl(), pageTitle());
 	sanitizeSessionAdjustments();
 	renderAll();
-	void relocate();
+	relocate();
 }
 
 function remoteRect(value: unknown): RemoteRect | null {
@@ -2184,13 +2192,18 @@ async function pickRemote(x: number, y: number): Promise<void> {
 }
 
 /** Moves the stand-ins of annotated elements to where the agent's page has them now. */
-async function relocate(): Promise<void> {
+function relocate(): void {
 	if (!enabled || !remote) return;
 	const targets = [...session.annotations.map((item) => item.target), ...(session.draft ? [session.draft.target] : [])];
 	const selectors = [...new Set(targets.map((target) => remoteLocator(target.context)))].filter((locator) => locator !== "");
 	if (selectors.length === 0) return;
-	const run = remoteRun;
 	const asked = ++relocateAsked;
+	for (let start = 0; start < selectors.length; start += MAX_REMOTE_LOCATE)
+		void relocateSome(selectors.slice(start, start + MAX_REMOTE_LOCATE), asked);
+}
+
+async function relocateSome(selectors: string[], asked: number): Promise<void> {
+	const run = remoteRun;
 	const reply = await askViewer({ aoAnnotate: "locate", selectors });
 	const rects: unknown = reply?.rects;
 	if (run !== remoteRun || asked < relocateUsed || !enabled || !remote || !Array.isArray(rects)) return;
@@ -2224,7 +2237,7 @@ function scheduleRelocate(): void {
 	relocateSoon = setTimeout(() => {
 		relocateSoon = null;
 		if (hoverAt && !session.draft) hoverRemote(hoverAt.x, hoverAt.y);
-		void relocate();
+		relocate();
 	}, 120);
 }
 
@@ -2234,7 +2247,7 @@ function checkRemote(): void {
 		hoverStale = false;
 		hoverRemote(hoverAt.x, hoverAt.y);
 	}
-	void relocate();
+	relocate();
 }
 
 // While annotating, presses are picks and nothing typed or dropped reaches the
@@ -2261,7 +2274,7 @@ function installRemoteListeners(): void {
 	document.addEventListener("wheel", scheduleRelocate, { capture: true, passive: true });
 	window.addEventListener("resize", scheduleRelocate, true);
 	if (!relocateTimer) relocateTimer = setInterval(checkRemote, 800);
-	void relocate();
+	relocate();
 }
 
 function removeRemoteListeners(): void {
