@@ -163,7 +163,8 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 			t.Fatal(err)
 		}
 		if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-"+n, domain.ConversationActivity{
-			ID: "card-" + n, Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, Summary: "Merge now?", ProviderItemID: "card-" + n,
+			ID: "card-" + n, Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, Summary: "Merge now?",
+			Detail: json.RawMessage(`{"message":"PR #12 is green.","schema":{"options":[{"const":"Wait"}]}}`), ProviderItemID: "card-" + n,
 		}, at); err != nil {
 			t.Fatal(err)
 		}
@@ -177,6 +178,16 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	open("6")
 	say("6", "Should I merge now?")
 	expect("reply repeating an open question card", "Nothing new since the merge.")
+	if card, err := s.OpenQuestionText(ctx, "turn-wake-6"); err != nil || card != "Merge now? PR #12 is green. Wait" {
+		t.Fatalf("open card = %q, %v; want its question, context and options", card, err)
+	}
+	if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-6", domain.ConversationActivity{
+		ID: "steer-6", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "Status?", ProviderItemID: "steer-6",
+		Detail: json.RawMessage(`{"event":"steer","origin":"automation","authoredByUser":true,"senderSessionId":"bot-2"}`),
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("the user's message, sent through a session, joined it", "Should I merge now?")
 	if err := s.SettleTurn(ctx, conversation.ID, "provider-wake-6", domain.TurnStateCompleted, "", at); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +200,7 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 		t.Fatal(err)
 	}
 	say("7", "[n")
-	expect("start of a tag", "Nothing new since the merge.")
+	expect("start of a tag", "Should I merge now?")
 	say("7", "ote] All green.")
 	expect("bracketed text that is no tag", "[note] All green.")
 }

@@ -53,7 +53,7 @@ type OutcomeStore interface {
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	WakeTurnReply(ctx context.Context, turnID string) (domain.TurnState, string, error)
 	WakeTurnUser(ctx context.Context, turnID string) (endedIn string, joined bool, said []string, err error)
-	TurnLeftQuestionOpen(ctx context.Context, turnID string) (bool, error)
+	OpenQuestionText(ctx context.Context, turnID string) (string, error)
 	PutOrchestratorOpenWake(ctx context.Context, key string, session domain.SessionID, data string, openedAt time.Time) error
 	DeleteOrchestratorOpenWake(ctx context.Context, key string) error
 	ListOrchestratorOpenWakes(ctx context.Context) ([]string, error)
@@ -135,8 +135,8 @@ type openWake struct {
 	userJoined bool
 	// answeredUser marks one that then wrote the user a reply.
 	answeredUser bool
-	// questionOpen marks one that ended with its question card still unanswered.
-	questionOpen bool
+	// openQuestion is what the question card it left unanswered says.
+	openQuestion string
 }
 
 type heldTell struct {
@@ -546,6 +546,10 @@ func (o *Outcomes) tell(ctx context.Context, wake openWake, message string, res 
 	project, _, err := o.d.Store.GetProject(ctx, string(wake.ProjectID))
 	if err != nil {
 		return err
+	}
+	if wake.TriggerKind == domain.WakeTriggerSubagent {
+		// The orchestrator started that work itself, usually to answer the user, and a pause does not stop it.
+		return o.sendTell(ctx, wake, message)
 	}
 	now := o.d.Now().UTC()
 	paused := project.Config.Paused
@@ -1181,16 +1185,20 @@ func (o *Outcomes) endUnclaimed(ctx context.Context, now time.Time) error {
 }
 
 func (o *Outcomes) endUnclaimedReply(ctx context.Context, r unclaimedReply) error {
-	outcome := "dropped"
+	on, err := o.digestOn(ctx, r.wake.ProjectID)
+	if err != nil {
+		return err
+	}
+	outcome, tells := "dropped", !on || domain.MentionsQuestion(r.line)
 	switch {
 	case r.line == "":
 		outcome = "silent"
-	case domain.MentionsQuestion(r.line) && r.byUser:
+	case tells && r.byUser:
 		outcome = "told"
 		if err := o.sendTell(ctx, r.wake, r.line); err != nil {
 			return err
 		}
-	case domain.MentionsQuestion(r.line):
+	case tells:
 		res := wakeResult{Outcome: domain.WakeOutcomeTell}
 		if err := o.tell(ctx, r.wake, r.line, &res); err != nil {
 			return err
@@ -1293,7 +1301,7 @@ func (o *Outcomes) readUser(ctx context.Context, w *openWake) error {
 		tag, _ := splitTag(text)
 		return tag != DigestMarker && tag != orchestratorv2.SilentTag
 	})
-	w.questionOpen, err = o.d.Store.TurnLeftQuestionOpen(ctx, endedIn)
+	w.openQuestion, err = o.d.Store.OpenQuestionText(ctx, endedIn)
 	return err
 }
 
@@ -1318,18 +1326,21 @@ const DigestMarker = orchestratorv2.DigestMarker
 
 // endWake applies how a wake ended: the orchestrator's final reply is told to the user, a reply starting with
 // DigestMarker becomes a digest line (told now while the user's digest is off), and no reply keeps the wake silent.
-// Another tag that opens it is applied and removed; text that follows a question card left unanswered repeats it, so
-// it is told only when tagged NowTag. A tell's guardrails still apply: it is held while the user is writing, and digested, or held with the digest
-// off, while paused. reason is logged with a tell.
+// Another tag that opens it is applied and removed; text that only repeats a question card left unanswered is not
+// told, and a silent one is when the user's message joined the wake and got no other answer. A tell's guardrails
+// still apply: it is held while the user is writing, and digested, or held with the digest off, while paused.
+// reason is logged with a tell.
 func (o *Outcomes) endWake(ctx context.Context, w openWake, reply, reason string) (wakeResult, error) {
 	res := wakeResult{Outcome: domain.WakeOutcomeSilent, Reason: "ended with no reply", DowngradedBy: domain.WakeDowngradeNone}
 	tag, text := splitTag(reply)
 	switch {
+	case tag == orchestratorv2.SilentTag && w.userJoined && !w.answeredUser && text != "":
+		return o.endUserWake(ctx, w, text, true)
 	case tag == orchestratorv2.SilentTag:
 		res.Reason = strings.TrimSpace(tag + " " + text)
 		o.log(w, res)
 		return res, nil
-	case w.questionOpen && !w.userJoined && (tag == "" || tag == orchestratorv2.AskTag) && text != "":
+	case !w.userJoined && (tag == "" || tag == orchestratorv2.AskTag) && repeatsCard(text, w.openQuestion):
 		res.Reason = "its question card is still open"
 		o.log(w, res)
 		return res, nil
@@ -1408,7 +1419,28 @@ func splitTag(reply string) (tag, text string) {
 	if at == nil {
 		return "", strings.TrimSpace(reply)
 	}
+	if link := strings.HasPrefix(reply[at[3]:], "("); link {
+		return "", strings.TrimSpace(reply)
+	}
 	return strings.ToLower(reply[at[2]:at[3]]), strings.TrimSpace(reply[at[1]:])
+}
+
+var (
+	replyWord = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	// fillerWords say nothing a question card does not.
+	fillerWords = strings.Fields("a an and are as be can could did do does for have i if in is it like me my of on or please shall should so that the this to us want we what when which will with would you your " +
+		"above answer asked card question still waiting")
+)
+
+// repeatsCard reports whether text says nothing an open question card does not already say.
+func repeatsCard(text, card string) bool {
+	if text == "" || card == "" {
+		return false
+	}
+	known := append(replyWord.FindAllString(strings.ToLower(card), -1), fillerWords...)
+	return !slices.ContainsFunc(replyWord.FindAllString(strings.ToLower(text), -1), func(word string) bool {
+		return !slices.Contains(known, word)
+	})
 }
 
 // digestLine reports a reply that starts with DigestMarker and the text after it.

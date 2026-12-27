@@ -1,7 +1,7 @@
 const TAGS = ["[now]", "[ask]", "[digest]", "[silent]"];
 const HIDDEN_TAGS = ["[digest]", "[silent]"];
 const LEADING_MARKS = /^[\s*_>#~`-]+/;
-const LEADING_TAG = /^[\s*_>#~`-]*\[(?:now|ask|digest|silent)\][*_~`]*\s*/i;
+const LEADING_TAG = /^[\s*_>#~`-]*\[(?:now|ask|digest|silent)\](?!\()[*_~`]*\s*/i;
 /** What ask_user returns when the user has not answered in time (backend/pkg/askuser). */
 const UNANSWERED = "The user has not answered yet.";
 
@@ -9,8 +9,9 @@ type Item = { kind: string; sequence: number; activityKind?: string; status?: st
 
 /** Whether the chat hides a reply for its tag. While it streams, a start that may still become a tag counts too. */
 export function opensWithHiddenTag(text: string, streaming = false): boolean {
-	const lead = text.replace(LEADING_MARKS, "").slice(0, HIDDEN_TAGS[0]!.length).toLowerCase();
-	return HIDDEN_TAGS.includes(lead) || (streaming && lead !== "" && TAGS.some((tag) => tag.startsWith(lead)));
+	const said = text.replace(LEADING_MARKS, "");
+	const lead = said.slice(0, HIDDEN_TAGS[0]!.length).toLowerCase();
+	return (HIDDEN_TAGS.includes(lead) && said[lead.length] !== "(") || (streaming && lead !== "" && TAGS.some((tag) => tag.startsWith(lead)));
 }
 
 export function withoutWakeTag(text: string): string {

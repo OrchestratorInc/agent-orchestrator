@@ -95,8 +95,8 @@ Nothing held is lost:
   of each, followed by the details.
 - What you write on a background wake becomes a line in the user's digest when the
   digest is on. When it is off, it waits and is sent after the unpause, `[digest]`
-  text included. Answers to the user's own messages are never held: give them
-  right away.
+  text included. Answers to the user's own messages, and what your own subagents
+  found, are never held: give them right away.
 
 ```
 ao orchestrator pause <id> [--json]

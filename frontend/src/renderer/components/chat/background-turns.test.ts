@@ -122,6 +122,7 @@ describe("a wake's reply tags", () => {
 	it("never show, and silent hides the reply", () => {
 		expect(withoutWakeTag("**[Now]** Ready.")).toBe("Ready.");
 		expect(withoutWakeTag("See [now] below.")).toBe("See [now] below.");
+		expect(withoutWakeTag("[now](https://x.dev) is live.")).toBe("[now](https://x.dev) is live.");
 		expect(opensWithHiddenTag("[silent] Still running.")).toBe(true);
 		expect(opensWithHiddenTag("[now] Ready.")).toBe(false);
 		expect(shown([lead("wake"), answer("The user answered:\n- Merge now? Yes"), card, say("r", 4, "[now] Merged."), told("Merged.")])).toEqual(["wake-lead", "ask", "card", "Merged."]);
