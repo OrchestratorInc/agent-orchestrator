@@ -15,6 +15,8 @@ import { chatImageFileName } from "./chat-image-ipc";
 import { isCloudArtifactUrl, requestCloudArtifact, writeArtifactBody } from "./cloud-artifact-ipc";
 import { ExpectedIpcError } from "./main-error-capture";
 import { markDownloaded } from "./quarantine";
+import { ARTIFACT_SAVE_ERRORS } from "../shared/artifact-save-errors";
+import { EXTENSION_BY_MIME } from "../shared/chat-image";
 import { fetchWithIdleTimeout } from "../shared/limited-body";
 
 export type ArtifactMediaIpcDeps = {
@@ -58,7 +60,9 @@ function artifactOpener(session: Pick<Session, "fetch">, url: string, deps: Pick
 		(source, options) => session.fetch(source, { ...options, signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal }),
 		target,
 		{ ...init, cache: "no-store" },
-	);
+	).catch((error: unknown) => {
+		throw new ExpectedIpcError(ARTIFACT_SAVE_ERRORS.interrupted, { cause: error });
+	});
 	if (controlPlaneUrl && isCloudArtifactUrl(url) && new URL(url).origin === URL.parse(controlPlaneUrl)?.origin) return (signal) => requestCloudArtifact(request(signal), url);
 	if (!isSessionFileUrl(url, deps.apiBases())) return undefined;
 	return async (signal) => {
@@ -86,6 +90,12 @@ function isFileSystemError(error: unknown): boolean {
 	return error instanceof Error && "syscall" in error;
 }
 
+/** The name to offer for a file that has none of its own. */
+function unnamedMedia(response: Response): string {
+	const type = (response.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
+	return type.startsWith("video/") ? "video.mp4" : `image.${EXTENSION_BY_MIME[type] ?? "png"}`;
+}
+
 /** Writes the body to partial, refusing one that ends before the length its host declared. */
 async function writeWhole(response: Response, partial: string, signal: AbortSignal): Promise<void> {
 	const declared = response.headers.has("content-encoding") ? 0 : Number(response.headers.get("content-length"));
@@ -93,16 +103,16 @@ async function writeWhole(response: Response, partial: string, signal: AbortSign
 		await writeArtifactBody(response, partial, { signal });
 	} catch (error) {
 		if (isFileSystemError(error) || (error instanceof Error && "code" in error && error.code === "CLOUD_ARTIFACT_NO_SPACE")) throw error;
-		throw new ExpectedIpcError("The file stopped downloading before it was complete", { cause: error });
+		throw new ExpectedIpcError(ARTIFACT_SAVE_ERRORS.interrupted, { cause: error });
 	}
-	if (declared > 0 && (await fs.stat(partial)).size !== declared) throw new ExpectedIpcError("The file stopped downloading before it was complete");
+	if (declared > 0 && (await fs.stat(partial)).size !== declared) throw new ExpectedIpcError(ARTIFACT_SAVE_ERRORS.interrupted);
 }
 
 /** Registers the save; returns a function that drops unfinished saves, for when the app quits. */
 export function registerArtifactMediaIpc(deps: ArtifactMediaIpcDeps): () => void {
 	const mark = deps.markDownloaded ?? ((filePath: string, appName: string) => markDownloaded(filePath, appName));
 	const quitting = new AbortController();
-	const partials = new Set<string>();
+	const partials = new Map<string, string>(); // by the file each will replace
 
 	/** True once saved, false when the person cancels, null for a URL this does not read. */
 	deps.ipcMain.handle("artifactMedia:save", async (event, input: { url: string; name: string }): Promise<boolean | null> => {
@@ -110,15 +120,25 @@ export function registerArtifactMediaIpc(deps: ArtifactMediaIpcDeps): () => void
 		const open = artifactOpener(event.sender.session, String(input.url), deps, await deps.cloudControlPlaneUrl());
 		if (!open) return null;
 		// Asked once before the dialog, so an expired link or a missing file is said first.
-		await withArtifact(open, quitting.signal, () => undefined);
+		const offered = await withArtifact(open, quitting.signal, (response) => ({
+			etag: response.headers.get("etag"),
+			name: String(input.name) || unnamedMedia(response),
+		}));
 		const result = await deps.dialog.showSaveDialog({
-			defaultPath: path.join(deps.downloadsDirectory(), chatImageFileName(String(input.name))),
+			defaultPath: path.join(deps.downloadsDirectory(), chatImageFileName(offered.name)),
 		});
 		if (result.canceled || !result.filePath) return false;
+		if (partials.has(result.filePath)) throw new ExpectedIpcError(ARTIFACT_SAVE_ERRORS.busy);
 		const partial = path.join(path.dirname(result.filePath), `.${randomUUID()}.part`);
-		partials.add(partial);
+		partials.set(result.filePath, partial);
 		try {
-			await withArtifact(open, quitting.signal, (response) => writeWhole(response, partial, quitting.signal));
+			// A replaced file keeps who may read it, from the first byte.
+			const mode = await fs.stat(result.filePath).then((stats) => stats.mode & 0o777, () => undefined);
+			await fs.writeFile(partial, "", { mode });
+			await withArtifact(open, quitting.signal, (response) => {
+				if (response.headers.get("etag") !== offered.etag) throw new ExpectedIpcError(ARTIFACT_SAVE_ERRORS.changed);
+				return writeWhole(response, partial, quitting.signal);
+			});
 			// Saved either way: a browser keeps a download it could not mark, too.
 			await mark(partial, deps.appName).catch((error: unknown) => {
 				console.warn("AO: could not mark a saved file as downloaded", error);
@@ -128,13 +148,13 @@ export function registerArtifactMediaIpc(deps: ArtifactMediaIpcDeps): () => void
 			await fs.rm(partial, { force: true }).catch(() => undefined);
 			throw error;
 		} finally {
-			partials.delete(partial);
+			partials.delete(result.filePath);
 		}
 		return true;
 	});
 
 	return () => {
 		quitting.abort();
-		for (const partial of partials) rmSync(partial, { force: true });
+		for (const partial of partials.values()) rmSync(partial, { force: true });
 	};
 }

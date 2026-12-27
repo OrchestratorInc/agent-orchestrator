@@ -1,10 +1,18 @@
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download } from "@/components/app-icons";
+import { ARTIFACT_SAVE_ERRORS } from "../../shared/artifact-save-errors";
 import { ipcErrorMessage } from "../lib/ipc-error-message";
 import { useUiStore } from "../stores/ui-store";
 import { copyArtifactImage, copyChatImage, isLinkRefused, saveArtifactMedia, saveChatImage } from "./chat/chat-image-actions";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu";
+
+const SAVE_ERROR_KEYS = {
+	[ARTIFACT_SAVE_ERRORS.interrupted]: "artifacts.media.saveInterrupted",
+	[ARTIFACT_SAVE_ERRORS.changed]: "artifacts.media.saveChanged",
+	[ARTIFACT_SAVE_ERRORS.busy]: "artifacts.media.saveBusy",
+	[ARTIFACT_SAVE_ERRORS.noSpace]: "artifacts.media.saveNoSpace",
+} as const;
 
 export function CopySaveMenu({ children, disabled, kind, onCopy, onSave }: {
 	children: ReactElement;
@@ -69,10 +77,15 @@ export function MediaContextMenu({ canSave = true, children, cors, disabled = fa
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	if (kind === "video" && !canSave) return children;
+	const reason = (error: unknown) => {
+		const message = ipcErrorMessage(error, "");
+		if (message in SAVE_ERROR_KEYS) return t(SAVE_ERROR_KEYS[message as keyof typeof SAVE_ERROR_KEYS]);
+		return /request failed \(\d+\)/.test(message) ? t("files.error.loadFile") : message || undefined;
+	};
 	const run = (action: (url: string) => Promise<unknown>, failedTitle: string) => {
 		void action(src).catch((error: unknown) => {
 			const renewed = onStale && isLinkRefused(error) ? onStale() !== false : false;
-			showGlobalToast(failedTitle, renewed ? t("artifacts.media.tryAgain") : ipcErrorMessage(error, "") || undefined, "error");
+			showGlobalToast(failedTitle, renewed ? t("artifacts.media.tryAgain") : reason(error), "error");
 		});
 	};
 	return (

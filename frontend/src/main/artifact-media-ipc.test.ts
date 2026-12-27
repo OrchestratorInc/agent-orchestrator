@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,7 +67,7 @@ describe("artifactMedia:save", () => {
 	])("keeps the chosen file and leaves no partial one when %s", async (_name, respond) => {
 		const { save, target } = setup({ respond });
 		await writeFile(target, "older");
-		await expect(save()).rejects.toThrow("stopped downloading before it was complete");
+		await expect(save()).rejects.toThrow("The download was interrupted");
 		expect(await readFile(target, "utf8")).toBe("older");
 		expect(await readdir(dir)).toEqual(["saved.mp4"]);
 	});
@@ -80,6 +80,36 @@ describe("artifactMedia:save", () => {
 		await expect(refused.save(CLOUD_VIDEO)).rejects.toThrow("request failed (403)");
 		expect(refused.showSaveDialog).not.toHaveBeenCalled();
 		expect(await readdir(dir)).toEqual([]);
+	});
+
+	it("refuses a file that changed while the dialog was open", async () => {
+		let version = 0;
+		const { save, target } = setup({ respond: () => streamed([new Uint8Array(1)], { headers: { etag: `"${++version}"` } }) });
+		await writeFile(target, "older");
+		await expect(save()).rejects.toThrow("The file changed before it was saved");
+		expect(await readFile(target, "utf8")).toBe("older");
+		expect(await readdir(dir)).toEqual(["saved.mp4"]);
+	});
+
+	it("refuses a second save to a file still being written, and keeps a private file private", async () => {
+		const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
+		const { save, target } = setup({ respond: () => new Response(new ReadableStream({ start: (controller) => { bodies.push(controller); } })) });
+		await writeFile(target, "older");
+		await chmod(target, 0o600);
+		const first = save();
+		await vi.waitFor(() => expect(bodies).toHaveLength(2));
+		await expect(save()).rejects.toThrow("Another save is still writing this file");
+		bodies[1]!.enqueue(new Uint8Array([7]));
+		bodies[1]!.close();
+		await expect(first).resolves.toBe(true);
+		expect((await stat(target)).size).toBe(1);
+		if (process.platform !== "win32") expect((await stat(target)).mode & 0o777).toBe(0o600);
+	});
+
+	it("names a file without a name by its type", async () => {
+		const { save, showSaveDialog } = setup({ canceled: true, respond: () => streamed([], { headers: { "content-type": "image/jpeg" } }) });
+		await save(VIDEO, "");
+		expect(showSaveDialog).toHaveBeenCalledWith({ defaultPath: path.join(dir, "image.jpg") });
 	});
 
 	it("drops an unfinished save when the app quits", async () => {

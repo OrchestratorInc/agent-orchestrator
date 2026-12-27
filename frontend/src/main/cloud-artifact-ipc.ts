@@ -8,6 +8,7 @@
  */
 
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
+import { ARTIFACT_SAVE_ERRORS } from "../shared/artifact-save-errors";
 import { ARTIFACT_READ_IDLE_MS, fetchWithIdleTimeout, readLimitedBody } from "../shared/limited-body";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
@@ -160,7 +161,7 @@ export async function writeArtifactBody(
 		const free = await fs.statfs(path.dirname(target)).then((stats) => stats.bavail * stats.bsize, () => Number.POSITIVE_INFINITY);
 		if (free < declared) {
 			await response.body?.cancel().catch(() => undefined);
-			throw new AoError("CLOUD_ARTIFACT_NO_SPACE", "Not enough free disk space to copy the artifact");
+			throw new AoError("CLOUD_ARTIFACT_NO_SPACE", ARTIFACT_SAVE_ERRORS.noSpace);
 		}
 	}
 	const body = response.body ? Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>) : Readable.from([]);

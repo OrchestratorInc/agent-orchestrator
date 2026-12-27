@@ -10,18 +10,8 @@
  */
 
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
+import { EXTENSION_BY_MIME, MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
 import { aoBridge } from "../../lib/bridge";
-
-const EXTENSION_BY_MIME: Record<string, string> = {
-	"image/png": "png",
-	"image/jpeg": "jpg",
-	"image/gif": "gif",
-	"image/webp": "webp",
-	"image/bmp": "bmp",
-	"image/svg+xml": "svg",
-	"image/avif": "avif",
-};
 
 type ImageBytes = { bytes: Uint8Array; mimeType: string };
 
@@ -169,11 +159,8 @@ export async function copyArtifactImage(url: string, cors: boolean): Promise<voi
 
 /** Resolves false when the user cancels the save dialog. */
 export async function saveArtifactMedia(url: string, label: string, cors: boolean, kind: "image" | "video"): Promise<boolean> {
-	// An image with no name of its own is read first: its type gives the extension.
-	if (kind === "video" || artifactMediaFileName(url, label)) {
-		const saved = await aoBridge.artifactMedia.save({ url: new URL(url, window.location.href).toString(), name: artifactMediaSaveName(url, label, kind, "") });
-		if (saved !== null) return saved;
-	}
+	const saved = await aoBridge.artifactMedia.save({ url: new URL(url, window.location.href).toString(), name: artifactMediaFileName(url, label) });
+	if (saved !== null) return saved;
 	const media = await readArtifactMedia(url, cors, kind);
 	return aoBridge.chatImage.save({ name: artifactMediaSaveName(url, label, kind, media.mimeType), bytes: media.bytes });
 }
