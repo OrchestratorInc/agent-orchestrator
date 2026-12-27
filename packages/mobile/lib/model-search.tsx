@@ -50,11 +50,12 @@ export function firstPickable(sections: readonly ModelSearchSection[], query = "
 	let blockedExact = false;
 	for (const section of sections) {
 		for (const item of section.data) {
+			const exact = item.key === typed || item.modelId === typed;
 			if (section.locked || item.unavailableReason) {
-				if (item.key === typed) blockedExact = true;
+				if (exact) blockedExact = true;
 				continue;
 			}
-			if (!typed || item.key === typed) return { agent: section.agent.id, model: item.key };
+			if (!typed || exact) return { agent: section.agent.id, model: item.key };
 			fallback ??= { agent: section.agent.id, model: item.key };
 		}
 	}

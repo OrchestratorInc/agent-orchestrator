@@ -97,6 +97,15 @@ describe("model search", () => {
 		expect(firstPickable(matchModels([other, exact], decomposed, "codex", false), decomposed)).toEqual({ agent: "cursor", model: decomposed });
 	});
 
+	it.each([[composed, decomposed], [decomposed, composed]])("matches an exact default ID after %s without bypassing a locked agent", (first, typed) => {
+		const catalog = [
+			{ id: "codex", label: "Codex", models: [{ key: first, label: "Other" }] },
+			{ id: "cursor", label: "Cursor", models: [{ key: "__auto__", label: "Default", modelId: typed }] },
+		];
+		expect(firstPickable(matchModels(catalog, typed, "codex", false), typed)).toEqual({ agent: "cursor", model: "__auto__" });
+		expect(firstPickable(matchModels(catalog, typed, "codex", true), typed)).toBeUndefined();
+	});
+
 	it("finds the default by its accented model ID and keeps its automatic selection", () => {
 		const model = { key: "__auto__", label: "Default", modelId: "vendor/Éclair" };
 		const sections = matchModels([{ id: "codex", label: "Codex", models: [model] }], "e\u0301clair", "codex", false);
