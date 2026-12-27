@@ -570,7 +570,16 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		const { checks, failures } = await checkRepos(fresh, host?.id);
 		setChecking(false);
 		if (failures.length) {
-			setError(repoFailuresText(failures, t("bots.repos.addFailed")));
+			const offers = failures.flatMap(({ repo, error }) => {
+				const inside = nestedReposOf(error);
+				return inside ? [[repo, inside] as const] : [];
+			});
+			if (offers.length) {
+				setBlocked((now) => ({ ...now, ...Object.fromEntries(failures.filter(({ repo }) => offers.some(([folder]) => folder === repo)).map(({ repo, error }) => [repo, apiErrorMessage(error, t("bots.repos.addFailed"))])) }));
+				setNested((now) => ({ ...now, ...Object.fromEntries(offers) }));
+			}
+			const other = failures.filter(({ repo }) => !offers.some(([folder]) => folder === repo));
+			if (other.length) setError(repoFailuresText(other, t("bots.repos.addFailed")));
 			return;
 		}
 		const pending = checks.filter((item) => !item.check.ready);
