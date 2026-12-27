@@ -567,6 +567,7 @@ func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, cata
 		if call := s.modelCalls[agentID+"\x00"+projectID]; call != nil {
 			call.polling = true
 		}
+		invalidatedAt := s.modelInvalidatedAt[agentID]
 		s.modelCallMu.Unlock()
 		cached, ok, cacheErr := s.cachedCatalog(ctx, agentID, projectID)
 		if cacheErr != nil {
@@ -575,7 +576,7 @@ func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, cata
 		policy := s.discoverer.Manual(agentID)
 		catalog = policy
 		if ok {
-			catalog = applyCustomModelEntryPolicy(cached.Catalog, policy)
+			catalog, _ = cached.forRead(policy, invalidatedAt)
 		}
 		catalog.RefreshState = "refreshing"
 		catalog.RefreshError = ""
@@ -615,13 +616,14 @@ func (s *Service) modelCatalog(ctx context.Context, agentID, scope string, refre
 			return ports.AgentModelCatalog{}, err
 		}
 		if ok {
-			cached.Catalog = applyCustomModelEntryPolicy(cached.Catalog, s.discoverer.Manual(agentID))
-			if cached.Generation < invalidatedAt {
+			visible, invalidated := cached.forRead(s.discoverer.Manual(agentID), invalidatedAt)
+			if invalidated {
 				if call == nil {
 					go func() { _, _ = s.coalesceModelLoad(s.ctx, agentID, projectID, modelLoadInvalidated) }()
 				}
-				return queuedCatalog(cached.Catalog), nil
+				return visible, nil
 			}
+			cached.Catalog = visible
 			// Claude provider model IDs are credential-scoped. The cache is served
 			// at once and its local discovery inputs are checked in the background;
 			// while that runs the catalog reports itself refreshing, so open views
@@ -1011,6 +1013,15 @@ func (s *Service) InvalidateModelCatalogs(agentID string) {
 			_, _ = s.coalesceModelLoad(s.ctx, agentID, scope, modelLoadInvalidated)
 		}
 	}()
+}
+
+// Both a normal read and a timed-out refresh can beat the durable queue write.
+func (cached decodedCatalog) forRead(policy ports.AgentModelCatalog, invalidatedAt int64) (ports.AgentModelCatalog, bool) {
+	catalog := applyCustomModelEntryPolicy(cached.Catalog, policy)
+	if cached.Generation < invalidatedAt {
+		return queuedCatalog(catalog), true
+	}
+	return catalog, false
 }
 
 func queuedCatalog(catalog ports.AgentModelCatalog) ports.AgentModelCatalog {

@@ -604,3 +604,45 @@ func (e testAuthError) Unwrap() error { return e.kind }
 func wrapAuthError(kind error, message string) error {
 	return testAuthError{kind: kind, message: message}
 }
+
+type delayedInvalidationCache struct {
+	*fakeModelCache
+	resume chan struct{}
+}
+
+func (c *delayedInvalidationCache) ListAgentModelCatalogsByAgent(ctx context.Context, agentID string) ([]ports.CachedAgentModelCatalog, error) {
+	<-c.resume
+	return c.fakeModelCache.ListAgentModelCatalogsByAgent(ctx, agentID)
+}
+
+func TestOpenCodeV2TimedOutRefreshHidesSupersededAuthWarning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const agentID = "opencode-v2"
+		cache := &delayedInvalidationCache{fakeModelCache: &fakeModelCache{}, resume: make(chan struct{})}
+		svc := newService([]agentregistry.HarnessAgent{harnessAgent(agentID, "OpenCode 2", nil)}, cache, successfulModelDiscoverer())
+		ctx := t.Context()
+		catalog := ports.AgentModelCatalog{AgentID: agentID, Warning: "old login", WarningCode: "auth_required", Models: []ports.AgentModelInfo{{ID: "saved"}}}
+		if err := svc.saveCatalog(ctx, "", catalog, svc.nextModelGeneration(), 0); err != nil {
+			t.Fatal(err)
+		}
+		for range cap(svc.discoverySlots) {
+			svc.discoverySlots <- struct{}{}
+		}
+		defer func() {
+			close(cache.resume)
+			for range cap(svc.discoverySlots) {
+				<-svc.discoverySlots
+			}
+			synctest.Wait()
+		}()
+		svc.InvalidateModelCatalogs(agentID)
+		queued, err := svc.ModelCatalog(ctx, agentID, "", false)
+		if err != nil || queued.RefreshState != "queued" || queued.WarningCode != "" {
+			t.Fatalf("read returned %+v, %v", queued, err)
+		}
+		pending, err := svc.RefreshModels(ctx, agentID, "", false, true)
+		if err != nil || pending.RefreshState != "refreshing" || pending.WarningCode != "" || pending.Warning != "" || !reflect.DeepEqual(modelIDs(pending), []string{"saved"}) {
+			t.Fatalf("refresh restored obsolete state: %+v, %v", pending, err)
+		}
+	})
+}
