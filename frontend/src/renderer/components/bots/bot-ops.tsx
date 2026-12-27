@@ -7,7 +7,7 @@ import { useCloudGitHubAppRepositories } from "../../hooks/useCloudGitHubAppRepo
 import { type OrchestratorFollowUps, useOrchestratorFollowUps } from "../../hooks/useOrchestratorFollowUps";
 import { type OrchestratorIdentityView, type OrchestratorTarget, projectReposQueryKey, type ProjectRepo, useProjectRepos, useSetOrchestratorIdentity } from "../../hooks/useProjectBot";
 import { cloudProjectsQueryKey, workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
-import { addCloudRepositoryByUrl, sameRepository } from "../../lib/cloud-project-repos";
+import { addCloudRepositoriesInMainOrder, sameRepository } from "../../lib/cloud-project-repos";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../../lib/repo-add";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
@@ -250,22 +250,21 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 					// Added first, then removed: a repo that replaces the main one
 					// joins before the main one leaves, so the project is never empty
 					// on the way.
-					let grants = granted.data ?? (await granted.refetch()).data ?? [];
-					for (const url of paths) {
-						if (current.some((repo) => sameRepository(sourceOf(repo), url))) continue;
-						tried += 1;
-						try {
-							let grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
-							if (!grant) {
-								// A repository made a moment ago (an uploaded folder) is not in the list this render holds: read it again.
-								grants = (await granted.refetch()).data ?? [];
-								grant = grants.find((repo) => sameRepository(repo.htmlUrl, url));
-							}
-							await (grant ? cloudClient.addProjectRepository(cloudOrgId, projectId, grant.githubRepositoryId) : addCloudRepositoryByUrl(cloudClient, cloudOrgId, projectId, url));
-						} catch (error) {
-							failures.push({ repo: url, error });
-						}
+					const wanted = paths.filter((url, index) => !current.some((repo) => sameRepository(sourceOf(repo), url)) && paths.findIndex((other) => sameRepository(other, url)) === index);
+					tried = wanted.length;
+					let grants = granted.data;
+					let grantsUnknown = false;
+					// A repository made a moment ago (an uploaded folder) is not in the list this render holds: read it again.
+					if (!grants || wanted.some((url) => !grants!.some((repo) => sameRepository(repo.htmlUrl, url)))) {
+						const refreshed = await granted.refetch();
+						grantsUnknown = Boolean(refreshed.error) || !refreshed.data;
+						grants = refreshed.data ?? grants;
 					}
+					const known = grants ?? [];
+					failures.push(...await addCloudRepositoriesInMainOrder(cloudClient, cloudOrgId, projectId, wanted.map((url) => {
+						const id = known.find((repo) => sameRepository(repo.htmlUrl, url))?.githubRepositoryId;
+						return { url, ...(id ? { id } : {}) };
+					}), { hasMain: current.length > 0, grantsUnknown }));
 					throwRepoFailures(failures, tried);
 					for (const repo of current) {
 						if (paths.some((url) => sameRepository(sourceOf(repo), url))) continue;

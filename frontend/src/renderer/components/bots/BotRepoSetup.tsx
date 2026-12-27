@@ -59,6 +59,8 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 	const [nested, setNested] = useState<{ folder: string; repos: string[] }[]>([]);
 	// While an accepted offer's repos are checked, the next offer waits.
 	const [addingNested, setAddingNested] = useState(false);
+	// While picked folders are saved, an offer that came with them waits too.
+	const [savingPicked, setSavingPicked] = useState(false);
 	// The repos as they are when the save runs: saving a list read before the folder dialog would drop ones added since.
 	const repos = useRef(bot.repos);
 	repos.current = bot.repos;
@@ -92,7 +94,8 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 		const failures = checkFailures.filter(({ repo }) => !offers.some((offer) => offer.folder === repo));
 		const ready = checks.filter((item) => item.check.ready);
 		const pending = checks.filter((item) => !item.check.ready);
-		const saved = ready.length ? await save(ready.map((item) => item.path)).then(() => undefined, (error: unknown) => ({ error })) : undefined;
+		setSavingPicked(ready.length > 0);
+		const saved = ready.length ? await save(ready.map((item) => item.path)).then(() => undefined, (error: unknown) => ({ error })).finally(() => setSavingPicked(false)) : undefined;
 		if (pending.length) setToSetUp(pending);
 		// The only folder saved comes back with a bare error: among several picked, it says which one.
 		if (saved && ready.length === 1) failures.unshift({ repo: ready[0]!.path, error: saved.error });
@@ -127,7 +130,7 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 					key={nested[0].folder}
 					folder={nested[0].folder}
 					repos={nested[0].repos}
-					disabled={addingNested}
+					disabled={addingNested || savingPicked}
 					onAdd={(inside) => {
 						setAddingNested(true);
 						void addFoldersKeepingOffers(inside, nested.slice(1)).catch(setSetUpError).finally(() => setAddingNested(false));
@@ -140,7 +143,7 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 			) : null}
 		</div>
 	) : null;
-	return { add, addFolders, settingUp: Boolean(toSetUp) || addingNested, element };
+	return { add, addFolders, settingUp: Boolean(toSetUp) || addingNested || savingPicked, element };
 }
 
 /**

@@ -6,7 +6,7 @@ import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
 import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
-import { addCloudRepositoryByUrl, sameRepository } from "../lib/cloud-project-repos";
+import { addCloudRepositoriesInMainOrder, sameRepository } from "../lib/cloud-project-repos";
 import { clientForSessionHost } from "../lib/host-clients";
 import { addProjectFolder, type RepoAddFailure, throwRepoFailures } from "../lib/repo-add";
 import { useCloudCp } from "./useCloudCp";
@@ -310,8 +310,6 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 		const refreshed = await granted.refetch();
 		const grants = refreshed.data ?? [];
 		let { repositories: attached } = await client.listProjectRepositories(cloudOrgId, projectId);
-		// Which repository becomes main depends on which ones the App can access: unknown, nothing is added.
-		if (!refreshed.data && !attached.length && paths.length > 1) throw refreshed.error ?? new AoError("CLOUD_GRANTS_UNKNOWN", "Couldn't read which repositories the Orchestrator GitHub App can access. Try again.");
 		for (const repo of attached) {
 			const mine = [...addedRepositories.current].find((url) => sameRepository(repo.url, url));
 			if (!mine || paths.some((url) => sameRepository(repo.url, url))) continue;
@@ -325,27 +323,11 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 			if (id && attached.some((repo) => repo.githubRepositoryId === id)) continue;
 			missing.push({ url, ...(id ? { id } : {}) });
 		}
-		// A granted repository goes first: it is the one to become main.
-		missing.sort((a, b) => Number(Boolean(b.id)) - Number(Boolean(a.id)));
-		const add = async ({ url, id }: { url: string; id?: string }) => {
-			try {
-				await (id ? client.addProjectRepository(cloudOrgId, projectId, id) : addCloudRepositoryByUrl(client, cloudOrgId, projectId, url));
-				addedRepositories.current.add(url);
-				return true;
-			} catch (error) {
-				failures.push({ repo: url, error });
-				return false;
-			}
-		};
-		// The first repository to join a project with none becomes its main one, so until then they go one at a time.
-		let hasMain = attached.length > 0;
-		const grantedWanted = missing.some((repo) => repo.id);
-		while (!hasMain && missing.length && (!grantedWanted || missing[0]!.id)) hasMain = await add(missing.shift()!);
-		// Every granted one failed: one the App can't reach must not become main in its place.
-		if (!hasMain && grantedWanted) {
-			for (const { url } of missing.splice(0)) failures.push({ repo: url, error: new AoError("CLOUD_REPO_WAITING_FOR_MAIN", `${url} wasn't added: a repository the Orchestrator GitHub App can access has to join first.`) });
-		}
-		await Promise.all(missing.map(add));
+		failures.push(...await addCloudRepositoriesInMainOrder(client, cloudOrgId, projectId, missing, {
+			hasMain: attached.length > 0,
+			grantsUnknown: Boolean(refreshed.error) || !refreshed.data,
+			onAdded: (url) => addedRepositories.current.add(url),
+		}));
 		failures.sort((a, b) => paths.indexOf(a.repo) - paths.indexOf(b.repo));
 		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 		throwRepoFailures(failures, paths.length);

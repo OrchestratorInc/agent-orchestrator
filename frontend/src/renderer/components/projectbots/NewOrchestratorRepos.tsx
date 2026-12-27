@@ -335,14 +335,15 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 			const now = latest.current;
 			const picked = now.localPicked ?? localPicked;
 			const existing = now.added?.find((repo) => repo.clone && sameRepository(repo.clone.url, repoUrl));
+			const parent = existing?.clone?.parent ?? cloneParent;
+			// Two repositories of one name would clone into the same folder: the second is cloned from its URL into another.
+			if (now.added?.some((repo) => repo !== existing && repo.clone && picked.includes(repo.key) && repo.name === name && repo.clone.parent === parent)) {
+				setUrlError(t("createProject.cloneDestinationConflict", { path: joinCloneDestination(parent, name) }));
+				return;
+			}
 			if (existing) {
 				setUrlError(undefined);
 				update({ localPicked: picked.includes(existing.key) ? picked : [...picked, existing.key] });
-				return;
-			}
-			// Two repositories of one name would clone into the same folder: the second is cloned from its URL into another.
-			if (now.added?.some((repo) => repo.clone && picked.includes(repo.key) && repo.name === name && repo.clone.parent === cloneParent)) {
-				setUrlError(t("createProject.cloneDestinationConflict", { path: joinCloneDestination(cloneParent, name) }));
 				return;
 			}
 			setUrlError(undefined);

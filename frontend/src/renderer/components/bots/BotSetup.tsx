@@ -567,6 +567,8 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		setError(undefined);
 		setChecking(true);
 		const fresh = paths.filter((path) => !bot.repos.some((repo) => repo.path === path));
+		// This check is each folder's latest: a pick-time check still out can't undo what it finds.
+		for (const path of fresh) checkIds.current[path] = (checkIds.current[path] ?? 0) + 1;
 		const { checks, failures } = await checkRepos(fresh, host?.id);
 		setChecking(false);
 		if (failures.length) {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+	addCloudRepositoriesInMainOrder,
 	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES,
 	DEFAULT_SETUP_STEP_TIMEOUT_MINUTES,
 	parseLocalScriptStep,
@@ -179,5 +180,47 @@ describe("cloud workspaces", () => {
 		expect(workspaceRepositoriesProblem(["https://github.com/acme/repository"])).toMatchObject({ kind: "reserved" });
 		expect(workspaceRepositoriesProblem(Array.from({ length: 12 }, (_, i) => `https://github.com/acme/r${i}`))).toMatchObject({ kind: "limit" });
 		expect(workspaceRepositoriesProblem(Array.from({ length: 11 }, (_, i) => `https://github.com/acme/r${i}`))).toBeUndefined();
+	});
+});
+
+describe("addCloudRepositoriesInMainOrder", () => {
+	const fakeClient = (failIds: string[] = []) => {
+		const calls: string[] = [];
+		return {
+			calls,
+			client: {
+				addProjectRepository: async (_org: string, _project: string, id: string) => {
+					calls.push(`id:${id}`);
+					if (failIds.includes(id)) throw new Error("refused");
+					return {} as never;
+				},
+				addProjectRepositoryByUrl: async (_org: string, _project: string, url: string) => {
+					calls.push(`url:${url}`);
+					return {} as never;
+				},
+			},
+		};
+	};
+	const picks = [{ url: "https://github.com/public/tool" }, { url: "https://github.com/acme/app", id: "7" }];
+
+	it("adds a granted repository first, so it becomes main", async () => {
+		const { client, calls } = fakeClient();
+		expect(await addCloudRepositoriesInMainOrder(client, "org", "p", picks, { hasMain: false, grantsUnknown: false })).toEqual([]);
+		expect(calls).toEqual(["id:7", "url:https://github.com/public/tool"]);
+	});
+
+	it("holds back URL-only repositories when every granted one fails", async () => {
+		const { client, calls } = fakeClient(["7"]);
+		const failures = await addCloudRepositoriesInMainOrder(client, "org", "p", picks, { hasMain: false, grantsUnknown: false });
+		expect(calls).toEqual(["id:7"]);
+		expect(failures.map((failure) => failure.repo)).toEqual(["https://github.com/acme/app", "https://github.com/public/tool"]);
+	});
+
+	it("adds nothing when the main is still to be chosen and the grants are unknown", async () => {
+		const { client, calls } = fakeClient();
+		await expect(addCloudRepositoriesInMainOrder(client, "org", "p", picks, { hasMain: false, grantsUnknown: true })).rejects.toThrow();
+		expect(calls).toEqual([]);
+		await addCloudRepositoriesInMainOrder(client, "org", "p", picks, { hasMain: true, grantsUnknown: true });
+		expect(calls).toHaveLength(2);
 	});
 });

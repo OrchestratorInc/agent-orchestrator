@@ -11,6 +11,7 @@
 //   first repository is the project's main one only for authorization.
 
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { appI18n } from "../i18n";
 import type { CloudCpClient } from "./cloud-cp/client";
 import { CloudCpError } from "./cloud-cp/errors";
 import type { CloudCpAgentStartsIn, CloudCpProject, CloudCpProjectRepo } from "./cloud-cp/types";
@@ -375,10 +376,47 @@ export async function addCloudRepositoryByUrl(client: Pick<CloudCpClient, "addPr
 		return await client.addProjectRepositoryByUrl(orgId, projectId, url);
 	} catch (error) {
 		if (error instanceof CloudCpError && error.code === "invalid_request") {
-			throw new AoError("CLOUD_REPO_NOT_GRANTED", `Orchestrator can't see ${url} on GitHub. Give the Orchestrator GitHub App access to it, then add it again.`);
+			throw new AoError("CLOUD_REPO_NOT_GRANTED", appI18n.t("projectBots.cloudRepos.notGranted", { url }));
 		}
 		throw error;
 	}
+}
+
+/**
+ * Adds repositories to a Cloud project, each by its grant when it has one, else
+ * by URL. A project with none makes the first to join its main one, so until
+ * then granted ones go first, one at a time; if every granted one fails, the
+ * URL-only ones are not added. `grantsUnknown` (the App's grants couldn't be
+ * read) adds nothing when the main is still to be chosen among several.
+ */
+export async function addCloudRepositoriesInMainOrder(
+	client: Pick<CloudCpClient, "addProjectRepository" | "addProjectRepositoryByUrl">,
+	orgId: string,
+	projectId: string,
+	repos: readonly { url: string; id?: string }[],
+	{ hasMain, grantsUnknown, onAdded }: { hasMain: boolean; grantsUnknown: boolean; onAdded?: (url: string) => void },
+): Promise<{ repo: string; error: unknown }[]> {
+	if (!hasMain && grantsUnknown && repos.length > 1) throw new AoError("CLOUD_GRANTS_UNKNOWN", appI18n.t("projectBots.cloudRepos.grantsUnknown"));
+	const failures: { repo: string; error: unknown }[] = [];
+	const add = async ({ url, id }: { url: string; id?: string }) => {
+		try {
+			await (id ? client.addProjectRepository(orgId, projectId, id) : addCloudRepositoryByUrl(client, orgId, projectId, url));
+			onAdded?.(url);
+			return true;
+		} catch (error) {
+			failures.push({ repo: url, error });
+			return false;
+		}
+	};
+	const missing = [...repos].sort((a, b) => Number(Boolean(b.id)) - Number(Boolean(a.id)));
+	const grantedWanted = missing.some((repo) => repo.id);
+	let joined = hasMain;
+	while (!joined && missing.length && (!grantedWanted || missing[0]!.id)) joined = await add(missing.shift()!);
+	if (!joined && grantedWanted) {
+		for (const { url } of missing.splice(0)) failures.push({ repo: url, error: new AoError("CLOUD_REPO_WAITING_FOR_MAIN", appI18n.t("projectBots.cloudRepos.waitingForMain", { url })) });
+	}
+	await Promise.all(missing.map(add));
+	return failures;
 }
 
 function typedGitHubFullName(query: string): string | undefined {
