@@ -887,7 +887,7 @@ describe("FileContentPane", () => {
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} hostId="cloud:org-1" initialMode="file" path="a.ts" sessionId="sess-1" split={false} />);
 		await userEvent.click(await screen.findByRole("button", { name: "Edit file" }));
 		fireEvent.change(screen.getByRole("textbox", { name: "Edit a.ts" }), { target: { value: "mine" } });
-		getMock.mockResolvedValue({ error: { code: "SESSION_PAUSED", message: "paused" } });
+		getMock.mockResolvedValue({ error: { code: "SESSION_PAUSED", message: "paused" }, response: { status: 409 } });
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
 		expect(await screen.findByRole("alert")).toBeInTheDocument();

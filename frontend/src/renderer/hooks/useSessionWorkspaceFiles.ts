@@ -348,10 +348,10 @@ export const sessionWorkspaceFileQueryKey = (sessionId: string, path: string, sc
 		: ["session-workspace-file", sessionId, scope, commitSha ?? "", path] as const;
 
 async function fetchSessionWorkspaceFile(sessionId: string, path: string, scope: WorkspaceDiffScope, errorMessage: string, commitSha?: string, hostId?: string): Promise<WorkspaceFileDetail> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/file", {
+	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/file", {
 		params: { path: { sessionId }, query: { path, section: scope === "combined" ? undefined : scope, commitSha } },
 	});
-	if (error) throw apiErrorException(error, errorMessage);
+	if (error) throw workspaceRequestError(error, response, errorMessage);
 	if (!data) throw new Error(errorMessage);
 	return data as WorkspaceFileDetail;
 }
@@ -553,6 +553,7 @@ export function sessionWorkspaceFileQueryOptions(sessionId: string, path: string
 	return {
 		queryKey: sessionWorkspaceFileQueryKey(sessionId, path, scope, commitSha, hostId),
 		queryFn: () => fetchSessionWorkspaceFile(sessionId, path, scope, errorMessage, commitSha, hostId),
+		...(cloudHostOrg(hostId) ? { retry: retryWorkspaceRead } : {}),
 		staleTime: 5_000,
 	};
 }
