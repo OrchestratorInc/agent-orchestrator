@@ -14,6 +14,7 @@ import { accountHandoffCopy, usageLimitNoticeView, usageLimitResetAt, type Accou
 export type TurnRecovery = {
 	/** The one turn whose notice offers Resume and auto-resume (see usageLimitedTurn). */
 	limitedTurnId?: string;
+	resumeOn?: string;
 	resume(turnId: string): Promise<void>;
 	setAutoResume(turnId: string, enabled: boolean): Promise<void>;
 	/** The failed turns Retry sends again, and the stopped one Continue picks up. */
@@ -59,7 +60,7 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 	const [pending, setPending] = useState<"resume" | "autoResume">();
 	const [error, setError] = useState<string>();
 	const actionable = Boolean(recovery && recovery.limitedTurnId === turn.id);
-	const view = usageLimitNoticeView(turn.usageLimit, now);
+	const view = usageLimitNoticeView(turn.usageLimit, now, Boolean(recovery?.resumeOn));
 	const shownError = actionable ? error ?? turn.usageLimit.resumeError : undefined;
 
 	const run = (kind: "resume" | "autoResume", action: () => Promise<void>) => {
@@ -82,7 +83,7 @@ export function UsageLimitNotice({ turn }: { turn: ConversationTurn & { usageLim
 					<View style={styles.actions}>
 						{view.showResume ? (
 							<Button
-								title="Resume"
+								title={recovery.resumeOn ? `Resume on ${recovery.resumeOn}` : "Resume"}
 								icon="play"
 								loading={pending === "resume"}
 								disabled={Boolean(pending)}

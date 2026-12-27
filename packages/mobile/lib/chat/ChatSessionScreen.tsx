@@ -1146,15 +1146,17 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		await acknowledgeResume(id);
 	}, [acknowledgeResume, pendingSends, pendingSwitch, resumeBranchId, resumeConversationId, retrySend, retryTurn, sendThroughPick]);
 	const turnsAgain = useTurnsAgain(conversation.snapshot, !conversation.saved && !terminated && !interfaceTransitionActive && conversation.snapshot?.controller.state !== "stopped", !conversationActionUnsupported("retry", conversation.actionCodes.retry));
+	const resumeOn = pendingSwitch && !switchBlocked ? agentSwitchMenu?.agents.find((agent) => agent.id === pendingSwitch.harness)?.label : undefined;
 	const turnRecovery = useMemo((): TurnRecovery => ({
 		limitedTurnId,
+		resumeOn,
 		again: turnsAgain,
 		retry: retryTurn,
 		continueTurn,
 		resume: resumeTurn,
 		setAutoResume: setTurnAutoResume,
 		accountLabel: accountNameOf,
-	}), [accountNameOf, continueTurn, limitedTurnId, resumeTurn, retryTurn, setTurnAutoResume, turnsAgain]);
+	}), [accountNameOf, continueTurn, limitedTurnId, resumeOn, resumeTurn, retryTurn, setTurnAutoResume, turnsAgain]);
 	const menuGroups = useMemo(() => menuReady ? conversationMenuGroups({
 		previewReady,
 		deviceName: menuDeviceName,

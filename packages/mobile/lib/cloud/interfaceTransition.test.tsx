@@ -427,6 +427,7 @@ describe("resuming the held Cloud turn", () => {
 
 	it("waits for the picked harness to take over and resumes the same turn once", async () => {
 		act(() => { renderer = create(<Held chosen />); });
+		expect(recovery?.resumeOn).toBe("Codex");
 		const started = Promise.withResolvers<void>();
 		start.mockReturnValueOnce(started.promise);
 		let result!: Promise<void>;

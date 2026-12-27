@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AoError } from "../../../shared/telemetry/ao-error";
+import { cloudAgentLabel } from "./agents";
 import { catalogAccount } from "./modelCatalog";
 import type { PendingAgentSwitch } from "../agentSwitch";
 import type { TurnRecovery } from "../chat/UsageLimitNotice";
@@ -12,6 +13,7 @@ type Recovery = {
 	limitedTurnId?: string;
 	harness: string;
 	pick?: PendingAgentSwitch;
+	resumeModel?: string;
 	start: (pick: PendingAgentSwitch) => Promise<void>;
 	switching: boolean;
 	switchFailed?: boolean;
@@ -21,7 +23,7 @@ type Recovery = {
 
 type Attempt = { scope: string; result?: Promise<void>; finish?: (harness?: string) => void };
 
-export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, harness, pick, start, switching, switchFailed, shareModel, refresh }: Recovery) {
+export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, harness, pick, resumeModel, start, switching, switchFailed, shareModel, refresh }: Recovery) {
 	const account = catalogAccount();
 	const scope = JSON.stringify([account, orgId, sessionId, limitedTurnId]);
 	const active = useRef<Attempt | undefined>(undefined);
@@ -40,8 +42,9 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 		setWaiting(false);
 	}, [harness, switchFailed, switching, waiting]);
 
-	return useMemo<Pick<TurnRecovery, "limitedTurnId" | "resume" | "setAutoResume" | "accountLabel"> | null>(() => orgId ? {
+	return useMemo<Pick<TurnRecovery, "limitedTurnId" | "resumeOn" | "resume" | "setAutoResume" | "accountLabel"> | null>(() => orgId ? {
 		limitedTurnId,
+		resumeOn: pick ? cloudAgentLabel(pick.harness) : resumeModel,
 		resume: (turnId) => {
 			const attempt = active.current;
 			if (attempt?.scope !== scope || account !== catalogAccount() || turnId !== limitedTurnId) return Promise.resolve();
@@ -74,5 +77,5 @@ export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, 
 			await refresh();
 		},
 		accountLabel: () => undefined,
-	} : null, [account, client, limitedTurnId, orgId, pick, refresh, scope, sessionId, shareModel, start, switching]);
+	} : null, [account, client, limitedTurnId, orgId, pick, refresh, resumeModel, scope, sessionId, shareModel, start, switching]);
 }

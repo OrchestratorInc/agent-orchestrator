@@ -114,7 +114,7 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 		if (!model || model.unavailableReason) return;
 		if (agentId === snap.harness) {
 			if (held) switching?.onPick(undefined);
-			if (row && !row.choices.find((choice) => choice.value === modelKey)?.selected) write(row, modelKey);
+			if (row && (snap.modelNeedsConfirmation || !row.choices.find((choice) => choice.value === modelKey)?.selected)) write(row, modelKey);
 			return;
 		}
 		// A switch to the agent's default stands on its starred model; that is not a pick of that model.

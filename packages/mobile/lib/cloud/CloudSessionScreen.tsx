@@ -557,13 +557,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		} catch (error) {
 			// Nothing was sent: the composer keeps the draft and says why.
 			throw new AoError("CLOUD_AGENT_SWITCH_FAILED", `Couldn't switch to ${cloudAgentLabel(pick.harness)}. ${cloudErrorMessage(error)}`);
-		} finally {
-			setChosenSwitch((current) => current === pick ? undefined : current);
 		}
 	}, [accountGeneration, client, interfaceSwitch, orgId]);
 	const heldTurnId = !readOnly && !terminated && snapshot && session?.agentUsageLimit ? usageLimitedTurn(snapshot)?.id : undefined;
 	const limitRecovery = useCloudTurnRecovery({
-		client, orgId, sessionId, limitedTurnId: heldTurnId, harness, pick: pendingSwitch,
+		client, orgId, sessionId, limitedTurnId: heldTurnId, harness, pick: pendingSwitch, resumeModel: conversation.resumeModel,
 		start: startAgentSwitch, switching: switching || Boolean(switchedTo),
 		switchFailed: Boolean(mobileInterfaceTransitionRecoveryMessage(agentSwitchRunning) || interfaceSwitch.fetchFailed || (switchedTo && conversation.error)),
 		shareModel: conversation.shareModelForResume, refresh: readSwitchedSession,
@@ -605,7 +603,10 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		// while a switch still runs (a retry after its first send failed), or
 		// before the switched session is read, is the new agent's too.
 		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
-		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
+		if (pendingSwitch) {
+			await startAgentSwitch(pendingSwitch);
+			setChosenSwitch((current) => current === pendingSwitch ? undefined : current);
+		}
 		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}), ...(mentions.length ? { mentions } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;

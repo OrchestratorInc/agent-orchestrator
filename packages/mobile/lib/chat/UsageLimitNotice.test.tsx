@@ -90,6 +90,15 @@ describe("UsageLimitNotice", () => {
 		expect(value.setAutoResume).toHaveBeenCalledWith("t1", true);
 	});
 
+	it.each(["Codex", "Hydrogen"])("offers immediate Resume on %s before the original reset", async (resumeOn) => {
+		const value = recovery({ resumeOn });
+		const root = render(<UsageLimitNotice turn={turn({ autoResume: false, resetsAt: RESET })} />, value);
+		expect(buttons(root)).toEqual([`Resume on ${resumeOn}`]);
+		await act(async () => root.findByProps({ title: `Resume on ${resumeOn}` }).props.onPress());
+		expect(value.resume).toHaveBeenCalledExactlyOnceWith("t1");
+		expect(value.setAutoResume).not.toHaveBeenCalled();
+	});
+
 	it("offers cancelling while armed", async () => {
 		const value = recovery();
 		const root = render(<UsageLimitNotice turn={turn({ autoResume: true, resetsAt: RESET })} />, value);

@@ -508,7 +508,7 @@ describe("Switching the chat's agent", () => {
 // there, as desktop does, instead of retrying on the agent that hit the limit.
 describe("Resume after a usage limit", () => {
 	const menu = { agents: [{ id: "codex", label: "Codex" }], models: {} };
-	const recovery = () => find("TurnRecoveryProvider")[0].props.value as { limitedTurnId?: string; resume(id: string): Promise<void> };
+	const recovery = () => find("TurnRecoveryProvider")[0].props.value as { limitedTurnId?: string; resumeOn?: string; resume(id: string): Promise<void> };
 	const limited = async (send: typeof fixtures.conversation.send) => {
 		fixtures.agentSwitchMenu.mockReturnValue(menu);
 		fixtures.conversation = {
@@ -536,6 +536,7 @@ describe("Resume after a usage limit", () => {
 		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
 		await limited(send);
 		await pickCodex();
+		expect(recovery().resumeOn).toBe("Codex");
 		expect(recovery().limitedTurnId).toBe("turn-1");
 		await act(async () => recovery().resume("turn-1"));
 		expect(send).toHaveBeenCalledTimes(1);
@@ -1195,6 +1196,18 @@ describe("Chat while it switches account", () => {
 		await act(async () => reply.resolve(move("target_starting")));
 		expect(fixtures.interfaceSwitch.adopt).not.toHaveBeenCalled();
 		expect(fixtures.interfaceSwitch.refresh).toHaveBeenCalledOnce();
+	});
+
+	it("reports a refused move after the same chat reconnects on another route", async () => {
+		const reply = Promise.withResolvers<unknown>();
+		fixtures.moveAccount.mockReturnValueOnce(reply.promise);
+		await mount();
+		await pick("w");
+		fixtures.config = { host: "other-route.local" };
+		await rerender();
+		await act(async () => reply.reject(new Error("Account unavailable")));
+		expect(Alert.alert).toHaveBeenCalledWith("Couldn't switch account", "Account unavailable");
+		expect(composer().props.disabled).toBe(false);
 	});
 
 	it("keeps checking a lost move when its first recheck was superseded", async () => {

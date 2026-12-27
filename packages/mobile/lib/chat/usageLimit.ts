@@ -42,12 +42,12 @@ export type UsageLimitNoticeView = {
  * the reset, or Resume when the reset time is unknown. The daemon owns the
  * resuming, so the phone need not be open when it happens.
  */
-export function usageLimitNoticeView(limit: ConversationUsageLimit, now: number): UsageLimitNoticeView {
+export function usageLimitNoticeView(limit: ConversationUsageLimit, now: number, picked = false): UsageLimitNoticeView {
 	const resetAt = usageLimitResetAt(limit);
 	const ready = resetAt === undefined || now >= resetAt;
-	const scheduled = limit.autoResume;
-	const showResume = resetAt === undefined && !scheduled;
-	const showAutoResume = scheduled || (resetAt !== undefined && !ready);
+	const scheduled = limit.autoResume && !picked;
+	const showResume = picked || (resetAt === undefined && !scheduled);
+	const showAutoResume = !picked && (scheduled || (resetAt !== undefined && !ready));
 	let status: string | undefined;
 	if (scheduled) status = ready ? "Auto-resume is waiting to retry." : `Resumes automatically ${resetTimeCopy(resetAt!, now)}.`;
 	else if (!ready) status = `Resets ${resetTimeCopy(resetAt!, now)}.`;
