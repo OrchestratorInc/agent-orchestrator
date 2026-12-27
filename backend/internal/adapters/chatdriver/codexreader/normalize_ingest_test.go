@@ -1,4 +1,4 @@
-package codexappserver
+package codexreader
 
 import (
 	"encoding/json"
@@ -381,7 +381,7 @@ func TestNormalizeFileChangePatchOverCapIsCutOnCharacterBoundary(t *testing.T) {
 
 // MCP progress was NEVER OBSERVED: a probe MCP server that sent
 // notifications/progress with the token Codex supplied produced no app-server
-// notification, so 0.146.0 does not appear to forward it.
+// Notification, so 0.146.0 does not appear to forward it.
 func TestNormalizeMcpToolProgressIsActivityText(t *testing.T) {
 	ev := normalizeOne(t, codexproto.MethodItemMcpToolCallProgress,
 		`{"threadId":"th","turnId":"tu","itemId":"exec-1","message":"probe step 1 of 3"}`)

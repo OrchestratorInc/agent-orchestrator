@@ -139,7 +139,7 @@ export function Composer({
 						onChangeText={(text) => { latest.current.value = text; onChangeText(text); }}
 						onBlur={blurred}
 						placeholder={toTerminal ? "Send to terminal…" : "Message the agent…"}
-						placeholderTextColor={t.textFaint}
+						placeholderTextColor={t.textTertiary}
 						maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 						// A command goes to the shell as typed: the keyboard turned
 						// "ls" into "Ls" and corrected flags into words.
