@@ -85,16 +85,54 @@ it("does not resend a record from before staging was saved: its files may not be
 	expect(posts("/messages")).toEqual([]);
 });
 
-it("sends just the caption under a fresh id when the removed photo never arrived", async () => {
+it("uses a fresh id for a different caption when the removed photo never arrived", async () => {
 	await mountWithFailedSend({ id: "removed", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
-	await act(async () => { await conversation.send("Look at this"); });
+	await act(async () => { await conversation.send("Different caption"); });
 	expect(posts("/attachments")).toEqual([]);
 	const sent = posts("/messages");
 	expect(sent).toHaveLength(1);
 	const message = JSON.parse(String(sent[0][2].body));
-	expect(message.text).toBe("Look at this");
+	expect(message.text).toBe("Different caption");
 	expect(message.clientMessageId).toBeTruthy();
 	expect(message.clientMessageId).not.toBe("removed");
+});
+
+it.each(["photo", "caption"] as const)("accepts one message if the original photo arrives after a miss (%s first)", async (first) => {
+	await mountWithFailedSend({ id: "late", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true });
+	const accepted = new Map<string, string>();
+	const accept = (id: string, text: string) => {
+		if (accepted.has(id) && accepted.get(id) !== text) throw new ApiError(409, "different message", "CHAT_MESSAGE_IDEMPOTENCY_CONFLICT");
+		accepted.set(id, text);
+	};
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/steer-or-send") && !accepted.has("late")) throw new ApiError(404, "missing", "CHAT_MESSAGE_NOT_RECEIVED");
+		if (path.endsWith("/messages")) {
+			if (first === "photo") accept("late", stagedText);
+			const message = JSON.parse(String(init?.body));
+			accept(message.clientMessageId, message.text);
+		}
+		return { json: async () => ({ controller: "ready", messages: [], outcome: "sent" }) };
+	});
+	await act(async () => { await conversation.send("Look at this"); });
+	if (first === "caption") expect(() => accept("late", stagedText)).toThrow("different message");
+	expect([...accepted.values()]).toEqual([first === "photo" ? stagedText : "Look at this"]);
+	expect(posts("/messages")).toHaveLength(1);
+	expect(JSON.parse(posts("/messages")[0][2].body)).toMatchObject({ clientMessageId: "late", text: "Look at this" });
+});
+
+it("keeps a restored caption retryable until a late photo receipt is confirmed", async () => {
+	await mountWithFailedSend({ id: "late", draftText: "Look at this", text: "Look at this", hasAttachments: false, replacesAttachment: true });
+	const conflict = new ApiError(409, "different message", "CHAT_MESSAGE_IDEMPOTENCY_CONFLICT");
+	recovery = "CHAT_STEER_UNCERTAIN";
+	request.mockRejectedValueOnce(conflict);
+	await act(async () => { await expect(conversation.retrySend("late")).rejects.toMatchObject({ deliveryUncertain: true }); });
+	expect(conversation.pendingSends).toMatchObject([{ id: "late", state: "failed" }]);
+	expect(stored.has(key)).toBe(true);
+	recovery = "sent";
+	request.mockRejectedValueOnce(conflict);
+	await act(async () => { await conversation.retrySend("late"); });
+	expect(posts("/steer-or-send")).toHaveLength(2);
+	expect(conversation.pendingSends).toEqual([]);
 });
 
 it("keeps the original Retry if the chat closes during the caption's delivery check", async () => {
@@ -151,7 +189,7 @@ it.each(["saved", "memory"] as const)("restores only the replacement if the chat
 	});
 	expect(posts("/messages")).toHaveLength(0);
 	const replacement = JSON.parse(stored.get(key)!);
-	expect(replacement.id).not.toBe("original");
+	expect(replacement).toMatchObject({ id: "original", text: "Look at this", hasAttachments: false, replacesAttachment: true });
 	expect(conversation.pendingSends).toMatchObject([{ id: replacement.id, text: "Look at this", hasAttachments: false }]);
 });
 
@@ -182,7 +220,7 @@ it("sends a replacement without storage when only memory held the missing photo"
 	const message = JSON.parse(sent[0][2].body);
 	expect(message.text).toBe("Look at this");
 	expect(message.clientMessageId).toBeTruthy();
-	expect(message.clientMessageId).not.toBe(photo.id);
+	expect(message.clientMessageId).toBe(photo.id);
 	expect(conversation.pendingSends).toEqual([]);
 });
 

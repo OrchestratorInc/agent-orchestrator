@@ -23,6 +23,7 @@ export type PendingSendRecord = {
 	 * other resources, which only the phone held.
 	 */
 	attachmentsStaged?: boolean;
+	replacesAttachment?: true;
 	/** Which files the send carried (attachmentFingerprint); absent on older records. */
 	attachmentsKey?: string;
 	excerpts?: ChatExcerpt[];
@@ -44,22 +45,25 @@ export function needsAttachmentRecovery(restored: boolean, hasAttachments: boole
 	return restored && hasAttachments && !payloadAvailable;
 }
 
-const draftWrites = new Map<string, Promise<void>>();
+const draftWrites = new Map<string, Promise<unknown>>();
 
-export function afterDraftWrites(key: string, write: () => Promise<void>): Promise<void> {
+export function afterDraftWrites<T>(key: string, write: () => Promise<T>): Promise<T> {
 	const next = (draftWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(write);
 	draftWrites.set(key, next);
 	void next.finally(() => { if (draftWrites.get(key) === next) draftWrites.delete(key); }).catch(() => {});
 	return next;
 }
 
-export async function readPendingSend(key: string): Promise<PendingSendRecord | null> {
-	const writing = draftWrites.get(key);
-	if (writing) await writing.catch(() => {});
+export function readPendingSend(key: string): Promise<PendingSendRecord | null> {
+	return afterDraftWrites(key, () => loadPendingSend(key));
+}
+
+async function loadPendingSend(key: string): Promise<PendingSendRecord | null> {
 	const raw = await AsyncStorage.getItem(key);
 	if (!raw) return null;
 	const saved = JSON.parse(raw) as PendingSendRecord;
 	if (!saved.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
+		(saved.replacesAttachment !== undefined && saved.replacesAttachment !== true) ||
 		(saved.attachmentsStaged !== undefined && typeof saved.attachmentsStaged !== "boolean") ||
 		(saved.attachmentsKey !== undefined && typeof saved.attachmentsKey !== "string") ||
 		(saved.kind !== undefined && saved.kind !== "send" && saved.kind !== "steer") ||
@@ -122,22 +126,22 @@ export function pendingSendConflict(
 }
 
 export async function reservePendingSend(key: string, candidate: PendingSendRecord, replace?: { id: string; stillHere(): void }): Promise<PendingSendRecord> {
-	const existing = await readPendingSend(key);
-	if (existing && !replace) {
-		const conflict = pendingSendConflict(existing, candidate);
-		if (conflict) throw new Error(conflict);
-		return existing;
-	}
-	if (existing && existing.id !== replace?.id) throw new Error("Resolve the previous message before sending another one.");
-	await afterDraftWrites(key, async () => {
+	return afterDraftWrites(key, async () => {
+		const existing = await loadPendingSend(key);
+		if (existing && !replace) {
+			const conflict = pendingSendConflict(existing, candidate);
+			if (conflict) throw new Error(conflict);
+			return existing;
+		}
+		if (existing && existing.id !== replace?.id) throw new Error("Resolve the previous message before sending another one.");
 		replace?.stillHere();
 		try {
 			await AsyncStorage.setItem(key, JSON.stringify(candidate));
 		} catch (cause) {
 			if (existing) throw cause;
 		}
+		return candidate;
 	});
-	return candidate;
 }
 
 /** A switch's target and model as one comparable value; none for a plain send. */
@@ -189,7 +193,9 @@ export function receivedAsSameMessage(
 }
 
 export async function clearPendingSend(key: string, id: string): Promise<void> {
-	if ((await readPendingSend(key))?.id === id) await AsyncStorage.removeItem(key);
+	await afterDraftWrites(key, async () => {
+		if ((await loadPendingSend(key))?.id === id) await AsyncStorage.removeItem(key);
+	});
 }
 
 export function deliveryUncertain(cause: unknown): boolean {

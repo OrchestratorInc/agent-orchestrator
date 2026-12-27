@@ -112,28 +112,13 @@ function savedRead(key: string): Promise<ConversationPage | null> {
 	return started?.key === key ? started.page : loadSavedConversation(key);
 }
 
-export type PendingSend = {
-	id: string;
-	draftText: string;
-	typedDraft?: string;
-	text: string;
-	kind?: "send" | "steer";
-	orSend?: boolean;
+export type PendingSend = PendingSendRecord & {
 	/** "waiting": held until the machine's connection is checked (see waitForConnection); nothing is reserved yet. */
 	state: "waiting" | "sending" | "failed";
 	error?: string;
 	attachments?: ChatImage[];
 	resources?: ChatResource[];
-	excerpts?: ChatExcerpt[];
-	hasAttachments: boolean;
-	/** Its images are on the machine and named in `text` (see PendingSendRecord). */
-	attachmentsStaged?: boolean;
-	/** Which files it carried (attachmentFingerprint). */
-	attachmentsKey?: string;
 	restored?: boolean;
-	/** A send that also switches the chat's agent; see switchProviderAndSend. */
-	providerSwitch?: ProviderSwitchInput;
-	botMentions?: BotMention[];
 };
 
 export type ConversationAction =
@@ -862,7 +847,7 @@ export function useMobileConversation(
 			}
 			setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "sending", error: undefined }));
 			// An earlier try under this id may have arrived, whatever a later one is answered.
-			let mayHaveArrived = pending.state === "failed" || Boolean(pending.restored);
+			let mayHaveArrived = pending.state === "failed" || Boolean(pending.restored || pending.replacesAttachment);
 			const attempt = async (route: ServerConfig) => {
 				let recovered = false;
 				if (needsAttachmentRecovery(Boolean(pending.restored), pending.hasAttachments, Boolean(pending.attachments?.length || pending.resources?.length))) {
@@ -924,6 +909,10 @@ export function useMobileConversation(
 						await attempt(route);
 						break;
 					} catch (cause) {
+						if (pending.replacesAttachment && conversationErrorCode(cause) === "CHAT_MESSAGE_IDEMPOTENCY_CONFLICT") {
+							const status = await conversationMessageStatus(route, sessionId, pending.id).catch(() => "unknown");
+							if (status === "received") break;
+						}
 						// A long upload that ran out its time is not silently redone.
 						if (!isUnreachableError(cause) || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
 						lost = cause;
@@ -1046,7 +1035,7 @@ export function useMobileConversation(
 		setPendingSendsFor(key, (old) => upsertPending(old, restoredPendingSend(saved, options?.reviewId)));
 	}, [options?.reviewId, setPendingSendsFor]);
 
-	const settleFailedSend = useCallback(async (route: ServerConfig, stillHere: () => void, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">): Promise<{ delivered?: string; replace?: string }> => {
+	const settleFailedSend = useCallback(async (route: ServerConfig, stillHere: () => void, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "botMentions" | "hasAttachments" | "attachmentsKey">): Promise<{ delivered?: string; replace?: string; retryId?: string }> => {
 		stillHere();
 		const failed = pendingSendsRef.current.find((item) => item.state === "failed");
 		if (!failed || !pendingKey || options?.reviewId) return {};
@@ -1055,8 +1044,9 @@ export function useMobileConversation(
 		const status = await conversationMessageStatus(route, sessionId, failed.id);
 		stillHere();
 		if (status === "unknown") throw new Error(conflict ?? "Resolve the previous message before sending without its attachments.");
-		if (status === "missing") return { replace: failed.id };
-		if (!conflict || receivedAsSameMessage(failed, candidate)) {
+		const sameMessage = !conflict || receivedAsSameMessage(failed, candidate);
+		if (status === "missing") return { replace: failed.id, retryId: sameMessage ? failed.id : undefined };
+		if (sameMessage) {
 			await refresh();
 			stillHere();
 			return { delivered: failed.id };
@@ -1088,7 +1078,7 @@ export function useMobileConversation(
 			let saved: PendingSendRecord;
 			try {
 				const attachmentsKey = await attachmentFingerprint(attachments, resources);
-				const { delivered, replace } = await settleFailedSend(cfg, stillHere, {
+				const { delivered, replace, retryId } = await settleFailedSend(cfg, stillHere, {
 					kind: "send", draftText: excerptDraftText(text, excerpts), hasAttachments: Boolean(attachments?.length || resources?.length),
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
@@ -1108,7 +1098,8 @@ export function useMobileConversation(
 					stillHere();
 				}
 				saved = await reserveReplacement({
-					id, ...pendingDraft(text, typed, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
+					...(retryId ? { id: retryId, replacesAttachment: true } : { id }),
+					...pendingDraft(text, typed, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
 					...(attachments?.length && !resources?.length ? { attachmentsStaged: true } : {}),
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
@@ -1129,7 +1120,7 @@ export function useMobileConversation(
 			await deliver({
 				...saved, text: attachments?.length || resources?.length ? message : saved.text,
 				state: "sending", attachments: nativeAttachments, resources,
-				restored: saved.id !== id,
+				restored: saved.id !== id && !saved.replacesAttachment,
 			}, cfg);
 			return saved.id;
 		},
