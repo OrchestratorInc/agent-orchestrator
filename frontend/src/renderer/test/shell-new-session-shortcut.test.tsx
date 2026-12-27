@@ -219,7 +219,7 @@ vi.mock("../lib/bridge", () => ({
 		window: {},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		remotes: { list: shellMocks.listRemoteHosts },
 		updates: { shellShown: shellMocks.shellShown },

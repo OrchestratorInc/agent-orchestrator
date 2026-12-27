@@ -1149,7 +1149,7 @@ describe("ChatMarkdown", () => {
 		renderWithQueries(
 			<ChatLinkProvider
 				sessionId="s1"
-				markdownFileSource={{ kind: "workspace", sessionId: "s1" }}
+				markdownFileSource={{ sessionId: "s1" }}
 				onFileOpen={onFileOpen}
 				workspacePaths={["notes/doc.md"]}
 			>

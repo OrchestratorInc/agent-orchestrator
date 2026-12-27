@@ -248,6 +248,8 @@ export type ActivityDetail = {
 	/** provider_switch: the mode the target started in, and the chat's own it restores on a switch back. */
 	permissionMode?: ApprovalMode;
 	chatPermissionMode?: ApprovalMode;
+	/** steer: user-written content AO delivered as automation. */
+	authoredByUser?: boolean;
 	/** steer: the AO session that sent it, when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;

@@ -375,6 +375,7 @@ if (typeof window !== "undefined") {
 			onFrameNavigated: () => () => undefined,
 		},
 		artifactSnapshot: {
+			paint: async () => null,
 			request: async () => false,
 		},
 		daemon: {
@@ -613,7 +614,7 @@ if (typeof window !== "undefined") {
 		},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		appState: {
 			firstRunLaunch: () => false,

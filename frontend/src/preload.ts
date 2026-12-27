@@ -29,11 +29,11 @@ import type {
 } from "./main/browser-view-host";
 import type { UserBrowser } from "./main/user-browser";
 import {
-	TRAY_OPEN_SESSION_CHANNEL,
+	TRAY_OPEN_ORCHESTRATOR_CHANNEL,
 	TRAY_RENDERER_READY_CHANNEL,
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
 	type TrayAttentionState,
-	type TrayOpenSessionTarget,
+	type TrayOpenOrchestratorTarget,
 } from "./shared/tray";
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
@@ -651,8 +651,8 @@ const api = {
 		save: (input: { name: string; bytes: Uint8Array }) => ipcRenderer.invoke("chatImage:save", input) as Promise<boolean>,
 	},
 	// Cached artifact preview images, rendered once in a hidden window (main/artifact-snapshots.ts).
-	// Cards load them from the snapshot scheme; this only asks for a missing one.
 	artifactSnapshot: {
+		paint: (job: unknown, userId: string) => ipcRenderer.invoke("artifactSnapshot:paint", job, userId) as Promise<Uint8Array | null>,
 		/** Renders a missing preview; true once it is cached. */
 		request: (job: unknown) => ipcRenderer.invoke("artifactSnapshot:request", job) as Promise<boolean>,
 	},
@@ -1130,12 +1130,12 @@ const api = {
 	},
 	tray: {
 		setAttentionState: (state: TrayAttentionState) => ipcRenderer.send(TRAY_SET_ATTENTION_STATE_CHANNEL, state),
-			onOpenSession: (listener: (target: TrayOpenSessionTarget) => void) => {
-				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenSessionTarget) => listener(target);
-				ipcRenderer.on(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+			onOpenOrchestrator: (listener: (target: TrayOpenOrchestratorTarget) => void) => {
+				const wrapped = (_event: Electron.IpcRendererEvent, target: TrayOpenOrchestratorTarget) => listener(target);
+				ipcRenderer.on(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 				ipcRenderer.send(TRAY_RENDERER_READY_CHANNEL);
 			return () => {
-				ipcRenderer.off(TRAY_OPEN_SESSION_CHANNEL, wrapped);
+				ipcRenderer.off(TRAY_OPEN_ORCHESTRATOR_CHANNEL, wrapped);
 			};
 		},
 	},

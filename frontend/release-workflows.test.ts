@@ -218,16 +218,17 @@ run: |
     expect(host).toMatch(/permissions:\s*\n\s*contents:\s*read/);
     // Unsigned here, like the app: the release conductor signs the macOS ones.
     expect(host).not.toContain("${{ secrets.");
-    for (const [os, target] of [["macos-latest", "darwin-arm64"], ["macos-15-intel", "darwin-x64"], ["ubuntu-24.04", "linux-x64"]]) {
-      expect(host).toContain(`- os: ${os}\n            target: ${target}`);
+    for (const [target, format] of [["darwin-arm64", "tar.gz"], ["darwin-x64", "tar.gz"], ["linux-x64", "tar.gz"], ["windows-x64", "zip"], ["windows-arm64", "zip"]]) {
+      expect(host).toContain(`"target":"${target}","format":"${format}"`);
     }
     expect(host).toContain("FROM ubuntu:22.04@sha256:");
     expectAbiCheckFromWorkflowCommit(host);
-    // The conductor stages artifacts/<target>-host/ao-host-<target>.tar.gz and merges digest-* fragments.
-    expect(host).toContain("name: ${{ matrix.target }}-host\n          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.tar.gz");
+    // The conductor stages artifacts/<target>-host/ao-host-<target>.<format> and merges digest-* fragments.
+    expect(host).toContain("name: ${{ matrix.target }}-host\n          path: frontend/dist-artifact/ao-host-${{ matrix.target }}.${{ matrix.format }}");
     expect(host).toContain("name: digest-${{ matrix.target }}-host");
     // Every host package, linux-arm64 included, is installed with scripts/install.sh in CI.
     expect(host).toContain('bash scripts/install.test.sh "frontend/dist-host/ao-host-$TARGET.tar.gz"');
+    expect(host).toContain('pwsh -NoProfile -File scripts/install.test.ps1 "frontend/dist-host/ao-host-$env:TARGET.zip"');
     expect(arm64).toContain("bash scripts/install.test.sh frontend/dist-host/ao-host-linux-arm64.tar.gz");
     expect(host).toContain("github.event.pull_request.number || github.run_id");
   });
