@@ -718,10 +718,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			}
 			if (!unchanged()) return undefined;
 			const row = accounts?.find(device);
-			if (accounts && (ownRow || !row?.loggedIn || status === "authorized")) queryClient.setQueryData(key, accounts);
+			if (accounts && (ownRow || !row?.loggedIn || confirmed(status))) queryClient.setQueryData(key, accounts);
 			if (deviceId && row?.id !== deviceId) return undefined;
 			if (ownRow) return row ? (row.loggedIn ? "authorized" : "unauthorized") : undefined;
-			if (status === "authorized" && row?.loggedIn === false) return undefined;
+			if (signingIn && confirmed(status) && row?.loggedIn === false) return undefined;
 			return status;
 		};
 
@@ -903,6 +903,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// instead of leaving a stale "signed out" terminal on screen.
 	useEffect(() => {
 		if (!authWorkflow || (authWorkflow.phase !== "unauthorized" && authWorkflow.phase !== "unverified")) return;
+		// Readiness alone cannot resolve a failed device-row check.
+		if (authWorkflow.action !== "logout" && agentAccountProviderFor(authWorkflow.agentId)) return;
 		if (cliLoginOnOwnRow(authWorkflow.agentId)) return;
 		if (authWorkflowSucceeded(authWorkflow, readinessAgents.get(authWorkflow.agentId)?.authentication.state)) void closeAuth(authWorkflow);
 	}, [authWorkflow, readinessAgents, closeAuth, cliLoginOnOwnRow]);

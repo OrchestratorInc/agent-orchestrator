@@ -13,11 +13,11 @@ export function useCloudLoginClient() {
 // Keep reads and invalidation on the keys supplied by the installed hooks.
 // Older hooks expose only the unscoped keys. Never fall back on a cache miss.
 type ScopedKey = (baseUrl: string, userId: string) => QueryKey;
-const accountHooks: typeof accounts & { cloudAgentAccountsListKey?: ScopedKey } = accounts;
+const accountHooks: typeof accounts & { cloudAgentAccountsListKey?: ScopedKey } = { ...accounts };
 const providerHooks: typeof providers & {
 	providerConnectionsKey?: ScopedKey;
 	invalidateProviderConnections?: (client: QueryClient, baseUrl: string, userId: string) => Promise<void>;
-} = providers;
+} = { ...providers };
 
 export function cloudLoginQueries(baseUrl: string, userId: string) {
 	const list = accountHooks.cloudAgentAccountsListKey?.(baseUrl, userId) ?? accounts.cloudAgentAccountsQueryKey;

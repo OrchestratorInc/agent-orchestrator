@@ -39,9 +39,9 @@ vi.mock("../../lib/bridge", () => ({
 }));
 
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org" } }) }));
-vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agentAccounts: false, features: [] }) }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agentAccounts: identity.accounts, features: [] }) }));
 
-const identity = vi.hoisted(() => ({ userId: "user", ready: true, unboundWrite: vi.fn() }));
+const identity = vi.hoisted(() => ({ userId: "user", baseUrl: "https://cloud.example.test", ready: true, accounts: false, unboundWrite: vi.fn() }));
 
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: (_enabled?: boolean, options?: { bindAccount: boolean }) => ({
@@ -53,7 +53,7 @@ vi.mock("../../hooks/useCloudCp", () => ({
 		},
 		userId: identity.userId,
 		ready: identity.ready,
-		baseUrl: "https://cloud.example.test",
+		baseUrl: identity.baseUrl,
 	}),
 }));
 
@@ -101,7 +101,9 @@ function renderPanel(agent: CloudHarness = "claude-code", account?: CloudHarness
 describe("CloudHarnessLoginPanel", () => {
 	beforeEach(async () => {
 		identity.userId = "user";
+		identity.baseUrl = "https://cloud.example.test";
 		identity.ready = true;
+		identity.accounts = false;
 		identity.unboundWrite.mockReset();
 		await appI18n.changeLanguage("en");
 		bridgeMocks.providerAuthAvailable.mockReset().mockResolvedValue(false);
@@ -532,6 +534,60 @@ describe("CloudHarnessLoginPanel", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		expect(onClose).toHaveBeenCalledTimes(1);
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps Retry and Cancel mounted when the replaced Cloud account disappears", async () => {
+		identity.accounts = true;
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(providerConnectionsQueryKey, []);
+		client.setQueryData(cloudAgentAccountsQueryKey, [{ ...saved, validationState: "invalid" }]);
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [] });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<CloudHarnessContent focusAgentId="codex" search="" />
+		</TooltipProvider></QueryClientProvider>);
+		await userEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+		await userEvent.type(screen.getByLabelText("Access token"), "synthetic{Enter}");
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+		await userEvent.click(retry);
+		await waitFor(() => expect(screen.queryByTestId("cloud-harness-login")).toBeNull());
+		expect(screen.getByRole("button", { name: "Add account" })).toBeEnabled();
+		expect(cloudMocks.replaceAgentAccountCredential).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["retry", "user", "url"])("handles a provider reset during confirmation followed by a %s change", async (change) => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(providerConnectionsQueryKey, []);
+		cloudMocks.putUserAgentConnection.mockResolvedValueOnce({ providerConnection: saved });
+		const blocked = Promise.withResolvers<unknown>();
+		cloudMocks.listUserProviderConnections.mockReturnValueOnce(blocked.promise);
+		const page = () => <QueryClientProvider client={client}><TooltipProvider>
+			<CloudHarnessContent focusAgentId="codex" search="" />
+		</TooltipProvider></QueryClientProvider>;
+		const view = render(page());
+		await userEvent.click(await screen.findByRole("button", { name: "Login" }));
+		await userEvent.click(screen.getByRole("button", { name: "OpenAI API key" }));
+		const form = screen.getByTestId("cloud-harness-login");
+		await userEvent.type(screen.getByLabelText("API key"), "synthetic{Enter}");
+		expect(screen.queryByDisplayValue("synthetic")).toBeNull();
+		cloudMocks.listUserProviderConnections.mockRejectedValueOnce(new Error("Offline"));
+		await act(async () => { await client.resetQueries({ queryKey: providerConnectionsQueryKey, exact: true }); });
+		await act(async () => blocked.resolve({ providerConnections: [] }));
+		expect(await screen.findByText(/Offline/)).toBeVisible();
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(screen.getByTestId("cloud-harness-login")).toBe(form);
+		if (change === "retry") {
+			await userEvent.click(retry);
+			expect(await screen.findByRole("button", { name: "Log in again" })).toBeVisible();
+		} else {
+			if (change === "user") identity.userId = "other";
+			else identity.baseUrl = "https://other.example.test";
+			view.rerender(page());
+			expect(screen.queryByTestId("cloud-harness-login")).toBeNull();
+			expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+			expect(screen.queryByDisplayValue("synthetic")).toBeNull();
+		}
+		expect(cloudMocks.putUserAgentConnection).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps the Cloud Settings form mounted for retry after a provider refetch error", async () => {

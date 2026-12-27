@@ -32,7 +32,8 @@ vi.mock("../../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => ({ org: cloudMocks.org, isLoading: false, error: null, ready: cloudMocks.org !== undefined }),
 }));
 
-vi.mock("../../hooks/useProviderConnections", () => ({
+vi.mock("../../hooks/useProviderConnections", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useProviderConnections")>(),
 	useProviderConnections: () => ({ data: cloudMocks.connections, isSuccess: true }),
 }));
 
@@ -2611,6 +2612,36 @@ describe("HarnessSettingsSection", () => {
 		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined } as never);
 		return calls;
 	}
+
+	it.each(["configured", "authorized"])("keeps a %s terminal result consistent with the fresh CLI row", async (probeStatus) => {
+		accountMocks.enabled = true;
+		const calls = mockClaudeLogin({ probeStatus });
+		const device = { provider: "claude", id: "device", default: true, device: true, loggedIn: false, signedIn: false };
+		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, params) => {
+			if (path !== "/api/v1/agents/accounts") return get(path, params);
+			const signedIn = calls.probe > 0 && probeStatus === "configured";
+			return { data: { accounts: [{ ...device, loggedIn: signedIn, signedIn }] } } as never;
+		});
+		const { client } = renderSection("claude-code");
+		await userEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+		await screen.findByTestId("inline-terminal-body");
+		vi.useFakeTimers();
+		try {
+			await act(async () => { terminalStateCallback.value?.("exited"); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+		} finally {
+			vi.useRealTimers();
+		}
+		if (probeStatus === "configured") {
+			expect(client.getQueryData(agentAccountsQueryKey)).toMatchObject([{ loggedIn: true }]);
+			expect(screen.queryByTestId("inline-terminal-body")).toBeNull();
+		} else {
+			expect(calls.probe).toBe(4);
+			expect(screen.getByRole("button", { name: "Login" })).toBeVisible();
+			expect(apiClient.DELETE).not.toHaveBeenCalled();
+		}
+	});
 
 	it("does not start local login while Cloud is unavailable to a cloud shortcut", async () => {
 		const calls = mockClaudeLogin();
