@@ -5941,7 +5941,7 @@ AssertionError: expected refusal telemetry to match
 			retry(2, "Reconnecting... 1/5"),
 			retry(3, "Reconnecting... 2/5"),
 		] as CloudCpClientEvent[];
-		const rows = (list: CloudCpClientEvent[]) => toSnapshot(session, list).items.filter((item) => item.kind === "activity" && item.detail?.event === "provider.failure");
+		const rows = (list: CloudCpClientEvent[], partial = false) => toSnapshot(session, list, undefined, { partial }).items.filter((item) => item.kind === "activity" && item.detail?.event === "provider.failure");
 		expect(rows(events)).toEqual([expect.objectContaining({ activityKind: "system", status: "running", summary: "Reconnecting... 2/5" })]);
 		const resumed = [...events, base(4, "chat.assistant_delta", { turnId: "turn-1", text: "Back" })] as CloudCpClientEvent[];
 		expect(rows(resumed)).toEqual([expect.objectContaining({ status: "completed" })]);
@@ -5954,6 +5954,16 @@ AssertionError: expected refusal telemetry to match
 		expect(toSnapshot(session, failed).items).toContainEqual(expect.objectContaining({ activityKind: "error", status: "failed", summary: "Rate limited" }));
 		// A terminal error is not the agent carrying on: the retry fails with its turn.
 		expect(rows([...failed, base(5, "chat.turn_aborted", { turnId: "turn-1" })] as CloudCpClientEvent[])).toEqual([expect.objectContaining({ status: "failed" })]);
+		const secondFailure = [...resumed, retry(5, "Reconnecting... 1/5"), retry(6, "Reconnecting... 3/5"), base(7, "chat.turn_aborted", { turnId: "turn-1", error: "Connection failed" })] as CloudCpClientEvent[];
+		expect(rows(secondFailure)).toEqual([
+			expect.objectContaining({ status: "completed", summary: "Reconnecting... 2/5", sequence: 2 }),
+			expect.objectContaining({ status: "failed", summary: "Reconnecting... 3/5", sequence: 5 }),
+		]);
+		expect(new Set(rows(secondFailure).map((item) => item.id)).size).toBe(2);
+		expect(rows(secondFailure.slice(resumed.length), true)[0]?.id).toBe(rows(secondFailure)[1]?.id);
+		for (const page of [events, resumed, [...failed, base(5, "chat.turn_aborted", { turnId: "turn-1" })] as CloudCpClientEvent[], secondFailure]) {
+			expect(rows(page.slice(2), true).map((item) => item.id)).toEqual(rows(page).map((item) => item.id));
+		}
 		// Only a provider's retry is kept from the worker's system rows.
 		const other = [...events, base(4, "chat.activity", { turnId: "turn-1", activity: { id: "x", kind: "system", status: "completed", summary: "open ao://x", detail: { event: "other" } } })] as CloudCpClientEvent[];
 		expect(toSnapshot(session, other).items.some((item) => item.kind === "activity" && item.summary === "open ao://x")).toBe(false);
