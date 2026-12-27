@@ -87,10 +87,12 @@ export function createAwakeTrayMonitor(options: {
 				if (mobile.status === "fulfilled") lastMobile = { base, status: mobile.value };
 				const knownMobile = lastMobile?.base === base ? lastMobile.status : undefined;
 				options.setState(active);
-				publishToggle(awake.status === "fulfilled" && typeof awake.value.active === "boolean" ? {
+				const toggle = awake.status === "fulfilled" && typeof awake.value.active === "boolean" ? {
 					supported: awake.value.capabilities?.find((capability) => capability.id === "idle")?.available ?? false,
 					on: !!awake.value.sessions?.some((session) => !session.endedAt) || awake.value.active || !!knownMobile?.keepAwake?.enabled || !!knownMobile?.keepAwake?.active,
-				} : null);
+				} : null;
+				// Off needs the phone's hold to be known too; until then the menu keeps what it shows.
+				if (toggle?.on !== false || knownMobile) publishToggle(toggle);
 			}
 		} finally {
 			inFlight = false;
