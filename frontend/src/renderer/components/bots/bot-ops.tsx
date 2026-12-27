@@ -255,7 +255,7 @@ export function useProjectBotOps(workspace: WorkspaceSummary, target: Orchestrat
 					let grants = granted.data;
 					let grantsUnknown = false;
 					// A repository made a moment ago (an uploaded folder) is not in the list this render holds: read it again.
-					if (!grants || wanted.some((url) => !grants!.some((repo) => sameRepository(repo.htmlUrl, url)))) {
+					if (!grants || granted.isError || wanted.some((url) => !grants!.some((repo) => sameRepository(repo.htmlUrl, url)))) {
 						const refreshed = await granted.refetch();
 						grantsUnknown = Boolean(refreshed.error) || !refreshed.data;
 						grants = refreshed.data ?? grants;
