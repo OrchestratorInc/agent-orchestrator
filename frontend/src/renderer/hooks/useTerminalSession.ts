@@ -1294,11 +1294,13 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 		const started = wasCloudStopped.current && !cloudStopped;
 		wasCloudStopped.current = cloudStopped;
 		const r = runtime.current;
-		if (!started || r.detached || stateRef.current !== "reattaching" || !r.retryTimer) return;
-		clearTimeout(r.retryTimer);
-		r.retryTimer = null;
+		if (!started || r.detached || stateRef.current !== "reattaching") return;
 		r.attempts = 0;
 		r.connectStartedAt = Date.now();
+		// Without a timer a request is under way; its own retry takes the new pace.
+		if (!r.retryTimer) return;
+		clearTimeout(r.retryTimer);
+		r.retryTimer = null;
 		connect();
 	}, [cloudStopped, connect]);
 

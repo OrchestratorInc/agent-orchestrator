@@ -1841,6 +1841,17 @@ describe("cloud connect breaker (issue #4668)", () => {
 		act(() => latest(muxes).emitConnection("waiting"));
 		act(() => void vi.advanceTimersByTime(250));
 		expect(muxes).toHaveLength(4);
+
+		// Started again while a request was under way: no second one, but the start's pace after it.
+		view.rerender({ daemonReady: true, attachedSession: stopped });
+		act(() => latest(muxes).emitConnection("waiting"));
+		act(() => void vi.advanceTimersByTime(15_000));
+		expect(muxes).toHaveLength(5);
+		view.rerender({ daemonReady: true, attachedSession: starting });
+		expect(muxes).toHaveLength(5);
+		act(() => latest(muxes).emitConnection("waiting"));
+		act(() => void vi.advanceTimersByTime(250));
+		expect(muxes).toHaveLength(6);
 	});
 
 	it("resets the failure count after a successful attach", () => {
