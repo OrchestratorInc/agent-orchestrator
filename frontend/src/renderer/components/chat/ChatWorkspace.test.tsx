@@ -2201,6 +2201,33 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("I found the relevant component.")).toBeVisible();
 	});
 
+	it("keeps all parts of a reply split by reasoning outside the folded work", () => {
+		const turnId = "split-reply";
+		const prompt = { ...humanMessage("How does pagination work?"), turnId };
+		const answer = { ...prompt, role: "assistant", origin: "provider" } as const;
+		const thought = { kind: "activity", turnId, activityKind: "reasoning", status: "completed", summary: "Reasoning", revision: 1, createdAt: prompt.createdAt } as const;
+		render(<ChatWorkspace snapshot={{
+			...chatFixtureEmpty,
+			latestSequence: 8,
+			turns: [{ id: turnId, state: "completed", requestedAt: prompt.createdAt }],
+			items: [
+				prompt,
+				{ ...answer, id: "note", sequence: 2, text: "Checking pagination." },
+				{ ...thought, id: "test", sequence: 3, activityKind: "command", summary: "npm test" },
+				{ ...answer, id: "opening", sequence: 4, text: "Each page contains 30 sessions." },
+				{ ...thought, id: "first", sequence: 5 },
+				{ ...answer, id: "middle", sequence: 6, text: "Pass the cursor for the next page." },
+				{ ...thought, id: "second", sequence: 7 },
+				{ ...answer, id: "closing", sequence: 8, text: "All 12 tests passed." },
+			],
+		}} />);
+		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText("Checking pagination.")).not.toBeInTheDocument();
+		expect(screen.getByText("Each page contains 30 sessions.")).toBeVisible();
+		expect(screen.getByText("Pass the cursor for the next page.")).toBeVisible();
+		expect(screen.getByText("All 12 tests passed.")).toBeVisible();
+	});
+
 	it("draws a bubbles chat's settled turn as its reply in a bubble, with no Worked for", () => {
 		const turnId = "turn-bubbles";
 		const snapshot: ConversationSnapshot = {
