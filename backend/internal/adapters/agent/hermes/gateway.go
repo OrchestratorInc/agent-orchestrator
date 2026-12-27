@@ -104,7 +104,17 @@ func gatewayStale(home string, env map[string]string) bool {
 	return startedWithOtherKeys(home, environ, childEnvLookup(env))
 }
 
-// startedWithOtherKeys ignores gateways the user started and keys Hermes takes from its own .env.
+func secretSourcesMayApply(home string) bool {
+	raw, err := os.ReadFile(filepath.Join(home, "config.yaml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	var config map[string]any
+	return err != nil || unmarshalYAML11(raw, &config) != nil || usesSecretSources(config)
+}
+
+// startedWithOtherKeys ignores gateways the user started and keys Hermes takes from its own .env or
+// secret sources, which the gateway holds without Orchestrator ever seeing them.
 func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool {
 	started := make(map[string]string, len(environ))
 	for _, entry := range environ {
@@ -115,7 +125,7 @@ func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool 
 		return false
 	}
 	assigned, known := overridingAssignments(home)
-	if !known {
+	if !known || secretSourcesMayApply(home) {
 		return false
 	}
 	return slices.ContainsFunc(gatewayCredentialEnv, func(name string) bool {

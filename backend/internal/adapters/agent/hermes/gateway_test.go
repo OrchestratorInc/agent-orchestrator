@@ -31,6 +31,7 @@ func TestReplaceStaleGateway(t *testing.T) {
 		gatewayEnv  []string
 		launchKey   string
 		dotenv      string
+		config      string
 		stopRefused bool
 		wantStopped bool
 		wantErr     bool
@@ -43,6 +44,8 @@ func TestReplaceStaleGateway(t *testing.T) {
 		{name: "busy gateway is not interrupted", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, launchKey: "new", stopRefused: true, wantErr: true},
 		{name: "gateway the user started", gatewayEnv: []string{"ANTHROPIC_API_KEY=old"}, launchKey: "new"},
 		{name: "key from Hermes's own .env", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, dotenv: "ANTHROPIC_API_KEY=old\n"},
+		{name: "key from a Hermes secret source", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, config: "secrets:\n  command:\n    enabled: true\n    override_existing: false\n"},
+		{name: "removed key with secret sources off", gatewayEnv: []string{session, "ANTHROPIC_API_KEY=old"}, config: "secrets:\n  command:\n    enabled: false\n", wantStopped: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -58,6 +61,9 @@ func TestReplaceStaleGateway(t *testing.T) {
 			writeFile(t, pidFile, fmt.Sprintf(`{"pid": %d}`, gateway.Process.Pid), 0o600)
 			if tt.dotenv != "" {
 				writeFile(t, filepath.Join(home, ".env"), tt.dotenv, 0o600)
+			}
+			if tt.config != "" {
+				writeFile(t, filepath.Join(home, "config.yaml"), tt.config, 0o600)
 			}
 			stop := fmt.Sprintf("#!/bin/sh\n[ \"$1 $2\" = 'gateway stop' ] && kill %d && rm '%s'\n", gateway.Process.Pid, pidFile)
 			if tt.stopRefused {
