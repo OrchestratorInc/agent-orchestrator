@@ -16,6 +16,7 @@ import { clearChatFlash, flashChatMessage } from "../../lib/chat-flash";
 import "./chat-find.css";
 import { ForkableTurnContext, ForkTextCopyNotice, LatestForkTurnContext } from "../SessionForkControls";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
+import { TurnEndAnnouncement } from "./TurnEndAnnouncement";
 import { TurnWorkSummary } from "./TurnWorkSummary";
 import { HistoryAnchorSnapshot } from "./HistoryAnchorSnapshot";
 import { TurnSettleSnapshot } from "./TurnSettleSnapshot";
@@ -25,7 +26,7 @@ import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
 import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../../lib/inspector-shortcut-scope";
-import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
+import { agentAccountProviderFor, useSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
@@ -166,6 +167,7 @@ import { TerminalPane } from "../TerminalPane";
 import {
 	ActivityRow,
 	ApprovalCard,
+	approvalAnnouncement,
 	AssistantMessage,
 	CompactionMarker,
 	LiveWorkingMarkOverride,
@@ -260,7 +262,8 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, isUserAction, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
-import { accountFailure, daemonTurnIds, isHumanSteer, replacedBotNotices, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
+import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
+import { accountFailure, daemonTurnIds, isHumanSteer, joiningAnswer, replacedBotNotices, saidAfter, shownWakeItems, turnOwnPlan, turnStanding, turnUpdates, userAwaits } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
@@ -288,7 +291,7 @@ import { aoActionName, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivi
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
-import { ElicitationDock, ElicitationHistory, QueuedAnswers } from "./ElicitationDock";
+import { ElicitationDock, ElicitationHistory, questionAnnouncement, QueuedAnswers } from "./ElicitationDock";
 import { BotQuestion, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { useBotCall } from "./BotWorkingBubble";
 import { ChatLoginBand, type ChatLoginBandProps } from "./ChatLoginBand";
@@ -617,6 +620,7 @@ export interface ChatWorkspaceProps {
 	settingsReady?: boolean;
 	/** The agent's own settings have not arrived; the bar shows the saved ones, disabled. */
 	settingsLoading?: boolean;
+	allowDeviceCatalog?: boolean;
 	/** The model this chat's agent last reported running, named while its settings load. */
 	lastModel?: string;
 	/** Freeze agent-owned Chat controls while a durable session mutation owns input. */
@@ -1119,6 +1123,7 @@ function ChatWorkspaceContent({
 	startingSteps,
 	settingsReady = true,
 	settingsLoading = false,
+	allowDeviceCatalog = false,
 	lastModel,
 	agentInputDisabled = false,
 	newWorkDisabled = false,
@@ -2556,7 +2561,7 @@ function ChatWorkspaceContent({
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
-					modelsLoading={settingsLoading}
+					modelsLoading={settingsLoading && allowDeviceCatalog}
 					lastModel={lastModel}
 					models={models ?? []}
 					settings={stableSettings}
@@ -2596,6 +2601,7 @@ function ChatWorkspaceContent({
 			settingsReady,
 			settingsLocked,
 			settingsLoading,
+			allowDeviceCatalog,
 			lastModel,
 			configOptionError,
 			configOptionPending,
@@ -2690,6 +2696,17 @@ function ChatWorkspaceContent({
 				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} onResolve={onResolveInput} />
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
+	);
+	const workingPastQuestion =
+		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
+	const requestAnnouncement = useMemo(
+		() =>
+			stablePendingApproval
+				? approvalAnnouncement(stablePendingApproval)
+				: stablePendingUserInput && !workingPastQuestion
+					? questionAnnouncement(stablePendingUserInput, snapshot.harness)
+					: undefined,
+		[snapshot.harness, stablePendingApproval, stablePendingUserInput, workingPastQuestion],
 	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
@@ -3416,6 +3433,8 @@ function ChatWorkspaceContent({
 										onFloatingStackResize={followComposerReserve}
 										approval={composerApproval}
 										elicitation={composerElicitation}
+										requestAnnouncement={requestAnnouncement}
+										requestAnnouncementId={(stablePendingApproval ?? stablePendingUserInput)?.id}
 										onSend={handleComposerSend}
 										freshSessionEnabled={freshSessionEnabled}
 										mentions={composerMentions}
@@ -5265,6 +5284,7 @@ export function Timeline({
 	const turn = activeTurn(snapshot, { controllerStopped });
 	// The daemon refuses a retry while any turn is open, settled on screen or not.
 	const durableTurn = activeTurn(snapshot);
+	const restingAtEnd = useRef(true);
 	const [scrollbar, setScrollbar] = useState({
 		percent: 0,
 		/** Nothing below the viewport: there is no "latest" left to jump to. */
@@ -5714,6 +5734,7 @@ export function Timeline({
 	const stableStartMessageEdit = useLatestCallback(startMessageEdit);
 	const stableSubmitMessageEdit = useLatestCallback(submitMessageEdit);
 
+	const replyStartFor = useMemo(() => indexSplitReplies(snapshot.items), [snapshot.items]);
 	const readable = useMemo(() => readableItems(snapshot), [snapshot]);
 	const items = useStableList(readable, itemKey, sameContent);
 	const editedMessageVisible = Boolean(
@@ -5845,7 +5866,21 @@ export function Timeline({
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
-		const unqueued = queuedInline ? timelineItems.map((item) => item.kind === "message" && item.delivery === "queued" ? { ...item, delivery: undefined } : item) : timelineItems;
+		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot) : undefined;
+		// An answer drawn only under its question still opened its turn, or made a wake the user's: that one is kept until what the wake shows is decided.
+		const waiting = queuedTurnIds(snapshot);
+		const loaded = new Set(timelineItems.map((item) => item.id));
+		const given = hideWakeTurns ? snapshot.items.filter((item) => answeredQuestionRequestId(item) && !loaded.has(item.id) && !(item.turnId && waiting.has(item.turnId))) : [];
+		const running = new Set(controllerStopped ? [] : snapshot.turns.filter((turn) => turn.state === "running").map((turn) => turn.id));
+		const underQuestion = given.filter((item) => {
+			if (item.kind === "message") return true;
+			if (!item.turnId || !daemonTurns?.has(item.turnId)) return false;
+			const turnItems = snapshot.items.filter((other) => other.turnId === item.turnId);
+			return joiningAnswer(turnItems) === item && (running.has(item.turnId) || saidAfter(turnItems, item.sequence));
+		});
+		const answers = new Set(underQuestion.map((item) => item.id));
+		const known = underQuestion.length > 0 ? withAnswers(timelineItems, underQuestion) : timelineItems;
+		const unqueued = queuedInline ? known.map((item) => item.kind === "message" && item.delivery === "queued" ? { ...item, delivery: undefined } : item) : known;
 		const kept = dropped.size > 0 ? unqueued.map((item) => outlivingAction(item, dropped)) : unqueued;
 		const carried = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
 		const reports = workerUpdateIndex?.latest;
@@ -5873,7 +5908,6 @@ export function Timeline({
 			.map((group) => group.items.some(startsRoutine) ? { ...group, items: group.items.filter((item) => !startsRoutine(item)) } : group)
 			.filter((group) => group.live || group.items.length > 0);
 		const every = drawn;
-		const daemonTurns = hideWakeTurns ? wakeTurnIds ?? daemonTurnIds(snapshot) : undefined;
 		// The user waits for their newest message, so a queued one says so rather than the turn before it.
 		const nextPrompt = queuedInline ? drawn.findLast((group) => !group.outcome && group.items.some(isUserQueuePrompt) &&
 			(group.turnId?.startsWith("local:") || snapshot.turns.some((turn) => turn.id === group.turnId && turn.state === "queued"))) : undefined;
@@ -5883,15 +5917,19 @@ export function Timeline({
 			const chain = new Set<string>();
 			let first = group.turnId;
 			for (let id = first; id && !chain.has(id); id = retried.get(id)) { chain.add(id); first = id; }
-			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : group.items, Boolean(first && daemonTurns?.has(first))];
+			const since = given.filter((item) => item.turnId === group.turnId && item.sequence >= group.anchor && !answers.has(item.id));
+			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : withAnswers(group.items, since), Boolean(first && daemonTurns?.has(first))];
 		};
 		const shown = daemonTurns
 			? drawn.flatMap((group) => {
-				const items = shownWakeItems(group.items, group.outcome, daemonTurns);
+				const ruled = shownWakeItems(group.items, group.outcome, daemonTurns, given.some((item) => item.turnId === group.turnId));
+				const items = ruled.some((item) => answers.has(item.id)) ? ruled.filter((item) => !answers.has(item.id)) : ruled;
 				const awaited = group === nextPrompt || (group.live && !nextPrompt && userAwaits(...awaitedWork(group)));
-				const turn = group === nextPrompt ? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt } : group;
+				const answered = group.live && group.turnId !== undefined && daemonTurns.has(group.turnId) && group.items.length > 0 &&
+					given.some((item) => item.turnId === group.turnId && item.sequence > group.items.at(-1)!.sequence);
+				const turn = group === nextPrompt ? { ...group, live: true, liveStartedAt: group.items[0]!.createdAt } : answered ? { ...group, answered } : group;
 				if (items === group.items) return [awaited ? { ...turn, awaited } : turn];
-				return items.length > 0 ? [{ ...turn, awaited, items: [...items] }] : [];
+				return items.length > 0 || awaited ? [{ ...turn, awaited, items: [...items] }] : [];
 			})
 			: drawn;
 		const placed = batchedReports.moved.size > 0 ? shown.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : shown;
@@ -6556,6 +6594,7 @@ export function Timeline({
 			scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
 		}));
 		const atEnd = maxScroll - node.scrollTop <= 2;
+		restingAtEnd.current = atEnd;
 		const next = {
 			percent: Math.round(fraction * 100),
 			atEnd,
@@ -6728,16 +6767,25 @@ export function Timeline({
 	}, [virtualized, virtualizer, syncPromptSpacer, followOrSnapToEnd, markWritten, updateScrollbar]);
 
 	// The composer's floating boxes resized: a reader at the end snaps now, unless new rows in this commit bring their own follow.
+	// So does one at the end without the follow (a fold there released it), or the boxes grow over the last rows.
 	useLayoutEffect(() => {
 		if (!composerReserveRef) return;
 		composerReserveRef.current = () => {
 			const node = scroller.current;
-			if (!node || !pinnedRef.current || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!node || !initialLayoutDone.current || viewportResize.current || laidOutKey.current !== layoutKey.current || notRendered(node)) return;
+			if (!pinnedRef.current) {
+				if (!restingAtEnd.current) return;
+				node.scrollTop = node.scrollHeight;
+				markWritten(node.scrollTop);
+				lastScrollTop.current = node.scrollTop;
+				updateScrollbar();
+				return;
+			}
 			viewportResize.current = {};
 			restoreViewportResize();
 		};
 		return () => { composerReserveRef.current = null; };
-	}, [composerReserveRef, restoreViewportResize]);
+	}, [composerReserveRef, restoreViewportResize, markWritten, updateScrollbar]);
 
 	// Streamed text grows the content without a new sequence. While following, let
 	// the reply fill the prompt spacer first (the view holds still), then follow the
@@ -7641,6 +7689,7 @@ export function Timeline({
 				<DraftAnnotationMarkers draftScope={draftScope} conversationId={snapshot.conversationId}
 					contentRef={scrollContent} viewportRef={scroller} activeId={editingAnnotation?.excerpt.id} onOpen={openAnnotation} onActiveRemoved={closeEditingAnnotation} />
 			)}
+			<TurnEndAnnouncement quiet={hideWakeTurns} turns={groups} viewportRef={scroller} />
 			<div
 				ref={scrollerRef}
 				tabIndex={-1}
@@ -7655,7 +7704,7 @@ export function Timeline({
 				onPointerDown={onViewportPointerDown}
 				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
-				aria-live="polite"
+				aria-live="off"
 				aria-label="Conversation"
 				data-telemetry-surface="chat"
 				style={virtualized ? { overflowAnchor: "none" } : undefined}
@@ -7709,6 +7758,7 @@ export function Timeline({
 								<ForkableTurnContext.Provider value={forkableGroup(turn) ? (turn.turnId as string) : null}>
 								<TurnGroup
 									group={turn}
+									replyStart={replyStartFor(turn.items)}
 									reserveWorkingRow={!durableTurn && !rowStartup && turn === groups.at(-1) && Boolean(turn.turnId?.startsWith("local:"))}
 									harness={snapshot.harness}
 									login={turn.turnId && turn.outcome?.state === "failed" && turn.outcome.failureCode === "auth_required"
@@ -8120,6 +8170,7 @@ const LIVE_ROW_EXIT_MS = MOTION_MS.fast;
  */
 const TurnGroup = memo(function TurnGroup({
 	group,
+	replyStart,
 	reserveWorkingRow,
 	harness,
 	activityDisclosureOverrides,
@@ -8163,6 +8214,7 @@ const TurnGroup = memo(function TurnGroup({
 	hideWakeTurns = false,
 }: {
 	group: TimelineGroup;
+	replyStart?: number;
 	reserveWorkingRow: boolean;
 	harness: string;
 	activityDisclosureOverrides: Readonly<Record<string, boolean>>;
@@ -8233,7 +8285,9 @@ const TurnGroup = memo(function TurnGroup({
 		() => {
 			// A worker the turn spawned draws under the turn as its own row, not as a step,
 			// until it has ended without answering and the row is gone.
-			const flowItems = turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item));
+			const flowItems = turnFlowItems(group).filter(
+				(item) => !isEmptyAssistantPlaceholder(item) && (endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)),
+			);
 			// A turn's later compactions leave its flow before it is cut into runs, so the
 			// steps between them still read as one run.
 			return runsOf(group.turnId ? flowItems.filter((item) => !(item.kind === "activity" && isCompaction(item)) || item.id === firstCompactionId) : flowItems);
@@ -8294,6 +8348,7 @@ const TurnGroup = memo(function TurnGroup({
 	if (group.outcome) {
 		for (let index = runs.length - 1; index >= 0; index -= 1) {
 			const item = runs[index]?.items[0];
+			if (bubbleReplies && item?.kind === "activity" && item.activityKind === "user_input") break;
 			if (item?.kind === "message" && item.role === "assistant" && item.text.trim() !== "") {
 				finalAssistantRunIndex = index;
 				break;
@@ -8316,10 +8371,11 @@ const TurnGroup = memo(function TurnGroup({
 	// so does anything the user said mid-turn: folding a steer away would leave the
 	// reply under the Worked row answering a message the reader can no longer see.
 	// So does a subagent team, which says who did the work and opens each of them.
-	const keepMidTurnReplies = bubbleReplies || Boolean(group.splitBySteer);
+	const keepReply = (run: TimelineRun) => isReplyRun(run) && !rendersNothing(run) &&
+		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
 	const noticeRuns = group.outcome
 		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || (keepMidTurnReplies && isReplyRun(run) && !rendersNothing(run)) || (bubbleReplies && isPendingQuestionRun(run)))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run, bubbleReplies) || run.kind === "subagents" || keepReply(run) || (bubbleReplies && isPendingQuestionRun(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -8370,7 +8426,7 @@ const TurnGroup = memo(function TurnGroup({
 	const liveTask = liveStep ?? currentTask;
 	const botCall = useBotCall(group.items, bubbleReplies ? liveTask : undefined);
 	const turnFollowUps = useTurnFollowUps(group.turnId);
-	const renderRun = (run: TimelineRun) => {
+	const renderRun = (run: TimelineRun, steerCluster?: { joinedAbove?: boolean; hideFooter?: boolean }) => {
 		if (run.kind === "subagents") {
 			// A bubbles chat: the bot says what it started. With a Subagents panel, a name opens it there.
 			if (bubbleReplies) return <SubagentsBubble key={run.key} launches={run.items} harness={harness} onOpen={openSubagent} />;
@@ -8393,7 +8449,7 @@ const TurnGroup = memo(function TurnGroup({
 			return shownCompaction ? renderSingleRun({ ...run, items: [shownCompaction] }) : null;
 		}
 		if (run.kind === "single" && liveCompaction && run.items[0]?.id === liveCompaction.id) return null;
-		if (run.kind !== "activities") return renderSingleRun(run);
+		if (run.kind !== "activities") return renderSingleRun(run, undefined, steerCluster);
 		const activities = run.items.filter(
 			(item): item is ConversationActivity => item.kind === "activity" && item.id !== liveStep?.id && !waitingSteps.has(item.id),
 		);
@@ -8411,7 +8467,11 @@ const TurnGroup = memo(function TurnGroup({
 	const handleTurnRollback = useCallback(() => {
 		if (group.turnId) onRollback(group.turnId);
 	}, [onRollback, group.turnId]);
-	const renderSingleRun = (run: TimelineRun, beforeActions?: ReactNode) => (
+	const renderSingleRun = (
+		run: TimelineRun,
+		beforeActions?: ReactNode,
+		steerCluster?: { joinedAbove?: boolean; hideFooter?: boolean },
+	) => (
 		<TimelineItem
 			key={run.key}
 			item={run.items[0]!}
@@ -8455,6 +8515,8 @@ const TurnGroup = memo(function TurnGroup({
 				? <LoginStatusNote status={login.status} {...(login.ownRetry && retry ? { retry } : {})} />
 				: undefined}
 			beforeActions={beforeActions}
+			steerJoinedAbove={steerCluster?.joinedAbove}
+			steerHideFooter={steerCluster?.hideFooter}
 			disclosureKey={`${group.key}:sent:${run.key}`}
 			disclosureOpen={Boolean(activityDisclosureOverrides[`${group.key}:sent:${run.key}`])}
 			onDisclosureChange={onActivityDisclosureChange}
@@ -8474,11 +8536,11 @@ const TurnGroup = memo(function TurnGroup({
 			onOpenChange={(open) => onActivityDisclosureChange(key, open)}
 		/>
 	);
-	const renderWorkerRun = (run: TimelineRun): ReactNode | ReactNode[] => {
+	const renderWorkerRun = (run: TimelineRun, steerCluster?: { joinedAbove?: boolean; hideFooter?: boolean }): ReactNode | ReactNode[] => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
 		const updates = item ? workerUpdatesOf(item) : [];
 		// Any chat draws its subagents' results as that line.
-		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run);
+		if (!item || (!workerUpdates && !updates[0]?.state)) return renderRun(run, steerCluster);
 		// Orchestrator V2 shows worker traffic only where a worker needs the user.
 		if (hideWakeTurns && updates.length > 0) {
 			const needed = updates.filter((update) => needsYouNow(updateIndex, update));
@@ -8500,8 +8562,23 @@ const TurnGroup = memo(function TurnGroup({
 			? [...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].filter((update) => needsYouNow(updateIndex, update))
 			: [];
 		if (botReactionOf(item)) return waiting.length ? reportsLine(`${run.key}:waiting`, waiting) : [];
-		if (waiting.length === 0) return renderRun(run);
-		return [renderRun(run), reportsLine(`${run.key}:waiting`, waiting)];
+		if (waiting.length === 0) return renderRun(run, steerCluster);
+		return [renderRun(run, steerCluster), reportsLine(`${run.key}:waiting`, waiting)];
+	};
+	const isClubbableSteerRun = (run: TimelineRun | undefined): boolean => {
+		const item = run?.kind === "single" ? run.items[0] : undefined;
+		if (!isClubbableHumanSteer(item)) return false;
+		if (workerUpdates && (workerUpdatesOf(item).length > 0 || Boolean(botReactionOf(item)))) return false;
+		return true;
+	};
+	const hasWaitingReportsUnder = (run: TimelineRun): boolean => {
+		const item = run.items[0];
+		return Boolean(
+			workerUpdates &&
+			item &&
+			isSteer(item) &&
+			[...piggybackedUpdates(item), ...(batched?.under.get(item.id) ?? [])].some((update) => needsYouNow(updateIndex, update)),
+		);
 	};
 	const sentUpdates = (run: TimelineRun) => {
 		const item = run.kind === "single" ? run.items[0] : undefined;
@@ -8514,7 +8591,16 @@ const TurnGroup = memo(function TurnGroup({
 			let end = start;
 			while (end < list.length && sentUpdates(list[end]!)) end += 1;
 			if (end - start < 2) {
-				out.push(...[renderWorkerRun(list[start]!)].flat());
+				const current = list[start]!;
+				const prev = start > 0 ? list[start - 1] : undefined;
+				const next = list[start + 1];
+				const steerCluster = isClubbableSteerRun(current)
+					? {
+							joinedAbove: Boolean(prev && isClubbableSteerRun(prev) && !hasWaitingReportsUnder(prev)),
+							hideFooter: Boolean(next && !hasWaitingReportsUnder(current) && isClubbableSteerRun(next)),
+						}
+					: undefined;
+				out.push(...[renderWorkerRun(current, steerCluster)].flat());
 				start += 1;
 				continue;
 			}
@@ -8546,7 +8632,7 @@ const TurnGroup = memo(function TurnGroup({
 	const typing = Boolean(quiet && tailIsReply && tailItem?.kind === "message" && tailItem.streaming && !rendersNothing(tail!));
 	const showsLiveRow = Boolean(group.live) && (!quiet || typing || Boolean(group.liveStartupLabel || group.liveProviderFailure));
 	const planStep = group.live && !quiet ? group.plan?.steps.find((step) => step.status === "in_progress")?.text?.trim() || undefined : undefined;
-	const replyReplacesStatus = !quiet && bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
+	const replyReplacesStatus = !quiet && !group.answered && bubbleReplies && tailIsReply && !rendersNothing(tail) && !planStep &&
 		!liveRowTaken && !liveCompaction && !group.blocked && !currentTask && (!liveStep || !stepInProgress(liveStep));
 	// The live row sits at the end of the turn, under what the agent has written so
 	// far, where the reader is already looking: orb, current step, timer. A provider
@@ -8628,10 +8714,11 @@ const TurnGroup = memo(function TurnGroup({
 	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
+	const emptyEarlierSegment = Boolean(group.earlierSegment && !hasFoldedWork && noticeRuns.length === 0 && !finalRun);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
 		// A bubbles chat never has one: it shows what the bot says, never its steps.
-		outcome && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
+		outcome && !emptyEarlierSegment && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
@@ -8723,9 +8810,15 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan && !bubbleReplies ? <TurnPlan plan={group.plan} live={group.live && !quiet} stateKey={group.turnId} /> : null}
+			{group.plan && !bubbleReplies ? (
+				<TurnPlan
+					plan={group.plan}
+					live={group.live && !quiet}
+					stopped={Boolean(group.outcome && group.outcome.state !== "completed" && group.outcome.state !== "recovered")}
+					stateKey={group.turnId}
+				/>
+			) : null}
 			</TurnResults>
-			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
 			    turn is not stuck without a way back. A stopped or failed turn carries
 			    it on its outcome's row instead. One whose compaction row already said
@@ -8763,16 +8856,6 @@ const TurnGroup = memo(function TurnGroup({
 	);
 });
 
-/** The one live state that has no row of its own: a decision the reader has to make. */
-function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
-	if (!blocked) return null;
-	return (
-		<span role="alert" className="sr-only">
-			The agent is waiting for your decision.
-		</span>
-	);
-}
-
 const TimelineItem = memo(function TimelineItem({
 	item,
 	harness,
@@ -8808,6 +8891,8 @@ const TimelineItem = memo(function TimelineItem({
 	onSelectAnnotation,
 	status,
 	beforeActions,
+	steerJoinedAbove,
+	steerHideFooter,
 	pullRequestBurst,
 	disclosureKey,
 	disclosureOpen = false,
@@ -8857,6 +8942,8 @@ const TimelineItem = memo(function TimelineItem({
 	status?: ReactNode;
 	/** What an answer introduced, between its prose and its action row. */
 	beforeActions?: ReactNode;
+	steerJoinedAbove?: boolean;
+	steerHideFooter?: boolean;
 	/** This message's PR feedback burst (see `pullRequestBursts`): the messages it draws for, or null when another draws it. */
 	pullRequestBurst?: readonly ConversationMessage[] | null;
 	/** Where this row's open state is kept, so Find can open an opening brief that holds a match. */
@@ -8992,7 +9079,7 @@ const TimelineItem = memo(function TimelineItem({
 					<SteeredPullRequestEvent activity={item} />
 				) : (
 					<CommentTarget asideId={item.detail?.asideId} finished kind="steer" sequence={item.sequence} text={item.detail?.text ?? ""}>
-						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} />
+						<SteerMessage activity={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} onSelectAnnotation={onSelectAnnotation} joinedAbove={steerJoinedAbove} hideFooter={steerHideFooter} />
 					</CommentTarget>
 				)}
 			</FromAgent>
@@ -9237,11 +9324,13 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		a.turnId === b.turnId &&
 		a.live === b.live &&
 		a.awaited === b.awaited &&
+		a.answered === b.answered &&
 		a.switchReplacesOutcome === b.switchReplacesOutcome &&
 		a.switchPending === b.switchPending &&
 		sameContent(a.responseSwitch, b.responseSwitch) &&
 		a.liveStartupLabel === b.liveStartupLabel &&
 		a.rollbackable === b.rollbackable &&
+		Boolean(a.earlierSegment) === Boolean(b.earlierSegment) &&
 		Boolean(a.splitBySteer) === Boolean(b.splitBySteer) &&
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
@@ -9569,6 +9658,8 @@ type TimelineGroup = {
 	items: ConversationItem[];
 	/** Orchestrator V2: the user waits for this live turn, so it shows its work. */
 	awaited?: boolean;
+	/** The user answered an earlier question after the last thing this live wake said. */
+	answered?: boolean;
 	outcome?: {
 		/**
 		 * `unknown`: the controller stopped while the turn ran, so nothing reported how it ended.
@@ -9734,8 +9825,7 @@ function bubbleRowGapAbove(above: TimelineGroup | undefined, group: TimelineGrou
 	const firstMessage = group.items.find(stampable);
 	if (!last || !first || (firstMessage && timeStamped.has(firstMessage.id))) return { gap: CHAT_TURN_GAP };
 	if (first === "user" && last === "user") return { gap: 4, joined: "user" };
-	if (groupHasHumanPrompt(group)) return { gap: CHAT_TURN_GAP };
-	if (first === last) return firstMessage && firstMessage.id === firstNewMessageId ? { gap: 4 } : { gap: 4, joined: "bot" };
+	if (first === last && !groupHasHumanPrompt(group)) return firstMessage && firstMessage.id === firstNewMessageId ? { gap: 4 } : { gap: 4, joined: "bot" };
 	return { gap: 12 };
 }
 
@@ -9838,18 +9928,26 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	// Only a login for the account this session runs on fixes it.
 	const provider = agentAccountProviderFor(snapshot.harness);
 	const stored = useUiStore((state) => state.loginReturn);
-	const own = stored?.sessionId === snapshot.sessionId ? stored : undefined;
+	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
+	const binding = useSessionAgentAccounts(readsAccount ? snapshot.sessionId : undefined);
+	const accountPending = readsAccount && (binding.isPending || binding.fetchStatus !== "idle");
+	const known = readsAccount && !accountPending && binding.isSuccess ? binding.data : undefined;
+	const accountId = provider ? known?.[provider] : undefined;
+	const own = stored?.sessionId === snapshot.sessionId && stored.agentId === snapshot.harness &&
+		Boolean(stored.cloud) === cloud && stored.hostId === hostId ? stored : undefined;
+	const changedAccount = Boolean(own?.accountId && known && own.accountId !== accountId);
 	// A login seen for one refused message does not cover another: the agent refused
 	// the message sent again (a chat that never saw it running sees only that), so
 	// the user is signed out once more.
-	const loginSpent = Boolean(refusedId && own?.settled && own.turnId !== refusedId);
+	const loginSpent = changedAccount || Boolean(refusedId && own?.settled && own.turnId !== refusedId);
 	const loginReturn = loginSpent ? undefined : own;
 	const settingsOpen = useUiStore((state) => state.settingsModal?.scope === "global");
 	const forRefused = (turnId?: string) => !turnId || turnId === refusedId;
 	// Sending it again was refused (the daemon or the network), also from the
 	// signed-out band before any login: the band says what failed and offers it once more.
 	const sendError = refusedId && forRefused(retryControl?.turnId) ? retryControl?.error : undefined;
-	const loggedIn = loginReturn?.loggedInAt !== undefined || loginConfirmed;
+	const loggedInAt = accountPending || (readsAccount && loginReturn?.accountId && binding.isError) ? undefined : loginReturn?.loggedInAt;
+	const loggedIn = loggedInAt !== undefined || loginConfirmed;
 	// The message this chat sends again on its own, from the moment it starts until
 	// that send settles: the retry's own pending state shows a render later, and the
 	// band must not offer Send again for a message already on its way.
@@ -9860,80 +9958,43 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		? "sending"
 		: sendError
 			? "failed"
-			: loginReturn?.loggedInAt !== undefined
-				? loginReturn.settled ? "loggedIn" : "sending"
+			: loggedInAt !== undefined
+				? loginReturn?.settled ? "loggedIn" : "sending"
 				: loginConfirmed ? "loggedIn"
 					: loginReturn ? "waiting" : "signedOut";
 	const retryTurn = useStableCallback(retryControl?.retry);
 	const sendAgain = useStableCallback(() => {
 		if (refusedId && !newWorkDisabled) void Promise.resolve(retryTurn(refusedId)).catch(() => undefined);
 	});
-	// The account this session runs on, read as soon as a login is on offer, so Log
-	// in signs in that account rather than this computer's CLI login. A remote
-	// host's accounts are not readable from here, and the cloud's login is its own.
-	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
-	const [sessionAccount, setSessionAccount] = useState<{ sessionId: string; provider: string; accountId?: string }>();
-	useEffect(() => {
-		if (!readsAccount || !provider) return;
-		const sessionId = snapshot.sessionId;
-		let current = true;
-		void fetchSessionAgentAccounts(sessionId).then((accounts) => {
-			if (current) setSessionAccount({ sessionId, provider, accountId: accounts[provider] });
-		}).catch(() => undefined);
-		return () => {
-			current = false;
-		};
-	}, [provider, readsAccount, snapshot.sessionId]);
 	const logIn = useStableCallback(() => {
 		const ui = useUiStore.getState();
 		const sessionId = snapshot.sessionId;
-		const known = sessionAccount?.sessionId === sessionId && sessionAccount.provider === provider ? sessionAccount : undefined;
-		const accountId = known?.accountId;
-		// Not read yet: read it while the Harness page opens, and count no login until
-		// it is known, so only that account's login brings the user back. A session
-		// with no account of its own, a read that fails, and a remote host take any
-		// login for the agent.
-		const reading = !known && readsAccount ? provider : undefined;
+		const retryBinding = readsAccount && binding.isError && !accountPending;
+		if (retryBinding) void binding.refetch();
+		const pending = accountPending || retryBinding;
 		ui.startLoginReturn({
 			sessionId,
 			agentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			...(accountId ? { accountId } : {}),
-			...(reading ? { accountPending: true } : {}),
+			...(cloud ? { cloud: true } : {}),
+			...(pending ? { accountPending: true } : {}),
 		});
-		if (reading) {
-			// A login started since for another agent is not this read's to change.
-			const agentId = snapshot.harness;
-			const ours = () => {
-				const waiting = useUiStore.getState().loginReturn;
-				return waiting?.sessionId === sessionId && waiting.agentId === agentId;
-			};
-			void fetchSessionAgentAccounts(sessionId).then(
-				(accounts) => {
-					if (!ours()) return;
-					const store = useUiStore.getState();
-					const found = accounts[reading];
-					store.setLoginReturnAccount(sessionId, found);
-					// Settings opened before the account was known: sign in that saved account.
-					if (found && store.settingsModal?.scope === "global") {
-						useUiStore.setState({ accountLogin: found });
-					}
-				},
-				() => {
-					if (ours()) useUiStore.getState().setLoginReturnAccount(sessionId, undefined);
-				},
-			);
-		}
 		ui.openGlobalSettings("harness", {
 			focusAgentId: snapshot.harness,
 			...(hostId ? { hostId } : {}),
 			harnessView: cloud ? "cloud" : "local",
-			...(accountId ? { loginAccountId: accountId } : { startLogin: true }),
+			...(accountId ? { loginAccountId: accountId } : { startLogin: !cloud && !pending }),
 			preserveProject: true,
 		});
 	});
 	useEffect(() => {
 		const ui = useUiStore.getState();
+		if (loginReturn?.accountPending) {
+			if (!readsAccount) ui.clearLoginReturn(snapshot.sessionId);
+			else if (!accountPending) ui.setLoginReturnAccount(snapshot.sessionId, accountId);
+			return;
+		}
 		if (loginSpent) {
 			ui.clearLoginReturn(snapshot.sessionId);
 			return;
@@ -9947,10 +10008,10 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 			if (loginReturn.loggedInAt !== undefined || !settingsOpen) ui.clearLoginReturn(snapshot.sessionId);
 			return;
 		}
-		if (loginReturn.loggedInAt === undefined || loginReturn.settled) return;
+		if (loggedInAt === undefined || loginReturn.settled) return;
 		// A login that took long ago, or a chat busy with something else, leaves the
 		// message for the user to send again.
-		if (!queued || Date.now() - loginReturn.loggedInAt > LOGIN_RETRY_WINDOW_MS || activeTurn(snapshot) || retryControl?.pending || newWorkDisabled) {
+		if (!queued || Date.now() - loggedInAt > LOGIN_RETRY_WINDOW_MS || activeTurn(snapshot) || retryControl?.pending || newWorkDisabled) {
 			ui.settleLoginReturn(snapshot.sessionId, refusedId);
 			return;
 		}
@@ -9961,7 +10022,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		void Promise.resolve(retryTurn(refusedId)).catch(() => undefined).finally(() => {
 			setAutoSending((current) => current === refusedId ? undefined : current);
 		});
-	}, [loginReturn, loginSpent, newWorkDisabled, queued, refusedId, retryControl?.pending, retryTurn, settingsOpen, snapshot]);
+	}, [accountId, accountPending, loggedInAt, loginReturn, loginSpent, newWorkDisabled, queued, readsAccount, refusedId, retryControl?.pending, retryTurn, settingsOpen, snapshot]);
 	const lines = useMemo(() => {
 		const map = new Map<string, TurnOutcomeLogin>();
 		for (const turn of snapshot.turns) {
@@ -10330,7 +10391,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.blocked = group.items.some(
 			(item) =>
 				item.kind === "activity" &&
-				(item.activityKind === "approval" || item.activityKind === "user_input") &&
+				(item.activityKind === "approval" || (item.activityKind === "user_input" && !outlivesTurn(item))) &&
 				item.status === "pending",
 		);
 		group.liveProviderFailure = [...group.items]
@@ -10380,7 +10441,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
 	const beside = turnsBeside(groups, byTurn);
-	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? []));
+	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds));
 	if (!conversation) return inDrawOrder(split, groups, byTurn);
 	const segments = split.map((segment) => withSubagentSteps(segment, conversation));
 	const childChanges = childTurnChanges(segments, conversation);
@@ -10601,26 +10662,61 @@ function withSubagentSteps(segment: TimelineGroup, conversation: ConversationSub
 	return { ...segment, subagents: { steps, stepIds, live, stopped: conversation.stopped } };
 }
 
+function isClubbableHumanSteer(item: ConversationItem | undefined): item is ConversationActivity {
+	if (!item || item.kind !== "activity" || !isSteer(item)) return false;
+	if (item.detail?.senderSessionId?.trim()) return false;
+	if (item.detail?.origin === "automation" || relayedVia(item)) return false;
+	if (item.detail?.pending || item.detail?.deliveredBeforeDelete) return false;
+	if (item.detail?.pullRequestEvent || steeredBrowserFeedback(item)) return false;
+	return true;
+}
+
+function isEmptyAssistantPlaceholder(item: ConversationItem | undefined): boolean {
+	return item?.kind === "message" && item.role === "assistant" && item.text.trim() === "";
+}
+
+function hasVisibleWorkItem(item: ConversationItem, hiddenStepIds?: ReadonlySet<string>): boolean {
+	if (hiddenStepIds?.has(item.id)) return false;
+	if (isHumanRun(item)) return false;
+	if (isEmptyAssistantPlaceholder(item)) return false;
+	return true;
+}
+
 /**
  * A steer is the user speaking, so it opens a new visual turn even though the
  * provider keeps running the same one: everything before it settles into its own
- * "Worked for" row, and the steer starts a fresh Working row and reply. A turn that
+ * "Worked for" row, and the steer starts a fresh Working row and reply. Back-to-back
+ * steers with no agent work in between stay clubbed in one segment. A turn that
  * starts beside this one cuts it the same way, so this turn's later rows draw below it,
  * and so does a live turn's Working row before it has any. Only the last segment carries
  * the live state, outcome, diff and plan of the real turn.
  */
-function splitTurn(group: TimelineGroup, beside: readonly TimelineGroup[]): TimelineGroup[] {
+function splitTurn(
+	group: TimelineGroup,
+	beside: readonly TimelineGroup[],
+	hiddenStepIds?: ReadonlySet<string>,
+): TimelineGroup[] {
 	const startedBetween = (from: number, to: number) => beside.findLast((turn) => turn.anchor > from && turn.anchor < to);
 	const cutAt = (index: number, turn: TimelineGroup) =>
 		({ index, key: `beside:${turn.turnId}`, startedAt: turn.liveStartedAt ?? "", anchor: turn.anchor + 0.0005 });
-	const cuts = group.items.flatMap((item, index) => {
-		if (index === 0) return [];
-		if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId) {
-			return [{ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence }];
+	const cuts: Array<{ index: number; key: string; startedAt: string; anchor: number }> = [];
+	let segmentHasWork = false;
+	for (let index = 0; index < group.items.length; index += 1) {
+		const item = group.items[index]!;
+		if (index > 0) {
+			if (item.kind === "activity" && isSteer(item) && !item.detail?.senderSessionId && segmentHasWork) {
+				cuts.push({ index, key: `steer:${item.id}`, startedAt: item.createdAt, anchor: item.sequence });
+				segmentHasWork = false;
+				continue;
+			}
+			const turn = startedBetween(group.items[index - 1]!.sequence, item.sequence);
+			if (turn) {
+				cuts.push({ ...cutAt(index, turn), anchor: item.sequence });
+				segmentHasWork = false;
+			}
 		}
-		const turn = startedBetween(group.items[index - 1]!.sequence, item.sequence);
-		return turn ? [{ ...cutAt(index, turn), anchor: item.sequence }] : [];
-	});
+		if (hasVisibleWorkItem(item, hiddenStepIds)) segmentHasWork = true;
+	}
 	const waitingOn = group.live ? startedBetween(group.items.at(-1)!.sequence, Infinity) : undefined;
 	if (waitingOn) cuts.push(cutAt(group.items.length, waitingOn));
 	if (cuts.length === 0) return [group];
@@ -10745,6 +10841,16 @@ const forgottenCarried = new Map<string, { entry: CarriedByMessage; notes: Reado
 
 const carriedRows = new WeakMap<ConversationItem, ConversationItem>();
 const carriedInto = new WeakMap<ConversationItem, string>();
+
+/** The items with each answer back where it was sent. */
+function withAnswers(items: readonly ConversationItem[], answers: readonly ConversationItem[]): ConversationItem[] {
+	const list = [...items];
+	for (const answer of answers) {
+		const next = list.findIndex((item) => item.sequence > answer.sequence);
+		list.splice(next < 0 ? list.length : next, 0, answer);
+	}
+	return list;
+}
 
 function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelivery[], moved: ReadonlySet<string>): ConversationItem[] {
 	if (deliveries.length === 0) return items;

@@ -8,6 +8,7 @@ import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucen
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
 import { markCloudTried } from "../lib/cloud-tried";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
@@ -288,6 +289,7 @@ export type ChatMessageFocusRequest = {
  * its refused message again when that is safe, or says the user is in.
  */
 export type LoginReturn = {
+	cloud?: boolean;
 	sessionId: string;
 	agentId: string;
 	/** The remote host whose login is being fixed; omitted for this computer. */
@@ -908,7 +910,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
 	provisioningProjectIds: new Set<string>(),
-	firstRunLaunch: aoBridge.appState?.firstRunLaunch?.() === true,
+	firstRunLaunch: !skipIntroScreens && aoBridge.appState?.firstRunLaunch?.() === true,
 	endFirstRunLaunch: () => set({ firstRunLaunch: false }),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
@@ -1212,7 +1214,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	})),
 	openProjectSettings: (projectId, options) => {
 		const hostId = typeof options === "string" ? options : options?.hostId;
-		if (!get().prSettingsHintSeen) get().markPrSettingsHintSeen();
+		if (!skipIntroScreens && !get().prSettingsHintSeen) get().markPrSettingsHintSeen();
 		set({
 			accountLogin: null,
 			settingsModal: {
@@ -1233,7 +1235,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	startLoginReturn: (intent) => set({ loginReturn: intent }),
 	completeLoginReturn: (agentId, hostId, accountId) => set((state) => {
 		const waiting = state.loginReturn;
-		if (!waiting || waiting.loggedInAt !== undefined || waiting.agentId !== agentId) return {};
+		if (!waiting || waiting.cloud || waiting.loggedInAt !== undefined || waiting.agentId !== agentId) return {};
 		if ((waiting.hostId ?? "local") !== (hostId ?? "local")) return {};
 		// Settings reports a login once: kept until the account is known, then matched.
 		if (waiting.accountPending) return { loginReturn: { ...waiting, heldLogin: accountId ? { accountId } : {} } };
@@ -1241,12 +1243,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 		return loginTaken(state, waiting);
 	}),
 	setLoginReturnAccount: (sessionId, accountId) => set((state) => {
-		if (state.loginReturn?.sessionId !== sessionId || state.loginReturn.loggedInAt !== undefined) return {};
+		if (state.loginReturn?.sessionId !== sessionId || !state.loginReturn.accountPending) return {};
 		const { heldLogin, ...waiting } = state.loginReturn;
 		const known: LoginReturn = { ...waiting, accountPending: false, ...(accountId ? { accountId } : {}) };
 		// A login held while the account was read counts now, by the same rule as any.
 		const counts = heldLogin && (known.accountId === undefined || known.accountId === heldLogin.accountId);
-		return counts ? loginTaken(state, known) : { loginReturn: known };
+		if (counts) return loginTaken(state, known);
+		const modal = state.settingsModal;
+		if (modal?.scope !== "global" || modal.section !== "harness" || modal.harnessView !== "local" ||
+			modal.focusAgentId !== known.agentId || modal.hostId !== known.hostId) return { loginReturn: known };
+		return accountId
+			? { loginReturn: known, accountLogin: accountId }
+			: { loginReturn: known, settingsModal: { ...modal, startLogin: true } };
 	}),
 	settleLoginReturn: (sessionId, turnId) => set((state) =>
 		state.loginReturn?.sessionId === sessionId && state.loginReturn.loggedInAt !== undefined && !state.loginReturn.settled

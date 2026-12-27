@@ -24,6 +24,7 @@ import { AGENT_REQUESTED } from "../../lib/cloud-suggestions/rules/agent-request
 import type { BatteryReading, SignalEnvironment } from "../../lib/cloud-suggestions/signals/environment";
 import { readSignals, type SignalCache } from "../../lib/cloud-suggestions/signals/registry";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
+import { skipIntroScreens } from "../../lib/skip-intro-screens";
 import { isMacPlatform } from "../../lib/platform";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, sessionIsActive, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../../types/workspace";
@@ -126,7 +127,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	const stayAwake = useStayAwake(isMacPlatform());
 	const moveTarget = useUiStore((state) => state.moveSessionTarget);
 	const batchMove = useCloudSuggestionsStore((state) => state.batchMove);
-	const userEnabled = useCloudSuggestionsStore((state) => state.userEnabled);
+	const userEnabled = useCloudSuggestionsStore((state) => state.userEnabled) && !skipIntroScreens;
 	const history = useCloudSuggestionsStore((state) => state.history);
 	const params = useParams({ strict: false }) as { hostId?: string };
 

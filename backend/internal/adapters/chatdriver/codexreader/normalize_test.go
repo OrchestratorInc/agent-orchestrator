@@ -1,10 +1,9 @@
-package codexappserver
+package codexreader
 
 import (
 	"encoding/json"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -13,15 +12,9 @@ import (
 // The payloads here are shaped after frames captured from a real
 // `codex app-server` session (codex-cli 0.146.0), not invented.
 
-// testNow is a fixed clock so the rate-limit reset arithmetic is deterministic. It
-// is the emittedAtMs of the captured account/rateLimits/updated frame below,
-// rounded to the second, which makes the expected remaining durations readable
-// against the real resetsAt values.
-var testNow = time.Unix(1785669503, 0)
-
 func normalizeOne(t *testing.T, method, params string) ports.ChatEvent {
 	t.Helper()
-	events := normalizeNotification(notification{Method: method, Params: json.RawMessage(params)}, testNow)
+	events := Normalize(Notification{Method: method, Params: json.RawMessage(params)})
 	if len(events) != 1 {
 		t.Fatalf("normalize(%s) produced %d events, want 1", method, len(events))
 	}
@@ -30,7 +23,7 @@ func normalizeOne(t *testing.T, method, params string) ports.ChatEvent {
 
 func normalizeNone(t *testing.T, method, params string) {
 	t.Helper()
-	events := normalizeNotification(notification{Method: method, Params: json.RawMessage(params)}, testNow)
+	events := Normalize(Notification{Method: method, Params: json.RawMessage(params)})
 	if len(events) != 0 {
 		t.Fatalf("normalize(%s) produced %d events, want none: %+v", method, len(events), events)
 	}
@@ -214,6 +207,25 @@ func TestNormalizeCommandExitCodeDrivesStatus(t *testing.T) {
 	}
 }
 
+func TestNormalizeItemStatusDecidesFailure(t *testing.T) {
+	for _, tc := range []struct {
+		item string
+		want domain.ActivityStatus
+	}{
+		{`"type":"mcpToolCall","tool":"save","status":"failed","error":null,"result":{"content":[{"type":"text","text":"permission denied"}]}`, domain.ActivityStatusFailed},
+		{`"type":"mcpToolCall","tool":"save","status":"failed","error":{"message":""}`, domain.ActivityStatusFailed},
+		{`"type":"mcpToolCall","tool":"save","status":"completed","error":null`, domain.ActivityStatusCompleted},
+		{`"type":"commandExecution","command":"ls","status":"declined"`, domain.ActivityStatusFailed},
+		{`"type":"commandExecution","command":"ls","status":"completed","exitCode":0`, domain.ActivityStatusCompleted},
+		{`"type":"fileChange","changes":[],"status":"declined"`, domain.ActivityStatusFailed},
+		{`"type":"collabAgentToolCall","tool":"spawnAgent","status":"interrupted"`, domain.ActivityStatusCancelled},
+	} {
+		if got := normalizeOne(t, "item/completed", `{"threadId":"th","turnId":"tu","item":{"id":"it",`+tc.item+`}}`); got.ActivityStatus != tc.want {
+			t.Errorf("%s: status = %s, want %s", tc.item, got.ActivityStatus, tc.want)
+		}
+	}
+}
+
 func TestNormalizeOtherItemKinds(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -342,77 +354,11 @@ func TestNormalizeTokenUsageWithoutContextWindow(t *testing.T) {
 	}
 }
 
-// rateLimitsFrame is a verbatim account/rateLimits/updated params payload from a
-// live pro account. usedPercent is a percentage, not a token count, and resetsAt
-// is an absolute unix timestamp rather than a duration.
-const rateLimitsFrame = `{"rateLimits":{"limitId":"codex","limitName":null,"primary":{"usedPercent":71,"windowDurationMins":10080,"resetsAt":1786159947},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":"0"},"individualLimit":null,"spendControlReached":null,"planType":"pro","rateLimitReachedType":null}}`
-
-func TestNormalizeRateLimits(t *testing.T) {
-	ev := normalizeOne(t, "account/rateLimits/updated", rateLimitsFrame)
-
-	if ev.Kind != ports.ChatEventRateLimits {
-		t.Fatalf("kind = %q, want %q", ev.Kind, ports.ChatEventRateLimits)
-	}
-	if ev.RateLimits == nil {
-		t.Fatal("rate limit event carried no limits")
-	}
-	if ev.RateLimits.PrimaryUsedPercent != 71 {
-		t.Fatalf("primary = %v, want 71", ev.RateLimits.PrimaryUsedPercent)
-	}
-	// This account reports no secondary window at all. Negative is the port's
-	// "not reported"; zero would claim the quota is untouched, which is a much
-	// more reassuring statement than "no such window".
-	if ev.RateLimits.SecondaryUsedPercent >= 0 {
-		t.Fatalf("secondary = %v, want negative for an unreported window",
-			ev.RateLimits.SecondaryUsedPercent)
-	}
-	if ev.RateLimits.SecondaryResetsInSeconds != 0 {
-		t.Fatalf("secondary resets = %d, want 0", ev.RateLimits.SecondaryResetsInSeconds)
-	}
-	// 1786159947 - 1785669503, the remaining seconds of a 7 day window.
-	if got := ev.RateLimits.PrimaryResetsInSeconds; got != 490444 {
-		t.Fatalf("primary resets in %d, want 490444", got)
-	}
-	if ev.RateLimits.PlanLabel != "pro" {
-		t.Fatalf("plan = %q, want pro", ev.RateLimits.PlanLabel)
-	}
-}
-
-// A reset instant already in the past has nothing left to wait for. Reporting the
-// negative remainder would render as a window that refills in the past.
-func TestNormalizeRateLimitsFloorsElapsedReset(t *testing.T) {
-	ev := normalizeOne(t, "account/rateLimits/updated",
-		`{"rateLimits":{"primary":{"usedPercent":12,"resetsAt":1,"windowDurationMins":300},"planType":"plus"}}`)
-	if ev.RateLimits.PrimaryResetsInSeconds != 0 {
-		t.Fatalf("resets in %d, want 0", ev.RateLimits.PrimaryResetsInSeconds)
-	}
-	if ev.RateLimits.PrimaryUsedPercent != 12 {
-		t.Fatalf("primary = %v", ev.RateLimits.PrimaryUsedPercent)
-	}
-}
-
-// A window reported as genuinely empty is not the same as an absent one, so 0 must
-// survive as 0 rather than collapsing into the negative "not reported" signal.
-func TestNormalizeRateLimitsKeepsReportedZero(t *testing.T) {
-	ev := normalizeOne(t, "account/rateLimits/updated",
-		`{"rateLimits":{"primary":{"usedPercent":0,"windowDurationMins":10080,"resetsAt":1786274031},"secondary":{"usedPercent":40,"resetsAt":1785670000},"planType":"pro"}}`)
-	if ev.RateLimits.PrimaryUsedPercent != 0 {
-		t.Fatalf("primary = %v, want a reported 0", ev.RateLimits.PrimaryUsedPercent)
-	}
-	if ev.RateLimits.SecondaryUsedPercent != 40 {
-		t.Fatalf("secondary = %v, want 40", ev.RateLimits.SecondaryUsedPercent)
-	}
-	if ev.RateLimits.SecondaryResetsInSeconds != 497 {
-		t.Fatalf("secondary resets in %d, want 497", ev.RateLimits.SecondaryResetsInSeconds)
-	}
-}
-
 // Malformed params must be skipped, never panic.
 func TestNormalizeToleratesMalformedParams(t *testing.T) {
 	for _, method := range []string{
 		"turn/started", "turn/completed", "item/started", "item/completed",
 		"item/agentMessage/delta", "thread/tokenUsage/updated", "serverRequest/resolved",
-		"account/rateLimits/updated",
 	} {
 		normalizeNone(t, method, `"not an object"`)
 	}
@@ -466,7 +412,7 @@ func TestNormalizeDeprecatedCompactedNotification(t *testing.T) {
 // fell to 4632, because compaction cannot undo cumulative spend. Reading total
 // would report every compaction as reclaiming nothing.
 func TestContextPositionReadsLastNotTotal(t *testing.T) {
-	used, window, ok := contextPositionFrom(notification{
+	used, window, ok := ContextPosition(Notification{
 		Method: "thread/tokenUsage/updated",
 		Params: json.RawMessage(`{"threadId":"th1","turnId":"t1","tokenUsage":{"total":{"totalTokens":15650},"last":{"totalTokens":4632},"modelContextWindow":258400}}`),
 	})
@@ -481,14 +427,14 @@ func TestContextPositionReadsLastNotTotal(t *testing.T) {
 	}
 
 	// The window is optional; a report without it must still yield the position.
-	if used, window, ok := contextPositionFrom(notification{
+	if used, window, ok := ContextPosition(Notification{
 		Method: "thread/tokenUsage/updated",
 		Params: json.RawMessage(`{"tokenUsage":{"last":{"totalTokens":10},"total":{"totalTokens":10}}}`),
 	}); !ok || used != 10 || window != 0 {
 		t.Errorf("used/window/ok = %d/%d/%v, want 10/0/true", used, window, ok)
 	}
 
-	if _, _, ok := contextPositionFrom(notification{Method: "turn/started"}); ok {
+	if _, _, ok := ContextPosition(Notification{Method: "turn/started"}); ok {
 		t.Error("a non-usage notification was read as a context position")
 	}
 }

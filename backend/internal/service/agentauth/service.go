@@ -53,6 +53,8 @@ const (
 	ActionLogin Action = "login"
 	// ActionLogout opens an agent's native logout flow.
 	ActionLogout Action = "logout"
+	// ActionConnect connects this computer to a signed-in account's service.
+	ActionConnect Action = "connect"
 	// ActionSetup opens an agent's native provider/setup flow.
 	ActionSetup Action = "setup"
 	// ActionInstructions points the user to agent-owned setup documentation.
@@ -79,8 +81,11 @@ type Plan struct {
 	Available  bool       `json:"available"`
 	// LogoutCommand is empty when native logout is unsupported. It is display
 	// text only; clients cannot supply or override the private command.
-	LogoutCommand    string `json:"logoutCommand,omitempty"`
-	logoutCommand    []string
+	LogoutCommand string `json:"logoutCommand,omitempty"`
+	logoutCommand []string
+	// ConnectCommand is set when signing in does not by itself connect this
+	// computer. Display text only, like LogoutCommand.
+	ConnectCommand   string `json:"connectCommand,omitempty"`
 	DisplayCommand   string `json:"displayCommand,omitempty"`
 	Guidance         string `json:"guidance,omitempty"`
 	DocumentationURL string `json:"documentationUrl"`
@@ -331,6 +336,28 @@ func (s *Service) Logout(ctx context.Context, agentID string) (StartResult, erro
 	plan.launcher, plan.terminalInput, plan.initialInput = "", "", ""
 	plan.launcherArgs, plan.initialInputReadyStates = nil, nil
 	plan.prepareWorkspace = nil
+	return s.start(ctx, plan)
+}
+
+// Connect opens the fixed command that connects this computer to the account.
+func (s *Service) Connect(ctx context.Context, agentID string) (StartResult, error) {
+	plan, ok := planByAgentID[agentID]
+	if !ok {
+		return StartResult{}, apierr.Invalid("AGENT_AUTH_TARGET_UNKNOWN", fmt.Sprintf("unknown agent authentication target %q", agentID), nil)
+	}
+	if plan.ConnectCommand == "" {
+		return StartResult{}, apierr.Invalid("AGENT_CONNECT_UNSUPPORTED", "This harness does not have a supported connect command.", nil)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return StartResult{}, apierr.Internal("AGENT_CONNECT_HOME_UNAVAILABLE", "The home folder could not be found.")
+	}
+	// The connection outlives this terminal and keeps its folder as the default
+	// for web sessions, so it must not be the throwaway auth workspace.
+	plan.command = append(strings.Fields(plan.ConnectCommand), "--cwd", home)
+	plan.Action = ActionConnect
+	plan.title = plan.ConnectCommand
+	plan.Guidance = ""
 	return s.start(ctx, plan)
 }
 

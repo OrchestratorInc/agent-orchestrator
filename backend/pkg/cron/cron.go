@@ -1,4 +1,5 @@
-package domain
+// Package cron reads 5-field cron schedules and finds the times they name, for the desktop and AO Cloud.
+package cron
 
 import (
 	"strconv"
@@ -8,8 +9,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// CronSchedule is a parsed 5-field cron expression: minute hour day-of-month month day-of-week.
-type CronSchedule struct {
+// Schedule is a parsed 5-field cron expression: minute hour day-of-month month day-of-week.
+type Schedule struct {
 	minute, hour, dom, month, dow uint64
 	domAny, dowAny                bool
 }
@@ -28,24 +29,24 @@ var cronFields = [5]cronField{
 	{name: "day of week", min: 0, max: 7, names: []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}},
 }
 
-// ParseCron parses a 5-field cron expression.
-func ParseCron(expr string) (CronSchedule, error) {
+// Parse parses a 5-field cron expression.
+func Parse(expr string) (Schedule, error) {
 	parts := strings.Fields(expr)
 	if len(parts) != len(cronFields) {
-		return CronSchedule{}, errors.Errorf("cron %q: want 5 fields (minute hour day-of-month month day-of-week), got %d", expr, len(parts))
+		return Schedule{}, errors.Errorf("cron %q: want 5 fields (minute hour day-of-month month day-of-week), got %d", expr, len(parts))
 	}
 	var bits [5]uint64
 	for i, part := range parts {
 		b, err := parseCronField(strings.ToLower(part), cronFields[i])
 		if err != nil {
-			return CronSchedule{}, errors.Errorf("cron %q: %w", expr, err)
+			return Schedule{}, errors.Errorf("cron %q: %w", expr, err)
 		}
 		bits[i] = b
 	}
 	if bits[4]&(1<<7) != 0 {
 		bits[4] |= 1
 	}
-	return CronSchedule{
+	return Schedule{
 		minute: bits[0], hour: bits[1], dom: bits[2], month: bits[3], dow: bits[4] &^ (1 << 7),
 		domAny: parts[2] == "*" || parts[2] == "?", dowAny: parts[4] == "*" || parts[4] == "?",
 	}, nil
@@ -105,7 +106,22 @@ func cronValue(s string, f cronField) (int, error) {
 	return v, nil
 }
 
-func (c CronSchedule) dayMatches(t time.Time) bool {
+// Values lists the minutes, hours, days of the month and weekdays the schedule names, in order; Sunday is 0.
+func (c Schedule) Values() (minutes, hours, days, weekdays []int) {
+	return bitValues(c.minute), bitValues(c.hour), bitValues(c.dom), bitValues(c.dow)
+}
+
+func bitValues(bits uint64) []int {
+	var values []int
+	for v := range 64 {
+		if bits&(1<<uint(v)) != 0 {
+			values = append(values, v)
+		}
+	}
+	return values
+}
+
+func (c Schedule) dayMatches(t time.Time) bool {
 	dom := c.dom&(1<<uint(t.Day())) != 0
 	dow := c.dow&(1<<uint(t.Weekday())) != 0
 	if c.domAny || c.dowAny {
@@ -115,7 +131,7 @@ func (c CronSchedule) dayMatches(t time.Time) bool {
 }
 
 // Next returns the first time strictly after after that the schedule names, in after's location, or zero if none within five years.
-func (c CronSchedule) Next(after time.Time) time.Time {
+func (c Schedule) Next(after time.Time) time.Time {
 	loc := after.Location()
 	t := after.Truncate(time.Minute).Add(time.Minute)
 	limit := after.AddDate(5, 0, 0)
@@ -152,7 +168,7 @@ func forward(t, next time.Time) time.Time {
 }
 
 // Latest returns the newest time after since and at or before now that the schedule names.
-func (c CronSchedule) Latest(since, now time.Time) (time.Time, bool) {
+func (c Schedule) Latest(since, now time.Time) (time.Time, bool) {
 	var latest time.Time
 	for t := c.Next(since); !t.IsZero() && !t.After(now); t = c.Next(t) {
 		latest = t
@@ -161,7 +177,7 @@ func (c CronSchedule) Latest(since, now time.Time) (time.Time, bool) {
 }
 
 // Slots returns the newest time after since and at or before now that the schedule names, and how many such times there are.
-func (c CronSchedule) Slots(since, now time.Time) (time.Time, int) {
+func (c Schedule) Slots(since, now time.Time) (time.Time, int) {
 	var latest time.Time
 	n := 0
 	for t := c.Next(since); !t.IsZero() && !t.After(now); t = c.Next(t) {
@@ -172,7 +188,7 @@ func (c CronSchedule) Slots(since, now time.Time) (time.Time, int) {
 }
 
 // MinGap is the shortest time between two runs over the next thousand runs from start.
-func (c CronSchedule) MinGap(start time.Time) (time.Duration, bool) {
+func (c Schedule) MinGap(start time.Time) (time.Duration, bool) {
 	prev := c.Next(start)
 	if prev.IsZero() {
 		return 0, false

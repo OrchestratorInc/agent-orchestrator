@@ -1,4 +1,4 @@
-package codexappserver
+package codexreader
 
 import (
 	"strings"

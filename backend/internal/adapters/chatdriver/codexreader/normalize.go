@@ -1,10 +1,9 @@
-package codexappserver
+package codexreader
 
 import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
@@ -23,7 +22,7 @@ import (
 // from the provider's own `generate-json-schema` output. A method literal in this
 // file would be a runtime typo; a hand-written payload struct would drift from the
 // provider silently. Where a struct is declared locally it is because the provider
-// does NOT declare the field (see threadItem) and the reason is stated.
+// does NOT declare the field (see ThreadItem) and the reason is stated.
 //
 // Second: the schema says what CAN arrive, and only a live probe says what DOES.
 // Every "verified" note below is a frame captured from codex-cli 0.146.0 driving a
@@ -66,7 +65,7 @@ const (
 // generated file stays a faithful copy of what the provider declares.
 const itemError codexproto.ThreadItemType = "error"
 
-// threadItem is codexproto.ThreadItem plus the one field the provider does not
+// ThreadItem is codexproto.ThreadItem plus the one field the provider does not
 // declare.
 //
 // Embedding rather than copying: the generated struct covers every field AO reads,
@@ -74,14 +73,14 @@ const itemError codexproto.ThreadItemType = "error"
 // `toolName`, is what an mcpToolCall item actually carries — verified against a
 // live call — so the old struct's ToolName never bound and every MCP call in the
 // timeline was labelled "Called tool".
-type threadItem struct {
+type ThreadItem struct {
 	codexproto.ThreadItem
 	// Message carries the text of the undeclared error item above.
 	Message string `json:"message"`
 }
 
-// itemID reports the provider's item id, which the generated schema makes optional.
-func (it threadItem) itemID() string { return deref(it.ID) }
+// ItemID reports the provider's item id, which the generated schema makes optional.
+func (it ThreadItem) ItemID() string { return deref(it.ID) }
 
 // contextEnvelope reads the conversation's position in the model's context out of
 // a thread/tokenUsage/updated notification.
@@ -100,9 +99,9 @@ type contextEnvelope struct {
 	} `json:"tokenUsage"`
 }
 
-// contextPositionFrom reports the conversation's context position, or ok=false for
+// ContextPosition reports the conversation's context position, or ok=false for
 // a notification that is not a token-usage report.
-func contextPositionFrom(n notification) (used, window int64, ok bool) {
+func ContextPosition(n Notification) (used, window int64, ok bool) {
 	if n.Method != codexproto.MethodThreadTokenUsageUpdated {
 		return 0, 0, false
 	}
@@ -132,14 +131,9 @@ type resolvedEnvelope struct {
 	ID        json.RawMessage `json:"id"`
 }
 
-// normalizeNotification converts one provider notification into zero or more
+// Normalize converts one provider notification into zero or more
 // neutral events. Returning nil means "not conversation-relevant".
-//
-// now is passed rather than read from the clock so the rate-limit reset instant
-// can be expressed as a duration deterministically. The provider reports an
-// absolute timestamp; a duration is what a reader can act on without knowing
-// whether AO's clock agrees with the provider's.
-func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
+func Normalize(n Notification) []ports.ChatEvent {
 	switch n.Method {
 	case codexproto.MethodTurnStarted:
 		var p codexproto.TurnStartedNotification
@@ -148,7 +142,7 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		}
 		return []ports.ChatEvent{{
 			Kind:                   ports.ChatEventTurnStarted,
-			ProviderTurnID:         firstNonEmpty(p.Turn.ID, turnIDFallback(n.Params)),
+			ProviderTurnID:         firstNonEmpty(p.Turn.ID, TurnIDFallback(n.Params)),
 			ProviderConversationID: p.ThreadID,
 		}}
 
@@ -159,12 +153,12 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		}
 		ev := ports.ChatEvent{
 			Kind:                   ports.ChatEventTurnCompleted,
-			ProviderTurnID:         firstNonEmpty(p.Turn.ID, turnIDFallback(n.Params)),
+			ProviderTurnID:         firstNonEmpty(p.Turn.ID, TurnIDFallback(n.Params)),
 			ProviderConversationID: p.ThreadID,
-			TurnState:              turnStateFrom(string(p.Turn.Status)),
+			TurnState:              TurnState(string(p.Turn.Status)),
 		}
 		if p.Turn.Error != nil {
-			ev.Err = codexProviderFailure(*p.Turn.Error)
+			ev.Err = ProviderFailure(*p.Turn.Error)
 		}
 		return []ports.ChatEvent{ev}
 
@@ -527,7 +521,7 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		}
 		if p.Status == codexproto.McpServerStartupStateFailed &&
 			(server.FailureReason == string(codexproto.McpServerStartupFailureReasonReauthenticationRequired) || strings.Contains(server.Error, "is not logged in")) {
-			server.Status = mcpNeedsSignIn
+			server.Status = MCPNeedsSignIn
 		}
 		return []ports.ChatEvent{{
 			Kind:       ports.ChatEventMCPServers,
@@ -565,10 +559,10 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		return []ports.ChatEvent{ev}
 
 	case codexproto.MethodItemStarted:
-		return normalizeItem(n.Params, false)
+		return NormalizeItem(n.Params, false)
 
 	case codexproto.MethodItemCompleted:
-		return normalizeItem(n.Params, true)
+		return NormalizeItem(n.Params, true)
 
 	case codexproto.MethodThreadTokenUsageUpdated:
 		var p codexproto.ThreadTokenUsageUpdatedNotification
@@ -600,14 +594,6 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 			ProviderTurnID: p.TurnID,
 			Usage:          usage,
 		}}
-
-	case codexproto.MethodAccountRateLimitsUpdated:
-		var p capacityReadEnvelope
-		if err := json.Unmarshal(n.Params, &p); err != nil {
-			return nil
-		}
-		limits := chatRateLimitsFromCapacity(capacityObservationFromEnvelope(p, now.UTC(), true), now)
-		return []ports.ChatEvent{{Kind: ports.ChatEventRateLimits, RateLimits: &limits}}
 
 	// The generated constant carries the provider's own deprecation note, and reading
 	// it anyway is the point: 0.146.0 does not send it, but a build old enough to do
@@ -647,9 +633,9 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		if err := json.Unmarshal(n.Params, &p); err != nil {
 			return nil
 		}
-		id := rawID(p.RequestID)
+		id := RawID(p.RequestID)
 		if id == "" {
-			id = rawID(p.ID)
+			id = RawID(p.ID)
 		}
 		if id == "" {
 			return nil
@@ -663,7 +649,7 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 		var p codexproto.ErrorNotification
 		if err := json.Unmarshal(n.Params, &p); err == nil &&
 			(strings.TrimSpace(p.Error.Message) != "" || p.Error.AdditionalDetails != nil || p.Error.CodexErrorInfo != nil) {
-			failure := codexProviderFailure(p.Error)
+			failure := ProviderFailure(p.Error)
 			if failure == nil {
 				return nil
 			}
@@ -708,9 +694,9 @@ func normalizeNotification(n notification, now time.Time) []ports.ChatEvent {
 	}
 }
 
-// Native reasons distinguish quota exhaustion from throttling and authentication
+// ProviderFailure reads why a turn failed. Native reasons distinguish quota exhaustion from throttling and authentication
 // failures even when the provider's display copy does not name the limit.
-func codexProviderFailure(turnErr codexproto.TurnError) error {
+func ProviderFailure(turnErr codexproto.TurnError) error {
 	detail := ""
 	if turnErr.AdditionalDetails != nil {
 		detail = *turnErr.AdditionalDetails
@@ -744,10 +730,10 @@ func codexProviderFailure(turnErr codexproto.TurnError) error {
 	return failure
 }
 
-// turnIDFallback reads a top-level turnId, which some builds send instead of
+// TurnIDFallback reads a top-level turnId, which some builds send instead of
 // nesting the id under `turn`. Read from the raw params because codexproto's
 // generated notification types declare only the nested form.
-func turnIDFallback(params json.RawMessage) string {
+func TurnIDFallback(params json.RawMessage) string {
 	var p struct {
 		TurnID string `json:"turnId"`
 	}
@@ -868,7 +854,7 @@ func autoReviewSummary(
 func autoReviewSubject(action codexproto.GuardianApprovalReviewAction) string {
 	switch {
 	case action.Command != nil && *action.Command != "":
-		return commandSummary(*action.Command)
+		return CommandSummary(*action.Command)
 	case action.ToolName != nil && *action.ToolName != "":
 		return "tool " + *action.ToolName
 	case action.Host != nil && *action.Host != "":
@@ -986,13 +972,13 @@ func waitingOnFrom(flags []codexproto.ThreadActiveFlag) []string {
 	return out
 }
 
-// normalizeItem maps an item lifecycle notification. Assistant text is a message;
+// NormalizeItem maps an item lifecycle notification. Assistant text is a message;
 // everything else is an activity with a typed payload.
-func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
+func NormalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 	var p struct {
 		ThreadID string     `json:"threadId"`
 		TurnID   string     `json:"turnId"`
-		Item     threadItem `json:"item"`
+		Item     ThreadItem `json:"item"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil
@@ -1019,7 +1005,7 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 		return []ports.ChatEvent{{
 			Kind:           ports.ChatEventCompacted,
 			ProviderTurnID: p.TurnID,
-			ProviderItemID: it.itemID(),
+			ProviderItemID: it.ItemID(),
 			ActivityStatus: status,
 		}}
 	}
@@ -1033,7 +1019,7 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 		return []ports.ChatEvent{{
 			Kind:           ports.ChatEventMessageCompleted,
 			ProviderTurnID: p.TurnID,
-			ProviderItemID: it.itemID(),
+			ProviderItemID: it.ItemID(),
 			Text:           deref(it.Text),
 		}}
 	}
@@ -1045,7 +1031,7 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 
 	ev := ports.ChatEvent{
 		ProviderTurnID: p.TurnID,
-		ProviderItemID: it.itemID(),
+		ProviderItemID: it.ItemID(),
 		ActivityKind:   kind,
 		Summary:        summary,
 		Detail:         activityDetail(it),
@@ -1068,22 +1054,14 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 		if it.Type == itemError {
 			ev.ActivityStatus = domain.ActivityStatusFailed
 		}
-		// An MCP tool reports failure in its own payload, not through an exit code.
-		// Verified live: a successful call carries error: null and status
-		// "completed"; the schema's McpToolCallError is what a failure sets.
-		if it.Error != nil && it.Error.Message != "" {
+		if it.Error != nil || it.Success != nil && !*it.Success {
 			ev.ActivityStatus = domain.ActivityStatusFailed
 		}
-		if it.Success != nil && !*it.Success {
+		switch deref(it.Status) {
+		case string(codexproto.CommandExecutionStatusFailed), string(codexproto.CommandExecutionStatusDeclined):
 			ev.ActivityStatus = domain.ActivityStatusFailed
-		}
-		if it.Type == itemCollabAgentToolCall && it.Status != nil {
-			switch codexproto.CollabAgentToolCallStatus(*it.Status) {
-			case codexproto.CollabAgentToolCallStatusFailed:
-				ev.ActivityStatus = domain.ActivityStatusFailed
-			case "interrupted":
-				ev.ActivityStatus = domain.ActivityStatusCancelled
-			}
+		case string(codexproto.CollabAgentStatusInterrupted):
+			ev.ActivityStatus = domain.ActivityStatusCancelled
 		}
 	} else {
 		ev.Kind = ports.ChatEventActivityStarted
@@ -1093,10 +1071,10 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 }
 
 // activityFor maps a provider item type onto an activity kind and label.
-func activityFor(it threadItem) (domain.ActivityKind, string, bool) {
+func activityFor(it ThreadItem) (domain.ActivityKind, string, bool) {
 	switch it.Type {
 	case itemCommandExecution:
-		return domain.ActivityKindCommand, commandSummary(deref(it.Command)), true
+		return domain.ActivityKindCommand, CommandSummary(deref(it.Command)), true
 	case itemFileChange:
 		return domain.ActivityKindFileChange, fileChangeSummary(fileChanges(it.Changes)), true
 	case itemPlan:
@@ -1133,7 +1111,7 @@ func activityFor(it threadItem) (domain.ActivityKind, string, bool) {
 // against a live call: {"type":"mcpToolCall","server":"probe","tool":"slow_echo",
 // "arguments":{...}}. The previous build read `toolName`, which no build sends, so
 // every MCP call in the timeline read "Called tool".
-func mcpToolSummary(it threadItem) string {
+func mcpToolSummary(it ThreadItem) string {
 	tool := strings.TrimSpace(deref(it.Tool))
 	server := strings.TrimSpace(deref(it.Server))
 	switch {
@@ -1175,9 +1153,9 @@ func fileChangeVerb(status string) string {
 	}
 }
 
-// commandSummary produces a one-line label. Codex wraps commands in a shell
+// CommandSummary produces a one-line label. Codex wraps commands in a shell
 // invocation (`/bin/zsh -lc '…'`); the wrapper is noise in a timeline.
-func commandSummary(command string) string {
+func CommandSummary(command string) string {
 	cmd := commanddetail.UnwrapShell(strings.TrimSpace(command))
 	if cmd == "" {
 		return "Ran a command"
@@ -1188,16 +1166,15 @@ func commandSummary(command string) string {
 // truncateLabel caps a one-line label. 120 characters is about where a timeline
 // row stops being scannable.
 func truncateLabel(value string) string {
-	const limit = 120
-	if len(value) <= limit {
-		return value
+	if head := commanddetail.Head(value, 120); head != value {
+		return head + "…"
 	}
-	return value[:limit] + "…"
+	return value
 }
 
 // activityDetail is the provider-neutral payload AO persists for an activity.
 // Provider DTOs are not passed through: only named fields AO renders.
-func activityDetail(it threadItem) []byte {
+func activityDetail(it ThreadItem) []byte {
 	if isSpawnAgent(it) || isSubagentStart(it) {
 		return spawnDetail(it)
 	}
@@ -1421,10 +1398,10 @@ func countPatchLines(patch, status string) (additions, deletions int) {
 	return additions, deletions
 }
 
-// turnStateFrom maps a provider turn status onto AO's turn state. An unknown
+// TurnState maps a provider turn status onto AO's turn state. An unknown
 // status is failed rather than completed: claiming success AO did not observe is
 // worse than reporting an honest unknown failure.
-func turnStateFrom(status string) domain.TurnState {
+func TurnState(status string) domain.TurnState {
 	switch status {
 	case string(codexproto.TurnStatusCompleted):
 		return domain.TurnStateCompleted
@@ -1439,9 +1416,9 @@ func turnStateFrom(status string) domain.TurnState {
 	}
 }
 
-// rawID stringifies a JSON-RPC id, which the protocol allows to be either a
+// RawID stringifies a JSON-RPC id, which the protocol allows to be either a
 // number or a string. `null`, absent, and empty all yield "".
-func rawID(raw json.RawMessage) string {
+func RawID(raw json.RawMessage) string {
 	s := strings.TrimSpace(string(raw))
 	if s == "" || s == "null" {
 		return ""
