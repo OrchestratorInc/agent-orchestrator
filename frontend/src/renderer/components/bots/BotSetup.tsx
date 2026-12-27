@@ -625,23 +625,24 @@ function BotSetupBody({ bot, record, onRecord, picked, setPicked, sources, addRe
 		const all = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
 		// A cloud orchestrator picks from a dropdown, so only the picked repos are rows, under it.
 		const shown = sources ? picked.map((path) => all.find((repo) => repo.path === path) ?? { path, name: nameOf(path), lastUsed: false }) : all;
-		if (sources?.needsAuthorization) picker = sources.authorization;
-		else if (sources) {
+		if (sources) {
 			// Without GitHub connected there is nothing granted to list, but a public repository still joins by its URL.
-			picker = (
+			const listsGranted = sources.connected && !sources.needsAuthorization;
+			const urlPicker = (
 				<RepoMultiPicker
 					trigger={
 						<Pressable disabled={busy} className="flex h-control-form w-full items-center gap-2 rounded-(--radius-control) border border-border bg-(--color-bg-import-card) px-3 text-control text-muted-foreground transition-colors hover:border-foreground/30 disabled:opacity-50">
-							{sources.connected ? <Plus aria-hidden="true" className="size-icon-sm shrink-0" /> : <GitFork aria-hidden="true" className="size-icon-sm shrink-0" />}
-							<span className="min-w-0 flex-1 truncate">{sources.connected ? t("projectBots.cloudRepos.addRepositories") : t("projectBots.cloudRepos.addByUrl")}</span>
+							{listsGranted ? <Plus aria-hidden="true" className="size-icon-sm shrink-0" /> : <GitFork aria-hidden="true" className="size-icon-sm shrink-0" />}
+							<span className="min-w-0 flex-1 truncate">{listsGranted ? t("projectBots.cloudRepos.addRepositories") : t("projectBots.cloudRepos.addByUrl")}</span>
 							<ChevronDown aria-hidden="true" className="size-icon-sm shrink-0" />
 						</Pressable>
 					}
-					repos={sources.connected ? sources.granted : []}
+					repos={listsGranted ? sources.granted : []}
 					picked={picked}
 					onToggle={(url, on) => setPicked((current) => (on ? [...current, url] : current.filter((item) => !sameRepository(item, url))))}
 				/>
 			);
+			picker = sources.needsAuthorization ? <div className="flex flex-col gap-2">{sources.authorization}{urlPicker}</div> : urlPicker;
 		}
 		const offers = sources ? [] : Object.entries(nested).filter(([folder]) => picked.includes(folder));
 		if (offers.length) {

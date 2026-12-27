@@ -334,9 +334,13 @@ export function useAddNewOrchestratorRepos(cloudOrgId: string | undefined, hostI
 				return false;
 			}
 		};
-		// The first repository to join a project with none becomes its main one, so until then they go one at a time.
-		let hasMain = attached.length > 0;
-		while (!hasMain && missing.length) hasMain = await add(missing.shift()!);
+		// The first repository to join becomes main, and a granted one later replaces an ungranted main: until a granted one joins they go one at a time, in order.
+		const grantedLeft = () => missing.some((repo) => repo.id);
+		let mainSettled = attached.length > 0 && (Boolean(attached.find((repo) => repo.main)?.githubRepositoryId) || !grantedLeft());
+		while (!mainSettled && missing.length) {
+			const next = missing.shift()!;
+			mainSettled = (await add(next)) && (Boolean(next.id) || !grantedLeft());
+		}
 		await Promise.all(missing.map(add));
 		failures.sort((a, b) => paths.indexOf(a.repo) - paths.indexOf(b.repo));
 		await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });

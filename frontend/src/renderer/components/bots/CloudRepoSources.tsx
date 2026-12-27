@@ -391,7 +391,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 	granted: readonly CloudRepoChoice[];
 	existing: readonly string[];
 	authorization?: ReactNode;
-	/** Shows only `authorization`, with nothing to pick, until a connected account works. */
+	/** Lists no granted repository until a connected account works; a public one can still be added by URL. */
 	needsAuthorization?: boolean;
 	onAdd: (urls: string[]) => Promise<unknown>;
 	onGiveAccess: () => void;
@@ -401,12 +401,14 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 	const [picked, setPicked] = useState<string[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
-	const shown = granted.filter((repo) =>
+	// Until a connected account works again only a public repository, by its URL, can be picked.
+	const listed = needsAuthorization ? [] : granted;
+	const shown = listed.filter((repo) =>
 		!existing.some((url) => sameRepository(url, repo.url)) && repositoryMatchesQuery(repo, query));
-	const typed = typedGitHubRepository(query, granted);
+	const typed = typedGitHubRepository(query, listed);
 	const typedNew = typed && !existing.some((url) => sameRepository(url, typed.url)) ? typed : undefined;
 	// Ones added by URL stay listed while the search moves on.
-	const pickedByUrl = picked.filter((url) => !granted.some((repo) => sameRepository(repo.url, url)) && !(typedNew && sameRepository(typedNew.url, url)));
+	const pickedByUrl = picked.filter((url) => !listed.some((repo) => sameRepository(repo.url, url)) && !(typedNew && sameRepository(typedNew.url, url)));
 	const owners = [...new Set(shown.map((repo) => repo.owner))];
 	const isPicked = (url: string) => picked.some((item) => sameRepository(item, url));
 	const togglePicked = (url: string, checked: boolean) =>
@@ -440,7 +442,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 					<DialogDescription>{t("projectBots.cloudRepos.pickHint")}</DialogDescription>
 				</DialogHeader>
 				{authorization}
-				{needsAuthorization ? null : <>
+				<>
 				<div className="relative">
 					<Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-icon-sm -translate-y-1/2 text-muted-foreground" />
 					<Input className="pl-8" value={query} placeholder={t("projectBots.cloudRepos.searchOrPaste")} aria-label={t("projectBots.cloudRepos.searchOrPaste")} onChange={(event) => setQuery(event.target.value)} />
@@ -490,7 +492,7 @@ export function CloudRepoPickerDialog({ open, onOpenChange, granted, existing, a
 						{t("projectBots.cloudRepos.add")}
 					</Button>
 				</DialogFooter>
-				</>}
+				</>
 			</DialogContent>
 		</Dialog>
 	);

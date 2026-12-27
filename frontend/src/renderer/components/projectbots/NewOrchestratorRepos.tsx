@@ -281,10 +281,13 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const checkSeq = useRef<Record<string, number>>({});
 	const machine = useRef(hostId);
 	machine.current = hostId;
+	// Bumped on every machine change, so a check from before it is dropped even back on the same machine.
+	const machineEpoch = useRef(0);
 	const checkFolder = (path: string, justAdded = false) => {
 		const seq = (checkSeq.current[path] ?? 0) + 1;
 		checkSeq.current[path] = seq;
-		const current = () => checkSeq.current[path] === seq && machine.current === hostId;
+		const epoch = machineEpoch.current;
+		const current = () => checkSeq.current[path] === seq && machine.current === hostId && machineEpoch.current === epoch;
 		void checkRepo(path, hostId).then(
 			() => {
 				if (!current()) return;
@@ -322,11 +325,19 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	// The repositories of the GitHub accounts gh is signed in to on the machine it is made on, cloned there.
 	const github = useHostGitHubRepos(hostId, !cloud && hostReady);
 	const githubRepos = useMemo(() => hostGitHubRepoChoices(github.data ?? []), [github.data]);
+	const githubFailures = (github.data ?? []).filter((account) => account.error);
 	const githubPicked = added.flatMap((repo) => (repo.clone && localPicked.includes(repo.key) ? [repo.clone.url] : []));
 	const toggleGitHubRepo = (repoUrl: string, on: boolean) => {
 		if (on) {
 			const name = repositoryNameFromGitUrl(repoUrl);
-			if (name) addLocal({ key: `clone:${repoUrl}`, name, clone: { url: repoUrl, parent: cloneParent } });
+			if (!name) return;
+			// Two repositories of one name would clone into the same folder: the second is cloned from its URL into another.
+			if (latest.current.added?.some((repo) => repo.clone && repo.name === name && repo.clone.parent === cloneParent)) {
+				setUrlError(t("createProject.cloneDestinationConflict", { path: joinCloneDestination(cloneParent, name) }));
+				return;
+			}
+			setUrlError(undefined);
+			addLocal({ key: `clone:${repoUrl}`, name, clone: { url: repoUrl, parent: cloneParent } });
 			return;
 		}
 		const now = latest.current;
@@ -377,6 +388,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 	const pickMachine = (value: string) => {
 		const next = value === LOCAL_HOST ? undefined : value;
 		if (next === hostId) return;
+		machineEpoch.current += 1;
 		update({ hostId: next, localPicked: undefined, added: undefined });
 		setAdding(false);
 		setUrl("");
@@ -483,6 +495,11 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				const refused = failures.filter((failure) => isRepoFolderRefusal(apiErrorCode(failure.error)));
 				const other = failures.filter((failure) => !refused.includes(failure));
 				if (refused.length) setBlocked((now) => ({ ...now, ...Object.fromEntries(refused.map((failure) => [failure.repo, apiErrorMessage(failure.error, t("bots.repos.addFailed"))])) }));
+				const offers = refused.flatMap((failure) => {
+					const inside = nestedReposOf(failure.error);
+					return inside ? [[failure.repo, inside] as const] : [];
+				});
+				if (offers.length) setNested((now) => ({ ...now, ...Object.fromEntries(offers) }));
 				if (other.length) setStepError(repoFailuresText(other, t("bots.repos.addFailed")));
 				return;
 			}
@@ -592,7 +609,17 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 		scrolls = draft.cloudPicked.length > LONG_LIST;
 		adds = (
 			<>
-				{sources.needsAuthorization ? sources.authorization : sources.connected ? (
+				{sources.needsAuthorization ? (
+					<>
+						{sources.authorization}
+						<RepoMultiPicker
+							trigger={<AddRow icon={<GitFork className="size-icon-sm" />} label={t("projectBots.cloudRepos.addByUrl")} disabled={busy || sources.busy} />}
+							repos={[]}
+							picked={draft.cloudPicked}
+							onToggle={(repoUrl, on) => update({ cloudPicked: on ? [...draft.cloudPicked, repoUrl] : draft.cloudPicked.filter((item) => !sameRepository(item, repoUrl)) })}
+						/>
+					</>
+				) : sources.connected ? (
 					<RepoMultiPicker
 						trigger={<AddRow icon={<Plus className="size-icon-sm" />} label={t("projectBots.cloudRepos.addRepositories")} disabled={busy || sources.busy} />}
 						repos={sources.granted}
@@ -796,6 +823,9 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 						<div className={cn(long && !adding ? "grid grid-cols-2" : "flex flex-col", "mb-1")}>
 							{adds}
 						</div>
+						{!cloud && !adding ? githubFailures.map((account) => (
+							<p key={account.login} className="mb-1 px-3 text-xs text-muted-foreground" data-github-account-failed="">{`${account.login}: ${account.error}`}</p>
+						)) : null}
 						{long ? (
 							<div className="mb-1 flex h-9 items-center gap-2 rounded-lg bg-interactive-hover px-3">
 								<Search aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />

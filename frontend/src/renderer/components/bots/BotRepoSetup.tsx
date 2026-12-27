@@ -57,6 +57,8 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 	const [setUpError, setSetUpError] = useState<unknown>();
 	// Folders refused for holding several repos, offered as the repos inside them.
 	const [nested, setNested] = useState<{ folder: string; repos: string[] }[]>([]);
+	// While an accepted offer's repos are checked, the next offer waits.
+	const [addingNested, setAddingNested] = useState(false);
 	// The repos as they are when the save runs: saving a list read before the folder dialog would drop ones added since.
 	const repos = useRef(bot.repos);
 	repos.current = bot.repos;
@@ -124,8 +126,10 @@ export function useBotRepoAdd(bot: BotView, saveRepos: (paths: string[]) => Prom
 			key={nested[0].folder}
 			folder={nested[0].folder}
 			repos={nested[0].repos}
+			disabled={addingNested}
 			onAdd={(inside) => {
-				void addFoldersKeepingOffers(inside, nested.slice(1)).catch(setSetUpError);
+				setAddingNested(true);
+				void addFoldersKeepingOffers(inside, nested.slice(1)).catch(setSetUpError).finally(() => setAddingNested(false));
 			}}
 			onDismiss={() => setNested((current) => current.slice(1))}
 		/>
