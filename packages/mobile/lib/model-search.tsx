@@ -7,6 +7,7 @@ import { AppSymbol } from "./AppSymbol";
 import { agentHeld, type WheelAgent } from "./chat/useChatModelWheel";
 import { haptics } from "./haptics";
 import type { WheelItem } from "./model-list";
+import { normalizeModelSearch } from "./normalizeModelSearch";
 import { textSelectionColors } from "./textSelection";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
@@ -17,7 +18,7 @@ import { showKeys } from "./useKeysWithPickers";
  * The model picker's search: a page of its own over the chat, its field
  * focused as it opens, so the keys stay up and typing starts at once. Every
  * agent's models, filtered as typed and grouped under their agent; a tap, or
- * Go for the first match, picks one and closes it.
+ * Go for the typed ID or first match, picks one and closes it.
  */
 
 /** One agent's models that match, under its name. */
@@ -29,27 +30,35 @@ export type ModelSearchSection = { agent: WheelAgent; locked: boolean; data: Whe
  * agent works (`locked`), the other agents' models show but cannot be picked.
  */
 export function matchModels(agents: readonly WheelAgent[], query: string, chosenAgent: string, locked: boolean, runningAgent?: string): ModelSearchSection[] {
-	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+	const words = normalizeModelSearch(query).split(/\s+/).filter(Boolean);
 	return agents
 		.map((agent) => ({
 			agent,
 			locked: agentHeld(agent.id, locked, chosenAgent, runningAgent),
 			data: agent.models.filter((model) => {
-				const text = `${model.label} ${model.key} ${model.modelId ?? ""} ${agent.label} ${agent.id}`.toLowerCase();
+				if (!words.length) return true;
+				const text = normalizeModelSearch(`${model.label} ${model.key} ${model.modelId ?? ""} ${agent.label} ${agent.id}`);
 				return words.every((word) => text.includes(word));
 			}),
 		}))
 		.filter((section) => section.data.length > 0);
 }
 
-/** The first model a search can pick: Go picks it. */
-export function firstPickable(sections: readonly ModelSearchSection[]): { agent: string; model: string } | undefined {
+export function firstPickable(sections: readonly ModelSearchSection[], query = ""): { agent: string; model: string } | undefined {
+	const typed = query.trim();
+	let fallback: { agent: string; model: string } | undefined;
+	let blockedExact = false;
 	for (const section of sections) {
-		if (section.locked) continue;
-		const model = section.data.find((item) => !item.unavailableReason);
-		if (model) return { agent: section.agent.id, model: model.key };
+		for (const item of section.data) {
+			if (section.locked || item.unavailableReason) {
+				if (item.key === typed) blockedExact = true;
+				continue;
+			}
+			if (!typed || item.key === typed) return { agent: section.agent.id, model: item.key };
+			fallback ??= { agent: section.agent.id, model: item.key };
+		}
 	}
-	return undefined;
+	return blockedExact ? undefined : fallback;
 }
 
 const ROW = 48;
@@ -108,10 +117,11 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 							spellCheck={false}
 							clearButtonMode="while-editing"
 							returnKeyType="go"
-							// Go picks the first match; the keys stay up for another try when nothing matches.
+							// Keep the keys up for another try when nothing matches.
 							submitBehavior="submit"
-							onSubmitEditing={() => {
-								const first = firstPickable(sections);
+							onSubmitEditing={({ nativeEvent: { text } }) => {
+								const matches = text === query ? sections : matchModels(agents, text, chosenAgent, agentsLocked, runningAgent);
+								const first = firstPickable(matches, text);
 								if (first) pick(first.agent, first.model);
 							}}
 							accessibilityLabel="Search models"
