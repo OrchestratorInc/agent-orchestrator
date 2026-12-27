@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -534,7 +533,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envCanvas] = "1"
 	}
 	if scripts := m.browserScripts.Load(); scripts != nil && !scripts.enabled(ctx) {
-		serverEnv[config.EnvBrowserScripts] = "0"
+		serverEnv[envBrowserScripts] = "0"
 	}
 	command, args := mcpServerCommand(executable)
 	stdio := ports.ChatMCPServerConfig{

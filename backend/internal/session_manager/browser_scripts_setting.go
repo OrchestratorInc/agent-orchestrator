@@ -3,8 +3,11 @@ package sessionmanager
 import (
 	"context"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+const envBrowserScripts = config.EnvBrowserScripts
 
 type browserScripts struct {
 	enabled   func(context.Context) bool
