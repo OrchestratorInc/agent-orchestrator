@@ -20,7 +20,8 @@
 
 <br />
 
-[**Download the desktop app**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [Quickstart](#quickstart) &nbsp;&bull;&nbsp; [Documentation](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Contributing](CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Download the desktop app**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [Quickstart](#quickstart)<br />
+[Docs](https://docs.orchestrator.inc) · [Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [Contributing](CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 **English** · [简体中文](translations/README.zh-CN.md) · [日本語](translations/README.ja.md) · [한국어](translations/README.ko.md) · [Español](translations/README.es.md) · [Français](translations/README.fr.md) · [Deutsch](translations/README.de.md) · [Português (Brasil)](translations/README.pt-BR.md)
 
@@ -227,7 +228,7 @@ The desktop app bundles the `ao` CLI and links it to your `PATH` on first launch
 
 The `install.md` runbook uses `ao setup --path /absolute/path/to/repo --json` to check your tools and register the project. From inside the repository, `ao setup --json` does the same thing.
 
-After setup, run `ao task start "<brief>" --worker --wait` from that repository, replacing `<brief>` with your task. This sends the task to one worker and waits for it to start. Omit `--worker` to let the project’s orchestrator split up the work.
+To start one worker, just like **New task** on the board, run `ao task start "<brief>" --worker --wait` from the repository. Replace `<brief>` with your task. `--wait` confirms startup. Omit `--worker` to send the task to the project’s orchestrator, which can split it among workers.
 
 ## Documentation
 
