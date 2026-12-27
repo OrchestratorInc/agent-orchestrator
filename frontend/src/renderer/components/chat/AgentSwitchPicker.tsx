@@ -760,6 +760,36 @@ export function AgentModelPicker({
 		? settingsGroups.map((group, index) => <div key={index} className="-mx-(--space-1) border-t border-border px-(--space-1) pt-1">{group}</div>)
 		: undefined;
 
+	const catalogBusy = modelsProblem && shownCatalogQuery.fetchStatus !== "idle";
+	const catalogStatus = modelState === "loading" ? (
+		<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
+			<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
+			<span role="status">{t("settings.models.loading")}</span>
+		</OptionMenuItem>
+	) : modelsProblem ? (
+		<>
+			<OptionMenuItem disabled className="items-start gap-2 text-xs text-muted-foreground">
+				<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0 text-destructive" />
+				<span role="status" className="min-w-0 max-w-72 whitespace-normal break-words">
+					{problem ? t("agentSwitch.modelsUnavailable", { agent: agentLabel(shownHarness), error: problem }) : t("settings.models.loadFailed")}
+				</span>
+			</OptionMenuItem>
+			<OptionMenuItem
+				disabled={catalogBusy}
+				onClick={(event) => event.stopPropagation()}
+				onSelect={(event) => {
+					event.preventDefault();
+					// Discovery can return an empty catalog with a refresh error. Retry
+					// the displayed query so it resolves the same account binding.
+					void shownCatalogQuery.refetch({ cancelRefetch: false });
+				}}
+			>
+				{catalogBusy && <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />}
+				{t("newTask.modelNotice.retry")}
+			</OptionMenuItem>
+		</>
+	) : null;
+
 	return (
 		// Not modal, so one click on the composer both closes the menu and focuses it.
 		<OptionMenu open={open} onOpenChange={setOpen} modal={false}>
@@ -857,6 +887,7 @@ export function AgentModelPicker({
 					openingId={opening?.checkedId === undefined ? "" : `${shownHarness} ${opening.checkedId}`}
 					searchable
 					searchPlaceholder={t("agentSwitch.search")}
+					emptyContent={catalogStatus}
 					rows={VISIBLE_MODEL_ROWS}
 					className="max-h-none"
 					header={(
@@ -963,31 +994,6 @@ export function AgentModelPicker({
 							) : null}
 							{modelState === "switch" ? (
 								<p className="px-2 py-1.5 text-xs text-muted-foreground">{t("agentSwitch.switchAnother")}</p>
-							) : null}
-							{modelState === "loading" ? (
-								<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
-									<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
-									<span role="status">{t("settings.models.loading")}</span>
-								</OptionMenuItem>
-							) : null}
-							{modelsProblem ? (
-								<OptionMenuItem disabled className="items-start gap-2 text-xs text-muted-foreground">
-									<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0 text-destructive" />
-									<span role="status" className="min-w-0 max-w-72 whitespace-normal break-words">
-										{problem ? t("agentSwitch.modelsUnavailable", { agent: agentLabel(shownHarness), error: problem }) : t("settings.models.loadFailed")}
-									</span>
-								</OptionMenuItem>
-							) : null}
-							{modelsProblem && shownCatalogQuery.isError ? (
-								<OptionMenuItem
-									onClick={(event) => event.stopPropagation()}
-									onSelect={(event) => {
-										event.preventDefault();
-										void shownCatalogQuery.refetch();
-									}}
-								>
-									{t("newTask.modelNotice.retry")}
-								</OptionMenuItem>
 							) : null}
 						</>
 					)}

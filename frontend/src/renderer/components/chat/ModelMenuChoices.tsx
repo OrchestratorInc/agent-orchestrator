@@ -25,6 +25,7 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 	openingId = selectedId,
 	searchable,
 	searchPlaceholder,
+	emptyContent,
 	browse,
 	browseKey,
 	rows,
@@ -46,6 +47,8 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 	searchable?: boolean;
 	/** Set where the rows are a menu that search replaces with matches; nothing is "not found" before a query. */
 	searchPlaceholder?: string;
+	/** Show catalog status in place of a false "no matches" when discovery has not succeeded. */
+	emptyContent?: ReactNode;
 	/** The rows listed while nothing is typed, where search reaches more than them (every agent's models). */
 	browse?: T[];
 	/** Names what `browse` lists (the chosen agent), so a new list opens at its top. */
@@ -439,8 +442,9 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 					}}
 				>
 					{children(matches, searchActiveID, optionID, normalizedQuery)}
-					{matches.length === 0 && (normalizedQuery || !searchPlaceholder) && (
-						<p className="px-2 py-1.5 text-xs text-settings-muted">{t("settings.models.noMatches")}</p>
+					{matches.length === 0 && emptyContent}
+					{matches.length === 0 && !emptyContent && (searching || !searchPlaceholder) && (
+						<p className="px-2 py-1.5 text-xs text-muted-foreground">{t("settings.models.noMatches")}</p>
 					)}
 				</div>
 			</div>

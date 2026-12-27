@@ -287,6 +287,20 @@ describe("AgentModelPicker", () => {
 	const pickerTrigger = () => screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
 	const modelsLoading = () => screen.queryByRole("menuitem", { name: "Loading models…" });
 
+	function openPendingCatalog(cloud: boolean, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+		const onPendingChange = vi.fn();
+		const picker = (inCloud: boolean) => (
+			<QueryClientProvider client={client}>
+				<AgentModelPicker currentHarness="claude-code" current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+					agentSwitch={{ projectId: "p", cloudOrgId: inCloud ? "org" : undefined, agents: [{ id: "codex", label: "Codex" }],
+						pending: { harness: "codex" }, onPendingChange }} />
+			</QueryClientProvider>
+		);
+		const { rerender } = render(picker(cloud));
+		fireEvent.keyDown(pickerTrigger(), { key: "Enter" });
+		return { onPendingChange, switchSource: () => rerender(picker(!cloud)) };
+	}
+
 	it.each(["local", "cloud"])("recovers a failed %s list without offering a false default during retry", async (scope) => {
 		const user = userEvent.setup();
 		const retry = Promise.withResolvers<unknown>();
@@ -294,26 +308,87 @@ describe("AgentModelPicker", () => {
 		const load = vi.fn().mockRejectedValueOnce(new Error("Transport failed")).mockReturnValue(retry.promise);
 		if (cloud) cloudModels.mockImplementation(load);
 		else catalogOverrides.set("codex", load);
-		const onPendingChange = vi.fn();
-		render(
-			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-				<AgentModelPicker currentHarness="claude-code" current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
-					agentSwitch={{ projectId: "p", cloudOrgId: cloud ? "org" : undefined, agents: [{ id: "codex", label: "Codex" }],
-						pending: { harness: "codex" }, onPendingChange }} />
-			</QueryClientProvider>,
-		);
-		fireEvent.keyDown(pickerTrigger(), { key: "Enter" });
+		const { onPendingChange } = openPendingCatalog(cloud);
 		expect(await screen.findByText("Could not load models.")).toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("menuitem", { name: "Retry" }));
 		expect(modelsLoading()).toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio")).not.toBeInTheDocument();
+		await user.click(pickerTrigger());
+		expect(pickerTrigger()).toHaveAttribute("aria-expanded", "false");
+		await user.click(pickerTrigger());
+		await waitFor(() => expect(modelsLoading()).toBeInTheDocument());
+		expect(load).toHaveBeenCalledTimes(2);
 		await act(async () => retry.resolve(cloud
 			? { source: "worker", models: [{ id: "x", displayName: "Recovered", default: true }] }
 			: { models: [{ id: "x", label: "Recovered", isDefault: true }] }));
 		const row = await screen.findByRole("menuitemradio", { name: /Recovered/ });
 		expect(row).toHaveAttribute("aria-checked", "true");
 		expect(modelsLoading()).not.toBeInTheDocument();
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it.each(["local", "cloud"])("retries an empty failed %s catalog by keyboard, including during search", async (scope) => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const cloud = scope === "cloud";
+		const failed = { models: [], refreshError: "Discovery failed" };
+		const retry = Promise.withResolvers<unknown>();
+		const load = vi.fn().mockImplementationOnce(async () => {
+			if (cloud) throw new Error("Discovery failed");
+			return failed;
+		}).mockReturnValueOnce(retry.promise).mockResolvedValue(cloud
+			? { source: "worker", models: [{ id: "x", displayName: "Recovered" }] }
+			: { models: [{ id: "x", label: "Recovered" }] });
+		if (cloud) {
+			client.setQueryData(["cloud-agent-models", "https://cp.test", "user-1", "org", "codex", "", ""],
+				{ source: "worker", models: [] }, { updatedAt: 1 });
+			cloudModels.mockImplementation(load);
+		} else catalogOverrides.set("codex", load);
+		const { onPendingChange } = openPendingCatalog(cloud, client);
+		const button = () => screen.getByRole("menuitem", { name: "Retry" });
+		await waitFor(() => expect(button()).not.toHaveAttribute("aria-disabled", "true"));
+		expect(screen.queryByRole("menuitemradio")).toBeNull();
+		const input = screen.getByRole("searchbox");
+		await user.click(input);
+		await user.keyboard("{ArrowDown}{ArrowDown}");
+		expect(button()).toHaveFocus();
+		await user.keyboard("{Enter}");
+		await waitFor(() => expect(button()).toHaveAttribute("aria-disabled", "true"));
+		fireEvent.click(button());
+		expect(load).toHaveBeenCalledTimes(2);
+		await act(async () => retry.reject(new Error("Still unavailable")));
+		await waitFor(() => expect(button()).not.toHaveAttribute("aria-disabled", "true"));
+		await user.type(input, "recover");
+		expect(screen.queryByText("No matching models.")).toBeNull();
+		await user.keyboard("{ArrowDown}");
+		expect(button()).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(await screen.findByRole("menuitemradio", { name: /Recovered/ })).toBeVisible();
+		expect(screen.queryByText("Retry")).toBeNull();
+		expect(load).toHaveBeenCalledTimes(3);
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it.each(["local", "cloud"])("ignores a late %s retry after switching catalog sources", async (scope) => {
+		const user = userEvent.setup();
+		const cloud = scope === "cloud";
+		const old = Promise.withResolvers<unknown>();
+		const load = vi.fn().mockRejectedValueOnce(new Error("Unavailable")).mockReturnValue(old.promise);
+		if (cloud) cloudModels.mockImplementation(load);
+		else {
+			catalogOverrides.set("codex", load);
+			cloudModels.mockResolvedValue({ source: "worker", models: [{ id: "new", displayName: "Cloud model" }] });
+		}
+		const { switchSource, onPendingChange } = openPendingCatalog(cloud);
+		await user.click(await screen.findByRole("menuitem", { name: "Retry" }));
+		expect(load).toHaveBeenCalledTimes(2);
+		switchSource();
+		const current = await screen.findByRole("menuitemradio", { name: cloud ? /GPT X/ : /Cloud model/ });
+		await act(async () => old.resolve({ source: "worker", models: [{ id: "old", displayName: "Stale", label: "Stale" }] }));
+		expect(current).toBeVisible();
+		expect(screen.queryByText("Stale")).toBeNull();
+		expect(screen.queryByText("Retry")).toBeNull();
 		expect(onPendingChange).not.toHaveBeenCalled();
 	});
 
