@@ -2036,12 +2036,12 @@ func (s *Store) SettleTurnWithFailureCode(
 		}
 	}
 	if state == domain.TurnStateFailed && turn.State != domain.TurnStateFailed {
-		return moveEventAutoResume(ctx, q, turn, errMessage, usageLimitResetsAt, now)
+		return s.moveEventAutoResume(ctx, q, turn, errMessage, usageLimitResetsAt, now)
 	}
 	return nil
 }
 
-func moveEventAutoResume(ctx context.Context, q *gen.Queries, turn gen.ConversationTurn, errMessage string, resetsAt, now time.Time) error {
+func (s *Store) moveEventAutoResume(ctx context.Context, q *gen.Queries, turn gen.ConversationTurn, errMessage string, resetsAt, now time.Time) error {
 	limit := domain.ParseConversationUsageLimit(errMessage, &now)
 	if limit == nil {
 		return nil
@@ -2058,8 +2058,10 @@ func moveEventAutoResume(ctx context.Context, q *gen.Queries, turn gen.Conversat
 	} else if limit.ResetsAt != nil {
 		newResetsAt = timeToNullTime(*limit.ResetsAt)
 	}
+	probe := autoResumeProbe{turnID: armed.ID, armVersion: armed.UsageLimitArmVersion}
+	verify := armed.UsageLimitRequiresVerification != 0 || s.autoResumeProbes[probe] > 0
 	if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
-		ID: turn.ID, ConversationID: turn.ConversationID, ResetsAt: newResetsAt, Enabled: 1, RequiresVerification: armed.UsageLimitRequiresVerification,
+		ID: turn.ID, ConversationID: turn.ConversationID, ResetsAt: newResetsAt, Enabled: 1, RequiresVerification: boolInt(verify),
 	}); err != nil {
 		return errors.Errorf("arm newer event %s: %w", turn.ID, err)
 	}
@@ -4615,6 +4617,27 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 		return domain.ErrNoConversationTurn
 	}
 	return nil
+}
+
+type autoResumeProbe struct {
+	turnID     string
+	armVersion int64
+}
+
+// BeginAutoResumeProbe marks the authorization so a successor inherits the need to verify.
+func (s *Store) BeginAutoResumeProbe(turnID string, armVersion int64) func() {
+	key := autoResumeProbe{turnID: turnID, armVersion: armVersion}
+	s.writeMu.Lock()
+	s.autoResumeProbes[key]++
+	s.writeMu.Unlock()
+	return func() {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		s.autoResumeProbes[key]--
+		if s.autoResumeProbes[key] == 0 {
+			delete(s.autoResumeProbes, key)
+		}
+	}
 }
 
 // UpdateArmedTurn applies a probe only to the authorization it started with.

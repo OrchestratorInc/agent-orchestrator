@@ -6196,7 +6196,8 @@ func (q *Queries) SelectSpanningPlanCopiesOnActivePath(ctx context.Context, conv
 }
 
 const selectSupersededArmedEventTurn = `-- name: SelectSupersededArmedEventTurn :one
-SELECT armed.id, armed.usage_limit_resets_at, armed.usage_limit_requires_verification FROM conversation_turns AS armed
+SELECT armed.id, armed.usage_limit_resets_at, armed.usage_limit_requires_verification, armed.usage_limit_arm_version
+FROM conversation_turns AS armed
 JOIN conversation_turns AS newer ON newer.id = ?1
 WHERE armed.id = (
     SELECT previous.id FROM conversation_turns AS previous
@@ -6221,12 +6222,18 @@ type SelectSupersededArmedEventTurnRow struct {
 	ID                             string
 	UsageLimitResetsAt             sql.NullTime
 	UsageLimitRequiresVerification int64
+	UsageLimitArmVersion           int64
 }
 
 func (q *Queries) SelectSupersededArmedEventTurn(ctx context.Context, newerID string) (SelectSupersededArmedEventTurnRow, error) {
 	row := q.db.QueryRowContext(ctx, selectSupersededArmedEventTurn, newerID)
 	var i SelectSupersededArmedEventTurnRow
-	err := row.Scan(&i.ID, &i.UsageLimitResetsAt, &i.UsageLimitRequiresVerification)
+	err := row.Scan(
+		&i.ID,
+		&i.UsageLimitResetsAt,
+		&i.UsageLimitRequiresVerification,
+		&i.UsageLimitArmVersion,
+	)
 	return i, err
 }
 
@@ -6646,7 +6653,7 @@ UPDATE conversation_turns
 SET usage_limit_resets_at = COALESCE(?1, usage_limit_resets_at),
     usage_limit_auto_resume = ?2,
     usage_limit_arm_version = usage_limit_arm_version + 1,
-    usage_limit_requires_verification = ?3,
+    usage_limit_requires_verification = MAX(usage_limit_requires_verification, CAST(?3 AS INTEGER)),
     usage_limit_resume_error = ?4
 WHERE id = ?5 AND conversation_id = ?6
 `

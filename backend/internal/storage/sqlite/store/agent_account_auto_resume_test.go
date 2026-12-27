@@ -266,6 +266,36 @@ func TestSetTurnAutoResumeCannotRearmRetriedSource(t *testing.T) {
 	}
 }
 
+func TestTurnAutoResumeConsentCannotClearVerification(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	session, conversation := seedAccountAutoResume(t, s, domain.HarnessAgy)
+	id := "turn-" + string(session.ID)
+	source, err := s.TurnByID(ctx, id)
+	mustNoError(t, err)
+	limit := *source.UsageLimit
+	limit.RequiresVerification = true
+	updated, err := s.UpdateArmedTurn(ctx, conversation.ID, id, limit)
+	mustNoError(t, err)
+	if !updated {
+		t.Fatal("verification was not recorded")
+	}
+	for _, enabled := range []bool{true, false, true} {
+		mustNoError(t, s.SetTurnAutoResume(ctx, conversation.ID, id, nil, enabled, ""))
+		current, err := s.TurnByID(ctx, id)
+		mustNoError(t, err)
+		got := current.UsageLimit
+		if got == nil || got.AutoResume != enabled || !got.RequiresVerification || got.ArmVersion <= limit.ArmVersion {
+			t.Fatalf("enabled=%v limit=%+v", enabled, got)
+		}
+		limit.RequiresVerification = false
+		if changed, err := s.UpdateArmedTurn(ctx, conversation.ID, id, limit); err != nil || changed {
+			t.Fatalf("earlier probe cleared verification: %v %v", changed, err)
+		}
+		limit = *got
+	}
+}
+
 func TestPostponeTurnAutoResumeNeverRestoresConsumedIntent(t *testing.T) {
 	for _, state := range []string{"armed", "cancelled", "refused", "retried", "account round trip"} {
 		t.Run(state, func(t *testing.T) {

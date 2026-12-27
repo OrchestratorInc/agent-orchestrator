@@ -370,23 +370,69 @@ func TestUsageLimitAutoResumeStopsAfterNewerCompletedTurn(t *testing.T) {
 }
 
 func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
-	for _, scenario := range []string{"ordinary", "unverified", "rebind"} {
+	for _, scenario := range []string{"ordinary", "unverified", "rebind", "enable again", "off and on", "transfer", "cancel transfer", "rebind transfer"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := newHarnessForHarness(t, domain.HarnessAgy)
 			ctx := context.Background()
 			if err := h.st.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderAgy, handoffSource, h.now().Add(-time.Minute)); err != nil {
 				t.Fatal(err)
 			}
-			source := failUsageLimitedTurn(t, h, timedUsageLimit)
+			transfer := scenario == "transfer" || scenario == "cancel transfer" || scenario == "rebind transfer"
+			rebind := scenario == "rebind" || scenario == "rebind transfer"
+			var source domain.ConversationTurn
+			if transfer {
+				source = failUsageLimitedEvent(t, h, "first", timedUsageLimit)
+			} else {
+				source = failUsageLimitedTurn(t, h, timedUsageLimit)
+			}
 			if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			if scenario != "ordinary" {
+			if transfer {
+				started, release := make(chan struct{}), make(chan struct{})
+				finish := sync.OnceFunc(func() { close(release) })
+				defer finish()
+				h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					close(started)
+					<-release
+					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
+				}))
+				done := make(chan error, 1)
+				go func() { done <- h.svc.ResumeUsageLimitedTurns(ctx) }()
+				select {
+				case <-started:
+				case err := <-done:
+					t.Fatalf("no predecessor probe: %v", err)
+				}
+				source = failUsageLimitedEvent(t, h, "second", timedUsageLimit)
+				if source.UsageLimit == nil || !source.UsageLimit.AutoResume || !source.UsageLimit.RequiresVerification {
+					t.Fatalf("successor before probe returned: %+v", source.UsageLimit)
+				}
+				if scenario == "cancel transfer" {
+					if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				finish()
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			} else if scenario != "ordinary" {
 				h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
 					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
 				}))
 				if err := h.svc.ResumeUsageLimitedTurns(ctx); !errors.Is(err, ports.ErrAgentAccountLimitsUnverified) {
 					t.Fatalf("probe: %v", err)
+				}
+			}
+			if scenario == "off and on" {
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "enable again" || scenario == "off and on" {
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+					t.Fatal(err)
 				}
 			}
 			if err := h.svc.Stop(ctx, testSession); err != nil {
@@ -402,7 +448,7 @@ func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = reopened.Close() })
 			provider := newFakeConversation()
-			provider.turnSeq = 1 // Native resume preserves the provider's existing turn IDs.
+			provider.turnSeq = h.conv.turnSeq
 			restarted := chatsvc.New(chatsvc.Options{
 				Store: reopened, Reader: fullSnapshotReader(reopened), Sessions: reopened,
 				Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}, NewID: uuid.NewString, Now: h.now,
@@ -413,7 +459,7 @@ func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = restarted.Stop(ctx, testSession) })
 			if scenario != "ordinary" {
-				if scenario == "rebind" {
+				if rebind {
 					for _, account := range []string{handoffTarget, handoffSource} {
 						h.advance(time.Second)
 						if err := reopened.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderAgy, account, h.now()); err != nil {
@@ -425,13 +471,20 @@ func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
 				restarted.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
 					return handoffSource, domain.AgentAccountLimits{}, context.DeadlineExceeded
 				}))
-				_ = restarted.ResumeUsageLimitedTurns(ctx)
+				probeErr := restarted.ResumeUsageLimitedTurns(ctx)
 				current, err := reopened.TurnByID(ctx, source.ID)
-				if err != nil || current.UsageLimit == nil || current.UsageLimit.AutoResume != (scenario != "rebind") || current.UsageLimit.RequiresVerification != (scenario != "rebind") || len(provider.sentMessages()) != 0 {
+				armed := !rebind && scenario != "cancel transfer"
+				if err != nil || current.UsageLimit == nil || current.UsageLimit.AutoResume != armed || current.UsageLimit.RequiresVerification == rebind || len(provider.sentMessages()) != 0 {
 					t.Fatalf("restart lost consent state: %+v %v", current.UsageLimit, err)
 				}
-				if scenario == "rebind" {
+				if !armed {
+					if probeErr != nil {
+						t.Fatal(probeErr)
+					}
 					return
+				}
+				if !errors.Is(probeErr, context.DeadlineExceeded) {
+					t.Fatalf("due check after restart: %v", probeErr)
 				}
 				restarted.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
 					return handoffSource, domain.AgentAccountLimits{}, nil
@@ -447,8 +500,14 @@ func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
 			if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if len(provider.sentMessages()) != 1 || provider.sentMessages()[0].Text != "finish this task" {
-				t.Fatalf("resumed sends = %+v", provider.sentMessages())
+			sent := provider.sentMessages()
+			if len(sent) != 1 {
+				t.Fatalf("resumed sends = %+v", sent)
+			}
+			if transfer {
+				assertContinuedEvent(t, sent[0], `first\n\nsecond`)
+			} else if sent[0].Text != "finish this task" {
+				t.Fatalf("resumed prompt = %q", sent[0].Text)
 			}
 		})
 	}

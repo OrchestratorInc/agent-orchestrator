@@ -32,6 +32,7 @@ const refusedRequestsBudget = 4 * continuationTextBudget
 const usageLimitAutoResumeWorkers = 4
 
 type usageLimitStore interface {
+	BeginAutoResumeProbe(string, int64) func()
 	SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error
 	UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error)
 	AutoResumeTurns(context.Context) ([]domain.ConversationTurn, error)
@@ -207,6 +208,10 @@ func (s *Service) autoResumeLimits(ctx context.Context, store usageLimitStore, s
 			return nil, ports.ErrAgentAccountLimitsUnverified
 		}
 		return nil, nil
+	}
+	if harness == domain.HarnessAgy && !pending {
+		finish := store.BeginAutoResumeProbe(source.ID, source.UsageLimit.ArmVersion)
+		defer finish()
 	}
 	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

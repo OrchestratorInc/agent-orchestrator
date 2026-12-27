@@ -30,6 +30,10 @@ func (s *blockingAutoResumeStore) SetTurnAutoResume(context.Context, string, str
 	return nil
 }
 
+func (s *blockingAutoResumeStore) BeginAutoResumeProbe(string, int64) func() {
+	return func() {}
+}
+
 func (s *blockingAutoResumeStore) UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error) {
 	return false, nil
 }

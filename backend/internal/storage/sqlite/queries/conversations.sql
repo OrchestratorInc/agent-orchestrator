@@ -2447,7 +2447,7 @@ UPDATE conversation_turns
 SET usage_limit_resets_at = COALESCE(sqlc.narg(resets_at), usage_limit_resets_at),
     usage_limit_auto_resume = sqlc.arg(enabled),
     usage_limit_arm_version = usage_limit_arm_version + 1,
-    usage_limit_requires_verification = sqlc.arg(requires_verification),
+    usage_limit_requires_verification = MAX(usage_limit_requires_verification, CAST(sqlc.arg(requires_verification) AS INTEGER)),
     usage_limit_resume_error = sqlc.arg(resume_error)
 WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id);
 
@@ -2478,7 +2478,8 @@ WHERE id = sqlc.arg(id) AND conversation_id = sqlc.arg(conversation_id)
   AND usage_limit_arm_version = sqlc.arg(arm_version) AND usage_limit_requires_verification = 0;
 
 -- name: SelectSupersededArmedEventTurn :one
-SELECT armed.id, armed.usage_limit_resets_at, armed.usage_limit_requires_verification FROM conversation_turns AS armed
+SELECT armed.id, armed.usage_limit_resets_at, armed.usage_limit_requires_verification, armed.usage_limit_arm_version
+FROM conversation_turns AS armed
 JOIN conversation_turns AS newer ON newer.id = sqlc.arg(newer_id)
 WHERE armed.id = (
     SELECT previous.id FROM conversation_turns AS previous
