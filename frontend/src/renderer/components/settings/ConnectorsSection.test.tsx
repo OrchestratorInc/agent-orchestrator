@@ -26,8 +26,7 @@ const list: Connector[] = [
 	{ ...base, id: "c4", key: "docs", name: "Docs", auth: "none", signedIn: false, enabled: false, status: "unchecked", tools: [] },
 ];
 
-function renderSection() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderSection(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return render(
 		<QueryClientProvider client={client}>
 			<ConnectorsSection />
@@ -65,6 +64,35 @@ describe("ConnectorsSection", () => {
 		expect(toggle).toBeChecked();
 		await userEvent.click(toggle);
 		expect(stop).toHaveBeenCalledWith(scope);
+	});
+
+	it("lets the owner stop a previous workspace after the active organization changes", async () => {
+		mockList([]);
+		const queryClient = new QueryClient();
+		const account = { baseUrl: "https://cloud.example.test", userId: "owner" };
+		let activeOrganizationId = "personal";
+		const organizations = [{ id: "personal", displayName: "Personal" }, { id: "team", displayName: "Team" }];
+		const client = {
+			me: async () => ({ organizations, activeOrganizationId }),
+			getMyConnectors: async () => ({ accountId: account.userId, saved: true, syncId: "sync", revision: "r1", connectors: [] }),
+		};
+		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...account, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
+		let stopped = false;
+		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockImplementation(async ({ orgId }) => ({
+			sending: true, removalPending: false, syncId: "sync",
+			otherWorkspaces: organizations.filter(org => org.id !== orgId && (!stopped || org.id !== "personal"))
+				.map(org => ({ orgId: org.id, removalPending: false })),
+		}));
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockImplementation(async () => { stopped = true; });
+		renderSection(queryClient);
+		await screen.findByText(/Cloud encrypts/);
+		activeOrganizationId = "team";
+		await queryClient.invalidateQueries({ queryKey: ["cloud-connectors", "organization"] });
+		await waitFor(() => expect(screen.getAllByRole("switch", { name: /^Sync with / })[0]).toHaveAccessibleName("Sync with Team"));
+		await userEvent.click(await screen.findByRole("switch", { name: "Sync with Personal" }));
+		await waitFor(() => expect(screen.queryByRole("switch", { name: "Sync with Personal" })).toBeNull());
+		expect(stop).toHaveBeenCalledExactlyOnceWith({ ...account, orgId: "personal" });
+		expect(screen.getByRole("switch", { name: "Sync with Team" })).toBeChecked();
 	});
 
 	it("shows each connector with its target and a truthful state", async () => {

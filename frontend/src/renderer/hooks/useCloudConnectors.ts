@@ -72,16 +72,18 @@ export function cloudUnavailableReason(
 
 export function useCloudConnectors() {
 	const { client, ready, baseUrl, userId } = useCloudCp();
-	const { data: org } = useQuery({
+	const membership = useQuery({
 		queryKey: [...cloudConnectorsQueryKey, "organization", baseUrl, userId],
 		enabled: ready && !!userId,
 		refetchInterval: 30_000,
 		retry: false,
 		queryFn: async () => {
-			const me = await client.me();
-			return selectActiveOrganization(me.organizations, me.activeOrganizationId) ?? null;
+			const { organizations, activeOrganizationId } = await client.me();
+			return { organizations, activeOrganizationId };
 		},
 	});
+	const organizations = membership.data?.organizations ?? [];
+	const org = selectActiveOrganization(organizations, membership.data?.activeOrganizationId);
 	const orgId = org?.id ?? "";
 	const queryClient = useQueryClient();
 	const queryKey = [...cloudConnectorsQueryKey, baseUrl, userId, orgId];
@@ -105,7 +107,7 @@ export function useCloudConnectors() {
 	});
 	const sending = useQuery({
 		queryKey: sendingKey,
-		enabled,
+		enabled: ready && !!userId && !membership.isPending,
 		retry: false,
 		queryFn: () => aoBridge.cloud.cloudConnectorsStatus(scope),
 		refetchInterval: 30_000,
@@ -116,6 +118,15 @@ export function useCloudConnectors() {
 		mutationFn: (on: boolean) => on ? aoBridge.cloud.syncCloudConnectors(scope) : aoBridge.cloud.stopCloudConnectors(scope),
 		onSettled: refresh,
 	});
+	const stopOther = useMutation({
+		mutationKey: [...queryKey, "stop-other"],
+		mutationFn: (id: string) => aoBridge.cloud.stopCloudConnectors({ baseUrl, userId, orgId: id }),
+		onSettled: refresh,
+	});
+	const otherWorkspaces = ready ? (sending.data?.otherWorkspaces ?? []).map(workspace => ({
+		...workspace,
+		name: organizations.find(item => item.id === workspace.orgId)?.displayName || workspace.orgId,
+	})) : [];
 	const differentSync = query.isSuccess && !!query.data && query.data.syncId !== sending.data?.syncId;
 	const superseded = differentSync && query.data?.revision !== sending.data?.initialRevision;
 	const on = sending.data?.sending === true;
@@ -125,7 +136,10 @@ export function useCloudConnectors() {
 		(change.variables ? on && !differentSync : !on);
 	const remoteLease = query.data?.saved === true && (!query.data.updatedAt || !(Date.parse(query.data.updatedAt) + 30 * 60_000 < Date.now()));
 	return {
-		visible: enabled,
+		visible: enabled || otherWorkspaces.length > 0,
+		otherWorkspaces,
+		stopOther,
+		hasActiveWorkspace: enabled,
 		workspace: org?.displayName,
 		ready: enabled && query.data != null && !query.isError && sending.isSuccess,
 		unsupported: query.data === null,
