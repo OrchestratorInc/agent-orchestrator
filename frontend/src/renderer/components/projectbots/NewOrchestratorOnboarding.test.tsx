@@ -21,7 +21,7 @@ const { state, navigate, create, createCloud, addRepos, prepare, upgrade, machin
 		anotherAccountWorks: false,
 		orchestratorFolders: [] as { path: string; name: string }[],
 		remote: [] as { id: string; hostId: string; name: string; path: string; sessions: never[] }[],
-		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; identity?: { name: string; color: string } }[],
+		workspaces: [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }] as { id: string; name: string; path: string; sessions: never[]; rootManaged?: boolean; identity?: { name: string; color: string } }[],
 		readiness: {} as Record<string, object[] | "pending" | undefined>,
 		settings: {} as Record<string, object | "pending" | undefined>,
 		permissionModes: undefined as { modes: Map<string, string[]>; unavailable: Map<string, string> } | undefined,
@@ -204,7 +204,7 @@ describe("NewOrchestratorOnboarding", () => {
 	});
 
 	it("suggests the repos of the orchestrators already made, whose own folders are never offered", async () => {
-		state.workspaces = [{ id: "first", name: "First", path: "/home/.ao/data/projects/first", rootManaged: true, sessions: [], identity: { name: "First", color: "blue" } }] as typeof state.workspaces;
+		state.workspaces = [{ id: "first", name: "First", path: "/home/.ao/data/projects/first", rootManaged: true, sessions: [], identity: { name: "First", color: "blue" } }];
 		state.orchestratorFolders = [{ path: "/src/my-app", name: "my-app" }];
 		await start();
 		await next();
