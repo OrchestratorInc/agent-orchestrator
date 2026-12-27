@@ -32,6 +32,7 @@ function cloudHarnessVersionsQueryOptions(scope: { client: CloudCpClient; baseUr
 		staleTime: (query) => updateAdvisoryRefreshInterval(query.state.status === "error"),
 		refetchInterval: (query) => updateAdvisoryRefreshInterval(query.state.status === "error"),
 		refetchIntervalInBackground: true,
+		refetchOnMount: "always",
 		retry: false,
 		queryFn: async ({ signal }): Promise<CloudCpHarnessVersionsResponse | null> => {
 			try {
@@ -63,15 +64,17 @@ export function useCloudHarnessVersions(): CloudHarnessVersions {
 	const enabled = cloudEnabled && ready && orgId !== "";
 	const query = useQuery(cloudHarnessVersionsQueryOptions({ client, baseUrl, userId, orgId, enabled }));
 	const setAutoUpdate = useCallback(async (agentId: AgentId, autoUpdate: boolean): Promise<{ error?: string }> => {
+		const queryKey = cloudHarnessVersionsQueryKey(baseUrl, userId, orgId);
 		try {
+			await queryClient.cancelQueries({ queryKey });
 			const updated = await client.setOrgHarnessAutoUpdate(orgId, agentId, autoUpdate);
-			queryClient.setQueryData<CloudCpHarnessVersionsResponse | null>(cloudHarnessVersionsQueryKey(baseUrl, userId, orgId), (current) => current && {
+			queryClient.setQueryData<CloudCpHarnessVersionsResponse | null>(queryKey, (current) => current && {
 				...current,
 				agents: current.agents.map((entry) => entry.agentId === agentId ? updated : entry),
 			});
 			return {};
 		} catch (error) {
-			return { error: error instanceof Error ? error.message : t("settings.harness.cloud.autoUpdateFailed") };
+			return { error: error instanceof CloudCpError ? error.message : t("settings.harness.cloud.autoUpdateFailed") };
 		}
 	}, [baseUrl, client, orgId, queryClient, t, userId]);
 	return { data: query.data, isPending: enabled && query.isPending, setAutoUpdate };

@@ -3921,7 +3921,7 @@
 	"settings.harness.updateCheckUnavailable": "无法验证是否有可用更新。",
 	"settings.harness.cloud.loading": "正在检查…",
 	"settings.harness.cloud.autoUpdateHint": "云端会话会在空闲时安装发布满一天的新版本。",
-	"settings.harness.cloud.autoUpdateChosen": "你的组织选择了 {{version}}，因此会话会保持该版本。",
+	"settings.harness.cloud.autoUpdateChosen": "你的组织选择了 {{version}}，因此新会话会保持该版本。",
 	"settings.harness.cloud.autoUpdateFailed": "无法更改自动更新设置。",
 	"settings.harness.cloud.autoUpdateReadOnly": "只有组织所有者和管理员可以更改此设置。",
 	"settings.harness.cloud.modelsUnavailable": "云端没有 {{agent}} 的模型列表。请在启动云端任务时选择模型。",

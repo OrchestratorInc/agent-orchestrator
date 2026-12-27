@@ -2652,7 +2652,7 @@
 	"settings.harness.updateCheckUnavailable": "Update availability could not be verified.",
 	"settings.harness.cloud.loading": "Checking…",
 	"settings.harness.cloud.autoUpdateHint": "Cloud sessions install new versions when idle, once a version is a day old.",
-	"settings.harness.cloud.autoUpdateChosen": "Your organization chose {{version}}, so sessions stay on it.",
+	"settings.harness.cloud.autoUpdateChosen": "Your organization chose {{version}}, so new sessions stay on it.",
 	"settings.harness.cloud.autoUpdateFailed": "Couldn't change auto-update.",
 	"settings.harness.cloud.autoUpdateReadOnly": "Only organization owners and admins can change this.",
 	"settings.harness.cloud.modelsUnavailable": "Cloud has no model list for {{agent}}. Choose its model when you start a Cloud task.",

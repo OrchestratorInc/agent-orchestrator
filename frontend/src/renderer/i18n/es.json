@@ -3968,7 +3968,7 @@
 	"settings.harness.updateCheckUnavailable": "No se pudo verificar la disponibilidad de actualizaciones.",
 	"settings.harness.cloud.loading": "Comprobando…",
 	"settings.harness.cloud.autoUpdateHint": "Las sesiones en la nube instalan versiones nuevas cuando están inactivas, una vez que la versión tiene un día.",
-	"settings.harness.cloud.autoUpdateChosen": "Tu organización eligió {{version}}, así que las sesiones se mantienen en ella.",
+	"settings.harness.cloud.autoUpdateChosen": "Tu organización eligió {{version}}, así que las sesiones nuevas se mantienen en ella.",
 	"settings.harness.cloud.autoUpdateFailed": "No se pudo cambiar la actualización automática.",
 	"settings.harness.cloud.autoUpdateReadOnly": "Solo los propietarios y administradores de la organización pueden cambiar esto.",
 	"settings.harness.cloud.modelsUnavailable": "La nube no tiene una lista de modelos para {{agent}}. Elige el modelo al iniciar una tarea en la nube.",

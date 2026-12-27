@@ -3871,7 +3871,7 @@
 	"settings.harness.updateCheckUnavailable": "更新の有無を確認できませんでした。",
 	"settings.harness.cloud.loading": "確認中…",
 	"settings.harness.cloud.autoUpdateHint": "クラウドセッションは、公開から1日経過した新しいバージョンをアイドル時にインストールします。",
-	"settings.harness.cloud.autoUpdateChosen": "組織が {{version}} を選択しているため、セッションはそのバージョンのままです。",
+	"settings.harness.cloud.autoUpdateChosen": "組織が {{version}} を選択しているため、新しいセッションはそのバージョンのままです。",
 	"settings.harness.cloud.autoUpdateFailed": "自動更新を変更できませんでした。",
 	"settings.harness.cloud.autoUpdateReadOnly": "これを変更できるのは組織のオーナーと管理者だけです。",
 	"settings.harness.cloud.modelsUnavailable": "クラウドには {{agent}} のモデル一覧がありません。クラウドタスクの開始時にモデルを選択してください。",
