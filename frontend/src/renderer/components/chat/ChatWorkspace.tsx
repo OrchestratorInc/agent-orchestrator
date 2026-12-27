@@ -8208,7 +8208,9 @@ const TurnGroup = memo(function TurnGroup({
 		() => {
 			// A worker the turn spawned draws under the turn as its own row, not as a step,
 			// until it has ended without answering and the row is gone.
-			const flowItems = turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item));
+			const flowItems = turnFlowItems(group).filter(
+				(item) => !isEmptyAssistantPlaceholder(item) && (endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)),
+			);
 			// A turn's later compactions leave its flow before it is cut into runs, so the
 			// steps between them still read as one run.
 			return runsOf(group.turnId ? flowItems.filter((item) => !(item.kind === "activity" && isCompaction(item)) || item.id === firstCompactionId) : flowItems);
@@ -10619,10 +10621,14 @@ function isClubbableHumanSteer(item: ConversationItem | undefined): item is Conv
 	return true;
 }
 
+function isEmptyAssistantPlaceholder(item: ConversationItem | undefined): boolean {
+	return item?.kind === "message" && item.role === "assistant" && item.text.trim() === "";
+}
+
 function hasVisibleWorkItem(item: ConversationItem, hiddenStepIds?: ReadonlySet<string>): boolean {
 	if (hiddenStepIds?.has(item.id)) return false;
 	if (isHumanRun(item)) return false;
-	if (item.kind === "message" && item.role === "assistant" && item.text.trim() === "") return false;
+	if (isEmptyAssistantPlaceholder(item)) return false;
 	return true;
 }
 

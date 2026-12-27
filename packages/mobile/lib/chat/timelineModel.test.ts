@@ -573,6 +573,13 @@ describe("steers split a turn", () => {
 		const beforeWork = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 10), steer("s2", 12)]));
 		expect(beforeWork.map(ids)).toEqual([["u", "s1", "s2"]]);
 		expect(beforeWork.map((group) => group.key)).toEqual(["turn-t"]);
+
+		const settledWithEmptyPlaceholder = groupConversationByTurn(chat("completed", [user("u", 1, "go"), reply("empty", 2, "   "), steer("s1", 10), reply("r1", 12, "Done")]));
+		expect(settledWithEmptyPlaceholder.map(ids)).toEqual([["u", "empty", "s1", "r1"]]);
+		const part = partitionTurnItems(settledWithEmptyPlaceholder[0].items, settledWithEmptyPlaceholder[0].turn)!;
+		expect(part.prompt.map((item) => item.id)).toEqual(["u", "s1"]);
+		expect(part.work).toEqual([]);
+		expect(part.final.map((item) => item.id)).toEqual(["r1"]);
 	});
 
 	it("starts a new segment at each steer the person typed, so it never folds into Worked for", () => {
