@@ -2228,10 +2228,7 @@ func isACPRequestCancelled(err error) bool {
 	return false
 }
 
-// toleratedStartStageError reports a start stage error the caller accepts:
-// an agent without the runtime setters still opens a session (openNewSession),
-// and a binding refuses a launch it cannot honor before starting the agent, such
-// as a text-only background task on an agent that cannot disable its tools.
+// toleratedStartStageError reports an expected start stage error: a missing runtime setter, or a launch the binding refuses.
 func toleratedStartStageError(stage string, err error) bool {
 	switch stage {
 	case "initial_settings":

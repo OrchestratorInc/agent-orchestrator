@@ -1060,8 +1060,9 @@ per-event caps below still apply. Alerts count unique users, so a repeat does
 not change them. Expected states are
 not failures: a signed-out agent, a sign-in check the agent cannot answer
 either way, a usage limit (`ao.sessions.usage_limited` covers it), a
-cancelled request, a cancelled sign-in or a reconnect to a chat whose agent
-is no longer running sends nothing.
+cancelled request, a cancelled sign-in, a reconnect to a chat whose agent
+is no longer running or a background task (such as task naming) refused
+because the agent cannot run without its tools sends nothing.
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
