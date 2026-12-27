@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Filter, Gauge, RefreshCw } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
-import { hashKey, isCancelledError, useIsFetching, useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, isCancelledError, useIsFetching, useMutation, useMutationState, useQueryClient, type MutationState, type QueryKey } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
@@ -55,6 +55,8 @@ const PERIODS = [
 ] as const;
 
 type ReadingTimes = Map<string, string | undefined>;
+type LimitSnapshot = { owner: string; times: ReadingTimes };
+const localRefreshKey = ["usage-refresh", ...agentAccountsQueryKey] as const;
 
 // Cache polls advance dataUpdatedAt even when nothing changed. Every displayed
 // subscription needs a newer reading, including those still waiting for a first.
@@ -64,23 +66,30 @@ function readingsSuperseded(before: ReadingTimes, current: ReadingTimes) {
 		const previous = before.get(id);
 		if (!Number.isFinite(observed) || (previous && observed <= Date.parse(previous))) return false;
 	}
-	return current.size > 0;
+	// Removing the last subscription retires its failure. A refresh that
+	// started with no accounts can still fail before discovering any.
+	return current.size > 0 || before.size > 0;
 }
 
-function useLimitRefresh(key: QueryKey, refresh: () => Promise<unknown>, readingTimes: () => ReadingTimes) {
+function useLimitRefresh(
+	key: QueryKey,
+	refresh: () => Promise<unknown>,
+	readingTimes: () => ReadingTimes,
+	latest?: MutationState<void, Error, LimitSnapshot>,
+) {
 	const owner = hashKey(key);
 	const mutation = useMutation({
 		mutationKey: key,
-		mutationFn: async (_snapshot: { owner: string; times: ReadingTimes }) => { await refresh(); },
+		mutationFn: async (_snapshot: LimitSnapshot) => { await refresh(); },
 	});
 	// The observer resets on a key change after render. Guard that first frame too.
-	const snapshot = mutation.variables;
+	const { variables: snapshot, error } = latest ?? mutation;
 	const active = snapshot?.owner === owner;
 	return {
 		start: () => mutation.mutate({ owner, times: readingTimes() }),
 		pending: active && mutation.isPending,
-		error: active && mutation.error && !isCancelledError(mutation.error) && !readingsSuperseded(snapshot.times, readingTimes())
-			? mutation.error : null,
+		error: active && error && !isCancelledError(error) && !readingsSuperseded(snapshot.times, readingTimes())
+			? error : null,
 	};
 }
 
@@ -135,8 +144,16 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudActions = useCloudAgentAccountActions();
 
 	const { baseUrl, userId } = useCloudCp(false);
-	const localRefresh = useLimitRefresh(agentAccountsQueryKey, accountActions.refresh, () =>
-		new Map(groupAccounts(accounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, account.limits?.fetchedAt] as const))));
+	// A Local action can reject after navigating away. Recover its latest
+	// result on remount, but leave pending state with the initiating view.
+	// Cloud actions are bound to the mounted sign-in and discard late results.
+	const latestLocal = useMutationState<MutationState<void, Error, LimitSnapshot>>({
+		filters: { mutationKey: localRefreshKey, exact: true },
+	}).at(-1);
+	const localRefresh = useLimitRefresh(localRefreshKey, accountActions.refresh, () =>
+		new Map(groupAccounts(accounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, account.limits?.fetchedAt] as const))),
+		latestLocal,
+	);
 	const cloudRefresh = useLimitRefresh(cloudAgentAccountLimitsQueryKey(baseUrl, userId), cloudActions.refreshLimits, () => {
 		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
 		return new Map(groupCloudLimitAccounts(cloudAccounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, readings.get(account.id)] as const)));

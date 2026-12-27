@@ -78,8 +78,7 @@ vi.mock("./CloudUsageLimits", async (original) => ({
 	CloudUsageLimits: () => <p>Cloud limits content</p>,
 }));
 
-function renderView(props: Parameters<typeof UsageView>[0] = {}) {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderView(props: Parameters<typeof UsageView>[0] = {}, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return render(<QueryClientProvider client={client}><TooltipProvider><UsageView {...props} /></TooltipProvider></QueryClientProvider>);
 }
 
@@ -435,6 +434,65 @@ describe("UsageView", () => {
 		await switchTo("Limits");
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(refresh).toBeEnabled();
+	});
+
+	it.each(["local", "cloud"] as const)("clears a failed %s refresh after the last subscription is removed", async (initialScope) => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.localAccounts = [{ id: "work", provider: "codex", signedIn: true }];
+		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json" }];
+		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
+		action.mockRejectedValueOnce(new Error("No response"));
+		renderView({ initialScope });
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("No response");
+		await user.click(screen.getByRole("button", { name: "Spend" }));
+		mocks.localAccounts = [];
+		mocks.cloudAccounts = [];
+		await user.click(screen.getByRole("button", { name: "Limits" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("shows a late Local failure only in Local after reopening Usage and clears it on retry", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		mocks.cloudAvailable = true;
+		const read = Promise.withResolvers<void>();
+		mocks.localRefresh.mockReturnValueOnce(read.promise);
+		const first = renderView({}, client);
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		first.unmount();
+		renderView({ initialScope: "cloud" }, client);
+		await act(async () => read.reject(new Error("Local unavailable")));
+		await waitFor(() => expect(client.isMutating()).toBe(0));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(useUiStore.getState().globalToasts).toEqual([]);
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Local unavailable");
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+		expect(mocks.localRefresh).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["local", "cloud"] as const)("ignores an older %s failure after a successful refresh on a reopened page", async (initialScope) => {
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		mocks.cloudAvailable = true;
+		const read = Promise.withResolvers<void>();
+		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
+		action.mockReturnValueOnce(read.promise);
+		const first = renderView({ initialScope }, client);
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		first.unmount();
+		renderView({ initialScope }, client);
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(action).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(client.isMutating()).toBe(1));
+		await act(async () => read.reject(new Error("Earlier refresh")));
+		await waitFor(() => expect(client.isMutating()).toBe(0));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
+		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
 
 	it("distinguishes a missing Cloud reading from an account removed since the failed refresh", async () => {
