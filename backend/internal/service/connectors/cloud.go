@@ -22,6 +22,7 @@ const (
 	cloudMaxConnectors = 256
 )
 
+// CloudConnector is a desktop export entry. Only eligible HTTPS entries carry values.
 type CloudConnector struct {
 	Key           string
 	Name          string
@@ -35,6 +36,7 @@ type CloudConnector struct {
 	TooLarge      bool
 }
 
+// CloudExport rechecks connector state after refreshing any expiring access tokens.
 func (s *Service) CloudExport(ctx context.Context) ([]CloudConnector, error) {
 	s.mu.Lock()
 	if err := s.load(); err != nil {
