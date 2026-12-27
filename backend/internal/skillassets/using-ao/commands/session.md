@@ -133,6 +133,14 @@ ao session ls --include-terminated -p agent-orchestrator
 
 Fetch one session.
 
+When a session has moved, give the user the **destination link** from `moved to`
+(`session.movedToUrl` in JSON). For a move to Cloud, this is the Cloud link.
+The original `session.url` still opens the source. Run the command on the source
+computer without `--host cloud`. No Cloud sign-in is needed. If
+`movedToUrlUnavailable` says the Cloud project ID was never recorded, explain
+that the link is unavailable. Do not guess the project ID. Cloud destinations
+also appear in `ao session ls --include-terminated --json`.
+
 **Syntax:**
 ```
 ao session get <id> [flags]

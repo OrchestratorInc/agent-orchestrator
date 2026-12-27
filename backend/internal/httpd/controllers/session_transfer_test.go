@@ -63,7 +63,7 @@ func (f *fakeTransferSessionService) SessionMovedTo(_ context.Context, id domain
 	if id != "ao-1" {
 		return domain.SessionMovedTo{}, false, nil
 	}
-	return domain.SessionMovedTo{TransferID: "tr12345678", HostID: "host-b", Label: "MacBook B", SessionID: "web-9"}, true, nil
+	return domain.SessionMovedTo{TransferID: "tr12345678", HostID: "host-b", Label: "MacBook B", ProjectID: "web", SessionID: "web-9"}, true, nil
 }
 
 func (f *fakeTransferSessionService) CommitTransfer(_ context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error) {
@@ -117,6 +117,12 @@ func TestSessionsAPI_Transfer(t *testing.T) {
 		t.Fatalf("receive response = %+v, service got %s %+v", received, svc.receivedProject, svc.received)
 	}
 
+	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1", "")
+	var detail controllers.SessionResponse
+	mustJSON(t, body, &detail)
+	if status != http.StatusOK || detail.Session.MovedToURL != "https://orchestrator.inc/open/session/web/web-9?host=host-b" {
+		t.Fatalf("destination link = %d %s", status, body)
+	}
 	var state controllers.SessionTransferStateResponse
 	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/transfer", "")
 	mustJSON(t, body, &state)

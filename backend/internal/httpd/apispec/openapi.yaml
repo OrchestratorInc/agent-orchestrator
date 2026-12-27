@@ -32190,6 +32190,12 @@ components:
           type: string
         movedTo:
           $ref: '#/components/schemas/SessionMove'
+        movedToUrl:
+          description: Web address where the session continues after a move.
+          type: string
+        movedToUrlUnavailable:
+          description: Why a moved session has no destination link.
+          type: string
         needsResume:
           type: boolean
         outputType:
@@ -36816,6 +36822,9 @@ components:
         orgId:
           minLength: 1
           type: string
+        projectId:
+          minLength: 1
+          type: string
         sessionId:
           minLength: 1
           type: string
@@ -40644,6 +40653,8 @@ components:
         moveId:
           type: string
         orgId:
+          type: string
+        projectId:
           type: string
         sessionId:
           type: string

@@ -34,7 +34,7 @@ func TestSessionMovedToRoundTrips(t *testing.T) {
 		t.Fatalf("new session MovedTo = %+v, want nil", got.MovedTo)
 	}
 	move := domain.SessionMove{
-		MoveID: "m-1", OrgID: "org-1", SessionID: "app-7", At: time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC),
+		MoveID: "m-1", OrgID: "org-1", ProjectID: "prj_1", SessionID: "app-7", At: time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC),
 	}
 	if ok, err := s.MarkSessionMoved(ctx, r.ID, move, move.At); err != nil || !ok {
 		t.Fatalf("mark: ok=%v err=%v", ok, err)

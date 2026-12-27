@@ -27,7 +27,7 @@ vi.mock("./host-clients", () => ({
 }));
 vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => cloudCp.current }));
 
-const complete: UnfinishedMove = { kind: "complete", sessionId: "app-1", moveId: "m-1", orgId: "org-1", cloudSessionId: "cloud-9" };
+const complete: UnfinishedMove = { kind: "complete", sessionId: "app-1", moveId: "m-1", orgId: "org-1", projectId: "proj-1", cloudSessionId: "cloud-9" };
 const deleteCloud: UnfinishedMove = { kind: "delete-cloud", orgId: "org-1", cloudSessionId: "cloud-9" };
 
 function daemon(reply: { error?: unknown; response?: { status: number } }) {
@@ -41,7 +41,7 @@ describe("finishMove", () => {
 		expect(await finishMove(complete, { daemon: ok.factory, cloud: null })).toBe("done");
 		expect(ok.POST).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/move/complete", {
 			params: { path: { sessionId: "app-1" } },
-			body: { moveId: "m-1", orgId: "org-1", sessionId: "cloud-9" },
+			body: { moveId: "m-1", orgId: "org-1", projectId: "proj-1", sessionId: "cloud-9" },
 		});
 		expect(await finishMove(complete, { daemon: daemon({ error: { code: "SESSION_MOVED" } }).factory, cloud: null })).toBe("done");
 		expect(await finishMove(complete, { daemon: daemon({ error: { code: "INTERNAL" }, response: { status: 500 } }).factory, cloud: null })).toBe("retry");

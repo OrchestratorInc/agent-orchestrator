@@ -263,7 +263,7 @@ func (c *SessionMovesController) complete(w http.ResponseWriter, r *http.Request
 		return
 	}
 	sess, err := c.Svc.CompleteMove(r.Context(), sessionID(r), sessionsvc.MoveCompleteInput{Destination: domain.SessionMove{
-		MoveID: in.MoveID, OrgID: in.OrgID, SessionID: in.SessionID,
+		MoveID: in.MoveID, OrgID: in.OrgID, ProjectID: in.ProjectID, SessionID: in.SessionID,
 	}})
 	if err != nil {
 		envelope.WriteError(w, r, err)

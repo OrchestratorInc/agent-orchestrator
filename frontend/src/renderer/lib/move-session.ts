@@ -505,7 +505,7 @@ export async function moveSession(
 		const { error: unrecorded } = await deps.source
 			.POST("/api/v1/sessions/{sessionId}/move/complete", {
 				...path,
-				body: { moveId, orgId: target.orgId, sessionId: cloudSessionId },
+				body: { moveId, orgId: target.orgId, projectId: request.projectId, sessionId: cloudSessionId },
 			})
 			.catch((error: unknown) => ({ error }));
 		if (unrecorded && (signal?.aborted || apiErrorCode(unrecorded) === MOVE_CANCELLED)) throw moveCancelled("complete", pushed);

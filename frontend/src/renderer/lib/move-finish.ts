@@ -18,7 +18,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
  * to repeat. addedAt and attempts bound the retries.
  */
 export type UnfinishedMove = (
-	| { kind: "complete"; host?: string; sessionId: string; moveId: string; orgId: string; cloudSessionId: string }
+	| { kind: "complete"; host?: string; sessionId: string; moveId: string; orgId: string; projectId?: string; cloudSessionId: string }
 	| {
 			kind: "delete-cloud";
 			orgId: string;
@@ -180,7 +180,7 @@ export async function finishMove(
 	if (move.kind === "complete") {
 		const { error, response } = await deps.daemon(move.host).POST("/api/v1/sessions/{sessionId}/move/complete", {
 			params: { path: { sessionId: move.sessionId } },
-			body: { moveId: move.moveId, orgId: move.orgId, sessionId: move.cloudSessionId },
+			body: { moveId: move.moveId, orgId: move.orgId, projectId: move.projectId, sessionId: move.cloudSessionId },
 		});
 		if (!error) return "done";
 		// A session that is gone, or moved under another move, has nothing left to record.

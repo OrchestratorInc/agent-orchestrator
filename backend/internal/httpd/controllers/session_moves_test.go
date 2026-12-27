@@ -26,6 +26,31 @@ func (m *importOnlyMover) ImportMove(context.Context, sessionsvc.MoveImportInput
 	return sessionsvc.MoveImportOutcome{}, nil
 }
 
+type completingMover struct{ SessionMover }
+
+func (completingMover) CompleteMove(_ context.Context, id domain.SessionID, in sessionsvc.MoveCompleteInput) (domain.Session, error) {
+	return domain.Session{SessionRecord: domain.SessionRecord{ID: id, ProjectID: "local", MovedTo: &in.Destination}}, nil
+}
+
+func TestCompleteMoveLinksToTheCloudProject(t *testing.T) {
+	r := chi.NewRouter()
+	(&SessionMovesController{Svc: completingMover{}}).Register(r)
+	for _, tc := range []struct{ project, want, reason string }{
+		{`,"projectId":"prj_1"`, "https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1", ""},
+		{"", "", "Cloud project ID was not recorded"},
+		{`,"projectId":"bad/path"`, "", "Cloud destination is incomplete"},
+	} {
+		w := httptest.NewRecorder()
+		body := `{"moveId":"m","orgId":"org_1","sessionId":"ses_1"` + tc.project + `}`
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/sessions/local-1/move/complete", strings.NewReader(body)))
+		var got MoveCompleteResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK ||
+			got.Session.MovedToURL != tc.want || got.Session.MovedToURLUnavailable != tc.reason {
+			t.Fatalf("complete %s: %d %s", body, w.Code, w.Body)
+		}
+	}
+}
+
 type repeatByte byte
 
 func (b repeatByte) Read(p []byte) (int, error) {
