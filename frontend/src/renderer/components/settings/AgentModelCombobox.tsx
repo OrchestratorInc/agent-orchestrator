@@ -330,7 +330,7 @@ function ScopedModelCombobox({
 	});
 	const modelNote = (item: IndexedModel) => {
 		const note = item.model.unavailableReason || item.model.note;
-		return note && <p className="text-xs text-settings-muted">{note}</p>;
+		return note && <p className="text-xs text-muted-foreground">{note}</p>;
 	};
 	const refreshBusy = refreshing || refreshState === "pending";
 	const showManualRefresh = Boolean(
@@ -522,14 +522,14 @@ function ScopedModelCombobox({
 												className={modelItemClass(item.id === shownModel)}
 											>
 												<div className="min-w-0 flex-1">
-													<span className="block wrap-anywhere text-settings-label" title={item.id}>{item.label}</span>
+													<span className="block wrap-anywhere text-foreground" title={item.id}>{item.label}</span>
 													{sharedLabelDetails.has(item.id) && (
-														<p className="wrap-anywhere text-xs text-settings-muted">{sharedLabelDetails.get(item.id)}</p>
+														<p className="wrap-anywhere text-xs text-muted-foreground">{sharedLabelDetails.get(item.id)}</p>
 													)}
 													{modelNote(item)}
 												</div>
 												{modelHint?.id === item.id && (
-													<span className="ml-2 shrink-0 text-xs text-settings-muted">{modelHint.label}</span>
+													<span className="ml-2 shrink-0 text-xs text-muted-foreground">{modelHint.label}</span>
 												)}
 												{tuning && item.id === shownModel && <Check className="ml-auto size-icon-sm shrink-0" aria-hidden="true" />}
 											</DropdownMenuItem>
@@ -540,17 +540,17 @@ function ScopedModelCombobox({
 											>
 												<div className="flex min-w-0 flex-1 items-center gap-3">
 													<div className="min-w-0 flex-1">
-														<span className="truncate text-settings-label">{item.label}</span>
+														<span className="truncate text-foreground">{item.label}</span>
 														{shouldShowModelID(item, visibleModels, normalizedSearch) && (
-															<p className="truncate text-xs text-settings-muted">{item.id}</p>
+															<p className="truncate text-xs text-muted-foreground">{item.id}</p>
 														)}
 														{modelNote(item)}
 													</div>
 													{modelHint?.id === item.id && (
-														<span className="shrink-0 text-xs text-settings-muted">{modelHint.label}</span>
+														<span className="shrink-0 text-xs text-muted-foreground">{modelHint.label}</span>
 													)}
 													{group.kind !== "provider" && item.provider !== "Other" && (
-														<span className="shrink-0 text-xs text-settings-muted">{item.provider}</span>
+														<span className="shrink-0 text-xs text-muted-foreground">{item.provider}</span>
 													)}
 												</div>
 											</DropdownMenuItem>
@@ -559,7 +559,7 @@ function ScopedModelCombobox({
 											// The model row is disabled; the way out is the usual update flow.
 											<DropdownMenuItem
 												onSelect={() => openGlobalSettings("harness", { hostId, focusAgentId: agentId, harnessView: "local", preserveProject: true })}
-												className="pl-6 text-xs text-settings-label"
+												className="pl-6 text-xs text-foreground"
 											>
 												{t("settings.models.updateClaudeCode", { defaultValue: "Update Claude Code" })}
 											</DropdownMenuItem>
