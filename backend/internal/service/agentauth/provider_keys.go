@@ -433,6 +433,8 @@ func (s *Service) RemoveProviderKey(ctx context.Context, name, expectedRevision 
 // startup republication cannot publish a key again after it is removed. It
 // reports whether a withdrawal from the OS user environment failed.
 func (s *Service) removeProviderKey(ctx context.Context, name, expectedRevision string) (bool, error) {
+	s.keyFilesMu.Lock()
+	defer s.keyFilesMu.Unlock()
 	s.keysMu.Lock()
 	defer s.keysMu.Unlock()
 	keys, err := providerkeys.Load(s.dataDir)

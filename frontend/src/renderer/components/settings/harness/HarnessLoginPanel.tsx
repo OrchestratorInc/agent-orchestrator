@@ -434,8 +434,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		return () => window.clearTimeout(timer);
 	}, [confirmRemove, busy]);
 	// Removes the key AO saved for this method, and AO's copy in the user
-	// environment, so it no longer reaches sessions or other apps. The copies
-	// saved for Continue and Gemini go too; other harnesses keep theirs.
+	// environment, so it no longer reaches sessions or other apps. A copy goes
+	// too when Continue's or Gemini's own panel saved it; others stay.
 	const removeSavedKey = async () => {
 		if (!removableKey || pending.current || locked) return;
 		if (!confirmRemove) {

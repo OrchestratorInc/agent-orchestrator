@@ -105,3 +105,38 @@ func TestRemoveProviderKeyLeavesFilesItsOwnPanelNeverWrote(t *testing.T) {
 		wantFile(t, path, name+"=same-key\n")
 	}
 }
+
+func TestRemoveProviderKeyLeavesFilesForContinuesOwnKey(t *testing.T) {
+	stubDeviceEnvironment(t)
+	dir, _ := keyCopyHomes(t)
+	t.Setenv("CONTINUE_API_KEY", "")
+	env := filepath.Join(dir, ".env")
+	writeKeyFile(t, env, "CONTINUE_API_KEY=app-key\n")
+	if err := os.Mkdir(filepath.Join(dir, "config.yaml"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWithAgentResolver(foundExecutable("cn"), nil, nil, t.TempDir())
+	if _, err := svc.StartLogin(t.Context(), "continue", "env_CONTINUE_API_KEY", "app-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RemoveProviderKey(t.Context(), "CONTINUE_API_KEY", ""); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, env, "CONTINUE_API_KEY=app-key\n")
+}
+
+func TestContinueConfigWithoutKeyEditsOnlyTheKeyOrRefuses(t *testing.T) {
+	const ref = "${{ secrets.K }}"
+	for name, tt := range map[string]struct{ before, want string }{
+		"alias to an earlier model": {"models: [{apiKey: &k app-key}, {apiKey: app-key}, {apiKey: *k}] # app-key\n", "models: [{apiKey: &k \"" + ref + "\"}, {apiKey: \"" + ref + "\"}, {apiKey: *k}] # app-key\n"},
+		"wide characters":           {"models: [{name: éééééééé app-key, apiKey: app-key}]\n", "models: [{name: éééééééé app-key, apiKey: \"" + ref + "\"}]\n"},
+		"escaped":                   {"models:\n  - apiKey: \"app\\x2dkey\"\n", ""},
+		"unusual line breaks":       {"# a\u2028# b\u2028# c\nmodels:\n  - apiKey: app-key\n", ""},
+		"broken without the key":    {"models: [\n", "models: [\n"},
+	} {
+		got, err := continueConfigWithoutKey([]byte(tt.before), "K", "app-key")
+		if (err != nil) != (tt.want == "") || string(got) != tt.want {
+			t.Errorf("%s: got %q, %v; want %q", name, got, err, tt.want)
+		}
+	}
+}
