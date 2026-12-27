@@ -545,8 +545,15 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 	// that widens it, turns it off, or replaces a link asks first.
 	const restricted = restrictedSentence(t, { scope, workspaceKnown: Boolean(workspace), solo, people: peopleAvailable });
 	// No link, no grant and nobody else in the workspace: the plain link would open only for you.
-	const onlyYou = solo && links.copy.mode === "off" && !links.error && links.projectLinks.length === 0
-		&& (!peopleAvailable || (Boolean(access.data) && entries.length === 0));
+	const onlyYou = solo && links.copy.mode === "off" && !links.error && !memberCount.isError && links.projectLinks.length === 0
+		&& (!peopleAvailable || (Boolean(access.data) && !access.isError && entries.length === 0));
+	// Copy link leaving while it has focus would drop focus out of the dialog.
+	const wasOnlyYou = useRef(onlyYou);
+	useLayoutEffect(() => {
+		const hid = onlyYou && !wasOnlyYou.current;
+		wasOnlyYou.current = onlyYou;
+		if (hid && document.activeElement === document.body) contentRef.current?.querySelector<HTMLElement>("[data-general-access-menu]")?.focus();
+	}, [onlyYou]);
 	const turnOnLinks = () => {
 		undoNotice.clearFailure();
 		links.turnOn.mutate({ role: "viewer", modeCap: "read-only", expiry });
