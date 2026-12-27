@@ -2229,9 +2229,17 @@ func isACPRequestCancelled(err error) bool {
 }
 
 // toleratedStartStageError reports a start stage error the caller accepts:
-// an agent without the runtime setters still opens a session (openNewSession).
+// an agent without the runtime setters still opens a session (openNewSession),
+// and a binding refuses a launch it cannot honor before starting the agent, such
+// as a text-only background task on an agent that cannot disable its tools.
 func toleratedStartStageError(stage string, err error) bool {
-	return stage == "initial_settings" && errors.Is(err, ErrACPSetterUnsupported)
+	switch stage {
+	case "initial_settings":
+		return errors.Is(err, ErrACPSetterUnsupported)
+	case "process_open", "connect":
+		return errors.Is(err, ports.ErrChatCapabilityUnavailable)
+	}
+	return false
 }
 
 // recordACPFailure counts an ACP failure for alerting. Signed-out agents,
