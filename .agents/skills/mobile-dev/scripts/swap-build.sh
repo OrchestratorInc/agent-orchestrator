@@ -18,7 +18,7 @@ Before and after for a pull request:
 The iOS build is for simulators. The Android build is a separate app, "AO Test" (aoagents.dev.test),
 so it also installs beside the real app on a phone.
 
-The Android swap carries JavaScript only: for a new image or font, delete the saved .apk and build natively.
+The Android swap carries JavaScript only: for a new image or font, build each side natively.
 Native code must match on both sides. If the change touches it, build each side natively instead.
 U
 }
@@ -43,12 +43,18 @@ sdk_tool() {
 logged() {
 	local log=$1
 	shift
-	"$@" >>"$log" 2>&1 && return
+	"$@" >>"$log" 2>&1 9>&- && return
 	{ grep -E 'error:|FAILED|What went wrong|^> ' "$log" | tail -20; echo "Full log: $log"; } >&2
 	return 1
 }
 
 android_abis() { case $(uname -m) in arm64 | aarch64) echo arm64-v8a ;; *) echo arm64-v8a,x86_64 ;; esac; }
+
+lock() {
+	mkdir -p "$(dirname "$1")"
+	exec 9>"$1.lock"
+	perl -e 'open(my $f, ">&=", 9) or die $!; flock($f, 6) or do { print STDERR "Waiting for another run to finish\n"; flock($f, 2) or die $! }'
+}
 
 keep() {
 	rm -rf "$2.partial"
@@ -62,7 +68,7 @@ extension() { if [ "$1" = ios ]; then echo app; else echo apk; fi; }
 native() {
 	local platform=$1 given=${2:-} out built log
 	out="$cache/$platform-$(fingerprint "$mobile" "$platform").$(extension "$platform")"
-	mkdir -p "$cache"
+	lock "$out"
 	if [ -n "$given" ]; then
 		keep "$given" "$out"
 	elif [ ! -e "$out" ]; then
@@ -125,6 +131,7 @@ source_tree() {
 	local sha tree
 	sha=$(git -C "$root" rev-parse --verify "$1^{commit}")
 	tree="$cache/src-$(basename "$root")-${sha:0:12}"
+	lock "$tree"
 	if [ ! -f "$tree/.ready" ]; then
 		rm -rf "$tree"
 		mkdir -p "$tree"

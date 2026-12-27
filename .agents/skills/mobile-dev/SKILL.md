@@ -80,7 +80,7 @@ bash "$S"/pr-media.sh pair /tmp/before-ios.mp4 /tmp/after-ios.mp4 /tmp/ios.mp4
 
 Android is the same with `android` and `.apk`. Record these release builds, not the debug app, which stutters. Installing "after" over "before" keeps the pairing. If the native code changed, build each side natively.
 
-On Android the swap leaves images and fonts out. If the change adds or replaces one, build each side natively there too: delete the saved `.apk` in `/tmp/ao-mobile-builds` before each build, and copy the first one elsewhere, since both sides use the same name.
+On Android the swap leaves images and fonts out. If the change adds or replaces one, run `native android` on each commit instead, with `AO_MOBILE_BUILDS` set to a new folder for each so no saved build is reused.
 
 Watch every recording yourself before showing it. Look at frames, not only the final screen. For something small or quick, cut and zoom each side to the same moment with `pr-media.sh clip` before pairing them, and show a slowed copy with `pr-media.sh slow`.
 

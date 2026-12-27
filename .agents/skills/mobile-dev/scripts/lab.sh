@@ -19,7 +19,7 @@ U
 }
 
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-lab=${AO_MOBILE_LAB:-/tmp/ao-mobile-lab/$(basename "$root")}
+lab=${AO_MOBILE_LAB:-/tmp/ao-mobile-lab/$(basename "$root")-$(printf %s "$root" | shasum | cut -c1-8)}
 marker="$lab/.ao-mobile-lab"
 
 lab_env() {
@@ -40,14 +40,20 @@ need_running() { running || { echo "The lab is not running. Run: lab.sh start" >
 free_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
 api() { curl -fsS -m 20 -X "$1" "http://127.0.0.1:$(run_value port)/api/v1/$2"; }
 
+lock() {
+	mkdir -p "$(dirname "$1")"
+	exec 9>"$1.lock"
+	perl -e 'open(my $f, ">&=", 9) or die $!; flock($f, 6) or do { print STDERR "Waiting for another run to finish\n"; flock($f, 2) or die $! }'
+}
+
 start() {
+	lock "$lab"
 	if running; then echo "Already running: $lab"; demo_project; pair; return; fi
 	if [ -e "$lab" ] && [ ! -f "$marker" ]; then echo "$lab exists and is not a lab folder" >&2; exit 1; fi
 	mkdir -p "$lab/data"
 	touch "$marker"
 	(cd "$root/backend" && go build -o "$lab/ao" ./cmd/ao)
-	rm -f "$lab/running.json"
-	lab_port=$(free_port) lab_env nohup "$lab/ao" daemon >"$lab/daemon.log" 2>&1 </dev/null &
+	lab_port=$(free_port) lab_env nohup "$lab/ao" daemon >"$lab/daemon.log" 2>&1 </dev/null 9>&- &
 	for _ in $(seq 60); do running && api GET sessions >/dev/null 2>&1 && break; sleep 0.5; done
 	api GET sessions >/dev/null || { tail -20 "$lab/daemon.log" >&2; exit 1; }
 	demo_project
@@ -55,7 +61,9 @@ start() {
 }
 
 demo_project() {
-	if ! api GET projects | grep -q '"Weather app"'; then
+	local projects
+	projects=$(api GET projects) || { echo "The lab isn't answering. If you paused it, run: lab.sh resume" >&2; exit 1; }
+	if ! grep -q '"Weather app"' <<<"$projects"; then
 		rm -rf "$lab/weather-app" "$lab/weather-app.git"
 		git init -q --bare -b main "$lab/weather-app.git"
 		git init -q -b main "$lab/weather-app"
@@ -138,6 +146,7 @@ lab_processes() {
 }
 
 stop() {
+	lock "$lab"
 	[ -f "$marker" ] || { echo "No lab at $lab"; return; }
 	local pid
 	if running; then
