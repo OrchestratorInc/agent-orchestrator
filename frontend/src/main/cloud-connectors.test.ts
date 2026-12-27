@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createCipheriv, createHmac, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -212,12 +212,27 @@ describe("cloud connectors", () => {
 		first.setDaemonReady(false);
 		await expect(first.connectors.stop(scope)).rejects.toThrow();
 		expect(await first.connectors.status(scope)).toMatchObject({ sending: false, removalPending: true });
-		expect((await first.connectors.status(other)).otherWorkspaces).toEqual([{ orgId: ORG, removalPending: true }]);
+		expect((await first.connectors.status(other)).otherWorkspaces).toEqual([{ orgId: ORG, removalPending: true, failed: true }]);
 		first.signInAs("other");
 		expect((await first.connectors.status({ ...other, userId: "other" })).otherWorkspaces).toEqual([]);
 		const restarted = setup({ stateFile: first.stateFile, server: first.server });
 		await restarted.connectors.resync();
 		expect(restarted.calls.map(call => call.method)).toEqual(["DELETE"]);
+	});
+
+	it("skips malformed workspace keys without losing valid consent on restart", async () => {
+		const first = setup();
+		await first.connectors.sync(scope);
+		const state = JSON.parse(readFileSync(first.stateFile, "utf8"));
+		const entry = Object.values(state)[0];
+		for (const bad of ["bad", "null", "{}", JSON.stringify([scope.baseUrl, scope.userId, OTHER_ORG, "extra"]), JSON.stringify([scope.baseUrl, 1, OTHER_ORG])]) {
+			state[bad] = entry;
+		}
+		writeFileSync(first.stateFile, JSON.stringify(state));
+		const next = setup({ stateFile: first.stateFile, server: first.server });
+		expect((await next.connectors.status(other)).otherWorkspaces).toEqual([{ orgId: ORG, removalPending: false }]);
+		await next.connectors.resync();
+		expect(next.calls.map(call => call.url)).toEqual([first.calls[0].url]);
 	});
 
 	it("keeps overlapping opt-ins for different organizations independent", async () => {
