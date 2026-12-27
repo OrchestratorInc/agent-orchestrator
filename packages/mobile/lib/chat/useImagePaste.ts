@@ -55,7 +55,8 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 			let complete!: (images: ComposerImageAsset[]) => void;
 			const result = new Promise<ComposerImageAsset[]>((resolve) => { complete = resolve; });
 			const previews: ((uri: string) => void)[] = [];
-			// The native terminal event or field detach owns settlement, even for slow providers.
+			// A slow provider stays eligible until the last tile is removed or the field detaches.
+			const remaining = new Set(assets.keys());
 			batches.set(batch, {
 				finish(ready) {
 					batches.delete(batch);
@@ -68,6 +69,9 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 			});
 			callback.current?.(assets.map((asset, index) => ({
 				...asset, uri: images[index].uri ?? asset.uri,
+				cancel: () => {
+					if (remaining.delete(index) && !remaining.size) batches.get(batch)?.finish([]);
+				},
 				preview: new Promise<string>((resolve) => { previews.push(resolve); }),
 				prepare: async () => {
 					const ready = await result;

@@ -7,7 +7,7 @@ import type { ChatImage, ChatResource } from "./types";
 
 export type ComposerAttachment =
 	| { id: string; kind: "image"; name: string; bytes: number; image: ChatImage; previewUri?: string }
-	| { id: string; kind: "preparing"; name: string; bytes: number; previewUri?: string }
+	| { id: string; kind: "preparing"; cancel?: () => void; name: string; bytes: number; previewUri?: string }
 	| { id: string; kind: "resource"; name: string; bytes: number; resource: ChatResource };
 
 /** A session's unsent attachments, and what the last pick had to say about them. */
@@ -128,7 +128,7 @@ export function forgetMachineComposerAttachments(machine: string): void {
 	for (const key of [...states.keys()]) {
 		if (!belongsTo(key, machine)) continue;
 		for (const item of readComposerAttachments(key).items) {
-			if (item.kind === "preparing") discardPreview(item.previewUri);
+			if (item.kind === "preparing") { item.cancel?.(); discardPreview(item.previewUri); }
 		}
 		states.delete(key);
 		listeners.get(key)?.forEach((listener) => listener());
@@ -138,7 +138,7 @@ export function forgetMachineComposerAttachments(machine: string): void {
 /** Drops one attachment the user removed, keeping what the last pick had to say. */
 export function removeComposerAttachment(key: string, id: string): void {
 	const removed = readComposerAttachments(key).items.find((item) => item.id === id);
-	if (removed?.kind === "preparing") discardPreview(removed.previewUri);
+	if (removed?.kind === "preparing") { removed.cancel?.(); discardPreview(removed.previewUri); }
 	updateComposerAttachments(key, (current) => ({ items: current.items.filter((item) => item.id !== id), notice: current.notice }));
 }
 

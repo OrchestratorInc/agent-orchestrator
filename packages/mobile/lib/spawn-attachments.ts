@@ -141,17 +141,21 @@ export type PickedPhotoFile = { size: number; base64(): Promise<string> };
  * The type is corrected from the bytes in `readSpawnAttachments`.
  */
 export function photoPickerAttachment(
-	asset: { uri: string; fileName?: string | null; mimeType?: string },
+	asset: { uri: string; fileName?: string | null; mimeType?: string; fileSize?: number | null },
 	index: number,
-	file: PickedPhotoFile,
+	file: PickedPhotoFile | null,
 ): PickedSpawnAttachment {
 	const mimeType = asset.mimeType || "image/jpeg";
 	return {
 		name: asset.fileName || `photo-${index + 1}.${mimeType.split("/")[1] || "jpg"}`,
 		mimeType,
-		bytes: file.size,
-		previewUri: asset.uri,
-		readData: () => file.base64(),
+		// An empty native result keeps its position, but has no file to open.
+		bytes: file?.size ?? asset.fileSize ?? 0,
+		previewUri: asset.uri || undefined,
+		readData: async () => {
+			if (!file) throw new Error("Could not read the selected photo.");
+			return file.base64();
+		},
 	};
 }
 

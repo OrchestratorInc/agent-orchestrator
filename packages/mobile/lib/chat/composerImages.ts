@@ -26,6 +26,7 @@ export type ComposerImageAsset = {
 	base64?: string | null;
 	preview?: Promise<string>;
 	prepare?: () => Promise<ComposerImageAsset>;
+	cancel?: () => void;
 	overflow?: PasteOverflow;
 };
 export type ImageAttachment = { id: string; kind: "image"; name: string; bytes: number; image: ChatImage };
@@ -89,7 +90,7 @@ export function prepareComposerImages(key: string, assets: readonly ComposerImag
 	function reserve(asset: ComposerImageAsset): ComposerAttachment {
 		const pending: ComposerAttachment = {
 			id: `local-image-${++sequence}`, name: asset.fileName || "Image", kind: "preparing",
-			bytes: asset.fileSize ?? 0,
+			bytes: asset.fileSize ?? 0, cancel: asset.cancel,
 			previewUri: localPreview(asset.uri, asset.mimeType, !!asset.prepare),
 		};
 		const index = slots.push(pending) - 1;

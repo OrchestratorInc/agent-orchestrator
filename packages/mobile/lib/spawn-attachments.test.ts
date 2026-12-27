@@ -248,3 +248,13 @@ it("reports the first remaining file error after removing an earlier failure", a
 	const result = await readSpawnAttachments([], [first, second], undefined, (item) => item !== first || !removed);
 	expect(result.error).toBe("second is empty.");
 });
+
+it("keeps valid neighbors of an indexed Android staging overflow", async () => {
+	const files = ["a", "", "c"].map((uri, index) => photoPickerAttachment(
+		{ uri, fileName: uri || "large", fileSize: uri ? 1 : 50 * 1024 * 1024 + 1 },
+		index, uri ? { size: 1, base64: async () => "AA==" } : null,
+	));
+	const result = await readSpawnAttachments([], files);
+	expect(result.attachments.map(item => item.name)).toEqual(["a", "c"]);
+	expect(result.error).toBe("large must be under 50 MB.");
+});

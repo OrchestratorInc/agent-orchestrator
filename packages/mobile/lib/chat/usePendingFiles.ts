@@ -5,6 +5,7 @@ import type { ComposerImageAsset } from "./composerImages";
 import { discardPreview, localPreview } from "./localPreview";
 
 export function usePendingFiles(scope?: string | null) {
+	const [loading, setLoading] = useState(false);
 	const [items, setItems] = useState<ComposerTrayItem[]>([]);
 	const active = useRef<ReturnType<typeof begin> | null>(null);
 	useLayoutEffect(() => {
@@ -12,6 +13,8 @@ export function usePendingFiles(scope?: string | null) {
 		return () => { active.current?.end(true); };
 	}, [scope]);
 	const begin = useCallback(() => {
+		setLoading(true);
+		const cancel = new Map<string, () => void>();
 		let queuedPaste: (() => void) | undefined;
 		const removed = new Set<string>();
 		const slots: ComposerTrayItem[] = [];
@@ -26,6 +29,7 @@ export function usePendingFiles(scope?: string | null) {
 				assets.forEach((asset) => {
 					const slot: ComposerTrayItem = { key: trayFileKey(asset), name: asset.fileName || "Image", previewUri: localPreview(asset.uri, asset.mimeType, true), pending: true };
 					slots.push(slot);
+					if (asset.cancel) cancel.set(slot.key, asset.cancel);
 					void asset.preview?.then((previewUri) => {
 						if (!current() || removed.has(slot.key) || !slots.includes(slot)) return discardPreview(previewUri);
 						slots[slots.indexOf(slot)] = { ...slot, previewUri };
@@ -50,6 +54,7 @@ export function usePendingFiles(scope?: string | null) {
 				if (!slot) return false;
 				discardPreview(slot.previewUri);
 				removed.add(key);
+				cancel.get(key)?.();
 				publish();
 				return true;
 			},
@@ -63,7 +68,9 @@ export function usePendingFiles(scope?: string | null) {
 			end(cancelled = false) {
 				if (!current()) return;
 				for (const slot of slots) if (!removed.has(slot.key)) discardPreview(slot.previewUri);
+				if (cancelled) for (const stop of cancel.values()) stop();
 				active.current = null;
+				setLoading(false);
 				setItems([]);
 				if (!cancelled) queuedPaste?.();
 			},
@@ -71,5 +78,5 @@ export function usePendingFiles(scope?: string | null) {
 		active.current = batch;
 		return batch;
 	}, []);
-	return { begin, active, items };
+	return { begin, active, items, loading };
 }

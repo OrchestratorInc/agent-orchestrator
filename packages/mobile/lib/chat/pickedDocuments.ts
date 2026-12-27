@@ -1,6 +1,4 @@
 import * as DocumentPicker from "expo-document-picker";
-import { Platform } from "react-native";
-import { localPreview } from "./localPreview";
 
 import { attachmentScope, readComposerAttachments, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
 import { MAX_ATTACHMENTS, type ComposerImageAsset } from "./composerImages";
@@ -22,8 +20,9 @@ export async function pickDocuments(preview: (assets: ComposerImageAsset[]) => v
 	let listening = true;
 	const subscription = picker.addListener("onLocalSelection", (event) => {
 		if (!listening || event.token !== token) return;
-		preview(event.files.map(({ uri, mimeType }, index) => ({
-			uri: (Platform.OS === "android" && !uri?.startsWith("content://") ? undefined : localPreview(uri, mimeType, true)) ?? "",
+		preview(event.files.map(({ mimeType }, index) => ({
+			// Only the admitted cache copy may reach an image loader.
+			uri: "",
 			mimeType, fileName: `File ${index + 1}`,
 		})));
 	});

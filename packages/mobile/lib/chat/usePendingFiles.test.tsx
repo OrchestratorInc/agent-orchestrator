@@ -13,7 +13,8 @@ it("keeps a removed selection out of the final batch and drops late previews aft
 	}
 	let renderer!: ReturnType<typeof create>;
 	act(() => { renderer = create(<Tray account="a" />); });
-	const batch = state.begin();
+	let batch!: ReturnType<typeof state.begin>;
+	act(() => { batch = state.begin(); });
 	let show!: (uri: string) => void;
 	const preview = new Promise<string>((resolve) => { show = resolve; });
 	act(() => batch.preview([{ uri: "", preview }, { uri: "content://photos/b", mimeType: "image/png" }]));
@@ -38,7 +39,8 @@ it("keeps the surviving paste key through conversion, even if an earlier image f
 	}
 	let renderer!: ReturnType<typeof create>;
 	act(() => { renderer = create(<Tray />); });
-	const batch = state.begin();
+	let batch!: ReturnType<typeof state.begin>;
+	act(() => { batch = state.begin(); });
 	const assets = [{ uri: "paste-a" }, { uri: "paste-b" }];
 	act(() => batch.preview(assets));
 	const [a, b] = state.items;
@@ -58,7 +60,8 @@ it("starts a pending paste after the picker releases the tray, except across acc
 	}
 	let renderer!: ReturnType<typeof create>;
 	act(() => { renderer = create(<Tray account="a" />); });
-	const picker = state.begin();
+	let picker!: ReturnType<typeof state.begin>;
+	act(() => { picker = state.begin(); });
 	const bytes = Promise.withResolvers<string>();
 	let pasted!: ReturnType<typeof state.begin>;
 	const start = () => {
@@ -77,5 +80,23 @@ it("starts a pending paste after the picker releases the tray, except across acc
 	act(() => renderer.update(<Tray account="b" />));
 	expect(leaked).toBe(false);
 	expect(state.items).toEqual([]);
+	act(() => renderer.unmount());
+});
+
+it("keeps the picker gate active after removing the last tile until the native dialog settles", () => {
+	let tray!: ReturnType<typeof usePendingFiles>;
+	function Tray() { tray = usePendingFiles(); return null; }
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Tray />); });
+	act(() => tray.begin().preview([{ uri: "" }]));
+	const picker = tray.active.current!;
+	act(() => { picker.remove(tray.items[0].key); });
+	expect(tray.items).toEqual([]);
+	expect(tray.loading).toBe(true);
+	act(() => {
+		expect(picker.files([{ name: "removed", mimeType: "image/png", bytes: 1, readData: async () => "AA==" }])).toEqual([]);
+		picker.end();
+	});
+	expect(tray.loading).toBe(false);
 	act(() => renderer.unmount());
 });

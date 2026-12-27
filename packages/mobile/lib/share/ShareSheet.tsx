@@ -286,7 +286,7 @@ export function ShareSheet({ share, previews, workers, orchestrators, projectNam
 		return () => subscription.remove();
 	}, [composing, searching, backToList, endSearch, close]);
 
-	const { begin, active, items: pendingFiles } = usePendingFiles();
+	const { begin, active, loading, items: pendingFiles } = usePendingFiles();
 	const send = useCallback(async () => {
 		if (!picked || sending || active.current) return;
 		if (!text.trim() && files.length === 0) return;
@@ -335,7 +335,7 @@ export function ShareSheet({ share, previews, workers, orchestrators, projectNam
 				preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
 			}, batch.preview);
 			if (result.canceled || !batch.current()) return;
-			const photos = result.assets.map((asset, index) => photoPickerAttachment(asset, files.length + index, new File(asset.uri)));
+			const photos = result.assets.map((asset, index) => photoPickerAttachment(asset, files.length + index, asset.uri ? new File(asset.uri) : null));
 			const next = addToDraft({ text: "", files: filesNow.current }, { text: "", files: batch.files(photos) });
 			setFiles(next.files);
 			if (next.error) setError(next.error);
@@ -381,8 +381,8 @@ export function ShareSheet({ share, previews, workers, orchestrators, projectNam
 
 	const contextKey = picked ? `${picked.hostId}:${targetSessionId(picked)}` : "";
 	const lastReply = context?.key === contextKey ? context.lastReply : "";
-	const canSend = !pendingFiles.length && Boolean(text.trim() || files.length) && !sending;
-	const canAdd = !pendingFiles.length && files.length < MAX_SPAWN_ATTACHMENTS && !sending;
+	const canSend = !loading && Boolean(text.trim() || files.length) && !sending;
+	const canAdd = !loading && files.length < MAX_SPAWN_ATTACHMENTS && !sending;
 	const trayItems = useMemo(() => [...files.map((file) => ({ key: trayFileKey(file), name: file.name, previewUri: isImage(file) ? file.previewUri : undefined })), ...pendingFiles], [files, pendingFiles]);
 	const rowKeyOf = (session: DashboardSession) => hostedSessionKey(session);
 

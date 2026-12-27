@@ -1,15 +1,26 @@
 diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
 --- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
 +++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
-@@ -43,6 +43,7 @@
+@@ -43,6 +43,18 @@
  class ImagePickerModule : Module() {
    override fun definition() = ModuleDefinition {
      Name(moduleName)
 +    Events("onLocalSelection")
++    OnCreate {
++      val started = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
++      val directory = cacheDirectory
++      java.util.concurrent.ForkJoinPool.commonPool().execute {
++        directory.listFiles()?.forEach { file ->
++          if (file.name.startsWith("ao-selection-") && file.name.endsWith(".tmp") && file.lastModified() < started) {
++            file.delete()
++          }
++        }
++      }
++    }
 
      // region JS API
 
-@@ -220,7 +221,16 @@
+@@ -220,7 +232,16 @@
            cropImageLauncher.launch(CropImageContractOptions(sourceUri.toString(), options, outputFile, compressFormat))
          }
        }
@@ -51,7 +62,7 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
 
  internal class MediaHandler(
    private val appContextProvider: AppContextProvider
-@@ -21,12 +27,31 @@
+@@ -21,12 +27,42 @@
 
    internal suspend fun readExtras(
      bareResult: MediaList,
@@ -66,10 +77,14 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
 -        MediaType.IMAGE -> handleImage(uri, options)
 +        MediaType.IMAGE -> if (options.localSelectionToken != null && uri.scheme == "content") {
 +          // Decode and EXIF both need the source. A provider may only grant one open.
-+          val file = File.createTempFile("ao-selection-", ".tmp", cacheDirectory)
++          val limit = (if (options.base64) 10 else 50) * 1024 * 1024
++          val file = try {
++            File.createTempFile("ao-selection-", ".tmp", cacheDirectory)
++          } catch (_: IOException) {
++            return@mapIndexed ImagePickerAsset()
++          }
 +          try {
 +            runInterruptible(Dispatchers.IO) {
-+              val limit = (if (options.base64) 10 else 50) * 1024 * 1024
 +              stageSelection(file, limit) { context.contentResolver.openInputStream(uri) }
 +            }
 +            handleImage(uri, options, Uri.fromFile(file)) { bitmap ->
@@ -77,6 +92,13 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
 +                runCatching { thumbnail(bitmap)?.let { preview(index, it) } }
 +              }
 +            }
++          } catch (_: SelectionTooLarge) {
++            // Keep the index for removal and preview reconciliation, never send a partial file.
++            ImagePickerAsset(fileSize = limit.toLong() + 1)
++          } catch (_: IOException) {
++            ImagePickerAsset()
++          } catch (_: SecurityException) {
++            ImagePickerAsset()
 +          } finally {
 +            file.delete()
 +          }
@@ -86,7 +108,7 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
          null -> ImagePickerAsset(
            type = null,
            uri = uri.toString()
-@@ -45,17 +70,19 @@
+@@ -45,17 +81,19 @@
 
    private suspend fun handleImage(
      sourceUri: Uri,
@@ -109,7 +131,7 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
      val base64 = options.base64.takeIf { it }
        ?.let { exportedImage.data(context.contentResolver) }
        ?.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) }
-@@ -146,3 +173,32 @@
+@@ -146,3 +184,34 @@
    val fileName: String?,
    val fileSize: Long?
  )
@@ -126,6 +148,8 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
 +  }
 +}
 +
++private class SelectionTooLarge : IOException()
++
 +private fun stageSelection(file: File, limit: Int, open: () -> InputStream?) {
 +  val source = open() ?: throw IOException("Could not read the selected photo.")
 +  source.use { input ->
@@ -135,7 +159,7 @@ diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/i
 +      while (true) {
 +        val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
 +        if (count < 0) break
-+        if (count > remaining) throw IOException("Photo exceeds the ${limit / (1024 * 1024)} MB limit.")
++        if (count > remaining) throw SelectionTooLarge()
 +        output.write(buffer, 0, count)
 +        remaining -= count
 +      }

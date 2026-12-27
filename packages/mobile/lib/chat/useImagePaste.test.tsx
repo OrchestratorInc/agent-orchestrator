@@ -16,6 +16,7 @@ vi.mock("react-native", () => ({
 		}
 	},
 }));
+import { usePendingFiles } from "./usePendingFiles";
 import { pastedImageAssets, useImagePaste } from "./useImagePaste";
 function NativeInput(_props: { onLayout: ReturnType<typeof useImagePaste> }) { return null; }
 function Composer({ onPaste }: { onPaste: Parameters<typeof useImagePaste>[0] }) {
@@ -117,5 +118,36 @@ it("shows Android thumbnail bytes without using them as the paste payload", asyn
 	expect(await slot.preview).toBe("data:image/jpeg;base64,YQ==");
 	emit({ images: [{ data: "Yg==", mimeType: "image/png" }] });
 	expect(await slot.prepare()).toMatchObject({ base64: "Yg==", mimeType: "image/png" });
+	act(() => renderer.unmount());
+});
+
+it("releases a stalled paste on last removal and ignores its late terminal event", async () => {
+	let tray!: ReturnType<typeof usePendingFiles>;
+	const accepted = vi.fn();
+	function Task() {
+		tray = usePendingFiles();
+		const onLayout = useImagePaste(async (assets) => {
+			const batch = tray.begin();
+			batch.preview(assets);
+			const ready = await Promise.all(assets.map(asset => asset.prepare!()));
+			ready.forEach((asset, index) => { if (batch.keep(assets[index])) accepted(asset); });
+			batch.end();
+		});
+		return <NativeInput onLayout={onLayout} />;
+	}
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Task />); });
+	act(() => renderer.root.findByType(NativeInput).props.onLayout({ currentTarget: { tag: 46 } }));
+	const emit = (event: Partial<PasteEvent>) => listeners.forEach(listener => listener({ tag: 46, batch: "stall", ...event }));
+	act(() => emit({ pending: true, images: [{}, {}] }));
+	const [a, b] = tray.items;
+	await act(async () => { tray.active.current!.remove(a.key); });
+	expect(tray.loading).toBe(true);
+	await act(async () => { tray.active.current!.remove(b.key); });
+	expect(tray.loading).toBe(false);
+	expect(tray.active.current).toBeNull();
+	await act(async () => emit({ images: [{ data: "QQ==" }, { data: "Qg==" }] }));
+	expect(accepted).not.toHaveBeenCalled();
+	expect(tray.items).toEqual([]);
 	act(() => renderer.unmount());
 });

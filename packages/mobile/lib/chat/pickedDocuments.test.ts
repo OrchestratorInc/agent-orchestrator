@@ -3,15 +3,14 @@ import { composerTrayItems, forgetMachineComposerAttachments, readComposerAttach
 import { attachUploadFiles } from "./pickedDocuments";
 
 vi.mock("expo-document-picker", () => ({}));
-vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 afterEach(() => { vi.unstubAllGlobals(); });
 
-function holdCopy(key: string) {
+function holdCopy(key: string, prefix = "content://photos/") {
 	let preview!: (event: object) => void;
 	let finish!: (value: unknown) => void;
 	let fail!: (cause: Error) => void;
 	const remove = vi.fn();
-	const files = ["a", "b"].map((name) => ({ name, uri: "content://photos/" + name, size: 12, mimeType: "image/png" }));
+	const files = ["a", "b"].map((name) => ({ name, uri: prefix + name, size: 12, mimeType: "image/png" }));
 	vi.stubGlobal("expo", { modules: { ExpoDocumentPicker: {
 		addListener: (_: string, handler: typeof preview) => { preview = handler; return { remove }; },
 		getDocumentAsync: ({ localSelectionToken: token }: { localSelectionToken: string }) => {
@@ -28,12 +27,12 @@ function holdCopy(key: string) {
 	};
 }
 
-it("skips the removed oversized selection and keeps the second file in its own slot", async () => {
-	const key = "test.documents";
-	const copy = holdCopy(key);
+it.each(["file:///private/", "content://photos/"])("hides %s until copied and keeps the surviving slot", async (prefix) => {
+	const key = "test.documents." + prefix;
+	const copy = holdCopy(key, prefix);
 	const [a, b] = composerTrayItems(readComposerAttachments(key).items);
-	expect(a).toMatchObject({ previewUri: "content://photos/a", pending: true });
-	expect(b).toMatchObject({ previewUri: "content://photos/b", pending: true });
+	expect(a).toMatchObject({ previewUri: undefined, pending: true });
+	expect(b).toMatchObject({ previewUri: undefined, pending: true });
 	removeComposerAttachment(key, a.key);
 	copy.finish(2 * 1024 * 1024);
 	await copy.done;
