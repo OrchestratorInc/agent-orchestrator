@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -18,35 +19,58 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
-// removeKeyCopies clears value from the files Continue and Gemini read, when
-// that harness's own panel saved it there. Only a copy equal to value goes;
-// clearing one that is already gone succeeds, so a removal can be retried.
-func (s *Service) removeKeyCopies(ctx context.Context, name, value string) error {
-	if value == "" {
+// noteKeyCopy records a key that agentID's panel is about to write into that
+// harness's own files. The caller holds keyFilesMu.
+func (s *Service) noteKeyCopy(ctx context.Context, agentID, method, secret string) error {
+	name, ok := environmentMethod(agentID, method)
+	if agentID == "gemini" && method == "gemini_api_key" {
+		name, ok = geminiEnvKey, true
+	}
+	secret = strings.TrimSpace(secret)
+	if _, written := continueProviders[name]; !ok || !written || secret == "" || strings.TrimSpace(s.dataDir) == "" {
 		return nil
 	}
+	if err := providerkeys.NoteCopy(ctx, s.dataDir, name, agentID, secret); err != nil {
+		return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be updated.")
+	}
+	return nil
+}
+
+// removeKeyCopies clears the copies of name that a harness's own panel saved
+// in the files Continue and Gemini read: every value noted when it was
+// written, and value itself when that harness claims it, for keys saved before
+// AO took notes. Any other value stays. Clearing a copy that is already gone
+// succeeds, so a removal can be retried.
+func (s *Service) removeKeyCopies(ctx context.Context, name, value string) error {
 	for _, harness := range []struct {
 		id, files string
-		remove    func(context.Context, string, string) error
+		remove    func(context.Context, string, func(string) bool) error
 	}{
 		{"continue", "Continue's .env and config.yaml", removeContinueKeyCopies},
 		{"gemini", "Gemini's .env", removeGeminiKeyCopy},
 	} {
-		saved, err := providerkeys.ClaimedBy(s.dataDir, name, harness.id)
+		noted, err := providerkeys.NotedCopies(s.dataDir, name, harness.id)
 		if err != nil {
 			return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
 		}
-		if !saved {
+		claimed, err := providerkeys.ClaimedBy(s.dataDir, name, harness.id)
+		if err != nil {
+			return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
+		}
+		if noted == nil && !claimed {
 			continue
 		}
-		if err := harness.remove(ctx, name, value); err != nil {
+		ours := func(found string) bool {
+			return found != "" && (noted != nil && noted(found) || claimed && found == value)
+		}
+		if err := harness.remove(ctx, name, ours); err != nil {
 			return apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The key was not removed, because its copy in "+harness.files+" could not be cleared. Check those files, then try again.")
 		}
 	}
 	return nil
 }
 
-func removeContinueKeyCopies(ctx context.Context, name, value string) error {
+func removeContinueKeyCopies(ctx context.Context, name string, ours func(string) bool) error {
 	if _, written := continueProviders[name]; !written {
 		return nil
 	}
@@ -55,23 +79,23 @@ func removeContinueKeyCopies(ctx context.Context, name, value string) error {
 		return err
 	}
 	if err := rewriteKeyFile(ctx, filepath.Join(dir, ".env"), func(data []byte) ([]byte, error) {
-		return withoutEnvKey(data, name, value), nil
+		return withoutEnvKey(data, name, ours), nil
 	}); err != nil {
 		return err
 	}
 	// Continue's own first run copies the key it was given into config.yaml.
 	return rewriteKeyFile(ctx, filepath.Join(dir, "config.yaml"), func(data []byte) ([]byte, error) {
-		return continueConfigWithoutKey(data, name, value)
+		return continueConfigWithoutKey(data, name, ours)
 	})
 }
 
-func removeGeminiKeyCopy(ctx context.Context, name, value string) error {
+func removeGeminiKeyCopy(ctx context.Context, name string, ours func(string) bool) error {
 	home, err := geminiConfigHome()
 	if err != nil || home == "" {
 		return errors.New("Gemini's configuration home is unavailable")
 	}
 	return rewriteKeyFile(ctx, filepath.Join(home, ".gemini", ".env"), func(data []byte) ([]byte, error) {
-		return withoutEnvKey(data, name, value), nil
+		return withoutEnvKey(data, name, ours), nil
 	})
 }
 
@@ -95,10 +119,10 @@ func rewriteKeyFile(ctx context.Context, path string, edit func([]byte) ([]byte,
 	return os.Chmod(path, info.Mode().Perm())
 }
 
-func withoutEnvKey(data []byte, name, value string) []byte {
+func withoutEnvKey(data []byte, name string, ours func(string) bool) []byte {
 	var kept []byte
 	for _, line := range bytes.SplitAfter(data, []byte("\n")) {
-		if _, assigned, _ := strings.Cut(string(line), "="); isContinueKeyLine(string(line), name) && envLineValue(assigned) == value {
+		if _, assigned, _ := strings.Cut(string(line), "="); isContinueKeyLine(string(line), name) && ours(envLineValue(assigned)) {
 			continue
 		}
 		kept = append(kept, line...)
@@ -119,13 +143,13 @@ func envLineValue(assigned string) string {
 	return assigned
 }
 
-// continueConfigWithoutKey points each model whose apiKey is value at the
+// continueConfigWithoutKey points each model whose apiKey is ours at the
 // secret name instead, so the model entry stays and works again with a new
 // key. The rest of the file keeps its bytes.
-func continueConfigWithoutKey(data []byte, name, value string) ([]byte, error) {
-	holders, err := continueKeyHolders(data, value)
+func continueConfigWithoutKey(data []byte, name string, ours func(string) bool) ([]byte, error) {
+	holders, err := continueKeyHolders(data, ours)
 	if err != nil {
-		if !bytes.Contains(data, []byte(value)) {
+		if !slices.ContainsFunc(strings.FieldsFunc(string(data), betweenYAMLValues), ours) {
 			return data, nil
 		}
 		return nil, err
@@ -143,17 +167,17 @@ func continueConfigWithoutKey(data []byte, name, value string) ([]byte, error) {
 			start += size
 		}
 		start += len(yamlValuePrefix.Find(line[start:]))
-		if !bytes.HasPrefix(line[start:], []byte(value)) {
+		if !bytes.HasPrefix(line[start:], []byte(node.Value)) {
 			return nil, unsafe
 		}
 		reference := "${{ secrets." + name + " }}"
 		if node.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) == 0 {
 			reference = `"` + reference + `"`
 		}
-		lines[node.Line-1] = append(append(bytes.Clone(line[:start]), reference...), line[start+len(value):]...)
+		lines[node.Line-1] = append(append(bytes.Clone(line[:start]), reference...), line[start+len(node.Value):]...)
 	}
 	edited := bytes.Join(lines, nil)
-	if left, err := continueKeyHolders(edited, value); err != nil || len(left) > 0 {
+	if left, err := continueKeyHolders(edited, ours); err != nil || len(left) > 0 {
 		return nil, unsafe
 	}
 	return edited, nil
@@ -163,9 +187,11 @@ func continueConfigWithoutKey(data []byte, name, value string) ([]byte, error) {
 // then an opening quote.
 var yamlValuePrefix = regexp.MustCompile(`^(?:[&!]\S*[ \t]+)*["']?`)
 
-// continueKeyHolders returns the places a model's apiKey is value, last first,
+func betweenYAMLValues(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`"',[]{}`, r) }
+
+// continueKeyHolders returns the places a model's apiKey is ours, last first,
 // so editing one never moves another.
-func continueKeyHolders(data []byte, value string) ([]*yaml.Node, error) {
+func continueKeyHolders(data []byte, ours func(string) bool) ([]*yaml.Node, error) {
 	var config struct {
 		Models []struct {
 			APIKey yaml.Node `yaml:"apiKey"`
@@ -180,7 +206,7 @@ func continueKeyHolders(data []byte, value string) ([]*yaml.Node, error) {
 		if node.Kind == yaml.AliasNode {
 			node = node.Alias
 		}
-		if node.Kind == yaml.ScalarNode && node.Value == value {
+		if node.Kind == yaml.ScalarNode && ours(node.Value) {
 			holders = append(holders, node)
 		}
 	}

@@ -93,6 +93,9 @@ func TestRemoveProviderKeyClearsGeminiCopy(t *testing.T) {
 func TestRemoveProviderKeyLeavesFilesItsOwnPanelNeverWrote(t *testing.T) {
 	stubDeviceEnvironment(t)
 	continueDir, geminiDir := keyCopyHomes(t)
+	if err := os.MkdirAll(filepath.Join(continueDir, "config.yaml"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	svc := NewWithAgentResolver(nil, nil, nil, t.TempDir())
 	for name, path := range map[string]string{"ANTHROPIC_API_KEY": filepath.Join(continueDir, ".env"), "GEMINI_API_KEY": filepath.Join(geminiDir, ".env")} {
 		writeKeyFile(t, path, name+"=same-key\n")
@@ -133,10 +136,40 @@ func TestContinueConfigWithoutKeyEditsOnlyTheKeyOrRefuses(t *testing.T) {
 		"escaped":                   {"models:\n  - apiKey: \"app\\x2dkey\"\n", ""},
 		"unusual line breaks":       {"# a\u2028# b\u2028# c\nmodels:\n  - apiKey: app-key\n", ""},
 		"broken without the key":    {"models: [\n", "models: [\n"},
+		"broken with the key":       {"models: [{apiKey: app-key}\n", ""},
 	} {
-		got, err := continueConfigWithoutKey([]byte(tt.before), "K", "app-key")
+		got, err := continueConfigWithoutKey([]byte(tt.before), "K", func(v string) bool { return v == "app-key" })
 		if (err != nil) != (tt.want == "") || string(got) != tt.want {
 			t.Errorf("%s: got %q, %v; want %q", name, got, err, tt.want)
+		}
+	}
+}
+
+func TestRemoveProviderKeyClearsCopiesAOWroteEarlier(t *testing.T) {
+	stubDeviceEnvironment(t)
+	continueDir, geminiDir := keyCopyHomes(t)
+	store := t.TempDir()
+	svc := NewWithAgentResolver(foundExecutable("cn"), nil, nil, store)
+	if _, err := svc.StartLoginWithModel(t.Context(), "continue", "env_ANTHROPIC_API_KEY", "old-key", "claude-new"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SaveProviderKey(t.Context(), "ANTHROPIC_API_KEY", "new-key", false); err != nil {
+		t.Fatal(err)
+	}
+	gemini := NewWithAgentResolver(foundExecutable("gemini"), nil, nil, store)
+	if _, err := gemini.StartLogin(t.Context(), "gemini", "gemini_api_key", "app-key"); err != nil {
+		t.Fatal(err)
+	}
+	if released, err := gemini.RecordSignIn(t.Context(), "gemini"); err != nil || released != "GEMINI_API_KEY" {
+		t.Fatalf("RecordSignIn = %q, %v", released, err)
+	}
+	for name, path := range map[string]string{"ANTHROPIC_API_KEY": filepath.Join(continueDir, ".env"), "GEMINI_API_KEY": filepath.Join(geminiDir, ".env")} {
+		if _, err := svc.RemoveProviderKey(t.Context(), name, ""); err != nil {
+			t.Fatal(err)
+		}
+		wantFile(t, path, "")
+		if noted, err := providerkeys.NotedCopies(store, name, "continue"); err != nil || noted != nil {
+			t.Fatalf("a removed key is still noted: %v", err)
 		}
 	}
 }

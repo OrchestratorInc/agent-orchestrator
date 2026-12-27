@@ -1712,6 +1712,9 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 	if agentID == "continue" || agentID == "gemini" {
 		s.keyFilesMu.Lock()
 		defer s.keyFilesMu.Unlock()
+		if err := s.noteKeyCopy(ctx, agentID, method, secret); err != nil {
+			return true, err
+		}
 	}
 	if method == catalogKeyMethod {
 		return true, s.saveCatalogKey(ctx, plan, opts.Provider, secret)

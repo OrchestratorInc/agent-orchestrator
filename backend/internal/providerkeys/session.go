@@ -2,9 +2,12 @@ package providerkeys
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -14,6 +17,10 @@ import (
 // harnessFilename records, per variable, the harnesses whose own Account
 // panel saved it. It never holds a value.
 const harnessFilename = "provider-api-keys-harnesses.json"
+
+// copiesFilename records, per variable, the copies AO wrote into harnesses'
+// own files, as a harness and a one-way hash. It never holds a value.
+const copiesFilename = "provider-api-keys-copies.json"
 
 // subscriptionKeys are variables that would override how a harness signs in:
 // they make it bill an API account instead of its subscription, or beat the
@@ -57,6 +64,48 @@ func ClaimedBy(dataDir, name, harness string) (bool, error) {
 		return false, err
 	}
 	return claimed(claims[name], harness), nil
+}
+
+// NoteCopy records that AO writes value for name into harness's own files.
+// Unlike a claim it outlasts another sign-in or a replaced key, until name is
+// removed.
+func NoteCopy(ctx context.Context, dataDir, name, harness, value string) error {
+	if !validName(name) || harness == "" || value == "" {
+		return errors.New("invalid provider credential")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	copies, err := loadEntries(dataDir, copiesFilename)
+	if err != nil {
+		return err
+	}
+	entry := copyEntry(name, harness, value)
+	if claimed(copies[name], entry) {
+		return nil
+	}
+	copies[name] = append(copies[name], entry)
+	return writeJSON(ctx, dataDir, copiesFilename, copies)
+}
+
+// NotedCopies returns a test for the values of name AO wrote into harness's
+// own files, or nil when it wrote none.
+func NotedCopies(dataDir, name, harness string) (func(value string) bool, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	copies, err := loadEntries(dataDir, copiesFilename)
+	if err != nil {
+		return nil, err
+	}
+	noted := copies[name]
+	if !slices.ContainsFunc(noted, func(entry string) bool { return strings.HasPrefix(entry, harness+":") }) {
+		return nil, nil
+	}
+	return func(value string) bool { return claimed(noted, copyEntry(name, harness, value)) }, nil
+}
+
+func copyEntry(name, harness, value string) string {
+	sum := sha256.Sum256([]byte(name + "\x00" + value))
+	return harness + ":" + hex.EncodeToString(sum[:])
 }
 
 // ReleaseHarness withdraws harness's claim on the variable that would
@@ -104,22 +153,31 @@ func ReleaseHarness(ctx context.Context, dataDir, harness string) (string, error
 }
 
 func dropClaimsLocked(ctx context.Context, dataDir, name string) error {
-	claims, err := loadClaims(dataDir)
-	if err != nil {
-		return err
+	for _, filename := range []string{harnessFilename, copiesFilename} {
+		entries, err := loadEntries(dataDir, filename)
+		if err != nil {
+			return err
+		}
+		if _, ok := entries[name]; !ok {
+			continue
+		}
+		delete(entries, name)
+		if err := writeJSON(ctx, dataDir, filename, entries); err != nil {
+			return err
+		}
 	}
-	if _, ok := claims[name]; !ok {
-		return nil
-	}
-	delete(claims, name)
-	return writeJSON(ctx, dataDir, harnessFilename, claims)
+	return nil
 }
 
 func loadClaims(dataDir string) (map[string][]string, error) {
+	return loadEntries(dataDir, harnessFilename)
+}
+
+func loadEntries(dataDir, filename string) (map[string][]string, error) {
 	if dataDir == "" {
 		return nil, errors.New("AO data directory is empty")
 	}
-	file := filepath.Join(dataDir, harnessFilename)
+	file := filepath.Join(dataDir, filename)
 	info, err := os.Lstat(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string][]string{}, nil
