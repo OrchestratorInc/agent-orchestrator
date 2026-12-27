@@ -3588,8 +3588,7 @@ export function CloudSessionChatSurface({
 		mutationFn: async ({ turnId, pick, settings }: { turnId: string; pick?: PendingAgentSwitch; settings?: CloudTurnSettings; on?: string }) => {
 			if (!cloud) throw new AoError("CLOUD_SESSION_UNAVAILABLE", "Cloud session context is unavailable.");
 			if (pick) {
-				await startPickedSwitch(pick);
-				await cloudSwitch.finished(pick.harness);
+				await cloudSwitch.finished(pick.harness, await startPickedSwitch(pick));
 			} else if (settings) {
 				// The control plane runs the turn on the model it has for the session, which an earlier save may not have reached.
 				await shareSettings.mutateAsync(settings);
