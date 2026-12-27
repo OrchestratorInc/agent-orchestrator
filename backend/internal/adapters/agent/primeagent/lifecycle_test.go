@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -231,7 +232,9 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
 	primeDir := filepath.Join(dataDir, "agent-runtime", "prime-agent")
 	socket := filepath.Join(primeDir, "daemon.sock")
 	live := `{"sessions":[]}`
+	var starting []string
 	shutdowns := 0
+	started := time.Now().Add(-time.Minute)
 	p := &Plugin{
 		resolvedBinary: "prime-agent",
 		runCommand: func(_ context.Context, _, _ string, env map[string]string, args ...string) ([]byte, error) {
@@ -240,6 +243,11 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
 			}
 			switch strings.Join(args, " ") {
 			case "list --json":
+				if len(starting) > 0 {
+					next := starting[0]
+					starting = starting[1:]
+					return []byte(next), nil
+				}
 				return []byte(live), nil
 			case "shutdown --force --json":
 				shutdowns++
@@ -257,6 +265,9 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
 			t.Fatalf("shutdowns = %d, want %d", shutdowns, wantShutdowns)
 		}
 		if err := os.WriteFile(socket, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(socket, started, started); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -300,4 +311,17 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
 	launch("joined-key", 5)
 	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
 	launch("", 6)
+
+	// The launch that just started the daemon has not attached to it yet.
+	if err := os.Remove(socket); err != nil {
+		t.Fatal(err)
+	}
+	started = time.Now()
+	launch("key-one", 6)
+	starting = []string{live, `{"sessions":[]}`, `{"sessions":[{"activity":"idle","attachedClients":1}]}`}
+	started = started.Add(300*time.Millisecond - daemonStartGrace)
+	launch("key-one", 6)
+
+	// A chat opened and closed right after the daemon started is not a pending launch.
+	launch("", 7)
 }
