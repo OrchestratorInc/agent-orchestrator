@@ -18,6 +18,7 @@ import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { MAX_ARTIFACT_ZOOM, steppedZoom, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { claimSwipe } from "../lib/swipe-ownership";
+import { useUiStore } from "../stores/ui-store";
 import { CopySaveMenu } from "./MediaContextMenu";
 import { useCopyFeedback } from "./chat/CopyButton";
 import { copyChatImage, saveChatImage } from "./chat/chat-image-actions";
@@ -418,7 +419,12 @@ export function MediaViewer({
 		);
 	} : undefined;
 	const copyIfNoSelection = (event: SyntheticEvent) => {
-		if (!copy || event.defaultPrevented || isEditableTarget(event.target) || window.getSelection()?.toString()) return;
+		if (!copy || event.defaultPrevented) return;
+		if (isEditableTarget(event.target) || window.getSelection()?.toString()) {
+			actions.current.copy++;
+			reset();
+			return;
+		}
 		event.preventDefault();
 		event.stopPropagation();
 		copy();
@@ -432,7 +438,9 @@ export function MediaViewer({
 		const id = ++actions.current.save;
 		setActionError(undefined);
 		void saveChatImage(item.src, item.saveName ? { fileName: item.saveName } : item.name).catch(() => {
-			if (id === actions.current.save) setActionError({ key: itemKey, message: t("chat.image.saveFailed") });
+			const message = t("chat.image.saveFailed");
+			if (id === actions.current.save) setActionError({ key: itemKey, message });
+			else useUiStore.getState().showGlobalToast(message, item.saveName || item.name, "error");
 		});
 	};
 
