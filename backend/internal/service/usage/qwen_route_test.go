@@ -153,6 +153,7 @@ func TestQwenEndpointProviderNamesAnyCompatibleServer(t *testing.T) {
 		"https://api.lambdalabs.com/v1":             "lambda_ai",
 		"https://ollama.com/v1":                     "ollama",
 		"https://api.anthropic.com/v1":              "anthropic",
+		"https://api.anthropic.com":                 "anthropic",
 		"https://api.openai.com/v1":                 "openai",
 		"https://API.Mistral.AI./v1":                "mistral",
 		"https://generativelanguage.googleapis.com": "gemini",

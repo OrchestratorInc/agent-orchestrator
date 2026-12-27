@@ -24,11 +24,15 @@ type qwenRoute struct {
 
 var qwenRoutes = map[string]qwenRoute{
 	"OPENAI_API_KEY":     {"openai", "https://api.openai.com/v1"},
-	"ANTHROPIC_API_KEY":  {"anthropic", "https://api.anthropic.com/v1"},
+	"ANTHROPIC_API_KEY":  {"anthropic", "https://api.anthropic.com"},
 	"GEMINI_API_KEY":     {"gemini", ""},
 	"OPENROUTER_API_KEY": {"openai", "https://openrouter.ai/api/v1"},
 	"DASHSCOPE_API_KEY":  {"openai", "https://dashscope.aliyuncs.com/compatible-mode/v1"},
 }
+
+// oldQwenAnthropicBaseURL is what earlier releases saved. Qwen's Anthropic
+// client appends /v1/messages itself, so every request got a 404.
+const oldQwenAnthropicBaseURL = "https://api.anthropic.com/v1"
 
 // saveQwenProvider selects a usable model route in Qwen's user settings.
 // Qwen's default auth is OAuth, so an environment key alone is insufficient.
@@ -101,6 +105,9 @@ func saveQwenProviderUndoable(ctx context.Context, envName, modelID string) (fun
 		_ = json.Unmarshal(existing["baseUrl"], &baseURL)
 		if id != modelID {
 			continue
+		}
+		if envName == "ANTHROPIC_API_KEY" && key == envName && baseURL == oldQwenAnthropicBaseURL {
+			baseURL = ""
 		}
 		if key != envName || (baseURL != "" && baseURL != route.baseURL) {
 			return nil, apierr.Invalid("AGENT_AUTH_MODEL_CONFLICT", "Qwen already uses this model ID with another credential. Choose another model ID or use native setup.", nil)
