@@ -3589,7 +3589,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The sign-ins of a session with a Cloud Desktop, oldest first: those its agent asked the person who started the session to make, and those that person saved earlier, which the session started with. Only that person gets them; anyone else in the session gets an empty list, and so does everyone where nobody may sign in for the agent (a session an issue, a webhook, an automation or a service key started, a fork, or one somebody else has taken part in). SessionLiveState.signInsVersion says when to read it again. */
+        /** @description The sign-ins of a session with a Cloud Desktop, oldest first: those its agent asked the person who started the session to make, and those that person saved earlier, which the session started with. Only that person gets them; anyone else in the session gets an empty list, and so does everyone where nobody may sign in for the agent (a session an issue, a webhook, an automation or a service key started, a fork, or one somebody else has taken part in). SessionLiveState.signInsVersion says when to read it again. While a sign-in is on the session's machine, only that person can open its desktop (403 SIGN_INS_ON_DESKTOP), and anyone else's step in the session first takes the sign-ins off, which can answer 409 SIGN_INS_LEAVING: try again in a moment. */
         get: operations["listSessionSignIns"];
         put?: never;
         post?: never;
@@ -7583,7 +7583,7 @@ export interface components {
              * @description When the saved copy is deleted. Absent when saved is false.
              */
             savedUntil?: string;
-            /** @description Why it could not be saved although the person asked for it, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files. nothing_left: the sign-in left nothing behind. too_big: it is over 10 MB. failed: AO could not store it. */
+            /** @description Why it could not be saved although the person asked for it, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files. too_big: it is over 10 MB. failed: AO could not store it. */
             notSaved?: string;
             /** @description Why the last window did not end in a sign-in; the state is asked again. window_failed: it could not open. not_private: the agent could look into it on this machine, so AO does not offer it. timed_out: nobody used it. nothing_found: nothing was signed in. own_orchestrator_account: the person signed in with their own Orchestrator account, which the agent must not hold. load_failed: it could not be put on the agent's desktop. */
             problem?: string;

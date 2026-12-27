@@ -7473,7 +7473,10 @@ paths:
         everyone where nobody may sign in for the agent (a session an issue, a
         webhook, an automation or a service key started, a fork, or one
         somebody else has taken part in). SessionLiveState.signInsVersion says
-        when to read it again.
+        when to read it again. While a sign-in is on the session's machine,
+        only that person can open its desktop (403 SIGN_INS_ON_DESKTOP), and
+        anyone else's step in the session first takes the sign-ins off, which
+        can answer 409 SIGN_INS_LEAVING: try again in a moment.
       responses:
         "200":
           description: The session's sign-ins.
@@ -7496,10 +7499,11 @@ paths:
         asked): a second desktop on the session's machine, run by a user of
         its own, whose screen, keys, clipboard and files the agent's user
         cannot read. The answer comes at once with state opening; the window
-        can be watched and used once the state is open. One window is open in a session at a time
-        (409 sign_in_window_open). 409 SESSION_PAUSED when the session is
-        paused, and 409 sign_in_not_allowed once somebody else has taken part
-        in the session or while a reviewer works in it. Only the person who
+        can be watched and used once the state is open. One window is open in
+        a session at a time (409 sign_in_window_open). 409 SESSION_PAUSED when
+        the session is paused, and 409 sign_in_not_allowed once somebody else
+        has taken part in the session or while a reviewer works in it. Only
+        the person who
         started the session may call this and the operations below; anyone
         else gets 404.
       responses:
@@ -15828,8 +15832,8 @@ components:
             lasts for this session only. signed_out: the copy was signed out
             when it was opened fresh, as for a tool that ties its sign-in to
             one computer. keeps_password: the program wrote the typed password
-            or code into its files. nothing_left: the sign-in left nothing
-            behind. too_big: it is over 10 MB. failed: AO could not store it.
+            or code into its files. too_big: it is over 10 MB. failed: AO
+            could not store it.
         problem:
           type: string
           description: >-
