@@ -419,6 +419,44 @@ func TestBackgroundTasksACPReplayDoesNotReportFinishedJobs(t *testing.T) {
 	}
 }
 
+func TestBackgroundTasksAsyncReplayDoesNotReportOldOutcomes(t *testing.T) {
+	ctx := context.Background()
+	store := backgroundtasks.NewMemoryStore()
+	started := time.Now().Add(-22 * time.Hour)
+	if err := store.SetStartedAt("ses", "job", "launch", started); err != nil {
+		t.Fatal(err)
+	}
+	spawn := []byte(`{"sessionId":"session-1","update":{"sessionUpdate":"async_task_spawned","asyncTaskId":"job","toolCallId":"launch","taskType":"shell","description":"serve"}}`)
+	failed := []byte(`{"sessionId":"session-1","update":{"sessionUpdate":"async_task_state_update","asyncTaskId":"job","state":"failed"}}`)
+
+	conv := replayConversation()
+	conv.backgroundObserved.SessionID, conv.backgroundObserved.Store = "ses", store
+	conv.beginHistoryReplay("session-1")
+	conv.observeAsyncTaskNotification(spawn)
+	conv.observeAsyncTaskNotification(failed)
+	if err := conv.drainAndFinishReplay(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if tasks := conv.backgroundObserved.Snapshot(time.Now()); len(tasks) != 0 {
+		t.Fatalf("a failure from 22 hours ago came back after the chat reopened: %+v", tasks)
+	}
+
+	conv = replayConversation()
+	conv.observeAsyncTaskNotification(spawn)
+	conv.observeAsyncTaskNotification(failed)
+	live := conv.backgroundObserved.Snapshot(time.Now())
+	conv.beginHistoryReplay("session-1")
+	conv.observeAsyncTaskNotification(spawn)
+	conv.observeAsyncTaskNotification(failed)
+	if err := conv.drainAndFinishReplay(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := conv.backgroundObserved.Snapshot(time.Now())
+	if len(live) != 1 || len(after) != 1 || after[0].State != "failed" || !after[0].EndedAt.Equal(*live[0].EndedAt) {
+		t.Fatalf("a history refresh changed a failure just seen live: %+v, then %+v", live, after)
+	}
+}
+
 func TestBackgroundTasksACPRestoresStartTimeAcrossRestartAndReconnect(t *testing.T) {
 	dataDir := t.TempDir()
 	sessionID := "ses-acp-test"
