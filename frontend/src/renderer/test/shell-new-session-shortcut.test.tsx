@@ -334,6 +334,11 @@ vi.mock("../hooks/useCloudCp", () => ({
 	},
 }));
 
+vi.mock("../hooks/useAgentAccounts", async (original) => ({
+	...await original<typeof import("../hooks/useAgentAccounts")>(),
+	useSessionAgentAccounts: () => ({ data: undefined, isPending: false, fetchStatus: "idle" }),
+}));
+
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined }));
 
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.

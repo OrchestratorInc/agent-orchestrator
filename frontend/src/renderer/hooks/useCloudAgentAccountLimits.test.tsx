@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "./useAgentAccounts";
 import { CloudCpError } from "../lib/cloud-cp";
-import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits } from "./useCloudAgentAccounts";
+import { providerConnectionsKey } from "./useProviderConnections";
+import { cloudAgentAccountsListKey, cloudSessionAccountKey, cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits } from "./useCloudAgentAccounts";
 
 const mocks = vi.hoisted(() => ({ listAgentAccountLimits: vi.fn(), local: vi.fn(), login: vi.fn(), userId: "user", baseUrl: "https://cloud.test", ready: true }));
 
@@ -73,11 +74,16 @@ describe("useCloudAgentAccountLimits", () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const key = cloudAgentAccountLimitsQueryKey("https://cloud.test", "user");
 		client.setQueryData(key, [reading]);
-		const accountsKey = ["cloud-agent-accounts"];
-		const sessionKey = ["cloud-agent-accounts", "session", "s-1"];
-		client.setQueryData(accountsKey, { agentAccounts: [] });
+		const accountsKey = cloudAgentAccountsListKey(mocks.baseUrl, mocks.userId);
+		const sessionKey = cloudSessionAccountKey(mocks.baseUrl, mocks.userId, "org", "s-1");
+		const other = cloudAgentAccountsListKey(mocks.baseUrl, "other");
+		const provider = providerConnectionsKey(mocks.baseUrl, mocks.userId);
+		const otherProvider = providerConnectionsKey(mocks.baseUrl, "other");
+		client.setQueryData(provider, ["stale"]);
+		client.setQueryData(otherProvider, ["current"]);
+		client.setQueryData(other, []);
+		client.setQueryData(accountsKey, []);
 		client.setQueryData(sessionKey, null);
-		const invalidate = vi.spyOn(client, "invalidateQueries");
 		const { result } = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });
 		await expect(result.current.refreshLimits()).rejects.toThrow("broken");
 		expect(client.getQueryData(key)).toEqual([reading]);
@@ -85,7 +91,11 @@ describe("useCloudAgentAccountLimits", () => {
 		expect(client.getQueryState(accountsKey)?.isInvalidated).toBe(true);
 		expect(client.getQueryState(sessionKey)?.isInvalidated).toBe(true);
 		expect(client.getQueryState(key)?.isInvalidated).toBe(false);
-		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-provider-connections"] });
+		expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+		expect(client.getQueryState(provider)?.isInvalidated).toBe(true);
+		expect(client.getQueryData(provider)).toEqual(["stale"]);
+		expect(client.getQueryState(otherProvider)?.isInvalidated).toBe(false);
+		expect(client.getQueryData(otherProvider)).toEqual(["current"]);
 	});
 
 	it("keeps each person's readings to them, even when a refresh answers after another signs in", async () => {

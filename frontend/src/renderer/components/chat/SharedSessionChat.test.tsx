@@ -17,6 +17,10 @@ const mocks = vi.hoisted(() => ({
 	features: [] as string[],
 	listChatModels: vi.fn(),
 	listUserAgentModels: vi.fn(),
+	me: async () => ({ user: { id: "user-me" } }),
+	listUserProviderConnections: async () => ({ providerConnections: [{
+		id: "login", provider: "claude-code", label: "default", validationState: "valid", updatedAt: session.updatedAt,
+	}] }),
 	resumeSession: vi.fn(),
 	acquireComposer: vi.fn(),
 	renewComposer: vi.fn(),
