@@ -4,11 +4,11 @@ import {
 	attentionZone,
 	attentionZoneOrder,
 	isOrchestratorSession,
-	openPRs,
 	sessionIsActive,
 	workerSessions,
 	type AgentProvider,
 	type AttentionZone,
+	type PRState,
 	type PullRequestFacts,
 	type WorkspaceSession,
 	type WorkspaceSummary,
@@ -21,6 +21,8 @@ import {
 	reviewSessionRunAction,
 	type PRReviewState,
 } from "./session-reviews";
+import { canonicalPRUrl, newerPRState, prRepositoryFromUrl, prRepositoryLabels } from "./pr-display";
+import { matchPullRequest, parsePullRequestQuery, pullRequestMentionRank, type PullRequestIdentity } from "./pull-request-query";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
 import type { components } from "../../api/schema";
@@ -168,6 +170,8 @@ export type CommandItem = {
 	secondaryAction?: CommandAction;
 	/** A session row's live status, drawn as the sidebar's dot. */
 	status?: { className: string; breathe: boolean };
+	/** The pull request a row is about; `state` is absent when it is not known to be current. */
+	pullRequest?: PullRequestIdentity & { state?: PRState };
 	/** A session row's agent, drawn as its logo. */
 	agent?: AgentProvider;
 	/** The app shortcut this row runs, shown as its keys. */
@@ -197,6 +201,8 @@ export type CommandPaletteContext = {
 	 * rather than rendered with a guessed enabled state.
 	 */
 	reviewStatesBySessionId?: Readonly<Record<string, PRReviewState[]>>;
+	/** States read back for PRs the daemon no longer polls, by canonical URL. */
+	pullRequestStates?: ReadonlyMap<string, PRState>;
 	/** Signed in to Cloud, so a shared session's link can be opened. */
 	cloudReady?: boolean;
 	/** Orchestrator V2: projects show as orchestrators, so the commands name them so. */
@@ -439,6 +445,7 @@ function sessionCommand(
 		zone: attentionZone(session),
 		status: getSessionStatusDotView(session),
 		agent: session.provider,
+		...(isArchivedSession(session) ? { state: t("artifacts.archivedSession") } : {}),
 		keywords: [workspace.name, sessionBranchPresentation(session).branch ?? "", session.issueId ?? ""],
 		action: { kind: "navigate", target: jumpTarget(workspace, session) },
 		secondaryAction: { kind: "open-session-actions", sessionId: session.id },
@@ -593,7 +600,7 @@ export function findSession(workspaces: WorkspaceSummary[], sessionId: string): 
 const IMPORT_SESSION_KEYWORDS = ["import", "chats", "sessions", "conversations", "history", "existing", "resume", "continue", "claude code", "codex", "terminal"];
 
 export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n.t): CommandItem[] {
-	const { workspaces, currentProjectId, currentSessionId, currentHostId, restartingProjectIds, reviewStatesBySessionId } = ctx;
+	const { workspaces, currentProjectId, currentSessionId, currentHostId, restartingProjectIds } = ctx;
 	const items: CommandItem[] = [];
 
 	const currentProject = currentProjectId
@@ -704,7 +711,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// turn, each most recent first. A PR ready to merge waits on nobody.
 	const attentionSessions = workspaces
 		.flatMap((workspace) => workerSessions(workspace.sessions).map((session) => ({ workspace, session })))
-		.filter(({ session }) => session.id !== currentSessionId && sessionIsActive(session))
+		.filter(({ session }) => session !== currentSession && sessionIsActive(session))
 		.map((entry) => ({ ...entry, rank: attentionMarkerRank(entry.session), at: lastInteraction(entry.session) }))
 		.filter((entry) => entry.rank >= 0)
 		.sort((a, b) => a.rank - b.rank || b.at - a.at);
@@ -732,7 +739,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// sessions the person is likely to go back to. Stable for equal times.
 	const sessionRows = workspaces
 		.flatMap((workspace) => workerSessions(workspace.sessions)
-			.filter((session) => !attentionIds.has(session.id) && session.id !== currentSessionId)
+			.filter((session) => !attentionIds.has(session.id) && session !== currentSession)
 			.map((session) => ({ workspace, session })))
 		.map((entry, index) => ({ ...entry, index, at: lastInteraction(entry.session) }))
 		.sort((a, b) => b.at - a.at || a.index - b.index);
@@ -740,61 +747,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		items.push({ ...sessionCommand(workspace, session, "sessions", t), searchOnly: !sessionIsActive(session) });
 	}
 
-	for (const workspace of workspaces) {
-		for (const session of workerSessions(workspace.sessions)) {
-			const sessionReviewStates = reviewStatesBySessionId?.[session.id];
-			// Whole prop omitted (e.g. a test that doesn't care about review state) means
-			// "assume eligible"; a defined map with this session's key absent means the
-			// live app hasn't loaded this session's review state yet — don't expose a
-			// mutating action until we know it's safe to trigger.
-			const dataLoadedForSession = reviewStatesBySessionId === undefined || sessionReviewStates !== undefined;
-			const openReviewStates = sessionReviewStates ? openReviewStatesFor(session, sessionReviewStates) : undefined;
-			const sessionReviewRunning = openReviewStates ? reviewIsRunning(openReviewStates) : false;
-			for (const pr of openPRs(session)) {
-				const subtitle = `${session.title} · ${workspace.name}`;
-				const prKeywords = [
-					`#${pr.number}`,
-					String(pr.number),
-					pr.url,
-					session.title,
-					sessionBranchPresentation(session).branch ?? "",
-					workspace.name,
-					pr.state,
-				];
-				items.push({
-					id: `pr:${session.id}:${pr.number}`,
-					group: "prs",
-					title: `#${pr.number}`,
-					subtitle,
-					keywords: [...prKeywords, "pr", "pull request"],
-					// The bare number means little until someone searches for it.
-					searchOnly: true,
-					action: { kind: "navigate", target: jumpTarget(workspace, session) },
-				});
-				items.push({
-					id: `pr-open:${session.id}:${pr.number}`,
-					group: "prs",
-					title: t("command.openPr", { number: pr.number }),
-					subtitle,
-					keywords: [...prKeywords, "open", "open pr", "github", "browser"],
-					searchOnly: true,
-					action: { kind: "open-pr", url: pr.url },
-				});
-				items.push({
-					id: `pr-copy:${session.id}:${pr.number}`,
-					group: "prs",
-					title: t("command.copyPrUrl", { number: pr.number }),
-					subtitle,
-					keywords: [...prKeywords, "copy", "copy pr", "url", "link", "share"],
-					searchOnly: true,
-					action: { kind: "copy-pr-url", url: pr.url },
-				});
-				if (sessionIsActive(session) && dataLoadedForSession) {
-					items.push(prReviewCommand(session, pr, openReviewStates, sessionReviewRunning, subtitle, prKeywords, t));
-				}
-			}
-		}
-	}
+	items.push(...pullRequestCommands(ctx, currentProject, t));
 
 	items.push({
 		id: "global-home",
@@ -903,6 +856,155 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	return items;
 }
 
+type PullRequestEntry = PullRequestIdentity & {
+	pr: PullRequestFacts;
+	/** The sessions that own it, live ones first. */
+	owners: WorkspaceSessionContext[];
+	/** Its recorded state may be out of date: the daemon polls no archived session's PRs. */
+	unpolled: boolean;
+};
+
+// Link parsing dominates a build with years of PRs, and refetches keep unchanged PR objects.
+const pullRequestLinks = new WeakMap<PullRequestFacts, { url: string; repository?: string }>();
+
+function pullRequestLink(pr: PullRequestFacts): { url: string; repository?: string } {
+	const known = pullRequestLinks.get(pr);
+	if (known) return known;
+	const link = { url: canonicalPRUrl(pr.url) ?? pr.url, repository: prRepositoryFromUrl(pr.url) };
+	pullRequestLinks.set(pr, link);
+	return link;
+}
+
+/** Every session's pull requests, in any state, one entry each. An orchestrator owns only those no worker does. */
+function pullRequestEntries(workspaces: readonly WorkspaceSummary[]): PullRequestEntry[] {
+	const entries = new Map<string, PullRequestEntry>();
+	const sessions = workspaces.flatMap((workspace) => workspace.sessions.map((session) => ({ workspace, session })));
+	const orchestrators = sessions.filter(({ session }) => isOrchestratorSession(session));
+	const workers = sessions
+		.filter(({ session }) => !isOrchestratorSession(session))
+		.sort((a, b) => Number(isArchivedSession(a.session)) - Number(isArchivedSession(b.session)));
+	for (const owner of [...workers, ...orchestrators]) {
+		for (const pr of owner.session.prs) {
+			const { url, repository } = pullRequestLink(pr);
+			const key = url || `${owner.session.id}:${pr.number}`;
+			const entry = entries.get(key);
+			if (!entry) {
+				entries.set(key, { pr, number: pr.number, url, repository, owners: [owner], unpolled: false });
+				continue;
+			}
+			if (newerPRState(pr, entry.pr)) entry.pr = pr;
+			if (!isOrchestratorSession(owner.session) && !entry.owners.some(({ session }) => session === owner.session)) entry.owners.push(owner);
+		}
+	}
+	for (const entry of entries.values()) {
+		entry.unpolled = entry.pr.state !== "merged" && entry.owners.every(({ session }) => isArchivedSession(session));
+	}
+	return [...entries.values()];
+}
+
+/** Links whose state must be read back before the palette can state it: the PRs a search names that nothing polls. */
+export function unpolledPullRequestUrls(workspaces: readonly WorkspaceSummary[], query: string): string[] {
+	const named = parsePullRequestQuery(query);
+	if (!named) return [];
+	return pullRequestEntries(workspaces)
+		.filter((entry) => entry.unpolled && entry.url && matchPullRequest(named, entry) === "named")
+		.map((entry) => entry.url)
+		.slice(0, MAX_PULL_REQUEST_READS);
+}
+
+const MAX_PULL_REQUEST_READS = 5;
+
+function pullRequestCommands(ctx: CommandPaletteContext, currentProject: WorkspaceSummary | undefined, t: TFunction): CommandItem[] {
+	const entries = pullRequestEntries(ctx.workspaces);
+	const unfinished = (entry: PullRequestEntry) => entry.pr.state === "open" || entry.pr.state === "draft";
+	const inCurrentProject = (entry: PullRequestEntry) => entry.owners.some(({ workspace }) => workspace === currentProject);
+	entries.sort((a, b) =>
+		Number(inCurrentProject(b)) - Number(inCurrentProject(a))
+		|| Number(unfinished(b)) - Number(unfinished(a))
+		|| (Date.parse(b.pr.updatedAt) || 0) - (Date.parse(a.pr.updatedAt) || 0));
+	const byNumber = new Map<number, PullRequestEntry[]>();
+	for (const entry of entries) byNumber.set(entry.number, [...(byNumber.get(entry.number) ?? []), entry]);
+	// Interpolated once: thousands of rows would otherwise each pay for a translation.
+	const openTitle = t("command.openPr", { number: "{n}" });
+	const copyTitle = t("command.copyPrUrl", { number: "{n}" });
+	const archivedLabel = t("artifacts.archivedSession");
+	const stateLabels = {
+		open: t("pr.tab.state.open"),
+		draft: t("pr.tab.state.draft"),
+		merged: t("pr.tab.state.merged"),
+		closed: t("pr.tab.state.closed"),
+	} satisfies Record<PRState, string>;
+	const places = new Map(ctx.workspaces.map((workspace) => [workspace, workspacePlace(workspace, t)]));
+
+	return entries.flatMap((entry): CommandItem[] => {
+		const { pr, number, url, owners } = entry;
+		const state = ctx.pullRequestStates?.get(url) ?? (entry.unpolled ? undefined : pr.state);
+		const sameNumber = byNumber.get(number) ?? [];
+		const repository = sameNumber.length > 1 && entry.repository ? prRepositoryLabels(sameNumber.map((same) => same.pr)).get(entry.repository) ?? entry.repository : undefined;
+		const idFor = (kind: string, session: WorkspaceSession) => [kind, session.id, number, ...(repository ? [entry.repository] : [])].join(":");
+		const subtitleFor = ({ workspace, session }: WorkspaceSessionContext) =>
+			[repository?.toLowerCase() === workspace.name.toLowerCase() ? undefined : repository, session.title, places.get(workspace)].filter(Boolean).join(" · ");
+		const pullRequest = { number, url, repository: entry.repository, ...(state ? { state } : {}) };
+		const keywordsFor = ({ workspace, session }: WorkspaceSessionContext) => [
+			`#${number}`,
+			String(number),
+			pr.url,
+			session.title,
+			sessionBranchPresentation(session).branch ?? "",
+			workspace.name,
+			...(state ? [state, stateLabels[state]] : []),
+		];
+		const items: CommandItem[] = owners.map((owner) => ({
+			id: idFor("pr", owner.session),
+			group: "prs",
+			title: `#${number}`,
+			subtitle: subtitleFor(owner),
+			state: [state && stateLabels[state], isArchivedSession(owner.session) && archivedLabel].filter(Boolean).join(" · ") || undefined,
+			keywords: [...keywordsFor(owner), "pr", "pull request"],
+			pullRequest,
+			// The bare number means little until someone searches for it.
+			searchOnly: true,
+			action: { kind: "navigate", target: jumpTarget(owner.workspace, owner.session) },
+		}));
+		const [owner] = owners;
+		if (pr.url) {
+			items.push({
+				id: idFor("pr-open", owner.session),
+				group: "prs",
+				title: openTitle.replace("{n}", String(number)),
+				subtitle: subtitleFor(owner),
+				keywords: [...keywordsFor(owner), "open", "open pr", "github", "browser"],
+				pullRequest,
+				searchOnly: true,
+				action: { kind: "open-pr", url: pr.url },
+			}, {
+				id: idFor("pr-copy", owner.session),
+				group: "prs",
+				title: copyTitle.replace("{n}", String(number)),
+				subtitle: subtitleFor(owner),
+				keywords: [...keywordsFor(owner), "copy", "copy pr", "url", "link", "share"],
+				pullRequest,
+				searchOnly: true,
+				action: { kind: "copy-pr-url", url: pr.url },
+			});
+		}
+		if (!unfinished(entry)) return items;
+		for (const reviewed of owners) {
+			const { session } = reviewed;
+			// Review state still loading: no mutating row until it is known to be safe.
+			const loaded = ctx.reviewStatesBySessionId?.[session.id];
+			if (isOrchestratorSession(session) || !sessionIsActive(session) || (ctx.reviewStatesBySessionId && !loaded)) continue;
+			const openReviewStates = loaded && openReviewStatesFor(session, loaded);
+			items.push({
+				...prReviewCommand(session, pr, openReviewStates, openReviewStates ? reviewIsRunning(openReviewStates) : false, subtitleFor(reviewed), keywordsFor(reviewed), t),
+				id: idFor("pr-review", session),
+				pullRequest,
+			});
+		}
+		return items;
+	});
+}
+
 /**
  * Per-PR review command. The trigger endpoint is session-scoped (one run covers
  * all of the session's eligible open PRs, same as the Reviews tab button), so
@@ -961,15 +1063,19 @@ function isSubsequence(query: string, haystack: string): boolean {
 function contentMatchScore(q: string, item: CommandItem): number {
 	const words = q.split(/\s+/).filter((word) => word.length > 1);
 	const snippet = item.snippet;
+	const named = parsePullRequestQuery(q);
+	if (named && snippet) return 200 + 30 * pullRequestMentionRank(named, snippet.text);
 	if (!snippet || words.length === 0) return 200;
 	const marked = snippet.highlights.map(({ start, end }) => snippet.text.slice(start, end).toLowerCase());
 	const covered = words.filter((word) => marked.some((span) => span.includes(word) || word.startsWith(span))).length;
 	return 200 + Math.round((60 * covered) / words.length);
 }
 
+const HAS_LETTER = /\p{L}/u;
+
 /** A typed word of 4+ letters missing at most two letters of a word in text: "sidbar" for "sidebar". */
 function nearMissIn(word: string, text: string): boolean {
-	if (word.length < 4) return false;
+	if (word.length < 4 || !HAS_LETTER.test(word)) return false;
 	return wordsOf(text).some((candidate) =>
 		candidate[0] === word[0] && candidate.length >= word.length && candidate.length - word.length <= 2 && isSubsequence(word, candidate));
 }
@@ -1010,10 +1116,37 @@ export function matchScore(query: string, item: CommandItem): number {
 	return item.group === "artifacts" && score <= 0 && query.trim() ? 1 : score;
 }
 
+/** Above every name and keyword match: the search names this pull request. */
+const NAMED_PULL_REQUEST_SCORE = 1300;
+const PARTIAL_PULL_REQUEST_SCORE = 950;
+
+/** Whether the search names this row's pull request, by number or link. */
+function namesPullRequest(query: string, item: CommandItem): boolean {
+	return Boolean(item.pullRequest) && commandMatchScore(query, item) >= NAMED_PULL_REQUEST_SCORE;
+}
+
+/** A PR row's score, or undefined to match it as any other row. */
+function pullRequestScore(query: string, item: CommandItem, pr: NonNullable<CommandItem["pullRequest"]>): number | undefined {
+	const named = parsePullRequestQuery(query);
+	const opensWorker = item.action?.kind === "navigate";
+	const finished = pr.state === undefined || pr.state === "merged" || pr.state === "closed";
+	// Until a finished PR is named only its worker row is listed, or years of them bury the rest.
+	if (!named) return finished && !opensWorker ? 0 : undefined;
+	const match = matchPullRequest(named, pr);
+	if (!match || (match === "partial" && finished && !opensWorker)) return 0;
+	const text = [item.title, item.subtitle ?? "", ...(item.keywords ?? [])].join(" ").toLowerCase();
+	if (!named.words.every((word) => wordStartIndex(text, word) >= 0)) return 0;
+	return match === "named" ? NAMED_PULL_REQUEST_SCORE : PARTIAL_PULL_REQUEST_SCORE;
+}
+
 function commandMatchScore(query: string, item: CommandItem, ignorePosition = false): number {
 	const q = query.trim().toLowerCase();
 	if (!q) return 1;
 	if (item.contentMatch) return contentMatchScore(q, item);
+	if (item.pullRequest) {
+		const score = pullRequestScore(query, item, item.pullRequest);
+		if (score !== undefined) return score;
+	}
 	const title = item.title.toLowerCase();
 	const extras = [item.subtitle ?? "", ...(item.keywords ?? [])].join(" ").toLowerCase();
 
@@ -1041,6 +1174,8 @@ function commandMatchScore(query: string, item: CommandItem, ignorePosition = fa
 	if (words.length > 1 && words.every((word) => inTitle(word) || wordStartIndex(extras, word) >= 0 || nearMissIn(word, extras))) {
 		return 300 + Math.round((100 * words.filter(inTitle).length) / words.length);
 	}
+	// Digits in order are not a likeness: "133" is not a loose "13231".
+	if (!HAS_LETTER.test(q)) return 0;
 	if (wordAnchoredSubsequence(q, title)) return 200;
 	// Loose letters scattered across every keyword match almost anything ("side"
 	// in "subscriptions"), so only a short query may match them.
@@ -1103,6 +1238,9 @@ export function groupCommands(
 
 export type DisplayGroup = { id: string; label: string; items: CommandItem[] };
 
+/** PR rows a search that names none keeps even when other matches fill the list. */
+const RESERVED_PULL_REQUEST_ROWS = 6;
+
 export const MAX_ATTENTION_SEARCH_RESULTS = Math.floor(MAX_SEARCH_RESULTS / 2);
 
 export function visibleForQuery(items: CommandItem[], query: string): CommandItem[] {
@@ -1110,7 +1248,10 @@ export function visibleForQuery(items: CommandItem[], query: string): CommandIte
 	if (!query.trim()) return ranked;
 
 	const attentionRanked = ranked.filter(isAttentionItem);
-	const nonAttentionRanked = ranked.filter((item) => !isAttentionItem(item));
+	let unnamedPullRequests = 0;
+	const isExtra = (item: CommandItem) => Boolean(item.pullRequest) && !namesPullRequest(query, item) && ++unnamedPullRequests > RESERVED_PULL_REQUEST_ROWS;
+	const extra = new Set(ranked.filter(isExtra));
+	const nonAttentionRanked = [...ranked.filter((item) => !isAttentionItem(item) && !extra.has(item)), ...extra];
 
 	const attention = attentionRanked.slice(0, MAX_ATTENTION_SEARCH_RESULTS);
 	const attentionIds = new Set(attention.map((item) => item.id));
@@ -1317,6 +1458,7 @@ export function buildSessionSearchCommands(
 			group: "search" as CommandGroupId,
 			title: sessionName,
 			...sessionTimestampFields(session),
+			...(hit.sessionState === "terminated" ? { state: t("artifacts.archivedSession") } : {}),
 			// A session on another machine says which one: the same id can exist
 			// on two machines, and it opens over there.
 			...(hit.hostId ? { machine: hit.machineLabel || hit.hostId } : {}),
@@ -1385,6 +1527,30 @@ export function withoutChatHitsCoveredBySessionSearch(
 		if (action?.kind !== "open-chat-message" || !action.sessionId) return true;
 		return !covered.has(action.sessionId);
 	});
+}
+
+/** Text rows, one per session; for a PR number, rows that mention it as a PR precede ones that only hold the digits. */
+export function arrangeTextMatches(
+	query: string,
+	chatItems: readonly CommandItem[],
+	sessionSearchItems: readonly CommandItem[],
+): { chats: CommandItem[]; sessions: CommandItem[]; chatsFirst: boolean } {
+	const named = parsePullRequestQuery(query);
+	if (!named || named.url) {
+		return { chats: withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems), sessions: [...sessionSearchItems], chatsFirst: false };
+	}
+	const rankOf = (item: CommandItem) => pullRequestMentionRank(named, item.snippet?.text ?? item.title);
+	const best = (items: readonly CommandItem[]) => Math.max(0, ...items.map(rankOf));
+	const chatRanks = new Map<string, number>();
+	for (const item of chatItems) {
+		if (item.action?.kind !== "open-chat-message" || !item.action.sessionId) continue;
+		chatRanks.set(item.action.sessionId, Math.max(chatRanks.get(item.action.sessionId) ?? 0, rankOf(item)));
+	}
+	const sessions = sessionSearchItems
+		.filter((item) => item.action?.kind !== "open-search-result" || item.action.hostId || rankOf(item) >= (chatRanks.get(item.action.sessionId) ?? 0))
+		.sort((a, b) => rankOf(b) - rankOf(a));
+	const chats = withoutChatHitsCoveredBySessionSearch(chatItems, sessions);
+	return { chats, sessions, chatsFirst: best(chats) > best(sessions) };
 }
 
 const SEARCH_KIND_LABELS: Record<string, string> = {

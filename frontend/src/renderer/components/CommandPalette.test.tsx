@@ -1372,6 +1372,61 @@ describe("CommandPalette PR and review actions", () => {
 		await waitFor(() => expect(paletteInput()).toBeNull());
 	});
 
+	it("puts a chat that names the PR above past sessions that only hold the number", async () => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/conversations/search") {
+				return { data: { results: [{ messageId: "chat-1", sessionId: "w-fix", projectId: "proj-1", title: "Release chat", text: "merged #\x0213300\x03 today" }] } };
+			}
+			if (path === "/api/v1/search/sessions") {
+				return { data: { results: [
+					{ sessionId: "w-archived", projectId: "proj-1", harness: "codex", kind: "tool", messageId: "m1", seq: 1, snippet: "took 13300 ms", highlights: [{ start: 5, end: 10 }], sessionName: "timing run", rank: 1, createdAt: "2026-06-10T00:00:00Z" },
+					{ sessionId: "w-fix", projectId: "proj-1", harness: "codex", kind: "tool", messageId: "m2", seq: 2, snippet: "line 13300", highlights: [{ start: 5, end: 10 }], sessionName: "fix flake", rank: 2, createdAt: "2026-06-10T00:00:00Z" },
+				], total: 2, sort: "relevance", coverage: { state: "ready" } } };
+			}
+			return { data: undefined };
+		});
+		await openPaletteWithQuery("#13300");
+		await screen.findByText(rowTitle("timing run"), {}, { timeout: 2_000 });
+		await waitFor(() => {
+			const titles = [...document.querySelectorAll('[data-slot="command-item-title"]')].map((node) => node.textContent);
+			expect(titles).toEqual(["Release chat", "timing run"]);
+		});
+	});
+
+	it("reads the current state of an archived worker's PR once it is named, and opening the worker only navigates", async () => {
+		const archived = ctx.workspaces[0].sessions[2];
+		archived.prs = [{ ...openPr, number: 88, url: "https://github.com/o/r/pull/88" }];
+		getMock.mockImplementation(async (path: string) => path === "/api/v1/pr-preview" ? { data: { state: "merged" } } : { data: undefined });
+		try {
+			await openPaletteWithQuery("#88");
+			expect(await screen.findByText("Merged · Archived", {}, { timeout: 2_000 })).toBeInTheDocument();
+			fireEvent.keyDown(await screen.findByPlaceholderText(/search sessions/i), { key: "Enter" });
+			expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "w-archived" } });
+			expect(restoreMock).not.toHaveBeenCalled();
+			expect(postMock).not.toHaveBeenCalled();
+		} finally {
+			archived.prs = [];
+		}
+	});
+
+	it("shows an open session's PR commands once", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-merge" };
+		await openPaletteWithQuery("#7");
+		expect(await screen.findAllByText(rowTitle("Open PR #7"))).toHaveLength(1);
+		expect(screen.getAllByText(rowTitle("Copy PR URL #7"))).toHaveLength(1);
+	});
+
+	it("starts a local project's new task on this machine while a remote session is open", async () => {
+		ctx.params = { hostId: "host-b", projectId: "remote-project", sessionId: "remote-session" };
+		const requestNewTask = vi.spyOn(useUiStore.getState(), "requestNewTask");
+		const input = await openPaletteWithQuery("lib");
+		await screen.findByText(rowTitle("lib"));
+		fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+		fireEvent.click(await screen.findByText(rowTitle("New task")));
+		await waitFor(() => expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: "proj-2" }) })));
+		expect(requestNewTask).not.toHaveBeenCalled();
+	});
+
 	it("does not post when the review item is not eligible to run", async () => {
 		await openPaletteWithQuery("review");
 		expect(await screen.findByText("Not eligible for review")).toBeInTheDocument();

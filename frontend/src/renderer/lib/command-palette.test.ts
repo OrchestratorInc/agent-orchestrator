@@ -314,22 +314,114 @@ describe("buildCommands pull requests", () => {
 		expect(keywords).toContain("app");
 	});
 
-	it("excludes merged and closed PRs (open/draft only)", () => {
-		const merged: PullRequestFacts = { ...pr(7), state: "merged" };
-		const closed: PullRequestFacts = { ...pr(8), state: "closed" };
-		const ws: WorkspaceSummary[] = [
-			{
-				id: "proj-1",
-				name: "app",
-				path: "/repos/app",
-				type: "main",
-				sessions: [session({ id: "w-mix", title: "mixed prs", prs: [merged, closed, pr(9)] })],
-			},
-		];
-		const ids = new Set(buildCommands({ workspaces: ws }).map((item) => item.id));
-		expect(ids.has("pr:w-mix:9")).toBe(true);
-		expect(ids.has("pr:w-mix:7")).toBe(false);
-		expect(ids.has("pr:w-mix:8")).toBe(false);
+	const historyWorkspaces = (): WorkspaceSummary[] => [
+		{
+			id: "web",
+			name: "web",
+			path: "/repos/web",
+			type: "main",
+			sessions: [
+				session({ id: "w-open", title: "worker link", prs: [pr(13241, "https://github.com/acme/web/pull/13241")] }),
+				session({ id: "w-live-merged", title: "stacked work", prs: [
+					{ ...pr(13301, "https://github.com/acme/web/pull/13301"), state: "merged" },
+					{ ...pr(13302, "https://github.com/acme/web/pull/13302"), state: "closed" },
+					pr(13303, "https://github.com/acme/web/pull/13303"),
+				] }),
+				session({ id: "w-archived", title: "paint thumbnails", isTerminated: true, prs: [{ ...pr(13300, "https://github.com/acme/web/pull/13300"), state: "merged" }] }),
+				session({ id: "w-named", title: "13300 follow-up", prs: [] }),
+			],
+		},
+		{
+			id: "backend",
+			name: "backend",
+			path: "/repos/backend",
+			type: "main",
+			sessions: [session({ id: "w-api", title: "rate limits", prs: [{ ...pr(13300, "https://github.com/acme/acme-api/pull/13300"), state: "closed" }] })],
+		},
+	];
+	const search = (query: string, workspaceList = historyWorkspaces(), context: Partial<Parameters<typeof buildCommands>[0]> = {}) =>
+		displayGroups(buildCommands({ workspaces: workspaceList, ...context }), query);
+	const rows = (query: string, workspaceList?: WorkspaceSummary[], context?: Partial<Parameters<typeof buildCommands>[0]>) =>
+		search(query, workspaceList, context).find((group) => group.id === "prs")?.items ?? [];
+	const describeRow = (item: CommandItem) => [item.title, item.subtitle, item.state].filter(Boolean).join(" | ");
+
+	it.each(["#13300", "13300", "pr 13300", "PR #13300"])("puts merged and closed PRs named by %s first, with their workers and statuses", (query) => {
+		const groups = search(query);
+		expect(groups[0]?.id).toBe("prs");
+		expect(groups[0]?.items.map(describeRow)).toEqual(expect.arrayContaining([
+			"#13300 | paint thumbnails · web | Merged · Archived",
+			"#13300 | acme-api · rate limits · backend | Closed",
+		]));
+		expect(groups[0]?.items.filter((item) => item.action?.kind === "open-pr").map((item) => item.action)).toEqual(expect.arrayContaining([
+			{ kind: "open-pr", url: "https://github.com/acme/web/pull/13300" },
+			{ kind: "open-pr", url: "https://github.com/acme/acme-api/pull/13300" },
+		]));
+		expect(groups[0]?.items.some((item) => item.action?.kind === "trigger-review" || item.action?.kind === "resume-session")).toBe(false);
+	});
+
+	it.each([
+		"https://github.com/acme/web/pull/13300",
+		"https://github.com/acme/web/pull/13300/files?w=1#diff",
+		"github.com/Acme/Web/pull/13300/",
+		"acme/web#13300",
+	])("finds only the PR %s names", (query) => {
+		expect(rows(query).map((item) => item.title)).toEqual(["#13300", "Open PR #13300", "Copy PR URL #13300"]);
+		expect(new Set(rows(query).map((item) => item.pullRequest?.url))).toEqual(new Set(["https://github.com/acme/web/pull/13300"]));
+	});
+
+	it("keeps PR state and worker state apart, and does not state what the daemon stopped tracking", () => {
+		const list = historyWorkspaces();
+		list[0].sessions[2].prs = [pr(13300, "https://github.com/acme/web/pull/13300")];
+		const row = (states?: Parameters<typeof buildCommands>[0]["pullRequestStates"]) =>
+			rows("acme/web#13300", list, { pullRequestStates: states })[0];
+		expect(row()?.state).toBe("Archived");
+		expect(row(new Map([["https://github.com/acme/web/pull/13300", "merged"]]))?.state).toBe("Merged · Archived");
+		expect(rows("#13301", list)[0]?.state).toBe("Merged");
+	});
+
+	it("offers one Open and one Copy for a PR two workers share, and a unique id for one number in two repositories", () => {
+		const shared = pr(7, "https://github.com/acme/web/pull/7");
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: [
+				session({ id: "w-author", title: "author", isTerminated: true, prs: [shared] }),
+				session({ id: "w-fixer", title: "fixer", prs: [{ ...shared, state: "merged" }, pr(7, "https://github.com/acme/api/pull/7")] }),
+			],
+		}];
+		const all = buildCommands({ workspaces: list });
+		expect(new Set(all.map((item) => item.id)).size).toBe(all.length);
+		const found = rows("acme/web#7", list);
+		expect(found.map((item) => item.title)).toEqual(["#7", "#7", "Open PR #7", "Copy PR URL #7"]);
+		expect(found.slice(0, 2).map((item) => item.state)).toEqual(["Merged", "Merged · Archived"]);
+	});
+
+	it("finds a PR only an orchestrator owns", () => {
+		const list: WorkspaceSummary[] = [{
+			id: "web", name: "web", path: "/repos/web", type: "main",
+			sessions: [session({ id: "orch", title: "orchestrate", kind: "orchestrator", prs: [pr(9)] })],
+		}];
+		expect(rows("#9", list).map((item) => item.title)).toEqual(["#9", "Open PR #9", "Copy PR URL #9"]);
+	});
+
+	it("does not list PRs whose number only shares loose digits, and leaves the blank palette alone", () => {
+		const list = historyWorkspaces();
+		list[0].sessions[0].prs = [pr(13231, "https://github.com/acme/web/pull/13231")];
+		expect(rows("#133", list).map((item) => item.title)).not.toContain("#13231");
+		expect(search("").flatMap((group) => group.items).filter((item) => item.group === "prs")).toEqual([]);
+	});
+
+	it("keeps commands in reach when many PRs match a common word", () => {
+		const list = historyWorkspaces();
+		list[0].sessions = Array.from({ length: 30 }, (_, index) => session({ id: `w-${index}`, title: `task ${index}`, prs: [pr(index + 1)] }));
+		const titles = search("open", list, { cloudReady: true }).flatMap((group) => group.items.map((item) => item.title));
+		expect(titles).toContain("Open a shared session");
+	});
+});
+
+describe("buildCommands across machines", () => {
+	it("keeps a local session listed while another machine's session with its id is open", () => {
+		const items = byId(buildCommands({ workspaces: workspaces(), currentSessionId: "w-working", currentHostId: "host-b" }));
+		expect(items.has("session:w-working")).toBe(true);
 	});
 });
 
@@ -472,7 +564,7 @@ describe("buildCommands PR actions", () => {
 		expect(map.get("pr-review:w-multi:2")?.action).toEqual({ kind: "trigger-review", sessionId: "w-multi" });
 	});
 
-	it("does not create action items for merged or closed PRs", () => {
+	it("offers Open and Copy but no review for merged and closed PRs", () => {
 		const merged: PullRequestFacts = { ...pr(7), state: "merged" };
 		const closed: PullRequestFacts = { ...pr(8), state: "closed" };
 		const ws: WorkspaceSummary[] = [
@@ -488,9 +580,10 @@ describe("buildCommands PR actions", () => {
 		expect(ids.has("pr-open:w-mix:9")).toBe(true);
 		expect(ids.has("pr-copy:w-mix:9")).toBe(true);
 		expect(ids.has("pr-review:w-mix:9")).toBe(true);
-		expect(ids.has("pr-open:w-mix:7")).toBe(false);
-		expect(ids.has("pr-copy:w-mix:8")).toBe(false);
+		expect(ids.has("pr-open:w-mix:7")).toBe(true);
+		expect(ids.has("pr-copy:w-mix:8")).toBe(true);
 		expect(ids.has("pr-review:w-mix:7")).toBe(false);
+		expect(ids.has("pr-review:w-mix:8")).toBe(false);
 	});
 
 	it("surfaces the action items for open pr / copy pr / review queries but hides them untyped", () => {
