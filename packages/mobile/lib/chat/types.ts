@@ -311,8 +311,6 @@ export type ConversationActivity = {
 	providerItemId?: string;
 	decisions?: DecisionOption[];
 	inputResponse?: InputResponse;
-	/** Where in the conversation an async question was answered. */
-	answeredSequence?: number;
 	createdAt: string;
 };
 

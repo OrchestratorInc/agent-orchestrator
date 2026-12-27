@@ -510,15 +510,21 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 		expect(waitsOnReader(running.items)).toBe(false);
 	});
 
-	it("puts a wake's card before what the wake told, and still hides the wake's own text", () => {
-		const wake = [
-			...prompt("w", "Worker finished", "automation"),
-			ask("w"), reply("w", "a", "Which drink?"), answer("w"), end("w"),
-			event("chat.activity", { turnId: "w", activity: { id: "m", kind: "system", summary: "Tea.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Tea." } } } }),
-			event("chat.activity", { activity: { id: "n", kind: "system", summary: "All done.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "All done." } } } }),
-		];
-		expect(groupsOf(numbered(wake.slice(0, 4))).rows).toEqual(["card pending"]);
-		expect(groupsOf(numbered(wake)).rows).toEqual(["card resolved", "Tea.", "All done."]);
+	it("shows what a wake wrote after its question once that is answered, under a card that stays put", () => {
+		const open = [...prompt("w", "Worker finished", "automation"), ask("w"), reply("w", "a", "Trains run hourly."), end("w")];
+		const before = groupsOf(numbered(open));
+		const after = groupsOf(numbered([...open, ...prompt("t2", "Tea"), answer("w"), reply("t2", "b", "Tea it is.")]));
+		expect(before.groups).toEqual([["card pending"]]);
+		expect(after.groups).toEqual([["card resolved", "Trains run hourly."], ["Tea", "Tea it is."]]);
+		expect(after.keys[0]).toBe(before.keys[0]);
+	});
+
+	it("leaves what a wake wrote after ask_user gave up waiting to the daemon's tell, even once it is answered", () => {
+		const gaveUp = event("chat.activity", { turnId: "w", activity: { id: "tool", kind: "mcp_tool", status: "completed", summary: "ao: ask_user", detail: { content: [{ type: "content", content: { type: "text", text: "The user has not answered yet." } }] } } });
+		const told = event("chat.activity", { turnId: "w", activity: { id: "m", kind: "system", summary: "Trains run hourly.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Trains run hourly." } } } });
+		const wake = [...prompt("w", "Worker finished", "automation"), ask("w"), gaveUp, reply("w", "a", "Which drink? Trains run hourly."), told, end("w")];
+		expect(groupsOf(numbered(wake)).rows).toEqual(["card pending", "ao: ask_user", "Trains run hourly."]);
+		expect(groupsOf(numbered([...wake, ...prompt("t2", "Tea"), answer("w")])).rows).toEqual(["card resolved", "ao: ask_user", "Trains run hourly.", "Tea"]);
 	});
 
 	it("keeps the order and the loaded rows' keys when an older page brings the start of the turn", () => {

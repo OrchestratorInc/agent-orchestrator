@@ -269,9 +269,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 	for (const turnId of results) {
 		if (turnById.get(turnId)?.state === "completed" && (lastReply.get(turnId) ?? -1) > (lastStep.get(turnId) ?? -1)) daemonTurns.delete(turnId);
 	}
-	const answeredLater = recorded.filter((item): item is ConversationActivity => item.kind === "activity" && item.answeredSequence !== undefined);
-	const beforeAnswer = (item: ConversationItem) => answeredLater.some((question) => question.turnId === item.turnId && item.sequence > question.sequence && item.sequence < question.answeredSequence!);
-	const repeatsQuestion = (item: ConversationItem) => Boolean(item.turnId && daemonTurns.has(item.turnId)) && item.kind === "message" && item.role === "assistant" && (item.sequence > (asked.get(item.turnId!) ?? Infinity) || beforeAnswer(item));
+	const repeatsQuestion = (item: ConversationItem) => Boolean(item.turnId && daemonTurns.has(item.turnId)) && item.kind === "message" && item.role === "assistant" && item.sequence > (asked.get(item.turnId!) ?? Infinity);
 	const beforeYou = saidBeforeJoining(recorded, daemonTurns, turnById);
 	for (const item of items) {
 		if (item.turnId && item.kind === "message" && item.role === "assistant" && !isDigestReply(item) && !beforeYou.has(item) && !repeatsQuestion(item)) replies.set(item.turnId, [...(replies.get(item.turnId) ?? []), squash(withoutWakeTag(item.text))]);
