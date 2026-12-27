@@ -110,6 +110,14 @@ const HERMES_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: s
 	},
 };
 
+// Perplexity runs shell commands without asking in every tier.
+const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
+	...APPROVAL_COPY,
+	default: { ...APPROVAL_COPY.default, description: "Edits files and runs commands without asking" },
+	"accept-edits": { ...APPROVAL_COPY["accept-edits"], description: "Edits files and runs commands without asking" },
+	auto: { ...APPROVAL_COPY.auto, description: "Edits files and runs commands without asking" },
+};
+
 // Codex has three distinct permission profiles. Its default is already full
 // access in AO's isolated worktree posture, so expose it as that rather than a
 // fourth, ambiguous "default" option.
@@ -281,6 +289,7 @@ export function TurnSettingsBar({
 		harness === "codex" ? CODEX_APPROVAL_COPY
 		: harness === "agy" ? AGY_APPROVAL_COPY
 		: harness === "hermes" ? HERMES_APPROVAL_COPY
+		: harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY
 		: APPROVAL_COPY;
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
 	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
@@ -437,7 +446,7 @@ export function TurnSettingsBar({
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
 		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
-		: [APPROVAL_COPY, APPROVAL_ORDER] as const;
+		: [pending?.harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
 	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
@@ -553,6 +562,17 @@ export function TurnSettingsBar({
 		);
 	} : undefined;
 
+	const resolvedActiveTurn = useMemo(() => {
+		const info = agentSwitch?.activeTurn;
+		if (!info) return undefined;
+		if (info.modelLabel) return info;
+		const fromCatalog = info.modelId
+			? displayModels.find((model) => model.id === info.modelId)?.displayName
+				?? current.models.find((model) => model.id === info.modelId)?.label
+			: undefined;
+		return fromCatalog ? { ...info, modelLabel: fromCatalog } : info;
+	}, [agentSwitch?.activeTurn, current.models, displayModels]);
+
 	return (
 		<div role="group" aria-label="Turn settings" className="flex min-w-0 flex-1 flex-col gap-0.5">
 			<div className="flex h-7 min-w-0 flex-1 items-center justify-between gap-2">
@@ -564,6 +584,7 @@ export function TurnSettingsBar({
 								currentHarness={harness}
 								current={keptSource ?? current}
 								agentSwitch={agentSwitch}
+								activeTurn={resolvedActiveTurn}
 								// Stays usable while a pick is saved; overlapping saves are written in order.
 								disabled={disabled || rememberPermissionsPending}
 								// Only an agent that sends back its own settings has any to load; AO's would just flicker.
@@ -1596,12 +1617,16 @@ function Picker({
 	/** Which trigger edge the panel pins to: the one that stays put while the label changes width. */
 	align?: "start" | "end";
 }) {
+	// A narrow composer folds an iconed label away; the tooltip and the
+	// description still name the current choice.
+	const folds = Boolean(alert || LeadIcon);
 	return (
 		<OptionMenu>
 				<OptionMenuTrigger variant="ghost"
 					showCaret={showCaret}
 					aria-label={title}
-					title={title}
+					aria-description={folds ? label : undefined}
+					title={folds ? `${title}: ${label}` : title}
 					disabled={disabled}
 					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>
@@ -1609,7 +1634,7 @@ function Picker({
 					    never reads as one more muted label, while the text stays neutral. */}
 					{alert ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />
 						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
-					<span className="min-w-0 max-w-[16ch] truncate">{label}</span>
+					<span data-composer-label={folds ? "" : undefined} className="min-w-0 max-w-[16ch] truncate">{label}</span>
 					{badge}
 				</OptionMenuTrigger>
 			<OptionMenuContent

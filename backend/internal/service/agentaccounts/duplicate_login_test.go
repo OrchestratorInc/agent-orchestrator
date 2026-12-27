@@ -243,6 +243,18 @@ func TestSameEmailInAnotherOrganizationIsAnotherLogin(t *testing.T) {
 	}
 }
 
+func TestComputerLoginDuplicatesTheAccountOfItsOwnOrganizationFirst(t *testing.T) {
+	views := []AccountView{
+		{Account: domain.AgentAccount{ID: domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude), Provider: domain.AgentAccountProviderClaude, Email: "a@example.com"}, SignedIn: true, OrgID: "org-team"},
+		{Account: domain.AgentAccount{ID: "org-unknown", Provider: domain.AgentAccountProviderClaude, Home: "/unknown", Email: "a@example.com"}, SignedIn: true},
+		{Account: domain.AgentAccount{ID: "org-team", Provider: domain.AgentAccountProviderClaude, Home: "/team", Email: "a@example.com"}, SignedIn: true, OrgID: "org-team"},
+	}
+	markSameLogin(views)
+	if got := views[0].SameLoginAs; got != "org-team" {
+		t.Fatalf("SameLoginAs = %q, want the account of the same organization", got)
+	}
+}
+
 func TestAddAcceptsTheSameEmailInAnotherOrganization(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {

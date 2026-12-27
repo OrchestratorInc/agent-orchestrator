@@ -12,13 +12,15 @@ import { placeBeside, useArtifactOverlay } from "./artifact-overlay";
 
 type FrameBox = { x: number; y: number; w: number; h: number; scrolledAway?: boolean };
 
-/** What the page pins: text it holds, or an element with none, found again by its signature. */
-type PageMark = { id: string; n: number } & ({ quote: string } | { path: string; signature?: string });
+/** What the page pins: text it holds, or an element with none, found again by its signature, or by its path (with `where`) on the page it was picked on. */
+type PageMark = { id: string; n: number } & ({ quote: string } | { path: string; signature?: string; where?: string });
 
 const GAP = 6;
 /** How long the page has to find an opened comment, a loader showing, before its box opens at the bottom. */
 const PLACE_REPLY_MS = 2000;
 const MAX_SIGNATURE_LENGTH = 2048;
+/** 201 characters, each maybe two units: what an anchor's text hash is taken from, and one past it. */
+const MAX_LINK_TEXT_LENGTH = 402;
 
 function isBox(value: unknown): value is FrameBox {
 	if (!value || typeof value !== "object") return false;
@@ -111,6 +113,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 }) {
 	const frame = useFrameIn(wrapperRef);
 	const { comments, key } = queue;
+	const linkThread = queue.published?.thread;
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === key);
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
@@ -138,9 +141,11 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 		() => comments.flatMap((comment, index): PageMark[] => {
 			const { id, place } = comment;
 			if (place.kind === "selection") return [{ id, n: index + 1, quote: place.quote }];
-			return place.kind === "described" && place.path ? [{ id, n: index + 1, path: place.path, ...(place.signature ? { signature: place.signature } : {}) }] : [];
+			if (place.kind !== "described" || !place.path) return [];
+			// The queue gives a link thread a path alone only while the page shown is the one it was written on.
+			return [{ id, n: index + 1, path: place.path, ...(place.signature ? { signature: place.signature } : linkThread?.(id) ? { where: place.where } : {}) }];
 		}),
-		[comments],
+		[comments, linkThread],
 	);
 	const shownIndex = shownId ? comments.findIndex((comment) => comment.id === shownId) : -1;
 	const reveal = shownIndex >= 0 ? shownId : null;
@@ -223,7 +228,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 				const element = text ? undefined : describeElementBy(typeof params.tag === "string" ? params.tag : "", typeof params.name === "string" ? params.name : "");
 				const next = text
 					? { path, side: "file" as const, surface: "focused" as const, quote: text }
-					: { path, side: "file" as const, surface: "focused" as const, element, ...(isElementPath(params.path) ? { elementPath: params.path, ...(isElementSignature(params.signature) ? { elementSignature: params.signature } : {}) } : {}) };
+					: { path, side: "file" as const, surface: "focused" as const, element, ...(isElementPath(params.path) ? { elementPath: params.path, ...(isElementSignature(params.signature) ? { elementSignature: params.signature } : {}), ...(typeof params.linkText === "string" ? { elementLinkText: params.linkText.slice(0, MAX_LINK_TEXT_LENGTH) } : {}) } : {}) };
 				const nextKey = fileAnnotationKey(next);
 				// A new pick replaces another box left empty.
 				for (const open of model.targets) if (isPickedTarget(open) && open.path === path && fileAnnotationKey(open) !== nextKey && !model.draftFor(open).trim()) model.cancel(open);

@@ -126,7 +126,7 @@ describe("BotChatSurface", () => {
 
 	it("covers a new orchestrator's chat with its loader until the chat has something to read", () => {
 		show(made);
-		expect(screen.getByRole("status")).toHaveTextContent("Setting up Web…");
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Web");
 		fireEvent.click(screen.getByRole("button", { name: "chat has something to read" }));
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		expect(readBotSetup("p1")?.starting).toBe(false);
@@ -144,9 +144,9 @@ describe("BotChatSurface", () => {
 		state.hold = "loading";
 		window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(made));
 		render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
-		expect(screen.queryByText("Setting up Web…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Setting up Web")).not.toBeInTheDocument();
 		expect(screen.getByRole("status")).toBeInTheDocument();
 		expect(readBotSetup("p1")?.starting).toBe(true);
 		vi.useRealTimers();
@@ -161,11 +161,11 @@ describe("BotChatSurface", () => {
 		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS - 1));
 		rerender(page("home-2"));
 		act(() => vi.advanceTimersByTime(1));
-		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(STALLED_SETUP_MS));
-		expect(screen.queryByText("Setting up Web…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Setting up Web")).not.toBeInTheDocument();
 		rerender(page("home-3"));
-		expect(screen.getByText("Setting up Web…")).toBeInTheDocument();
+		expect(screen.getByText("Setting up Web")).toBeInTheDocument();
 		vi.useRealTimers();
 	});
 

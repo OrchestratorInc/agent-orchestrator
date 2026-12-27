@@ -178,12 +178,14 @@ func officialChannelFits(kind officialSourceKind, layout string) bool {
 // installedBaseline is the harness binary as it was before an update, used to
 // confirm the update changed the copy sessions actually run.
 type installedBaseline struct {
-	target   Target
-	path     string
-	version  string
-	latest   string
-	expected string
-	scheme   versionScheme
+	target Target
+	path   string
+	// installed is the CLI behind path when path is an account script, else path.
+	installed string
+	version   string
+	latest    string
+	expected  string
+	scheme    versionScheme
 	// commandFailed marks an update whose command exited non-zero but may have
 	// installed anyway; only a newer version proves it did.
 	commandFailed bool
@@ -206,7 +208,7 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		// method still owns the binary sessions resolve: the user may have
 		// installed another copy since. The update runs on the resolved path,
 		// never on whichever copy PATH finds first.
-		job, statusErr := s.Status(ctx, target)
+		job, statusErr := s.lastInstallerJob(ctx, target)
 		if statusErr != nil || job.Status != StatusSucceeded || job.Method != plan.ownershipMethod() ||
 			!s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
 			return nil, errors.Errorf("%w: Orchestrator could not confirm which %s installation is in use (%w); update it manually", ErrInstallOwner, target, err)
@@ -224,6 +226,7 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 		version, _ := scheme.find(installedVersionText(target, verified.ResolvedPath, verified.Output))
 		baseline = &installedBaseline{target: target, path: verified.ResolvedPath, version: version.display, scheme: scheme}
 	}
+	baseline.installed, _ = installedCLI(baseline.path)
 	s.mu.Lock()
 	if advisory, ok := s.updateAdvisories[target]; ok && advisory.Status == UpdateStatusBehindLatest {
 		baseline.latest = advisory.LatestVersion
@@ -232,7 +235,50 @@ func (s *Service) confirmInstalledOwner(ctx context.Context, target Target, plan
 	return baseline, nil
 }
 
+// lastInstallerJob skips an update that ended while waiting for idle sessions: it ran no installer and is never stored.
+func (s *Service) lastInstallerJob(ctx context.Context, target Target) (Job, error) {
+	job, err := s.Status(ctx, target)
+	if err != nil || job.Status == StatusSucceeded || s.jobStore == nil {
+		return job, err
+	}
+	record, ok, err := s.jobStore.GetAgentInstallJob(ctx, string(target))
+	if err != nil || !ok {
+		return job, err
+	}
+	return jobFromRecord(record), nil
+}
+
+// recheckPlannedInstall reports whether plan still targets the CLI it was made for behind an account script, and refreshes its version.
+func (s *Service) recheckPlannedInstall(ctx context.Context, plan Plan, baseline *installedBaseline) bool {
+	if plan.managed || baseline == nil || !isAccountScript(baseline.path) {
+		return true
+	}
+	// A broken CLI may be what the update repairs, so only its location and owner count.
+	verified, err := s.verifier.Verify(ctx, plan.Target)
+	installed, ok := installedCLI(verified.ResolvedPath)
+	if !ok || verified.ResolvedPath != baseline.path || installed != baseline.installed || !s.methodOwnsBinary(ctx, plan, verified.ResolvedPath) {
+		return false
+	}
+	if plan.Method == "npm" {
+		if prefix, ok := npmPrefixOwningBinary(installed, packageWithoutLatest(plan.Package)); ok && !samePath(prefix, plan.PackagePrefix) {
+			return false
+		}
+	}
+	// runAgentOperation refuses an official Grok update when its version changed, so it keeps the planned one.
+	if plan.Target != TargetGrok || plan.Method != "official-installer" {
+		baseline.version = ""
+		if version, ok := baseline.scheme.find(installedVersionText(plan.Target, verified.ResolvedPath, verified.Output)); err == nil && ok {
+			baseline.version = version.display
+		}
+	}
+	return true
+}
+
 func (s *Service) methodOwnsBinary(ctx context.Context, plan Plan, path string) bool {
+	path, ok := installedCLI(path)
+	if !ok {
+		return false
+	}
 	if plan.sourceMethod != "" {
 		plan.Method, plan.Package = plan.sourceMethod, plan.sourcePackage
 	}

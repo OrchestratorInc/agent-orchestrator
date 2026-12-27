@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // SetNativeHistoryLoadAttemptLimit shortens the per-attempt provider load bound
@@ -87,4 +89,16 @@ func (c *Controller) QueuedSwitchDeferred() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.queuedSwitchDeferred
+}
+
+// HoldProviderSwitch keeps a session's agent switches waiting until it is released.
+func (s *Service) HoldProviderSwitch(id domain.SessionID) (release func(), err error) {
+	return s.lockProviderSwitch(context.Background(), id)
+}
+
+// SetUserHold shortens how long one tool call may keep the user's message from the agent.
+func (c *Controller) SetUserHold(limit time.Duration) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	c.userHold = limit
 }

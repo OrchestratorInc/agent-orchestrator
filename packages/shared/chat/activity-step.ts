@@ -543,10 +543,11 @@ function namedCommandStep(command: string): CommandStep {
 	if (lookup) return { done: "Looked for", live: "Looking for", target: lookup, icon: "search" };
 	const waitLoop = sessionWaitLoop(command);
 	if (waitLoop) return waitLoop;
-	const step = describeKnownCommand(command);
+	const segments = commandSegments(command);
+	const segment = workSegment(segments);
+	const step = segment && describeKnownCommand(command, segments, segment);
 	if (step) return step;
-	const binary = mainSegment(command)?.binary;
-	if (binary) return { done: "Ran", live: "Running", target: binary, icon: "run" };
+	if (segment?.binary) return fallbackStep(segment.binary);
 	return shellSetupStep(command) ?? GENERIC_STEP;
 }
 
@@ -697,10 +698,7 @@ function shellSetupStep(command: string): CommandStep | undefined {
 
 type Segment = { binary: string; binaryPath: string; args: string[]; writeTarget?: string; append?: boolean };
 
-function describeKnownCommand(command: string): CommandStep | undefined {
-	const segments = commandSegments(command);
-	const segment = workSegment(segments);
-	if (!segment) return undefined;
+function describeKnownCommand(command: string, segments: Segment[], segment: Segment): CommandStep | undefined {
 	// `sed -n 1,80p a.ts && sed -n 1,80p b.ts` reads two files, not one.
 	if (segments.length > 1 && segments.every(isPlainRead)) {
 		return readStep(segments.flatMap((each) => (each.binary === "sed" ? sedFiles(each.args) : readerFiles(each.binary, each.args))));
@@ -1404,6 +1402,8 @@ export function isOrchestratorPlumbing(activity: StepActivity): boolean {
 }
 
 function isPlumbingCommand(command: string): boolean {
+	// Nearly every command names no guide and asks for no help, even unquoted, so most are never parsed.
+	if (!/using-ao|help|-h/.test(command.replace(/["'\\\r\n]/g, ""))) return false;
 	// Every stage counts, piped ones too: `cat SKILL.md | cat > copy.md` writes a file.
 	let stages = 0;
 	for (const line of logicalLines(command)) {
@@ -1771,6 +1771,7 @@ function conditionalFileLookup(command: string): string | undefined {
 
 /** A `while`/`until` polling loop that only checks an Orchestrator session and sleeps. */
 function sessionWaitLoop(command: string): CommandStep | undefined {
+	if (!/while|until/.test(command)) return undefined;
 	const { hasLoop, segments } = inspectPollLoop(command);
 	if (!hasLoop) return undefined;
 

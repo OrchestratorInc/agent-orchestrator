@@ -72,9 +72,30 @@ export type CloudProject = {
 	standalone?: boolean;
 	/** A standalone agent's own project: its owner's one worker, with no orchestrator. Only its owner lists it. */
 	standaloneAgent?: boolean;
+	/** An orchestrator made on its own: its owner's, listed only for them. */
+	privateOrchestrator?: boolean;
+	/** The orchestrator's name, look and objective. Absent from an older control plane. */
+	identity?: unknown;
+	/** Which orchestrator the project runs, for everyone in it. Absent from an older control plane. */
+	orchestratorMode?: "v1" | "v2";
+	createdByUserId?: string;
 	config: CloudProjectConfig;
 	createdAt: string;
 	updatedAt: string;
+};
+
+/** One of a project's repositories, its main one first. */
+export type CloudProjectRepository = { name: string; url: string; fullName?: string; githubRepositoryId?: string };
+
+export type CloudProjectRoutine = {
+	id: string;
+	name: string;
+	scheduleText: string;
+	timezone: string;
+	paused: boolean;
+	lastResult?: string;
+	/** Orchestrator's own, for the objective; a client lists only the others. */
+	objectiveManaged?: boolean;
 };
 
 export type CloudGitHubInstallation = {
@@ -89,6 +110,8 @@ export type CloudGitHubInstallation = {
 	lastError?: string;
 	createdAt: string;
 	updatedAt: string;
+	/** The caller's GitHub authorization ended: its repositories return once they authorize again. */
+	userAuthorizationRequired?: boolean;
 };
 
 export type CloudGitHubRepository = {
@@ -146,6 +169,8 @@ export type CloudSession = {
 	currentModel?: string;
 	/** The effort its turns run at now: its owner's Chat pick, else the one it launched with. Absent for the model's default. */
 	currentReasoningEffort?: string;
+	/** The approval mode a turn sent without one runs with, from its project's settings; absent when the session's mode decides it. */
+	currentApprovalMode?: CloudApprovalMode;
 	interfaceMode: CloudInterfaceMode;
 	activityState: string;
 	status: string;
@@ -522,11 +547,11 @@ export type CloudProviderConnection = {
 /** A plan's limits, from its Stripe product. Session-hours are counted per running session. */
 export type CloudPlanLimits = {
 	plan: string;
-	/** Sessions with a sandbox, running or paused, orchestrators included. */
+	/** Retired, not shown: no plan limits how many sessions exist. */
 	maxActiveSandboxes: number;
-	/** How many of them may run at once; 0 on a plan set up before running caps. */
+	/** Sessions running at once, orchestrators and workers together; 0 on a plan set up before running caps. */
 	maxRunningSandboxes?: number;
-	/** Running slots kept for orchestrators. */
+	/** Retired, not shown: orchestrators take the same running slots as workers. */
 	orchestratorSlots: number;
 	windowHours: number;
 	windowSessionHours: number;

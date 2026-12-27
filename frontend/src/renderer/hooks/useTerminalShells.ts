@@ -5,10 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 
-export type TerminalShell = components["schemas"]["TerminalShellResponse"];
-
-export function useTerminalShells() {
+export function useTerminalShells({ enabled = true }: { enabled?: boolean } = {}) {
 	return useQuery({
+		enabled,
 		queryKey: ["terminal-shells"],
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/terminal-shells");

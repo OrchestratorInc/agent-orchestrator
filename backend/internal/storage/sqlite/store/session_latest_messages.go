@@ -8,16 +8,23 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// hiddenWakeReplySQL is whether message m is a reply an Orchestrator V2 chat
-// hides: its turn was opened by Orchestrator's own prompt, holds nothing of the
+// digestLeadSQL is the first 8 characters of m.text after any whitespace and Markdown marks, lowercased.
+const digestLeadSQL = `lower(substr(ltrim(m.text, char(32, 9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279, 42, 95, 62, 35, 126, 96, 45)), 1, 8))`
+
+// hiddenV2ReplySQL is whether message m is a reply an Orchestrator V2 chat
+// hides: one that opens with the digest marker (inside any Markdown marks), or
+// is still streaming the start of it, or
+// one whose turn was opened by Orchestrator's own prompt, holds nothing of the
 // user's, and did not fail on their account. What such a turn has for the user
 // arrives as an orchestrator_message activity. The chat views apply the same
 // rule (shownWakeItems on the desktop, orchestratorV2Items on the phone). Text
 // from a stretch the chat spent in Orchestrator V1 is never hidden, nor is any
 // while this machine is set to V1.
-const hiddenWakeReplySQL = `(
+const hiddenV2ReplySQL = `(
   COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
-  AND COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
+  AND (` + digestLeadSQL + ` = '[digest]'
+  OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND substr('[digest]', 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `)
+  OR (COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
       AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
     FROM conversation_messages l WHERE l.turn_id = m.turn_id AND l.role = 'user'
     ORDER BY l.sequence LIMIT 1), 0)
@@ -27,7 +34,7 @@ const hiddenWakeReplySQL = `(
     y.kind IN ('approval', 'user_input')
     OR (y.kind = 'system' AND y.detail_json LIKE '%"event":"steer"%' AND y.detail_json NOT LIKE '%"senderSessionId":%')))
   AND NOT EXISTS (SELECT 1 FROM conversation_turns f WHERE f.id = m.turn_id AND f.state = 'failed'
-    AND (f.failure_code = 'auth_required' OR f.usage_limit_resets_at IS NOT NULL))
+    AND (f.failure_code = 'auth_required' OR f.usage_limit_resets_at IS NOT NULL))))
   AND NOT COALESCE(
     (SELECT k.provider_item_id LIKE 'ao-orchestrator-v2%' FROM conversation_activities k
       WHERE k.conversation_id = c.id AND k.provider_item_id <> '' AND +k.sequence > m.sequence
@@ -55,7 +62,7 @@ SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id
       WHERE m.branch_id = c.active_branch_id AND m.role = 'assistant' AND trim(m.text) <> ''
       AND NOT EXISTS (SELECT 1 FROM conversation_turns d WHERE d.id = m.turn_id AND (
         d.rolled_back_at IS NOT NULL OR (d.promoted_to_turn_id IS NOT NULL AND d.batched_input = 0) OR d.state = 'cancelled'))
-      AND (c.scope = 'session' OR NOT ` + hiddenWakeReplySQL + `)
+      AND (c.scope = 'session' OR NOT ` + hiddenV2ReplySQL + `)
       ORDER BY m.sequence DESC LIMIT 1)
     UNION ALL
     SELECT * FROM (SELECT substr(COALESCE(

@@ -47,7 +47,6 @@ export { onboardingInProgress, setOnboardingTourStep } from "./onboarding-flow";
 // choice.
 
 type StepPhase = "viewed" | "completed" | "abandoned";
-export type OnboardingPhase = StepPhase;
 
 const STEPS_KEY = "ao.telemetry.onboardingSteps";
 const RUN_KEY = "ao.telemetry.onboardingRun";

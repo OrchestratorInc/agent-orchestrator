@@ -16,7 +16,7 @@ func WorkerReports(reportsTo string, usersOwn bool) string {
 
 - When the assigned work is complete, run ` + "`" + `ao report --done --note <text>` + "`" + ` to say it is done, with a small gist of the work.` + wakes + ` This does not end the session.
 - When you have a question, need a decision, or cannot proceed, run ` + "`" + `ao report --blocked --note <text>` + "`" + `.` + wakes + `
-- When you go quiet on purpose, waiting on CI, a long build or a deploy, run ` + "`" + `ao report --waiting --note <what you are waiting on>` + "`" + `, adding ` + "`" + `--for <duration>` + "`" + ` (such as ` + "`" + `30m` + "`" + `) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
+- When you go quiet on purpose, waiting on a required result such as a long build or a deploy, run ` + "`" + `ao report --waiting --note <what you are waiting on>` + "`" + `, adding ` + "`" + `--for <duration>` + "`" + ` (such as ` + "`" + `30m` + "`" + `) when you know how long it should take. It does not wake the orchestrator. Then report --done or --blocked when the wait ends.
 - When the orchestrator asked you about something by a follow-up id, add ` + "`" + `--follow-up <id>` + "`" + ` to the report that answers it; that closes that follow-up and nothing else. When your assigned work is complete too, also send a plain ` + "`" + `--done` + "`" + ` report without the id.
 
 Don't be verbose in a note. Give all the information that is necessary, including anything that failed, any risk and any decision needed, and leave out the rest. The user will ask if they want more. The exception is the done note of a routine run, which is the whole result.
