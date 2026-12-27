@@ -2,7 +2,6 @@ package continueagent
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -28,18 +27,10 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 		ports.RecordAuthEvidence(ctx, evidence)
 		return ports.AgentAuthStatusConfigured, nil
 	}
-	if authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, "CONTINUE_API_KEY", "ANTHROPIC_API_KEY") != "" {
+	if authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, "ANTHROPIC_API_KEY") != "" {
 		return ports.AgentAuthStatusConfigured, nil
 	}
-	// A config can use a local model without a key, a workspace's own .env, or
-	// an earlier hub login, so its presence leaves the answer open.
-	if home == "" || authprobe.Getenv(ctx, "CONTINUE_USE_BEDROCK") == "1" {
-		return ports.AgentAuthStatusUnknown, nil
-	}
-	for _, name := range []string{"config.yaml", "config.json", "auth.json"} {
-		if _, err := os.Stat(filepath.Join(home, name)); !os.IsNotExist(err) {
-			return ports.AgentAuthStatusUnknown, nil
-		}
-	}
-	return ports.AgentAuthStatusUnauthorized, nil
+	// A project's environment, a workspace's own .env or a local model can still
+	// work, and Unauthorized would block those launches.
+	return ports.AgentAuthStatusUnknown, nil
 }

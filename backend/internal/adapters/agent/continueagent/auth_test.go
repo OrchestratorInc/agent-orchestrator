@@ -16,17 +16,17 @@ func TestAuthStatusFollowsContinuesOwnCredentials(t *testing.T) {
 		env   string
 		want  ports.AgentAuthStatus
 	}{
-		{"never signed in", nil, "", ports.AgentAuthStatusUnauthorized},
+		{"never signed in", nil, "", ports.AgentAuthStatusUnknown},
 		{"key in the environment", nil, "ANTHROPIC_API_KEY", ports.AgentAuthStatusConfigured},
 		{"saved key", map[string]string{"config.yaml": model + "${{ secrets.ANTHROPIC_API_KEY }}\n", ".env": "ANTHROPIC_API_KEY=k\n"}, "", ports.AgentAuthStatusConfigured},
 		{"key removed", map[string]string{"config.yaml": model + "${{ secrets.ANTHROPIC_API_KEY }}\n"}, "", ports.AgentAuthStatusUnknown},
 		{"local model", map[string]string{"config.yaml": "models:\n  - provider: ollama\n    model: m\n"}, "", ports.AgentAuthStatusUnknown},
-		{"earlier hub login", map[string]string{"auth.json": "{}"}, "", ports.AgentAuthStatusUnknown},
+		{"key current Continue ignores", nil, "CONTINUE_API_KEY", ports.AgentAuthStatusUnknown},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("CONTINUE_GLOBAL_DIR", dir)
-			for _, name := range []string{"ANTHROPIC_API_KEY", "CONTINUE_API_KEY", "CONTINUE_USE_BEDROCK"} {
+			for _, name := range []string{"ANTHROPIC_API_KEY", "CONTINUE_API_KEY"} {
 				t.Setenv(name, "")
 			}
 			if tt.env != "" {
