@@ -6,7 +6,7 @@ import { MoveSessionDialog } from "./MoveSessionDialog";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
-import { useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
+import { resetFinishLoopForTests, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
 import { TooltipProvider } from "./ui/tooltip";
 import type { WorkspaceSession } from "../types/workspace";
 
@@ -28,7 +28,7 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 		features: [] as string[], keepsArtifacts: false, projects: [] as unknown[], sessions: [] as unknown[], createSession: vi.fn(), signedIn: true, connections: [] as unknown[],
 		// The signed-in organization (null while it loads) and account.
 		orgId: "org-1" as string | null, userId: "user-1",
-		getSessionStart: vi.fn(), previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
+		getSessionStart: vi.fn(), previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), cancelSessionMove: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
 		// The organization's GitHub App: its installations and the repositories they grant.
 		installations: [] as unknown[], appRepos: [] as unknown[],
 		listGitHubInstallations: vi.fn(), listGitHubRepositories: vi.fn(), createGitHubProject: vi.fn(), listProjects: vi.fn(),
@@ -120,7 +120,7 @@ beforeEach(() => {
 	cloud.listGitHubInstallations.mockImplementation(async () => ({ installations: cloud.installations }));
 	cloud.listGitHubRepositories.mockImplementation(async () => ({ items: cloud.appRepos, page: { hasMore: false } }));
 	cloud.listProjects.mockImplementation(async () => ({ items: [], page: { hasMore: false } }));
-	for (const fn of [cloud.getSessionStart, cloud.previewSessionMove, cloud.exportSessionMove, cloud.getSessionMoveExport, cloud.restartSessionAgent, cloud.deleteSession]) fn.mockReset();
+	for (const fn of [cloud.getSessionStart, cloud.previewSessionMove, cloud.exportSessionMove, cloud.getSessionMoveExport, cloud.cancelSessionMove, cloud.restartSessionAgent, cloud.deleteSession]) fn.mockReset();
 	daemon.agents = [];
 	daemon.progress = { data: { repositories: [] } };
 	daemon.localProjects = [];
@@ -144,7 +144,18 @@ beforeEach(() => {
 	daemon.posts = {};
 	daemon.preview = { data: { branch: "feat/x", changes: [{ path: "README.md", status: "modified" }, { path: "login.go", status: "added" }] } };
 	useUiStore.setState({ moveSessionTarget: null });
+	useUnfinishedMoveStore.setState({ moves: [] });
+	resetFinishLoopForTests();
 });
+
+/** A request that hangs until the move is cancelled or answer is called, as a long step does. */
+function hanging(answer: () => unknown = () => ({ error: { code: "MOVE_CANCELLED" }, response: { status: 409 } })) {
+	let release: (value: unknown) => void = () => undefined;
+	const pending = new Promise<unknown>((resolve) => {
+		release = resolve;
+	});
+	return { reply: () => pending as Promise<Reply>, end: (value: unknown = answer()) => release(value) };
+}
 
 it("shows what moves, then opens the Cloud session and closes on success", async () => {
 	daemon.posts = moveReplies;
@@ -324,7 +335,7 @@ it("keeps the agent here stopped while Cloud does not answer, and Try again fini
 	await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 	expect(await screen.findByText(/Orchestrator Cloud did not answer, so the session may already be starting there/)).toBeTruthy();
 	// The push already happened, so the session is not as it was.
-	expect(await screen.findByText("The uncommitted files are now commit abc1234 on feat/x, here and on GitHub.")).toBeTruthy();
+	expect(await screen.findByText("The uncommitted files are also on GitHub, as commit abc1234 on feat/x.")).toBeTruthy();
 	// Try again finishes the move, so nothing advises resuming the agent here.
 	expect(screen.queryByText("The agent here is still stopped. Resume it from the session menu.")).toBeNull();
 	expect(screen.queryByText("The session continues here, unchanged.")).toBeNull();
@@ -419,6 +430,178 @@ it("finishes a move whose Cloud create went unanswered after the dialog was clos
 	expect(c).toEqual(a);
 	expect(daemon.postCalls.map((call) => call.path)).toEqual(["/api/v1/sessions/{sessionId}/move/complete"]);
 	expect(useUnsettledMoveStore.getState().moves).toEqual({});
+});
+
+describe("cancelling a move to Cloud", () => {
+	const cancelPath = "/api/v1/sessions/{sessionId}/move/cancel";
+	const exportPath = "/api/v1/sessions/{sessionId}/move/export";
+	const completePath = "/api/v1/sessions/{sessionId}/move/complete";
+	const steps = () => daemon.postCalls.map((call) => call.path.split("/").at(-1));
+	const moveId = (path: string, nth = -1) => (daemon.postCalls.filter((call) => call.path === path).at(nth)?.body as { moveId: string }).moveId;
+	const cancelButton = () => screen.getByRole("button", { name: "Cancel" });
+
+	/** The daemon's cancel, after which it refuses the move's requests. */
+	const cancelled = (then: () => void = () => undefined) => () => {
+		daemon.posts[completePath] = { error: { code: "MOVE_CANCELLED" }, response: { status: 409 } };
+		then();
+		return { response: { status: 204 } };
+	};
+
+	beforeEach(() => {
+		daemon.preview = { data: { branch: "feat/x", changes: [], cancellable: true } };
+		daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} }, [cancelPath]: cancelled() };
+		cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+		cloud.deleteSession.mockResolvedValue({});
+	});
+
+	async function startMove() {
+		renderDialog();
+		const user = userEvent.setup();
+		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+		return user;
+	}
+
+	it("ends the push, starts the agent here again, and the session can move at once", async () => {
+		const pushing = hanging();
+		daemon.posts[exportPath] = pushing.reply;
+		daemon.posts[cancelPath] = cancelled(pushing.end);
+		const user = await startMove();
+		await user.click(cancelButton());
+		await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
+		expect(steps().at(-1)).toBe("resume-agent");
+		expect(moveId(cancelPath)).toBe(moveId(exportPath));
+		expect(cloud.createSession).not.toHaveBeenCalled();
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Move cancelled",
+			body: "Fix login stays on this computer, as it was. feat/x may already be on GitHub, with any uncommitted files as a commit.",
+		});
+		expect(useUnfinishedMoveStore.getState().moves).toEqual([]);
+		// The session list may still name the cancelled move: its id is refused from now on.
+		const ended = moveId(exportPath);
+		daemon.posts = { ...daemon.posts, ...moveReplies };
+		renderDialog({ ...session, moveStarted: ended } as WorkspaceSession);
+		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
+		expect(moveId(exportPath)).not.toBe(ended);
+	});
+
+	it.each([
+		["while Cloud makes the session", () => {
+			let made: (value: unknown) => void = () => undefined;
+			cloud.createSession.mockReturnValue(new Promise((resolve) => { made = resolve; }));
+			daemon.posts[cancelPath] = cancelled(() => made({ session: { id: "cloud-9" } }));
+		}],
+		["while Cloud puts several repositories in place", () => {
+			const repositories = [{ repoKey: "github.com/acme/app", url: "https://github.com/acme/app", directory: "app", main: true }, { repoKey: "github.com/acme/api", url: "https://github.com/acme/api", directory: "api" }];
+			cloud.features = ["session.branch", "session.repositories"];
+			cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/acme/app", config: { layout: "workspace", repos: [{ url: "https://github.com/acme/api" }] } }];
+			daemon.preview = { data: { branch: "feat/x", changes: [], cancellable: true, repositories } };
+			const exported = moveReplies[exportPath].data;
+			daemon.posts[exportPath] = { data: { ...exported, manifest: { ...exported.manifest, repositories: repositories.map((repo) => ({ ...repo, tip: "a".repeat(40), wip: true })) } } };
+			cloud.getSessionStart.mockResolvedValue({ state: "starting" });
+		}],
+	])("deletes the Cloud session %s, and only then starts the agent here again", async (_, setup) => {
+		setup();
+		daemon.posts["/api/v1/sessions/{sessionId}/resume-agent"] = () => {
+			expect(cloud.deleteSession).toHaveBeenCalled();
+			return { data: {} };
+		};
+		const user = await startMove();
+		await waitFor(() => expect(cloud.createSession).toHaveBeenCalled());
+		await user.click(cancelButton());
+		await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
+		expect(navigate).not.toHaveBeenCalled();
+		expect(cloud.deleteSession.mock.calls.map((call) => call.slice(0, 2))).toEqual([["org-1", "cloud-9"]]);
+		expect(steps().filter((step) => step === "resume-agent")).toHaveLength(1);
+		expect(useUiStore.getState().globalToast?.body).toMatch(/^Fix login stays on this computer, as it was\. The uncommitted files are also on GitHub/);
+		expect(useUnsettledMoveStore.getState().moves).toEqual({});
+	});
+
+	it("goes on with a move the daemon says is too late to cancel, and says why Cancel is off", async () => {
+		const recording = hanging();
+		let made: (value: unknown) => void = () => undefined;
+		cloud.createSession.mockReturnValue(new Promise((resolve) => { made = resolve; }));
+		daemon.posts[cancelPath] = { error: { code: "MOVE_TOO_LATE" }, response: { status: 409 } };
+		daemon.posts[completePath] = recording.reply;
+		const user = await startMove();
+		await waitFor(() => expect(cloud.createSession).toHaveBeenCalled());
+		await user.click(cancelButton());
+		expect(await screen.findByText("The session already runs in the cloud, so the move can't be cancelled any more.")).toBeTruthy();
+		expect(cancelButton().hasAttribute("disabled")).toBe(true);
+		expect(steps()).not.toContain("resume-agent");
+		expect(cloud.deleteSession).not.toHaveBeenCalled();
+		made({ session: { id: "cloud-9" } });
+		await waitFor(() => expect(steps()).toContain("complete"));
+		recording.end({ data: {} });
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
+		expect(useUnfinishedMoveStore.getState().moves).toEqual([]);
+	});
+
+	it("turns Cancel off at the last step, with the reason", async () => {
+		const recording = hanging();
+		daemon.posts[completePath] = recording.reply;
+		await startMove();
+		expect(await screen.findByText("The session already runs in the cloud, so the move can't be cancelled any more.")).toBeTruthy();
+		expect(cancelButton().hasAttribute("disabled")).toBe(true);
+		recording.end({ data: {} });
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
+	});
+
+	it("hides Cancel while the session moves when its Orchestrator is too old to cancel", async () => {
+		daemon.preview = { data: { branch: "feat/x", changes: [] } };
+		const pushing = hanging();
+		daemon.posts[exportPath] = pushing.reply;
+		await startMove();
+		await waitFor(() => expect(steps()).toContain("export"));
+		expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+		pushing.end({ error: { code: "MOVE_REMOTE_AHEAD", message: "ahead" } });
+		expect(await screen.findByRole("button", { name: "Cancel" })).toBeTruthy();
+	});
+
+	it("puts a session back whose Cloud create got no answer", async () => {
+		const unreachable = new Error("fetch failed");
+		cloud.createSession.mockRejectedValueOnce(unreachable).mockRejectedValueOnce(unreachable);
+		const user = await startMove();
+		expect(await screen.findByText(/Orchestrator Cloud did not answer/)).toBeTruthy();
+		await user.click(cancelButton());
+		await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
+		// The same key returns the session the create may have made.
+		const [first, , replay] = cloud.createSession.mock.calls;
+		expect(replay.slice(0, 2)).toEqual(first.slice(0, 2));
+		expect(replay[2]).toMatchObject(first[2]);
+		expect(cloud.deleteSession.mock.calls[0].slice(0, 2)).toEqual(["org-1", "cloud-9"]);
+		expect(steps().at(-1)).toBe("resume-agent");
+	});
+
+	it("keeps the agent here stopped while Cloud does not answer, goes on trying, and starts no other move meanwhile", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			let made: (value: unknown) => void = () => undefined;
+			cloud.createSession.mockReturnValue(new Promise((resolve) => { made = resolve; }));
+			daemon.posts[cancelPath] = cancelled(() => made({ session: { id: "cloud-9" } }));
+			cloud.deleteSession.mockRejectedValue(new CloudCpError("offline", { status: 0 }));
+			const first = renderDialog();
+			const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+			await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
+			await waitFor(() => expect(cloud.createSession).toHaveBeenCalled());
+			await user.click(cancelButton());
+			await vi.advanceTimersByTimeAsync(1_000);
+			const busy = screen.getByRole("button", { name: "Cancelling" });
+			expect(busy.hasAttribute("disabled")).toBe(true);
+			await vi.advanceTimersByTimeAsync(35_000);
+			await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
+			const pending = "Orchestrator hasn't heard back yet. It keeps trying to put Fix login back while the app is open, and tells you when it's done.";
+			expect(useUiStore.getState().globalToast?.body).toBe(pending);
+			expect(steps()).not.toContain("resume-agent");
+			expect(useUnfinishedMoveStore.getState().moves).toMatchObject([{ kind: "cancel", cloudSessionId: "cloud-9", agentWasRunning: true }]);
+			first.unmount();
+			renderDialog();
+			expect(await screen.findByText(pending)).toBeTruthy();
+			expect(screen.queryByRole("button", { name: "Move to cloud" })).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 const savedGitHubToken = { provider: "github", label: "default", validationState: "valid" };
@@ -957,6 +1140,133 @@ describe("moving a Cloud session to this computer", () => {
 		daemon.posts = { "/api/v1/sessions/move/import": { data: { session: { id: "local-9" } } } };
 	});
 
+	describe("cancelled", () => {
+		const cancelPath = "/api/v1/sessions/move/cancel";
+		const clonePath = "/api/v1/sessions/move/clone";
+		const importPath = "/api/v1/sessions/move/import";
+		const steps = () => daemon.postCalls.map((call) => call.path.split("/").at(-1));
+		const stays = "Fix login stays in the cloud, as it was.";
+		const tooLate = "The session already runs on this computer, so the move can't be cancelled any more.";
+		const cancelButton = () => screen.getByRole("button", { name: "Cancel" });
+		const exportOf = (moveId: string) => ({ manifest: { sourceSessionId: "cloud-1", sourceLabel: "AO Cloud", repoKey: "github.com/acme/app", branch: "feat/login", tip, wip: true, harness: "claude-code" }, handoffNote: "moved", moveId });
+
+		beforeEach(() => {
+			cloud.features = ["session.branch", "session.moveCancel"];
+			daemon.targets = { data: { targets: [local], cancellable: true } };
+			daemon.posts[cancelPath] = { response: { status: 204 } };
+			cloud.cancelSessionMove.mockResolvedValue({ branchMayBePushed: false, agentStopped: false });
+		});
+
+		async function startMove() {
+			renderHere();
+			const user = userEvent.setup();
+			await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
+			return user;
+		}
+
+		it("while it clones, leaves Cloud alone", async () => {
+			const cloning = hanging();
+			daemon.targets = { data: { targets: [], cancellable: true } };
+			daemon.posts[clonePath] = cloning.reply;
+			daemon.posts[cancelPath] = () => {
+				cloning.end();
+				return { response: { status: 204 } };
+			};
+			const user = await startMove();
+			await user.click(cancelButton());
+			await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
+			const moveIds = daemon.postCalls.map((call) => (call.body as { moveId: string }).moveId);
+			expect(new Set(moveIds).size).toBe(1);
+			expect(useUiStore.getState().globalToast).toMatchObject({ title: "Move cancelled", body: stays });
+			expect(cloud.exportSessionMove).not.toHaveBeenCalled();
+			expect(cloud.cancelSessionMove).not.toHaveBeenCalled();
+		});
+
+		it("while Cloud pushes, has Cloud start its agent again, and names the clone that stays", async () => {
+			daemon.targets = { data: { targets: [], cancellable: true } };
+			daemon.posts[clonePath] = { data: { projectId: "app-new" } };
+			let refuse: (error: unknown) => void = () => undefined;
+			cloud.exportSessionMove.mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+			cloud.cancelSessionMove.mockImplementation(async () => {
+				refuse(new CloudCpError("cancelled", { status: 409, code: "MOVE_CANCELLED" }));
+				return { branchMayBePushed: true, agentStopped: false };
+			});
+			const user = await startMove();
+			await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalled());
+			await user.click(cancelButton());
+			await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
+			expect(cloud.cancelSessionMove.mock.calls[0].slice(0, 2)).toEqual(["org-1", "cloud-1"]);
+			// Cloud starts it itself, once the export has ended.
+			expect(cloud.restartSessionAgent).not.toHaveBeenCalled();
+			expect(cloud.deleteSession).not.toHaveBeenCalled();
+			expect(steps()).not.toContain("import");
+			expect(useUiStore.getState().globalToast).toMatchObject({
+				title: "Move cancelled",
+				body: `${stays} The move stopped the agent in the middle of a turn. Tell it to go on. feat/login may already be on GitHub, with any uncommitted files as a commit. app is already cloned into ~/ao/projects and stays as a project here.`,
+			});
+		});
+
+		it("while the session starts here, cancels this computer's part first and names the export", async () => {
+			const importing = hanging();
+			cloud.exportSessionMove.mockResolvedValue(exportOf("exp-1"));
+			daemon.posts[importPath] = importing.reply;
+			daemon.posts[cancelPath] = () => {
+				importing.end();
+				return { response: { status: 204 } };
+			};
+			cloud.cancelSessionMove.mockImplementation(async () => {
+				expect(steps()).toContain("cancel");
+				return { branchMayBePushed: true, agentStopped: false };
+			});
+			const user = await startMove();
+			await waitFor(() => expect(steps()).toContain("import"));
+			await user.click(cancelButton());
+			await waitFor(() => expect(useUiStore.getState().moveSessionTarget).toBeNull());
+			expect(cloud.cancelSessionMove.mock.calls[0]).toMatchObject(["org-1", "cloud-1", { moveId: "exp-1" }]);
+			expect(useUiStore.getState().globalToast?.body).toContain("The uncommitted files are also on GitHub, as commit 3f2a91c on feat/login.");
+			expect(useUnsettledMoveHereStore.getState().moves).toEqual({});
+			expect(cloud.deleteSession).not.toHaveBeenCalled();
+		});
+
+		it("too late, finishes the move and says why Cancel is off", async () => {
+			const importing = hanging();
+			daemon.posts[importPath] = importing.reply;
+			daemon.posts[cancelPath] = { error: { code: "MOVE_TOO_LATE" }, response: { status: 409 } };
+			const user = await startMove();
+			await waitFor(() => expect(steps()).toContain("import"));
+			await user.click(cancelButton());
+			expect(await screen.findByText(tooLate)).toBeTruthy();
+			expect(cancelButton().hasAttribute("disabled")).toBe(true);
+			expect(cloud.cancelSessionMove).not.toHaveBeenCalled();
+			importing.end({ data: { session: { id: "local-9" } } });
+			await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+			expect(cloud.deleteSession).toHaveBeenCalledWith("org-1", "cloud-1");
+		});
+
+		it("is not offered while the Cloud session is deleted, with the reason", async () => {
+			let deleted: (value: unknown) => void = () => undefined;
+			cloud.deleteSession.mockReturnValue(new Promise((resolve) => { deleted = resolve; }));
+			await startMove();
+			expect(await screen.findByText(tooLate)).toBeTruthy();
+			expect(cancelButton().hasAttribute("disabled")).toBe(true);
+			deleted({});
+			await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
+		});
+
+		it("is offered while it clones but hidden once an older Cloud has a part in it", async () => {
+			cloud.features = ["session.branch"];
+			const cloning = hanging();
+			daemon.targets = { data: { targets: [], cancellable: true } };
+			daemon.posts[clonePath] = cloning.reply;
+			cloud.exportSessionMove.mockReturnValue(new Promise(() => undefined));
+			await startMove();
+			expect(cancelButton()).toBeTruthy();
+			cloning.end({ data: { projectId: "app-new" } });
+			await waitFor(() => expect(cloud.exportSessionMove).toHaveBeenCalled());
+			expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+		});
+	});
+
 	it("keeps the Cloud session, and says so, when an artifact file did not arrive here", async () => {
 		const files = [{ path: "report.html", size: 5, sha256: "a" }, { path: "clip.mp4", size: 1024 * 1024, sha256: "b" }];
 		const exportedNow = await cloud.exportSessionMove();
@@ -1224,7 +1534,7 @@ describe("moving a Cloud session to this computer", () => {
 		const user = userEvent.setup();
 		await user.click(await screen.findByRole("button", { name: "Move to this computer" }));
 		expect(await screen.findByText("feat/login here has commits that Orchestrator Cloud's does not. Push them first.")).toBeTruthy();
-		expect(screen.getByText("The uncommitted files are now commit 3f2a91c on feat/login, in the cloud and on GitHub.")).toBeTruthy();
+		expect(screen.getByText("The uncommitted files are also on GitHub, as commit 3f2a91c on feat/login.")).toBeTruthy();
 		expect(screen.getByText("The session continues in the cloud and its agent is running again.")).toBeTruthy();
 		expect(cloud.restartSessionAgent).toHaveBeenCalledWith("org-1", "cloud-1");
 		expect(cloud.deleteSession).not.toHaveBeenCalled();

@@ -188,6 +188,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionForkOptions,
 	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
+	CloudCpSessionMoveCancelled,
 	CloudCpSessionStartResponse,
 	CloudCpSessionPinResponse,
 	CloudCpSessionAgentUsageLimitResponse,
@@ -472,6 +473,8 @@ export interface CloudCpClient {
 	exportSessionMove(orgId: string, sessionId: string, options?: CloudCpRequestOptions & CloudCpMoveRepositories & { moveId?: string; looseFilesId?: string }): Promise<CloudCpMoveExportResult>;
 	/** Waits on an export exportSessionMove started and answers as it does. */
 	getSessionMoveExport(orgId: string, sessionId: string, moveId: string, options?: CloudCpRequestOptions & CloudCpMoveRepositories): Promise<CloudCpMoveExportResult>;
+	/** Ends the session's latest move, or only moveId's: a running export stops, and the agent it stopped starts again. */
+	cancelSessionMove(orgId: string, sessionId: string, options?: CloudCpRequestOptions & { moveId?: string }): Promise<CloudCpSessionMoveCancelled>;
 	getSessionStart(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionStartResponse>;
 	/** Chat messages across the organization's sessions the caller can see that contain query. */
 	searchChats(orgId: string, query: { query: string; limit?: number }, options?: CloudCpRequestOptions): Promise<CloudCpChatSearchResponse>;
@@ -1566,6 +1569,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			moveExportResult(send("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export`, { query: { moveId: o?.moveId, repositories: o?.repositories ? "true" : undefined, looseFilesId: o?.looseFilesId, copyArtifacts: "true" }, signal: o?.signal })),
 		getSessionMoveExport: (orgId, sessionId, moveId, o) =>
 			moveExportResult(send("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/export/${seg(moveId)}`, { query: { repositories: o?.repositories ? "true" : undefined, copyArtifacts: "true" }, signal: o?.signal })),
+		cancelSessionMove: (orgId, sessionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/move/cancel`, { query: { moveId: o?.moveId }, signal: o?.signal }),
 		getSessionStart: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/start`, { signal: o?.signal }),
 		searchChats: (orgId, query, o) =>

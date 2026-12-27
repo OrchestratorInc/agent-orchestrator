@@ -693,6 +693,7 @@ const api = {
 	cloudMove: {
 		uploadArtifacts: (input: MoveArtifactsUpload) => moveArtifacts<MoveArtifactsUploaded>("cloudMove:uploadArtifacts", input),
 		downloadArtifacts: (input: MoveArtifactsDownload) => moveArtifacts<MoveArtifactsDownloaded>("cloudMove:downloadArtifacts", input),
+		cancelArtifacts: (requestId: string) => ipcRenderer.send("cloudMove:cancelArtifacts", requestId),
 		onArtifactsProgress: (listener: (progress: MoveArtifactsProgress) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, progress: MoveArtifactsProgress) => listener(progress);
 			ipcRenderer.on("cloudMove:artifactsProgress", wrapped);

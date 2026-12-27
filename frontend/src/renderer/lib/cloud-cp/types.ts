@@ -962,6 +962,11 @@ export interface CloudCpSessionStartResponse {
 	error?: { code: string; message: string };
 }
 
+export interface CloudCpSessionMoveCancelled {
+	branchMayBePushed: boolean;
+	agentStopped: boolean;
+}
+
 export interface CloudCpSessionRepo {
 	url: string;
 	branch?: string;

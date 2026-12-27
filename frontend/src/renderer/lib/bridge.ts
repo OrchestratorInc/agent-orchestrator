@@ -182,6 +182,7 @@ export const aoBridge: AoBridge =
 			downloadArtifacts: async () => {
 				throw new AoError("ARTIFACT_COPY_DESKTOP_REQUIRED", "Copying artifact files requires the desktop app.");
 			},
+			cancelArtifacts: () => undefined,
 			onArtifactsProgress: () => () => undefined,
 		},
 		cloudShare: {

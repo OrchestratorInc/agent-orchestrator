@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "./cloud-cp";
-import { cloudReasoningEffort, MOVE_EXPORT_BUDGET_MS, MOVE_EXPORT_TIMED_OUT, MOVE_IN_PROGRESS, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveDeps, type MoveHereDeps, type MoveNewProject } from "./move-session";
+import { cloudReasoningEffort, MOVE_CANCELLED, MOVE_EXPORT_BUDGET_MS, MOVE_EXPORT_TIMED_OUT, MOVE_IN_PROGRESS, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveCloudRequest, type MoveDeps, type MoveHereDeps, type MoveNewProject } from "./move-session";
 
 type Reply = { data?: unknown; error?: unknown; response?: { status: number } };
 
@@ -1405,5 +1405,93 @@ describe("moveSession before pushing", () => {
 			expect(cp.createSession.mock.calls[0][1].reasoningEffort).toBe(sent);
 		}
 		expect(cloudReasoningEffort(undefined)).toBeUndefined();
+	});
+});
+
+describe("a cancelled move", () => {
+	const manifest = { sourceSessionId: "cloud-1", sourceLabel: "AO Cloud", branch: "feat/login", tip: "a".repeat(40), wip: true, harness: "claude-code" };
+	const pushed = { branch: "feat/login", tip: "a".repeat(40), wip: true };
+	const running = { status: "running", moveId: "exp-1", branchMayBePushed: true };
+	const wait = async () => undefined;
+
+	/** Records every call by name; the move is cancelled while the one named at is answered. */
+	function cancelledAt(at: string) {
+		const abort = new AbortController();
+		const calls: string[] = [];
+		const answers = <T,>(name: string, value: T) => vi.fn(async (..._args: unknown[]) => {
+			calls.push(name);
+			if (name === at) abort.abort();
+			return value;
+		});
+		const daemon = (replies: Record<string, unknown>) => {
+			const answer = async (route: string) => {
+				const name = route.split("/").at(-1)!;
+				const data = await answers(name, replies[name] ?? {})();
+				// The daemon refuses the import of a move cancelled meanwhile.
+				return name === "import" && abort.signal.aborted ? fail(MOVE_CANCELLED) : ok(data);
+			};
+			return { POST: answer, GET: answer } as unknown as MoveDeps["source"];
+		};
+		return { signal: abort.signal, calls, answers, daemon };
+	}
+
+	describe.each([false, true])("to Cloud, several repositories: %s", (several) => {
+		const repositories = [{ repoKey: "github.com/acme/app", url: "https://github.com/acme/app", directory: "app", main: true, tip: "a".repeat(40), wip: true }, { repoKey: "github.com/acme/api", url: "https://github.com/acme/api", directory: "api", tip: "b".repeat(40) }];
+
+		it.each(["project", "exit-agent", "export", "artifacts", "transcript", "upload-transcript", "create", ...(several ? ["start"] : [])])("asks for nothing more after %s, and undoes nothing itself", async (at) => {
+			const { signal, calls, answers, daemon } = cancelledAt(at);
+			const cp = {
+				createProject: answers("project", { project: { id: "cloud-new" } }), createSession: answers("create", { session: { id: "cloud-9" } }),
+				getSessionStart: answers("start", { state: "starting" }), deleteSession: answers("delete", {}), createGitHubProject: vi.fn(), listProjects: vi.fn(),
+			};
+			const state: MoveCloudRequest = {};
+			const error = await moveSession({
+				sessionId: "app-1", moveId: "m-1", target: { ...target, projectId: "" }, ...(several ? { repositories: true } : {}),
+				createProject: { kind: "token", repositoryKey: "github.com/acme/app", request: { displayName: "app", repositoryUrl: "https://github.com/acme/app", defaultBranch: "main" } },
+			}, {
+				source: daemon({ export: { ...exported, manifest: { ...manifest, ...(several ? { repositories } : {}) } }, transcript: { agentSessionId: "aid", transcriptGzip: btoa("gz") } }),
+				cloud: cp as unknown as MoveDeps["cloud"], wait, signal, cloudRequest: state,
+				uploadArtifacts: answers("artifacts", { importId: "imp-1", left: [] }), uploadTranscript: answers("upload-transcript", undefined),
+			}).catch((failure: unknown) => failure);
+			expect(error).toMatchObject({ code: MOVE_CANCELLED, rolledBack: false });
+			expect(calls.at(-1)).toBe(at);
+			expect((error as MoveError).pushed).toEqual(["project", "exit-agent"].includes(at) ? undefined : { ...pushed, ...(several ? { several: true } : {}) });
+			// The caller deletes it before the agent here starts again.
+			expect(state.cloudSessionId).toBe(["create", "start"].includes(at) ? "cloud-9" : undefined);
+		});
+	});
+
+	it("still learns which session Cloud made when the create answers after the cancel", async () => {
+		const abort = new AbortController();
+		const state: MoveCloudRequest = {};
+		const cp = cloud(async () => {
+			abort.abort();
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			return { session: { id: "cloud-late" } };
+		});
+		const source = fakeDaemon({ "/api/v1/sessions/{sessionId}/exit-agent": ok(), "/api/v1/sessions/{sessionId}/move/export": ok(exported) }, []);
+		const error = await moveSession({ sessionId: "app-1", moveId: "m-1", target }, { source, cloud: cp, signal: abort.signal, cloudRequest: state }).catch((failure: unknown) => failure);
+		expect(error).toMatchObject({ code: MOVE_CANCELLED });
+		expect(state.cloudSessionId).toBe("cloud-late");
+	});
+
+	it.each(["clone", "export", "poll", "artifacts", "import"])("to this computer asks for nothing more after %s, and undoes nothing itself", async (at) => {
+		const { signal, calls, answers, daemon } = cancelledAt(at);
+		const cp = {
+			exportSessionMove: answers("export", running), restartSessionAgent: answers("restart", {}), deleteSession: answers("delete", {}),
+			getSessionMoveExport: answers("poll", { manifest, handoffNote: "moved", moveId: "exp-1", artifacts: { files: [{ path: "a.png", size: 1 }], complete: true } }),
+		};
+		const onExported = vi.fn();
+		const onCloned = vi.fn();
+		const local = daemon({ clone: { projectId: "app" } }) as unknown as MoveHereDeps["daemon"];
+		const error = await moveSessionHere({
+			orgId: "org-1", cloudSessionId: "cloud-1", moveId: "m-1", cloudKeepsArtifacts: true, settings: { autoReview: false, terminateOnPrMerge: false, autoInjectReview: false, autoInjectCI: false },
+			clone: { remoteUrl: "https://github.com/acme/app", destinationParent: "~/ao/projects", repoKey: "github.com/acme/app" },
+		}, { daemon: local, cloud: cp as unknown as MoveHereDeps["cloud"], wait, signal, onExported, onCloned, downloadArtifacts: answers("artifacts", { files: [], left: [] }) }).catch((failure: unknown) => failure);
+		expect(error).toMatchObject({ code: MOVE_CANCELLED });
+		expect(calls.at(-1)).toBe(at);
+		// What the caller needs to undo it: the finished clone, and the export to cancel in Cloud.
+		expect(onCloned).toHaveBeenCalledWith("app");
+		expect(onExported.mock.calls).toEqual(["clone", "export"].includes(at) ? [] : [["exp-1"]]);
 	});
 });

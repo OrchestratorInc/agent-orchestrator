@@ -365,6 +365,7 @@ if (typeof window !== "undefined") {
 		cloudMove: {
 			uploadArtifacts: async () => ({ left: [] }),
 			downloadArtifacts: async () => ({ files: [], left: [] }),
+			cancelArtifacts: () => undefined,
 			onArtifactsProgress: () => () => undefined,
 		},
 		cloudArtifact: {
