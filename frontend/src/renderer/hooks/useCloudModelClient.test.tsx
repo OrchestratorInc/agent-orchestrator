@@ -1,40 +1,40 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { useCloudAgentCatalogOptions, useCloudModelCatalog, useWarmCloudModelCatalogs } from "./useCloudModelCatalog";
 import { useCloudCustomModels } from "./useCloudCustomModels";
+import { providerConnectionsKey } from "./useProviderConnections";
 
-const plane = vi.hoisted(() => ({ userId: "A", clients: new Map<string, unknown>() }));
-vi.mock("./useCloudCp", () => ({
-	useCloudCp: (_enabled: boolean, options?: { bindAccount?: boolean }) => {
-		const userId = plane.userId;
-		if (!options?.bindAccount) throw new Error("Unbound catalog request");
-		return { baseUrl: "https://one.test", userId, ready: true, client: plane.clients.get(userId) };
-	},
+const renderer = vi.hoisted(() => ({ userId: "A", baseUrl: "https://one.test" }));
+vi.mock("../lib/cloud-session", () => ({
+	useCloudSession: () => ({ status: "authenticated", session: { user: { id: renderer.userId } } }),
 }));
+vi.mock("./useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
+vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: renderer.baseUrl } }) }));
 vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org" } }) }));
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	renderer.userId = "A";
+});
+
+const providers = [{ id: "shared", provider: "codex", label: "default", validationState: "valid", updatedAt: "t" }];
+const catalog = (id: string) => ({ source: "worker", models: [{ id, displayName: id }] });
+const custom = (id: string) => ({ connections: [{ id }] });
+const reply = (data: unknown, status = 200) => ({ status, headers: {}, body: JSON.stringify(data) });
 
 it("binds catalog, picker, warm and custom reads to one desktop user through a same-plane A-B-A switch", async () => {
 	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const catalog = (id: string) => ({ source: "worker", models: [{ id, displayName: id }] });
-	const custom = (id: string) => ({ connections: [{ id }] });
 	const old = Promise.withResolvers<ReturnType<typeof catalog>>();
 	const oldCustom = Promise.withResolvers<ReturnType<typeof custom>>();
-	function client(id: string) {
-		const api = {
-			listUserProviderConnections: vi.fn().mockResolvedValue({
-				providerConnections: [{ id: "shared", provider: "codex", label: "default", validationState: "valid", updatedAt: "t" }],
-			}),
-			listUserAgentModels: vi.fn().mockResolvedValue(catalog(id)),
-			listCustomModelConnections: vi.fn().mockResolvedValue(custom(id)),
-		};
-		plane.clients.set(id, api);
-		return api;
-	}
-	const a = client("A");
-	const b = client("B");
-	a.listUserAgentModels.mockReturnValueOnce(old.promise);
-	a.listCustomModelConnections.mockReturnValueOnce(oldCustom.promise);
+	const list = vi.fn(async (id: string) => catalog(id)).mockReturnValueOnce(old.promise);
+	const connections = vi.fn(async (id: string) => custom(id)).mockReturnValueOnce(oldCustom.promise);
+	const request = vi.fn(async ({ path, account }: { path: string; account: string }) => {
+		if (path.endsWith("/me/providers")) return reply({ providerConnections: providers });
+		if (path.endsWith("/custom-model-connections")) return reply(await connections(account));
+		return reply(await list(account));
+	});
+	vi.stubGlobal("aoBridge", { cloudCp: { request } });
 	const page = renderHook(() => {
 		useWarmCloudModelCatalogs();
 		const single = useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true });
@@ -42,11 +42,11 @@ it("binds catalog, picker, warm and custom reads to one desktop user through a s
 		const endpoints = useCloudCustomModels("org");
 		return [single.catalog?.models[0]?.id, picker.data?.models[0]?.id, endpoints.data?.connections[0]?.id];
 	}, { wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider> });
-	await waitFor(() => expect(a.listUserAgentModels).toHaveBeenCalledTimes(1));
-	plane.userId = "B";
+	await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+	renderer.userId = "B";
 	page.rerender();
 	await waitFor(() => expect(page.result.current).toEqual(["B", "B", "B"]));
-	plane.userId = "A";
+	renderer.userId = "A";
 	page.rerender();
 	await waitFor(() => expect(page.result.current).toEqual(["A", "A", "A"]));
 	await act(async () => {
@@ -55,10 +55,34 @@ it("binds catalog, picker, warm and custom reads to one desktop user through a s
 		await Promise.all([old.promise, oldCustom.promise]);
 	});
 	expect(page.result.current).toEqual(["A", "A", "A"]);
-	expect(a.listUserAgentModels).toHaveBeenCalledTimes(2);
-	expect(b.listUserAgentModels).toHaveBeenCalledTimes(1);
-	expect(a.listUserProviderConnections).toHaveBeenCalledTimes(1);
-	expect(b.listUserProviderConnections).toHaveBeenCalledTimes(1);
+	expect(list.mock.calls).toEqual([["A"], ["B"], ["A"]]);
+	expect(connections.mock.calls).toEqual([["A"], ["B"], ["A"]]);
+	expect(request.mock.calls.filter(([input]) => input.path.endsWith("/me/providers")).map(([input]) => input.account)).toEqual(["A", "B"]);
+	page.unmount();
+	cache.clear();
+});
+
+it.each([
+	{ surface: "catalog", useList: () => useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }).catalog },
+	{ surface: "picker", useList: () => useQuery(useCloudAgentCatalogOptions("org")("codex")!).data },
+])("rejects a $surface read for A after main switches to B ahead of the renderer", async ({ useList }) => {
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	cache.setQueryData(providerConnectionsKey(renderer.baseUrl, "A"), providers, { updatedAt: 1 });
+	const request = vi.fn(async ({ path, account }: { path: string; account?: string }) => {
+		if (account === "A") return reply({ code: "account_changed" }, 409);
+		return reply(path.endsWith("/me/providers") ? { providerConnections: providers } : catalog("B"));
+	});
+	vi.stubGlobal("aoBridge", { cloudCp: { request } });
+	const page = renderHook(() => useList()?.models[0]?.id, {
+		wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(cache.isFetching()).toBe(0));
+	expect(request.mock.calls.map(([input]) => input.account)).toEqual(["A", "A"]);
+	expect(page.result.current).toBeUndefined();
+	renderer.userId = "B";
+	page.rerender();
+	await waitFor(() => expect(page.result.current).toBe("B"));
+	expect(request.mock.calls.map(([input]) => input.account)).toEqual(["A", "A", "B", "B"]);
 	page.unmount();
 	cache.clear();
 });
