@@ -361,7 +361,21 @@ function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGr
 	// their own first item, so loading still older rows above them changes
 	// nothing in them.
 	const ends = cutAt === undefined;
-	const starts = group.items.flatMap((item, index) => isHumanSteer(item) ? [index] : []);
+	const starts: number[] = [];
+	let segmentHasWork = false;
+	for (let index = 0; index < group.items.length; index += 1) {
+		const item = group.items[index];
+		if (isHumanSteer(item)) {
+			if (index === 0 || segmentHasWork) {
+				starts.push(index);
+				segmentHasWork = false;
+			}
+			continue;
+		}
+		if (!isHumanItem(item) && !(item.kind === "message" && item.role === "assistant" && item.text.trim() === "")) {
+			segmentHasWork = true;
+		}
+	}
 	if (starts.length === 0) {
 		return [ends
 			? { ...group, endsTurn: true, sourceTurn: turn }
