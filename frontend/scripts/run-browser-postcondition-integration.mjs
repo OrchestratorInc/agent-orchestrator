@@ -112,6 +112,7 @@ try {
 		await mkdir(tempNodeModules, { recursive: true });
 		const searchRoots = [
 			...(resolvedEngine.nodeModulesDir ? [resolvedEngine.nodeModulesDir] : []),
+			path.resolve(resolvedEngine.root, "..", ".."),
 			path.join(frontendRoot, "node_modules"),
 		];
 		for (const pkg of ["quickjs-emscripten-core", "@jitl"]) {

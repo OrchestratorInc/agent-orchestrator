@@ -179,6 +179,11 @@ async function run(): Promise<void> {
 				<div id="status">ready</div>`);
 			return;
 		}
+		if (request.url === "/repl-limits") {
+			response.writeHead(200, { "content-type": "text/plain" });
+			response.end(`cookie:${request.headers.cookie ?? "none"}`);
+			return;
+		}
 		if (request.url === "/repl-shop") {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 			response.end(`<!doctype html><title>REPL shop fixture</title>
@@ -986,8 +991,11 @@ async function run(): Promise<void> {
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
 		}
 
-		// Real @orchestratorinc/browser-engine@0.5.6 REPL E2E: dialog guard (#al/#cf),
+		// Real @orchestratorinc/browser-engine REPL E2E: dialog guard (#al/#cf),
 		// page.on("dialog"), background-tab cross-origin goto+click, and tab-zoom.ts.
+		if (process.env.AO_REQUIRE_PRIVATE_BROWSER_ENGINE === "1") {
+			assert.ok(isBrowserEngineAvailable(), "the private browser engine is required, but this run uses the stub");
+		}
 		if (isBrowserEngineAvailable()) {
 			const replRuntime = new PanelBrowserRuntime();
 			const replHost = createBrowserViewHost({
@@ -1086,7 +1094,7 @@ async function run(): Promise<void> {
 				assert.match(dialogGuardOut.alErr, /BROWSER_DIALOG_OPEN|dialog/i);
 				assert.match(dialogGuardOut.cfErr, /BROWSER_DIALOG_OPEN|dialog/i);
 				assert.equal(dialogGuardOut.confirmedAfterDismiss, false);
-				process.stdout.write("REPL 0.5.6 dialog guard (#al/#cf) + handleDialog recovery passed\n");
+				process.stdout.write("REPL dialog guard (#al/#cf) + handleDialog recovery passed\n");
 
 				// 2. page.on("dialog") auto-handling with zero host workarounds.
 				const onDialogRes = (await replHost.execute(replSessionId, "run", {
@@ -1114,7 +1122,7 @@ async function run(): Promise<void> {
 				assert.deepEqual(onDialogOut.seen, ["alert:hi", "confirm:sure?"]);
 				assert.deepEqual(onDialogOut.state, { alertDone: true, confirmed: true });
 				assert.deepEqual(nativeDialogs, [], "agent-tab dialogs must not open a native Electron box");
-				process.stdout.write("REPL 0.5.6 page.on('dialog') auto-handling passed (0 native dialog boxes)\n");
+				process.stdout.write("REPL page.on('dialog') auto-handling passed (0 native dialog boxes)\n");
 
 				// 3. Background tab cross-origin goto + click while user tab t1 stays in front.
 				const bgRes = (await replHost.execute(replSessionId, "run", {
@@ -1131,7 +1139,7 @@ async function run(): Promise<void> {
 				const bgOut = JSON.parse(bgRes.output.trim()) as { text: string };
 				assert.equal(bgOut.text, "Third changed");
 				assert.equal(userContents.getURL(), userUrl, "user tab t1 must stay untouched");
-				process.stdout.write("REPL 0.5.6 background tab cross-origin goto + click passed\n");
+				process.stdout.write("REPL background tab cross-origin goto + click passed\n");
 
 				// 4. Agent-tab desktop-fit zoom (tab-zoom.ts):
 				//    - Borrowed user tab t1 stays 1.0x in 640px narrow panel.
@@ -1216,7 +1224,7 @@ async function run(): Promise<void> {
 					Math.abs(agentContents.getZoomFactor() - 1.25) < 0.02,
 					`user-override zoom must survive resize, got ${agentContents.getZoomFactor()}`,
 				);
-				process.stdout.write("REPL 0.5.6 agent-tab desktop-fit zoom integration passed\n");
+				process.stdout.write("REPL agent-tab desktop-fit zoom integration passed\n");
 
 				// 5. display() downscaling through the host nativeImage resizer, and
 				//    engine-confined artifact writes via the per-run artifactDir.
@@ -1261,7 +1269,7 @@ async function run(): Promise<void> {
 						Math.abs((image.height ?? 0) - Math.round(vh * scale)) <= 1,
 					`display() image must be normalized to CSS viewport ${vw}x${vh}, got ${image.width}x${image.height}`,
 				);
-				process.stdout.write("REPL 0.5.6 display() scaling + artifactDir confinement passed\n");
+				process.stdout.write("REPL display() scaling + artifactDir confinement passed\n");
 
 				await replHost.execute(replSessionId, "__destroy-session");
 			} finally {
@@ -1286,8 +1294,80 @@ async function run(): Promise<void> {
 				})) as { ok: boolean; output: string };
 				assert.equal(res.ok, true, `unprompted clicks failed: ${JSON.stringify(res)}`);
 				assert.equal(res.output.trim(), "1 1");
-				process.stdout.write("REPL 0.5.6 payment and canvas clicks run without a prompt passed\n");
+				process.stdout.write("REPL payment and canvas clicks run without a prompt passed\n");
 				await clickHost.execute("repl-e2e-clicks", "__destroy-session");
+
+				// 7. A script cannot hold the queue, outlive Stop, or read other sites' cookies.
+				const limitsUrl = `http://127.0.0.1:${address.port}/repl-limits`;
+				type LimitsResult = { ok: boolean; output: string; error?: { code?: string } };
+				const runLimits = (code: string, timeoutMs = 10_000, signal?: AbortSignal) =>
+					clickHost.execute("repl-e2e-limits", "run", { code, timeoutMs }, signal) as Promise<LimitsResult>;
+				const limitsOpen = await runLimits(`await openTab(${JSON.stringify(limitsUrl)});`);
+				assert.equal(limitsOpen.ok, true, `openTab failed: ${JSON.stringify(limitsOpen)}`);
+				const limitsContents = [...browserViews.values()]
+					.map((v) => v.webContents)
+					.find((wc) => Boolean(wc) && !wc.isDestroyed() && wc.getURL() === limitsUrl);
+				assert.ok(limitsContents, "limits tab WebContents must exist");
+
+				const [busy, afterBusy] = await Promise.all([
+					runLimits("while (true) {}", 500),
+					runLimits('console.log("next ran")'),
+				]);
+				assert.equal(busy.ok, false);
+				assert.equal(busy.error?.code, "REPL_TIMEOUT", JSON.stringify(busy));
+				assert.equal(afterBusy.output.trim(), "next ran", JSON.stringify(afterBusy));
+				process.stdout.write("REPL busy loop times out and frees the queue passed\n");
+
+				const stop = new AbortController();
+				const stopped = runLimits(
+					"while (true) await page.evaluate(() => { window.ticks = (window.ticks || 0) + 1; });",
+					30_000,
+					stop.signal,
+				);
+				const afterStop = runLimits(`
+					const read = () => page.evaluate(() => window.ticks);
+					const before = await read();
+					await sleep(300);
+					console.log(before > 0 && before === await read());
+				`);
+				const tickDeadline = Date.now() + 10_000;
+				while (!(await limitsContents.executeJavaScript("window.ticks > 0"))) {
+					assert.ok(Date.now() < tickDeadline, "script never started ticking");
+					await new Promise((resolve) => setTimeout(resolve, 20));
+				}
+				stop.abort();
+				const stoppedRes = await stopped;
+				assert.equal(stoppedRes.ok, false);
+				assert.equal(stoppedRes.error?.code, "BROWSER_COMMAND_CANCELED", JSON.stringify(stoppedRes));
+				const afterStopRes = await afterStop;
+				assert.equal(afterStopRes.output.trim(), "true", `script kept running after Stop: ${JSON.stringify(afterStopRes)}`);
+				process.stdout.write("REPL Stop ends a running script and frees the queue passed\n");
+
+				const foreignUrl = "https://bank.example/";
+				const nonLocalUrl = `http://0.0.0.0:${address.port}/repl-limits`;
+				for (const [url, value] of [[limitsUrl, "local"], [foreignUrl, "foreign"], [nonLocalUrl, "foreign"]] as const) {
+					await limitsContents.session.cookies.set({ url, name: "sid", value });
+					assert.equal((await limitsContents.session.cookies.get({ url })).length, 1);
+				}
+				const cookiesRes = await runLimits(`
+					console.log((await page.cookies()).map((cookie) => cookie.value).join());
+					await page.cookies(${JSON.stringify(foreignUrl)});
+				`);
+				assert.equal(cookiesRes.ok, false);
+				assert.equal(cookiesRes.error?.code, "COOKIE_ACCESS_DENIED", JSON.stringify(cookiesRes));
+				assert.equal(cookiesRes.output.trim(), "local");
+				process.stdout.write("REPL cookies() for another origin is denied passed\n");
+
+				// Local addresses stay reachable by design, so agents can test local apps.
+				const fetchRes = await runLimits(`
+					for (const url of ${JSON.stringify([limitsUrl, nonLocalUrl])}) {
+						const response = await fetch(url);
+						console.log(response.status, await response.text());
+					}
+				`);
+				assert.equal(fetchRes.output.trim(), "200 cookie:sid=local\n200 cookie:none", JSON.stringify(fetchRes));
+				process.stdout.write("REPL fetch() reaches 127.0.0.1 and sends no cookies to a non-local host passed\n");
+				await clickHost.execute("repl-e2e-limits", "__destroy-session");
 			} finally {
 				clickHost.destroyAll();
 				await clickHost.dispose();
