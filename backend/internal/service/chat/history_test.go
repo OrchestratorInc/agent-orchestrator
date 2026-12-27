@@ -143,7 +143,20 @@ func completeTurn(t *testing.T, h *harness, text, providerTurn string) string {
 			TurnState: domain.TurnStateCompleted,
 		},
 	)
+	awaitTurnSettled(t, h, turn.ID)
 	return turn.ID
+}
+
+func awaitTurnSettled(t *testing.T, h *harness, turnID string) {
+	t.Helper()
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		for _, turn := range s.Turns {
+			if turn.ID == turnID {
+				return turn.State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+			}
+		}
+		return false
+	})
 }
 
 func requireMessageTexts(t *testing.T, messages []domain.ConversationMessage, want []string) {
