@@ -467,12 +467,12 @@ func (c *commandContext) retryWhileCode(ctx context.Context, codes []string, sen
 		err := send()
 		var responseErr apiResponseError
 		if !errors.As(err, &responseErr) || !slices.Contains(codes, responseErr.ErrorBody.Code) ||
-			!time.Now().Add(switchSendRetryInterval).Before(deadline) {
+			ctx.Err() != nil || !time.Now().Add(switchSendRetryInterval).Before(deadline) {
 			return err
 		}
 		c.deps.Sleep(switchSendRetryInterval)
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if cancelled := ctx.Err(); cancelled != nil {
+			return fmt.Errorf("%w (retry cancelled: %w)", err, cancelled)
 		}
 		if !time.Now().Before(deadline) {
 			return err

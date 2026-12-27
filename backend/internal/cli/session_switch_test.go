@@ -2,7 +2,10 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -595,6 +598,44 @@ func TestSessionSwitchHostOfflineBeforeWrite(t *testing.T) {
 			if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Outcome != tc.outcome || result.MessageSent || !strings.Contains(result.Error, "offline") ||
 				tc.outcome == "switched" && (result.MessageDelivery != "not_sent" || !strings.Contains(result.Error, "message was not sent")) {
 				t.Fatalf("out=%s err=%v", out, err)
+			}
+		})
+	}
+}
+
+func TestSwitchDeliveryCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		code, delivery string
+	}{{"SESSION_COMPOSER_BUSY", "not_sent"}, {"CHAT_INTERFACE_TRANSITION", "not_sent"}, {"", "unconfirmed"}} {
+		t.Run(cmp.Or(tc.code, "in flight"), func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			if err := runfile.Write(cfg.runFile, runfile.Info{PID: 1, Port: 1234, StartedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			attempts, sleeps := 0, 0
+			deps := fakeClockDeps()
+			deps.Sleep = func(time.Duration) { sleeps++; cancel() }
+			deps.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/api/v1/sessions/demo-1/send" {
+					return jsonResponse(http.StatusNotFound, ""), nil
+				}
+				attempts++
+				if tc.code == "" {
+					cancel()
+					return nil, ctx.Err()
+				}
+				return jsonResponse(http.StatusConflict, `{"code":"`+tc.code+`","message":"busy","requestId":"r1"}`), nil
+			})}
+			c := &commandContext{deps: deps.withDefaults()}
+			result, err := c.finishSwitch(ctx, io.Discard, sessionSwitchResult{SessionID: "demo-1", Outcome: "switched"}, "continue")
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err=%v", err)
+			}
+			result.recordError(err)
+			if attempts != 1 || sleeps > 1 || result.Outcome != "switched" || result.MessageSent || result.MessageDelivery != tc.delivery || result.Code != tc.code || tc.code != "" && result.RequestID != "r1" {
+				t.Fatalf("attempts=%d sleeps=%d result=%+v", attempts, sleeps, result)
 			}
 		})
 	}
