@@ -782,6 +782,8 @@ export interface SystemEventDetail {
 	revision?: number;
 	/** steer: the user's own words, delivered into a turn already running. */
 	origin?: string;
+	/** steer: user-written content AO delivered as automation. */
+	authoredByUser?: boolean;
 	/** steer: source session metadata for an AO automation steer. */
 	senderSessionId?: string;
 	senderProjectId?: string;

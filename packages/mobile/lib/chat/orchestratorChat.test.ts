@@ -302,6 +302,8 @@ describe("a wake's reply tags", () => {
 		expect(shown([wake(), ask(open), asked, said("Should I merge now?")])).toEqual([asked.id]);
 		expect(shown([wake(), ask(open), asked, said("[now] The docs PR is merged."), told])).toEqual([asked.id, told.id]);
 		expect(shown([wake(), ask(open), asked, activity("system", { event: "steer", text: "Status?" }, "t"), said("All green.")])).toContain("All green.");
+		const shared = activity("system", { event: "steer", origin: "automation", authoredByUser: true, senderDisplayName: "QA", text: "Fix this" }, "t");
+		expect(shown([wake(), ask(open), asked, shared, said("Fixed.")])).toContain("Fixed.");
 	});
 });
 

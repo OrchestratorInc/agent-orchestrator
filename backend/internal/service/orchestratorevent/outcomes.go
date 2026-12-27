@@ -588,11 +588,7 @@ func (o *Outcomes) userActive(_ context.Context, wake openWake, now time.Time) b
 // sendTell shows the tell in the chat on the wake's turn, then notifies the user if they want it. Both are keyed by
 // the wake, so retrying after an error repeats neither.
 func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) error {
-	text, detail := domain.SplitTell(message)
-	if len(wake.RoutineResults) > 0 {
-		detail = strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n")
-		detail = strings.TrimSpace(detail)
-	}
+	text, detail := tellParts(wake, message)
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
 			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, TurnID: wake.TurnID,
@@ -600,10 +596,20 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 			return errors.Errorf("show tell in chat: %w", err)
 		}
 	}
+	return o.notifyTell(ctx, wake, message)
+}
+
+// tellParts splits a tell into its headline and the rest, with the routine results the wake passes on.
+func tellParts(wake openWake, message string) (text, detail string) {
+	text, detail = domain.SplitTell(message)
+	return text, strings.TrimSpace(strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n"))
+}
+
+func (o *Outcomes) notifyTell(ctx context.Context, wake openWake, message string) error {
 	if o.d.Notify == nil {
 		return nil
 	}
-	intent, notify, err := o.tellNotification(ctx, wake, message, text, detail)
+	intent, notify, err := o.tellNotification(ctx, wake, message)
 	if err != nil || !notify {
 		return err
 	}
@@ -613,7 +619,7 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 // tellNotification is the notification a tell sends, if the user wants one: when a worker needs them and the
 // orchestrator gave no answer, or when it passes on a routine's result. Any other tell, questions included, only
 // shows in the chat; a question that blocks work is a question card, which raises needs input.
-func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message, text, detail string) (ports.NotificationIntent, bool, error) {
+func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message string) (ports.NotificationIntent, bool, error) {
 	wants := domain.DefaultOrchestratorNotifications()
 	if o.d.Notifications != nil {
 		wants = o.d.Notifications(ctx)
@@ -634,6 +640,7 @@ func (o *Outcomes) tellNotification(ctx context.Context, wake openWake, message,
 	if wake.NeedsUser {
 		return ports.OrchestratorQuestion(wake.SessionID, wake.ProjectID, name, message, key), true, nil
 	}
+	text, detail := tellParts(wake, message)
 	return ports.NotificationIntent{
 		Type: domain.NotificationOrchestratorMessage, SessionID: wake.SessionID, ProjectID: wake.ProjectID, SourceKey: key,
 		Title: name + " · " + cmp.Or(strings.Join(wake.Routines, ", "), "Routine"),
@@ -1381,6 +1388,10 @@ func (o *Outcomes) endUserWake(ctx context.Context, w openWake, reply string, hi
 	res := wakeResult{Outcome: domain.WakeOutcomeReply, Reason: "the user's message joined it", Message: reply, DowngradedBy: domain.WakeDowngradeNone}
 	if hidden || !w.answeredUser || len(w.RoutineResults) > 0 {
 		if err := o.sendTell(ctx, w, reply); err != nil {
+			return res, err
+		}
+	} else if w.NeedsUser {
+		if err := o.notifyTell(ctx, w, reply); err != nil {
 			return res, err
 		}
 	}

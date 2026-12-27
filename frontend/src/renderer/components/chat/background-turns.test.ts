@@ -134,5 +134,7 @@ describe("a wake's reply tags", () => {
 		expect(shown([lead("wake"), unanswered, card, say("r", 4, "[now] The docs PR is merged."), told("The docs PR is merged.")])).toEqual(["wake-lead", "ask", "card", "told"]);
 		const steer = act("steer", 3.5, { summary: "Status?", detail: { event: "steer", origin: "human", text: "Status?" } });
 		expect(shown([lead("wake"), unanswered, card, steer, say("r", 4, "All green.")])).toContain("All green.");
+		const annotation = act("steer", 3.5, { summary: "Fix this", detail: { event: "steer", origin: "automation", authoredByUser: true, text: "Fix this" } });
+		expect(shown([lead("wake"), unanswered, card, annotation, say("r", 4, "Fixed.")])).toContain("Fixed.");
 	});
 });

@@ -64,7 +64,8 @@ function withoutTag(item: ConversationItem): ConversationItem {
 
 /** Leaves out what a wake wrote after a question card the user had not answered. The daemon tells what is new in it. */
 function withoutRepeatedQuestion(items: readonly ConversationItem[]): readonly ConversationItem[] {
-	const asked = items.some(isHumanSteer) ? undefined : openQuestionAt(items);
+	const joined = items.some((item) => (item.kind === "activity" && isSteer(item) && item.detail?.authoredByUser) || isHumanSteer(item));
+	const asked = joined ? undefined : openQuestionAt(items);
 	return asked === undefined ? items : items.filter((item) => item.sequence < asked || !isSpoken(item));
 }
 

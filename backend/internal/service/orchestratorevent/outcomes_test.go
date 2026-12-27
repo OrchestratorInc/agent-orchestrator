@@ -455,7 +455,8 @@ func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 		if on && (len(digest) != 1 || digest[0] != "A merged the schema change." || res.Outcome != domain.WakeOutcomeDigest) {
 			t.Fatalf("digest on: pending %v result %+v, want the line without its marker", digest, res)
 		}
-		if told := len(r.notes) == 1 && r.notes[0].Text == "A merged the schema change."; told == on || len(r.alerts) != 0 {
+		told := len(r.notes) == 1 && r.notes[0].Text == "A merged the schema change."
+		if on && len(r.notes) != 0 || !on && !told || len(r.alerts) != 0 {
 			t.Fatalf("digest on=%v: chat %+v alerts %+v, want it told only while there is no digest to keep it", on, r.notes, r.alerts)
 		}
 		if !on && len(digest) != 0 {
@@ -1200,14 +1201,16 @@ func TestAReportReroutedFromAnExitedParentIsATrackedWake(t *testing.T) {
 // The chat already shows what a wake said once the user's message joined it, so only what it hides is told.
 func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
 	for name, tc := range map[string]struct {
-		reply string
-		said  []string
-		told  string
+		reply    string
+		said     []string
+		told     string
+		notified int
 	}{
-		"answered":                 {"All green.", []string{"All green."}, ""},
-		"answered, wake digested":  {"[digest] Merged #12.", []string{"All green.", "[digest] Merged #12."}, ""},
-		"answer marked for digest": {"[digest] All green.", []string{"[digest] All green."}, "All green."},
-		"question marked digest":   {"[digest] Merge #12?", []string{"All green.", "[digest] Merge #12?"}, "Merge #12?"},
+		"answered":                 {"All green.", []string{"All green."}, "", 0},
+		"answered, wake digested":  {"[digest] Merged #12.", []string{"All green.", "[digest] Merged #12."}, "", 0},
+		"answer marked for digest": {"[digest] All green.", []string{"[digest] All green."}, "All green.", 0},
+		"question marked digest":   {"[digest] Merge #12?", []string{"All green.", "[digest] Merge #12?"}, "Merge #12?", 0},
+		"question tagged ask":      {"[ask] Merge #12?", []string{"[ask] Merge #12?"}, "", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newOutcomeRig(t)
@@ -1223,8 +1226,8 @@ func TestWakeTheUserJoinedTellsOnlyWhatTheChatHides(t *testing.T) {
 			for _, note := range r.notes {
 				told += note.Text
 			}
-			if told != tc.told || len(r.o.open) != 0 {
-				t.Fatalf("told %q, open %+v; want %q and the wake ended", told, r.o.open, tc.told)
+			if told != tc.told || len(r.alerts) != tc.notified || len(r.o.open) != 0 {
+				t.Fatalf("told %q, alerts %+v, open %+v; want %q, %d alerts and the wake ended", told, r.alerts, r.o.open, tc.told, tc.notified)
 			}
 		})
 	}

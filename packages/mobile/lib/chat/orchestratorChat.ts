@@ -243,7 +243,7 @@ export function orchestratorV2Items(items: readonly ConversationItem[], turns: r
 		if (at !== undefined) asked.set(item.turnId!, Math.max(at, asked.get(item.turnId!) ?? -1));
 	}
 	for (const item of recorded) {
-		if (item.turnId && isHumanSteer(item)) asked.delete(item.turnId);
+		if (item.turnId && (isHumanSteer(item) || (item.kind === "activity" && item.detail?.event === "steer" && item.detail.authoredByUser))) asked.delete(item.turnId);
 	}
 	for (const item of items) {
 		if (!item.turnId) continue;

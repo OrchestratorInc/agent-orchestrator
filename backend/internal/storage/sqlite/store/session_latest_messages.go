@@ -13,9 +13,10 @@ const digestLeadSQL = `lower(substr(ltrim(m.text, char(32, 9, 10, 11, 12, 13, 16
 
 // hiddenV2ReplySQL is whether message m is a reply an Orchestrator V2 chat
 // hides: one that opens with the digest or silent tag (inside any Markdown marks), or
-// is still streaming the start of it, or
+// is still streaming the start of any tag, or
 // one whose turn was opened by Orchestrator's own prompt, holds nothing of the
-// user's, and did not fail on their account. What such a turn has for the user
+// user's, and did not fail on their account, or that follows a question card
+// such a turn left unanswered. What such a turn has for the user
 // arrives as an orchestrator_message activity. The chat views apply the same
 // rule (shownWakeItems on the desktop, orchestratorV2Items on the phone). Text
 // from a stretch the chat spent in Orchestrator V1 is never hidden, nor is any
@@ -23,18 +24,21 @@ const digestLeadSQL = `lower(substr(ltrim(m.text, char(32, 9, 10, 11, 12, 13, 16
 const hiddenV2ReplySQL = `(
   COALESCE((SELECT s.orchestrator_mode = 'v2' FROM app_settings s WHERE s.id = 1), 0)
   AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
-  OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND ` + digestLeadSQL + ` IN (substr('[digest]', 1, length(` + digestLeadSQL + `)), substr('[silent]', 1, length(` + digestLeadSQL + `))))
+  OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND EXISTS (SELECT 1 FROM (VALUES ('[now]'), ('[ask]'), ('[digest]'), ('[silent]')) WHERE substr(column1, 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `))
   OR (COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
       AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
     FROM conversation_messages l WHERE l.turn_id = m.turn_id AND l.role = 'user'
     ORDER BY l.sequence LIMIT 1), 0)
   AND NOT EXISTS (SELECT 1 FROM conversation_messages y WHERE y.turn_id = m.turn_id AND y.role = 'user'
     AND (y.origin = 'human' OR y.authored_by_user = 1))
-  AND NOT EXISTS (SELECT 1 FROM conversation_activities y WHERE y.turn_id = m.turn_id AND (
-    y.kind IN ('approval', 'user_input')
-    OR (y.kind = 'system' AND y.detail_json LIKE '%"event":"steer"%' AND y.detail_json NOT LIKE '%"senderSessionId":%')))
-  AND NOT EXISTS (SELECT 1 FROM conversation_turns f WHERE f.id = m.turn_id AND f.state = 'failed'
-    AND (f.failure_code = 'auth_required' OR f.usage_limit_resets_at IS NOT NULL))))
+  AND NOT EXISTS (SELECT 1 FROM conversation_activities y WHERE y.turn_id = m.turn_id
+    AND y.kind = 'system' AND y.detail_json LIKE '%"event":"steer"%' AND y.detail_json NOT LIKE '%"senderSessionId":%')
+  AND (EXISTS (SELECT 1 FROM conversation_activities q WHERE q.turn_id = m.turn_id AND q.sequence < m.sequence AND (
+      (q.kind = 'user_input' AND q.status = 'pending')
+      OR (q.kind = 'mcp_tool' AND q.summary LIKE '%ask_user%' AND q.detail_json LIKE '%The user has not answered yet.%')))
+    OR (NOT EXISTS (SELECT 1 FROM conversation_activities y WHERE y.turn_id = m.turn_id AND y.kind IN ('approval', 'user_input'))
+    AND NOT EXISTS (SELECT 1 FROM conversation_turns f WHERE f.id = m.turn_id AND f.state = 'failed'
+      AND (f.failure_code = 'auth_required' OR f.usage_limit_resets_at IS NOT NULL))))))
   AND NOT COALESCE(
     (SELECT k.provider_item_id LIKE 'ao-orchestrator-v2%' FROM conversation_activities k
       WHERE k.conversation_id = c.id AND k.provider_item_id <> '' AND +k.sequence > m.sequence
