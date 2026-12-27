@@ -2654,14 +2654,15 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
+	const workingPastQuestion = turn?.state === "running" && stablePendingUserInput?.detail?.inputAsync === true;
 	const requestAnnouncement = useMemo(
 		() =>
 			stablePendingApproval
 				? approvalAnnouncement(stablePendingApproval)
-				: stablePendingUserInput
+				: stablePendingUserInput && !workingPastQuestion
 					? questionAnnouncement(stablePendingUserInput, snapshot.harness)
 					: undefined,
-		[snapshot.harness, stablePendingApproval, stablePendingUserInput],
+		[snapshot.harness, stablePendingApproval, stablePendingUserInput, workingPastQuestion],
 	);
 	const canSteerQueuedMessage =
 		Boolean(onPromoteQueuedTurn) && can(snapshot, "steer") && !steerUnsupported && turn?.state === "running" && !stoppingTurn;
