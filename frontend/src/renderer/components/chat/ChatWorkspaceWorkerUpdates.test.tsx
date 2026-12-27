@@ -630,6 +630,40 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByTestId("worker-reports")).toHaveTextContent("1 needs you");
 	});
 
+	it("draws reports queued during a turn where each arrived, and the reply to them where that happened", () => {
+		const items: ConversationItem[] = [
+			{ kind: "message", id: "ask", turnId: "t1", sequence: 10, revision: 0, role: "user", origin: "human", streaming: false, createdAt: at(1), text: "Audit the repo." },
+			{ ...command("t1", 1, "ls"), id: "first", sequence: 11 },
+			{ ...report("t2", 2, "[done] [Review](ao://sessions/proj/proj-9)\nTwo bugs."), id: "r1", sequence: 15 },
+			{ ...command("t1", 3, "git log"), id: "second", sequence: 20 },
+			{ ...report("t3", 3, "[needs_input] [Docs](ao://sessions/proj/proj-10)\nWhich page?"), id: "r2", sequence: 21 },
+			{ ...command("t1", 3, "npm ls"), id: "third", sequence: 22 },
+			{ ...reply("t1", 4, "Audit finished."), sequence: 24 },
+			{ ...reply("t2", 5, "Both bugs are logged. Which docs page?"), sequence: 30 },
+		];
+		const turn = (id: string, startedAt: string, completedAt: string) => ({ id, state: "completed" as const, providerTurnId: `provider-${id}`, requestedAt: startedAt, startedAt, completedAt });
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<TooltipProvider>
+					<ChatWorkspace
+						snapshot={{ ...chatFixtureEmpty, latestSequence: 30, items, turns: [turn("t1", at(1), at(4)), turn("t2", at(5), at(5)), turn("t3", at(5), at(5))], batchedDeliveries: [{ turnId: "t3", deliveredWithTurnId: "t2" }] }}
+						sessionRole="orchestrator"
+						onRollback={vi.fn()}
+					/>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+
+		const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+		const [done, needsYou] = screen.getAllByRole("button", { name: /^1 Agent Report/ });
+		const worked = screen.getAllByRole("button", { name: /^Worked for/ });
+		expect(follows(worked[0]!, done!)).toBe(true);
+		expect(follows(done!, worked[1]!)).toBe(true);
+		expect(follows(worked[1]!, needsYou!)).toBe(true);
+		expect(follows(needsYou!, screen.getByText("Audit finished."))).toBe(true);
+		expect(follows(screen.getByText("Audit finished."), screen.getByText(/Both bugs are logged/))).toBe(true);
+	});
+
 	it("draws one logo per sender on the reports line", () => {
 		const entries = [1, 2, 3, 4].map((n) => `[done] [Menus](ao://sessions/proj/proj-285)\nStep ${n}.`).join("\n\n");
 		renderOrchestrator([report("t1", 1, entries), reply("t1", 2, "Which one first?")]);

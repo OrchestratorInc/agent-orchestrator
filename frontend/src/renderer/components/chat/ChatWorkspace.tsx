@@ -255,6 +255,7 @@ import {
 	type BatchedReports,
 	placeBatchedReports,
 	ReportsLine,
+	SubagentSessionsContext,
 	type WorkerUpdate,
 	type WorkerUpdateIndex,
 	WorkerUpdateRows,
@@ -7940,6 +7941,7 @@ export function Timeline({
 							>
 								{group.key === findGapGroupKey ? <div role="note" className="py-3 text-center text-caption text-muted-foreground">{t("chat.find.gap")}</div> : null}
 								<WorkerUpdateIndexContext.Provider value={workerUpdateIndex}>
+								<SubagentSessionsContext.Provider value={subagentSessions}>
 								<EndedSpawnsContext.Provider value={endedSpawns}>
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
@@ -7956,6 +7958,7 @@ export function Timeline({
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>
 								</EndedSpawnsContext.Provider>
+								</SubagentSessionsContext.Provider>
 								</WorkerUpdateIndexContext.Provider>
 							</div>
 						);
@@ -9875,6 +9878,8 @@ type TimelineGroup = {
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
 	splitBySteer?: boolean;
+	/** A report that came in while another turn ran, drawn where it arrived. */
+	arrivedMidTurn?: true;
 };
 
 type GroupSubagents = {
@@ -10630,9 +10635,11 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	}
 
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
-	const beside = turnsBeside(groups, byTurn);
-	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds));
-	if (!conversation) return inDrawOrder(split, groups, byTurn);
+	const { placed, hosts, waiting } = reportsWhereTheyArrived(groups);
+	const beside = turnsBeside(placed, byTurn);
+	for (const [host, reports] of hosts) beside.set(host, [...(beside.get(host) ?? []), ...reports].sort((a, b) => a.anchor - b.anchor));
+	const split = [...placed.flatMap((group) => splitTurn(group, beside.get(group) ?? [], conversation?.stepIds)), ...waiting];
+	if (!conversation) return inDrawOrder(split, placed, byTurn);
 	const segments = split.map((segment) => withSubagentSteps(segment, conversation));
 	const childChanges = childTurnChanges(segments, conversation);
 	const parts = segments.flatMap((segment): TimelineGroup[] => {
@@ -10661,7 +10668,43 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		// simply complete keeps how it ended: a failure must not vanish with its steps.
 		return own || merged.live || (merged.outcome !== undefined && merged.outcome.state !== "completed") ? [merged] : [];
 	});
-	return inDrawOrder(parts, groups, byTurn);
+	return inDrawOrder(parts, placed, byTurn);
+}
+
+/** A report queued during another turn cuts that turn where it arrived; the reply to it stays where it happened. */
+function reportsWhereTheyArrived(groups: readonly TimelineGroup[]): { placed: TimelineGroup[]; hosts: Map<TimelineGroup, TimelineGroup[]>; waiting: TimelineGroup[] } {
+	const isReport = (item: ConversationItem) => item.kind === "message" && item.role === "user" && workerUpdatesOf(item).some((update) => update.state !== undefined);
+	const hosts = new Map<TimelineGroup, TimelineGroup[]>();
+	const waiting: TimelineGroup[] = [];
+	const reportTurns = new Set(groups.filter((group) => group.turnId && group.items[0] && isReport(group.items[0])));
+	if (reportTurns.size === 0) return { placed: [...groups], hosts, waiting };
+	const candidates = groups.filter((group) => group.turnId && !reportTurns.has(group));
+	const placed = groups.flatMap((group): TimelineGroup[] => {
+		if (!reportTurns.has(group)) return [group];
+		const moved = group.items.flatMap((item) => {
+			const arrived = carriedFromSequence.get(item) ?? item.sequence;
+			const host = isReport(item) ? candidates.findLast((other) => other.turnId !== group.turnId &&
+				other.items[0]!.sequence < arrived && (other.live || other.items.at(-1)!.sequence > arrived)) : undefined;
+			return host ? [{ item, host, arrived }] : [];
+		});
+		if (moved.length === 0) return [group];
+		const alone = moved.length === 1 && group.items.length === 1 && !group.live;
+		const reports = moved.map(({ item, host, arrived }, index): TimelineGroup => {
+			const report: TimelineGroup = alone
+				? { ...group, liveStartedAt: item.createdAt, arrivedMidTurn: true }
+				: { key: index === 0 && item === group.items[0] ? group.key : `${group.key}:${item.id}`, turnId: group.turnId, anchor: item === group.items[0] ? group.anchor : arrived, items: [item], liveStartedAt: item.createdAt, arrivedMidTurn: true };
+			hosts.set(host, [...(hosts.get(host) ?? []), report]);
+			return report;
+		});
+		if (alone) return reports;
+		const movedItems = new Set(moved.map(({ item }) => item));
+		const rest = group.items.filter((item) => !movedItems.has(item));
+		const reply = { ...group, key: `${group.key}:reply`, anchor: rest[0]?.sequence ?? moved.at(-1)!.item.sequence, items: rest };
+		if (rest.length > 0) return [...reports, reply];
+		if (group.live) waiting.push(reply);
+		return reports;
+	});
+	return { placed, hosts, waiting };
 }
 
 /** A plan row showing only its own steps; the same object while those do not change, so the row keeps its identity. */
@@ -10777,6 +10820,7 @@ function inDrawOrder(parts: TimelineGroup[], turns: readonly TimelineGroup[], by
 		.sort((a, b) => a.at - b.at);
 	for (let index = 1; index < ended.length; index += 1) ended[index]!.lastSoFar = Math.max(ended[index]!.last, ended[index - 1]!.lastSoFar);
 	const position = (part: TimelineGroup) => {
+		if (part.arrivedMidTurn) return part.anchor;
 		const startedAt = time(part.turnId, "startedAt");
 		let low = 0;
 		let high = ended.length;
@@ -10925,7 +10969,7 @@ function splitTurn(
 ): TimelineGroup[] {
 	const startedBetween = (from: number, to: number) => beside.findLast((turn) => turn.anchor > from && turn.anchor < to);
 	const cutAt = (index: number, turn: TimelineGroup) =>
-		({ index, key: `beside:${turn.turnId}`, startedAt: turn.liveStartedAt ?? "", anchor: turn.anchor + 0.0005 });
+		({ index, key: `beside:${turn.arrivedMidTurn ? turn.key : turn.turnId}`, startedAt: turn.liveStartedAt ?? "", anchor: turn.anchor + 0.0005 });
 	const cuts: Array<{ index: number; key: string; startedAt: string; anchor: number }> = [];
 	let segmentHasWork = false;
 	for (let index = 0; index < group.items.length; index += 1) {
@@ -11068,6 +11112,7 @@ const forgottenCarried = new Map<string, { entry: CarriedByMessage; notes: Reado
 
 const carriedRows = new WeakMap<ConversationItem, ConversationItem>();
 const carriedInto = new WeakMap<ConversationItem, string>();
+const carriedFromSequence = new WeakMap<ConversationItem, number>();
 
 /** The items with each answer back where it was sent. */
 function withAnswers(items: readonly ConversationItem[], answers: readonly ConversationItem[]): ConversationItem[] {
@@ -11119,6 +11164,7 @@ function atCarrier(items: ConversationItem[], deliveries: readonly BatchedDelive
 			const row = { ...item, sequence };
 			carriedRows.set(item, row);
 			carriedInto.set(row, carrier.turnId!);
+			carriedFromSequence.set(row, item.sequence);
 			return row;
 		})
 		.sort((a, b) => a.sequence - b.sequence);

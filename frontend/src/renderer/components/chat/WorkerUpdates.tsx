@@ -45,7 +45,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { SessionActivityGlyph, SessionMarkerIcon } from "../SessionMarkerGlyph";
 import { AGENT_LABELS, agentLabel, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
-import { isSubagentSpawn } from "./subagent-team";
+import { isSubagentSpawn, type SubagentSession } from "./subagent-team";
 import { WorkingSweep } from "./WorkingSweep";
 
 export interface WorkerUpdate {
@@ -342,6 +342,9 @@ export interface WorkerUpdateIndex {
 
 export const WorkerUpdateIndexContext = createContext<WorkerUpdateIndex | null>(null);
 
+/** The subagents this chat started, which the workspace session list leaves out. */
+export const SubagentSessionsContext = createContext<ReadonlyMap<string, SubagentSession> | null>(null);
+
 /** The reports a bot's chat leaves out of its view, indexed before it does, so its worker cards still know them. */
 export const HiddenWorkerReportsContext = createContext<WorkerUpdateIndex | null>(null);
 
@@ -464,6 +467,8 @@ export function AgentProse({ text, muted, className }: { text: string; muted?: b
 function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, timeOnly = false }: { update: WorkerUpdate; initiallyOpen?: boolean; threaded?: boolean; timeOnly?: boolean }) {
 	const [open, setOpen] = useState(initiallyOpen);
 	const session = useWorkerSession(update.sessionId, update.projectId);
+	const subagent = useContext(SubagentSessionsContext)?.get(update.sessionId ?? "");
+	const provider = session?.provider ?? subagent?.harness;
 	const index = useContext(WorkerUpdateIndexContext);
 	const { text, artifacts } = splitArtifacts(update.body);
 	const { headline, detail } = splitHeadline(text);
@@ -499,8 +504,8 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, time
 			<div className="min-w-0 text-xs" data-testid="worker-update">
 				<div data-thread-anchor="" className="group relative flex min-w-0 items-center gap-2 py-1.5 text-muted-foreground">
 					<span aria-hidden="true" className="flex shrink-0">
-						{session?.provider
-							? <AgentAvatar provider={session.provider} decorative className="size-icon-md" />
+						{provider
+							? <AgentAvatar provider={provider} decorative className="size-icon-md" />
 							: <Bot className="size-icon-sm" />}
 					</span>
 					<span className="flex min-w-0 flex-1 flex-col">
@@ -805,7 +810,8 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
  * (as a subagent team's are), so two senders read as two marks.
  */
 function ReportLogo({ update, covered }: { update: WorkerUpdate; covered: boolean }) {
-	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider;
+	const subagent = useContext(SubagentSessionsContext)?.get(update.sessionId ?? "");
+	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider ?? subagent?.harness;
 	return (
 		<span
 			data-report-logo=""
