@@ -855,11 +855,13 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 					updated.limitsConflict = r.limitsConflict
 				}
 				updated.limits = nil
-			} else if prev.identityErr == "" && prev.limitsProblem != "" {
+			} else {
 				updated.limitsConflict = nil
-				updated.limits = r.limits
-				if s.loginConfirmed != nil {
-					defer s.loginConfirmed(account, r.at)
+				if prev.identityErr == "" && prev.limitsProblem != "" {
+					updated.limits = r.limits
+					if s.loginConfirmed != nil {
+						defer s.loginConfirmed(account, r.at)
+					}
 				}
 			}
 			prev = &updated

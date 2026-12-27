@@ -382,3 +382,42 @@ func TestSessionLimitsOrderLoginConflictsAcrossFailedChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionLimitsLateSuccessAfterIdentityError(t *testing.T) {
+	for _, switched := range []bool{false, true} {
+		store := &memStore{
+			accounts: []domain.AgentAccount{{ID: "a", Provider: domain.AgentAccountProviderAgy, Home: "a", Email: "test@example.com"}},
+			bindings: map[domain.SessionID]string{"session": "a"},
+		}
+		provider := &refreshProvider{fakeAgy: &fakeAgy{fakeClaude: &fakeClaude{}}}
+		svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+		account := store.accounts[0]
+		partial := refreshProbe(0)
+		partial.Limits, partial.LimitsErr = nil, ports.ErrAgentAccountLimitsUnverified
+		provider.probe = func(context.Context, string) ports.AgentAccountProbe { return partial }
+		svc.read(t.Context(), account)
+		provider.probe = func(ctx context.Context, _ string) ports.AgentAccountProbe {
+			provider.probe = func(context.Context, string) ports.AgentAccountProbe { return partial }
+			if switched {
+				partial.Identity.Email = "other@example.com"
+				svc.read(ctx, account)
+				partial.Identity.Email = account.Email
+			}
+			partial.LimitsErr = context.DeadlineExceeded
+			svc.read(ctx, account)
+			provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+				return ports.AgentAccountProbe{IdentityErr: context.DeadlineExceeded}
+			}
+			svc.read(ctx, account)
+			return refreshProbe(24)
+		}
+		svc.read(t.Context(), account)
+		for _, refresh := range []bool{false, true} {
+			provider.probe = func(context.Context, string) ports.AgentAccountProbe { return partial }
+			_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, refresh)
+			if err == nil || errors.Is(err, ports.ErrAgentAccountChanged) != switched || len(limits.Windows) > 0 || svc.cachedReading("a").limits != nil {
+				t.Fatalf("conflict after switch=%v refresh=%v: %v", switched, refresh, err)
+			}
+		}
+	}
+}
