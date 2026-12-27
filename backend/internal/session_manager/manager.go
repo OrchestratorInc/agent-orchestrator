@@ -1555,9 +1555,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// project may request a stricter mode, but cannot exceed the project ceiling.
 	resolvedHarness := effectiveHarness(cfg.Harness, cfg.Kind, project.Config)
 	NoteSpawnHarness(ctx, resolvedHarness)
-	if err := m.checkJCodeWorkerApproval(ctx, resolvedHarness, cfg.Kind, cfg.ParentSessionID, project.Config); err != nil {
-		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
-	}
 	// Only saved project/role permissions form a ceiling. Harness defaults such
 	// as Mastra Code's native "default" mode are applied later at launch.
 	projectPermission := project.Config.AgentConfig.Permissions
@@ -1565,6 +1562,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		projectPermission = rolePermission
 	}
 	appPermissions := m.defaultPermissions(ctx, resolvedHarness, cfg.Kind, project.Config)
+	if err := m.checkJCodeWorkerApproval(ctx, resolvedHarness, cfg.Kind, cfg.ParentSessionID, project.Config, cmp.Or(cfg.AgentConfig.Permissions, appPermissions)); err != nil {
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
+	}
 	inheritsOrchestrator := false
 	if cfg.ParentSessionID != "" {
 		parentHarness, parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
@@ -10105,6 +10105,7 @@ func (m *Manager) waitForPromptReadiness(ctx context.Context, agent ports.Agent,
 	var matchedSince time.Time
 	for {
 		output, err := m.promptReadinessOutput(ctx, handle, lines, hints.RenderedScreen)
+		matched := false
 		if err == nil {
 			blocked = promptOutputContainsWrapped(output, hints.BlockingPatterns)
 			if !blocked && promptOutputContains(output, hints.Patterns) {
@@ -10113,16 +10114,17 @@ func (m *Manager) waitForPromptReadiness(ctx context.Context, agent ports.Agent,
 					rec, ok, getErr := m.store.GetSession(ctx, domain.SessionID(cfg.SessionID))
 					currentLaunchReady = getErr == nil && ok && !rec.FirstSignalAt.IsZero()
 				}
-				if currentLaunchReady {
-					if matchedSince.IsZero() {
-						matchedSince = time.Now()
-					}
-					if time.Since(matchedSince) >= hints.Settle {
-						return nil
-					}
-				}
-			} else {
-				matchedSince = time.Time{}
+				matched = currentLaunchReady
+			}
+		}
+		if !matched {
+			matchedSince = time.Time{}
+		} else {
+			if matchedSince.IsZero() {
+				matchedSince = time.Now()
+			}
+			if time.Since(matchedSince) >= hints.Settle {
+				return nil
 			}
 		}
 		select {

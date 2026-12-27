@@ -668,8 +668,8 @@ func (m *Manager) childPermissionCeiling(parent domain.PermissionMode, harness d
 	return parent
 }
 
-// checkJCodeWorkerApproval refuses a JCode worker where the project or its parent asks before tools run: JCode never asks.
-func (m *Manager) checkJCodeWorkerApproval(ctx context.Context, harness domain.AgentHarness, kind domain.SessionKind, parentID domain.SessionID, project domain.ProjectConfig) error {
+// checkJCodeWorkerApproval refuses a JCode worker whose own mode, project or parent asks before tools run: JCode never asks.
+func (m *Manager) checkJCodeWorkerApproval(ctx context.Context, harness domain.AgentHarness, kind domain.SessionKind, parentID domain.SessionID, project domain.ProjectConfig, requested domain.PermissionMode) error {
 	if harness != domain.HarnessJCode || kind != domain.KindWorker {
 		return nil
 	}
@@ -688,8 +688,11 @@ func (m *Manager) checkJCodeWorkerApproval(ctx context.Context, harness domain.A
 		}
 	}
 	limit = m.childPermissionCeiling(limit, harness, project)
+	if requested != "" && permissionRank(requested) < permissionRank(limit) {
+		limit = requested
+	}
 	if permissionRank(limit) < permissionRank(ports.PermissionModeAuto) {
-		return errors.Errorf("%w: JCode runs tools without asking, but this project or the parent session requires approval (%q). Use another agent, or set the approval mode to auto", ErrSpawnPermissionExceedsPolicy, limit)
+		return errors.Errorf("%w: JCode runs tools without asking, but the approval mode here is %q. Use another agent, or set the mode to auto for the worker, its project and its parent session", ErrSpawnPermissionExceedsPolicy, limit)
 	}
 	return nil
 }

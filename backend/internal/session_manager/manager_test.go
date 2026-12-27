@@ -789,6 +789,7 @@ type fakeRuntime struct {
 	outputs            []string
 	outputCalls        int
 	outputErr          error
+	onOutput           func(call int) error
 	interruptErr       error
 	interrupts         []string
 	inputs             []string
@@ -988,6 +989,11 @@ func (r *fakeRuntime) ProbeFencedRuntime(ctx context.Context, ref ports.FencedRu
 }
 func (r *fakeRuntime) GetOutput(_ context.Context, _ ports.RuntimeHandle, _ int) (string, error) {
 	r.outputCalls++
+	if r.onOutput != nil {
+		if err := r.onOutput(r.outputCalls); err != nil {
+			return "", err
+		}
+	}
 	if r.outputErr != nil {
 		return "", r.outputErr
 	}
@@ -2315,6 +2321,7 @@ func TestSpawn_JCodeWorkerIsRefusedWhereApprovalIsRequired(t *testing.T) {
 		parentHarness domain.AgentHarness
 		parent        domain.PermissionMode
 		requested     domain.PermissionMode
+		app           domain.PermissionMode
 		refused       bool
 	}{
 		{name: "nothing set", harness: domain.HarnessJCode},
@@ -2328,6 +2335,9 @@ func TestSpawn_JCodeWorkerIsRefusedWhereApprovalIsRequired(t *testing.T) {
 		{name: "worker parent asks", harness: domain.HarnessJCode, parentKind: domain.KindWorker, parentHarness: domain.HarnessClaudeCode, parent: ask, refused: true},
 		{name: "orchestrator auto", harness: domain.HarnessJCode, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessClaudeCode, parent: auto},
 		{name: "Codex's default is full access", harness: domain.HarnessJCode, parentKind: domain.KindOrchestrator, parentHarness: domain.HarnessCodex, parent: ask},
+		{name: "worker asks, project auto", harness: domain.HarnessJCode, project: auto, requested: ask, refused: true},
+		{name: "app default asks", harness: domain.HarnessJCode, app: ask, refused: true},
+		{name: "app default asks, auto requested", harness: domain.HarnessJCode, app: ask, requested: auto},
 		{name: "another agent", harness: domain.HarnessClaudeCode, project: ask},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2336,6 +2346,7 @@ func TestSpawn_JCodeWorkerIsRefusedWhereApprovalIsRequired(t *testing.T) {
 			project.Config.AgentConfig.Permissions = tc.project
 			project.Config.Worker.AgentConfig.Permissions = tc.role
 			st.projects["mer"] = project
+			m.defaults = &changingPermissionDefaults{reads: []domain.PermissionMode{tc.app}}
 			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, AgentConfig: ports.AgentConfig{Permissions: tc.requested}}
 			if tc.parentKind != "" {
 				st.sessions["mer-0"] = domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Kind: tc.parentKind, Harness: tc.parentHarness, Metadata: domain.SessionMetadata{Permissions: tc.parent}}
@@ -4092,12 +4103,22 @@ func TestSpawn_AfterStartPromptWaitsForReadinessToSettle(t *testing.T) {
 		LookPath:  func(string) (string, error) { return "/bin/true", nil },
 	})
 
-	started := time.Now()
+	var lastGap time.Time
+	rt.onOutput = func(call int) error {
+		time.Sleep(20 * time.Millisecond)
+		if call == 2 || call == 4 {
+			lastGap = time.Now()
+		}
+		if call == 4 {
+			return errors.New("read failed")
+		}
+		return nil
+	}
 	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "fix the button"}); err != nil {
 		t.Fatal(err)
 	}
-	if rt.outputCalls <= 3 || time.Since(started) < 30*time.Millisecond {
-		t.Fatalf("delivered after %d reads in %v: the first match must not count once it disappears", rt.outputCalls, time.Since(started))
+	if settled := time.Since(lastGap); rt.outputCalls <= 5 || settled < 50*time.Millisecond {
+		t.Fatalf("delivered after %d reads, %v after the last gap: a match before a gap must not count", rt.outputCalls, settled)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("delivered prompts = %#v, want one", msg.msgs)

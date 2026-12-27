@@ -94,9 +94,18 @@ passes no permission flag in any mode (as for Pi and Amp). AO tool allow/deny
 lists and reasoning effort are rejected rather than silently ignored.
 
 AO refuses to start a jcode worker, or to switch a worker to jcode, when the
-project's approval mode or the parent session's is `default` or `accept-edits`,
-since jcode would not ask. `auto`, the usual mode, and `bypass-permissions` start
-it. A jcode worker already running when the mode is tightened is not stopped, and
+strictest approval mode that applies is `default` or `accept-edits`, since jcode
+would not ask. `auto`, the usual mode, and `bypass-permissions` start it. AO
+checks three modes, and one that allows more never overrides one that asks:
+
+- the worker's own: the mode requested for it, or your default for jcode when
+  neither the request nor the project sets one. A switch keeps the session's
+  current mode unless you pick another;
+- the project's, where the worker role's setting replaces the general one;
+- the parent session's. A Codex parent on `default` counts as
+  `bypass-permissions`, because that is what Codex's `default` allows.
+
+A jcode worker already running when the mode is tightened is not stopped, and
 can still be restored.
 
 ## Limits
@@ -145,8 +154,9 @@ can still be restored.
 - **Changing `JCODE_HOME` mid-session.** AO finds a session's saved files through
   the project's current `JCODE_HOME`. If you change it while a session runs, AO
   stops counting that session's tokens, and Restore cannot find its conversation,
-  until you change it back. A Restore in between can start a new conversation and
-  send the original task again.
+  until you change it back. Change it back before you use Restore: a Restore in
+  between can start a new conversation, send the original task again and replace
+  the saved conversation, so changing it back later no longer finds the old one.
 - **Chat.** `jcode acp` was tested live with a signed-in provider. A project
   `.jcode/prompt-overlay.md` does reach the model (an ACP session answered
   with an instruction only the overlay contained), and `session/load` replays

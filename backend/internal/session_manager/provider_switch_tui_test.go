@@ -241,6 +241,14 @@ func TestForcedTUISwitchInterruptsAWorkingAgent(t *testing.T) {
 	}
 	project.Config.AgentConfig.Permissions = ""
 	st.projects["mer"] = project
+	asking := st.sessions[rec.ID]
+	asking.Metadata.Permissions = domain.PermissionModeAcceptEdits
+	st.sessions[rec.ID] = asking
+	err = m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessJCode, Force: true})
+	if !errors.Is(err, ErrSpawnPermissionExceedsPolicy) || len(runtime.interrupts) != 0 {
+		t.Fatalf("switch an asking worker to JCode = %v, interrupts = %v; want a refusal before anything stops", err, runtime.interrupts)
+	}
+	st.sessions[rec.ID] = rec
 	err = m.SwitchTUIProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
 	if !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalAlreadyActive || !errors.Is(err, domain.ErrProviderAlreadyActive) {
 		t.Fatalf("switch to the running agent = %v, want already_active", err)
