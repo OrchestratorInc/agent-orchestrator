@@ -32,12 +32,12 @@ async function loadChatImage(url: string): Promise<ImageBytes> {
 		return aoBridge.chatImage.fetch(resolved.toString());
 	}
 	const response = await fetch(resolved);
-	if (!response.ok) throw new Error(`Image request failed (${response.status})`);
-	if (loopback && Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) throw new Error("Image is too large");
+	if (!response.ok) throw new AoError("CHAT_IMAGE_FETCH_FAILED", `Image request failed (${response.status})`);
+	if (loopback && Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) throw new AoError("CHAT_IMAGE_TOO_LARGE", "Image is too large");
 	const blob = await response.blob();
 	const mimeType = blob.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-	if (loopback && !mimeType.startsWith("image/")) throw new Error("Not an image");
-	if (loopback && blob.size > MAX_CHAT_IMAGE_BYTES) throw new Error("Image is too large");
+	if (loopback && !mimeType.startsWith("image/")) throw new AoError("CHAT_IMAGE_INVALID_TYPE", "Not an image");
+	if (loopback && blob.size > MAX_CHAT_IMAGE_BYTES) throw new AoError("CHAT_IMAGE_TOO_LARGE", "Image is too large");
 	return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType };
 }
 
@@ -53,10 +53,10 @@ async function toPng({ bytes, mimeType }: ImageBytes): Promise<Uint8Array> {
 		canvas.width = image.naturalWidth;
 		canvas.height = image.naturalHeight;
 		const context = canvas.getContext("2d");
-		if (!context) throw new Error("Canvas is unavailable");
+		if (!context) throw new AoError("CHAT_IMAGE_CANVAS_UNAVAILABLE", "Canvas is unavailable");
 		context.drawImage(image, 0, 0);
 		const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-		if (!png) throw new Error("Could not encode image");
+		if (!png) throw new AoError("CHAT_IMAGE_ENCODE_FAILED", "Could not encode image");
 		return new Uint8Array(await png.arrayBuffer());
 	} finally {
 		URL.revokeObjectURL(objectUrl);
