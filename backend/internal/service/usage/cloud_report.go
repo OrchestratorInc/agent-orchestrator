@@ -17,9 +17,10 @@ import (
 // offset is not whole hours (+05:30) an hour that crosses a local midnight
 // counts in full on the day it started. An hour that carries no counted
 // request and no tokens (every response in it went without usage) adds
-// nothing and is left out. The control plane keeps no service tier, so Cloud
-// usage is priced at standard rates. A control plane that does not count
-// one-hour cache writes has every cache write priced at the five-minute rate.
+// nothing and is left out. A control plane that does not count one-hour cache
+// writes has every cache write priced at the five-minute rate, and one that
+// does not count speed tiers or long requests has everything priced at the
+// standard rates.
 func (r *ReportReader) CloudReport(days, offset int, timeZone string, hours []domain.CloudUsageHour) (domain.UsageReport, error) {
 	report, periodOf, err := r.window(days, offset, timeZone)
 	if err != nil {
@@ -52,18 +53,23 @@ func cloudEvent(snapshot *pricing.Snapshot, hour domain.CloudUsageHour) domain.U
 	output := max(hour.OutputTokens, 0)
 	event := domain.UsageReportEvent{
 		CreatedAt: hour.Hour, ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model,
-		// InputTokens is left out: an hour's sum must not be read as one
-		// request's long context.
 		Tokens:           domain.UsageTokenMetrics{CachedInputTokens: &cached, UncachedInputTokens: &uncached, OutputTokens: &output},
-		CacheWriteTokens: &write, CacheWrite1hTokens: &write1h,
+		CacheWriteTokens: &write, CacheWrite1hTokens: &write1h, ServiceTier: hour.ServiceTier,
 		Harness: hour.Harness, SessionID: hour.SessionID, ProjectID: hour.ProjectID, SessionTitle: hour.SessionTitle,
 		Requests: max(hour.Requests, 1),
 	}
 	if snapshot == nil {
 		return event
 	}
+	// Long-context rates go by one request's input, which an hour's sum is
+	// not: only the size the control plane says every request passed counts.
+	tokens := event.Tokens
+	if hour.RequestInputAboveTokens > 0 {
+		input := hour.RequestInputAboveTokens + 1
+		tokens.InputTokens = &input
+	}
 	estimate, err := snapshot.Estimate(domain.ModelUsageEvent{
-		ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model, Tokens: event.Tokens,
+		ProviderID: provider, BillingProviderID: billing, ModelID: hour.Model, ServiceTier: hour.ServiceTier, Tokens: tokens,
 		ProviderUsageJSON: syntheticProviderUsage(write, write1h),
 	})
 	if err != nil || estimate.TotalNanos == nil {

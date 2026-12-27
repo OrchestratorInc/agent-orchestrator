@@ -87,4 +87,10 @@ type CloudUsageHour struct {
 	CacheCreation1hInputTokens int64
 	CacheReadInputTokens       int64
 	OutputTokens               int64
+	// ServiceTier is the speed tier every request of the hour ran at; empty
+	// is the standard one.
+	ServiceTier string
+	// RequestInputAboveTokens is a size every single request's whole input
+	// was larger than; 0 when the control plane names none.
+	RequestInputAboveTokens int64
 }

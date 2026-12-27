@@ -100,6 +100,37 @@ func TestCloudReportPricesOneHourCacheWritesAtTheirRate(t *testing.T) {
 	}
 }
 
+func TestCloudReportPricesSpeedTiersAndLongContext(t *testing.T) {
+	now := time.Date(2026, 12, 3, 15, 40, 0, 0, time.UTC)
+	reader := NewReportReader(nil, snapshotStub{testCatalog(t)})
+	reader.now = func() time.Time { return now }
+	for _, tc := range []struct {
+		name, model, tier, speed  string
+		inputAbove, input, output int64
+		inputRate, outputRate     int64
+	}{
+		{"priority", "gpt-6.1-sol", "priority", "priority", 0, 1000, 100, 10_000, 60_000},
+		{"fast is OpenAI's newer name for priority", "gpt-6.1-sol", "fast", "priority", 0, 1000, 100, 10_000, 60_000},
+		{"no tier", "gpt-6.1-sol", "", "standard", 0, 1000, 100, 5000, 30_000},
+		{"a tier without a price", "gpt-6.1-sol", "scale", "unknown", 0, 1000, 100, 0, 0},
+		{"long context", "gpt-5.5", "", "standard", 272_000, 300_000, 100, 10_000, 45_000},
+		{"below the model's long context", "gpt-5.5", "", "standard", 200_000, 600_000, 100, 5000, 30_000},
+	} {
+		report, err := reader.CloudReport(1, 0, "UTC", []domain.CloudUsageHour{{
+			Hour: time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), SessionID: "s-1", Harness: "codex",
+			Upstream: "chatgpt", Model: tc.model, Requests: 1, InputTokens: tc.input, OutputTokens: tc.output,
+			ServiceTier: tc.tier, RequestInputAboveTokens: tc.inputAbove,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Rows) != 1 || report.Rows[0].Speed != tc.speed || report.Rows[0].InputTokens != tc.input ||
+			report.Rows[0].CostNanos != tc.input*tc.inputRate+tc.output*tc.outputRate {
+			t.Errorf("%s: rows = %+v", tc.name, report.Rows)
+		}
+	}
+}
+
 func TestCloudReportPricesAgyGoogleHoursFromTheGeminiCatalog(t *testing.T) {
 	// The required providers plus one Gemini model that Vertex lists too.
 	table := strings.TrimSuffix(strings.TrimSpace(reportPriceTable), "}") + `,

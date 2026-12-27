@@ -2708,6 +2708,8 @@ type UsageCloudHour struct {
 	CacheCreation1hInputTokens int64     `json:"cacheCreation1hInputTokens,omitempty" minimum:"0" description:"The part of cacheCreationInputTokens written with a one-hour lifetime."`
 	CacheReadInputTokens       int64     `json:"cacheReadInputTokens" minimum:"0"`
 	OutputTokens               int64     `json:"outputTokens" minimum:"0"`
+	ServiceTier                string    `json:"serviceTier,omitempty" description:"The speed tier the requests ran at, such as fast or priority; empty is standard."`
+	RequestInputAboveTokens    int64     `json:"requestInputAboveTokens,omitempty" minimum:"0" description:"A size every request's whole input was larger than, for long-context prices."`
 }
 
 // UsageReportResponse is token and estimated-cost usage over a window, by day or by hour in the requested time zone.

@@ -31494,10 +31494,20 @@ components:
           type: integer
         projectId:
           type: string
+        requestInputAboveTokens:
+          description: A size every request's whole input was larger than, for long-context
+            prices.
+          format: int64
+          minimum: 0
+          type: integer
         requests:
           format: int64
           minimum: 0
           type: integer
+        serviceTier:
+          description: The speed tier the requests ran at, such as fast or priority;
+            empty is standard.
+          type: string
         sessionId:
           type: string
         sessionTitle:

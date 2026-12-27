@@ -253,6 +253,7 @@ func (c *UsageController) cloudReport(w http.ResponseWriter, r *http.Request) {
 			InputTokens: hour.InputTokens, CacheCreationInputTokens: hour.CacheCreationInputTokens,
 			CacheCreation1hInputTokens: hour.CacheCreation1hInputTokens,
 			CacheReadInputTokens:       hour.CacheReadInputTokens, OutputTokens: hour.OutputTokens,
+			ServiceTier: hour.ServiceTier, RequestInputAboveTokens: hour.RequestInputAboveTokens,
 		})
 	}
 	report, err := cloud.CloudReport(req.Days, req.Offset, req.TimeZone, hours)
