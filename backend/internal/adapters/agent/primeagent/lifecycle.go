@@ -33,6 +33,11 @@ type primeSessionSummary struct {
 	Created         string `json:"created"`
 	RLMDepth        int    `json:"rlmDepth"`
 	RuntimeKind     string `json:"runtimeKind"`
+	// AttachedClients is nil when the CLI does not report it.
+	AttachedClients       *int `json:"attachedClients"`
+	IsSessionActive       bool `json:"isSessionActive"`
+	HasRegisteredCronJob  bool `json:"hasRegisteredCronJob"`
+	HasBackgroundWakeWork bool `json:"hasBackgroundWakeWork"`
 }
 
 func runPrimeCommand(ctx context.Context, binary, workingDir string, env map[string]string, args ...string) ([]byte, error) {

@@ -222,3 +222,60 @@ func TestTerminateNativeSessionFallsBackToTheDefaultDaemonSocket(t *testing.T) {
 		})
 	}
 }
+
+func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingARemovedKey(t *testing.T) {
+	for _, name := range primeAPIKeyEnvVars {
+		t.Setenv(name, "")
+	}
+	dataDir := t.TempDir()
+	primeDir := filepath.Join(dataDir, "agent-runtime", "prime-agent")
+	socket := filepath.Join(primeDir, "daemon.sock")
+	live := `{"sessions":[]}`
+	shutdowns := 0
+	p := &Plugin{
+		resolvedBinary: "prime-agent",
+		runCommand: func(_ context.Context, _, _ string, env map[string]string, args ...string) ([]byte, error) {
+			if env["PRIME_AGENT_DAEMON_SOCKET"] != socket {
+				return nil, fmt.Errorf("socket=%q, want AO's private socket", env["PRIME_AGENT_DAEMON_SOCKET"])
+			}
+			switch strings.Join(args, " ") {
+			case "list --json":
+				return []byte(live), nil
+			case "shutdown --force --json":
+				shutdowns++
+				return nil, os.Remove(socket)
+			}
+			return nil, fmt.Errorf("unexpected args: %q", args)
+		},
+	}
+	launch := func(key string, wantShutdowns int) {
+		t.Helper()
+		if err := p.PreLaunch(t.Context(), ports.LaunchConfig{DataDir: dataDir, Env: map[string]string{"ANTHROPIC_API_KEY": key}}); err != nil {
+			t.Fatal(err)
+		}
+		if shutdowns != wantShutdowns {
+			t.Fatalf("shutdowns = %d, want %d", shutdowns, wantShutdowns)
+		}
+		if err := os.WriteFile(socket, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launch("key-one", 0)
+	launch("replaced-key", 0)
+	for _, inUse := range []string{
+		`{"activity":"idle","attachedClients":1}`,
+		`{"activity":"working","attachedClients":0}`,
+		`{"activity":"idle","attachedClients":0,"hasRegisteredCronJob":true}`,
+		`{"activity":"idle"}`,
+	} {
+		live = `{"sessions":[{"activity":"idle","attachedClients":0},` + inUse + `]}`
+		launch("", 0)
+	}
+	live = "not running"
+	launch("", 0)
+	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
+	launch("key-two", 1)
+	launch("", 2)
+	launch("", 2)
+	launch("key-three", 2)
+}

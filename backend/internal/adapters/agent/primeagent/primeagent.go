@@ -31,6 +31,7 @@ type Plugin struct {
 	extensionMu      sync.Mutex
 	extensionFlag    map[string]bool
 	daemonSocketFlag map[string]bool
+	daemonMu         sync.Mutex
 }
 
 // New returns a ready-to-register Prime Agent adapter.
