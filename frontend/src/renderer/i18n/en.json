@@ -7908,6 +7908,7 @@
 	"signIns.notSaved.ok": "OK",
 	"settings.signIns.title": "Saved sign-ins",
 	"settings.signIns.description": "Websites, apps and tools you signed in to on a Cloud Desktop and chose to save. Sessions you start in this project begin signed in to them. Only you see this list.",
+	"settings.signIns.off": "Saving sign-ins is turned off right now. Your sessions don't use these, and you can remove them here. Only you see this list.",
 	"settings.signIns.empty": "No saved sign-ins yet",
 	"settings.signIns.loadFailed": "Couldn't load your saved sign-ins.",
 	"settings.signIns.kind.website": "Website",

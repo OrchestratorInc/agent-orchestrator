@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Trash2 } from "@/components/app-icons";
-import { useCloudCp } from "../../hooks/useCloudCp";
+import { useSavedSignIns } from "../../hooks/useSavedSignIns";
 import type { CloudCpSavedSignIn } from "../../lib/cloud-cp";
 import { describeCloudError } from "../../lib/cloud-error-copy";
 import { formatRelativeTime } from "../../lib/usage-format";
@@ -18,18 +18,14 @@ const KINDS = {
 	command: "settings.signIns.kind.command",
 } as const;
 
-/** What the person signed in to on a Cloud Desktop and saved for their own sessions in this project. */
-export function SavedSignInsSection({ orgId, projectId }: { orgId: string; projectId: string }) {
+/**
+ * What the person signed in to on a Cloud Desktop and saved for their own sessions in this project. `off` is a
+ * control plane where the feature is off: nothing is saved or used, and what was saved can still be removed.
+ */
+export function SavedSignInsSection({ orgId, projectId, off = false }: { orgId: string; projectId: string; off?: boolean }) {
 	const { t, i18n } = useTranslation();
-	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
+	const { client, ready, userId, queryKey, list } = useSavedSignIns(orgId, projectId);
 	const queryClient = useQueryClient();
-	const queryKey = ["cloud-saved-sign-ins", baseUrl, userId, orgId, projectId];
-	const list = useQuery({
-		queryKey,
-		enabled: ready,
-		retry: false,
-		queryFn: ({ signal }) => client.listSavedSignIns(orgId, projectId, { signal }),
-	});
 	const [asked, setAsked] = useState<{ userId: string; what: CloudCpSavedSignIn | "all" }>();
 	const removing = asked?.userId === userId ? asked.what : undefined;
 	const setRemoving = (what?: CloudCpSavedSignIn | "all") => setAsked(what && { userId, what });
@@ -59,7 +55,7 @@ export function SavedSignInsSection({ orgId, projectId }: { orgId: string; proje
 				titleHidden
 				grouped
 				toolbar={(
-					<p className="px-(--settings-row-inset) pb-3 text-pretty text-control leading-4 text-settings-muted">{t("settings.signIns.description")}</p>
+					<p className="px-(--settings-row-inset) pb-3 text-pretty text-control leading-4 text-settings-muted">{t(off ? "settings.signIns.off" : "settings.signIns.description")}</p>
 				)}
 				action={signIns.length > 1 ? (
 					<Button onClick={() => setRemoving("all")} size="sm" type="button" variant="quiet">{t("settings.signIns.removeAll")}</Button>

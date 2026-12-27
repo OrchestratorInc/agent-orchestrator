@@ -7928,6 +7928,7 @@
 	"signIns.notSaved.ok": "OK",
 	"settings.signIns.title": "保存したサインイン",
 	"settings.signIns.description": "クラウドデスクトップでサインインし、保存を選んだウェブサイト、アプリ、ツールです。このプロジェクトであなたが開始するセッションは、サインイン済みで始まります。この一覧はあなただけに表示されます。",
+	"settings.signIns.off": "サインインの保存は現在オフです。セッションでは使われず、ここで削除できます。この一覧はあなただけに表示されます。",
 	"settings.signIns.empty": "保存したサインインはまだありません",
 	"settings.signIns.loadFailed": "保存したサインインを読み込めませんでした。",
 	"settings.signIns.kind.website": "ウェブサイト",

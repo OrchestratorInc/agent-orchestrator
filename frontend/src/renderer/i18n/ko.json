@@ -7928,6 +7928,7 @@
 	"signIns.notSaved.ok": "확인",
 	"settings.signIns.title": "저장된 로그인",
 	"settings.signIns.description": "클라우드 데스크톱에서 로그인하고 저장하기로 선택한 웹사이트, 앱, 도구입니다. 이 프로젝트에서 시작하는 세션은 로그인된 상태로 시작합니다. 이 목록은 본인만 볼 수 있습니다.",
+	"settings.signIns.off": "지금은 로그인 저장이 꺼져 있습니다. 세션에서 사용되지 않으며 여기에서 제거할 수 있습니다. 이 목록은 본인만 볼 수 있습니다.",
 	"settings.signIns.empty": "저장된 로그인이 아직 없습니다",
 	"settings.signIns.loadFailed": "저장된 로그인을 불러오지 못했습니다.",
 	"settings.signIns.kind.website": "웹사이트",

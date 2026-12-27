@@ -2938,9 +2938,12 @@ paths:
         in the project begins with them on its Cloud Desktop, except sessions
         an issue, a webhook, an automation or a service key starts, and forks.
         Only the caller's own are listed, and nothing of a sign-in itself is
-        ever returned. Offered with saved-sign-ins in the organization's
-        features (Offering.features), like every sign-in operation;
-        without it they answer 404 SAVED_SIGN_INS_DISABLED.
+        ever returned. The other sign-in operations are offered with
+        saved-sign-ins in the organization's features (Offering.features) and
+        answer 404 SAVED_SIGN_INS_DISABLED without it. This one and the two
+        that delete answer without it too, so that people can always see and
+        remove what they saved; nothing is saved or used then, and sessions
+        is empty.
       responses:
         "200":
           description: The caller's saved sign-ins.
@@ -14130,8 +14133,8 @@ components:
             its agent in a private window and save the sign-in
             (listSessionSignIns, listSavedSignIns; the window's stream is
             outside this contract, like the desktop's); without it a client
-            shows no sign-in card and no saved sign-ins. Empty when none
-            apply.
+            shows no sign-in card, and lists saved sign-ins only for the
+            person to remove. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:

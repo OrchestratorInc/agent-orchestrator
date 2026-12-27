@@ -8207,6 +8207,7 @@
 	"signIns.notSaved.ok": "Aceptar",
 	"settings.signIns.title": "Inicios de sesión guardados",
 	"settings.signIns.description": "Sitios, aplicaciones y herramientas en los que iniciaste sesión en un escritorio en la nube y que decidiste guardar. Las sesiones que inicias en este proyecto empiezan con ellos conectados. Solo tú ves esta lista.",
+	"settings.signIns.off": "Guardar inicios de sesión está desactivado ahora. Tus sesiones no los usan y puedes quitarlos aquí. Solo tú ves esta lista.",
 	"settings.signIns.empty": "Aún no hay inicios de sesión guardados",
 	"settings.signIns.loadFailed": "No se pudieron cargar tus inicios de sesión guardados.",
 	"settings.signIns.kind.website": "Sitio web",

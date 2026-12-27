@@ -7908,6 +7908,7 @@
 	"signIns.notSaved.ok": "Tamam",
 	"settings.signIns.title": "Kayıtlı oturumlar",
 	"settings.signIns.description": "Bulut masaüstünde oturum açıp kaydetmeyi seçtiğiniz web siteleri, uygulamalar ve araçlar. Bu projede başlattığınız oturumlar bunlarda oturum açık başlar. Bu listeyi yalnızca siz görürsünüz.",
+	"settings.signIns.off": "Oturumları kaydetme şu anda kapalı. Oturumlarınız bunları kullanmaz ve buradan kaldırabilirsiniz. Bu listeyi yalnızca siz görürsünüz.",
 	"settings.signIns.empty": "Henüz kayıtlı oturum yok",
 	"settings.signIns.loadFailed": "Kayıtlı oturumlarınız yüklenemedi.",
 	"settings.signIns.kind.website": "Web sitesi",

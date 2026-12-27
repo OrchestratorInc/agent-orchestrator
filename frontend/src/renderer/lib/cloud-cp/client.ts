@@ -358,7 +358,7 @@ export interface CloudCpClient {
 	deleteSecret(orgId: string, scope: CloudCpSecretScope, name: string, revision: string, options?: CloudCpRequestOptions): Promise<void>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	getBrowserSignins(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpBrowserSignins>;
-	/** Sign-ins on the Cloud Desktop (offered when offering.features lists saved-sign-ins): the caller's own, by name only. */
+	/** The caller's own saved sign-ins for the Cloud Desktop, by name only. Answers also while offering.features leaves out saved-sign-ins. */
 	listSavedSignIns(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpSavedSignInList>;
 	/** Removes one, or all without signInId, and answers what is left. */
 	deleteSavedSignIns(orgId: string, projectId: string, signInId?: string, options?: CloudCpRequestOptions): Promise<CloudCpSavedSignInList>;

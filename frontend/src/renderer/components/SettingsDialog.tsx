@@ -28,6 +28,7 @@ import { CloudProjectInstructionsSettings, CloudProjectRepositoriesSettings } fr
 import { CloudProjectSharingSettings } from "./CloudProjectSharingSettings";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useSavedSignIns } from "../hooks/useSavedSignIns";
 import { isCloudWorkspaceProject, normalizeWorkingDirectory, projectConfigText } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
 import { SavedSignInsSection } from "./settings/SavedSignInsSection";
@@ -169,7 +170,8 @@ function useSettingsLayer(
 	});
 	const projectOffering = useCloudOffering(isCloudProjectSettings, cloudOrgId);
 	const projectSecrets = isCloudProjectSettings && projectOffering.features?.includes(SECRETS_FEATURE) === true;
-	const projectSignIns = isCloudProjectSettings && projectOffering.features?.includes(SAVED_SIGN_INS_FEATURE) === true;
+	const signInsOffered = isCloudProjectSettings && projectOffering.features?.includes(SAVED_SIGN_INS_FEATURE) === true;
+	const { list: signInsKept } = useSavedSignIns(cloudOrgId ?? "", projectId, isCloudProjectSettings && projectOffering.loaded && !signInsOffered);
 	const isProjectSettings = displaySettings?.scope === "project";
 	// Only a local or self-hosted project shows as an orchestrator, so only its
 	// settings read the mode; a Cloud project's never ask the daemon for it, and
@@ -237,6 +239,9 @@ function useSettingsLayer(
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
 	if (projectSecrets) projectSections.push({ id: "secrets", label: t("settings.secrets.title"), icon: Lock });
+	// Off, people still see and remove what they saved; the page stays until they leave it.
+	const signInsWanted = requestedProjectSection === "sign-ins";
+	const projectSignIns = signInsOffered || (isCloudProjectSettings && signInsKept.data !== undefined && (signInsWanted || signInsKept.data.signIns.length > 0));
 	if (projectSignIns) projectSections.push({ id: "sign-ins", label: t("settings.signIns.title"), icon: LogIn });
 	// Sharing the whole project, as a session's Share does: only the project's
 	// own organization shares it, and only once WorkOS enables sharing for it.
@@ -247,7 +252,7 @@ function useSettingsLayer(
 	// The list is final only once the Cloud lookup and, for a Cloud project, its
 	// offering (Sharing) have loaded; until then the requested page stands, so a
 	// Cloud page never flashes General while it loads.
-	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && !(signInsWanted && signInsKept.isLoading) && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
@@ -490,7 +495,7 @@ function useSettingsLayer(
 				return <SecretsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
 			}
 			if (displaySettings?.scope === "project" && projectSignIns && cloudOrgId !== undefined && activeProjectSection === "sign-ins") {
-				return <SavedSignInsSection key={`${cloudOrgId}/${displaySettings.projectId}`} orgId={cloudOrgId} projectId={displaySettings.projectId} />;
+				return <SavedSignInsSection key={`${cloudOrgId}/${displaySettings.projectId}`} orgId={cloudOrgId} projectId={displaySettings.projectId} off={!signInsOffered} />;
 			}
 			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "environment") {
 				return isCloudProjectSettings && cloudOrgId !== undefined

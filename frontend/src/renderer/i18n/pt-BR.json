@@ -8207,6 +8207,7 @@
 	"signIns.notSaved.ok": "OK",
 	"settings.signIns.title": "Logins salvos",
 	"settings.signIns.description": "Sites, apps e ferramentas em que você entrou em uma área de trabalho na nuvem e escolheu salvar. As sessões que você inicia neste projeto começam conectadas a eles. Só você vê esta lista.",
+	"settings.signIns.off": "Salvar logins está desativado no momento. Suas sessões não os usam, e você pode removê-los aqui. Só você vê esta lista.",
 	"settings.signIns.empty": "Nenhum login salvo ainda",
 	"settings.signIns.loadFailed": "Não foi possível carregar seus logins salvos.",
 	"settings.signIns.kind.website": "Site",

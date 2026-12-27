@@ -7910,6 +7910,7 @@
 	"signIns.notSaved.ok": "确定",
 	"settings.signIns.title": "已保存的登录",
 	"settings.signIns.description": "你在云端桌面上登录并选择保存的网站、应用和工具。你在此项目中启动的会话会以已登录状态开始。只有你能看到此列表。",
+	"settings.signIns.off": "保存登录目前已关闭。你的会话不会使用这些登录，你可以在此移除它们。只有你能看到此列表。",
 	"settings.signIns.empty": "还没有已保存的登录",
 	"settings.signIns.loadFailed": "无法加载你保存的登录。",
 	"settings.signIns.kind.website": "网站",
