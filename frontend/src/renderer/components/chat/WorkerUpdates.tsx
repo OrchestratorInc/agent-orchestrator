@@ -202,7 +202,8 @@ export const relayedVia = cachedBy((item): { name: string; body: string; automat
 	const via = VIA_PREFIX.exec(text);
 	const name = stored?.trim() || via?.[1]?.trim();
 	const clientMessageId = item.kind === "message" ? item.clientMessageId : item.detail?.clientMessageId;
-	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: stored?.trim() ?? "", body: text, automation: true };
+	const label = item.kind === "message" ? item.senderLabel : item.detail?.senderLabel;
+	if (clientMessageId?.startsWith(AUTOMATION_RUN_PREFIX)) return { name: (stored ?? label)?.trim() ?? "", body: text, automation: true };
 	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
 });
 

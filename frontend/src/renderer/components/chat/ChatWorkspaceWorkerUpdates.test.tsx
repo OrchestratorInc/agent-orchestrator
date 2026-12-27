@@ -1665,9 +1665,12 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Done."),
 			{ ...automation("t2", 3, ask), clientMessageId: "automation-run-2" },
 			reply("t2", 4, "Done again."),
+			{ ...automation("t3", 5, ask), senderLabel: "Daily debt", clientMessageId: "automation-run-3" },
+			reply("t3", 6, "Done on Cloud."),
 		], vi.fn(), [], "worker");
 
-		const [named, older] = screen.getAllByTestId("agent-message");
+		const [named, older, cloud] = screen.getAllByTestId("agent-message");
+		expect(within(cloud!).getByRole("link", { name: "Daily debt" })).toHaveAttribute("href", "ao://automations");
 		expect(within(named!).getByRole("link", { name: "Nightly triage" })).toHaveAttribute("href", "ao://automations");
 		expect(named).toHaveTextContent(ask);
 		expect(within(older!).getByRole("link", { name: "Automation" })).toBeInTheDocument();

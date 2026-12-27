@@ -24,7 +24,7 @@ import { orchestratorModeMarker } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel, ConversationActivity, ConversationItem, ConversationMessage, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
-import { workerUpdatesOf } from "./WorkerUpdates";
+import { isOpeningBrief, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
 import { SendsDirectly } from "./chatBubble";
 import { recordCloudTerminalSelection, cloudSteerOutcomes, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { isSubagentSpawn, launchedSession } from "./subagent-team";
@@ -2124,6 +2124,25 @@ describe("CloudSessionChatSurface", () => {
 		expect(updates).toHaveLength(1);
 		expect(updates[0]).toMatchObject({ sessionId: "child-1", name: "Builder" });
 		expect(updates.some((update) => update.sessionId === "other")).toBe(false);
+	});
+
+	it("keeps the orchestrator on the spawn brief its person's task opened with, so it draws as the orchestrator's brief", () => {
+		const item = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
+			payload: { text: "## Task\nFix the build", turnId: "turn-b", authorUserId: "user-1", authorName: "Ada",
+				senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" },
+		}], "user-1", { editable: true }).items.find((entry) => entry.kind === "message");
+		expect(item).toMatchObject({ origin: "human", senderSessionId: "orch-1", senderProjectId: "proj-1", senderDisplayName: "Juniper" });
+		expect(item?.kind === "message" && isOpeningBrief(item)).toBe(true);
+		expect(item?.kind === "message" ? item.editAvailable : undefined).toBeUndefined();
+	});
+
+	it("names the automation behind an AO Cloud run's opening prompt", () => {
+		const item = toSnapshot(session, [{
+			sessionId: session.id, sequence: 1, type: "chat.user_message", createdAt: "2026-11-13T09:00:00Z",
+			payload: { text: "List the debt.", turnId: "turn-a", origin: "automation", senderLabel: "Daily debt", clientMessageId: "automation-run-run-1" },
+		}]).items.find((entry) => entry.kind === "message");
+		expect(relayedVia(item!)).toEqual({ name: "Daily debt", body: "List the debt.", automation: true });
 	});
 
 	it("keeps the orchestrator's session on its steered message, so the steer draws as the orchestrator's row", () => {
