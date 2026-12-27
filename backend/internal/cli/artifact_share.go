@@ -42,7 +42,7 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 			"updates the same link, unless the link is public or shared with someone: then only\n" +
 			"you can change it, in the app.\n\n" +
 			sessionHelp + "\nAn agent shares only its own session's artifacts.\n\n" +
-			"These commands need `ao login`. With --host cloud, Orchestrator must also be running on\n" +
+			"Sign in on the desktop or run `ao login`. With --host cloud, Orchestrator must run on\n" +
 			"this machine: it keeps the record of each link. In an Orchestrator Cloud session they\n" +
 			"need no login: the link belongs to the person who started the session.",
 		Example: `  ao artifact share proof/index.html

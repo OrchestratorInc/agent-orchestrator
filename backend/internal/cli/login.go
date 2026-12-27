@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -67,8 +69,8 @@ type cliLogin struct {
 }
 
 var (
-	errNotSignedIn   = hintedError{errors.New("not signed in"), "run `ao login`"}
-	errSignInExpired = hintedError{errors.New("your sign-in expired"), "run `ao login`"}
+	errNotSignedIn   = hintedError{errors.New("the CLI is not signed in"), "run `ao login`"}
+	errSignInExpired = hintedError{errors.New("your CLI sign-in expired"), "run `ao login`"}
 	errLocalOnly     = hintedError{errors.New("this machine does not use Orchestrator Cloud while Local only is on"), "turn it off in Settings > General > Privacy, or run `ao stop`, then `ao serve --local-only=false`"}
 )
 
@@ -117,10 +119,10 @@ func newLoginCommand(ctx *commandContext) *cobra.Command {
 func newLogoutCommand(ctx *commandContext) *cobra.Command {
 	return markJSON(&cobra.Command{
 		Use:   "logout",
-		Short: "Sign this machine out of your Orchestrator account",
-		Long: "Sign this machine out of your Orchestrator account.\n\n" +
-			"It forgets this CLI's sign-in and unlinks this machine, so your account's other devices and Cloud agents can no longer open it.\n" +
-			"Devices paired with a code or link stay paired. The machine stays linked while the app on it is signed in to the same account.",
+		Short: "Sign the CLI out of your Orchestrator account",
+		Long: "Sign the CLI out of your Orchestrator account. A signed-in desktop can still provide Cloud access.\n\n" +
+			"This also unlinks this machine from the CLI account, so its other devices and Cloud agents can no longer open it.\n" +
+			"The machine stays linked if the desktop is signed in to the same account or the link belongs to another account. Devices paired with a code or link stay paired.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			link := logoutNotLinked
@@ -144,7 +146,9 @@ func newLogoutCommand(ctx *commandContext) *cobra.Command {
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"signedOut": true, "unlinked": link == logoutUnlinked || link == logoutAppHidden}, strings.TrimSpace("Signed out. "+string(link)))
+			message := strings.TrimSpace("Signed out. " + string(link))
+			message += " If the desktop is signed in, local Cloud commands can still use its account."
+			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"signedOut": true, "unlinked": link == logoutUnlinked || link == logoutAppHidden}, message)
 		},
 	})
 }
@@ -249,7 +253,7 @@ func (c *commandContext) signIn(ctx context.Context, out io.Writer, showQR bool)
 	if err != nil {
 		return accountLink{}, err
 	}
-	directory, err := readAccountHosts(ctx, cloudBase, session.AccessToken)
+	directory, err := (&cloudAccount{root: cloudBase, token: session.AccessToken}).readHosts(ctx)
 	if err != nil {
 		return accountLink{}, err
 	}
@@ -271,7 +275,7 @@ func (c *commandContext) savedAccount(ctx context.Context) (accountLink, error) 
 	if err != nil {
 		return accountLink{}, err
 	}
-	directory, err := readAccountHosts(ctx, login.CloudURL, session.AccessToken)
+	directory, err := (&cloudAccount{root: login.CloudURL, token: session.AccessToken}).readHosts(ctx)
 	return accountLink{cloudURL: login.CloudURL, session: session, directory: directory}, err
 }
 
@@ -427,12 +431,25 @@ func (c *commandContext) accountSession(ctx context.Context) (*cliLogin, workOSD
 	if login == nil {
 		return nil, workOSDeviceSession{}, errNotSignedIn
 	}
-	session, err := refreshWorkOSSession(ctx, login)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, workOSDeviceSession{}, err
 	}
+	// Once WorkOS consumes a refresh token we must save its replacement,
+	// even on Ctrl-C. The refresh HTTP client still has a 30-second limit.
+	interrupted, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	session, err := refreshWorkOSSession(context.WithoutCancel(ctx), login)
+	if err != nil {
+		if interrupted.Err() != nil {
+			return nil, workOSDeviceSession{}, interrupted.Err()
+		}
+		return login, workOSDeviceSession{}, err
+	}
 	login.RefreshToken = session.RefreshToken
-	return login, session, writeCLILogin(login)
+	if err := writeCLILogin(login); err != nil {
+		return nil, workOSDeviceSession{}, err
+	}
+	return login, session, interrupted.Err()
 }
 
 func lockCLILogin(ctx context.Context) (func(), error) {
@@ -493,21 +510,28 @@ func refreshWorkOSSession(ctx context.Context, login *cliLogin) (workOSDeviceSes
 
 // refreshAccountHosts reads the account's machines and saves them for --host.
 func (c *commandContext) refreshAccountHosts(ctx context.Context) (*cliLogin, error) {
-	login, session, err := c.accountSession(ctx)
+	account, login, err := c.localCloudAccount(ctx)
 	if err != nil {
 		return nil, err
 	}
-	directory, err := readAccountHosts(ctx, login.CloudURL, session.AccessToken)
+	directory, err := account.readHosts(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if login == nil {
+		return &cliLogin{CloudURL: account.root, UserID: account.userID, Hosts: directory.Hosts}, nil
 	}
 	return updateCLILogin(ctx, login, func(latest *cliLogin) { latest.Hosts = directory.Hosts })
 }
 
-func readAccountHosts(ctx context.Context, cloudBase, accessToken string) (accountHostDirectory, error) {
+func (a *cloudAccount) readHosts(ctx context.Context) (accountHostDirectory, error) {
 	var directory accountHostDirectory
 	client := &http.Client{Timeout: 30 * time.Second}
-	if err := cloudJSON(ctx, client, http.MethodGet, cloudBase+"/api/cloud/v1/me/hosts", accessToken, "", nil, &directory); err != nil {
+	accessToken, err := a.authorize(ctx, client)
+	if err != nil {
+		return directory, err
+	}
+	if err := cloudJSON(ctx, client, http.MethodGet, a.root+"/api/cloud/v1/me/hosts", accessToken, "", nil, &directory); err != nil {
 		return directory, fmt.Errorf("read your Orchestrator account's machines: %w", err)
 	}
 	return directory, nil

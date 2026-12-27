@@ -24,7 +24,7 @@ func newHostsCommand(ctx *commandContext) *cobra.Command {
 		Use:   "hosts",
 		Short: "List your Orchestrator account's machines",
 		Long: "List your Orchestrator account's machines and whether each one answers now. Run a command on one with --host NAME, for example `ao session ls --host build-box`.\n\n" +
-			"Run `ao login` first. `ao remote on` adds this machine to the list.",
+			"Sign in on the desktop or run `ao login`. `ao remote on` adds this machine to the list.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return ctx.listAccountHosts(cmd) },
 	})

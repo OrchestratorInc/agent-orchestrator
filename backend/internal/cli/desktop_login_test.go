@@ -1,0 +1,211 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/desktopauth"
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
+)
+
+func fakeDesktop(t *testing.T, cloud string) *atomic.Pointer[desktopauth.Credential] {
+	t.Helper()
+	dir := os.Getenv("AO_DATA_DIR")
+	var current atomic.Pointer[desktopauth.Credential]
+	current.Store(&desktopauth.Credential{UserID: "user_1", Email: "me@example.com", AccessToken: "access-1"})
+	parent, child := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- desktopauth.Serve(dir, child, child) }()
+	go func() {
+		dec := json.NewDecoder(parent)
+		for {
+			var req desktopauth.Request
+			if dec.Decode(&req) != nil {
+				return
+			}
+			c := desktopauth.Credential{}
+			if req.CloudURL == cloud {
+				c = *current.Load()
+			}
+			if json.NewEncoder(parent).Encode(c) != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() { parent.Close(); child.Close(); <-done })
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if desktopauth.Lookup(t.Context(), dir, desktopauth.Request{CloudURL: cloud}).UserID != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("desktop did not start")
+		}
+	}
+	return &current
+}
+
+func TestDesktopCloudCommands(t *testing.T) {
+	f := newCloudFake(t)
+	path, err := cliLoginPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", f.url)
+	t.Setenv("AO_SESSION_ID", "w1")
+	f.access = "access-1"
+	serveShares(f)
+	newShareDaemon(t)
+	current := fakeDesktop(t, f.url)
+	t.Run("key precedence", func(t *testing.T) {
+		c := &commandContext{host: "cloud"}
+		t.Setenv(cloudKeyEnv, "aok_test")
+		account, err := c.cloudCredentials(t.Context())
+		if err != nil || account.token != "aok_test" || account.desktopDir != "" {
+			t.Fatalf("key lost precedence: %v", err)
+		}
+		t.Setenv(cloudKeyEnv, "")
+		if _, err := c.cloudCredentials(t.Context()); err == nil {
+			t.Fatal("empty key used the desktop")
+		}
+	})
+	out, err := f.run(t, "project", "ls")
+	if err != nil || !strings.Contains(out, "Web app") {
+		t.Errorf("project ls: %s %v", out, err)
+	}
+	t.Setenv("AO_SESSION_ID", "w1")
+	out, err = runShare(t, "artifact", "share", "proof/index.html")
+	if err != nil || !strings.Contains(out, "https://share.example/v/abc") {
+		t.Errorf("artifact share: %s %v", out, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("desktop sign-in was persisted")
+	}
+	c := &commandContext{host: "cloud", deps: Deps{HTTPClient: http.DefaultClient}}
+	if _, err := c.cloudLogin(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"user_2", ""} {
+		current.Store(&desktopauth.Credential{UserID: id, AccessToken: "access-1"})
+		if err := c.cloudCall(t.Context(), "GET", "/me", nil, "", nil); err == nil {
+			t.Error("command continued after account change")
+		}
+	}
+}
+
+func TestDesktopHosts(t *testing.T) {
+	f := &linkFixture{noDaemon: true}
+	f.start(t)
+	current := fakeDesktop(t, f.cloudURL)
+	if _, err := f.exec(t, "hosts"); err != nil {
+		t.Error(err)
+	}
+	if login, err := readCLILogin(); err != nil || login != nil {
+		t.Fatal("desktop host directory was persisted")
+	}
+	f.signIn(t)
+	current.Store(&desktopauth.Credential{UserID: "user_2", Email: "desktop@example.com", AccessToken: "access-2"})
+	_, stderr, err := executeCLI(t, (&fakeClock{}).deps(), "hosts")
+	if err != nil || !strings.Contains(stderr, "me@example.com") || !strings.Contains(stderr, "desktop@example.com") {
+		t.Errorf("login precedence: %s %v", stderr, err)
+	}
+	f.mu.Lock()
+	f.refresh = "invalid"
+	f.mu.Unlock()
+	if _, err := f.exec(t, "hosts"); !errors.Is(err, errSignInExpired) || !strings.Contains(err.Error(), "desktop@example.com") || !strings.Contains(err.Error(), "me@example.com") {
+		t.Errorf("account conflict: %v", err)
+	}
+	current.Store(&desktopauth.Credential{UserID: "user_1", AccessToken: "access-1"})
+	if _, err := f.exec(t, "hosts"); err != nil {
+		t.Errorf("same account: %v", err)
+	}
+}
+
+func TestDesktopLoginRefusals(t *testing.T) {
+	f := &linkFixture{noDaemon: true}
+	f.start(t)
+	current := fakeDesktop(t, f.cloudURL)
+	for _, name := range []string{"token", "remote", "hosted", "url", "data directory", "signed out"} {
+		t.Run(name, func(t *testing.T) {
+			c := &commandContext{}
+			switch name {
+			case "token":
+				t.Setenv(agentTokenEnv, "grant")
+			case "remote":
+				c.host = "build-box"
+			case "hosted":
+				path := os.Getenv("AO_RUN_FILE")
+				if err := runfile.Write(path, runfile.Info{Hosted: true}); err != nil {
+					t.Fatal(err)
+				}
+				defer os.Remove(path)
+			case "url":
+				t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", f.cloudURL+"/other")
+			case "data directory":
+				t.Setenv("AO_DATA_DIR", t.TempDir())
+			case "signed out":
+				current.Store(&desktopauth.Credential{})
+			}
+			if _, err := c.refreshAccountHosts(t.Context()); !errors.Is(err, errNotSignedIn) {
+				t.Errorf("expected no desktop access: %v", err)
+			}
+		})
+	}
+}
+
+func TestCancelledRefreshSavesRotation(t *testing.T) {
+	f := &linkFixture{noDaemon: true}
+	f.start(t)
+	f.signIn(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.workos(w, r)
+		cancel()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(50 * time.Millisecond):
+		}
+	}))
+	defer provider.Close()
+	previous := workOSAPIBase
+	workOSAPIBase = provider.URL
+	defer func() { workOSAPIBase = previous }()
+	c := &commandContext{}
+	if _, _, err := c.accountSession(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancellation: %v", err)
+	}
+	workOSAPIBase = previous
+	if _, _, err := c.accountSession(t.Context()); err != nil {
+		t.Fatalf("next command: %v", err)
+	}
+}
+
+func TestDesktopHostsRefusesRedirect(t *testing.T) {
+	setConfigEnv(t)
+	var followed atomic.Bool
+	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/other" {
+			followed.Store(true)
+			return
+		}
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+	}))
+	defer cloud.Close()
+	t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", cloud.URL)
+	fakeDesktop(t, cloud.URL)
+	if _, err := (&commandContext{}).refreshAccountHosts(t.Context()); err == nil || followed.Load() {
+		t.Fatal("desktop credentials followed a redirect")
+	}
+}

@@ -150,7 +150,7 @@ ao project get agent-orchestrator
 
 Move every live session of a project to another machine on your Orchestrator
 account, the orchestrator first, and hand its issue intake over. `--to` takes
-a name or ID from `ao hosts` (needs `ao login`). This machine runs the move,
+a name or ID from `ao hosts`. The move itself requires `ao login`. This machine runs the move,
 so it finishes even if the command stops. It stops at the first session that
 does not move, and issue intake runs here again. A `warning:` line names what a
 session could not take along, such as a message to send again.
