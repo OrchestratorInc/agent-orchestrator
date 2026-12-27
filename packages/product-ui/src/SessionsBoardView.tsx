@@ -267,6 +267,7 @@ export type SessionCardViewProps = {
 	 * token usage. Grey unless this card is part of the fix for a tight machine. */
 	resource?: BoardUsagePresentation & { tone?: "neutral" | "warning" | "critical" };
 	session: BoardSessionPresentation;
+	sessionKey?: string;
 	/** A short label above the title, such as whose session this is. */
 	tag?: ReactNode;
 	translate?: ProductUITranslator;
@@ -291,6 +292,7 @@ export function SessionCardView({
 	renderUsage = (usage) => <SessionUsageMetricView usage={usage} />,
 	resource,
 	session,
+	sessionKey,
 	tag,
 	still = false,
 	translate,
@@ -462,7 +464,7 @@ export function SessionCardView({
 						: "animate-attention-card-pulse border-status-needs-you bg-[color-mix(in_srgb,var(--color-status-needs-you)_8%,var(--color-surface))]"),
 			)}
 			data-testid="board-session-card"
-			data-session-id={session.id}
+			data-session-id={sessionKey ?? session.id}
 		>
 			{interactive && onOpen ? (
 				<button

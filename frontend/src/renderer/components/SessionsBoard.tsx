@@ -261,12 +261,12 @@ export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHost
 	const deferredSearchQuery = searchQuery === "" ? "" : deferredQuery;
 	const boardRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		const sessionId = openedSessions.get(historyEntryKey());
-		if (sessionId === undefined) return;
+		const sessionKey = openedSessions.get(historyEntryKey());
+		if (sessionKey === undefined) return;
 		const frame = requestAnimationFrame(() => {
 			if (document.activeElement !== document.body) return;
 			const board = boardRef.current;
-			const card = sessionId === null ? null : board?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(sessionId)}"] > button`);
+			const card = sessionKey === null ? null : board?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(sessionKey)}"] > button`);
 			(card ?? board?.querySelector("h1"))?.focus();
 		});
 		return () => cancelAnimationFrame(frame);
@@ -310,8 +310,18 @@ export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHost
 		hasProjects: workspaces.length > 0,
 		hasWorkerSessions: liveSessions.length > 0,
 	});
+	const loadedRemoteHostIds = useMemo(
+		() => new Set(remoteWorkspacesQuery.data.map((candidate) => candidate.hostId).filter((id): id is string => Boolean(id))),
+		[remoteWorkspacesQuery.data],
+	);
+	const offlineHostsWithoutData = globalBoard
+		? (shell?.remoteHosts ?? []).filter((host) => !connectedHostIds.includes(host.hostId) && !loadedRemoteHostIds.has(host.hostId))
+		: [];
+	const showGlobalOfflineHostsEmpty = globalBoard && workspaces.length === 0 && offlineHostsWithoutData.length > 0;
+	const localLoadError = !hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError);
+	const showLocalErrorOnly = localLoadError && !(globalBoard && remoteWorkspacesQuery.data.length > 0);
 	const showStartup = !hostId && presentation.showStartup;
-	const showWelcome = !hostId && presentation.showWelcome;
+	const showWelcome = !hostId && !showGlobalOfflineHostsEmpty && presentation.showWelcome;
 	const showProjectEmpty = hostId
 		? connected && remoteProjectQuery.isSuccess && Boolean(workspace) && liveSessions.length === 0
 		: presentation.showProjectEmpty;
@@ -342,8 +352,9 @@ export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHost
 	activeScopeRef.current = scopeKey;
 	const openSession = useCallback((session: WorkspaceSession) => {
 		const sessionHostId = session.hostId ?? hostId;
+		const cardSessionKey = sessionUiKey(session.id, sessionHostId);
 		const card = document.activeElement?.closest<HTMLElement>("[data-session-id]");
-		openedSessions.set(historyEntryKey(), card?.dataset.sessionId === session.id ? session.id : null);
+		openedSessions.set(historyEntryKey(), card?.dataset.sessionId === cardSessionKey ? cardSessionKey : null);
 		if (session.kind === "worker") recordManualWorkerOpen(session.id, sessionHostId);
 		void navigate(sessionNavigateTarget(session.workspaceId, session.id, sessionHostId));
 	}, [navigate, hostId]);
@@ -434,6 +445,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHost
 			/>
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
+			{localLoadError && !showLocalErrorOnly ? <p role="alert" className="px-4 py-3 text-sm text-destructive" data-telemetry-zone="board.notice">{t("shell.couldNotLoadSessions")}</p> : null}
 
 			<div className={cn("min-h-0 flex-1 overflow-hidden", hostOffline && workspace && "opacity-75")} data-host-offline={hostOffline && workspace ? "" : undefined}>
 				{projectId && !guest && health.state !== "ok" && (!hostId || connected) ? (
@@ -471,13 +483,26 @@ export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHost
 					</span>
 				</div>
 			) : null}
-				{!hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError) ? (
+				{showLocalErrorOnly ? (
 					<p className="py-10 text-center text-xs text-passive" data-telemetry-zone="board.empty">{t(workerLabels ? "bots.sessions.loadFailed" : "shell.couldNotLoadSessions")}</p>
 				) : hostOffline && !workspace ? (
 					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">{hostLabel}</h2>
 							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{offlineReason(savedHost, t)}</p>
+						</div>
+					</div>
+				) : showGlobalOfflineHostsEmpty ? (
+					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
+						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
+							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">
+								{offlineHostsWithoutData.map((host) => host.label || host.hostId).join(", ")}
+							</h2>
+							<p className="mt-2 text-control leading-relaxed text-muted-foreground">
+								{offlineHostsWithoutData.length === 1
+									? offlineReason(offlineHostsWithoutData[0], t)
+									: t("remote.hostOffline")}
+							</p>
 						</div>
 					</div>
 				) : hostId && !workspace ? null : showWelcome ? (
@@ -526,6 +551,7 @@ export function SessionsBoard({ projectId, hostId, cloudScope, includeRemoteHost
 									} : undefined}
 									scopeLabel={scopeLabel}
 									session={session}
+									sessionKey={sessionUiKey(session.id, sessionHostId)}
 								/>
 							);
 						}}

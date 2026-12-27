@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
 	requestNewTask: vi.fn(),
 	openRemoteProjectSettings: vi.fn(),
 	retryRemoteHosts: vi.fn(),
+	localWorkspaces: [] as Array<Record<string, unknown>>,
+	localError: false,
+	showWelcome: false,
 	remoteHosts: [] as Array<{ hostId: string; label: string; url: string; status: string; failureReason?: string }>,
 	connected: ["box-a", "box-b"],
 	workspaces: {} as Record<string, {
@@ -35,8 +38,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	remoteSessionsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "sessions"],
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
 	useWorkspaceQuery: () => ({
-		data: [{ id: "shared", name: "Local", sessions: [worker("local", "Local worker")] }],
-		isError: false, isSuccess: false,
+		data: mocks.localWorkspaces,
+		isError: mocks.localError, isSuccess: !mocks.localError,
 	}),
 	useRemoteProjectQuery: (hostId: string) => ({
 		data: mocks.workspaces[hostId], isError: false, isSuccess: Boolean(mocks.workspaces[hostId]),
@@ -56,7 +59,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: undefined }),
 }));
 vi.mock("../hooks/useBoardPresentation", () => ({
-	useBoardPresentation: () => ({ showStartup: false, showWelcome: false, showProjectEmpty: false, workspaceStartupState: "ready" }),
+	useBoardPresentation: () => ({ showStartup: false, showWelcome: mocks.showWelcome, showProjectEmpty: false, workspaceStartupState: "ready" }),
 }));
 vi.mock("../hooks/useProjectOrchestratorAction", () => ({
 	useProjectOrchestratorAction: () => ({
@@ -139,6 +142,9 @@ beforeEach(() => {
 		mocks.requestNewTask, mocks.openRemoteProjectSettings, mocks.retryRemoteHosts]) mock.mockReset();
 	mocks.connected = ["box-a", "box-b"];
 	mocks.remoteHosts = [];
+	mocks.localError = false;
+	mocks.showWelcome = false;
+	mocks.localWorkspaces = [{ id: "shared", name: "Local", sessions: [worker("local", "Local worker")] }];
 	useUiStore.setState({ archiveModal: null });
 	mocks.workspaces = {
 		"box-a": { hostId: "box-a", id: "shared", name: "Todo App", path: "/todo", orchestratorAgent: "opencode", sessions: [worker("box-a")] },
@@ -266,4 +272,60 @@ it("aggregates local and remote hosts on the global board with distinct keys, sc
 		to: "/host/$hostId/project/$projectId/session/$sessionId",
 		params: { hostId: "box-b", projectId: "shared", sessionId: "worker-1" },
 	});
+});
+
+it("keeps loaded remote sessions visible when the local query fails on the global board", () => {
+	mocks.localWorkspaces = [];
+	mocks.localError = true;
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	clients.push(client);
+	render(
+		<QueryClientProvider client={client}>
+			<TooltipProvider><SessionsBoard includeRemoteHosts /></TooltipProvider>
+		</QueryClientProvider>,
+	);
+	expect(screen.getByRole("alert")).toHaveTextContent("Could not load sessions");
+	expect(screen.getByText("Fix login")).toBeVisible();
+	expect(screen.getByText("Fix billing")).toBeVisible();
+});
+
+it("shows the offline host state instead of welcome when only saved offline remote hosts exist", () => {
+	mocks.connected = [];
+	mocks.localWorkspaces = [];
+	mocks.workspaces = {};
+	mocks.showWelcome = true;
+	mocks.remoteHosts = [{ hostId: "box-a", label: "Azure box", url: "http://box-a", status: "offline" }];
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	clients.push(client);
+	render(
+		<QueryClientProvider client={client}>
+			<TooltipProvider><SessionsBoard includeRemoteHosts /></TooltipProvider>
+		</QueryClientProvider>,
+	);
+	expect(screen.getByTestId("board-host-offline-empty")).toBeVisible();
+	expect(screen.getByRole("heading", { name: "Azure box" })).toBeVisible();
+	expect(screen.queryByTestId("board-welcome")).toBeNull();
+});
+
+it("restores keyboard focus to the matching host card when two hosts share a session id", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	clients.push(client);
+	const view = (
+		<QueryClientProvider client={client}>
+			<TooltipProvider><SessionsBoard includeRemoteHosts /></TooltipProvider>
+		</QueryClientProvider>
+	);
+	const rendered = render(view);
+	const boxACardButton = screen.getByRole("button", { name: "Fix login" });
+	const boxBCardButton = screen.getByRole("button", { name: "Fix billing" });
+	expect(boxACardButton.closest("[data-session-id]")?.getAttribute("data-session-id")).not.toBe(
+		boxBCardButton.closest("[data-session-id]")?.getAttribute("data-session-id"),
+	);
+	boxBCardButton.focus();
+	fireEvent.click(boxBCardButton);
+	rendered.unmount();
+	(document.activeElement as HTMLElement | null)?.blur?.();
+	document.body.focus();
+	render(view);
+	await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Fix billing" })));
 });

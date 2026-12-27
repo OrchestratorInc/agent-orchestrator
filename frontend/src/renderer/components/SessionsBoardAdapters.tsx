@@ -137,6 +137,7 @@ export function BoardSessionCardAdapter({
 	onTerminate,
 	scopeLabel,
 	session,
+	sessionKey,
 }: {
 	backgroundTasks?: ReactNode;
 	/** Live reading of the session's process tree, for the card's resource chip. */
@@ -152,6 +153,7 @@ export function BoardSessionCardAdapter({
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	scopeLabel?: string;
 	session: WorkspaceSession;
+	sessionKey?: string;
 	/** The people in this session when it is shared. */
 	participants?: readonly SessionPerson[];
 	/** The signed-in cloud user, to tell their own work from someone else's. */
@@ -171,6 +173,7 @@ export function BoardSessionCardAdapter({
 			onTerminate={onTerminate}
 			scopeLabel={scopeLabel}
 			session={session}
+			sessionKey={sessionKey}
 		/>
 	);
 }
@@ -268,6 +271,7 @@ function DesktopSessionCard({
 	onTerminate,
 	scopeLabel,
 	session,
+	sessionKey,
 	still = false,
 }: {
 	action?: ReactNode;
@@ -288,6 +292,7 @@ function DesktopSessionCard({
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	scopeLabel?: string;
 	session: WorkspaceSession;
+	sessionKey?: string;
 	participants?: readonly SessionPerson[];
 	me?: string;
 	still?: boolean;
@@ -456,6 +461,7 @@ function DesktopSessionCard({
 					? hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))
 					: withSharedWorkStatus(toBoardSessionPresentation(session, issue), participants, me, t)
 			}
+			sessionKey={sessionKey}
 			still={still}
 			translate={translate}
 		/>
