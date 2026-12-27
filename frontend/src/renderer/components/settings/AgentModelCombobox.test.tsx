@@ -142,6 +142,21 @@ describe("AgentModelCombobox", () => {
 			expect(onChange).toHaveBeenCalledExactlyOnceWith("alpha-old-plus");
 		});
 
+		it("keeps an enabled result reachable beyond 50 unavailable matches", async () => {
+			const user = userEvent.setup();
+			const choices = [
+				...Array.from({ length: 50 }, (_, i) => ({ id: `test-${i}`, label: `Test ${i}`, unavailableReason: "Unavailable" })),
+				{ id: "test-ready", label: "Test ready" },
+			];
+			const { onChange } = renderCombobox(choices, { ...props, models: choices });
+			await user.click(screen.getByRole("button", { name: "Worker model" }));
+			await user.type(screen.getByRole("searchbox"), "test");
+			await user.keyboard("{ArrowDown}");
+			expect(screen.getByRole("menuitem", { name: "Test ready" })).toHaveFocus();
+			await user.keyboard("{Enter}");
+			expect(onChange).toHaveBeenCalledExactlyOnceWith("test-ready");
+		});
+
 		it("restores keyboard selection after refresh replaces the focused action", async () => {
 			const user = userEvent.setup();
 			const request = Promise.withResolvers<void>();

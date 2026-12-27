@@ -254,7 +254,18 @@ function ScopedModelCombobox({
 		return searchModelIndex(searchIndex, search).models;
 	}, [claude, compact, shownModel, normalizedSearch, recentModelIDs, search, searchIndex, showOther]);
 
-	const visibleModels = useMemo(() => rankedModels.slice(0, MAX_VISIBLE_MODELS), [rankedModels]);
+	const visibleModels = useMemo(() => {
+		if (rankedModels.length <= MAX_VISIBLE_MODELS) return rankedModels;
+		if (!normalizedSearch) return rankedModels.slice(0, MAX_VISIBLE_MODELS);
+		const enabled: IndexedModel[] = [];
+		const disabled: IndexedModel[] = [];
+		for (const item of rankedModels) {
+			if (isModelSelectable(item.model)) enabled.push(item);
+			else if (disabled.length < MAX_VISIBLE_MODELS) disabled.push(item);
+			if (enabled.length === MAX_VISIBLE_MODELS) return enabled;
+		}
+		return enabled.concat(disabled.slice(0, MAX_VISIBLE_MODELS - enabled.length));
+	}, [rankedModels, normalizedSearch]);
 	const groups = useMemo(
 		() =>
 			compact

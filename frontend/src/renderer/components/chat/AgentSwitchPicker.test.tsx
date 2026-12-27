@@ -223,6 +223,12 @@ describe("AgentModelPicker", () => {
 		await user.click(early);
 		expect(early).toHaveAttribute("aria-checked", "true");
 		expect(screen.getAllByRole("menuitemradio")[0]).toBe(first);
+		const search = screen.getByRole("searchbox");
+		await user.type(search, "test-109");
+		await user.click(screen.getByRole("menuitemradio", { name: /Model 109/ }));
+		await user.clear(search);
+		expect(screen.getAllByRole("menuitemradio")[0]).toHaveTextContent("Model 105");
+		expect(screen.getByRole("menuitemradio", { name: /^Model 109/ })).toHaveAttribute("aria-checked", "true");
 	});
 
 	it("keeps a terminal's menu open after a model is picked for the switch, for its Switch button", async () => {

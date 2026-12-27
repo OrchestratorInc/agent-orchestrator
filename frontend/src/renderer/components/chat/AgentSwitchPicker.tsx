@@ -853,7 +853,8 @@ export function AgentModelPicker({
 					models={searchRows}
 					browse={browseRows}
 					browseKey={shownHarness}
-					selectedId={opening?.checkedId === undefined ? undefined : `${shownHarness} ${opening.checkedId}`}
+					selectedId={checkedId === undefined ? undefined : `${shownHarness} ${checkedId}`}
+					openingId={opening?.checkedId === undefined ? "" : `${shownHarness} ${opening.checkedId}`}
 					searchable
 					searchPlaceholder={t("agentSwitch.search")}
 					rows={VISIBLE_MODEL_ROWS}

@@ -248,6 +248,17 @@ describe("ModelMenuChoices", () => {
 		expect(pane().style.getPropertyValue("--model-list-rows")).toBe("calc((var(--line-height-row) + var(--space-1_5) * 2) * 5 + 1px * 5)");
 	});
 
+	it("lets Tab leave an empty search without a footer", async () => {
+		const user = userEvent.setup();
+		render(<>
+			<ModelMenuChoices models={[]} searchable>{() => null}</ModelMenuChoices>
+			<button type="button">Next</button>
+		</>);
+		await user.type(screen.getByRole("searchbox"), "missing");
+		await user.tab();
+		expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
+	});
+
 	it("preserves the focused last result when a refresh adds an exact ID beyond the cap", async () => {
 		const user = userEvent.setup();
 		const rows = generateModels(50);

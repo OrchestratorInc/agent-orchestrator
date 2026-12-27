@@ -22,6 +22,7 @@ const HELD_HEIGHT_CLASS = "min-h-[min(var(--model-menu-held,0px),calc(var(--radi
 export function ModelMenuChoices<T extends { id: string; label: string; unavailableReason?: string }>({
 	models,
 	selectedId,
+	openingId = selectedId,
 	searchable,
 	searchPlaceholder,
 	browse,
@@ -40,6 +41,7 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 	models: T[];
 	/** The currently active or selected model, ensuring it is included in initial visible rows if known. */
 	selectedId?: string;
+	openingId?: string;
 	/** Whether to show the search field, ruled off from the list. Unset shows a plain one on a long list. */
 	searchable?: boolean;
 	/** Set where the rows are a menu that search replaces with matches; nothing is "not found" before a query. */
@@ -89,7 +91,7 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 	const { allMatches, exactMatch } = useMemo(() => {
 		if (!normalizedQuery) {
 			const list = browse ?? models;
-			const index = selectedId && list.length > INITIAL_VISIBLE_COUNT ? list.findIndex((model) => model.id === selectedId) : -1;
+			const index = openingId && list.length > INITIAL_VISIBLE_COUNT ? list.findIndex((model) => model.id === openingId) : -1;
 			const allMatches = index < INITIAL_VISIBLE_COUNT ? list : [list[index], ...list.slice(0, index), ...list.slice(index + 1)];
 			return { allMatches, exactMatch: undefined };
 		}
@@ -104,7 +106,7 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 			else rest.push(model);
 		}
 		return { allMatches: first.concat(rest), exactMatch };
-	}, [browse, models, searchableLabels, normalizedQuery, query, getModelId, canPick, leads, selectedId]);
+	}, [browse, models, searchableLabels, normalizedQuery, query, getModelId, canPick, leads, openingId]);
 	const initialLimit = searching ? MAX_SEARCH_RESULTS : INITIAL_VISIBLE_COUNT;
 
 	// Which list is shown: a query's matches, or the browsed rows.
@@ -118,12 +120,15 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 	const matches = useMemo(() => {
 		if (allMatches.length <= visibleCount) return allMatches;
 		const visible = allMatches.slice(0, visibleCount);
-		if (exactMatch && !visible.includes(exactMatch)) {
+		const keep = !searching && selectedId && selectedId !== openingId
+			? allMatches.find((model) => model.id === selectedId)
+			: exactMatch;
+		if (keep && !visible.includes(keep)) {
 			if (searchFocused) visible.pop();
-			visible.push(exactMatch);
+			visible.push(keep);
 		}
 		return visible;
-	}, [allMatches, visibleCount, exactMatch, searchFocused]);
+	}, [allMatches, visibleCount, searching, selectedId, openingId, exactMatch, searchFocused]);
 	const hasMore = matches.length < allMatches.length;
 	// From the rendered length, so several scroll events before a commit add one batch, not several.
 	const loadMore = useCallback(() => {
@@ -286,9 +291,9 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 							return;
 						}
 						if (forward || event.key === "ArrowUp") {
-							event.preventDefault();
 							const items = scrollRef.current?.querySelectorAll<HTMLElement>(ENABLED_ROW);
 							const target = forward ? items?.[0] ?? footerRef.current?.querySelector<HTMLElement>(ENABLED_ROW) : items?.[items.length - 1];
+							if (target || event.key !== "Tab") event.preventDefault();
 							target?.focus();
 						}
 					}}
