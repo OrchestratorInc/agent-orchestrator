@@ -488,8 +488,10 @@ describe("CloudHarnessLoginPanel", () => {
 
 	it("does not confirm a new browser login from another valid account", async () => {
 		const old = [{ ...saved, id: "old", credentialType: "auth_json" }];
-		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: old })
-			.mockResolvedValueOnce({ agentAccounts: [...old, { ...old[0], id: "added" }] });
+		const renamed = { ...old[0], updatedAt: "2026-10-10T00:00:00Z", name: "Renamed" };
+		const added = { ...old[0], id: "added" };
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [renamed, { ...added, validationState: "pending" }] })
+			.mockResolvedValueOnce({ agentAccounts: [renamed, added] });
 		const { onClose } = renderPanel("codex", { id: "new" }, old);
 		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 		expect(onClose).not.toHaveBeenCalled();
@@ -497,6 +499,15 @@ describe("CloudHarnessLoginPanel", () => {
 		await userEvent.keyboard("{Enter}");
 		expect(onClose).toHaveBeenCalledTimes(1);
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps Retry available when multiple matching accounts appear during a browser login", async () => {
+		const added = { ...saved, id: "added", credentialType: "auth_json" };
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [added, { ...added, id: "other" }] });
+		const { onClose } = renderPanel("codex", { id: "new" });
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();
+		expect(onClose).not.toHaveBeenCalled();
 	});
 
 	it("retries a failed account refresh without resubmitting the credential or accepting a stale row", async () => {

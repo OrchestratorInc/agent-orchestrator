@@ -119,7 +119,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	const [secret, setSecret] = useState("");
 	const [phase, setPhase] = useState<"idle" | "saving" | "browser" | "cancelling" | "refreshing" | "refreshFailed">("idle");
 	const savedAccountId = useRef(account?.id);
-	const priorAccounts = useRef<CloudCpAgentAccount[]>([]);
+	const priorAccountIds = useRef(new Set<string>());
 	const needsBaseline = account?.id === "new" && methods.some((method) => method.kind === "browser");
 	const accounts = useCloudAgentAccounts(needsBaseline);
 	const waitingForAccounts = needsBaseline && (!accounts.isSuccess || accounts.isFetching);
@@ -222,12 +222,14 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	const confirmedAccount = () => {
 		const accounts = queryClient.getQueryState<CloudCpAgentAccount[]>(cloudAgentAccountsQueryKey);
 		if (accounts?.status !== "success" || accounts.isInvalidated) return;
-		return accounts.data?.find((row) => {
-			if (row.agent !== agent || row.validationState !== "valid") return false;
-			if (savedAccountId.current !== "new") return row.id === savedAccountId.current;
-			return row.credentialType === CLOUD_BROWSER_SIGN_IN[agent]?.credentialType
-				&& !priorAccounts.current.some((old) => old.id === row.id && old.updatedAt === row.updatedAt);
-		});
+		if (savedAccountId.current !== "new") {
+			return accounts.data?.find((row) => row.agent === agent && row.id === savedAccountId.current && row.validationState === "valid");
+		}
+		// Browser IPC returns no ID. An add creates a new row, never a rename.
+		// Do not guess if multiple matching accounts appeared during the login.
+		const added = accounts.data?.filter((row) => row.agent === agent && !priorAccountIds.current.has(row.id)
+			&& row.credentialType === CLOUD_BROWSER_SIGN_IN[agent]?.credentialType);
+		if (added?.length === 1 && added[0].validationState === "valid") return added[0];
 	};
 
 	const refresh = async () => {
@@ -293,7 +295,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		if (busy || waitingForAccounts || browserAttempt.current || (agent === "agy" && availability !== "available")) return;
 		if (needsBaseline) {
 			if (!accounts.data) return;
-			priorAccounts.current = accounts.data;
+			priorAccountIds.current = new Set(accounts.data.map((row) => row.id));
 		}
 		const attempt = { cancelling: false };
 		browserAttempt.current = attempt;

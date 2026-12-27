@@ -7,8 +7,8 @@ import { aoBridge } from "../../lib/bridge";
 import { connectHost, disconnectHost } from "../../lib/host-clients";
 import { isAgentLoginPending, resetAgentLoginLifecycle } from "../../lib/agent-login-lifecycle";
 import { appI18n } from "../../i18n";
-import { agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } from "../../hooks/useAgentReadinessQuery";
-import { agentAccountsQueryKey, useAgentAccountActions } from "../../hooks/useAgentAccounts";
+import { cacheAgentReadiness, agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } from "../../hooks/useAgentReadinessQuery";
+import { agentAccountsQueryKey, agentAccountsQueryKeyFor, useAgentAccountActions } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { useUiStore } from "../../stores/ui-store";
@@ -1315,7 +1315,7 @@ describe("HarnessSettingsSection", () => {
 		expect(await screen.findByRole("button", { name: "Complete login terminal" })).toBeInTheDocument();
 	});
 
-	async function beginCliLogin(savedDefault = false, missingDevice = false) {
+	async function beginCliLogin(savedDefault = false, missingDevice = false, hostId?: string) {
 		accountMocks.enabled = true;
 		const initial = catalogWithInstalled("codex");
 		const agent = initial.agents.find((item) => item.id === "codex")!;
@@ -1326,13 +1326,14 @@ describe("HarnessSettingsSection", () => {
 		const probe = Promise.withResolvers<void>();
 		const accounts = Promise.withResolvers<void>();
 		const reads: string[] = [];
+		const method = hostId ? { id: "device_code", label: "Device code" } : { id: "browser", label: "ChatGPT in browser" };
 		const device = { id: "device", provider: "codex", device: true, signedIn: false, loggedIn: false, default: !savedDefault };
 		const fresh = { ...device, loggedIn: true, signedIn: true };
 		const manual = { ...device };
 		mockInstalledOperations("npm", initial);
 		const get = vi.mocked(apiClient.GET).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
 		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
-			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "codex", action: "login", available: true, launchMode: "terminal", methods: [{ id: "browser", label: "ChatGPT in browser", secret: false }] }] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "codex", action: "login", available: true, launchMode: "terminal", methods: [{ ...method, secret: false }] }] } } as never;
 			if (path === "/api/v1/agents/accounts") {
 				const refresh = Boolean((options as { params: { query: { refresh?: boolean } } }).params.query.refresh);
 				if (refresh) {
@@ -1345,7 +1346,7 @@ describe("HarnessSettingsSection", () => {
 		});
 		const post = vi.mocked(apiClient.POST).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
 		vi.mocked(apiClient.POST).mockImplementation(async (path, options) => {
-			if (path === "/api/v1/agents/{agent}/auth/operations") return { data: { id: "", method: "browser", status: "succeeded" } } as never;
+			if (path === "/api/v1/agents/{agent}/auth/operations") return { data: { id: "", method: method.id, status: "succeeded" } } as never;
 			if (path === "/api/v1/agents/{agent}/probe") {
 				reads.push("probe");
 				await probe.promise;
@@ -1359,10 +1360,17 @@ describe("HarnessSettingsSection", () => {
 			return post(path, options);
 		});
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		client.setQueryDefaults(agentAccountsQueryKey, { staleTime: 10_000 });
-		const { unmount } = renderSection("codex", undefined, undefined, client);
+		client.setQueryDefaults(agentAccountsQueryKeyFor(hostId), { staleTime: 10_000 });
+		if (hostId) {
+			hostMocks.connected = [hostId];
+			hostMocks.remoteGET.mockImplementation((path: never, options: never) => apiClient.GET(path, options));
+			hostMocks.remotePOST.mockImplementation((path: never, options: never) => apiClient.POST(path, options));
+		}
+		const { unmount } = render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection hostId={hostId} focusAgentId="codex" />
+		</TooltipProvider></QueryClientProvider>);
 		await userEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
-		await userEvent.click(await screen.findByRole("button", { name: "ChatGPT in browser" }));
+		await userEvent.click(await screen.findByRole("button", { name: method.label }));
 		await waitFor(() => expect([...reads].sort()).toEqual(["accounts", "probe"]));
 		const panel = () => screen.queryByRole("region", { name: "Sign in to Codex" });
 		return { client, panel, display, probe, accounts, fresh, manual, device, unmount };
@@ -1385,14 +1393,17 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(client.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.find((item) => item.id === "codex")?.authentication.state).toBe("authorized"));
 	});
 
-	it.each([false, true])("updates a waiting selector after Settings closes unless readiness was superseded (%s)", async (superseded) => {
+	it.each(["none", "same agent", "another agent"])("updates a waiting selector after Settings closes with a concurrent write to %s", async (write) => {
+		const superseded = write === "same agent";
 		const { client, panel, display, probe, accounts, unmount } = await beginCliLogin();
 		render(<QueryClientProvider client={client}><ReadinessSelector agentId="codex" /></QueryClientProvider>);
 		await act(async () => { probe.resolve(); accounts.resolve(); });
 		await waitFor(() => expect(panel()).toBeNull());
 		unmount();
 		if (superseded) {
-			client.setQueryData(agentReadinessQueryKey, { agents: [agentReadiness("codex", "Codex", { authentication: "unauthorized" })] });
+			cacheAgentReadiness(client, { agents: [agentReadiness("codex", "Codex", { authentication: "unauthorized" })] });
+		} else if (write === "another agent") {
+			cacheAgentReadiness(client, { agents: [agentReadiness("gemini", "Gemini")] });
 		}
 		await act(async () => display.resolve());
 		await waitFor(() => expect(screen.getByTestId("originating-selector")).toHaveTextContent(superseded ? "not_ready" : /^ready$/));
@@ -1400,12 +1411,20 @@ describe("HarnessSettingsSection", () => {
 		expect(row?.authentication.state).toBe(superseded ? "unauthorized" : "authorized");
 	});
 
-	it("confirms the device row while the saved default's probe is delayed", async () => {
-		const { panel, display, probe, accounts } = await beginCliLogin(true);
-		await act(async () => accounts.resolve());
-		await waitFor(() => expect(panel()).toBeNull());
-		expect(screen.queryByText("Signed out")).toBeNull();
-		await act(async () => { probe.resolve(); display.resolve(); });
+	it.each([undefined, "remote-1"])("confirms the device row while the saved default's probe is delayed on %s", async (hostId) => {
+		try {
+			const { client, panel, display, probe, accounts, fresh } = await beginCliLogin(true, false, hostId);
+			await act(async () => accounts.resolve());
+			await waitFor(() => expect(panel()).toBeNull());
+			expect(screen.queryByText("Signed out")).toBeNull();
+			expect(client.getQueryData(agentAccountsQueryKeyFor(hostId))).toEqual([fresh]);
+			if (hostId) expect(client.getQueryData(agentAccountsQueryKey)).toBeUndefined();
+			await act(async () => { probe.resolve(); display.resolve(); });
+		} finally {
+			hostMocks.connected = [];
+			hostMocks.remoteGET.mockReset();
+			hostMocks.remotePOST.mockReset();
+		}
 	});
 
 	it("does not confirm a missing device from the probe alone on a later retry", async () => {
