@@ -104,6 +104,7 @@ describe("AgentModelPicker", () => {
 		open(undefined, false, "codex", { models: [], modelId: "gpt-6-luna", modelLabel: "GPT-6 Luna" }, false, false, undefined, undefined, true);
 		const trigger = screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
 		expect(trigger).toHaveAttribute("aria-busy", "true");
+		expect(screen.getByRole("status")).toHaveTextContent("Refreshing...");
 		await user.click(trigger);
 		expect(await screen.findByRole("menuitem", { name: "Refreshing..." })).toBeVisible();
 	});

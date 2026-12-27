@@ -1348,6 +1348,7 @@ function cloudSkillsFailureReason(error: unknown): string {
 	return describeCloudError(error, appI18n.t, appI18n.t("chat.composer.skillsUnreachable")).summary;
 }
 const MODELS_FAILED_RETRIES = 6;
+const SHARED_CHAT_MODELS_REFRESH_MS = 60_000;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
 // install of a pinned release). That clears within a minute or two, so it is
@@ -1748,18 +1749,26 @@ export function CloudSessionChatSurface({
 	]);
 	const modelAccountScopeRef = useRef(modelAccountScope);
 	modelAccountScopeRef.current = modelAccountScope;
+	const modelQueryScope = ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""] as const;
+	const modelQueryKey = [
+		...modelQueryScope, accountSwitch.catalogAccountId, accountSwitch.accountRevision, accountSwitch.bindingRevision,
+	] as const;
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the catalog
 		// for each new worker; account and credential revisions reload it when a
 		// live session changes credentials without changing workers.
-		queryKey: ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? "",
-			accountSwitch.catalogAccountId, accountSwitch.accountRevision, accountSwitch.bindingRevision],
+		queryKey: modelQueryKey,
 		enabled: Boolean(cloud && ready && workspaceReady && accountSwitch.accountBindingReady && session.isTerminated !== true &&
 			(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy")),
 		// The TUI may change its native model while Chat is unmounted.
 		staleTime: 0,
 		refetchOnMount: "always",
+		// A shared viewer cannot read the owner's credential revision. Keep a
+		// connected shared chat current by asking its worker for the live catalog.
+		refetchInterval: session.cloud?.shared
+			? () => liveRef.current.connected ? SHARED_CHAT_MODELS_REFRESH_MS : false
+			: false,
 		// The session list can still call a worker connected for a few seconds
 		// after it left (a pause), or after a quick pause and resume it never saw.
 		// Keep asking only while it does; once it reports the worker gone, the
@@ -1787,13 +1796,15 @@ export function CloudSessionChatSurface({
 			// The worker listed the account's own models, which the control plane
 			// keeps as the account's Cloud list: every New Task and settings picker
 			// for this agent reads it again now rather than on its next refresh.
-			if (catalog.accountListed && userId && modelAccountScopeRef.current === accountScopeAtFetch) {
+			if (!cloud?.shared && catalog.accountListed && userId && modelAccountScopeRef.current === accountScopeAtFetch) {
 				void invalidateCloudModelCatalogs(queryClient, { baseUrl, userId, orgId: cloud!.orgId, agent: session.provider });
 			}
 			return { ...catalog, selectionVersionAtFetch, sequenceAtFetch };
 		},
 	});
-	const modelsRefreshing = accountSwitch.accountBindingReady && modelsQuery.isFetching;
+	const previousAccountCatalogExists = queryClient.getQueryCache().findAll({ queryKey: modelQueryScope }).some((query) =>
+		query.state.data !== undefined && JSON.stringify(query.queryKey) !== JSON.stringify(modelQueryKey));
+	const modelsRefreshing = accountSwitch.accountBindingReady && modelsQuery.isFetching && modelsQuery.data === undefined && previousAccountCatalogExists;
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
@@ -2269,7 +2280,8 @@ export function CloudSessionChatSurface({
 			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
+			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" &&
+				(modelsQuery.data?.modes?.includes("plan") || modelsRefreshing)
 				? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const request = {
@@ -2969,7 +2981,7 @@ export function CloudSessionChatSurface({
 			: unavailablePickReason;
 	// Claude's model and effort as provider options, the shape local Claude Chat gets from its agent.
 	// Effort levels are named as the local chat and New Task name them ("Extra high" for xhigh).
-	const claudeOptions: ChatConfigOption[] = session.provider === "claude-code" && listedModels.length > 0 ? [
+	const claudeOptions: ChatConfigOption[] = !modelsRefreshing && session.provider === "claude-code" && listedModels.length > 0 ? [
 		{ id: "model", name: "Model", category: "model", type: "select", currentValue: selectedModel?.id, choices: [
 			...(unavailablePick ? [{ value: unavailablePick, name: unavailablePick, unavailableReason: unavailablePickReason }] : []),
 			...(unnamedPick ? [{ value: unnamedPick, name: unnamedPick }] : []),
@@ -2982,7 +2994,7 @@ export function CloudSessionChatSurface({
 			? [{ id: "fast", name: "Fast mode", category: "model_config", type: "boolean" as const, currentBoolean: Boolean(shownSettings.fastMode), choices: [] }]
 			: []),
 	] : [];
-	const providerOptions = [...(planOptions ?? []), ...claudeOptions];
+	const providerOptions = modelsRefreshing ? [] : [...(planOptions ?? []), ...claudeOptions];
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const openArtifactFromChat = useCallback((path: string) => {
 		if (cloudOrgId && !artifactAtPath(session.artifactFiles, path)) {
@@ -3084,7 +3096,7 @@ export function CloudSessionChatSurface({
 		account,
 		modelsRefreshing,
 	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, modelsRefreshing, pendingSwitch, session.provider, session.workspaceId, sessionApprovalModes]);
-	const pickerModels = useMemo(() => [
+	const pickerModels = useMemo(() => modelsRefreshing ? [] : [
 		...listedModels,
 		...(fallbackCatalog ? unavailableCloudModels(session.provider, fallbackCatalog) : [])
 			.filter((model) => !listedModels.some((listed) => listed.id === model.id))
