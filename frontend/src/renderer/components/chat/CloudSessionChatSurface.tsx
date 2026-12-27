@@ -3092,7 +3092,9 @@ export function CloudSessionChatSurface({
 			// A message sent with an agent switch goes to the new agent, which
 			// starts on the model and effort the switch named: the old agent's
 			// picks are not its.
-			const selectedSettings: CloudTurnSettings = !shown || afterSwitch || settingsLocked ? {} : settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
+			const picks: CloudTurnSettings = !shown || afterSwitch || settingsRef.current.key !== settingsKey ? {} : settingsRef.current.settings;
+			const unrecognised = !live && !seenMe.current.id && !accountSwitch.meUserId;
+			const selectedSettings: CloudTurnSettings = !settingsLocked ? picks : unrecognised ? { executionMode: picks.executionMode } : {};
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.
@@ -3100,8 +3102,8 @@ export function CloudSessionChatSurface({
 				? selectedSettings.approvalMode : undefined;
 			const turnModel = cloudCatalogModel(listedModels, selectedSettings.model ?? pendingModel) ?? listedModels.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = !shown || settingsLocked ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
-				? "read-only" : cloud.permissionMode;
+			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
+				? "read-only" : settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = shown ? leaseRef.current.epoch : undefined;
 			const request = {
 				text,

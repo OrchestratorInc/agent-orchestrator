@@ -272,7 +272,7 @@ describe("shared session chat", () => {
 		expect(lockProps()).toMatchObject({ settingsLocked: true, settingsLockedReason: viewOnly });
 	});
 
-	it("ends a creator's saved Plan mode when they approve the plan before the session knows them", async () => {
+	it("runs a creator's turn in their saved Plan mode before the session knows them, until they approve the plan", async () => {
 		mocks.me.mockRejectedValue(new Error("offline"));
 		mocks.decideChatApproval.mockResolvedValue({ ok: true });
 		mocks.setSessionChatSettings.mockResolvedValue({ chatSettings: {} });
@@ -286,8 +286,12 @@ describe("shared session chat", () => {
 		localStorage.setItem(key, JSON.stringify({ model: "opus", executionMode: "plan" }));
 		renderSurface({ ...session, provider: "claude-code", runtimeConnected: true, cloud: { ...session.cloud, createdByUserId: "server-me" } });
 		await waitFor(() => expect(lockProps()).toMatchObject({ settingsLocked: true, snapshot: { items: expect.arrayContaining([expect.objectContaining({ requestId: "plan" })]) } }));
+		await act(async () => { await lockProps().onSend("outline more", [], "m-plan"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "outline more", mode: "read-only" });
 		act(() => (lockProps() as unknown as { onDecide: (requestId: string, decisionId: string) => void }).onDecide("plan", "default"));
 		await waitFor(() => expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ model: "opus", executionMode: "agent" }));
+		await act(async () => { await lockProps().onSend("build it", [], "m-build"); });
+		expect(mocks.sendSessionMessage.mock.lastCall?.[2]).toEqual({ text: "build it" });
 		expect(mocks.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 
