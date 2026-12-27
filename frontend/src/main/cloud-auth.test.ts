@@ -549,7 +549,12 @@ describe("native WorkOS authentication", () => {
         .mockResolvedValueOnce(new Response("{}", { status: 400 }))
         .mockResolvedValueOnce(new Response("{}", { status: 200 }));
       await connect();
-      expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ ...login, account }, login]);
+      const save = { url: "https://cloud.example/api/cloud/v1/me/providers/claude-code", authorization: `Bearer ${ACCESS_TOKEN}` };
+      expect(fetchMock.mock.calls.map(([url, init]) => ({
+        url: String(url),
+        authorization: new Headers(init?.headers).get("Authorization"),
+        body: JSON.parse(String(init?.body)),
+      }))).toEqual([{ ...save, body: { ...login, account } }, { ...save, body: login }]);
     });
 
     // Local sessions use the default account's login: an account login is
