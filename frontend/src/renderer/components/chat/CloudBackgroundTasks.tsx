@@ -9,6 +9,7 @@ const LIVE_SETTLE_MS = 2_000;
 
 /** When each finished task that reports no end time first arrived; outlives the chat view, so reopening it doesn't start over. */
 const undatedSince = new Map<string, number>();
+const UNDATED_KEPT = 256;
 
 function leavesAt(sessionId: string, task: CloudCpBackgroundTask): number {
 	const key = `${sessionId}\n${task.id}\n${task.runId ?? ""}`;
@@ -20,6 +21,7 @@ function leavesAt(sessionId: string, task: CloudCpBackgroundTask): number {
 	if (Number.isNaN(ended)) {
 		ended = undatedSince.get(key) ?? Date.now();
 		undatedSince.set(key, ended);
+		if (undatedSince.size > UNDATED_KEPT) undatedSince.delete(undatedSince.keys().next().value!);
 	}
 	return ended + finishedTaskShownMs;
 }
