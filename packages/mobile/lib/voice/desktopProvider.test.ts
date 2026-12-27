@@ -1,0 +1,159 @@
+// @vitest-environment node
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ServerConfig } from "../config";
+import type { VoiceProvider } from "./types";
+
+type Buffer = { data: ArrayBuffer; sampleRate: number; channels: number };
+const microphone = vi.hoisted(() => ({
+	rate: 16_000,
+	streams: [] as { listener?: (buffer: Buffer) => void; stop: () => void; running: boolean }[],
+}));
+
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {} }));
+vi.mock("expo-secure-store", () => ({}));
+vi.mock("expo-audio", () => ({
+	AudioModule: {
+		AudioStream: class {
+			listener?: (buffer: Buffer) => void;
+			running = false;
+			channels = 1;
+			sampleRate = 0;
+			constructor() { microphone.streams.push(this); }
+			addListener(_event: string, listener: (buffer: Buffer) => void) {
+				this.listener = listener;
+				return { remove: () => { this.listener = undefined; } };
+			}
+			async start() { this.running = true; this.sampleRate = microphone.rate; }
+			stop() { this.running = false; }
+		},
+	},
+}));
+
+class Socket {
+	static all: Socket[] = [];
+	onopen?: () => void;
+	onclose?: () => void;
+	onerror?: () => void;
+	onmessage?: (event: { data: string }) => void;
+	sent: unknown[] = [];
+	constructor(readonly url: string, _protocols: unknown, readonly options: { headers: Record<string, string> }) { Socket.all.push(this); }
+	send(data: unknown) { this.sent.push(data); }
+	close() { this.onclose?.(); }
+	event(event: object) { this.onmessage?.({ data: JSON.stringify(event) }); }
+}
+
+const { createDesktopVoiceProvider } = await import("./desktopProvider");
+const cfg: ServerConfig = { host: "desk.test", httpPort: "3011", muxPort: "", password: "pairing-token", hostId: "desk" };
+
+function setup(target: ServerConfig | null = cfg) {
+	const device: VoiceProvider = {
+		id: "device",
+		available: () => true,
+		language: () => "it-IT",
+		requestPermission: async () => true,
+		checkPermission: async () => true,
+		start: vi.fn(async () => {}),
+		stop: vi.fn(),
+		abort: vi.fn(),
+	};
+	const cb = { onReady: vi.fn(), onPartial: vi.fn(), onFinal: vi.fn(), onError: vi.fn() };
+	return { device, cb, provider: createDesktopVoiceProvider(device, () => target) };
+}
+
+const buffer = (value = 0.5): Buffer => ({ data: new Float32Array(1600).fill(value).buffer, sampleRate: 16_000, channels: 1 });
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+async function record(test: ReturnType<typeof setup>) {
+	void test.provider.start(test.cb, { mode: "latched" });
+	await settle();
+	const socket = Socket.all[0];
+	socket.onopen?.();
+	await vi.advanceTimersByTimeAsync(400);
+	return socket;
+}
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.stubGlobal("WebSocket", Socket);
+	Socket.all = [];
+	microphone.streams = [];
+	microphone.rate = 16_000;
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("streams to a reachable desktop, holding speech until its model is loaded", async () => {
+	const test = setup();
+	const socket = await record(test);
+	expect(socket.url).toBe("ws://desk.test:3011/api/v1/dictation/stream");
+	expect(socket.options.headers).toMatchObject({ Authorization: "Bearer pairing-token", Origin: "http://localhost" });
+	expect(test.cb.onReady).toHaveBeenCalledOnce();
+	const first = buffer(0.1);
+	const last = buffer(0.2);
+	microphone.streams[0].listener?.(first);
+	expect(socket.sent).toEqual([]);
+
+	test.provider.stop();
+	microphone.streams[0].listener?.(last);
+	expect(microphone.streams[0].running).toBe(false);
+	socket.event({ type: "listening" });
+	expect(socket.sent).toEqual([first.data, last.data, JSON.stringify({ type: "stop" })]);
+	socket.event({ type: "text", text: "ship" });
+	socket.event({ type: "end", text: "ship it" });
+
+	expect(test.cb.onFinal.mock.calls).toEqual([["ship it"]]);
+	expect(test.cb.onError).not.toHaveBeenCalled();
+	expect(test.device.start).not.toHaveBeenCalled();
+});
+
+it.each([
+	["does not answer", async () => { await vi.advanceTimersByTimeAsync(1500); }],
+	["refuses the connection", async () => { Socket.all[0].onerror?.(); await settle(); }],
+	["is busy", async () => { Socket.all[0].onopen?.(); Socket.all[0].event({ type: "error", message: "dictation is busy" }); await settle(); }],
+])("uses the phone recognizer when the desktop %s", async (_name, answer) => {
+	const test = setup();
+	void test.provider.start(test.cb, { mode: "latched" });
+	await settle();
+	await answer();
+	expect(test.device.start).toHaveBeenCalledExactlyOnceWith(test.cb, { mode: "latched" });
+	expect(microphone.streams).toEqual([]);
+	expect(test.cb.onError).not.toHaveBeenCalled();
+	test.provider.stop();
+	expect(test.device.stop).toHaveBeenCalledOnce();
+});
+
+it("uses the phone recognizer when there is no usable desktop or 16 kHz input", async () => {
+	const unpaired = setup(null);
+	await unpaired.provider.start(unpaired.cb);
+	expect(unpaired.device.start).toHaveBeenCalledOnce();
+	expect(Socket.all).toEqual([]);
+
+	microphone.rate = 48_000;
+	const test = setup();
+	await record(test);
+	expect(test.device.start).toHaveBeenCalledOnce();
+	expect(microphone.streams[0].running).toBe(false);
+});
+
+it("keeps the words heard when the desktop drops mid-recording", async () => {
+	const test = setup();
+	const socket = await record(test);
+	socket.event({ type: "listening" });
+	socket.event({ type: "text", text: "keep this" });
+	socket.onclose?.();
+	expect(test.cb.onFinal.mock.calls).toEqual([["keep this"]]);
+	expect(test.cb.onError).toHaveBeenCalledOnce();
+	expect(microphone.streams[0].running).toBe(false);
+});
+
+it("does not open the microphone after a cancelled connection", async () => {
+	const test = setup();
+	void test.provider.start(test.cb);
+	await settle();
+	test.provider.abort();
+	Socket.all[0].onopen?.();
+	await vi.advanceTimersByTimeAsync(5000);
+	expect(microphone.streams).toEqual([]);
+	expect(test.device.start).not.toHaveBeenCalled();
+	expect(test.cb.onReady).not.toHaveBeenCalled();
+});

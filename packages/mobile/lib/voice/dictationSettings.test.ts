@@ -64,6 +64,24 @@ describe("shared dictation language sync", () => {
 		expect(storage.values.has("ao.dictation.language:b")).toBe(false);
 	});
 
+	it("streams only to the current machine while its selected model is installed", async () => {
+		const models = [{ id: "whisper-small", installed: true }];
+		const a = host("a");
+		reply({ selected: "whisper-small", models });
+		await settings.syncSharedDictationLanguage(a);
+		expect(settings.getDesktopDictationTarget()).toBe(a);
+
+		requestMock.mockRejectedValueOnce(new Error("unreachable"));
+		const switching = settings.syncSharedDictationLanguage(host("b"));
+		expect(settings.getDesktopDictationTarget()).toBeNull();
+		await switching;
+		expect(settings.getDesktopDictationTarget()).toBeNull();
+
+		reply({ selected: "native-macos", models: [{ id: "native-macos", installed: true }] });
+		await settings.syncSharedDictationLanguage(host("b"));
+		expect(settings.getDesktopDictationTarget()).toBeNull();
+	});
+
 	it("uses the selected machine's cache when its status request fails", async () => {
 		reply({ selected: "whisper-small", language: "it", models: [] });
 		await settings.syncSharedDictationLanguage(host("a"));

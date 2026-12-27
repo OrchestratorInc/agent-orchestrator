@@ -1,7 +1,7 @@
 // The seam between the mic UI and whatever actually turns speech into text.
 //
-// Only an on-device recogniser ships today (see `deviceProvider.ts`), but the
-// interface is deliberately shaped so a cloud provider — Wispr Flow, Deepgram —
+// The phone recogniser (`deviceProvider.ts`) and the paired desktop's engine
+// (`desktopProvider.ts`) ship today. The interface is shaped so a cloud provider — Wispr Flow, Deepgram —
 // is an additive file rather than a rewrite. The mic is always the phone's and
 // never the harness's — see the note in `app/session/[id].tsx` for why.
 
@@ -55,7 +55,7 @@ export type VoiceCallbacks = {
 };
 
 export interface VoiceProvider {
-	readonly id: "device" | "cloud";
+	readonly id: "device" | "desktop" | "cloud";
 	/** False when this device/build can't transcribe at all — the mic key hides. */
 	available(): boolean;
 	/** Resolved recognition locale, or null before it has been determined. */

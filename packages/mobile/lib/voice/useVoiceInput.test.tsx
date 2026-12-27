@@ -16,7 +16,7 @@ vi.mock("react-native", () => ({
 	Linking: { openSettings: fixtures.openSettings },
 }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn() } }));
-vi.mock("./deviceProvider", () => ({ getDeviceVoiceProvider: () => { throw new Error("tests inject a provider"); } }));
+vi.mock("./desktopProvider", () => ({ getVoiceProvider: () => { throw new Error("tests inject a provider"); } }));
 
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import type { VoiceCallbacks, VoiceMode, VoiceProvider } from "./types";

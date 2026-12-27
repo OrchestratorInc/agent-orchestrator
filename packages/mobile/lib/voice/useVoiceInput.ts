@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { AppState, Linking } from "react-native";
 import { haptics } from "../haptics";
-import { getDeviceVoiceProvider } from "./deviceProvider";
+import { getVoiceProvider } from "./desktopProvider";
 import type { VoiceMode, VoiceProvider, VoiceState } from "./types";
 
 // Dictation, decoupled from any screen. Owns permission, the recording
@@ -61,10 +61,10 @@ export function useVoiceInput({
 	provider,
 }: {
 	onTranscript: (text: string) => void;
-	/** Injectable for tests; defaults to the on-device recogniser. */
+	/** Injectable for tests; defaults to the paired desktop's engine, then the phone's recogniser. */
 	provider?: VoiceProvider;
 }): UseVoiceInput {
-	const device = useMemo(() => provider ?? getDeviceVoiceProvider(), [provider]);
+	const device = useMemo(() => provider ?? getVoiceProvider(), [provider]);
 
 	const [state, setState] = useState<VoiceState>("idle");
 	const [mode, setMode] = useState<VoiceMode>("push");
