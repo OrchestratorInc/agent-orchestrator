@@ -1150,11 +1150,14 @@ func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclu
 		before   ports.AgentAuthStatus
 		recheck  error
 		want     domain.AgentAuthenticationState
+
+		installFails bool
 	}{
-		{"signed in", "autohand", false, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown},
-		{"signed in, check in flight", "autohand", true, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown},
-		{"signed out", "autohand", false, ports.AgentAuthStatusUnauthorized, nil, domain.AgentAuthenticationUnauthorized},
-		{"OpenCode 2 signed out", "opencode-v2", false, ports.AgentAuthStatusUnauthorized, context.DeadlineExceeded, domain.AgentAuthenticationUnauthorized},
+		{"signed in", "autohand", false, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown, false},
+		{"signed in, check in flight", "autohand", true, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown, false},
+		{"signed in, install check fails", "autohand", false, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown, true},
+		{"signed out", "autohand", false, ports.AgentAuthStatusUnauthorized, nil, domain.AgentAuthenticationUnauthorized, false},
+		{"OpenCode 2 signed out", "opencode-v2", false, ports.AgentAuthStatusUnauthorized, context.DeadlineExceeded, domain.AgentAuthenticationUnauthorized, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1162,7 +1165,12 @@ func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclu
 			var removed, hold atomic.Bool
 			started, release := make(chan struct{}), make(chan struct{})
 			agent := &readinessTestAgent{
-				resolve: func(context.Context) (string, error) { return "/bin/autohand", nil },
+				resolve: func(context.Context) (string, error) {
+					if removed.Load() && tc.installFails {
+						return "", context.DeadlineExceeded
+					}
+					return "/bin/autohand", nil
+				},
 				auth: func(context.Context) (ports.AgentAuthStatus, error) {
 					if removed.Load() {
 						return ports.AgentAuthStatusUnknown, tc.recheck
@@ -1199,6 +1207,9 @@ func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclu
 			}
 			removed.Store(true)
 			coordinator.CredentialRemoved()
+			if tc.installFails {
+				coordinator.Invalidate(tc.agent, readinessInvalidateInstallation)
+			}
 			if inFlight {
 				close(release)
 				if err := <-first; err != nil {

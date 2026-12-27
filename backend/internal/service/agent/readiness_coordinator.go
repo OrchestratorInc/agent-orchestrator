@@ -672,7 +672,12 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			}
 		}
 	}
+	// Removing a key cannot sign an agent in, so a known sign-out still holds.
+	signInRemoved := entry.credentialRemoved && entry.snapshot.Authentication.State != domain.AgentAuthenticationUnauthorized
 	if installFailed {
+		if signInRemoved {
+			entry.snapshot.Authentication = inconclusiveAuthentication(c.now())
+		}
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
 	} else if openCodeV2 && entry.authVersion != call.authVersion {
 		authFailed = false
@@ -681,8 +686,6 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			if openCodeV2 {
 				entry.invalidated |= readinessInvalidateAuthentication
 			}
-			// Removing a key cannot sign an agent in, so a known sign-out still holds.
-			signInRemoved := entry.credentialRemoved && entry.snapshot.Authentication.State != domain.AgentAuthenticationUnauthorized
 			if !signInRemoved && (!openCodeV2 || call.inputs.matches(entry.observedInputs)) {
 				preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
 			} else {
