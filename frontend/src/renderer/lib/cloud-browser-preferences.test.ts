@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CloudCpClient } from "./cloud-cp";
+import { CloudCpError, type CloudCpClient } from "./cloud-cp";
 import { localBrowserPreferences, withBrowserPreferences } from "./cloud-browser-preferences";
+import { createCloudSession } from "./cloud-session-create";
 
 const base = {
 	projectId: "00000000-0000-0000-0000-000000000001",
@@ -68,6 +69,56 @@ describe("withBrowserPreferences", () => {
 		const own = { colorScheme: "light" as const };
 		await withBrowserPreferences(client, () => true, () => prefs).createSession("org", { ...base, browserPreferences: own });
 		expect(createSession).toHaveBeenCalledWith("org", { ...base, browserPreferences: own }, undefined);
+	});
+
+	it("drops preferences the caller set when the organization does not take them", async () => {
+		const { client, createSession, createStandaloneAgent, ensureChatOrchestrator } = fakeClient();
+		const wrapped = withBrowserPreferences(client, () => false, () => prefs);
+		const { projectId: _p, kind: _k, ...agent } = base;
+		await wrapped.createSession("org", { ...base, browserPreferences: prefs });
+		await wrapped.createStandaloneAgent("org", { ...agent, browserPreferences: prefs });
+		await wrapped.ensureChatOrchestrator("org", "p1", { harness: "codex", browserPreferences: prefs });
+		expect(createSession.mock.calls).toStrictEqual([["org", base, undefined]]);
+		expect(createStandaloneAgent.mock.calls).toStrictEqual([["org", agent, undefined]]);
+		expect(ensureChatOrchestrator.mock.calls).toStrictEqual([["org", "p1", { harness: "codex" }, undefined]]);
+	});
+
+	it("sends a refused request once more without them when the cached offering is out of date", async () => {
+		const refusal = new CloudCpError("unknown field", { status: 400, code: "invalid_request" });
+		const { client, createSession, createStandaloneAgent, ensureChatOrchestrator } = fakeClient();
+		createSession.mockRejectedValueOnce(refusal);
+		createStandaloneAgent.mockRejectedValueOnce(refusal);
+		ensureChatOrchestrator.mockRejectedValueOnce(refusal);
+		const outdated = vi.fn();
+		const wrapped = withBrowserPreferences(client, () => true, () => prefs, outdated);
+		const options = { idempotencyKey: "k" };
+		const chat = { ...base, interfaceMode: "chat" as const };
+		const { projectId: _p, kind: _k, ...agent } = base;
+		// The session create's own fallback would drop the interface: it must not be reached.
+		await createCloudSession(wrapped, "org", chat, options);
+		await wrapped.createStandaloneAgent("org", agent, options);
+		await wrapped.ensureChatOrchestrator("org", "p1", { harness: "codex" }, options);
+		expect(createSession.mock.calls).toStrictEqual([
+			["org", { ...chat, browserPreferences: prefs }, options],
+			["org", chat, options],
+		]);
+		expect(createStandaloneAgent.mock.calls).toStrictEqual([
+			["org", { ...agent, browserPreferences: prefs }, options],
+			["org", agent, options],
+		]);
+		expect(ensureChatOrchestrator.mock.calls).toStrictEqual([
+			["org", "p1", { harness: "codex", browserPreferences: prefs }, options],
+			["org", "p1", { harness: "codex" }, options],
+		]);
+		expect(outdated).toHaveBeenCalledTimes(3);
+	});
+
+	it("does not repeat a request that failed for another reason", async () => {
+		const { client, createSession } = fakeClient();
+		const failure = new CloudCpError("busy", { status: 503, code: "unavailable" });
+		createSession.mockRejectedValueOnce(failure);
+		await expect(withBrowserPreferences(client, () => true, () => prefs).createSession("org", base)).rejects.toBe(failure);
+		expect(createSession).toHaveBeenCalledTimes(1);
 	});
 });
 

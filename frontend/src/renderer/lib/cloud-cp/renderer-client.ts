@@ -2,7 +2,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { createCloudCpClient, type CloudCpClient } from "./index";
 import { queryClient } from "../query-client";
 import { cachedCloudBillingMode, cachedCloudOffersFeature, cloudMeQueryKey } from "../cloud-offering";
-import { BROWSER_PREFERENCES_FEATURE, withBrowserPreferences } from "../cloud-browser-preferences";
+import { BROWSER_PREFERENCES_FEATURE, localBrowserPreferences, withBrowserPreferences } from "../cloud-browser-preferences";
 import { appI18n } from "../../i18n";
 import { FREE_CLOUD_USED_CODE, noteFreeCloudRefusal, refusalTarget } from "../cloud-free";
 import { instrumentCloudClient, isCloudLimitCode, reportPlanRefusal } from "../cloud-telemetry";
@@ -67,7 +67,8 @@ export function createRendererCloudCpClient(baseUrl: string, account?: string): 
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 		},
 		onPlanRefused: (code, request) => handlePlanRefusal(code, request),
-	}), (orgId) => cachedCloudOffersFeature(queryClient, baseUrl, BROWSER_PREFERENCES_FEATURE, orgId));
+	}), (orgId) => cachedCloudOffersFeature(queryClient, baseUrl, BROWSER_PREFERENCES_FEATURE, orgId, account),
+	localBrowserPreferences, () => void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey }));
 	return instrumentCloudClient({
 		...client,
 		subscribeSideChatEvents: (orgId, sessionId, sideChatId, options) =>

@@ -238,6 +238,15 @@ describe("cachedCloudOffersFeature", () => {
 		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target")).toBe(true);
 		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "active")).toBe(false);
 	});
+	it("answers from the account asked for, or the latest /me without one", () => {
+		const client = new QueryClient();
+		const features = ["session.browserPreferences"];
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ features }) }, { updatedAt: 1 });
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-2"], { user, organizations: [], offering: offering({}) }, { updatedAt: 2 });
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target")).toBe(false);
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target", "u-1")).toBe(true);
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences", "target", "u-2")).toBe(false);
+	});
 	it("does not answer for an organization /me does not list", () => {
 		const client = new QueryClient();
 		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], {

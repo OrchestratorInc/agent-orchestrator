@@ -303,17 +303,21 @@ const cloudBillingQueryPrefix = cloudBillingQueryKey;
  * Whether the target organization's /me offering cached at baseUrl lists
  * feature, for code outside React (a create deciding which optional fields
  * that control plane takes). Only that control plane's /me counts: another's
- * may offer what this one rejects. False when nothing has loaded yet, or when
+ * may offer what this one rejects. With several accounts' /me cached, only
+ * account's counts, or without one the latest read, so an answer left by a
+ * signed-out account does not. False when nothing has loaded yet, or when
  * /me lists organizations without this one (resolveCloudOffering would answer
  * for the active one): an optional field is then left out.
  */
-export function cachedCloudOffersFeature(queryClient: QueryClient, baseUrl: string, feature: string, orgId: string): boolean {
-	for (const [, me] of queryClient.getQueriesData<CloudCpMeResponse>({ queryKey: [...cloudMeQueryKey, baseUrl] })) {
-		const organizations = me?.organizations ?? [];
-		if (organizations.length > 0 && !organizations.some((org) => org.id === orgId)) continue;
-		if (resolveCloudOffering(me, undefined, false, orgId)?.features.includes(feature)) return true;
-	}
-	return false;
+export function cachedCloudOffersFeature(queryClient: QueryClient, baseUrl: string, feature: string, orgId: string, account?: string): boolean {
+	const queryKey = [...cloudMeQueryKey, baseUrl, ...(account === undefined ? [] : [account])];
+	const [latest] = queryClient.getQueryCache().findAll({ queryKey })
+		.filter((query) => query.state.data !== undefined)
+		.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
+	const me = latest?.state.data as CloudCpMeResponse | undefined;
+	const organizations = me?.organizations ?? [];
+	if (organizations.length > 0 && !organizations.some((org) => org.id === orgId)) return false;
+	return resolveCloudOffering(me, undefined, false, orgId)?.features.includes(feature) ?? false;
 }
 
 /**
