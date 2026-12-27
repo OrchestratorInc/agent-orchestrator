@@ -592,7 +592,7 @@ describe("CloudSessionChatSurface", () => {
 			});
 
 			it("keeps a selected Plan send read-only while the credential-scoped catalog refreshes", async () => {
-				const claudeSession = { ...cloudSession, provider: "claude-code", cloud: { orgId: "org-1", createdByUserId: "user-1", permissionMode: "trusted" as const } };
+			const claudeSession = { ...cloudSession, provider: "claude-code" as const, cloud: { orgId: "org-1", createdByUserId: "user-1", permissionMode: "trusted" as const } };
 				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
 					{ id: "claude-account", agent: "claude-code", name: "Work", validationState: "valid", updatedAt: "credential-a" },
 				] });
@@ -619,14 +619,41 @@ describe("CloudSessionChatSurface", () => {
 				expect(duringRefresh?.snapshot.settings).toMatchObject({ model: "opus", executionMode: "plan" });
 				await duringRefresh?.onSend("outline", [], "plan-during-refresh");
 				expect(cloudMocks.sendSessionMessage).toHaveBeenLastCalledWith("org-1", session.id, {
-					text: "outline", model: "opus", mode: "read-only",
+					text: "outline", mode: "read-only",
 				}, { idempotencyKey: "plan-during-refresh" });
 				await act(async () => resolveRefresh({ modes: ["default", "plan"], models: [{ id: "opus", displayName: "Opus", default: true }] }));
 			});
 
+			it("keeps the saved model when the new account reports a different native model", async () => {
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid", updatedAt: "credential-a" },
+					{ id: "a-2", agent: "codex", name: "Personal", validationState: "valid", updatedAt: "credential-b" },
+				] });
+				cloudMocks.getSessionAgentAccount.mockResolvedValueOnce({ accountId: "a-1", agent: "codex", boundAt: "binding-a" })
+					.mockResolvedValue({ accountId: "a-2", agent: "codex", boundAt: "binding-b" });
+				cloudMocks.listChatModels.mockReset()
+					.mockResolvedValueOnce({ model: "native-a", models: [{ id: "native-a", displayName: "Native A", default: true }] })
+					.mockResolvedValueOnce({ model: "native-b", models: [{ id: "native-b", displayName: "Native B", default: true }] });
+				localStorage.setItem("cloud-chat-settings:org-1:session-1:codex", JSON.stringify({ model: "saved-model" }));
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings.model).toBe("saved-model"));
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account?.value).toBe("a-1"));
+				act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account.onPick("a-2"));
+				act(() => queryClient.setQueryData(sessionInterfaceTransitionQueryKey(session.id, { orgId: "org-1" }), {
+					 supported: true, targetMode: "chat", transition: {
+						id: "account-move", sessionId: session.id, sourceMode: "chat", targetMode: "chat", policy: "drain",
+						phase: "completed", sourceAccountId: "a-1", targetAccountId: "a-2", createdAt: session.updatedAt, updatedAt: session.updatedAt,
+					},
+				}));
+				await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(2));
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.settings.model).toBe("saved-model"));
+				expect(localStorage.getItem("cloud-chat-settings:org-1:session-1:codex")).toContain("saved-model");
+			});
+
 			it("refreshes a connected shared session catalog without owner account metadata", async () => {
 				vi.useFakeTimers({ shouldAdvanceTime: true });
-				onTestFinished(() => vi.useRealTimers());
+			onTestFinished(() => { vi.useRealTimers(); });
 				cloudMocks.getSessionAgentAccount.mockResolvedValue({ accountId: "owner-account", agent: "codex", boundAt: "owner-binding" });
 				cloudMocks.listChatModels.mockReset()
 					.mockResolvedValueOnce({ accountListed: true, models: [{ id: "before-refresh", displayName: "Before refresh", default: true }] })
@@ -637,6 +664,19 @@ describe("CloudSessionChatSurface", () => {
 				await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
 				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].models).toMatchObject([{ id: "after-refresh" }]));
 				expect(cloudMocks.listAgentAccounts).not.toHaveBeenCalled();
+			});
+
+			it("keeps cached catalog choices hidden while the shared session binding loads", async () => {
+				let resolveBinding!: (value: { accountId: string; agent: string; boundAt: string }) => void;
+				cloudMocks.getSessionAgentAccount.mockReset().mockImplementationOnce(() => new Promise((resolve) => { resolveBinding = resolve; }));
+				cloudMocks.listUserAgentModels.mockResolvedValue({ models: [{ id: "cached-model", label: "Cached model", default: true }] });
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, cloud: { ...cloudSession.cloud, shared: true } }} /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.modelsRefreshing).toBe(true));
+				expect(cloudMocks.chatProps.mock.lastCall?.[0].models).toEqual([]);
+				expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
+				await act(async () => resolveBinding({ accountId: "owner-account", agent: "codex", boundAt: "owner-binding" }));
+				await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(1));
 			});
 
 			it("asks to stop a working agent before moving from the composer", async () => {

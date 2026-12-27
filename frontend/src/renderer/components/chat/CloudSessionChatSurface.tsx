@@ -1804,7 +1804,7 @@ export function CloudSessionChatSurface({
 	});
 	const previousAccountCatalogExists = queryClient.getQueryCache().findAll({ queryKey: modelQueryScope }).some((query) =>
 		query.state.data !== undefined && JSON.stringify(query.queryKey) !== JSON.stringify(modelQueryKey));
-	const modelsRefreshing = accountSwitch.accountBindingReady && modelsQuery.isFetching && modelsQuery.data === undefined && previousAccountCatalogExists;
+	const modelsRefreshing = accountSwitch.bindingLoading || (accountSwitch.accountBindingReady && modelsQuery.isFetching && modelsQuery.data === undefined && previousAccountCatalogExists);
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
@@ -2073,9 +2073,22 @@ export function CloudSessionChatSurface({
 	}, [planPauseResetsAt]);
 	const oldestSequence = eventsQuery.data?.[0]?.sequence;
 	const historyReadsRef = useRef({ key: settingsKey, count: 0 });
+	const nativeModelScopeRef = useRef(modelAccountScope);
 	useEffect(() => {
 		const native = modelsQuery.data;
 		if (!modelsQuery.isFetchedAfterMount || !native || awaitingAgyCatalog) return;
+		const accountScopeChanged = nativeModelScopeRef.current !== modelAccountScope;
+		if (accountScopeChanged) {
+			nativeModelScopeRef.current = modelAccountScope;
+			const catalog = native.models ?? [];
+			const seen = readSeenNativeSettings(nativeKey);
+			writeSeenNativeSettings(nativeKey, {
+				model: native.model || seen?.model || catalog.find((model) => model.default)?.id,
+				reasoningEffort: native.reasoningEffort || seen?.reasoningEffort,
+				sequence: native.sequenceAtFetch,
+			});
+			return;
+		}
 		const chosenSince = native.selectionVersionAtFetch !== manualSelectionRef.current.version;
 		catalogSyncRef.current = { key: settingsKey, version: manualSelectionRef.current.version };
 		const current = settingsRef.current.key === settingsKey ? settingsRef.current.settings : readSettings();
@@ -2130,7 +2143,7 @@ export function CloudSessionChatSurface({
 		// The native model and effort are saved; the approval mode stays the one
 		// the user picked in this session, if any.
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode, unsavedApproval: next.unsavedApproval }); } catch { /* keep the mounted choice */ }
-	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, history?.hasOlder, history?.loadingOlder, history?.recentPending, modelsQuery.dataUpdatedAt, oldestSequence, settingsKey]);
+	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, history?.hasOlder, history?.loadingOlder, history?.recentPending, modelAccountScope, modelsQuery.dataUpdatedAt, oldestSequence, settingsKey]);
 	// A waking session's worker connects in these events, polled every second,
 	// before the sessions list's slower poll says so: refresh the session then,
 	// so Chat stops waiting for a worker that is already back.
@@ -2274,11 +2287,11 @@ export function CloudSessionChatSurface({
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.
-			const picked = selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
+			const picked = !modelsRefreshing && selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
 			// The list may have been read again while the message waited.
 			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
-			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
+			const turnModel = modelsRefreshing ? undefined : cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" &&
 				(modelsQuery.data?.modes?.includes("plan") || modelsRefreshing)
@@ -2287,8 +2300,8 @@ export function CloudSessionChatSurface({
 			const request = {
 				text,
 				...(attachmentIds?.length ? { attachmentIds } : {}),
-				...(selectedSettings.model ? { model: selectedSettings.model } : {}),
-				...(selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
+				...(!modelsRefreshing && selectedSettings.model ? { model: selectedSettings.model } : {}),
+				...(!modelsRefreshing && selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
 				...(selectedSettings.fastMode && turnModel?.supportsFast ? { fastMode: true } : {}),
 				...(mode ? { mode } : {}),
 				...(approvalMode && mode !== "read-only" ? { approvalMode } : {}),
@@ -2455,7 +2468,7 @@ export function CloudSessionChatSurface({
 	const wantedApprovalMode = settings.approvalMode && sessionApprovalModes.includes(settings.approvalMode)
 		? settings.approvalMode : shownDefaultApprovalMode;
 	const shownApprovalMode = wantedApprovalMode && (effectiveApprovalMode(session.provider, wantedApprovalMode, approvalModes) ?? wantedApprovalMode);
-	const selectedModelName = selectedModel?.displayName.split(" · ")[0] || selectedModel?.id || "this model";
+	const selectedModelName = selectedModel?.displayName?.split(" · ")[0] || selectedModel?.id || "this model";
 	const approvalModeLimits = useMemo<ApprovalModeLimits | undefined>(() => {
 		const unavailable = sessionApprovalModes.filter((mode) => !approvalModes.includes(mode));
 		return unavailable.length > 0 ? {
