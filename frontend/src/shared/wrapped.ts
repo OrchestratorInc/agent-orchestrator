@@ -1,3 +1,6 @@
+/** Wrapped 2026 leaves the sidebar when February starts. */
+export const wrappedInSeason = (now = new Date()) => now < new Date(2027, 1, 1);
+
 export type WrappedSession = {
 	d: number;
 	h: number;
@@ -9,7 +12,8 @@ export type WrappedSession = {
 	ask: number;
 	pk: 0 | 1;
 	art: number;
-	w: 0;
+	/** Where it ran: 0 this computer, 1 another of the person's machines, 2 Orchestrator Cloud. */
+	w: 0 | 1 | 2;
 };
 
 export type WrappedStats = {
@@ -36,4 +40,11 @@ export type WrappedStats = {
 	cost_usd: number;
 	asked_you: number;
 	per_session: WrappedSession[];
+	/** Pull requests from this computer's sessions; the counts above then cover every machine. */
+	prs_local?: number;
+	/** Sessions that ran somewhere other than this computer. */
+	remote_sessions?: number;
+	machines?: { kind: "machine" | "cloud"; sessions: number }[];
+	/** Another machine or Orchestrator Cloud could not be read, so its sessions may be missing. */
+	unreached?: boolean;
 };

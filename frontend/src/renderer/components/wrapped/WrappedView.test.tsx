@@ -5,6 +5,8 @@ import type { WrappedStats } from "../../../shared/wrapped";
 import { aoBridge } from "../../lib/bridge";
 import WrappedView from "./WrappedView";
 
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: false, loading: false, baseUrl: "", userId: "" }) }));
+vi.mock("../../lib/api-client", async (original) => ({ ...(await original<typeof import("../../lib/api-client")>()), apiClient: { GET: async () => ({ data: { sessions: [] } }) } }));
 vi.mock("../PageTopbar", () => ({ PageTopbar: () => null, PageTopbarTitle: () => null }));
 
 const stats = vi.fn<() => Promise<WrappedStats | null>>();
