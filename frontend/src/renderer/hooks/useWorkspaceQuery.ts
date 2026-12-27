@@ -1820,7 +1820,7 @@ function selectTraySessions(workspaces: WorkspaceSummary[]): TraySessionEntry[] 
 	return entries;
 }
 
-export type BrowserTurnEntry = { sessionId: string; turn: boolean; composer: boolean };
+export type BrowserTurnEntry = { sessionId: string; turn: boolean; composer: boolean; waiting: boolean; userMessageAt?: string };
 
 function selectBrowserTurns(workspaces: WorkspaceSummary[]): BrowserTurnEntry[] {
 	return workspaces.flatMap((workspace) =>
@@ -1830,6 +1830,8 @@ function selectBrowserTurns(workspaces: WorkspaceSummary[]): BrowserTurnEntry[] 
 				sessionId: session.id,
 				turn: state === "active" || state === "waiting_input" || state === "blocked",
 				composer: session.mode === "chat" && session.isTerminated !== true && !session.cloud,
+				waiting: state === "waiting_input" || state === "blocked",
+				userMessageAt: session.lastUserMessageAt,
 			};
 		}),
 	);

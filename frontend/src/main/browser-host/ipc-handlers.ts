@@ -497,7 +497,15 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     if (event.sender.id !== shellWebContents.id || !Array.isArray(turns)) return;
     setAgentTurns(
       turns.flatMap((t) =>
-        t && typeof t.sessionId === "string" ? [{ sessionId: t.sessionId, turn: t.turn === true, composer: t.composer === true }] : [],
+        t && typeof t.sessionId === "string"
+          ? [{
+              sessionId: t.sessionId,
+              turn: t.turn === true,
+              composer: t.composer === true,
+              waiting: t.waiting === true,
+              ...(typeof t.userMessageAt === "string" ? { userMessageAt: t.userMessageAt } : {}),
+            }]
+          : [],
       ),
     );
   });

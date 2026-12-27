@@ -171,6 +171,7 @@ export type ReplSessionManagerDeps = {
   setExplicitViewport: (session: BrowserSessionEntry, entry: BrowserEntry, active: boolean) => void;
   closeBlankPlaceholder?: (session: BrowserSessionEntry, tabId: string, showTabId: string) => void;
   onAgentActivityTabChange?: (session: BrowserSessionEntry, tabId: string | undefined) => void;
+  isAgentInTurn: (sessionId: string) => boolean;
 };
 
 type ActiveReplRun = {
@@ -213,6 +214,7 @@ export type ReplSessionManager = {
   hasSessions: () => boolean;
   /** True while a `browser_run` of this session is acting on this tab. */
   isRunDrivingTab: (sessionId: string, tabId: string) => boolean;
+  hasActiveRun: (sessionId: string) => boolean;
   dispose: (sessionId: string) => Promise<void>;
   disposeAll: () => Promise<void>;
 };
@@ -226,6 +228,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     setExplicitViewport,
     closeBlankPlaceholder,
     onAgentActivityTabChange,
+    isAgentInTurn,
   } = deps;
   const sessions = new Map<string, ManagedReplSession>();
   // The engine queues `repl.run()` itself, but the host's per-run prep (reset,
@@ -677,9 +680,10 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
         over.abort();
         if (managed.activeRun === activeRun) {
           managed.activeRun = null;
-          // A dialog the run left open on a user's tab is shown to the user.
+          // A dialog the run left open is shown to the user, unless the agent is
+          // mid-turn on its own tab and can still answer it.
           for (const tab of managed.session.tabs.values()) {
-            if (tab.openedByAgent !== true) tab.releaseHeldDialogs?.();
+            if (tab.openedByAgent !== true || !isAgentInTurn(managed.session.sessionId)) tab.releaseHeldDialogs?.();
           }
         }
       }
@@ -723,6 +727,7 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
       managed.repl.emitPageEvent(tabId, "close");
     },
     hasSessions: () => sessions.size > 0 || runQueues.size > 0,
+    hasActiveRun: (sessionId) => Boolean(sessions.get(sessionId)?.activeRun),
     isRunDrivingTab: (sessionId, tabId) => {
       const managed = sessions.get(sessionId);
       if (!managed?.activeRun || managed.disposed) return false;

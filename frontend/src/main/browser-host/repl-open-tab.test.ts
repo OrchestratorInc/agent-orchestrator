@@ -144,6 +144,18 @@ describe("browser_run openTab", () => {
 		expect(page.nativeBox).toHaveBeenCalledTimes(2);
 	});
 
+	it("shows a dialog on the agent's own tab natively once the agent has stopped", async () => {
+		await test.invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: true, composer: true }]);
+		const page = test.last();
+		page.emit("-run-dialog", { messageText: "left open" }, noop);
+		expect(page.nativeBox).not.toHaveBeenCalled();
+		await test.invoke("browser:agentTurns", [{ sessionId: "sess-1", turn: false, composer: true }]);
+		expect(page.nativeBox).toHaveBeenCalledOnce();
+		// Agent-owned tab, no run, no turn: the person's checkout asks "Pay $120?".
+		page.emit("-run-dialog", { messageText: "Pay $120?" }, noop);
+		expect(page.nativeBox).toHaveBeenCalledTimes(2);
+	});
+
 	it.each(["cancel", "close", "destroy"])("never dispatches after %s during pending preparation", async how => {
 		const page = test.last();
 		let release!: () => void;

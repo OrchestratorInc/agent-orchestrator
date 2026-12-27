@@ -106,7 +106,15 @@ export type BrowserFindStopInput = {
 };
 
 /** One session's turn as the app sees it: the agent is mid-turn, and a composer can give its browser back. */
-export type BrowserAgentTurn = { sessionId: string; turn: boolean; composer: boolean };
+export type BrowserAgentTurn = {
+  sessionId: string;
+  turn: boolean;
+  composer: boolean;
+  /** The agent asked the person something and waits for the answer. */
+  waiting?: boolean;
+  /** When the person last wrote to this session. */
+  userMessageAt?: string;
+};
 
 export type BrowserAgentActivityState = {
   viewId: string;

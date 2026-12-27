@@ -3959,6 +3959,25 @@ describe("agent browser runtime", () => {
 		expect(activity().at(-1)).not.toHaveProperty("turnTabId");
 	});
 
+	it.each([
+		["writes to the agent", { turn: true, composer: true, waiting: true, userMessageAt: "2026-06-10T00:00:01Z" }],
+		["answers the agent's question", { turn: true, composer: true, waiting: false, userMessageAt: "2026-06-10T00:00:00Z" }],
+	])("gives the browser back when the person %s", async (_how, answered) => {
+		const { host, invoke, sent, webContentsListeners } = setupHost();
+		const holding = () => "personControl" in (sent.filter((event) => event.channel === "browser:agentActivity").at(-1)!.payload as object);
+		const asked = { sessionId: "sess-1", turn: true, composer: true, waiting: true, userMessageAt: "2026-06-10T00:00:00Z" };
+		await invoke("browser:ensure", "sess-1");
+		await invoke("browser:agentTurns", [{ ...asked, waiting: false }]);
+		await host.execute("sess-1", "tabs");
+		await invoke("browser:agentTurns", [asked]);
+		webContentsListeners.get("before-mouse-event")?.({} as never, { type: "mouseDown" } as never);
+		expect(holding()).toBe(true);
+		await invoke("browser:agentTurns", [asked]);
+		expect(holding()).toBe(true);
+		await invoke("browser:agentTurns", [{ sessionId: "sess-1", ...answered }]);
+		expect(holding()).toBe(false);
+	});
+
 	it("tells a view that opens the session mid-turn that its agent used the browser, and stays quiet otherwise", async () => {
 		const { host, invoke, sent } = setupHost();
 		const entered = async () => {

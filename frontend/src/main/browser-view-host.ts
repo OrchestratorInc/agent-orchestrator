@@ -536,12 +536,18 @@ export function createBrowserViewHost(
     session.turnTabId = tabId;
   };
   const setAgentTurns = (turns: BrowserAgentTurn[]): void => {
-    for (const { sessionId, turn, composer } of turns) {
+    for (const { sessionId, ...now } of turns) {
+      const { turn } = now;
       const before = agentTurns.get(sessionId);
-      agentTurns.set(sessionId, { turn, composer });
+      agentTurns.set(sessionId, now);
       const session = sessionById(sessionId);
       if (!session) continue;
+      // Writing to the agent or answering its question gives the browser back.
+      const wrote = now.userMessageAt !== undefined && now.userMessageAt !== before?.userMessageAt;
+      if (before && (wrote || (before.waiting && turn && !now.waiting))) control.giveBack(sessionId);
       if (before?.turn === turn) continue;
+      // The agent stopped: a dialog it left open is the person's to answer.
+      if (!turn && !replSessions.hasActiveRun(sessionId)) for (const tab of session.tabs.values()) tab.releaseHeldDialogs?.();
       if (!control.hold(sessionId)) session.turnTabIds = undefined;
       session.turnTabId = undefined;
       if (!options.mainWindow.isDestroyed?.()) emitAgentBrowserActivity(session, "turn");
@@ -1139,7 +1145,9 @@ export function createBrowserViewHost(
       view.webContents,
       () =>
         !control.hold(entry.sessionId) &&
-        (entry.openedByAgent === true || replSessions.isRunDrivingTab(entry.sessionId, entry.tabId)),
+        (entry.openedByAgent === true
+          ? inTurn(entry.sessionId) || replSessions.hasActiveRun(entry.sessionId)
+          : replSessions.isRunDrivingTab(entry.sessionId, entry.tabId)),
     );
     // The preview is a separate WebContentsView, so renderer-window keydown
     // listeners never see keys typed here. Forward application shortcuts to the
@@ -4119,6 +4127,7 @@ export function createBrowserViewHost(
     },
     onAgentActivityTabChange: (session, tabId) =>
       updateAgentBrowserActivityTab(session, tabId),
+    isAgentInTurn: inTurn,
   });
 
   registerBrowserIpcHandlers({
