@@ -1052,7 +1052,7 @@ function SpawnPage() {
 			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
 			if (!picked) { setAttachmentError(missed()); return 0; }
 			const before = attachmentsRef.current;
-			const files = batch.files(picked);
+			const files = batch.files(picked, fileLimit);
 			// Publish every local source before the first potentially expensive read.
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			const next = await readSpawnAttachments(before, files, fileLimit, batch.keep);
@@ -1068,8 +1068,8 @@ function SpawnPage() {
 			setAttachmentError(joinAttachmentErrors(userFacingError(cause, fallback), missed()));
 			return 0;
 		} finally {
-			batch.end();
 			pickingAttachments.current = false;
+			batch.end();
 			setAttachmentsSettled((count) => count + 1);
 		}
 	};
@@ -1106,9 +1106,8 @@ function SpawnPage() {
 	// Pasting is a way to attach too, so it goes through the same gate as the
 	// menu. Native stops a paste at 8 images or 25 MB and says which.
 	const pasteImages = (assets: ComposerImageAsset[], overflow?: PasteOverflow) => {
-		// A paste can't wait for a pick still loading, and dropping it silently
-		// would look like paste doing nothing.
 		if (pickingAttachments.current) {
+			if (assets.some((asset) => asset.prepare) && pendingFiles.active.current?.queuePaste(() => pasteImages(assets, overflow))) return;
 			missedPaste.current = true;
 			setAttachmentError("Wait for attachments to finish loading, then paste again.");
 			return;

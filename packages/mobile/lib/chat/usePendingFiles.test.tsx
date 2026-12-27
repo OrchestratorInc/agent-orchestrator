@@ -49,3 +49,33 @@ it("keeps the surviving paste key through conversion, even if an earlier image f
 	expect(state.items).toMatchObject([{ key: b.key, previewUri: "data:image/png;base64,YQ==" }]);
 	act(() => renderer.unmount());
 });
+
+it("starts a pending paste after the picker releases the tray, except across accounts", async () => {
+	let state!: ReturnType<typeof usePendingFiles>;
+	function Tray({ account }: { account: string }) {
+		state = usePendingFiles(account);
+		return null;
+	}
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Tray account="a" />); });
+	const picker = state.begin();
+	const bytes = Promise.withResolvers<string>();
+	let pasted!: ReturnType<typeof state.begin>;
+	const start = () => {
+		pasted = state.begin();
+		pasted.preview([{ uri: "", preview: bytes.promise }]);
+	};
+	expect(picker.queuePaste(start)).toBe(true);
+	expect(picker.queuePaste(start)).toBe(false);
+	expect(state.active.current).toBe(picker);
+	act(() => picker.end());
+	expect(state.active.current).toBe(pasted);
+	await act(async () => bytes.resolve("file:///pasted.png"));
+	expect(state.items).toMatchObject([{ previewUri: "file:///pasted.png" }]);
+	let leaked = false;
+	expect(pasted.queuePaste(() => { leaked = true; })).toBe(true);
+	act(() => renderer.update(<Tray account="b" />));
+	expect(leaked).toBe(false);
+	expect(state.items).toEqual([]);
+	act(() => renderer.unmount());
+});

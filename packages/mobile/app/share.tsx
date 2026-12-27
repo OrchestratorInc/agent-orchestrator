@@ -44,7 +44,7 @@ export default function ShareScreen() {
 	const owner = useRef<string | null | undefined>(undefined);
 	const discarded = useRef(false);
 	// New arrivals during the close animation belong to the next sheet.
-	const closing = useRef<IncomingShare[] | null>(null);
+	const closing = useRef<{ visible?: SharePreview[]; arrivals: IncomingShare[] } | null>(null);
 	// Reads still copying a share's files, and what waits for them all to end.
 	const reading = useRef(0);
 	const readsSettled = useRef<(() => void)[]>([]);
@@ -68,14 +68,14 @@ export default function ShareScreen() {
 		const take = () => {
 			reading.current += 1;
 			// A newer share may start reading before this promise settles.
-			let previewed = false;
+			let previewed: SharePreview[] | undefined;
 			void takeIncomingShare((images) => {
 				if (shareRef.current || left.current || closing.current) return;
-				previewed = true;
+				previewed = images;
 				setPreviews(images);
 			}).then((incoming) => {
 				if (!incoming) return;
-				if (discarded.current || (previewed && closing.current)) {
+				if (discarded.current || (previewed && closing.current?.visible === previewed)) {
 					forgetSharedFiles(incoming.files);
 					return;
 				}
@@ -84,7 +84,7 @@ export default function ShareScreen() {
 					return;
 				}
 				if (closing.current) {
-					closing.current.push(incoming);
+					closing.current.arrivals.push(incoming);
 					return;
 				}
 				const held = shareRef.current;
@@ -133,7 +133,7 @@ export default function ShareScreen() {
 		if (owner.current === undefined) owner.current = accountId;
 		if (owner.current === accountId || left.current) return;
 		discarded.current = true;
-		for (const late of closing.current ?? []) forgetSharedFiles(late.files);
+		for (const late of closing.current?.arrivals ?? []) forgetSharedFiles(late.files);
 		closing.current = null;
 		readsSettled.current = [];
 		forgetSharedFiles(shareRef.current?.files ?? []);
@@ -254,11 +254,11 @@ export default function ShareScreen() {
 			onSend={onSend}
 			onSent={onSent}
 			onNewTask={toNewTask}
-			onDismissStart={() => { closing.current = []; }}
+			onDismissStart={() => { closing.current = { visible: share ? undefined : previews, arrivals: [] }; }}
 			onClosed={() => {
 				forgetSharedFiles(shareRef.current?.files ?? []);
 				leave();
-				for (const late of closing.current ?? []) reopenWith(late);
+				for (const late of closing.current?.arrivals ?? []) reopenWith(late);
 			}}
 		/>
 	);

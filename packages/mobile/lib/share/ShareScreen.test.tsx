@@ -51,3 +51,30 @@ it.each(["during", "after"])("keeps a new Android share arriving %s dismissal of
 		vi.unstubAllGlobals();
 	}
 });
+
+it("keeps a second preview hidden behind the settled share being dismissed", async () => {
+	vi.clearAllMocks();
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	const first = Promise.withResolvers<IncomingShare>();
+	const second = Promise.withResolvers<IncomingShare>();
+	mocks.take.mockImplementationOnce(() => first.promise).mockImplementationOnce((preview) => {
+		preview([{ key: "next", previewUri: "content://photos/next" }]);
+		return second.promise;
+	});
+	let screen!: ReturnType<typeof create>;
+	try {
+		await act(async () => { screen = create(<ShareScreen />); });
+		await act(async () => { mocks.waiting(); first.resolve({ text: "seen", files: [] }); });
+		const sheet = screen.root.find((node) => String(node.type) === "ShareSheet");
+		expect(sheet.props.share.text).toBe("seen");
+		expect(sheet.props.previews).toBeUndefined();
+		act(() => { sheet.props.onDismissStart(); sheet.props.onClosed(); });
+		const next = { text: "unseen", files: [] };
+		await act(async () => second.resolve(next));
+		expect(mocks.carry.mock.calls).toEqual([[next]]);
+		await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce());
+	} finally {
+		act(() => screen?.unmount());
+		vi.unstubAllGlobals();
+	}
+});

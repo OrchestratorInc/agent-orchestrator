@@ -64,11 +64,15 @@ export function trayFileKey(file: object, key?: string): string {
 	return value;
 }
 
-export function pendingSpawnItems(files: readonly PickedSpawnAttachment[]) {
-	return files.slice(0, MAX_SPAWN_ATTACHMENTS).map((file) => ({
-		key: trayFileKey(file), name: file.name, pending: true,
-		previewUri: file.previewUri && /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(file.previewUri) ? file.previewUri : localPreview(file.previewUri, file.mimeType),
-	}));
+export function pendingSpawnItems(files: readonly PickedSpawnAttachment[], maxFileBytes = MAX_FILE_BYTES) {
+	return files.slice(0, MAX_SPAWN_ATTACHMENTS).map((file) => {
+		const tile = { key: trayFileKey(file), name: file.name, pending: true };
+		// The renderer reads the cache file before readSpawnAttachments runs.
+		if (!file.bytes || !Number.isSafeInteger(file.bytes) || file.bytes < 0 || file.bytes > maxFileBytes) return { ...tile, previewUri: undefined };
+		const previewUri = file.previewUri && /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(file.previewUri)
+			? file.previewUri : localPreview(file.previewUri, file.mimeType);
+		return { ...tile, previewUri };
+	});
 }
 
 export async function readSpawnAttachments(
@@ -80,22 +84,22 @@ export async function readSpawnAttachments(
 	// A picked file can be removed while a later file is being read.
 	const accepted: { source: PickedSpawnAttachment; file: SpawnAttachment }[] = [];
 	const selected = () => [...existing, ...accepted.filter(({ source }) => keep(source)).map(({ file }) => file)];
-	let error: string | undefined;
+	const errors = new Map<PickedSpawnAttachment, string>();
 
 	for (const item of incoming) {
 		if (!keep(item)) continue;
 		if (item.bytes === 0) {
-			error ??= `${item.name} is empty.`;
+			errors.set(item, `${item.name} is empty.`);
 			continue;
 		}
 		if (typeof item.bytes !== "number" || !Number.isSafeInteger(item.bytes) || item.bytes < 0) {
-			error ??= `Could not determine the size of ${item.name}.`;
+			errors.set(item, `Could not determine the size of ${item.name}.`);
 			continue;
 		}
 		const candidate: SpawnAttachment = { name: item.name, mimeType: item.mimeType, bytes: item.bytes, data: "", ...(item.previewUri ? { previewUri: item.previewUri } : {}) };
 		const next = appendSpawnAttachments(selected(), [candidate], maxFileBytes);
 		if (next.error) {
-			error ??= next.error;
+			errors.set(item, next.error);
 			continue;
 		}
 		try {
@@ -104,11 +108,11 @@ export async function readSpawnAttachments(
 			trayFileKey(candidate, trayFileKey(item));
 		} catch (cause) {
 			if (!keep(item)) continue;
-			error ??= cause instanceof Error ? cause.message : `Could not read ${item.name}.`;
+			errors.set(item, cause instanceof Error ? cause.message : `Could not read ${item.name}.`);
 			continue;
 		}
 		if (!candidate.data.trim()) {
-			error ??= `${item.name} is empty.`;
+			errors.set(item, `${item.name} is empty.`);
 			continue;
 		}
 		// The daemon names the saved file from this type, so it has to describe
@@ -119,7 +123,7 @@ export async function readSpawnAttachments(
 		accepted.push({ source: item, file: candidate });
 	}
 
-	return { attachments: selected(), error };
+	return { attachments: selected(), error: [...errors].find(([source]) => keep(source))?.[1] };
 }
 
 /** The exported photo file the picker hands back. */

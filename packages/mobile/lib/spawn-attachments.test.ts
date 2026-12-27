@@ -231,3 +231,17 @@ it("offers all previews before reading and skips removed files without changing 
 	expect(files[1].readData).not.toHaveBeenCalled();
 	expect(attachments.map((file) => trayFileKey(file))).toEqual([pending[2].key]);
 });
+
+it("keeps inadmissible picker outputs out of the pending image renderer", () => {
+	const file = { name: "x", bytes: 42, mimeType: "image/png", previewUri: "file:///cache/x.png", readData: async () => "AA==" };
+	expect(pendingSpawnItems([file], 41)[0].previewUri).toBeUndefined();
+	expect(pendingSpawnItems([file], 42)[0].previewUri).toBe(file.previewUri);
+});
+
+it("reports the first remaining file error after removing an earlier failure", async () => {
+	const first = { name: "first", bytes: 0, mimeType: "text/plain", readData: async () => "" };
+	let removed = false;
+	const second = { ...first, name: "second", bytes: 1, readData: async () => { removed = true; return ""; } };
+	const result = await readSpawnAttachments([], [first, second], undefined, (item) => item !== first || !removed);
+	expect(result.error).toBe("second is empty.");
+});

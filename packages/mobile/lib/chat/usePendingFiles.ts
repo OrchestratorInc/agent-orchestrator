@@ -9,9 +9,10 @@ export function usePendingFiles(scope?: string | null) {
 	const active = useRef<ReturnType<typeof begin> | null>(null);
 	useLayoutEffect(() => {
 		setItems([]);
-		return () => { active.current?.end(); };
+		return () => { active.current?.end(true); };
 	}, [scope]);
 	const begin = useCallback(() => {
+		let queuedPaste: (() => void) | undefined;
 		const removed = new Set<string>();
 		const slots: ComposerTrayItem[] = [];
 		function current(): boolean { return active.current === batch; }
@@ -33,8 +34,8 @@ export function usePendingFiles(scope?: string | null) {
 				});
 				publish();
 			},
-			files(files: PickedSpawnAttachment[]) {
-				const next = pendingSpawnItems(files);
+			files(files: PickedSpawnAttachment[], maxFileBytes?: number) {
+				const next = pendingSpawnItems(files, maxFileBytes);
 				next.forEach((item, index) => {
 					const slot = slots[index];
 					if (slot && !files[index].previewUri?.startsWith("data:")) item.key = trayFileKey(files[index], slot.key);
@@ -52,11 +53,19 @@ export function usePendingFiles(scope?: string | null) {
 				publish();
 				return true;
 			},
-			end() {
+			// Hold one overlapping native paste without interrupting the current
+			// picker. Never start it after unmount or a change of account.
+			queuePaste(start: () => void) {
+				if (!current() || queuedPaste) return false;
+				queuedPaste = start;
+				return true;
+			},
+			end(cancelled = false) {
 				if (!current()) return;
 				for (const slot of slots) if (!removed.has(slot.key)) discardPreview(slot.previewUri);
 				active.current = null;
 				setItems([]);
+				if (!cancelled) queuedPaste?.();
 			},
 		};
 		active.current = batch;
