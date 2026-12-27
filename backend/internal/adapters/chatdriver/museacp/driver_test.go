@@ -3,14 +3,19 @@ package museacp
 import (
 	"context"
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/muse"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -140,6 +145,83 @@ func TestVersionFloor(t *testing.T) {
 	} {
 		if err := validateVersionOutput(output); (err == nil) != ok {
 			t.Errorf("validateVersionOutput(%q) = %v, want ok=%v", output, err, ok)
+		}
+	}
+}
+
+func TestLiveMuseACP(t *testing.T) {
+	if os.Getenv("AO_LIVE_MUSE_ACP") != "1" {
+		t.Skip("set AO_LIVE_MUSE_ACP=1 with a signed-in Muse Code installation")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	cfg := driverConfig()
+	cfg.SessionPreamble = nil
+	driver := nativeacp.New(muse.New(), cfg, nil)
+	if _, err := driver.Probe(ctx); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"MUSE_NO_AUTO_UPDATE": "1"}
+	for _, key := range []string{"HOME", "PATH", "XDG_CONFIG_HOME", "MUSE_AUTH_PATH", "META_API_KEY", "TMPDIR"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env[key] = value
+		}
+	}
+	dataDir := t.TempDir()
+	const session = "live-muse-acp"
+	t.Cleanup(func() { _ = persistenthost.Shutdown(context.Background(), dataDir, session) })
+	conv, err := driver.Start(ctx, ports.ChatStartConfig{
+		SessionID: session, DataDir: dataDir, WorkspacePath: t.TempDir(),
+		Env: env, Permissions: ports.PermissionModeDefault,
+		SystemPrompt: "When asked for the code word, reply with exactly PAPAYA-17. Do not use tools.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	ack := conv.(ports.ChatProviderEventAcknowledger)
+	for _, tc := range []struct{ id, prompt, want string }{
+		{"first", "What is the code word? Reply with only it.", "PAPAYA-17"},
+		{"second", "Reply with exactly MUSE-OK.", "MUSE-OK"},
+	} {
+		ref, err := conv.SendTurn(ctx, ports.ChatUserMessage{
+			Text: tc.prompt, ClientMessageID: tc.id, Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if starter, ok := conv.(ports.ChatDeferredTurnStarter); ok {
+			if err := starter.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var answer strings.Builder
+		for done := false; !done; {
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case event, ok := <-conv.Events():
+				if !ok {
+					t.Fatalf("conversation closed during %s", tc.id)
+				}
+				if event.ProviderEventID != "" {
+					if err := ack.AcknowledgeProviderEvent(ctx, event.ProviderEventID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if event.ProviderTurnID != ref.ProviderTurnID {
+					continue
+				}
+				switch event.Kind {
+				case ports.ChatEventMessageDelta:
+					answer.WriteString(event.Delta)
+				case ports.ChatEventTurnCompleted:
+					if event.TurnState != domain.TurnStateCompleted || strings.TrimSpace(answer.String()) != tc.want {
+						t.Fatalf("%s turn ended %s, expected reply %q", tc.id, event.TurnState, tc.want)
+					}
+					done = true
+				}
+			}
 		}
 	}
 }

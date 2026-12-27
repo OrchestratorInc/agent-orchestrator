@@ -31,17 +31,22 @@ var launch = nativeacp.RefuseDisabledTools("Muse ACP", configure)
 
 // New launches `muse acp --trust-workspace`, matching the TUI launch, which already trusts the AO-created session workspace.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
-	return nativeacp.New(plugin, nativeacp.Config{
+	return nativeacp.New(plugin, driverConfig(), log)
+}
+
+func driverConfig() nativeacp.Config {
+	return nativeacp.Config{
 		Harness:              domain.HarnessMuse,
 		Configure:            launch,
 		SessionMode:          sessionMode,
 		SessionOptions:       acpdriver.ModelOption,
+		SessionPreamble:      acpdriver.StandingPreamble,
 		VersionProbe:         versionProbe,
 		SuppressSessionModes: true,
 		HideCommand:          hiddenCommands,
 		PermissionPolicy:     acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 		ValidateTurnSettings: acpdriver.ApprovalFixedAtLaunch("Muse ACP sandbox", sandboxState),
-	}, log)
+	}
 }
 
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
