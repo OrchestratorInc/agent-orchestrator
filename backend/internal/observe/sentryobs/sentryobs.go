@@ -280,6 +280,7 @@ var safeErrorCodes = map[string]struct{}{
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_FAILED":                   {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
 	"BOT_CREATE_INCOMPLETE":               {},
