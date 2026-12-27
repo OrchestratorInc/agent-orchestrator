@@ -389,6 +389,58 @@ describe("ShareArtifactButton on a team workspace", () => {
 		await waitFor(() => expect(screen.getByText("maya@acme.co").closest("[data-artifact-recipient-field]")).toBeNull());
 	});
 
+	it.each(["single", "batch", "reinvite"])("cancels a queued recipient on removal before the first invite finishes (%s)", async (mode) => {
+		mocks.candidates = [];
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const lookup = Promise.withResolvers<CloudShareGrants>();
+		const first = Promise.withResolvers<CloudShareGrants>();
+		const editor = { email: "editor@example.test", id: "original", createdAt: "" };
+		const writer = { email: "writer@example.test", id: "writer", createdAt: "" };
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValueOnce(lookup.promise).mockResolvedValue({ ...none, people: [writer] });
+		const remove = vi.spyOn(aoBridge.cloudShare, "removeGrant").mockResolvedValue();
+		const invite = vi.spyOn(aoBridge.cloudShare, "invite");
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		const field = await screen.findByRole("combobox");
+		if (mode === "batch") {
+			// Enter retries all refused picks as one batch.
+			invite.mockRejectedValue(new Error("offline"));
+			await userEvent.type(field, editor.email + "{Enter}guest@example.test{Enter}");
+			expect(invite).toHaveBeenCalledTimes(2);
+			invite.mockClear();
+		}
+		invite.mockReturnValueOnce(first.promise).mockResolvedValue({ ...none, people: [writer] });
+		await userEvent.type(field, writer.email + "{Enter}");
+		await userEvent.type(field, mode === "batch" ? "{Enter}" : editor.email + "{Enter}");
+		expect(invite).toHaveBeenCalledTimes(1);
+		await act(async () => lookup.resolve({ ...none, people: [editor] }));
+		await userEvent.click(screen.getByRole("button", { name: "Remove access for editor@example.test" }));
+		expect(remove).toHaveBeenCalledExactlyOnceWith("https://cp.test", SHARE_ID, editor.id);
+		if (mode === "reinvite") {
+			// A new pick can queue immediately. Its own failure must stay retryable.
+			invite.mockRejectedValueOnce(new Error("offline"));
+			await userEvent.type(field, editor.email + "{Enter}");
+			expect(invite).toHaveBeenCalledTimes(1);
+		} else {
+			await userEvent.click(document.body);
+			expect(screen.queryByRole("combobox")).toBeNull();
+		}
+		await act(async () => first.resolve({ ...none, people: [writer, editor] }));
+		const expected = [[writer.email]];
+		if (mode === "batch") expected.push(["guest@example.test"]);
+		if (mode === "reinvite") expected.push([editor.email]);
+		expect(invite.mock.calls.map((call) => call[2].emails)).toEqual(expected);
+		if (mode === "reinvite") {
+			expect(screen.getByText(/Inviting failed/)).toBeTruthy();
+			invite.mockResolvedValue({ ...none, people: [writer, { ...editor, id: "new" }] });
+			await userEvent.type(field, "{Enter}");
+			expect(invite).toHaveBeenCalledTimes(3);
+			expect(invite).toHaveBeenLastCalledWith("https://cp.test", SHARE_ID, { emails: [editor.email] });
+			expect(await screen.findByRole("button", { name: "Remove access for editor@example.test" })).toBeEnabled();
+		}
+	});
+
 	it("sends quick picks one after another, so the last answer lists them all", async () => {
 		mocks.candidates = [];
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });

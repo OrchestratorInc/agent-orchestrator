@@ -433,6 +433,9 @@ const MENU_HANDOFF_MS = 400;
 /** The most people one request may share a link with; a link holds more, added later. */
 export const MAX_INVITES_PER_REQUEST = 50;
 
+/** One batch shared by its picks. Only dispatched requests need reconciliation. */
+type PendingInvite = { dispatched?: Promise<boolean> };
+
 /** What a failed change of who the link is shared with says. */
 type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.people.removeFailed" | "artifacts.share.people.teamsFailed" | "artifacts.share.access.changeFailed";
 
@@ -764,7 +767,7 @@ function SharePanel({
 		void aoBridge.cloud.signIn();
 	};
 
-	const grantChanges = useRef({ shareId: "", revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<boolean>>() });
+	const grantChanges = useRef({ shareId: "", revision: 0, tail: Promise.resolve(true), pending: new Map<string, PendingInvite>() });
 	// Every action taken in the panel (publish, unpublish, access, people)
 	// takes the next number. The refresh behind an opening from a cached list
 	// only applies while none started since: it never overwrites what an
@@ -792,7 +795,7 @@ function SharePanel({
 	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
 		if (grantChanges.current.shareId !== share.id) {
 			setRemoving(new Set());
-			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true), pending: new Map<string, Promise<boolean>>() };
+			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true), pending: new Map<string, PendingInvite>() };
 		}
 		setPhase({ kind: "published", share, ...extra });
 		// Who it is shared with; listed when it answers.
@@ -1079,11 +1082,24 @@ function SharePanel({
 	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
 		const changes = grantChanges.current;
 		const keys = [...(input.emails ?? []).map((email) => email.toLowerCase()), ...(input.teamIds ?? []).map((teamId) => teamRemovingKey({ teamId }))];
-		const sent = changes.tail.then(() => changes === grantChanges.current && changes.shareId === shareId ? sendSubjects(shareId, input, failed) : false);
-		for (const key of keys) changes.pending.set(key, sent);
-		changes.tail = sent.finally(() => {
+		const batch: PendingInvite = {};
+		for (const key of keys) changes.pending.set(key, batch);
+		changes.tail = changes.tail.then(() => {
+			if (changes !== grantChanges.current || changes.shareId !== shareId) return false;
+			// A removal retires just its pick, even after the popover closes.
+			// A later explicit invite for that key belongs to a different batch.
+			const emails = input.emails?.filter((email) => changes.pending.get(email.toLowerCase()) === batch);
+			const teamIds = input.teamIds?.filter((teamId) => changes.pending.get(teamRemovingKey({ teamId })) === batch);
+			if (!emails?.length && !teamIds?.length && !input.workspace) return true;
+			batch.dispatched = sendSubjects(shareId, {
+				...(emails?.length ? { emails } : {}),
+				...(teamIds?.length ? { teamIds, orgId: input.orgId } : {}),
+				...(input.workspace ? { workspace: true, orgId: input.orgId } : {}),
+			}, failed);
+			return batch.dispatched;
+		}).finally(() => {
 			for (const key of keys) {
-				if (changes.pending.get(key) === sent) changes.pending.delete(key);
+				if (changes.pending.get(key) === batch) changes.pending.delete(key);
 			}
 		});
 		return changes.tail;
@@ -1125,7 +1141,8 @@ function SharePanel({
 		const shareId = shown.share.id;
 		const changes = grantChanges.current;
 		const revision = changes.revision;
-		const pending = changes.pending.get(removingKey);
+		const pending = changes.pending.get(removingKey)?.dispatched;
+		changes.pending.delete(removingKey);
 		try {
 			await aoBridge.cloudShare.removeGrant(baseUrl, shareId, grantId);
 			// Invite returns the whole list. A different ID could be a grant

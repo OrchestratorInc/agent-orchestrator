@@ -4770,7 +4770,7 @@
 	"artifacts.share.people.loadFailed": "Не удалось загрузить, с кем поделились этой ссылкой.",
 	"artifacts.share.people.pending": "Получит доступ после публикации",
 	"artifacts.share.people.inviteFailed": "Не удалось пригласить: {{message}}",
-	"artifacts.share.people.stillShared": "У {{name}} по-прежнему есть доступ. Чтобы отозвать его, снова выберите «Удалить доступ».",
+	"artifacts.share.people.stillShared": "У {{name}} по-прежнему есть доступ. Чтобы отозвать его, снова выберите «Закрыть доступ».",
 	"artifacts.share.people.removeFailed": "Не удалось закрыть доступ: {{message}}",
 	"artifacts.share.access.title": "Общий доступ",
 	"artifacts.share.access.onlyYou": "Только вы",
