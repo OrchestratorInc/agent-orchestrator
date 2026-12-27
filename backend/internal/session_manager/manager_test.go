@@ -12970,8 +12970,7 @@ func TestFileSendSkipsAcceptedTerminalDelivery(t *testing.T) {
 	receipts := newFakeSemanticReceiptStore(st)
 	receipts.accept("s1", "launch-1", "orbit")
 	msg := &fakeMessenger{}
-	m := newSendTestManager(t, semanticSignalingAgent{}, msg, st)
-	m.store = receipts
+	m := New(Deps{Store: receipts, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{semanticSignalingAgent{}}})
 	state, err := m.SendWithDeliveryState(context.Background(), "s1", "read the notes", nil, ports.MessageDeliveryOptions{ClientMessageID: "orbit"})
 	if err != nil || state != ports.MessageDeliveryAccepted || len(msg.msgs) != 0 {
 		t.Fatalf("delivery = %s, writes = %d, %v", state, len(msg.msgs), err)

@@ -2,11 +2,14 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -168,5 +171,63 @@ func TestFileSendTerminalReceiptsAcrossRestart(t *testing.T) {
 		if len(msg.msgs) != 1 || human && msg.msgs[0] != "check the file" || !human && counted.calls != 1 {
 			t.Fatalf("human %v: writes %q, interactions %d", human, msg.msgs, counted.calls)
 		}
+	}
+}
+
+func TestFileSendDoesNotConfirmAnUncertainTerminalWrite(t *testing.T) {
+	for _, human := range []bool{false, true} {
+		st := newFakeStore()
+		st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: domain.HarnessClaudeCode,
+			Activity: domain.Activity{State: domain.ActivityIdle}})
+		msg := &fakeMessenger{}
+		if human {
+			msg.err = errors.New("terminal write result lost")
+		}
+		dir := t.TempDir()
+		options := ports.MessageDeliveryOptions{ClientMessageID: "test-uncertain", AuthoredByUser: human}
+		send := func() error {
+			m := newSendTestManager(t, signalingAgent{}, msg, st)
+			m.attachments = attachmentstore.New(dir)
+			_, err := m.SendWithDeliveryState(t.Context(), "s1", "check the file", nil, options)
+			return err
+		}
+		if err := send(); err == nil {
+			t.Fatal("first attempt should be uncertain")
+		}
+		writes := len(msg.msgs)
+		msg.err = nil
+		if err := send(); !errors.Is(err, ErrDeliveryUnconfirmed) || len(msg.msgs) != writes {
+			t.Fatalf("retry: %v, writes: %q", err, msg.msgs)
+		}
+	}
+}
+
+type interruptedInteractionStore struct {
+	*fakeStore
+	times []time.Time
+}
+
+func (s *interruptedInteractionStore) RecordSessionInteraction(_ context.Context, _ domain.SessionID, _ string, at time.Time) error {
+	s.times = append(s.times, at)
+	if len(s.times) == 1 {
+		return errors.New("interaction interrupted")
+	}
+	return nil
+}
+
+func TestFileSendRecoversOriginalInteraction(t *testing.T) {
+	st := &interruptedInteractionStore{fakeStore: newFakeStore()}
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: domain.HarnessClaudeCode})
+	msg := &fakeMessenger{}
+	dir := t.TempDir()
+	for attempt := range 2 {
+		m := New(Deps{Store: st, Messenger: msg, DataDir: dir, Agents: singleAgent{fakeAgent{}}})
+		_, err := m.SendWithDeliveryState(t.Context(), "s1", "check the file", nil, ports.MessageDeliveryOptions{ClientMessageID: "interaction", SenderSessionID: "parent"})
+		if (err != nil) != (attempt == 0) {
+			t.Fatalf("attempt %d: %v", attempt, err)
+		}
+	}
+	if len(msg.msgs) != 1 || len(st.times) != 2 || !st.times[0].Equal(st.times[1]) {
+		t.Fatalf("writes %q, interactions %v", msg.msgs, st.times)
 	}
 }

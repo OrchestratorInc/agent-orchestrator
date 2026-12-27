@@ -291,4 +291,7 @@ func TestAgentFileDelivery(t *testing.T) {
 	if len(snap.Turns) != 1 || strings.Count(snap.Messages[0].Text, ".ao/attachments/") != 2 {
 		t.Fatalf("spawn: %s", describe(snap))
 	}
+	if uploads, err := os.ReadDir(filepath.Join(d.dataDir, "attachment-uploads")); err != nil || len(uploads) != 0 {
+		t.Fatalf("pending files after send, steer and spawn replays: %v, %v", uploads, err)
+	}
 }

@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
 	"path/filepath"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -40,38 +41,74 @@ func (s *Store) RestoreFile(ctx context.Context, id domain.SessionID, workspace,
 	return writeReaderAtomicUnder(ctx, workspace, filepath.FromSlash(WorkspaceDir), name, file, true)
 }
 
-// TerminalReceipt keeps a delivery handle across runtime launches without
-// changing the prompt or attributing a person's send to a coordination hook.
-// Receipt names are outside validateName, so they never enter the workspace.
-func (s *Store) TerminalReceipt(ctx context.Context, id domain.SessionID, handle, message string) (bool, func(context.Context) error, error) {
+// TerminalReceipt is session-scoped, outside the agent-visible files. A
+// pending receipt prevents a second paste even if the daemon stops between
+// the terminal write and recording its outcome.
+type TerminalReceipt struct {
+	Digest            string
+	InteractionAt     time.Time
+	LaunchID          string
+	Written           bool
+	NeedsConfirmation bool
+	Done              bool
+
+	store *Store
+	id    domain.SessionID
+	name  string
+}
+
+// TerminalReceipt loads a matching delivery or prepares a new, unsaved reservation.
+func (s *Store) TerminalReceipt(ctx context.Context, id domain.SessionID, handle, identity string) (*TerminalReceipt, error) {
 	if err := validateSessionID(id); err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	root, err := s.openCanonicalSession(ctx, id, true)
 	if err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	name := fmt.Sprintf(".delivery-%x", sha256.Sum256([]byte(handle)))
-	digest := sha256.Sum256([]byte(message))
-	file, _, err := openRegularFile(ctx, root, name, sha256.Size)
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+	rec := &TerminalReceipt{store: s, id: id, name: fmt.Sprintf(".delivery-%x", sha256.Sum256([]byte(handle))), Digest: digest}
+	file, _, err := openRegularFile(ctx, root, rec.name, 4096)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, func(writeCtx context.Context) error {
-			return s.writeCanonicalReader(writeCtx, id, name, bytes.NewReader(digest[:]), sha256.Size)
-		}, nil
+		return rec, nil
 	}
 	if err != nil {
-		return false, nil, err
+		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(file)
+	if err := json.NewDecoder(file).Decode(rec); err != nil || rec.InteractionAt.IsZero() {
+		return nil, errors.New("invalid terminal delivery receipt")
+	}
+	if rec.Digest != digest {
+		return nil, errors.New("delivery handle already used for a different file message")
+	}
+	return rec, nil
+}
+
+// Save writes the initial reservation exclusively. Later transitions replace
+// it atomically, retaining the previous phase if a write fails.
+func (rec *TerminalReceipt) Save(ctx context.Context, initial bool) error {
+	data, err := json.Marshal(rec)
 	if err != nil {
-		return false, nil, err
+		return err
 	}
-	if !bytes.Equal(data, digest[:]) {
-		return false, nil, errors.New("delivery handle already used for a different file message")
+	root, err := rec.store.openCanonicalSession(ctx, rec.id, false)
+	if err != nil {
+		return err
 	}
-	return true, nil, nil
+	defer func() { _ = root.Close() }()
+	return writeReaderAtomicRoot(ctx, root, ".", rec.name, bytes.NewReader(data), !initial, 4096)
+}
+
+// Cancel releases a reservation only when the guard refused the paste.
+func (rec *TerminalReceipt) Cancel(ctx context.Context) error {
+	root, err := rec.store.openCanonicalSession(ctx, rec.id, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return root.Remove(rec.name)
 }
 
 // ReserveUpload checks available storage before reading a multipart command.
@@ -85,6 +122,7 @@ func (s *Store) ReserveUpload(ctx context.Context, sizes []int64) (func(), error
 	defer func() { _ = root.Close() }()
 	s.spaceMu.Lock()
 	defer s.spaceMu.Unlock()
+	sweepUploads(ctx, root, time.Now())
 	free, err := freeSpace(root.Name())
 	if err != nil {
 		return nil, err
@@ -117,4 +155,13 @@ func (s *Store) DiscardUpload(ctx context.Context, upload string) {
 	}
 	defer func() { _ = root.Close() }()
 	_ = root.Remove(upload)
+}
+
+// LockDelivery serializes staging through lease settlement for retries of the
+// same request. The separate projection lock is held only during a file write.
+func (s *Store) LockDelivery(id domain.SessionID, handle string) func() {
+	key := sha256.Sum256([]byte(string(id) + "\x00" + handle))
+	lock := &s.deliveryLocks[int(key[0])%len(s.deliveryLocks)]
+	lock.Lock()
+	return lock.Unlock
 }

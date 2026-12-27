@@ -250,6 +250,15 @@ func (s *Service) SteerOrSend(
 		return SteerOrSendResult{}, err
 	}
 	defer release()
+	// A steer can reach the provider before its receipt is saved. Keep the
+	// workspace files on an uncertain outcome as well as a recorded acceptance.
+	if !recoverOnly && strings.Contains(msg.Text, ".ao/attachments/") {
+		settle, holdErr := s.holdSideAttachments(ctx, id, []string{msg.Text})
+		if holdErr != nil {
+			return SteerOrSendResult{}, holdErr
+		}
+		defer func() { settle(err == nil || errors.Is(err, ErrSteerDeliveryUncertain)) }()
+	}
 	result, err := controller.SteerOrSend(ctx, msg, recoverOnly)
 	if err == nil {
 		heard(false)

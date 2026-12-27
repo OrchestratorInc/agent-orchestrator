@@ -694,3 +694,23 @@ func TestReserveUploadRejectsOverflowBeforeWriting(t *testing.T) {
 		t.Fatalf("storage still reserved: %d", store.reserved)
 	}
 }
+
+func TestReserveUploadSweepsBeforeRefusing(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	old, _, err := store.Upload(t.Context(), strings.NewReader("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, uploadsDir, old)
+	stale := time.Now().Add(-UploadTTL - time.Minute)
+	if err := os.Chtimes(path, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReserveUpload(t.Context(), []int64{1<<63 - 1}); err == nil {
+		t.Fatal("expected reservation refusal")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expired upload remained: %v", err)
+	}
+}

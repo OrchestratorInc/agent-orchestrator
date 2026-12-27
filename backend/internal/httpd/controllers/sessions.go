@@ -541,9 +541,21 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
 		return
 	}
-	files, ok := receiveMessageFiles(w, r, c.Attachments, in.ClientRequestID, len(attachments) > 0 || in.Kind == domain.KindSubagent)
+	files, space, ok := receiveMessageFiles(w, r, c.Attachments, in.ClientRequestID, len(attachments) > 0 || in.Kind == domain.KindSubagent)
 	if !ok {
 		return
+	}
+	var retainSpace func() func()
+	if space != nil {
+		retainSpace = space.retain
+		defer space.done()
+		// Even an async spawn takes its canonical links before returning.
+		// A refused or replayed request has no use for its pending uploads.
+		defer func() {
+			for _, file := range files {
+				c.Attachments.DiscardUpload(context.WithoutCancel(r.Context()), file.Upload)
+			}
+		}()
 	}
 	attachments = append(attachments, files...)
 	requestHash := ""
@@ -559,7 +571,7 @@ func (c *SessionsController) startSession(w http.ResponseWriter, r *http.Request
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, Walled: origin != nil && origin.Walled, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", TerminateOnPRMerge: in.TerminateOnPRMerge, Attachments: attachments, RetainAttachmentSpace: retainSpace, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async, FastMode: in.FastMode, AutoCompactWindow: in.AutoCompactWindow, IsolateSubagent: in.Isolation == "worktree", SenderSessionID: in.SenderSessionID, AwaitSubagent: in.AwaitResult, Walled: origin != nil && origin.Walled, CloudOrigin: origin, BrowserTemporary: in.BrowserTemporary})
 	if errors.Is(err, ports.ErrWalledUnsupported) {
 		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "validation", "WALLED_UNSUPPORTED", ports.ErrWalledUnsupported.Error(), nil)
 		return

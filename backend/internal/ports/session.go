@@ -118,6 +118,8 @@ type SpawnConfig struct {
 	// consume inline binary data). Any file type is accepted except for
 	// explicitly blocked types (e.g., SVG for security reasons).
 	Attachments []SpawnAttachment
+	// RetainAttachmentSpace holds the request’s disk reservation for async projection.
+	RetainAttachmentSpace func() func() `json:"-"`
 
 	// Async asks for a Chat spawn that answers as soon as the session row and
 	// its conversation exist, leaving the worktree and the agent controller to

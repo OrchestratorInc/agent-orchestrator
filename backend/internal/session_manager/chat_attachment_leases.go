@@ -134,6 +134,10 @@ func (m *Manager) ReclaimChatAttachments(ctx context.Context) error {
 // reclaimChatAttachments is ReclaimChatAttachments for one session, or every
 // session when id is empty.
 func (m *Manager) reclaimChatAttachments(ctx context.Context, id domain.SessionID) error {
+	// Recovery may resume a claim left by the previous daemon. Serialize the
+	// claim/remove/mark cycle so no second live reclaimer can delete a re-upload.
+	m.attachmentReclaimMu.Lock()
+	defer m.attachmentReclaimMu.Unlock()
 	leases, ok := m.chatAttachmentLeases()
 	if !ok {
 		return nil

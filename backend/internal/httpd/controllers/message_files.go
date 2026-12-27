@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -33,14 +34,32 @@ func WithMessageFiles(rc *http.ResponseController, r *http.Request) (*http.Reque
 	return r, nil
 }
 
-func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachmentstore.Store, handle string, mixed bool) ([]ports.SpawnAttachment, bool) {
+// A background spawn projects its canonical files after the HTTP response.
+// Keep its disk reservation until the last staging owner finishes.
+type uploadSpace struct {
+	owners  atomic.Int32
+	release func()
+}
+
+func (s *uploadSpace) retain() func() {
+	s.owners.Add(1)
+	return s.done
+}
+
+func (s *uploadSpace) done() {
+	if s.owners.Add(-1) == 0 {
+		s.release()
+	}
+}
+
+func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachmentstore.Store, handle string, mixed bool) ([]ports.SpawnAttachment, *uploadSpace, bool) {
 	bundle, ok := r.Context().Value(messageFilesKey{}).(*messagefiles.Bundle)
 	if !ok {
-		return nil, true
+		return nil, nil, true
 	}
 	if mixed || handle == "" || !validClientRequestID(handle) || store == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_FILE_REQUEST", "File uploads require a delivery handle and cannot be combined with inline attachments or recovery", nil)
-		return nil, false
+		return nil, nil, false
 	}
 	var sizes []int64
 	var names []string
@@ -51,9 +70,8 @@ func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachme
 	release, err := store.ReserveUpload(r.Context(), sizes)
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusInsufficientStorage, "storage", "ATTACHMENT_FAILED", fmt.Sprintf("%q: %v", names, err), nil)
-		return nil, false
+		return nil, nil, false
 	}
-	defer release()
 	var pending []string
 	var files []ports.SpawnAttachment
 	remaining := int64(maxConversationImagesBytes)
@@ -91,30 +109,37 @@ func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachme
 		return nil
 	})
 	if err != nil {
+		defer release()
 		for _, upload := range pending {
 			store.DiscardUpload(context.WithoutCancel(r.Context()), upload)
 		}
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "ATTACHMENT_FAILED", err.Error(), nil)
-		return nil, false
+		return nil, nil, false
 	}
-	return files, true
+	space := &uploadSpace{release: release}
+	space.owners.Store(1)
+	return files, space, true
 }
 
 func (c *SessionsController) stageMessageFiles(w http.ResponseWriter, r *http.Request, handle string, mixed bool, text *string) ([]ports.ChatContent, func(), bool) {
-	files, ok := receiveMessageFiles(w, r, c.Attachments, handle, mixed)
+	files, space, ok := receiveMessageFiles(w, r, c.Attachments, handle, mixed)
 	if !ok || len(files) == 0 {
 		return nil, nil, ok
 	}
+	defer space.done()
+	unlock := c.Attachments.LockDelivery(sessionID(r), handle)
 	refs, err := c.Svc.StageAttachments(r.Context(), sessionID(r), files)
 	for _, file := range files {
 		c.Attachments.DiscardUpload(context.WithoutCancel(r.Context()), file.Upload)
 	}
 	if err != nil {
+		unlock()
 		writeAttachmentWriteError(w, r, err)
 		return nil, nil, false
 	}
 	*text = attachmentstore.AppendReferences(*text, refs)
 	release := func() {
+		defer unlock()
 		// Chat acceptance commits the leases in the message transaction.
 		// Only uncommitted projections can be reclaimed here.
 		if drafts, ok := c.Svc.(draftAttachmentService); ok {

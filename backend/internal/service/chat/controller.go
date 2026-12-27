@@ -1962,9 +1962,6 @@ func (c *Controller) sendLocked(
 		}
 	}
 
-	// Keep the durable prompt usable by older readers on file-only providers.
-	// The client payload hash above still identifies the original request.
-	msg = c.providerImages(msg)
 	// Bind retries to the client request before adding durable continuation context.
 	var err error
 	msg, err = c.prepareContinuation(ctx, msg)
@@ -2006,6 +2003,11 @@ func (c *Controller) sendLocked(
 			c.clearSendingTurn(turnID)
 		}
 	}()
+	// Queued messages may run on a different provider. Keep native input for
+	// that decision, while immediate file-only prompts stay readable on rollback.
+	if !shouldQueue {
+		msg = c.providerImages(msg)
+	}
 	deliveryContent := ""
 	if len(msg.Content) > 0 {
 		encoded, err := json.Marshal(msg.Content)

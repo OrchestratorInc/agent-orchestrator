@@ -513,6 +513,7 @@ type Manager struct {
 	accountOverrides            map[domain.SessionID]string
 	attachments                 *attachmentstore.Store
 	terminalFileMu              sync.Mutex
+	attachmentReclaimMu         sync.Mutex
 	attachmentSuffix            func() (string, error)
 	dataDir                     string
 	runFilePath                 string
@@ -7502,7 +7503,7 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
-) (ports.MessageDeliveryState, error) {
+) (state ports.MessageDeliveryState, resultErr error) {
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
 	// or dropping coordination work; the transition worker drains this outbox
@@ -7521,36 +7522,19 @@ func (m *Manager) sendWithConfirmationStop(
 		return state, err
 	}
 
-	var recordWrite func(context.Context) error
+	var receipt *attachmentstore.TerminalReceipt
 	if options.ClientMessageID != "" {
-		// Serialize the receipt lookup with the terminal write. Chat and the
-		// transition outbox have their own acceptance transactions above.
 		m.terminalFileMu.Lock()
 		defer m.terminalFileMu.Unlock()
-		rec, found, err := m.store.GetSession(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		if !found {
-			return "", ErrNotFound
-		}
-		if receipts, ok := m.store.(semanticDeliveryStore); ok && !options.AuthoredByUser {
-			accepted, err := receipts.SemanticDeliveryAccepted(ctx, id, rec.Metadata.RuntimeLaunchID, clientMessageID)
-			if err != nil {
-				return "", err
-			}
-			if accepted || semanticMessageAccepted(rec, clientMessageID) {
-				return ports.MessageDeliveryAccepted, nil
-			}
-		}
-		accepted, record, err := m.attachments.TerminalReceipt(ctx, id, clientMessageID, message)
+		var accepted bool
+		var err error
+		receipt, accepted, err = m.terminalFileDelivery(ctx, id, message, options)
 		if err != nil {
 			return "", err
 		}
 		if accepted {
 			return ports.MessageDeliveryAccepted, nil
 		}
-		recordWrite = record
 	}
 
 	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
@@ -7628,10 +7612,14 @@ func (m *Manager) sendWithConfirmationStop(
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
 	// terminal gate's lastInputAt.
 	inputBaseline := time.Now()
-	if recordWrite != nil {
+	if receipt != nil {
+		if err := receipt.Save(ctx, true); err != nil {
+			return "", errors.Errorf("reserve terminal file delivery: %w", err)
+		}
 		prompt := afterWrite
 		afterWrite = func(writeCtx context.Context) error {
-			if err := recordWrite(context.WithoutCancel(writeCtx)); err != nil {
+			receipt.Written = true
+			if err := receipt.Save(context.WithoutCancel(writeCtx), false); err != nil {
 				return errors.Errorf("record terminal file delivery: %w", err)
 			}
 			if prompt != nil {
@@ -7643,6 +7631,22 @@ func (m *Manager) sendWithConfirmationStop(
 	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, message, composerBusy, afterWrite)
 	if err != nil {
 		return "", errors.Errorf("send %s: %w", id, err)
+	}
+	if receipt != nil {
+		if outcome != sessionguard.Sent {
+			if err := receipt.Cancel(context.WithoutCancel(ctx)); err != nil {
+				return "", errors.Errorf("release terminal file delivery: %w", err)
+			}
+		} else {
+			defer func() {
+				if resultErr == nil {
+					receipt.Done = true
+					if err := receipt.Save(context.WithoutCancel(ctx), false); err != nil {
+						state, resultErr = "", errors.Errorf("complete terminal file delivery: %w", err)
+					}
+				}
+			}()
+		}
 	}
 	switch outcome {
 	case sessionguard.SuppressedComposerBusy:
@@ -7677,6 +7681,9 @@ func (m *Manager) sendWithConfirmationStop(
 	// satisfy both; every other harness opts out via EmitsBlockedActivity —
 	// see ports.BlockedActivitySignaler.
 	rec, ok, err := m.store.GetSession(ctx, id)
+	if receipt != nil && receipt.NeedsConfirmation && (err != nil || !ok || rec.Metadata.RuntimeLaunchID != receipt.LaunchID) {
+		return "", ErrDeliveryUnconfirmed
+	}
 	if err != nil {
 		// This lookup only decides whether the harness is confirm-eligible; a
 		// failure here cannot tell, so confirmation is skipped and the already
@@ -7693,6 +7700,9 @@ func (m *Manager) sendWithConfirmationStop(
 		confirmed, err := m.confirmActiveWithStop(ctx, m.messenger, id, evidence, inputBaseline, stop)
 		if err != nil {
 			return "", errors.Errorf("send %s: %w", id, err)
+		}
+		if receipt != nil && !confirmed {
+			return "", ErrDeliveryUnconfirmed
 		}
 		// Observed activity alone cannot be attributed to this message: the
 		// session may already have been in a turn, or another send may have

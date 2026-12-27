@@ -68,6 +68,7 @@ type Store struct {
 	dataDir string
 	// ponytail: fixed stripes bound memory; use keyed locks if unrelated uploads contend.
 	projectionLocks [64]sync.Mutex
+	deliveryLocks   [64]sync.Mutex
 	spaceMu         sync.Mutex
 	reserved        int64
 }
