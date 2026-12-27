@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { findNodeHandle, NativeEventEmitter, NativeModules, type LayoutChangeEvent } from "react-native";
+import { checkedThumbnail } from "./usePreviewItems";
 import { localPreview } from "./localPreview";
 import type { ComposerImageAsset, PasteOverflow } from "./composerImages";
 
 type PastedImage = { uri?: string; mimeType?: string; bytes?: number; data?: string };
-type PasteEvent = { batch?: string; pending?: boolean; index?: number; uri?: string; tag: number; images?: PastedImage[]; overflow?: string };
+type PasteEvent = { batch?: string; pending?: boolean; index?: number; thumbnail?: string; uri?: string; tag: number; images?: PastedImage[]; overflow?: string };
 
 /** Maps the native paste event onto picker assets; images without data were too large or unreadable. */
 export function pastedImageAssets(tag: number, images: readonly PastedImage[], now = Date.now()): ComposerImageAsset[] {
@@ -35,8 +36,9 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 			const overflow = event.overflow === "count" || event.overflow === "size" ? event.overflow : undefined;
 			if (event.tag !== tag) return;
 			const { batch, images } = event;
-			if (batch && event.index !== undefined && event.uri) {
-				batches.get(batch)?.preview(event.index, event.uri);
+			if (batch && event.index !== undefined) {
+				const source = checkedThumbnail(event.thumbnail) ?? event.uri;
+				if (source) batches.get(batch)?.preview(event.index, source);
 				return;
 			}
 			if (!images?.length) return;
@@ -58,7 +60,7 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 					complete(ready);
 				},
 				preview(index, uri) {
-					const safe = localPreview(uri, images[index]?.mimeType);
+					const safe = checkedThumbnail(uri) ?? localPreview(uri, images[index]?.mimeType);
 					if (safe) previews[index]?.(safe);
 				},
 			});

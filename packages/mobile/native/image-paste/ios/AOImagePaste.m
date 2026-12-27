@@ -10,6 +10,13 @@ static const NSUInteger AOMaxImageBytes = 10 * 1024 * 1024;
 // a large multi-photo copy isn't read and encoded only to be discarded in JS.
 static const NSUInteger AOMaxImages = 8;
 static const NSUInteger AOMaxBatchBytes = 25 * 1024 * 1024;
+// Capture launch once, before either picker or paste can create a preview.
+// A React bridge reload must not sweep this process's active files.
+static CFAbsoluteTime AOProcessStart;
+__attribute__((constructor)) static void AORecordProcessStart(void) {
+  AOProcessStart = CFAbsoluteTimeGetCurrent();
+}
+
 static char AOImagePasteTagKey;
 static char AOImagePasteModuleKey;
 static IMP AOOriginalPaste;
@@ -186,7 +193,7 @@ RCT_EXPORT_MODULE(AOImagePaste)
       for (NSURL *file in [manager contentsOfDirectoryAtURL:directory includingPropertiesForKeys:@[NSURLCreationDateKey] options:0 error:nil]) {
         if (![file.lastPathComponent hasPrefix:@"ao-input-preview-"]) continue;
         NSDate *created = nil;
-        if ([file getResourceValue:&created forKey:NSURLCreationDateKey error:nil] && created.timeIntervalSinceNow < -30) {
+        if ([file getResourceValue:&created forKey:NSURLCreationDateKey error:nil] && created && created.timeIntervalSinceReferenceDate < AOProcessStart) {
           [manager removeItemAtURL:file error:nil];
         }
       }

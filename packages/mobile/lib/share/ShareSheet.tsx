@@ -1,3 +1,4 @@
+import { usePreviewItems } from "../chat/usePreviewItems";
 import { Image } from "expo-image";
 import { isCloudHost } from "../cloud/mapping";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -661,10 +662,11 @@ const isImage = (file: ThumbSource) => Boolean(file.previewUri && file.mimeType.
 
 /** What is being shared, small, under the title: so the user sees what goes where. */
 function SharedStrip({ share, previews, styles, t }: { previews?: SharePreview[]; share: { text: string; files: readonly PickedSpawnAttachment[] }; styles: Styles; t: Theme }) {
+	const safe = usePreviewItems(previews ?? []);
 	if (!previews && !share.files.length && !share.text) return null;
 	return (
 		<ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sharedStrip} contentContainerStyle={styles.shared}>
-			{(previews ?? share.files).map((file) => (
+			{(previews ? safe : share.files).map((file) => (
 				<FileThumb key={"key" in file ? file.key : trayFileKey(file)} file={file} styles={styles} t={t} />
 			))}
 			{share.text && !share.files.length ? (

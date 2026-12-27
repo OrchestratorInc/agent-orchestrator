@@ -1,3 +1,4 @@
+import { usePreviewItems } from "./usePreviewItems";
 import { Image } from "expo-image";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -33,7 +34,8 @@ const REMOVE_INSET = Math.max(space.xs, removeSlop);
  * else as a tile of the same height that names it, each with a remove disc in
  * its corner. Shared by the session, reviewer and new-task composers.
  */
-export function ComposerAttachmentTray({ items, onRemove }: { items: readonly ComposerTrayItem[]; onRemove(key: string): void }) {
+export function ComposerAttachmentTray({ items: sources, onRemove }: { items: readonly ComposerTrayItem[]; onRemove(key: string): void }) {
+	const items = usePreviewItems(sources);
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	// The photo covers the tile's own background, so Android's ripple is drawn

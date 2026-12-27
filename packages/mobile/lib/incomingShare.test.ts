@@ -28,7 +28,7 @@ vi.mock("expo-file-system", () => {
 			this.uri = parts.map((part) => typeof part === "string" ? part : part.uri).join("/");
 		}
 		get name() { return this.uri.split("/").pop() ?? ""; }
-		get size() { return 3; }
+		get size() { return this.name === "huge.png" ? 51 * 1024 * 1024 : 3; }
 		get exists() { return !files.deleted.includes(this.uri); }
 		delete() { files.deleted.push(this.uri); }
 		copySync() {}
@@ -106,6 +106,14 @@ describe("takeIncomingShare", () => {
 		expect(sharing.clear).not.toHaveBeenCalled();
 		finish();
 		await task;
+	});
+
+	it("does not offer an oversized iOS source for early rendering", async () => {
+		platform.OS = "ios";
+		sharing.payloads = [image("huge.png")];
+		const preview = vi.fn();
+		await takeIncomingShare(preview);
+		expect(preview).not.toHaveBeenCalled();
 	});
 
 	it("takes a share once when iOS returns its fields in another order", async () => {

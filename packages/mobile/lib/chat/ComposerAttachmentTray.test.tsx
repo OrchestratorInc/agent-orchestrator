@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: () => "#000000" }),
 	tap: vi.fn(),
+	thumbnail: vi.fn(),
 }));
 
 vi.mock("../ThemeProvider", () => ({
@@ -20,6 +21,7 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) =>
 		React.createElement(name, props, children);
 	return {
+		NativeModules: { AOImagePaste: { thumbnailForContent: fixtures.thumbnail } },
 		ActivityIndicator: host("ActivityIndicator"),
 		Image: host("Image"),
 		Platform: { OS: "ios" },
@@ -133,4 +135,17 @@ it("keeps file progress in the icon row and photo progress over the image", asyn
 	await act(async () => { renderer = create(<ComposerAttachmentTray items={[notes, photo].map(item => ({ ...item, pending: true }))} onRemove={vi.fn()} />); });
 	const indicators = renderer!.root.findAll((node) => String(node.type) === "ActivityIndicator");
 	expect(indicators.map(node => node.props.style?.position)).toEqual([undefined, "absolute"]);
+});
+
+it("never opens the provider stream in the renderer or replaces finished bytes with a late thumbnail", async () => {
+	const thumbnail = Promise.withResolvers<string>();
+	fixtures.thumbnail.mockReturnValueOnce(thumbnail.promise);
+	const item = { ...photo, pending: true, previewUri: "content://photos/one" };
+	await act(async () => { renderer = create(<ComposerAttachmentTray items={[item]} onRemove={vi.fn()} />); });
+	const sources = () => renderer!.root.findAll((node) => String(node.type) === "Image").map(node => node.props.source.uri);
+	expect(fixtures.thumbnail).toHaveBeenCalledWith(item.previewUri);
+	expect(sources()).toEqual([]);
+	await act(async () => renderer!.update(<ComposerAttachmentTray items={[photo]} onRemove={vi.fn()} />));
+	await act(async () => thumbnail.resolve("data:image/jpeg;base64,YQ=="));
+	expect(sources()).toEqual([photo.previewUri]);
 });

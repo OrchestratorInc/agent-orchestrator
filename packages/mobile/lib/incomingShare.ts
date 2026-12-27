@@ -264,6 +264,12 @@ export async function takeIncomingShare(preview?: (images: SharePreview[]) => vo
 				if (shareType === "text" || shareType === "url" || (Platform.OS === "android" && !value.startsWith("content://"))) return [];
 				const uri = localPreview(value, mimeType, Platform.OS === "android");
 				if (!uri || !mimeType) return [];
+				if (Platform.OS === "ios") {
+					try {
+						const size = new File(uri).size;
+						if (!size || size > MAX_FILE_BYTES) return [];
+					} catch { return []; }
+				}
 				const key = trayFileKey(payload);
 				keys.set(value, [...(keys.get(value) ?? []), key]);
 				return [{ key, name: "Shared image", previewUri: uri, mimeType }];

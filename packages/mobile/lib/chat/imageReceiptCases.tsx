@@ -51,7 +51,7 @@ export function imageReceiptCases(reviewer: boolean, setup: (host: string, key: 
 			if (scenario === "cancelled") await act(async () => finish({ canceled: true }));
 			const before = tile();
 			const expected = scenario === "pending" || scenario === "prepared" || scenario === "both";
-			if (expected) expect(before?.props.source.uri).toBe(scenario === "prepared" ? "file:///new.png" : event.uri);
+			if (expected) expect(before?.props.source.uri).toBe(scenario === "prepared" ? "file:///new.png" : "data:image/jpeg;base64,YQ==");
 			await act(async () => p.render(receipt));
 			expect(p.onAcknowledgeSend).toHaveBeenCalledWith(receipt.id);
 			const button = () => p.renderer().root.findByProps({ accessibilityLabel: reviewer ? "Send reply" : "Send message" }).props;

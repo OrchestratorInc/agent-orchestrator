@@ -5,6 +5,7 @@ import type { ComponentProps } from "react";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 const { paste, platform } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, platform: { OS: "android" } }));
 vi.mock("react-native", () => ({
+	NativeModules: { AOImagePaste: { thumbnailForContent: async () => "data:image/jpeg;base64,YQ==" } },
 	Platform: platform,
 	ActivityIndicator: "ActivityIndicator", Image: "Image", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
@@ -172,7 +173,7 @@ it("shows a provider image before encoding, gates Send and retains the same tile
 		const send = () => renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props.onPress();
 		const tile = () => renderer.root.findAll((node) => !!node.props.recyclingKey)[0];
 		const key = tile().props.recyclingKey;
-		expect(tile().props.source.uri).toBe("content://photos/x");
+		expect(tile().props.source.uri).toBe("data:image/jpeg;base64,YQ==");
 		act(() => { send(); });
 		expect(onSend).not.toHaveBeenCalled();
 		await act(async () => finish({ canceled: false, assets: [{ uri: "file:///x.png", mimeType: "image/png", base64: "/9j/4AAQSkZJRgAB" }] }));

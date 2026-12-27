@@ -2,7 +2,7 @@ import { act, create } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
-type PasteEvent = { batch?: string; pending?: boolean; index?: number; uri?: string; tag: number; images?: { mimeType?: string; bytes?: number; data?: string }[]; overflow?: string };
+type PasteEvent = { batch?: string; pending?: boolean; index?: number; thumbnail?: string; uri?: string; tag: number; images?: { mimeType?: string; bytes?: number; data?: string }[]; overflow?: string };
 const { native, listeners } = vi.hoisted(() => ({
 	native: { attach: vi.fn(), detach: vi.fn() },
 	listeners: new Set<(event: PasteEvent) => void>(),
@@ -102,4 +102,20 @@ it("keeps a slow paste preview connected past 30 seconds and accepts the final b
 		act(() => renderer.unmount());
 		vi.useRealTimers();
 	}
+});
+
+it("shows Android thumbnail bytes without using them as the paste payload", async () => {
+	const paste = vi.fn();
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Composer onPaste={paste} />); });
+	act(() => renderer.root.findByType(NativeInput).props.onLayout({ currentTarget: { tag: 45 } }));
+	const emit = (event: Partial<PasteEvent>) => listeners.forEach((listener) => listener({ tag: 45, batch: "bounded", ...event }));
+	emit({ pending: true, images: [{}] });
+	const [slot] = paste.mock.calls[0][0];
+	emit({ index: 0, thumbnail: "content://photos/original" });
+	emit({ index: 0, thumbnail: "data:image/jpeg;base64,YQ==" });
+	expect(await slot.preview).toBe("data:image/jpeg;base64,YQ==");
+	emit({ images: [{ data: "Yg==", mimeType: "image/png" }] });
+	expect(await slot.prepare()).toMatchObject({ base64: "Yg==", mimeType: "image/png" });
+	act(() => renderer.unmount());
 });
