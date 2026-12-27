@@ -80,6 +80,10 @@ type spawnRequest struct {
 }
 
 type spawnedSession struct {
+	Harness        string `json:"harness,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ModelPending   bool   `json:"modelPending,omitempty"`
+	Effort         string `json:"effort,omitempty"`
 	ID             string `json:"id"`
 	URL            string `json:"url,omitempty"`
 	Status         string `json:"status"`
@@ -242,6 +246,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			res.Session = started
+			if !opts.json && namedHarness != "" && started.Harness != "" && started.Harness != namedHarness {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: session %s started on %s instead of the requested %s\n", started.ID, started.Harness, namedHarness)
+			}
 			if opts.review {
 				// A review claim turns every switch off before the claim, so the
 				// claimed PR's CI failures, merge conflicts and review comments
@@ -326,7 +333,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
-	f.StringVar(&opts.account, "account", "", "Claude Code, Codex or Antigravity (agy) account id to start on, from ao account ls; empty uses the agent's default account")
+	f.StringVar(&opts.account, "account", "", "Claude Code, Codex, Antigravity (agy) or OpenCode account id to start on, from ao account ls; empty uses the agent's default account")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode for this session only: default, accept-edits, auto, or bypass-permissions; a same-project parent cannot exceed the project's role setting, and an orchestrator cannot exceed its own mode when the project sets none")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")
@@ -360,6 +367,9 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 		if err := c.getJSON(ctx, "sessions/"+url.PathEscape(sess.ID), &res); err != nil {
 			return sess, fmt.Errorf("session %s: wait for start: %w", sess.ID, err)
 		}
+		if res.Session.ID != sess.ID {
+			return sess, fmt.Errorf("could not confirm start of session %s: unexpected session id %q; check `ao session get %s`", sess.ID, res.Session.ID, sess.ID)
+		}
 		sess = res.Session
 	}
 	switch {
@@ -371,6 +381,8 @@ func (c *commandContext) awaitSpawnStart(ctx context.Context, sess spawnedSessio
 			reason = "unknown error"
 		}
 		return sess, fmt.Errorf("session %s failed to start: %s (fix the cause, then retry with `ao session resume-agent %s`, or archive it with `ao session kill %s`)", sess.ID, reason, sess.ID, sess.ID)
+	case sess.ProvisionState != "" && sess.ProvisionState != "ready":
+		return sess, fmt.Errorf("session %s has unknown start state %q; check `ao session get %s`", sess.ID, sess.ProvisionState, sess.ID)
 	}
 	return sess, nil
 }
@@ -534,7 +546,7 @@ func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra
 	if err != nil {
 		var apiErr apiResponseError
 		if errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "UNKNOWN_AGENT_ID" {
-			return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`", agentID)
+			return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`: %w", agentID, err)
 		}
 		return err
 	}
@@ -542,6 +554,9 @@ func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra
 		return fmt.Errorf("agent %q is not supported by this daemon; pass a supported --agent or run `ao agent ls`", agentID)
 	}
 	snapshot := readiness.Agents[0]
+	if !domain.SameAgent(domain.AgentHarness(agentID), domain.AgentHarness(snapshot.ID)) {
+		return fmt.Errorf("requested readiness for %q but got %q; check `ao agent ls` before spawning", agentID, snapshot.ID)
+	}
 	if snapshot.Installation.State == "not_installed" {
 		return fmt.Errorf("agent %q needs install; install the agent CLI before spawning", agentID)
 	}
