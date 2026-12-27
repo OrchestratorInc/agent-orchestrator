@@ -10,6 +10,7 @@ import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./
 import { CloudError } from "./errors";
 import { isAbortError } from "../request";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
+import { CLOUD_SETTINGS_WAIT_MS } from "../../../shared/chat/cloud-approval";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
 const storage = vi.hoisted(() => ({
@@ -537,9 +538,11 @@ describe("a shared session's owner-set settings", () => {
 			listAgentModels: vi.fn(async () => ({ models, unavailableModels }))
 				.mockResolvedValueOnce({ models, unavailableModels: unavailableModels.slice(0, 1) }),
 			sendMessage: vi.fn(async () => ({})),
+			setSessionChatSettings: vi.fn(async () => ({})),
 		});
 		await open(client);
 		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true })));
 		const rows = () => turnSettingsRows(chat.snapshot!, chat.models, []);
 		for (const stage of ["waking", "ready"]) {
 			if (stage === "ready") {
@@ -933,6 +936,250 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsLocked).toBe(false);
 		await act(async () => { await chat.chooseSettings({ model: "sonnet", plan: true }); });
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", mode: "read-only" });
+	});
+});
+
+// "Accept edits" picked on one device, or for the first message, was lost on the
+// next: the turn ran with full permissions while the person thought it would ask.
+describe("the owner's permission mode across devices", () => {
+	const KEY = "ao.cloud.turnSettings.org.s1.cursor";
+	const live = (chatSettings: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+		type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "u", chatSettings, canConfigure: true, ...extra,
+	});
+	const keep = (value?: Record<string, unknown>) => {
+		const saved = new Map<string, string>(value ? [[KEY, JSON.stringify(value)]] : []);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, next) => { saved.set(key, next); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		return () => JSON.parse(saved.get(KEY) ?? "{}");
+	};
+	const owner = () => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: Record<string, unknown>) => ({}));
+		return Object.assign(cloud(0), {
+			setSessionChatSettings: vi.fn(async (_org: string, _session: string, settings: Record<string, unknown>) => ({ chatSettings: settings })), sendMessage,
+			sentMode: () => sendMessage.mock.lastCall?.[2].approvalMode,
+		});
+	};
+	const show = async (frame: unknown) => { await act(async () => { streams.onLive?.(frame); }); await settle(); };
+	const start = async (client: CloudClient) => { await open(client); await settle(); };
+	const say = () => act(async () => { await chat.send("hi"); });
+	const prompt = (sequence: number, payload: Record<string, unknown>): CloudClientEvent => ({
+		sessionId: "s1", sequence, createdAt: "2026-11-09T10:00:00Z", type: "chat.user_message", payload: { turnId: `t${sequence}`, text: "x", ...payload },
+	});
+
+	it("shows and sends the mode picked on another device", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ approvalMode: "accept-edits" }));
+		expect(chat.snapshot?.settings.approvalMode).toBe("accept-edits");
+		await say();
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it("replaces this phone's older, wider mode with the one saved in Cloud, and keeps it for the next open", async () => {
+		const stored = keep({ model: "sonnet", approvalMode: "bypass-permissions" });
+		const client = owner();
+		await start(client);
+		await show(live({ approvalMode: "accept-edits" }));
+		await say();
+		expect(client.sentMode()).toBe("accept-edits");
+		expect(stored()).toEqual({ model: "sonnet", approvalMode: "accept-edits" });
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("keeps the mode saved in Cloud when only the model is changed here", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ model: "opus", approvalMode: "accept-edits" }));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", approvalMode: "accept-edits" });
+	});
+
+	it("leaves the model saved in Cloud alone when only the mode is changed here", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ model: "opus", reasoningEffort: "high" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "auto" }); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "opus", reasoningEffort: "high", approvalMode: "auto" });
+	});
+
+	it("keeps a pick while it is being saved, and follows the other devices again after", async () => {
+		const stored = keep();
+		let saved: () => void = () => {};
+		const client = owner();
+		client.setSessionChatSettings.mockImplementationOnce((_org, _session, chatSettings) => new Promise((resolve) => { saved = () => resolve({ chatSettings }); }));
+		await start(client);
+		await show(live({ approvalMode: "accept-edits" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await show(live({ approvalMode: "accept-edits" }));
+		await say();
+		expect(client.sentMode()).toBe("bypass-permissions");
+		await act(async () => { saved(); });
+		await settle();
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+		await show(live({ approvalMode: "bypass-permissions" }));
+		expect(stored()).toEqual({ approvalMode: "bypass-permissions" });
+		await show(live({ approvalMode: "default" }));
+		expect(chat.settings.approvalMode).toBe("default");
+	});
+
+	it("keeps the last of two quick picks", async () => {
+		keep();
+		const answers: (() => void)[] = [];
+		const client = owner();
+		client.setSessionChatSettings.mockImplementation((_org, _session, chatSettings) => new Promise((resolve) => { answers.push(() => resolve({ chatSettings })); }));
+		await start(client);
+		await show(live({ approvalMode: "default" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "accept-edits" }); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await show(live({ approvalMode: "accept-edits" }));
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+		// The second save waits for the first, so it is the one Cloud ends with.
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+		await act(async () => { answers[0]?.(); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { approvalMode: "bypass-permissions" });
+	});
+
+	it("saves a pick whose save failed when the chat is opened again", async () => {
+		const stored = keep();
+		const first = owner();
+		first.setSessionChatSettings.mockRejectedValue(new Error("offline"));
+		await start(first);
+		await show(live({ approvalMode: "bypass-permissions" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "accept-edits" }); });
+		await settle();
+		close();
+		const client = owner();
+		await start(client);
+		await show(live({ approvalMode: "bypass-permissions" }));
+		expect(chat.settings.approvalMode).toBe("accept-edits");
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { approvalMode: "accept-edits" });
+		await show(live({ approvalMode: "accept-edits" }));
+		expect(stored()).toEqual({ approvalMode: "accept-edits" });
+	});
+
+	it("gives way to a stricter mode another device saved while this phone's pick was not", async () => {
+		keep();
+		const first = owner();
+		first.setSessionChatSettings.mockRejectedValue(new Error("offline"));
+		await start(first);
+		await show(live({ approvalMode: "auto" }));
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await settle();
+		close();
+		const client = owner();
+		await start(client);
+		await show(live({ approvalMode: "default" }));
+		expect(chat.settings.approvalMode).toBe("default");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("gives way to a stricter mode another device saved while the stream was down", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ approvalMode: "auto" }));
+		await show(undefined);
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await show(live({ approvalMode: "default" }));
+		expect(chat.settings.approvalMode).toBe("default");
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("saves a pick made before the live settings loaded", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await say();
+		expect(client.sentMode()).toBe("bypass-permissions");
+		await show(live({ approvalMode: "accept-edits" }));
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { approvalMode: "bypass-permissions" });
+	});
+
+	it("holds a message sent before the live settings loaded until they have", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await settle();
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		await show(live({ approvalMode: "accept-edits" }));
+		await act(async () => { await sent; });
+		expect(client.sentMode()).toBe("accept-edits");
+	});
+
+	it("sends with the stricter of the kept mode and the last one sent when the live settings never load", async () => {
+		vi.useFakeTimers();
+		keep({ approvalMode: "bypass-permissions" });
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits" }), prompt(2, {})]));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS + 100); await sent; });
+		expect(client.sentMode()).toBe("accept-edits");
+		expect(chat.snapshot?.settings.approvalMode).toBe("accept-edits");
+		// The next one does not wait again.
+		await act(async () => { sent = chat.send("again"); await vi.advanceTimersByTimeAsync(0); await sent; });
+		expect(client.sendMessage).toHaveBeenCalledTimes(2);
+	});
+
+	it("takes the mode the task was started with from its first message when no device saved it", async () => {
+		keep();
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits", authorUserId: "u" }), prompt(2, { approvalMode: "auto", authorUserId: "someone" })]));
+		await start(client);
+		await show(live({}));
+		await say();
+		expect(client.sentMode()).toBe("accept-edits");
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { approvalMode: "accept-edits" });
+	});
+
+	it("does not take a mode the agent before a switch was sent", async () => {
+		keep();
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([
+			prompt(1, { approvalMode: "accept-edits", authorUserId: "u" }), { ...prompt(2, {}), type: "chat.agent_switched" },
+		]));
+		await start(client);
+		await show(live({}));
+		await say();
+		expect(client.sentMode()).toBeUndefined();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("sends no mode in a chat where nobody picked one", async () => {
+		keep();
+		const client = owner();
+		await start(client);
+		await show(live({ model: "opus" }));
+		await say();
+		expect(client.sendMessage).toHaveBeenCalledTimes(1);
+		expect(client.sentMode()).toBeUndefined();
+	});
+
+	it("never saves the old agent's mode for the agent switched to", async () => {
+		keep({ approvalMode: "bypass-permissions" });
+		const client = owner();
+		await start(client);
+		await show(live({ model: "opus", approvalMode: "bypass-permissions" }));
+		// Cloud clears the settings with the switch, before the phone has read the new agent.
+		await show(live({}));
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(chat.settings.approvalMode).toBeUndefined();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 	});
 });
 
