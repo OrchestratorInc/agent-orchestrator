@@ -50,9 +50,10 @@ describe("confirmed conversation settings", () => {
 	});
 
 	it.each([
-		{ first: { data: { model: "confirmed" } }, expected: "confirmed" },
-		{ first: { error: "rejected", response: { status: 400 } }, expected: "original" },
-	])("restores the $expected model when a second pick is rejected after remount", async ({ first, expected }) => {
+		{ first: { data: { model: "confirmed" } }, expected: "confirmed", evicted: false },
+		{ first: { error: "rejected", response: { status: 400 } }, expected: "original", evicted: false },
+		{ first: { data: { model: "confirmed" } }, expected: "confirmed", evicted: true },
+	])("restores the $expected model when a second pick is rejected after remount (evicted $evicted)", async ({ first, expected, evicted }) => {
 		const earlier = Promise.withResolvers<unknown>();
 		const latest = Promise.withResolvers<unknown>();
 		patch.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(latest.promise);
@@ -67,12 +68,16 @@ describe("confirmed conversation settings", () => {
 		act(() => initial.result.current.chooseSettings({ model: "first" }));
 		await waitFor(() => expect(initial.result.current.choosingSettings).toBe(true));
 		initial.unmount();
+		if (evicted) {
+			client.removeQueries({ queryKey: key, exact: true });
+			client.setQueryData(key, { pages: [snapshot], pageParams: [undefined] });
+		}
 		const { result } = renderHook(() => useConversationCommands("session-a"), { wrapper });
 		expect(result.current.choosingSettings).toBe(true);
 		act(() => result.current.chooseSettings({ model: "last" }));
 		await waitFor(() => expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "last" } }] }));
 		await act(async () => earlier.resolve(first));
-		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "last" } }] });
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "last" }, settingsUnconfirmed: true }] });
 		await act(async () => latest.resolve({ error: "rejected", response: { status: 400 } }));
 		await waitFor(() => expect(result.current.choosingSettings).toBe(false));
 		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: expected } }] });

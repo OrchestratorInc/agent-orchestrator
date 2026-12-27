@@ -16,7 +16,6 @@ import type { ChatFileReference } from "../../shared/chat-file-reference";
 
 import {
 	type InfiniteData,
-	type Query,
 	type QueryClient,
 	type QueryKey,
 	hashKey,
@@ -299,7 +298,7 @@ function addConversationLocalEcho(
 	targetSessionId: string,
 	echo: ConversationLocalEcho,
 ): void {
-	settleAcceptedSendsWithDroppedConversation(queryClient);
+	watchConversationEvictions(queryClient);
 	// An echo shown while an agent switch ran is replaced by its send's own.
 	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
 		const echoes = current[targetSessionId] ?? [];
@@ -316,7 +315,7 @@ function addConversationLocalEcho(
 
 const settlingClients = new WeakSet<QueryClient>();
 
-function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): void {
+function watchConversationEvictions(queryClient: QueryClient): void {
 	if (settlingClients.has(queryClient)) return;
 	settlingClients.add(queryClient);
 	queryClient.getQueryCache().subscribe((event) => {
@@ -328,6 +327,9 @@ function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): v
 				? sessionUiKey(second, first)
 				: undefined;
 		if (!key) return;
+		// In-flight writes still belong to this session if it reopens with a new Query.
+		const batches = settingsBatches.get(queryClient);
+		if (batches && !batches.get(event.query.queryHash)?.pending) batches.delete(event.query.queryHash);
 		queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
 			const echoes = current[key];
 			const pending = echoes?.filter((echo) => !echo.turnId);
@@ -488,7 +490,7 @@ function claimConversationDispatch(
 	operation: ConversationDispatchOperation,
 	sourceTurnId?: string,
 ): boolean {
-	settleAcceptedSendsWithDroppedConversation(queryClient);
+	watchConversationEvictions(queryClient);
 	const current =
 		queryClient.getQueryData<ConversationDispatchTrackingBySession>(
 			conversationDispatchTrackingQueryKey,
@@ -1324,7 +1326,7 @@ interface SettingsBatch {
 	settings?: TurnSettings;
 	unconfirmed: boolean;
 }
-const settingsBatches = new WeakMap<Query, SettingsBatch>();
+const settingsBatches = new WeakMap<QueryClient, Map<string, SettingsBatch>>();
 
 function keepCurrentSettings(page: ConversationSnapshot, current: ConversationSnapshot | undefined): ConversationSnapshot {
 	if (!current || current.conversationId !== page.conversationId || current.harness !== page.harness) return page;
@@ -1333,10 +1335,8 @@ function keepCurrentSettings(page: ConversationSnapshot, current: ConversationSn
 
 // Only a read started after the last write settled can confirm the daemon's settings.
 function guardSettingsRead(client: QueryClient, key: QueryKey) {
-	const batch = () => {
-		const query = client.getQueryCache().find({ queryKey: key, exact: true });
-		return query && settingsBatches.get(query);
-	};
+	const session = hashKey(key);
+	const batch = () => settingsBatches.get(client)?.get(session);
 	const started = batch();
 	const pending = started?.pending;
 	return (page: ConversationSnapshot) => {
@@ -3477,8 +3477,11 @@ export function useConversationCommands(
 		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
 			await queryClient.cancelQueries({ queryKey });
-			const query = queryClient.getQueryCache().find({ queryKey, exact: true });
-			const previous = query && settingsBatches.get(query);
+			watchConversationEvictions(queryClient);
+			let batches = settingsBatches.get(queryClient);
+			if (!batches) settingsBatches.set(queryClient, (batches = new Map()));
+			const key = hashKey(queryKey);
+			const previous = batches.get(key);
 			const page = cachedLivePage(queryClient, queryKey);
 			const batch = previous?.pending ? previous : {
 				latest: 0,
@@ -3486,7 +3489,7 @@ export function useConversationCommands(
 				settings: page?.settings,
 				unconfirmed: Boolean(page?.settingsUnconfirmed),
 			};
-			if (query) settingsBatches.set(query, batch);
+			batches.set(key, batch);
 			const optimistic = setSnapshotSettings(targetSessionId, settings, true)?.pages[0]?.settings;
 			return { batch, write: ++batch.latest, optimistic };
 		},
@@ -3522,6 +3525,7 @@ export function useConversationCommands(
 			}
 			if (write !== batch.latest) return;
 			batch.pending = false;
+			if (!queryClient.getQueryState(queryKey)) settingsBatches.get(queryClient)?.delete(hashKey(queryKey));
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey)?.pages[0]?.settings;
 			if (batch.settings && (!(error instanceof SettingsRejected) || current === optimistic)) {
 				setSnapshotSettings(targetSessionId, batch.settings, batch.unconfirmed);

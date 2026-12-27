@@ -150,6 +150,17 @@ describe("ChatWorkspace retry", () => {
 		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
 	});
 
+	it("hands off the held request while the limited agent's settings are unconfirmed", async () => {
+		const snapshot = { ...limitedSnapshot(), settingsUnconfirmed: true };
+		snapshot.turns.push({ id: "queued", state: "queued", requestedAt: new Date().toISOString() });
+		const retryControl = { retry: vi.fn(), resumeOn: "Claude Code", resumeOnPick: vi.fn(), setAutoResume: vi.fn() };
+		render(<ChatWorkspace snapshot={snapshot} retryControl={retryControl} />);
+		await userEvent.click(screen.getByRole("button", { name: "Resume on Claude Code" }));
+		expect(retryControl.resumeOnPick).toHaveBeenCalledWith("turn-1");
+		expect(retryControl.retry).not.toHaveBeenCalled();
+		expect(retryControl.setAutoResume).not.toHaveBeenCalled();
+	});
+
 	it("blocks retry on an unconfirmed model without blocking cancellation", () => {
 		const snapshot = limitedSnapshot(true);
 		const retryControl = { retry: vi.fn(), resumeOn: "Mini", setAutoResume: vi.fn() };
