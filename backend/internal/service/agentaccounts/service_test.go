@@ -1107,6 +1107,11 @@ func TestFailedLimitsRefreshKeepsTheLastReading(t *testing.T) {
 		t.Fatalf("failed refresh = %+v, want the last windows and the error", view)
 	}
 
+	claude.limitsErr = ports.ErrAgentAccountNoAccess
+	if view := device(); view.LimitsErr == "" || view.Limits != nil {
+		t.Fatalf("account without limits = %+v, want the error and no old windows", view)
+	}
+
 	claude.signedInAs[""] = "b@example.com"
 	if view := device(); view.Limits != nil {
 		t.Fatalf("another login kept the last login's limits: %+v", view.Limits)

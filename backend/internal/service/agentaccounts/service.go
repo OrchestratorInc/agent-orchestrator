@@ -200,6 +200,12 @@ func problemKind(err error) domain.AgentAccountProblemKind {
 		return domain.AgentAccountProblemSlow
 	case errors.Is(err, ports.ErrAgentBinaryNotFound), errors.Is(err, exec.ErrNotFound):
 		return domain.AgentAccountProblemCLIMissing
+	case errors.Is(err, ports.ErrAgentAccountSignInExpired):
+		return domain.AgentAccountProblemSignInExpired
+	case errors.Is(err, ports.ErrAgentAccountNoAccess):
+		return domain.AgentAccountProblemNoAccess
+	case errors.Is(err, ports.ErrAgentAccountCLIOutdated):
+		return domain.AgentAccountProblemCLIOutdated
 	}
 	// Some CLI clients pass a timeout on as text only.
 	text := strings.ToLower(err.Error())
@@ -893,7 +899,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 	} else if prev != nil && !sameLogin {
 		r.limitsSeq = max(r.limitsSeq, prev.confirmedSeq)
-	} else if sameLogin && r.limitsConflict == nil && r.limitsProblem != "" {
+	} else if sameLogin && r.limitsConflict == nil && r.limitsProblem != "" && r.limitsProblem != domain.AgentAccountProblemNoAccess {
 		r.limits = prev.limits
 	}
 	if r.failedOnItsOwn() {
@@ -1296,6 +1302,9 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 	account, err := s.find(ctx, accountID)
 	if err != nil {
 		return err
+	}
+	if _, launches := domain.AgentHarnessFor(account.Provider); !launches {
+		return nil
 	}
 	if err := s.store.SetAgentAccountDefault(ctx, account.Provider, account.ID); err != nil {
 		return err

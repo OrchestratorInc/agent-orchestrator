@@ -15,10 +15,12 @@ const (
 	AgentAccountProviderCodex    AgentAccountProvider = "codex"
 	AgentAccountProviderAgy      AgentAccountProvider = "agy"
 	AgentAccountProviderOpencode AgentAccountProvider = "opencode"
+	// AgentAccountProviderGrok only shows the computer's own plan limits; no harness runs on its accounts.
+	AgentAccountProviderGrok AgentAccountProvider = "grok"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderOpencode}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderOpencode, AgentAccountProviderGrok}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -180,6 +182,12 @@ const (
 	AgentAccountProblemOtherLogin AgentAccountProblemKind = "other_login"
 	// AgentAccountProblemOtherOrg: the folder is signed in to another organization.
 	AgentAccountProblemOtherOrg AgentAccountProblemKind = "other_org"
+	// AgentAccountProblemSignInExpired: the provider no longer accepts the saved login.
+	AgentAccountProblemSignInExpired AgentAccountProblemKind = "sign_in_expired"
+	// AgentAccountProblemNoAccess: the account cannot see plan limits, such as a team-managed one.
+	AgentAccountProblemNoAccess AgentAccountProblemKind = "no_access"
+	// AgentAccountProblemCLIOutdated: the installed CLI cannot report plan limits.
+	AgentAccountProblemCLIOutdated AgentAccountProblemKind = "cli_outdated"
 )
 
 // Transient reports a problem the next check may not have.
