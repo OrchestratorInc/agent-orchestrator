@@ -81,8 +81,9 @@ export function chatImageSaveName(url: string, label: string, mimeType: string):
 	return stem.toLowerCase().endsWith(`.${extension}`) ? stem : `${stem}.${extension}`;
 }
 
-export async function copyChatImage(url: string): Promise<void> {
-	await aoBridge.clipboard.writeImage(await toPng(await loadChatImage(url)));
+export async function copyChatImage(url: string, isCurrent: () => boolean = () => true): Promise<void> {
+	const png = await toPng(await loadChatImage(url));
+	if (isCurrent()) await aoBridge.clipboard.writeImage(png);
 }
 
 const CLOUD_ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";

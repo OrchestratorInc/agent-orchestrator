@@ -219,8 +219,12 @@ describe("StagedAttachmentItems opening a text file", () => {
 		const whole = "x".repeat(VIEWER_BYTES - 1) + "🌊\r\n  last line\n";
 		const bytes = new TextEncoder().encode(whole);
 		const write = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
-		vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
-			new Response(tileRead(init) ? "first line" : init?.headers ? bytes.slice(0, VIEWER_BYTES + 1) : bytes)));
+		vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+			if (tileRead(init)) return new Response("first line");
+			return init?.headers
+				? new Response(bytes.slice(0, VIEWER_BYTES + 1), { status: 206, headers: { ETag: '"notes"', "Content-Range": `bytes 0-${VIEWER_BYTES}/${bytes.length}` } })
+				: new Response(bytes, { headers: { ETag: 'W/"notes"' } });
+		}));
 		render(<StagedAttachmentItems paths={[NOTES]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
 
 		fireEvent.click(await screen.findByRole("button", { name: "attachment-notes.txt" }));

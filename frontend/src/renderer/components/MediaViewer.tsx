@@ -336,6 +336,7 @@ export function MediaViewer({
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const pressStartedOutside = useRef(false);
 	const actionId = useRef(0);
+	const nextActionId = useCallback(() => ++actionId.current, []);
 	const [actionError, setActionError] = useState<{ key: string; message: string }>();
 	const [last, setLast] = useState(0);
 	const [failedKeys, setFailedKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -351,8 +352,6 @@ export function MediaViewer({
 
 	useEffect(() => {
 		if (index !== null) setLast(index);
-		actionId.current++;
-		setActionError(undefined);
 	}, [index]);
 
 	useEffect(() => {
@@ -363,6 +362,10 @@ export function MediaViewer({
 	const shown = Math.min(index ?? last, Math.max(0, count - 1));
 	const item = items[shown];
 	const { copied, confirm, reset } = useCopyFeedback(item?.src);
+	useLayoutEffect(() => {
+		setActionError(undefined);
+		return () => { nextActionId(); };
+	}, [index, item?.src, nextActionId]);
 
 	const step = useCallback((delta: number) => {
 		if (index === null || count < 2) return;
@@ -402,12 +405,13 @@ export function MediaViewer({
 	const canSave = item.canSave ?? (item.kind === "image" && Boolean(item.src) && !item.openOriginalUrl);
 	const copySrc = item.kind === "image" && canSave && !broken ? item.src : undefined;
 	const copy = copySrc ? () => {
-		const id = ++actionId.current;
+		const id = nextActionId();
 		setActionError(undefined);
 		reset();
-		void copyChatImage(copySrc).then(
-			() => { if (id === actionId.current) confirm(); },
-			() => { if (id === actionId.current) setActionError({ key: itemKey, message: t("chat.image.copyFailed") }); },
+		const isCurrent = () => id === actionId.current;
+		void copyChatImage(copySrc, isCurrent).then(
+			() => { if (isCurrent()) confirm(); },
+			() => { if (isCurrent()) setActionError({ key: itemKey, message: t("chat.image.copyFailed") }); },
 		);
 	} : undefined;
 	const copyIfNoSelection = (event: SyntheticEvent) => {
@@ -422,7 +426,7 @@ export function MediaViewer({
 			return;
 		}
 		if (!item.src) return;
-		const id = ++actionId.current;
+		const id = nextActionId();
 		setActionError(undefined);
 		void saveChatImage(item.src, item.saveName ? { fileName: item.saveName } : item.name).catch(() => {
 			if (id === actionId.current) setActionError({ key: itemKey, message: t("chat.image.saveFailed") });

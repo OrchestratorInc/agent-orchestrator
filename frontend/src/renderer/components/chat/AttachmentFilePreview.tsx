@@ -124,7 +124,7 @@ type TextPreview = { text: string; more: boolean; version?: string; size?: numbe
 type TextFailure = "read" | "unreadable" | "tooLarge";
 
 function fileVersion(response: Response) {
-	return response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined;
+	return response.headers.get("etag")?.replace(/^W\//, "") ?? response.headers.get("last-modified") ?? undefined;
 }
 
 async function readAttachmentText(src: string, document: TextDocumentKind | undefined, signal: AbortSignal): Promise<TextPreview | TextFailure> {
