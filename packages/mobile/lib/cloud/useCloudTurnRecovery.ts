@@ -11,6 +11,7 @@ type Recovery = {
 	orgId?: string;
 	sessionId: string;
 	limitedTurnId?: string;
+	heldAt?: string;
 	harness: string;
 	pick?: PendingAgentSwitch;
 	resumeModel?: string;
@@ -24,9 +25,9 @@ type Recovery = {
 
 type Attempt = { scope: string; result?: Promise<void>; finish?: (harness?: string) => void };
 
-export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, harness, pick, resumeModel, useSessionSettings, start, switching, switchFailed, shareModel, refresh }: Recovery) {
+export function useCloudTurnRecovery({ client, orgId, sessionId, limitedTurnId, heldAt, harness, pick, resumeModel, useSessionSettings, start, switching, switchFailed, shareModel, refresh }: Recovery) {
 	const account = catalogAccount();
-	const scope = JSON.stringify([account, orgId, sessionId, limitedTurnId]);
+	const scope = JSON.stringify([account, orgId, sessionId, limitedTurnId, heldAt]);
 	const active = useRef<Attempt | undefined>(undefined);
 	const [waiting, setWaiting] = useState(false);
 	useEffect(() => {

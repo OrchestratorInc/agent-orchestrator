@@ -690,6 +690,27 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
 	});
 
+	it.each([
+		{ name: "live pick on an older server", current: {}, liveModel: "available" },
+		{ name: "explicit account default", current: { currentModel: "" }, liveModel: "locked" },
+	])("checks the $name before the unavailable launch model on Resume", async ({ current, liveModel }) => {
+		storage.getItem = async (key) => key.endsWith(".agy") ? JSON.stringify({ model: "locked" }) : null;
+		const models = [{ id: "available", displayName: "Available", default: true }];
+		const client = Object.assign(withSettings(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "agy", model: "locked", ...current,
+				agentUsageLimit: { turnId: "t9", heldAt: "first", autoResume: false } } }),
+			listChatModels: async () => ({ models, accountListed: true }),
+			listAgentModels: async () => ({ models, unavailableModels: [{ id: "locked", displayName: "Locked", default: false, description: "Unavailable" }] }),
+		});
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: liveModel } })));
+		expect(chat.models.find((item) => item.id === "locked")?.unavailableReason).toBeTruthy();
+		expect(chat.useSessionSettings).toBe(true);
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
 	it("shows the account default and keeps locked models before and after the AGY worker answers", async () => {
 		const reason = "Needs Google AI Pro or Ultra";
 		const model = "gemini-4-neon-high";
@@ -1086,6 +1107,22 @@ describe("a shared session's owner-set settings", () => {
 		await expect(chat.shareModelForResume()).rejects.toThrow(/shared model changed/i);
 		expect(chat.snapshot?.modelNeedsConfirmation).toBe(true);
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it("keeps a failed Plan change pending when Resume saved only the model", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("offline"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		await act(async () => chat.chooseSettings({ model: "local", plan: true }));
+		await act(async () => chat.shareModelForResume());
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "local" });
+		expect(chat.settingsShareError).toBe("offline");
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "local", mode: "read-only" });
+		expect(chat.settingsShareError).toBeUndefined();
 	});
 
 	it("cancels the failed share's retry once Resume saves the same model", async () => {

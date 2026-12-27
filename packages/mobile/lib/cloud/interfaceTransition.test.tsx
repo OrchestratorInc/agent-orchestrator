@@ -414,8 +414,8 @@ describe("resuming the held Cloud turn", () => {
 	const shareModel = vi.fn(async () => {});
 	let renderer: ReactTestRenderer;
 	let recovery: ReturnType<typeof useCloudTurnRecovery>;
-	function Held({ chosen = false, restored = false, harness = "cursor", switching = false, failed = false, id = "turn" }: { chosen?: boolean; restored?: boolean; switching?: boolean; failed?: boolean; harness?: string; id?: string }) {
-		recovery = useCloudTurnRecovery({ client, orgId: "org", sessionId: "s1", limitedTurnId: id, harness,
+	function Held({ chosen = false, restored = false, heldAt = "first", harness = "cursor", switching = false, failed = false, id = "turn" }: { chosen?: boolean; restored?: boolean; heldAt?: string; switching?: boolean; failed?: boolean; harness?: string; id?: string }) {
+		recovery = useCloudTurnRecovery({ client, orgId: "org", sessionId: "s1", limitedTurnId: id, heldAt, harness,
 			pick: chosen ? pick : undefined, useSessionSettings: restored, switching, switchFailed: failed, start, shareModel, refresh });
 		return null;
 	}
@@ -424,6 +424,18 @@ describe("resuming the held Cloud turn", () => {
 		vi.clearAllMocks();
 	});
 	afterEach(() => { act(() => renderer.unmount()); vi.unstubAllGlobals(); });
+
+	it("drops manual preparation when the same turn hits a new usage hold", async () => {
+		const save = Promise.withResolvers<void>();
+		shareModel.mockReturnValueOnce(save.promise);
+		act(() => { renderer = create(<Held />); });
+		const first = recovery!.resume("turn");
+		act(() => renderer.update(<Held heldAt="later" />));
+		await act(async () => { save.resolve(); await first; });
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+		await recovery!.resume("turn");
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledExactlyOnceWith("org", "s1", "turn");
+	});
 
 	it("checks the session choice before resuming a restored turn", async () => {
 		act(() => { renderer = create(<Held restored />); });
