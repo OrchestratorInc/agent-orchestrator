@@ -177,21 +177,7 @@ func (c *SettingsController) setBrowserScripts(w http.ResponseWriter, r *http.Re
 		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/browser-scripts")
 		return
 	}
-	var req UpdateBrowserScriptsRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	if req.Enabled == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"BROWSER_SCRIPTS_INVALID", "enabled must be true or false", nil)
-		return
-	}
-	snapshot, err := c.Svc.SetBrowserScripts(r.Context(), *req.Enabled)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+	c.patchOptionalSwitch(w, r, "/api/v1/settings/browser-scripts", "BROWSER_SCRIPTS_INVALID", nil, c.Svc.SetBrowserScripts)
 }
 
 func (c *SettingsController) setCanvas(w http.ResponseWriter, r *http.Request) {
@@ -233,7 +219,7 @@ func (c *SettingsController) patchOptionalSwitch(w http.ResponseWriter, r *http.
 		return
 	}
 	snapshot, err := set(r.Context(), *req.Enabled)
-	if errors.Is(err, unsupported) {
+	if err != nil && errors.Is(err, unsupported) {
 		// The service has the setter but its store cannot save it.
 		apispec.NotImplemented(w, r, "PATCH", path)
 		return

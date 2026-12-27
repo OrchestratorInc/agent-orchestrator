@@ -326,12 +326,11 @@ export function useUpdateCommitAttribution() {
 	};
 }
 
-/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
-export function useUpdateSkillSharing() {
+function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts") {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/skill-sharing", {
+			const { data, error } = await apiClient.PATCH(path, {
 				body: { enabled },
 			});
 			if (error) throw error;
@@ -348,26 +347,11 @@ export function useUpdateSkillSharing() {
 	};
 }
 
-/** Switches agents' browser scripts, from the next browser command. */
-export function useUpdateBrowserScripts() {
-	const queryClient = useQueryClient();
-	const mutation = useMutation({
-		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/browser-scripts", {
-				body: { enabled },
-			});
-			if (error) throw error;
-			return data;
-		},
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
-	});
+/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
+export const useUpdateSkillSharing = () => useSettingSwitch("/api/v1/settings/skill-sharing");
 
-	return {
-		update: (enabled: boolean) => mutation.mutate(enabled),
-		saving: mutation.isPending,
-		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
-	};
-}
+/** Switches agents' browser scripts, from the next browser command. */
+export const useUpdateBrowserScripts = () => useSettingSwitch("/api/v1/settings/browser-scripts");
 
 /** Switches archiving worker sessions once all their pull requests merge; a
  * saved change is reported with where it was made. */

@@ -1054,11 +1054,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
 	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
-	browserScriptsAvailable := func() bool {
+	scriptsAvailable := func() bool {
 		status := browserBroker.Status()
 		return !status.Connected || status.RunAvailable
 	}
-	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, browserScriptsAvailable)
+	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, scriptsAvailable)
 	// Claude in Chrome applies to every Claude Code launch; a change restarts
 	// open Claude chats in the background.
 	claudeInChromeEnabled := func(mode domain.ClaudeInChromeMode, env map[string]string, workDir string) bool {
@@ -1291,10 +1291,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	wireConnectors(connectorSvc, store, sessMgr)
 	aoMCP := newAOMCPService(cfg, buildVersion, aoMCPDeps{
-		getSession:     store.GetSession,
-		sideByHostID:   chatSvc.SideByHostID,
-		canvasEnabled:  settingsSvc.CanvasEnabled,
-		scriptsEnabled: settingsSvc.BrowserScriptsEnabled,
+		getSession:    store.GetSession,
+		sideByHostID:  chatSvc.SideByHostID,
+		canvasEnabled: settingsSvc.CanvasEnabled,
+		scriptsOn:     settingsSvc.BrowserScriptsEnabled,
 	})
 	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
 		return aoMCPServerConfig(aoMCP.ForSessionWithComputerUse(sessionID, computerUseTarget))
@@ -1355,7 +1355,6 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
-	browserService.UseDataDir(cfg.DataDir)
 	browserService.UseLender(lender)
 	browserService.UseScriptsSetting(settingsSvc.BrowserScriptsEnabled)
 	computerUse.UseLender(lender)
@@ -1789,40 +1788,40 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				return ptyexec.Spawn(ctx, argv, env, 24, 4000)
 			},
 		}),
-		GitHub:                  newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
-		GitHubRepos:             githubRepos,
-		Conversations:           sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
-		BotMentions:             botMentions,
-		ConversationSearch:      store,
-		TaskStatus:              taskStatus,
-		Settings:                settingsSvc,
-		ClaudeInChrome:          chromeStatus,
-		BrowserScriptsAvailable: browserScriptsAvailable,
-		CDC:                     store,
-		Events:                  cdcPipe.Broadcaster,
-		TaskChanges:             chatSvc.SubscribeBackgroundTasks,
-		ChatDeltas:              chatSvc.SubscribeChatDeltas,
-		Activity:                hookActivity,
-		PRRefresh:               reviewRefresher,
-		CreatedPRs:              createdPRs,
-		NativeSessions:          nativeSessions,
-		TerminalReplies:         agents,
-		UsageHooks:              usageHooks,
-		UsageSummary:            freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
-		UsageReport:             freshUsageReport{usageReportReader(store, usagePricing), usagePipeline},
-		UsageLimitHistory:       usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
-		UsageLimitSetting:       store,
-		UsagePrices:             usagePrices(usagePricing),
-		SessionMemory:           memoryReader,
-		SessionSteps:            lcStack.LCM,
-		LatestMessages:          store,
-		SessionReads:            store,
-		Notify:                  notificationWriter.Notify,
-		Telemetry:               telemetrySink,
-		TelemetryIdentity:       telemetryIdentity,
-		LifetimeSessions:        store.LifetimeSessions,
-		LifetimeWork:            store.LifetimeWorkSessions,
-		DaemonVersion:           cfg.Telemetry.AppVersion,
+		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
+		GitHubRepos:        githubRepos,
+		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr, subagents: subagents},
+		BotMentions:        botMentions,
+		ConversationSearch: store,
+		TaskStatus:         taskStatus,
+		Settings:           settingsSvc,
+		ClaudeInChrome:     chromeStatus,
+		ScriptsAvailable:   scriptsAvailable,
+		CDC:                store,
+		Events:             cdcPipe.Broadcaster,
+		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
+		ChatDeltas:         chatSvc.SubscribeChatDeltas,
+		Activity:           hookActivity,
+		PRRefresh:          reviewRefresher,
+		CreatedPRs:         createdPRs,
+		NativeSessions:     nativeSessions,
+		TerminalReplies:    agents,
+		UsageHooks:         usageHooks,
+		UsageSummary:       freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
+		UsageReport:        freshUsageReport{usageReportReader(store, usagePricing), usagePipeline},
+		UsageLimitHistory:  usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
+		UsageLimitSetting:  store,
+		UsagePrices:        usagePrices(usagePricing),
+		SessionMemory:      memoryReader,
+		SessionSteps:       lcStack.LCM,
+		LatestMessages:     store,
+		SessionReads:       store,
+		Notify:             notificationWriter.Notify,
+		Telemetry:          telemetrySink,
+		TelemetryIdentity:  telemetryIdentity,
+		LifetimeSessions:   store.LifetimeSessions,
+		LifetimeWork:       store.LifetimeWorkSessions,
+		DaemonVersion:      cfg.Telemetry.AppVersion,
 		UsageFlush: func(ctx context.Context) {
 			if usage != nil {
 				usage.flush(ctx, false)
@@ -2765,10 +2764,10 @@ func claudeModelGate(ctx context.Context, agentID string, catalog ports.AgentMod
 }
 
 type aoMCPDeps struct {
-	getSession     func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
-	sideByHostID   func(hostID string) (domain.SideConversation, bool)
-	canvasEnabled  func(ctx context.Context) bool
-	scriptsEnabled func(ctx context.Context) bool
+	getSession    func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
+	sideByHostID  func(hostID string) (domain.SideConversation, bool)
+	canvasEnabled func(ctx context.Context) bool
+	scriptsOn     func(ctx context.Context) bool
 }
 
 func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
@@ -2784,7 +2783,7 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 			SessionID:          callerID,
 			SideConversationID: sideConversationID,
 			Canvas:             deps.canvasEnabled != nil && deps.canvasEnabled(lookupCtx),
-			BrowserScriptsOff:  deps.scriptsEnabled != nil && !deps.scriptsEnabled(lookupCtx),
+			BrowserScriptsOff:  deps.scriptsOn != nil && !deps.scriptsOn(lookupCtx),
 			DataDir:            cfg.DataDir,
 			RunFile:            cfg.RunFilePath,
 			WorkspacePath:      rec.Metadata.WorkspacePath,

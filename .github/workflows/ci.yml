@@ -136,16 +136,7 @@ jobs:
           restore-keys: npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-
 
       - name: Install frontend dependencies
-        run: |
-          for attempt in 1 2 3; do
-            if npm ci; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              exit 1
-            fi
-            echo "npm ci failed; retrying Electron dependency download ($attempt/3)"
-          done
+        run: npm ci || npm ci || npm ci # retries Electron downloads
 
       - name: Install private browser engine
         working-directory: frontend/browser-engine

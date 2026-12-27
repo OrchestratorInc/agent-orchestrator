@@ -15,7 +15,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 const (
@@ -67,7 +66,6 @@ type Service struct {
 	lender Lender
 
 	scriptsEnabled func(context.Context) bool
-	dataDir        string
 }
 
 // New creates a browser service.
@@ -89,11 +87,6 @@ func (s *Service) UseChrome(chrome runtime, targets *TargetStore, log *slog.Logg
 // UseScriptsSetting reads whether agents may run scripts, at every command.
 func (s *Service) UseScriptsSetting(enabled func(context.Context) bool) {
 	s.scriptsEnabled = enabled
-}
-
-// UseDataDir locates the artifact folder of sessions that have none recorded.
-func (s *Service) UseDataDir(dir string) {
-	s.dataDir = dir
 }
 
 // UseLender runs this computer's browser steps on a lending Mac while its
@@ -214,7 +207,7 @@ func (s *Service) Execute(
 				"Update or restart Orchestrator desktop to use ao browser run",
 			)
 		}
-		validated, err := validateAndStampRunArgs(session, s.dataDir, args)
+		validated, err := validateAndStampRunArgs(session, args)
 		if err != nil {
 			return browserruntime.Result{}, action, err
 		}
@@ -276,15 +269,10 @@ type sessionDestroyer interface {
 // stampScriptsOff tells the desktop to run this command on agent-browser. A
 // caller's own value never passes.
 func stampScriptsOff(args map[string]interface{}, off bool) map[string]interface{} {
-	if _, sent := args[scriptsOffArg]; !sent && !off {
-		return args
-	}
-	stamped := maps.Clone(args)
+	stamped := make(map[string]interface{}, len(args)+1)
+	maps.Copy(stamped, args)
 	delete(stamped, scriptsOffArg)
 	if off {
-		if stamped == nil {
-			stamped = map[string]interface{}{}
-		}
 		stamped[scriptsOffArg] = true
 	}
 	return stamped
@@ -375,7 +363,7 @@ func (s *Service) authorizedSession(ctx context.Context, sessionID domain.Sessio
 // validateAndStampRunArgs checks a "run" command's arguments and stamps the
 // daemon-owned scopes the runtime trusts: project and artifact dir
 // (caller-supplied values are dropped).
-func validateAndStampRunArgs(session domain.Session, dataDir string, args map[string]interface{}) (map[string]interface{}, error) {
+func validateAndStampRunArgs(session domain.Session, args map[string]interface{}) (map[string]interface{}, error) {
 	reset := false
 	if rawReset, ok := args["reset"]; ok && rawReset != nil {
 		b, ok := rawReset.(bool)
@@ -425,11 +413,7 @@ func validateAndStampRunArgs(session domain.Session, dataDir string, args map[st
 	}
 	// Authoritative session scopes: never trust caller-supplied projectId or artifactDir.
 	stamped["_projectId"] = string(session.ProjectID)
-	artifactDir := strings.TrimSpace(session.Metadata.ArtifactDir)
-	if artifactDir == "" {
-		artifactDir = sessionartifacts.Dir(dataDir, session.ID)
-	}
-	if artifactDir != "" {
+	if artifactDir := strings.TrimSpace(session.Metadata.ArtifactDir); artifactDir != "" {
 		stamped["_artifactDir"] = artifactDir
 	}
 	return stamped, nil
