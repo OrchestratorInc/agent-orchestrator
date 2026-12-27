@@ -88,13 +88,10 @@ export function QuickAccountRow({ session, hostId }: { session: WorkspaceSession
 							{current ? badge(current) : <ProviderMark className="size-icon-sm shrink-0" provider={session.provider ?? ""} />}
 							<span className="truncate font-medium">{rowLabel}</span>
 						</span>
-						<span className="flex max-w-2/3 shrink-0 items-center gap-1.5">
+						<span className="flex shrink-0 items-center gap-1.5">
 							{accountSwitch.moving ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin text-muted-foreground" /> : null}
-							{top ? (
-								<span className={`flex min-w-0 gap-1 text-xs tabular-nums ${top.tone?.text ?? "text-muted-foreground"}`}>
-									<span className="truncate">{top.label}</span>{" "}<span className="whitespace-nowrap">{top.text}</span>
-								</span>
-							) : labels.length ? <span className="truncate text-xs text-muted-foreground">{labels[0]?.text}</span> : null}
+							{top ? <span className={`text-xs tabular-nums ${top.tone?.text ?? "text-passive group-hover:text-muted-foreground"}`}>{`${top.label} ${top.usedLabel}`}</span>
+								: labels.length ? <span className="truncate text-xs text-muted-foreground">{labels[0]?.text}</span> : null}
 							<ChevronsUpDown aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground group-hover:text-foreground" />
 						</span>
 					</Pressable>

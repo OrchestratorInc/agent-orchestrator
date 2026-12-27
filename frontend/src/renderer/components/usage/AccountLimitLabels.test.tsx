@@ -62,7 +62,7 @@ it("keeps the active reading on the trigger, in its menu and in the summary acro
 		rerender(card(scope));
 		const used = scope === "cloud" ? "0" : "99.9";
 		const trigger = screen.getByTestId("quick-details-account-row");
-		expect(trigger).toHaveTextContent(`Weekly ${used}% used`);
+		expect(trigger).toHaveTextContent(`Weekly ${used}%`);
 		expect(trigger.title).toContain(`${scope === "cloud" ? "5-hour" : "Session"}: Reset since this reading`);
 		expect(trigger.title).toContain(`Weekly: ${used}% used`);
 		const check = (container: HTMLElement) => {
@@ -85,7 +85,7 @@ it.each(["local", "cloud"] as const)("expires %s labels while open, then accepts
 	readings[scope] = [window];
 	const { rerender } = renderCard(scope);
 	const trigger = screen.getByTestId("quick-details-account-row");
-	expect(trigger).toHaveTextContent("Weekly >99.9% used");
+	expect(trigger).toHaveTextContent("Weekly >99.9%");
 	expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "99.99");
 	act(() => { vi.advanceTimersByTime(1000); });
 	expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
@@ -93,7 +93,7 @@ it.each(["local", "cloud"] as const)("expires %s labels while open, then accepts
 	expect(trigger.title).not.toContain("%");
 	readings[scope] = [{ ...window, usedPercent: 0, resetsAt: "invalid" }];
 	rerender(card(scope));
-	expect(trigger).toHaveTextContent("Weekly 0% used");
+	expect(trigger).toHaveTextContent("Weekly 0%");
 	expect(trigger.title).toContain("Reset time unknown");
 	expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "0");
 	readings[scope] = [{ ...window, usedPercent: NaN, resetsAt: null }];
@@ -128,7 +128,7 @@ it.each(["local", "cloud"] as const)("rechecks a late reading on return to %s be
 	rerender(card(other));
 	act(() => { vi.advanceTimersByTime(2000); });
 	readings[scope] = [delayed];
-	expect(trigger).toHaveTextContent("Weekly 0% used");
+	expect(trigger).toHaveTextContent("Weekly 0%");
 	rerender(card(scope));
 	expect(trigger).toHaveTextContent("Reset since this reading");
 	expect(trigger.title).not.toContain("%");

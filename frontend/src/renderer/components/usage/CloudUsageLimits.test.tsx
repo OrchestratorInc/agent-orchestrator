@@ -59,10 +59,11 @@ describe("CloudUsageLimits", () => {
 		expect(screen.getByText("Max plan · Default for new tasks")).toBeInTheDocument();
 		expect(screen.getByRole("progressbar", { name: "5-hour: 42% used" })).toHaveAttribute("aria-valuenow", "42");
 		expect(screen.getByRole("progressbar", { name: "Weekly: 18% used" })).toHaveAttribute("aria-valuenow", "18");
-		expect(screen.getByText(/^Resets in 3h 10m/)).toHaveAttribute("datetime", "2026-11-30T15:10:00Z");
-		expect(screen.getByText(/^Resets in 2d 21h/)).toHaveAttribute("datetime", "2026-12-03T09:00:00Z");
+		for (const iso of ["2026-11-30T15:10:00Z", "2026-12-03T09:00:00Z"]) {
+			expect(screen.getByText(`Resets ${formatResetTime(iso, now, "en")}`)).toHaveAttribute("datetime", iso);
+		}
 		const codexBar = screen.getByRole("progressbar", { name: "5-hour: 91% used" });
-		expect(codexBar).toHaveAccessibleDescription(/^9% remaining Resets in 1h 0m.*codex@example.com$/);
+		expect(codexBar).toHaveAccessibleDescription(`9% remaining Resets ${formatResetTime("2026-11-30T13:00:00Z", now, "en")} codex@example.com`);
 		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
 	});
 

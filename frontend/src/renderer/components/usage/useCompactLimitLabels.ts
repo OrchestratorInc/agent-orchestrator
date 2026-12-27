@@ -18,7 +18,7 @@ export function useCompactLimitLabels(windows: readonly AgentAccountLimitWindow[
 		const sameDay = reset?.toDateString() === now.toDateString();
 		const visible = reset && new Intl.DateTimeFormat(locale, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(reset);
 		return {
-			id, label, used, text, resetAt, tone: limitTone(used),
+			id, label, used, usedLabel, text, resetAt, tone: limitTone(used),
 			meterLabel: t("settings.codexAccounts.usedForLimit", { label, value: usedLabel }),
 			resetText: visible ? t("settings.codexAccounts.capacityResets", { value: visible }) : t("usage.limits.unknownReset"),
 			resetTitle: reset ? new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "long" }).format(reset) : undefined,

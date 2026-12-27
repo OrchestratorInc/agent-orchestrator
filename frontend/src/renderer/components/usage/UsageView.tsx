@@ -219,7 +219,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 		if (!content) return limitsError ? failed(limitsError) : loading;
 		return (
 			<>
-				{limitsError ? <p role="alert" className="mb-4 text-control text-destructive wrap-anywhere">{t("usage.limits.refreshFailed")} · {limitsError.message}</p> : null}
+				{limitsError ? <p role="alert" className="mb-4 text-xs text-destructive wrap-anywhere">{t("usage.limits.refreshFailed")} · {limitsError.message}</p> : null}
 				{content}
 			</>
 		);

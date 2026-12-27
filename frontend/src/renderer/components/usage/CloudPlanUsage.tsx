@@ -368,7 +368,7 @@ function DailyChart({ days, failed, range, onRange, budgetHours, t, locale }: {
 					))}
 				</div>
 			</div>
-			{failed ? <p role="alert" className="py-2 text-xs text-destructive">{t("usage.plan.chartFailed")}</p> : null}
+			{failed ? <p role="alert" className={days ? "py-2 text-xs text-destructive" : "py-12 text-center text-xs text-destructive"}>{t("usage.plan.chartFailed")}</p> : null}
 			{days ? (
 				<>
 					<div className="relative h-36" role="img" aria-label={t("usage.plan.chartTitle", { days: range })}>
