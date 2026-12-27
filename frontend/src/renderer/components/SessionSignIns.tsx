@@ -99,7 +99,7 @@ export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; s
 			}));
 			if (action === "open") setShown((current) => current?.id === next.id ? { id: next.id, windowId: next.windowId } : current);
 		},
-		onError: () => void queryClient.invalidateQueries({ queryKey }),
+		onSettled: () => void queryClient.invalidateQueries({ queryKey }),
 	});
 
 	const signIns = list.data?.signIns ?? [];

@@ -67,7 +67,7 @@ export function SavedSignInsSection({ orgId, projectId }: { orgId: string; proje
 			>
 				{!ready ? (
 					<div className="settings-row-bar text-sm text-muted-foreground">{t("settings.cloudProject.signIn")}</div>
-				) : list.isError ? (
+				) : list.isError && !list.data ? (
 					<div className="settings-row-bar text-xs text-destructive" role="alert">{describeCloudError(list.error, t, t("settings.signIns.loadFailed")).summary}</div>
 				) : list.isPending ? (
 					<div className="settings-row-bar text-sm text-muted-foreground">{t("common.loading")}</div>
