@@ -363,10 +363,11 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	return {
 		shown, loading, ownerLoading, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError,
 		catalogAccountId: effectiveAccount?.id ?? boundAccountId ?? "default",
-		accountRevision: effectiveAccount?.updatedAt ?? catalog?.boundAt ?? (boundAccountId ? "" : "default"),
+		boundAccountId,
+		accountRevision: catalog?.modelCatalogRevision ? undefined : effectiveAccount?.updatedAt,
 		bindingRevision: catalog?.boundAt ?? "",
 		modelCatalogRevision: catalog?.modelCatalogRevision,
-		accountBindingReady: catalogBinding ? !current.isPending : !(catalogProvider && offeringLoading),
+		accountBindingReady: catalogBinding ? current.isFetched : !(catalogProvider && offeringLoading),
 		legacySharedCatalog: sharedCatalog && current.isSuccess && !catalog?.modelCatalogRevision,
 	};
 }

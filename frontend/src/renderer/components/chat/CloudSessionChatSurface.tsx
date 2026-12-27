@@ -1742,25 +1742,34 @@ export function CloudSessionChatSurface({
 	const workspaceReady = useCloudWorkspaceReady(session);
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
-	const modelAccountScope = JSON.stringify([
-		baseUrl, userId, cloud?.orgId ?? "", session.id, session.provider, accountSwitch.catalogAccountId,
-		accountSwitch.accountRevision, accountSwitch.bindingRevision, accountSwitch.modelCatalogRevision ?? "",
-	]);
+	const { catalogAccountId, boundAccountId, bindingRevision, accountRevision, modelCatalogRevision, accountBindingReady } = accountSwitch;
+	const bindingKey = JSON.stringify([baseUrl, userId, settingsKey, boundAccountId, bindingRevision, modelCatalogRevision, accountBindingReady]);
+	const revision = accountRevision ?? (boundAccountId ? bindingRevision : "default");
+	const observed = { bindingKey, catalogAccountId, accountRevision };
+	const [lastCatalog, setLastCatalog] = useState({ ...observed, queryAccountId: catalogAccountId, revision });
+	let catalogScope = lastCatalog;
+	if (bindingKey !== lastCatalog.bindingKey || catalogAccountId !== lastCatalog.catalogAccountId || accountRevision !== lastCatalog.accountRevision) {
+		const initialMetadata = bindingKey === lastCatalog.bindingKey && !lastCatalog.accountRevision && accountRevision &&
+			(lastCatalog.catalogAccountId === catalogAccountId || lastCatalog.catalogAccountId === "default");
+		catalogScope = initialMetadata ? { ...lastCatalog, ...observed } : { ...observed, queryAccountId: catalogAccountId, revision };
+		setLastCatalog(catalogScope);
+	}
+	const modelAccountScope = JSON.stringify([bindingKey, catalogScope.queryAccountId, catalogScope.revision]);
 	const modelAccountScopeRef = useRef(modelAccountScope);
 	useLayoutEffect(() => { modelAccountScopeRef.current = modelAccountScope; }, [modelAccountScope]);
-	const modelQueryScope = ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""] as const;
 	const modelQueryKey = [
-		...modelQueryScope, baseUrl, userId, accountSwitch.catalogAccountId, accountSwitch.accountRevision, accountSwitch.bindingRevision,
-		accountSwitch.modelCatalogRevision ?? "",
+		"cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? "",
+		baseUrl, userId, catalogScope.queryAccountId, catalogScope.revision, bindingRevision, modelCatalogRevision ?? "",
 	] as const;
+	const workerCatalogEnabled = Boolean(cloud && ready && workspaceReady && accountBindingReady && !session.isTerminated &&
+		(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy"));
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the catalog
 		// for each new worker; account and credential revisions reload it when a
 		// live session changes credentials without changing workers.
 		queryKey: modelQueryKey,
-		enabled: Boolean(cloud && ready && workspaceReady && accountSwitch.accountBindingReady && session.isTerminated !== true &&
-			(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy")),
+		enabled: workerCatalogEnabled,
 		// The TUI may change its native model while Chat is unmounted.
 		staleTime: 0,
 		refetchOnMount: "always",
@@ -1802,10 +1811,10 @@ export function CloudSessionChatSurface({
 			return { ...catalog, selectionVersionAtFetch, sequenceAtFetch };
 		},
 	});
-	const scope = accountSwitch.accountBindingReady ? modelAccountScope : undefined;
+	const scope = accountBindingReady ? modelAccountScope : undefined;
 	const [baseline, setBaseline] = useState({ settingsKey, scope });
 	if (baseline.settingsKey !== settingsKey || (!baseline.scope && scope)) setBaseline({ settingsKey, scope });
-	const replacingCatalog = baseline.settingsKey === settingsKey && !!baseline.scope && baseline.scope !== scope;
+	const replacingCatalog = workerCatalogEnabled && baseline.settingsKey === settingsKey && !!baseline.scope && baseline.scope !== scope;
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
@@ -1903,9 +1912,8 @@ export function CloudSessionChatSurface({
 		refetchOnWindowFocus: false,
 	});
 	const fallbackCatalog = allowFallback ? catalogQuery.data : undefined;
-	const verifiedFallback = !workerConnected && !modelsQuery.data && fallbackCatalog !== undefined;
-	const modelChoicesUnavailable = !scope || (replacingCatalog && !verifiedFallback && (!modelsQuery.isFetchedAfterMount || modelsQuery.isError));
-	const modelsRefreshing = !scope || (modelChoicesUnavailable && !modelsQuery.isError);
+	const modelChoicesUnavailable = replacingCatalog && (!modelsQuery.isFetchedAfterMount || modelsQuery.isError);
+	const modelsRefreshing = modelChoicesUnavailable && !modelsQuery.isError;
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
 	// While the catalog stands in for the worker's list, the composer names that
@@ -2978,13 +2986,14 @@ export function CloudSessionChatSurface({
 		});
 		return () => settleSend(cloud?.orgId, session.id, clientMessageId);
 	};
+	const supportsPlan = modelsQuery.data?.modes?.includes("plan");
 	const planOptions: ChatConfigOption[] | undefined =
-		session.provider === "claude-code" && modelsQuery.data?.modes?.includes("plan")
+		session.provider === "claude-code" && (supportsPlan || settings.executionMode === "plan")
 			? [{
 				id: "mode", name: "Mode", category: "mode", type: "select",
 				currentValue: cloud?.permissionMode === "read-only" || settings.executionMode === "plan" ? "plan" : "agent",
 				choices: [
-					...(cloud?.permissionMode === "read-only" || !modelsQuery.data.modes.includes("default")
+					...(cloud?.permissionMode === "read-only" || (supportsPlan && !modelsQuery.data?.modes?.includes("default"))
 						? [] : [{ value: "agent", name: "Agent" }]),
 					{ value: "plan", name: "Plan" },
 				],
