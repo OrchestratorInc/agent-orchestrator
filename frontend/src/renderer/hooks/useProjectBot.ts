@@ -90,7 +90,11 @@ async function daemonProjectRepos(projectId: string, hostId?: string): Promise<P
 
 export type RepoFolder = { path: string; name: string };
 
-function addedRepoFolders(results: readonly { data?: ProjectRepo[] }[]): RepoFolder[] {
+const NO_REPO_FOLDERS: RepoFolder[] = [];
+
+function addedRepoFolders(results: readonly { data?: ProjectRepo[]; isPending: boolean }[]): RepoFolder[] {
+	// All at once, so a row never moves or changes the default under the person.
+	if (results.some((result) => result.isPending)) return NO_REPO_FOLDERS;
 	return results.flatMap((result) => (result.data ?? []).flatMap((repo) => (repo.origin === "added" && repo.sourcePath ? [{ path: repo.sourcePath, name: repo.name }] : [])));
 }
 

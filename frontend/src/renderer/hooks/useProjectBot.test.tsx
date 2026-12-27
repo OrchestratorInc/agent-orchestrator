@@ -212,20 +212,30 @@ it("adds one at a time again once a retry removes the Cloud orchestrator's only 
 });
 
 it("lists the folders this computer's other orchestrators took as repos, never a scanned one or a plain project's", async () => {
-	getMock.mockReset().mockImplementation(async (_route: string, { params }: { params: { path: { id: string } } }) => ({
-		data: {
-			repos: params.path.id === "first"
-				? [{ name: "my-app", relativePath: "my-app", sourcePath: "/src/my-app", origin: "added" }, { name: "notes", relativePath: "notes", origin: "project" }]
-				: [{ name: "api", relativePath: "api", sourcePath: "/src/api", origin: "added" }],
-		},
-	}));
+	let finishSecond = () => {};
+	const secondHeld = new Promise<void>((resolve) => { finishSecond = resolve; });
+	getMock.mockReset().mockImplementation(async (_route: string, { params }: { params: { path: { id: string } } }) => {
+		if (params.path.id === "second") await secondHeld;
+		return {
+			data: {
+				repos: params.path.id === "first"
+					? [{ name: "my-app", relativePath: "my-app", sourcePath: "/src/my-app", origin: "added" }, { name: "notes", relativePath: "notes", origin: "project" }]
+					: [{ name: "api", relativePath: "api", sourcePath: "/src/api", origin: "added" }],
+			},
+		};
+	});
 	const workspaces = [
 		{ id: "first", rootManaged: true },
+		{ id: "second", rootManaged: true },
 		{ id: "own", rootManaged: true },
 		{ id: "plain", path: "/src/plain" },
 		{ id: "remote", rootManaged: true, hostId: "box" },
 	] as WorkspaceSummary[];
 	const { result } = renderHook(() => useOrchestratorRepoFolders(workspaces, undefined, "own"), { wrapper });
-	await vi.waitFor(() => expect(result.current).toEqual([{ path: "/src/my-app", name: "my-app" }]));
-	expect(getMock.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["first"]);
+	await vi.waitFor(() => expect(getMock.mock.calls.map(([, options]) => options.params.path.id)).toEqual(["first", "second"]));
+	// Nothing shows while one orchestrator is still being read, so the list arrives once, in order.
+	await act(async () => {});
+	expect(result.current).toEqual([]);
+	await act(async () => finishSecond());
+	await vi.waitFor(() => expect(result.current).toEqual([{ path: "/src/my-app", name: "my-app" }, { path: "/src/api", name: "api" }]));
 });
