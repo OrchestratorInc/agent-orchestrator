@@ -7,7 +7,7 @@
 <h4>Run coding agents in parallel from one desktop app.</h4>
 
 <p>
-  In a Git project, each worker gets its own branch and worktree. One board shows which agents need your input,
+  In a local Git project, each worker gets its own branch and worktree. One board shows which agents need your input,
   which pull requests have failing checks, and what’s ready to merge.
 </p>
 
@@ -35,6 +35,8 @@
 ## Why Orchestrator.inc
 
 Let Claude Code fix a flaky checkout test while Codex updates the API docs in the same repository. You can keep working in your editor without switching branches. If CI fails, open the worker’s session from the board, inspect the diff, and ask for a fix.
+
+Local workers run on your computer without a Cloud account. If you want workers to keep running when you close your laptop, you can use [Orchestrator Cloud](#cloud-agents) for hosted workspaces.
 
 ## Quickstart
 
@@ -223,7 +225,9 @@ For CLI setup, ask your coding agent to “set up Orchestrator” and give it [o
 
 The desktop app bundles the `ao` CLI and links it to your `PATH` on first launch when it can. On macOS, the bundled executable is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` if you installed the app in Applications. See [where to find `ao`](https://docs.orchestrator.inc/installation/#where-ao-is) for other installs.
 
-From your repository, `ao setup --json` checks your tools and registers the project. After setup succeeds, replace `<brief>` in `ao task start "<brief>" --wait` with your task. This sends it to the project’s orchestrator and waits for it to start.
+The `install.md` runbook uses `ao setup --path /absolute/path/to/repo --json` to check your tools and register the project. From inside the repository, `ao setup --json` does the same thing.
+
+After setup, run `ao task start "<brief>" --worker --wait` from that repository, replacing `<brief>` with your task. This sends the task to one worker and waits for it to start. Omit `--worker` to let the project’s orchestrator split up the work.
 
 ## Documentation
 
