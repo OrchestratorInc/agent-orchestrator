@@ -3088,6 +3088,9 @@ describe("CloudSessionChatSurface", () => {
 	});
 
 	it("reads a Grok session's models again on focus until they are the account's own", async () => {
+		cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [
+			{ id: "grok", provider: "grok", label: "default", validationState: "valid", updatedAt: session.updatedAt },
+		] });
 		const model = (id: string) => ({ id, displayName: id, default: true });
 		cloudMocks.listUserAgentModels.mockResolvedValue({ source: "release", models: [model("default")] });
 		render(
