@@ -6481,6 +6481,11 @@ paths:
                     $ref: "#/components/schemas/UserMessageEvent"
         "409":
           description: >-
+            AGENT_SWITCH_CHANGED: the requested switch is no longer the
+            current completed switch, another transition is in progress, or
+            the session no longer runs its target agent in Chat. No new
+            message was accepted. Keep the draft and check the agent before
+            sending again.
             SESSION_MOVING: the session's work is moving to another machine.
             While a move's export is in flight, and after it answered, AO
             Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart):
@@ -18308,6 +18313,23 @@ components:
           type: string
           maxLength: 65536
           description: The message. It may be empty only when attachmentIds names at least one file.
+        expectedAgentSwitch:
+          type: object
+          additionalProperties: false
+          required: [transitionId, harness]
+          description: >-
+            For the message that requested an agent switch. Atomically accept
+            it only for this completed transition and target harness. A
+            matching retry of an accepted message returns the original event
+            even after another switch. Omit for ordinary messages and never
+            use with continuation. Older servers reject this field with 400.
+            Do not retry without it.
+          properties:
+            transitionId:
+              type: string
+              format: uuid
+            harness:
+              $ref: "#/components/schemas/CloudAgentHarness"
         attachmentIds:
           type: array
           maxItems: 10

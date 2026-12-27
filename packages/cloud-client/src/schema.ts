@@ -8649,6 +8649,12 @@ export interface components {
         ChatMessageInput: {
             /** @description The message. It may be empty only when attachmentIds names at least one file. */
             text: string;
+            /** @description For the message that requested an agent switch. Atomically accept it only for this completed transition and target harness. A matching retry of an accepted message returns the original event even after another switch. Omit for ordinary messages and never use with continuation. Older servers reject this field with 400. Do not retry without it. */
+            expectedAgentSwitch?: {
+                /** Format: uuid */
+                transitionId: string;
+                harness: components["schemas"]["CloudAgentHarness"];
+            };
             /** @description Files uploaded to the session that the message carries. The worker places them in the session's workspace before the agent reads the message. */
             attachmentIds?: string[];
             model?: string;
@@ -18730,7 +18736,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. CONTINUATION_UNAVAILABLE: continuation was asked for but the session has no stopped turn to continue; send a new instruction instead. */
+            /** @description AGENT_SWITCH_CHANGED: the requested switch is no longer the current completed switch, another transition is in progress, or the session no longer runs its target agent in Chat. No new message was accepted. Keep the draft and check the agent before sending again. SESSION_MOVING: the session's work is moving to another machine. While a move's export is in flight, and after it answered, AO Cloud refuses this until the move ends (the session deleted) or is abandoned (agent/restart): the session takes no messages, its worker claims no queued turn, its terminal agent is not started again and its interface does not switch. CONTINUATION_UNAVAILABLE: continuation was asked for but the session has no stopped turn to continue; send a new instruction instead. */
             409: {
                 headers: {
                     [name: string]: unknown;
