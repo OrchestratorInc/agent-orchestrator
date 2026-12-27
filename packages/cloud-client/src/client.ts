@@ -27,6 +27,9 @@ import type {
   ProjectRepositoryEntry,
   ProjectRepositoryList,
   RepositoryRequest,
+  SavedSignInList,
+  SessionSignIn,
+  SessionSignInList,
   OrchestratorMode,
   ProjectRoutineList,
   ProjectFollowUpList,
@@ -384,6 +387,56 @@ export class CloudClient {
       }),
       { signal: options.signal },
     );
+  }
+
+  /** The sign-ins the caller saved in the project, never what they hold. */
+  listSavedSignIns(orgId: string, projectId: string, options: RequestOptions = {}): Promise<SavedSignInList> {
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/sign-ins`), { signal: options.signal });
+  }
+
+  /** Deletes one saved sign-in, or all of the caller's in the project without an id, and takes them off their running sessions. */
+  deleteSavedSignIns(orgId: string, projectId: string, savedSignInId?: string, options: RequestOptions = {}): Promise<SavedSignInList> {
+    const one = savedSignInId === undefined ? "" : `/${encodeURIComponent(savedSignInId)}`;
+    return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/sign-ins${one}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  /** The session's sign-ins, for the person who started it; anyone else gets none. */
+  listSessionSignIns(orgId: string, sessionId: string, options: RequestOptions = {}): Promise<SessionSignInList> {
+    return this.request(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/sign-ins`), { signal: options.signal });
+  }
+
+  /** Opens the private window in which the person signs in themselves. */
+  openSessionSignIn(orgId: string, sessionId: string, signInId: string, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "open", undefined, options);
+  }
+
+  /** The person is signed in. Saving it for their next sessions is their explicit choice. */
+  finishSessionSignIn(orgId: string, sessionId: string, signInId: string, save: boolean, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "finish", { save }, options);
+  }
+
+  /** Whether the person sees themselves signed in in the saved copy. */
+  checkSessionSignIn(orgId: string, sessionId: string, signInId: string, signedIn: boolean, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "check", { signedIn }, options);
+  }
+
+  closeSessionSignIn(orgId: string, sessionId: string, signInId: string, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "close", undefined, options);
+  }
+
+  declineSessionSignIn(orgId: string, sessionId: string, signInId: string, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "decline", undefined, options);
+  }
+
+  private signInAction(
+    orgId: string, sessionId: string, signInId: string, action: "open" | "finish" | "check" | "close" | "decline",
+    body: { save: boolean } | { signedIn: boolean } | undefined, options: RequestOptions,
+  ): Promise<SessionSignIn> {
+    return this.request(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/sign-ins/${encodeURIComponent(signInId)}/${action}`), {
+      method: "POST", ...(body ? { body } : {}), signal: options.signal,
+    });
   }
 
   /** Adds the requested repository to the project, and to the session that asked while it runs. */
