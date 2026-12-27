@@ -1348,6 +1348,7 @@ function cloudSkillsFailureReason(error: unknown): string {
 	return describeCloudError(error, appI18n.t, appI18n.t("chat.composer.skillsUnreachable")).summary;
 }
 const MODELS_FAILED_RETRIES = 6;
+const INITIAL_BINDING_WAIT_MS = 500;
 const LEGACY_SHARED_CHAT_MODELS_REFRESH_MS = 60_000;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
@@ -1742,16 +1743,24 @@ export function CloudSessionChatSurface({
 	const workspaceReady = useCloudWorkspaceReady(session);
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
-	const { catalogAccountId, boundAccountId, bindingRevision, accountRevision, modelCatalogRevision, accountBindingReady } = accountSwitch;
+	const { catalogAccountId, boundAccountId, bindingRevision, legacyCatalogAccount, modelCatalogRevision, accountBindingReady } = accountSwitch;
+	const accountRevision = legacyCatalogAccount?.updatedAt;
 	const bindingKey = JSON.stringify([baseUrl, userId, settingsKey, boundAccountId, bindingRevision, modelCatalogRevision, accountBindingReady]);
 	const revision = accountRevision ?? (boundAccountId ? bindingRevision : "default");
-	const observed = { bindingKey, catalogAccountId, accountRevision };
+	const observed = { bindingKey, catalogAccountId, accountRevision, legacyCatalogAccount };
 	const [lastCatalog, setLastCatalog] = useState({ ...observed, queryAccountId: catalogAccountId, revision });
 	let catalogScope = lastCatalog;
 	if (bindingKey !== lastCatalog.bindingKey || catalogAccountId !== lastCatalog.catalogAccountId || accountRevision !== lastCatalog.accountRevision) {
 		const initialMetadata = bindingKey === lastCatalog.bindingKey && !lastCatalog.accountRevision && accountRevision &&
 			(lastCatalog.catalogAccountId === catalogAccountId || lastCatalog.catalogAccountId === "default");
-		catalogScope = initialMetadata ? { ...lastCatalog, ...observed } : { ...observed, queryAccountId: catalogAccountId, revision };
+		const previous = lastCatalog.legacyCatalogAccount;
+		const cosmeticChange = bindingKey === lastCatalog.bindingKey && previous && legacyCatalogAccount &&
+			previous.id === legacyCatalogAccount.id &&
+			(previous.name !== legacyCatalogAccount.name || previous.color !== legacyCatalogAccount.color || previous.isDefault !== legacyCatalogAccount.isDefault) &&
+			previous.credentialType === legacyCatalogAccount.credentialType && previous.validatedAt === legacyCatalogAccount.validatedAt &&
+			previous.validationState === legacyCatalogAccount.validationState && previous.invalidReason === legacyCatalogAccount.invalidReason &&
+			previous.email === legacyCatalogAccount.email && previous.plan === legacyCatalogAccount.plan;
+		catalogScope = initialMetadata || cosmeticChange ? { ...lastCatalog, ...observed } : { ...observed, queryAccountId: catalogAccountId, revision };
 		setLastCatalog(catalogScope);
 	}
 	const modelAccountScope = JSON.stringify([bindingKey, catalogScope.queryAccountId, catalogScope.revision]);
@@ -1760,9 +1769,17 @@ export function CloudSessionChatSurface({
 	const modelQueryKey = [
 		"cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? "",
 		baseUrl, userId, catalogScope.queryAccountId, catalogScope.revision, bindingRevision, modelCatalogRevision ?? "",
+		...(accountBindingReady ? [] : ["pending-binding"]),
 	] as const;
-	const workerCatalogEnabled = Boolean(cloud && ready && workspaceReady && accountBindingReady && !session.isTerminated &&
+	const canListModels = Boolean(cloud && ready && workspaceReady && !session.isTerminated &&
 		(session.provider === "codex" || session.provider === "claude-code" || session.provider === "agy"));
+	const [expiredBinding, setExpiredBinding] = useState<string>();
+	useEffect(() => {
+		if (accountBindingReady || !canListModels) return;
+		const timer = setTimeout(() => setExpiredBinding(bindingKey), INITIAL_BINDING_WAIT_MS);
+		return () => clearTimeout(timer);
+	}, [accountBindingReady, bindingKey, canListModels]);
+	const workerCatalogEnabled = canListModels && (accountBindingReady || expiredBinding === bindingKey);
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
 		// so it is not asked. Keying on the worker generation reloads the catalog
@@ -1805,16 +1822,27 @@ export function CloudSessionChatSurface({
 			// The worker listed the account's own models, which the control plane
 			// keeps as the account's Cloud list: every New Task and settings picker
 			// for this agent reads it again now rather than on its next refresh.
-			if (!cloud?.shared && catalog.accountListed && userId && modelAccountScopeRef.current === accountScopeAtFetch) {
+			if (accountBindingReady && !cloud?.shared && catalog.accountListed && userId && modelAccountScopeRef.current === accountScopeAtFetch) {
 				void invalidateCloudModelCatalogs(queryClient, { baseUrl, userId, orgId: cloud!.orgId, agent: session.provider });
 			}
 			return { ...catalog, selectionVersionAtFetch, sequenceAtFetch };
 		},
 	});
+	// Legacy timestamps also advance on edits to the label. Recheck in the
+	// background in case the credential changed alongside a cosmetic edit.
+	const previousCatalog = useRef(catalogScope);
+	useEffect(() => {
+		const previous = previousCatalog.current;
+		previousCatalog.current = catalogScope;
+		if (workerCatalogEnabled && previous.bindingKey === catalogScope.bindingKey && previous.revision === catalogScope.revision &&
+			previous.accountRevision && previous.accountRevision !== catalogScope.accountRevision) {
+			void modelsQuery.refetch();
+		}
+	}, [catalogScope, modelsQuery.refetch, workerCatalogEnabled]);
 	const scope = accountBindingReady ? modelAccountScope : undefined;
 	const [baseline, setBaseline] = useState({ settingsKey, scope });
 	if (baseline.settingsKey !== settingsKey || (!baseline.scope && scope)) setBaseline({ settingsKey, scope });
-	const replacingCatalog = workerCatalogEnabled && baseline.settingsKey === settingsKey && !!baseline.scope && baseline.scope !== scope;
+	const replacingCatalog = workerCatalogEnabled && accountBindingReady && baseline.settingsKey === settingsKey && !!baseline.scope && baseline.scope !== scope;
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],

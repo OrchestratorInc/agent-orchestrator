@@ -515,6 +515,30 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].models).toMatchObject([{ id: "new-model" }]));
 		});
 
+			it("keeps choices during a legacy account rename while checking the worker in the background", async () => {
+				const account = { id: "a-1", agent: "codex", name: "Work", validationState: "valid", updatedAt: "first" };
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [account] });
+				cloudMocks.getSessionAgentAccount.mockResolvedValue({ accountId: account.id, agent: account.agent, boundAt: "bound" });
+				const refresh = Promise.withResolvers<unknown>();
+				cloudMocks.listChatModels.mockReset().mockResolvedValueOnce({ models: [{ id: "saved" }] }).mockReturnValueOnce(refresh.promise);
+				localStorage.setItem("cloud-chat-settings:org-1:session-1:codex", JSON.stringify({ model: "saved", reasoningEffort: "high" }));
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				await waitFor(() => expect(chat().models).toMatchObject([{ id: "saved" }]));
+				act(() => queryClient.setQueryData(cloudAgentAccountsListKey(cloudSetup.baseUrl, "user-1"), [
+					{ ...account, name: "Renamed", updatedAt: "second" },
+				]));
+				await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalledTimes(2));
+				expect(chat().agentSwitch.modelsRefreshing).toBe(false);
+				expect(chat().models).toMatchObject([{ id: "saved" }]);
+				await chat().onSend("go", [], "rename");
+				expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id,
+					expect.objectContaining({ model: "saved", reasoningEffort: "high" }), { idempotencyKey: "rename" });
+				await act(async () => refresh.resolve({ models: [{ id: "updated" }] }));
+				await waitFor(() => expect(chat().models).toMatchObject([{ id: "updated" }, { id: "saved", unavailableReason: expect.any(String) }]));
+			});
+
 			it("uses the session revision instead of an account rename to refresh an owner's catalog", async () => {
 				const binding = { accountId: "a-1", agent: "codex", boundAt: "bound", modelCatalogRevision: "one" };
 				cloudMocks.getSessionAgentAccount.mockResolvedValue(binding);
@@ -841,6 +865,30 @@ describe("CloudSessionChatSurface", () => {
 				expect(queryClient.getQueryCache().findAll({ queryKey: ["cloud-chat-models"] }).map((query) => query.queryKey)).toContainEqual([
 					"cloud-chat-models", "org-1", session.id, "codex", "", cloudSetup.baseUrl, "user-1", "owner-account", "owner-binding", "owner-binding", "session-revision-b",
 				]);
+			});
+
+			it.each(["before", "after"])("bounds the first binding wait when provisional models arrive %s the binding", async (order) => {
+				vi.useFakeTimers({ shouldAdvanceTime: true });
+				onTestFinished(() => { vi.useRealTimers(); });
+				const binding = Promise.withResolvers<unknown>();
+				const provisional = Promise.withResolvers<unknown>();
+				cloudMocks.getSessionAgentAccount.mockReturnValueOnce(binding.promise);
+				cloudMocks.listChatModels.mockReset().mockReturnValueOnce(provisional.promise).mockResolvedValue({ models: [{ id: "bound" }] });
+				renderSurface();
+				await waitFor(() => expect(cloudMocks.getSessionAgentAccount).toHaveBeenCalledOnce());
+				await act(async () => vi.advanceTimersByTimeAsync(1000));
+				expect(cloudMocks.listChatModels).toHaveBeenCalledOnce();
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				expect(chat().agentSwitch.modelsRefreshing).toBe(false);
+				if (order === "before") {
+					await act(async () => provisional.resolve({ models: [{ id: "provisional" }] }));
+					await waitFor(() => expect(chat().models).toMatchObject([{ id: "provisional" }]));
+				}
+				await act(async () => binding.resolve({ accountId: "a-1", agent: "codex" }));
+				await waitFor(() => expect(chat().models).toMatchObject([{ id: "bound" }]));
+				if (order === "after") await act(async () => provisional.resolve({ models: [{ id: "stale" }] }));
+				await act(async () => vi.advanceTimersByTimeAsync(50));
+				expect(chat().models).toMatchObject([{ id: "bound" }]);
 			});
 
 			it("keeps the saved picks on a send before the initial binding resolves", async () => {

@@ -364,7 +364,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 		shown, loading, ownerLoading, bindingPending, bindingId, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError,
 		catalogAccountId: effectiveAccount?.id ?? boundAccountId ?? "default",
 		boundAccountId,
-		accountRevision: catalog?.modelCatalogRevision ? undefined : effectiveAccount?.updatedAt,
+		legacyCatalogAccount: catalog?.modelCatalogRevision ? undefined : effectiveAccount,
 		bindingRevision: catalog?.boundAt ?? "",
 		modelCatalogRevision: catalog?.modelCatalogRevision,
 		accountBindingReady: catalogBinding ? current.isFetched : !(catalogProvider && offeringLoading),
