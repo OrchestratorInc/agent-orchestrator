@@ -165,6 +165,7 @@ function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 	const selection = useRef("");
 	const pre = useRef<HTMLPreElement>(null);
 	const viewerSignal = useRef<AbortSignal | null>(null);
+	const pendingCopy = useRef<AbortController | null>(null);
 	const onErrorRef = useRef(onError);
 	onErrorRef.current = onError;
 	const restoreFocusOnClose = useRestoreFocusOnClose(true);
@@ -192,7 +193,7 @@ function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 		if (document) {
 			const { fetchDocumentText } = await import("../../lib/document-text");
 			const result = await fetchDocumentText(rawTextUrl(src), document, MAX_CLOUD_CP_BINARY_BYTES, signal);
-			return result.more ? undefined : result.text;
+			return result.more || !result.text.startsWith(preview.text) ? undefined : result.text;
 		}
 		const response = await wholeFile(src, signal);
 		const bytes = await readLimitedBody(response, MAX_CLOUD_CP_BINARY_BYTES);
@@ -204,8 +205,10 @@ function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 
 	const canWriteText = () => Boolean(window.ao || navigator.clipboard?.writeText);
 	const copy = async (selected?: string) => {
-		const signal = viewerSignal.current;
-		if (copying || !signal) return;
+		if (!viewerSignal.current) return;
+		pendingCopy.current?.abort();
+		pendingCopy.current = new AbortController();
+		const signal = AbortSignal.any([viewerSignal.current, pendingCopy.current.signal]);
 		setError(undefined);
 		reset();
 		setCopying(true);
@@ -221,11 +224,14 @@ function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 				return;
 			}
 			await aoBridge.clipboard.writeText(text);
-			confirm();
+			if (!signal.aborted) confirm();
 		} catch {
-			setError(t("shell.copyFailed"));
+			if (!signal.aborted) setError(t("shell.copyFailed"));
 		} finally {
-			setCopying(false);
+			if (!signal.aborted) {
+				pendingCopy.current = null;
+				setCopying(false);
+			}
 		}
 	};
 
