@@ -24,6 +24,8 @@ import { SortableDropLine } from "../SortableDropLine";
 import type { ConversationContentSummary, ConversationMessage } from "../../types/conversation";
 import { useTranslation } from "react-i18next";
 import { attachmentName, attachmentURL, IMAGE_ATTACHMENT_PATH, labelInlineImages, stagedAttachmentParts } from "./messageAttachments";
+import { AttachmentPreviewButton } from "./AttachmentPreviewButton";
+import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import { ChatImageDialog } from "./ChatImage";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { mediaCrossOrigin } from "../../lib/file-media";
@@ -201,17 +203,16 @@ function QueuedMessageRowContent({
 	const originalNames = readAttachmentNames();
 	const imageLabel = (index: number) => t("chat.image.numbered", { index });
 	const imageName = (path: string) => originalNames[path] ?? imageLabel(images.indexOf(path) + 1);
-	const fileNames = [
-		...attachments.filter((path) => !images.includes(path)).map((path) => originalNames[path] ?? attachmentName(path)),
-		...(message.cloudAttachments ?? []).map((attachment) => attachment.fileName),
-	];
+	const files = attachments.filter((path) => !images.includes(path)).map((path) => ({ path, name: originalNames[path] ?? attachmentName(path) }));
+	const cloudFiles = message.cloudAttachments ?? [];
+	const fileNames = [...files.map((file) => file.name), ...cloudFiles.map((file) => file.fileName)];
 	const typed = labelInlineImages(body, images, imageLabel);
 	// Without a way to read the files (a remote host offline), images read as their names.
 	const imageSource = images.length > 0 && attachmentSource && attachmentSource.apiBaseUrl !== null
 		? { sessionId: attachmentSource.sessionId, apiBaseUrl: attachmentSource.apiBaseUrl }
 		: undefined;
 	const attachmentNames = [...images.map(imageName), ...fileNames];
-	const namedInRow = (imageSource ? fileNames : attachmentNames).join(", ");
+	const namedInRow = imageSource ? fileNames : attachmentNames;
 	const showReferences = !typed.trim() && references.length > 0;
 	// Several excerpts show the first, with a count kept clear of its truncation.
 	const referenceCount = showReferences && references.length > 1
@@ -263,13 +264,19 @@ function QueuedMessageRowContent({
 						{text}
 					</p>
 				) : null}
-				{namedInRow ? (
+				{namedInRow.length ? (
 					<span
-						className={cn("truncate text-xs leading-relaxed text-muted-foreground", text.trim() ? "max-w-40 shrink-0" : "min-w-0")}
+						className={cn("flex items-center gap-1 overflow-hidden text-xs leading-relaxed text-muted-foreground", text.trim() ? "max-w-40 shrink-0" : "min-w-0")}
 						title={attachmentNames.join(", ")}
 						data-testid="queued-message-files"
 					>
-						{namedInRow}
+						{!imageSource && images.length > 0 ? <span className="truncate">{images.map(imageName).join(", ")}</span> : null}
+						{files.map(({ path, name }) => (
+							<AttachmentPreviewButton key={path} path={path} name={name} source={attachmentSource} />
+						))}
+						{cloudFiles.map((file) => (
+							<AttachmentPreviewButton key={file.id} path={cloudAttachmentReference(file)} name={file.fileName} mimeType={file.contentType} />
+						))}
 					</span>
 				) : null}
 				{referenceCount ? (

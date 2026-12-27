@@ -10,15 +10,17 @@ import {
 	type HTMLAttributeReferrerPolicy,
 	type ReactNode,
 	type RefObject,
+	type SyntheticEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, Download, FilePlus, Image, Play, X } from "@/components/app-icons";
+import { ArrowUpRight, Check, Copy, Download, FilePlus, Image, Play, X } from "@/components/app-icons";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { MAX_ARTIFACT_ZOOM, steppedZoom, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { claimSwipe } from "../lib/swipe-ownership";
-import { useUiStore } from "../stores/ui-store";
-import { saveChatImage } from "./chat/chat-image-actions";
+import { CopySaveMenu } from "./MediaContextMenu";
+import { useCopyFeedback } from "./chat/CopyButton";
+import { copyChatImage, saveChatImage } from "./chat/chat-image-actions";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button, type ButtonProps } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
@@ -41,7 +43,6 @@ export interface MediaViewerItem {
 	onSaveAsArtifact?: () => void;
 	artifactBusy?: boolean;
 	autoPlay?: boolean;
-	wrapMedia?: (media: ReactNode) => ReactNode;
 	onError?: () => void;
 	errorFallback?: ReactNode;
 	loadingFallback?: ReactNode;
@@ -137,12 +138,16 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function ZoomableViewerImage({
 	alt,
+	onCopy,
+	onSave,
 	crossOrigin,
 	onError,
 	referrerPolicy,
 	src,
 }: {
 	alt: string;
+	onCopy?: () => void;
+	onSave: () => void;
 	crossOrigin: "anonymous" | "use-credentials" | undefined;
 	onError: () => void;
 	referrerPolicy?: HTMLAttributeReferrerPolicy;
@@ -292,8 +297,8 @@ function ZoomableViewerImage({
 		};
 	}, []);
 
-	return (
-		<div className="media-viewer-image-frame" ref={boxRef}>
+	const frame = (
+		<div className="media-viewer-image-frame" ref={boxRef} tabIndex={onCopy ? 0 : undefined}>
 			<img
 				alt={alt}
 				className="media-viewer-image"
@@ -306,6 +311,7 @@ function ZoomableViewerImage({
 			/>
 		</div>
 	);
+	return onCopy ? <CopySaveMenu kind="image" onCopy={onCopy} onSave={onSave}>{frame}</CopySaveMenu> : frame;
 }
 
 export function MediaViewer({
@@ -328,7 +334,7 @@ export function MediaViewer({
 	const open = index !== null;
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const pressStartedOutside = useRef(false);
-	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const [actionError, setActionError] = useState<{ key: string; message: string }>();
 	const [last, setLast] = useState(0);
 	const [failedKeys, setFailedKeys] = useState<ReadonlySet<string>>(() => new Set());
 
@@ -343,6 +349,7 @@ export function MediaViewer({
 
 	useEffect(() => {
 		if (index !== null) setLast(index);
+		setActionError(undefined);
 	}, [index]);
 
 	useEffect(() => {
@@ -352,6 +359,7 @@ export function MediaViewer({
 	const count = items.length;
 	const shown = Math.min(index ?? last, Math.max(0, count - 1));
 	const item = items[shown];
+	const { copied, confirm, reset } = useCopyFeedback(item?.src);
 
 	const step = useCallback((delta: number) => {
 		if (index === null || count < 2) return;
@@ -389,15 +397,26 @@ export function MediaViewer({
 	};
 
 	const canSave = item.canSave ?? (item.kind === "image" && Boolean(item.src) && !item.openOriginalUrl);
+	const copySrc = item.kind === "image" && canSave && !broken ? item.src : undefined;
+	const copy = copySrc ? () => {
+		setActionError(undefined);
+		reset();
+		void copyChatImage(copySrc).then(confirm, () => setActionError({ key: itemKey, message: t("chat.image.copyFailed") }));
+	} : undefined;
+	const copyIfNoSelection = (event: SyntheticEvent) => {
+		if (!copy || event.defaultPrevented || isEditableTarget(event.target) || window.getSelection()?.toString()) return;
+		event.preventDefault();
+		event.stopPropagation();
+		copy();
+	};
 	const save = () => {
 		if (item.onSave) {
 			item.onSave();
 			return;
 		}
 		if (!item.src) return;
-		void saveChatImage(item.src, item.name).catch((error: unknown) =>
-			showGlobalToast(t("chat.image.saveFailed"), error instanceof Error ? error.message : undefined, "error"),
-		);
+		setActionError(undefined);
+		void saveChatImage(item.src, item.name).catch(() => setActionError({ key: itemKey, message: t("chat.image.saveFailed") }));
 	};
 
 	let bare: ReactNode;
@@ -429,6 +448,8 @@ export function MediaViewer({
 		bare = (
 			<ZoomableViewerImage
 				alt={item.name}
+				onCopy={copy}
+				onSave={save}
 				crossOrigin={crossOrigin}
 				key={itemKey}
 				onError={handleError}
@@ -450,6 +471,12 @@ export function MediaViewer({
 				onOpenAutoFocus={(event) => {
 					event.preventDefault();
 					(event.target as HTMLElement).focus({ preventScroll: true });
+				}}
+				onCopy={copyIfNoSelection}
+				onKeyDown={(event) => {
+					if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c") {
+						copyIfNoSelection(event);
+					}
 				}}
 				onMouseDown={(event) => {
 					pressStartedOutside.current = event.target === event.currentTarget;
@@ -478,6 +505,11 @@ export function MediaViewer({
 										<TooltipContent>{t("pr.description.openOriginal")}</TooltipContent>
 									</Tooltip>
 								) : null}
+								{copy ? (
+									<ViewerAction label={t("chat.image.copy")} onClick={copy} aria-keyshortcuts="Control+C Meta+C">
+										{copied ? <Check aria-hidden="true" className="size-icon-sm" /> : <Copy aria-hidden="true" className="size-icon-sm" />}
+									</ViewerAction>
+								) : null}
 								{canSave ? (
 									<ViewerAction label={t("chat.media.save")} onClick={save}>
 										<Download aria-hidden="true" className="size-icon-sm" />
@@ -494,9 +526,14 @@ export function MediaViewer({
 									</ViewerAction>
 								</DialogClose>
 							</div>
-							{item.wrapMedia ? item.wrapMedia(bare) : bare}
+							{bare}
 						</div>
 						<div className="media-viewer-caption pointer-events-none flex flex-col items-center gap-0.5 text-center leading-tight">
+							{actionError?.key === itemKey ? (
+								<span role="alert" className="absolute top-full mt-1 text-label text-destructive">{actionError.message}</span>
+							) : copy ? (
+								<span role="status" className="absolute top-full mt-1 text-label text-foreground">{copied ? t("chat.attachment.copied") : null}</span>
+							) : null}
 							<div className="flex max-w-full items-baseline gap-2">
 								<DialogTitle className="min-w-0 truncate text-control font-normal text-foreground">{item.name}</DialogTitle>
 								{hasMinimap ? (

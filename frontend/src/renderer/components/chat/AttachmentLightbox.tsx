@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
 import { MediaViewer, type MediaViewerItem } from "../MediaViewer";
 
 /**
@@ -12,7 +12,6 @@ export function AttachmentLightbox({
 	src,
 	name,
 	details,
-	wrapMedia,
 	onError,
 	autoPlay = true,
 	onSaveAsArtifact,
@@ -25,8 +24,6 @@ export function AttachmentLightbox({
 	name: string;
 	/** Type and size, shown under the name when known. */
 	details?: string;
-	/** Wraps the picture, e.g. in its right-click menu. */
-	wrapMedia?: (media: ReactNode) => ReactNode;
 	/** Told when the picture fails to load or play, so the caller can fall back to another source. */
 	onError?: () => void;
 	/** Whether an opened video starts playing automatically. Defaults to true. */
@@ -41,12 +38,11 @@ export function AttachmentLightbox({
 		src,
 		name,
 		details,
-		wrapMedia,
 		onError,
 		autoPlay,
 		onSaveAsArtifact,
 		artifactBusy,
-	}], [kind, src, name, details, wrapMedia, onError, autoPlay, onSaveAsArtifact, artifactBusy]);
+	}], [kind, src, name, details, onError, autoPlay, onSaveAsArtifact, artifactBusy]);
 
 	return (
 		<MediaViewer

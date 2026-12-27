@@ -78,7 +78,7 @@ export function chatImageSaveName(url: string, label: string, mimeType: string):
 	}
 	if (/\.[A-Za-z0-9]{2,5}$/.test(fromUrl)) return fromUrl;
 	const stem = (fromUrl || label).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim() || "image";
-	return `${stem}.${extension}`;
+	return stem.toLowerCase().endsWith(`.${extension}`) ? stem : `${stem}.${extension}`;
 }
 
 export async function copyChatImage(url: string): Promise<void> {

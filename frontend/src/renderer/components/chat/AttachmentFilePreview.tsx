@@ -1,18 +1,21 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
+import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
+import { fetchWithIdleTimeout, readLimitedBody } from "../../../shared/limited-body";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
+import { aoBridge } from "../../lib/bridge";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { OfficeTooLargeError } from "../../lib/office-zip";
 import { cn } from "../../lib/utils";
-import { useUiStore } from "../../stores/ui-store";
+import { CopySaveMenu } from "../MediaContextMenu";
 import { useMediaGalleryItem } from "../MediaViewer";
 import { Button } from "../ui/button";
 import { LazyChunkBoundary } from "../LazyChunkBoundary";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Pressable } from "../ui/pressable";
 import { AttachmentLightbox } from "./AttachmentLightbox";
-import { CopyButton } from "./CopyButton";
+import { CopyAction, useCopyFeedback } from "./CopyButton";
 import { useChatImageSrc } from "./chat-image-source";
 import {
 	ATTACHMENT_TILE_OVERLAY_PILL_CLASS,
@@ -41,12 +44,9 @@ const TEXT_VIEWER_BYTES = 4 * 1024 * 1024;
  * is cancelled. A file just sent is read from its local copy, which takes no
  * Range, and it may be gigabytes: reading it whole would stream all of it.
  */
-async function readTextUpTo(response: Response, limit: number): Promise<{ text: string; more: boolean }> {
+async function readTextUpTo(response: Response, limit: number, strict = false): Promise<{ text: string; more: boolean }> {
 	const reader = response.body?.getReader();
-	if (!reader) {
-		const text = await response.text();
-		return { text: text.slice(0, limit), more: text.length > limit };
-	}
+	if (!reader) return { text: "", more: response.status === 206 };
 	const chunks: Uint8Array[] = [];
 	let size = 0;
 	try {
@@ -67,7 +67,11 @@ async function readTextUpTo(response: Response, limit: number): Promise<{ text: 
 		bytes.set(part, offset);
 		offset += part.length;
 	}
-	return { text: new TextDecoder().decode(bytes, { stream: size > limit }), more: size > limit };
+	const range = response.headers.get("content-range");
+	const partial = (response.status === 206 || range !== null) && range !== `bytes 0-${size - 1}/${size}`;
+	const more = size > limit || partial;
+	const decoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: strict });
+	return { text: decoder.decode(bytes, { stream: more }), more };
 }
 
 /** The first TEXT_PREVIEW_BYTES of a response, for a tile. */
@@ -80,13 +84,28 @@ function rawTextUrl(src: string): string {
 	return src.startsWith("blob:") ? src : `${src}${src.includes("?") ? "&" : "?"}raw=true`;
 }
 
+async function wholeFile(src: string, signal?: AbortSignal) {
+	const response = await fetchWithIdleTimeout(fetch, rawTextUrl(src), { signal });
+	if (response.status !== 200 || response.headers.has("content-range")) {
+		await response.body?.cancel().catch(() => undefined);
+		throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
+	}
+	return response;
+}
+
 async function saveFile(src: string, name: string) {
+	const response = await wholeFile(src);
 	const local = src.startsWith("blob:");
 	let url = src;
-	if (!local) {
-		const response = await fetch(rawTextUrl(src));
-		if (!response.ok) throw new AoError("ATTACHMENT_TEXT_SAVE_FAILED", `Save failed: ${response.status}`);
-		url = URL.createObjectURL(await response.blob());
+	if (local && Number(response.headers.get("content-length")) > MAX_CLOUD_CP_BINARY_BYTES) {
+		await response.body?.cancel();
+	} else {
+		const blob = await response.blob();
+		if (blob.size <= MAX_CLOUD_CP_BINARY_BYTES) {
+			await aoBridge.chatImage.save({ name, bytes: new Uint8Array(await blob.arrayBuffer()) });
+			return;
+		}
+		if (!local) url = URL.createObjectURL(blob);
 	}
 	const link = document.createElement("a");
 	link.href = url;
@@ -107,8 +126,8 @@ async function readAttachmentText(src: string, document: TextDocumentKind | unde
 		signal,
 		headers: src.startsWith("blob:") ? undefined : { Range: `bytes=0-${TEXT_VIEWER_BYTES}` },
 	});
-	if (!response.ok) throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
-	return readTextUpTo(response, TEXT_VIEWER_BYTES);
+	if (response.status !== 200 && response.status !== 206) throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
+	return readTextUpTo(response, TEXT_VIEWER_BYTES, true);
 }
 
 function TextViewer({ src, name, document, start, onOpenChange }: {
@@ -120,10 +139,17 @@ function TextViewer({ src, name, document, start, onOpenChange }: {
 	onOpenChange: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const [full, setFull] = useState<{ text: string; more: boolean }>();
+	const [preview, setPreview] = useState<{ text: string; more: boolean }>();
 	const [failed, setFailed] = useState<TextFailure>();
 	const [attempt, setAttempt] = useState(0);
 	const [saving, setSaving] = useState(false);
+	const [copying, setCopying] = useState(false);
+	const [error, setError] = useState<string>();
+	const { copied, confirm, reset } = useCopyFeedback();
+	const selection = useRef("");
+	const pre = useRef<HTMLPreElement>(null);
+	const pending = useRef<AbortController | null>(null);
+	useEffect(() => () => pending.current?.abort(), []);
 	const restoreFocusOnClose = useRestoreFocusOnClose(true);
 	useEffect(() => {
 		const controller = new AbortController();
@@ -132,36 +158,94 @@ function TextViewer({ src, name, document, start, onOpenChange }: {
 			.then((result) => {
 				if (controller.signal.aborted) return;
 				if (typeof result === "string") setFailed(result);
-				else setFull(result);
+				else setPreview(result);
 			});
 		return () => controller.abort();
 	}, [src, document, attempt]);
+	const selectedText = () => {
+		const range = window.getSelection();
+		return range && pre.current?.contains(range.anchorNode) && pre.current.contains(range.focusNode) ? range.toString() : "";
+	};
+
+	const wholeText = async (signal: AbortSignal) => {
+		if (!preview?.more) return preview?.text;
+		if (document) {
+			const { fetchDocumentText } = await import("../../lib/document-text");
+			const result = await fetchDocumentText(rawTextUrl(src), document, MAX_CLOUD_CP_BINARY_BYTES, signal);
+			return result.more ? undefined : result.text;
+		}
+		const response = await wholeFile(src, signal);
+		const bytes = await readLimitedBody(response, MAX_CLOUD_CP_BINARY_BYTES);
+		return new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(bytes);
+	};
+
+	const copy = async (selected?: string) => {
+		if (copying) return;
+		setError(undefined);
+		reset();
+		setCopying(true);
+		const controller = new AbortController();
+		pending.current = controller;
+		try {
+			const text = selected || await wholeText(controller.signal).catch(() => undefined);
+			if (controller.signal.aborted) return;
+			if (text === undefined) {
+				setError(t("chat.attachment.readFailed"));
+				return;
+			}
+			await aoBridge.clipboard.writeText(text);
+			confirm();
+		} catch {
+			setError(t("shell.copyFailed"));
+		} finally {
+			setCopying(false);
+		}
+	};
+
+	const save = async () => {
+		if (saving) return;
+		setSaving(true);
+		setError(undefined);
+		try {
+			await saveFile(src, name.trim() || "pasted-text.txt");
+		} catch {
+			setError(t("chat.attachment.saveFailed"));
+		} finally {
+			setSaving(false);
+		}
+	};
+
 	return (
 		<Dialog open onOpenChange={onOpenChange}>
-			<DialogContent aria-describedby={undefined} onCloseAutoFocus={restoreFocusOnClose} className="flex h-[85vh] max-w-4xl flex-col gap-2 p-3">
+			<DialogContent
+				aria-describedby={undefined}
+				onCloseAutoFocus={restoreFocusOnClose}
+				onCopy={(event) => {
+					const text = selectedText();
+					if (!text) return;
+					event.preventDefault();
+					event.stopPropagation();
+					void copy(text);
+				}}
+				className="flex h-[85vh] max-w-4xl flex-col gap-2 p-3"
+			>
 				<div className="flex min-w-0 items-center gap-2 pr-8">
 					<DialogTitle className="min-w-0 flex-1 truncate text-sm">{name}</DialogTitle>
-					{full && document ? <span className="text-xs text-muted-foreground">{t("chat.attachment.textOnly")}</span> : null}
-					{full?.more ? (
+					{preview && document ? <span className="text-xs text-muted-foreground">{t("chat.attachment.textOnly")}</span> : null}
+					{preview?.more ? <span className="text-xs text-muted-foreground">{t("chat.attachment.viewerTruncated", { size: formatAttachmentSize(TEXT_VIEWER_BYTES) })}</span> : null}
+					{preview ? (
 						<>
-							<span className="text-xs text-muted-foreground">{t("chat.attachment.viewerTruncated", { size: formatAttachmentSize(TEXT_VIEWER_BYTES) })}</span>
-							<Button
-								type="button"
-								variant="secondary"
-								size="xs"
-								disabled={saving}
-								onClick={() => {
-									setSaving(true);
-									void saveFile(src, name)
-										.catch(() => useUiStore.getState().showGlobalToast(t("chat.attachment.saveFailed"), undefined, "error"))
-										.finally(() => setSaving(false));
-								}}
-							>
-								{t("chat.attachment.saveWhole")}
-							</Button>
+							<CopyAction
+								label={t("chat.attachment.copyText")}
+								copyLabel={t("chat.bubbleMenu.copy")}
+								copiedLabel={t("chat.attachment.copied")}
+								copied={copied}
+								copy={() => void copy()}
+								loading={copying}
+								loadingLabel={t("chat.attachment.copying")}
+							/>
+							<span role="status" className="sr-only">{copied ? t("chat.attachment.copied") : null}</span>
 						</>
-					) : full ? (
-						<CopyButton text={full.text} label="Copy text" />
 					) : failed && failed !== "read" ? null : failed ? (
 						<>
 							<span role="alert" className="text-xs text-destructive">{t("chat.attachment.readFailed")}</span>
@@ -180,11 +264,22 @@ function TextViewer({ src, name, document, start, onOpenChange }: {
 					) : (
 						<span className="text-xs text-muted-foreground">{t("common.loading")}</span>
 					)}
+					<Button type="button" variant="secondary" size="xs" loading={saving} loadingLabel={t("settings.project.saving")} onClick={() => void save()}>
+						{t("chat.attachment.saveWhole")}
+					</Button>
 				</div>
-				{!full && failed && failed !== "read" ? (
+				{error ? <span role="alert" className="text-xs text-destructive">{error}</span> : null}
+				{!preview && failed && failed !== "read" ? (
 					<p role="alert" className="m-auto p-6 text-center text-xs text-muted-foreground">{t(failed === "tooLarge" ? "files.office.tooLarge" : "chat.attachment.unreadable")}</p>
 				) : (
-					<pre className="m-0 min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-sm text-foreground">{full?.text ?? start}</pre>
+					<CopySaveMenu kind="text" onCopy={() => void copy(selection.current)} onSave={() => void save()}>
+						<pre
+							ref={pre}
+							tabIndex={0}
+							onContextMenu={() => { selection.current = selectedText(); }}
+							className="m-0 min-h-0 flex-1 select-text overflow-auto whitespace-pre-wrap break-words font-mono text-sm text-foreground"
+						>{preview?.text ?? start}</pre>
+					</CopySaveMenu>
 				)}
 			</DialogContent>
 		</Dialog>
@@ -203,7 +298,7 @@ export function AttachmentReader({ kind, src, name, start, onOpenChange, onError
 }) {
 	if (kind === "video") return <AttachmentLightbox open onOpenChange={onOpenChange} kind="video" src={src} name={name} details={attachmentTypeLabel(name)} onError={onError} />;
 	if (kind === "text" || kind === "odt" || kind === "rtf" || kind === "epub") {
-		return <TextViewer src={src} name={name} document={kind === "text" ? undefined : kind} start={start} onOpenChange={onOpenChange} />;
+		return <TextViewer key={src} src={src} name={name} document={kind === "text" ? undefined : kind} start={start} onOpenChange={onOpenChange} />;
 	}
 	return <DocumentViewer kind={kind} src={src} name={name} onOpenChange={onOpenChange} onError={onError} />;
 }
