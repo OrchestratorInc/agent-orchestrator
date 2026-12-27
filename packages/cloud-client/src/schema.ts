@@ -385,7 +385,7 @@ export interface paths {
         };
         /** @description What the caller's Cloud Chat sessions do when their agent's account reaches its usage limit (agentUsageLimit). The setting is the signed-in user's own and covers every Cloud Chat session they started, an orchestrator's workers included. Present only on a control plane whose CurrentAccount reports usageLimitHandoff. */
         get: operations["getUsageLimitHandoff"];
-        /** @description Changes what the caller's Cloud Chat sessions do at a usage limit. A field left out keeps its value; fallbackAgents is replaced whole. Turning something on applies to requests refused from then on, not to one already waiting for its reset. 400 invalid_request when fallbackAgents names an agent twice or one that agents does not list. */
+        /** @description Changes what the caller's Cloud Chat sessions do at a usage limit. A field left out keeps its value; fallbackAgents is replaced whole. Turning something on also takes a request refused in the last ten minutes; one refused earlier goes on waiting for its reset. 400 invalid_request when fallbackAgents names an agent twice or one that agents does not list. */
         put: operations["putUsageLimitHandoff"];
         post?: never;
         delete?: never;

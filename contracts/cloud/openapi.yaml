@@ -1153,9 +1153,10 @@ paths:
       description: >-
         Changes what the caller's Cloud Chat sessions do at a usage limit. A
         field left out keeps its value; fallbackAgents is replaced whole.
-        Turning something on applies to requests refused from then on, not to
-        one already waiting for its reset. 400 invalid_request when
-        fallbackAgents names an agent twice or one that agents does not list.
+        Turning something on also takes a request refused in the last ten
+        minutes; one refused earlier goes on waiting for its reset. 400
+        invalid_request when fallbackAgents names an agent twice or one that
+        agents does not list.
       requestBody:
         required: true
         content:
