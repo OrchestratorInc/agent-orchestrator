@@ -104,13 +104,18 @@ func gatewayStale(home string, env map[string]string) bool {
 	return startedWithOtherKeys(home, environ, childEnvLookup(env))
 }
 
-func secretSourcesMayApply(home string) bool {
+// secretSources reports whether Hermes fills unset keys from its own secret sources. known is false
+// when that can't be read, or when a source may also replace the keys Orchestrator passes.
+func secretSources(home string) (fill, known bool) {
 	raw, err := os.ReadFile(filepath.Join(home, "config.yaml"))
 	if errors.Is(err, os.ErrNotExist) {
-		return false
+		return false, true
 	}
 	var config map[string]any
-	return err != nil || unmarshalYAML11(raw, &config) != nil || usesSecretSources(config)
+	if err != nil || unmarshalYAML11(raw, &config) != nil || refuseSecretSources(config) != nil {
+		return false, false
+	}
+	return usesSecretSources(config), true
 }
 
 // startedWithOtherKeys ignores gateways the user started and keys Hermes takes from its own .env or
@@ -125,7 +130,11 @@ func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool 
 		return false
 	}
 	assigned, known := overridingAssignments(home)
-	if !known || secretSourcesMayApply(home) {
+	if !known {
+		return false
+	}
+	filled, known := secretSources(home)
+	if !known {
 		return false
 	}
 	return slices.ContainsFunc(gatewayCredentialEnv, func(name string) bool {
@@ -134,6 +143,6 @@ func startedWithOtherKeys(home string, environ []string, lookup envLookup) bool 
 			return false
 		}
 		want, _ := lookup(name)
-		return started[name] != want
+		return started[name] != want && (want != "" || !filled)
 	})
 }
