@@ -456,6 +456,9 @@ function Composer({
 	const trayItems = useMemo(() => composerTrayItems(attachments), [attachments]);
 	const dismissAttachmentNotice = useCallback(() => updateComposerAttachments(attachmentKey, (current) => current.notice ? { items: current.items } : current), [attachmentKey]);
 	const [localError, setLocalError] = useState<string>();
+	const [cleanup, setCleanup] = useState<{ id: string; attempt: number; failed: boolean }>();
+	const savingDraft = cleanup && cleanup.id === completedRetry?.id ? cleanup : undefined;
+	const cleanupAttempt = savingDraft?.attempt ?? 0;
 	const [submitting, setSubmitting] = useState(false);
 	const [focused, setFocused] = useState(false);
 	// Three lines or more: the pill offers the full-screen editor.
@@ -659,11 +662,12 @@ function Composer({
 		if (!completedRetry || (draftKey && !draftLoaded)) return;
 		const savingPastes = forgetRetriedAttachments(attachmentKey, completedRetry.id, completedRetry.pastedIds);
 		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
-		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
+		if (!cleanupAttempt && completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
 		const current = latestText.current;
 		const currentQuotes = latestQuotes.current;
-		const matches = !readComposerAttachments(attachmentKey).items.length && currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
+		// A second try only saves the current draft. Even identical text may have been typed again.
+		const matches = !cleanupAttempt && !readComposerAttachments(attachmentKey).items.length && currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
 		if (matches) {
 			pickedReferences.current = [];
 			latestText.current = "";
@@ -677,8 +681,8 @@ function Composer({
 				draftKey && afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current))),
 			]);
 			await onAcknowledgeSend(completedRetry.id);
-		})().catch((cause) => setLocalError(userFacingError(cause)));
-	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, attachmentKey]);
+		})().catch(() => setCleanup({ id: completedRetry.id, attempt: cleanupAttempt, failed: true }));
+	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, attachmentKey, cleanupAttempt]);
 	// Discarding an uncertain send from its banner gives its text back to edit,
 	// unless something was typed since.
 	const restoredDiscard = useRef<string | undefined>(undefined);
@@ -694,7 +698,7 @@ function Composer({
 
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
 	// stays the field's and inserts a newline, rather than being caught and dropped.
-	const canSubmit = !submitting && !pending && !disabled && !(draftKey && !draftLoaded);
+	const canSubmit = !submitting && !pending && !completedRetry && !disabled && !(draftKey && !draftLoaded);
 	// Down, the machine's state outranks the agent's: what the chat last heard
 	// from the agent ("stopped") is as old as everything else on the page.
 	const machineDown = machineState?.kind === "unreachable" || machineState?.kind === "offline";
@@ -1170,7 +1174,7 @@ function Composer({
 	) : null;
 	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : switchingAccount ? `Switching to ${switchingAccount.slice(0, SWITCHING_NAME_MAX)}…` : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
-	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
+	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || completedRetry || (draftKey && !draftLoaded));
 	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
 		if (!canSubmit || nothingToSend || machineDown) return;
@@ -1380,7 +1384,15 @@ function Composer({
 			{chips}
 			{/* Composer-local only. Conversation and action failures are banners above
 			    the timeline; echoing them here showed one failure twice. */}
-			{heldSendId ? (
+			{savingDraft ? (
+				<InlineBanner
+					inComposer tone={savingDraft.failed ? "warning" : "muted"} icon={savingDraft.failed ? "warning" : "busy"}
+					title={savingDraft.failed ? "Message delivered" : "Saving draft…"}
+					body={savingDraft.failed ? "Couldn’t save your draft. Retrying won’t resend the message." : undefined}
+					action={savingDraft.failed ? "Retry" : undefined} actionLabel="Retry saving the draft"
+					onPress={savingDraft.failed ? () => setCleanup({ ...savingDraft, attempt: cleanupAttempt + 1, failed: false }) : undefined}
+				/>
+			) : heldSendId ? (
 				<InlineBanner
 					inComposer tone="warning" icon="warning"
 					title={composerError || `${heldSendError || "Delivery failed."} ${SEND_AGAIN_COPY}`}

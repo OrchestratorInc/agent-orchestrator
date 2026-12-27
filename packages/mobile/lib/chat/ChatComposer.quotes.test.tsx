@@ -551,7 +551,10 @@ it("offers the switch's own Fast mode while a switch is picked, never the runnin
 	expect(sliderHost().props.fast).toBeUndefined();
 });
 
-it.each([[false, false], [true, false], [false, true], [true, true]])("clears only a delivered paste after a restart (new paste added: %s, cleanup fails once: %s)", async (addPaste, failOnce) => {
+it.each([
+	[false, "delivered"], [true, "delivered"], [false, "reopen"], [true, "reopen"],
+	[false, "retry save"], [true, "retry save"], [false, "upgrade"], [true, "upgrade"], [false, "other file"],
+] as const)("clears only a delivered paste after a restart (new paste added: %s, %s)", async (addPaste, scenario) => {
 	const stored = new Map<string, string>();
 	storage.getItem.mockImplementation(async (key) => stored.get(key) ?? null);
 	storage.setItem.mockImplementation(async (key, value) => { stored.set(key, value); });
@@ -560,7 +563,7 @@ it.each([[false, false], [true, false], [false, true], [true, true]])("clears on
 		if (path.endsWith("/messages")) throw new Error("No response");
 		return { json: async () => path.endsWith("/steer-or-send") ? { outcome: "sent" } : { controller: "ready", capabilities: ["embedded_context"], messages: [] } };
 	});
-	const p = { ...props(), machine: "host.retry", sessionId: "paste-" + addPaste + failOnce, config: { host: "localhost", httpPort: "1234", muxPort: "1234", password: "test", hostId: "retry" } };
+	const p = { ...props(), machine: "host.retry", sessionId: "paste-" + addPaste + scenario, config: { host: "localhost", httpPort: "1234", muxPort: "1234", password: "test", hostId: "retry" } };
 	p.snapshot = { ...p.snapshot, capabilities: ["embedded_context"] };
 	let conversation!: ReturnType<typeof useMobileConversation>;
 	async function open() {
@@ -580,6 +583,13 @@ it.each([[false, false], [true, false], [false, true], [true, true]])("clears on
 	expect(count("Original")).toBe(1);
 	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
 	await act(async () => renderer.unmount());
+	const pending = [...stored.keys()].find((key) => key.startsWith("ao.chat.pending."))!;
+	if (scenario === "upgrade" || scenario === "other file") {
+		const record = JSON.parse(stored.get(pending)!);
+		delete record.pastedIds;
+		if (scenario === "other file") record.attachmentsKey = "different fingerprint";
+		stored.set(pending, JSON.stringify(record));
+	}
 	vi.resetModules();
 	await open();
 	expect(count("Original")).toBe(1);
@@ -589,24 +599,35 @@ it.each([[false, false], [true, false], [false, true], [true, true]])("clears on
 		await afterDraftWrites("ao.chat.draft." + p.machine + "." + p.sessionId, async () => {});
 	}
 	const id = conversation.pendingSends[0].id;
-	const pending = [...stored.keys()].find((key) => key.startsWith("ao.chat.pending."))!;
-	if (failOnce) {
+	if (scenario === "reopen" || scenario === "retry save") {
 		const write = addPaste ? storage.setItem : storage.removeItem;
 		write.mockRejectedValueOnce(new Error("Cannot save the tray"));
 		await act(async () => { await conversation.retrySend(id); });
 		expect(JSON.parse(stored.get(pending) ?? "null")).toMatchObject({ id });
+	}
+	if (scenario === "reopen") {
 		await act(async () => renderer.unmount());
 		vi.resetModules();
 		await open();
 		expect(conversation.pendingSends).toMatchObject([{ id, restored: true }]);
 	}
-	await act(async () => { await conversation.retrySend(id); });
+	if (scenario === "retry save") {
+		if (!addPaste) type("Compare");
+		const save = renderer.root.findByProps({ accessibilityLabel: "Retry saving the draft" });
+		const requests = request.mock.calls.length;
+		await act(async () => save.props.onPress());
+		expect(request.mock.calls).toHaveLength(requests);
+		expect(renderer.root.findAllByProps({ accessibilityLabel: "Retry saving the draft" })).toHaveLength(0);
+	} else {
+		await act(async () => { await conversation.retrySend(id); });
+	}
 	expect(stored.has(pending)).toBe(false);
-	expect(count("Original")).toBe(0);
+	expect(count("Original")).toBe(scenario === "other file" ? 1 : 0);
 	expect(count("Another")).toBe(addPaste ? 1 : 0);
-	expect(renderer.root.findByType(TextInput).props.value).toBe(addPaste ? "Compare" : "");
+	expect(renderer.root.findByType(TextInput).props.value).toBe(addPaste || scenario === "retry save" || scenario === "other file" ? "Compare" : "");
 	const pastes = stored.get("ao.chat.draft." + p.machine + "." + p.sessionId + ".pasted");
 	if (addPaste) expect(JSON.parse(pastes!)).toMatchObject([{ name: "Another.txt" }]);
+	else if (scenario === "other file") expect(JSON.parse(pastes!)).toMatchObject([{ name: "Original.txt" }]);
 	else expect(pastes).toBeUndefined();
 	expect(request.mock.calls.filter(([, path]) => path.endsWith("/messages"))).toHaveLength(1);
 });

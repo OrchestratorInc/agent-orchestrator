@@ -74,7 +74,7 @@ import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/conn
 import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
 import { mentionRefused, type BotMention } from "./botMentions";
-import { rememberSubmittedAttachments, submittedPasteIds } from "./composerAttachments";
+import { legacyPasteIds, rememberSubmittedAttachments, submittedPasteIds } from "./composerAttachments";
 import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSends, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
 /**
@@ -1156,18 +1156,29 @@ export function useMobileConversation(
 			if (pending) {
 				const key = pendingKey;
 				const stillHere = sameVisit();
+				let pastedIds = pending.pastedIds;
+				if (!pastedIds && pending.restored && pending.attachmentsKey && !pending.attachmentsStaged && !options?.reviewId) {
+					try {
+						pastedIds = await legacyPasteIds(`${machine}.${sessionId}`, pending.attachmentsKey);
+					} catch (cause) {
+						stillHere();
+						setActionError(conversationActionError(cause));
+						throw cause;
+					}
+					stillHere();
+				}
 				await (options?.reviewId ? deliver(pending) : trackMessageSent("chat", () => deliver(pending)));
 				try {
 					stillHere();
 				} catch {
 					// Only the composer can confirm it removed a persisted paste.
-					if (key && !pending.pastedIds?.length) await clearPendingSend(key, id);
+					if (key && !pastedIds?.length) await clearPendingSend(key, id);
 					return;
 				}
-				setCompletedRetry({ id, draftText: retriedDraft(pending), pastedIds: pending.pastedIds, ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
+				setCompletedRetry({ id, draftText: retriedDraft(pending), pastedIds, ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		}, id),
-		[deliver, options?.reviewId, pendingKey, sameVisit, withFailedSendClaim],
+		[deliver, machine, sessionId, options?.reviewId, pendingKey, sameVisit, withFailedSendClaim],
 	);
 
 	const discardSend = useCallback((id: string) => withFailedSendClaim(async () => {

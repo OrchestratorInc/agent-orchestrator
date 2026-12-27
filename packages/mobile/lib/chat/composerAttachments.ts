@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useSyncExternalStore } from "react";
 import type { ComposerTrayItem } from "./ComposerAttachmentTray";
-import { afterDraftWrites } from "./pendingSend";
+import { afterDraftWrites, attachmentFingerprint } from "./pendingSend";
 import type { ChatImage, ChatResource } from "./types";
 
 export type ComposerAttachment =
@@ -27,6 +27,7 @@ export const PASTED_TEXT_ID = "pasted-text-";
 const draftOf = (key: string) => `ao.chat.draft.${key}`;
 const pastedOf = (state: ComposerAttachmentState) => state.items.filter((item) => item.id.startsWith(PASTED_TEXT_ID));
 const restored = new Map<string, Promise<void>>();
+const restoredPastes = new WeakSet<ComposerAttachment>();
 
 function savePasted(key: string): Promise<void> {
 	const at = `${draftOf(key)}.pasted`;
@@ -52,6 +53,7 @@ export function restorePastedText(key: string): Promise<void> {
 	if (known) return known;
 	const run = AsyncStorage.getItem(`${draftOf(key)}.pasted`).then((raw) => {
 		const saved = savedPastes(raw);
+		for (const item of saved) if (item?.kind === "resource") restoredPastes.add(item);
 		if (saved.length) updateComposerAttachments(key, (current) => ({ ...current, items: [...saved.filter((item) => !current.items.some((held) => held.id === item.id)), ...current.items] }));
 	});
 	restored.set(key, run);
@@ -63,6 +65,14 @@ const submitted = new WeakMap<ChatImage | ChatResource, string>();
 
 export function submittedPasteIds(key: string, resources: ChatResource[]): string[] {
 	return pastedOf(readComposerAttachments(key)).filter((item) => item.kind === "resource" && resources.includes(item.resource)).map((item) => item.id);
+}
+
+/** Older sends saved only the fingerprint. Match the entire restored set, never new picks. */
+export async function legacyPasteIds(key: string, fingerprint: string): Promise<string[] | undefined> {
+	await restorePastedText(key);
+	const items = pastedOf(readComposerAttachments(key)).filter((item) => restoredPastes.has(item));
+	const resources = items.flatMap((item) => item.kind === "resource" ? [item.resource] : []);
+	if (resources.length && await attachmentFingerprint(undefined, resources) === fingerprint) return items.map((item) => item.id);
 }
 
 export function rememberSubmittedAttachments(id: string, images?: ChatImage[], resources?: ChatResource[]): void {
