@@ -7884,6 +7884,7 @@
 	"settings.connectors.cloud.unsupported": "이 서버는 커넥터 동기화를 지원하지 않습니다.",
 	"settings.connectors.cloud.otherDesktop": "다른 컴퓨터가 이 작업 공간을 동기화하고 있습니다.",
 	"settings.connectors.cloud.failed": "동기화를 확인할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
+	"settings.connectors.cloud.stopNotSaved": "AO가 중지 요청을 저장하지 못했습니다. AO를 다시 시작하기 전에 재시도하세요. 동기화가 재개될 수 있습니다.",
 	"settings.connectors.cloud.unavailable.local_address": "공개 HTTPS 주소가 필요합니다",
 	"settings.connectors.cloud.unavailable.project_scoped": "클라우드에서 사용 불가: 로컬 프로젝트 하나로 제한됩니다",
 	"settings.connectors.cloud.unavailable.signin_missing": "클라우드에서 사용 불가: 먼저 로그인하세요",

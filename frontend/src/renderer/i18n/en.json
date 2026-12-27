@@ -7864,6 +7864,7 @@
 	"settings.connectors.cloud.unsupported": "This server doesn’t support connector sync.",
 	"settings.connectors.cloud.otherDesktop": "Another desktop is syncing this workspace.",
 	"settings.connectors.cloud.failed": "Couldn’t confirm sync. Check your connection and try again.",
+	"settings.connectors.cloud.stopNotSaved": "AO couldn’t save your stop request. Try again before restarting AO or sync may resume.",
 	"settings.connectors.cloud.unavailable.local_address": "Requires a public HTTPS address",
 	"settings.connectors.cloud.unavailable.project_scoped": "Limited to local projects",
 	"settings.connectors.cloud.unavailable.signin_missing": "Sign in to use this connector in Cloud",

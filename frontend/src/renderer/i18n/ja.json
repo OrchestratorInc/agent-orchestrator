@@ -7884,6 +7884,7 @@
 	"settings.connectors.cloud.unsupported": "このサーバーはコネクタの同期に対応していません。",
 	"settings.connectors.cloud.otherDesktop": "別のコンピューターがこのワークスペースを同期しています。",
 	"settings.connectors.cloud.failed": "同期を確認できませんでした。接続を確認して再試行してください。",
+	"settings.connectors.cloud.stopNotSaved": "同期の停止を保存できませんでした。AO を再起動する前にもう一度お試しください。同期が再開される可能性があります。",
 	"settings.connectors.cloud.unavailable.local_address": "公開 HTTPS アドレスが必要です",
 	"settings.connectors.cloud.unavailable.project_scoped": "クラウドでは使えません: 1 つのローカルプロジェクトに限定されています",
 	"settings.connectors.cloud.unavailable.signin_missing": "クラウドでは使えません: 先にサインインしてください",

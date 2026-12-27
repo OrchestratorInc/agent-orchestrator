@@ -26,7 +26,8 @@ export type CloudConnectorsSending = {
 	syncId?: string;
 	initialRevision?: string;
 	failed?: boolean;
-	otherWorkspaces?: Array<{ orgId: string; removalPending: boolean; failed?: boolean }>;
+	stopNotSaved?: boolean;
+	otherWorkspaces?: Array<{ orgId: string; removalPending: boolean; failed?: boolean; stopNotSaved?: boolean }>;
 };
 
 export type CloudConnectorsDeps = {
@@ -39,6 +40,7 @@ export type CloudConnectorsDeps = {
 	/** Under ~/.ao: which (control plane, user, org) this desktop sends to. Never holds connector values. */
 	stateFile: string;
 	trustedSender: (sender: unknown) => boolean;
+	confirmOptIn: (scope: ConnectorScope) => Promise<boolean>;
 	fetch?: typeof fetch;
 };
 
@@ -68,6 +70,7 @@ function checkedBase(raw: unknown) {
 export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	const fetchImpl = deps.fetch ?? fetch;
 	const failed = new Set<string>();
+	const unsavedStops = new Set<string>();
 	let generation = 0;
 	const changes = new Map<string, number>();
 	const exportKey = createHmac("sha256", deps.desktopToken).update("ao-desktop-connector-export-v1").digest();
@@ -127,7 +130,7 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		}
 		// Stop can be persisted while either account lookup is pending.
 		// There must be no await between this check and dispatch.
-		if (upload && (changes.get(target.id) ?? 0) > upload.started) return null;
+		if (upload && (unsavedStops.has(target.id) || (changes.get(target.id) ?? 0) > upload.started)) return null;
 		const body = upload?.body;
 		const response = await fetchImpl(`${target.base}/api/cloud/v1/orgs/${target.orgId}/me/connectors`, {
 			method,
@@ -143,6 +146,7 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		return { ...answer, leaseExpired: connectorLeaseExpired(answer.updatedAt, response.headers.get("date")) };
 	};
 	const send = async (target: Scope, state: State, started: number, optIn = false) => {
+		if (unsavedStops.has(target.id)) return false;
 		const current = await call(target, "GET");
 		if (!current) return false;
 		if (optIn) {
@@ -208,10 +212,19 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 		const started = ++generation;
 		changes.set(target.id, started);
 		try {
+			if (!removing) {
+				await checkAccount(target);
+				if (unsavedStops.has(target.id) || !await deps.confirmOptIn({ baseUrl: target.base, userId: target.userId, orgId: target.orgId })) return;
+				if (changes.get(target.id) !== started) return;
+			}
 			// Start persistence immediately, but reserve the network queue position
 			// synchronously so a later resync cannot overtake the stop.
 			const recorded = removing
-				? checkAccount(target).then(() => updateConsent(target.id, prior => prior && { ...prior, removing: true }))
+				? checkAccount(target).then(async () => {
+					unsavedStops.add(target.id);
+					await updateConsent(target.id, prior => prior && { ...prior, removing: true });
+					unsavedStops.delete(target.id);
+				})
 				: Promise.resolve();
 			const sent = serial(async () => {
 				await recorded;
@@ -238,9 +251,10 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			const otherWorkspaces = Object.entries(state).flatMap(([id, entry]) => {
 				const saved = savedScope(id);
 				if (!saved || saved.base !== target.base || saved.userId !== target.userId || saved.orgId === target.orgId) return [];
-				return [{ orgId: saved.orgId, removalPending: entry.removing, failed: failed.has(id) || undefined }];
+				return [{ orgId: saved.orgId, removalPending: entry.removing, failed: failed.has(id) || undefined, stopNotSaved: unsavedStops.has(id) || undefined }];
 			});
 			return { otherWorkspaces, sending: consent?.removing === false, removalPending: consent?.removing === true,
+				stopNotSaved: unsavedStops.has(target.id) || undefined,
 				syncId: consent?.syncId, initialRevision: consent?.initial, failed: failed.has(target.id) || undefined };
 		},
 		sync: (input: unknown) => change(input, false),
@@ -260,7 +274,7 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 				let changed = false;
 				let failure: unknown;
 				for (const target of targets) {
-					if (target.base !== base || target.userId !== user) continue;
+					if (target.base !== base || target.userId !== user || unsavedStops.has(target.id)) continue;
 					const { id } = target;
 					try {
 						if (await send(target, state, started)) changed = true;
