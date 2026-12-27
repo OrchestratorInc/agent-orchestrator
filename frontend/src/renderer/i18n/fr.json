@@ -5408,6 +5408,7 @@
 	"chat.rollBackToHere": "Revenir jusqu'ici",
 	"chat.taskNamed": "Nouvelle tâche nommée <task>{{title}}</task>",
 	"chat.sender.externalBot": "Bot externe",
+	"chat.sender.inProject": "{{sender}} dans {{project}}",
 	"chat.sender.session": "Session {{agent}}",
 	"chat.sender.sessionInProject": "Session {{agent}} dans {{project}}",
 	"chat.automation.ciFailing": "<strong>La CI échoue</strong> sur <pr>#{{number}}</pr>",

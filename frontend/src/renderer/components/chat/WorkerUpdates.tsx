@@ -21,7 +21,7 @@ import { getSessionRowMarker, sessionNeedsInput } from "../../lib/session-presen
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage, type SenderHost } from "../../types/conversation";
-import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
+import type { WorkspaceSession } from "../../types/workspace";
 import { useChatAttachmentSource } from "./chat-image-source";
 import { stagedAttachmentParts } from "./messageAttachments";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
@@ -921,14 +921,14 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 	const { session, workspace } = source;
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
-	const kind = senderKind(t, source, projectId);
+	const kind = senderKind(t, source, projectId, name);
 	const row = (
 		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={update.createdAt} queued={queued}>
 			<AgentBody files={update} />
 		</SenderBubble>
 	);
 	return session.kind === "orchestrator" && workspace.identity && href ? (
-		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} fallback={row}>
+		<OrchestratorSender source={source} href={href} createdAt={update.createdAt} fallback={row}>
 			<AgentBody files={update} />
 		</OrchestratorSender>
 	) : row;
@@ -996,7 +996,7 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	const orchestrator = session.kind === "orchestrator";
 	const name = orchestrator ? t("shell.orchestrator") : session.title || message.senderDisplayName || session.id;
 	const href = sessionHref({ sessionId: session.id, projectId: message.senderProjectId ?? session.workspaceId });
-	const kind = senderKind(t, source, projectId);
+	const kind = senderKind(t, source, projectId, name);
 	const row = (
 		<SenderBubble avatar={<SenderAvatar provider={session.provider} />} name={name} href={href} kind={kind} createdAt={message.createdAt} queued={queued}>
 			{summary}
@@ -1005,7 +1005,7 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	return (
 		<div className="min-w-0" data-chat-focus-id={message.id}>
 			{orchestrator && workspace.identity && href ? (
-				<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={message.createdAt} fallback={row}>
+				<OrchestratorSender source={source} href={href} createdAt={message.createdAt} fallback={row}>
 					{summary}
 				</OrchestratorSender>
 			) : row}
@@ -1058,10 +1058,12 @@ function BriefSummary({ messageId, title, body, open, onOpenChange }: {
 	);
 }
 
-function OrchestratorSender({ workspace, href, kind, createdAt, fallback, children }: { workspace: WorkspaceSummary; href: string; kind: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
-	const bot = useProjectOrchestratorBot(workspace);
+function OrchestratorSender({ source, href, createdAt, fallback, children }: { source: SenderSource; href: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
+	const { t } = useTranslation();
+	const projectId = useContext(ChatProject);
+	const bot = useProjectOrchestratorBot(source.workspace);
 	if (!bot) return <>{fallback}</>;
-	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={kind} createdAt={createdAt}>{children}</SenderBubble>;
+	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={senderKind(t, source, projectId, bot.name)} createdAt={createdAt}>{children}</SenderBubble>;
 }
 
 // The name a sender gets once `ao send` (sender) and the daemon (senderName) have cleaned and cut it.
@@ -1150,7 +1152,7 @@ function RemoteSessionSender({ hostId, hostLabel, source, createdAt, queued, chi
 	);
 	const name = bot?.name || (orchestrator ? t("shell.orchestrator") : session.title || session.id);
 	const avatar = mascot ? <BotMascot color={mascot.color} size="sm" /> : <SenderAvatar provider={session.provider} />;
-	const kind = hostLabel ? t("shell.runsOnHost", { host: hostLabel }) : senderKind(t, source, undefined);
+	const kind = hostLabel ? t("shell.runsOnHost", { host: hostLabel }) : senderKind(t, source, undefined, name);
 	return (
 		<ChatSessionLinkOpener projectId={workspace.id} sessionId={session.id} open={open}>
 			<SenderBubble avatar={avatar} name={name} href={sessionHref({ sessionId: session.id, projectId: workspace.id })} linkHostId={hostId} kind={kind} createdAt={createdAt} queued={queued}>
@@ -1167,11 +1169,15 @@ function SenderAvatar({ provider, terminal }: { provider?: string; terminal?: bo
 		: <Icon aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />;
 }
 
-function senderKind(t: TFunction, { session, workspace }: { session: WorkspaceSession; workspace: WorkspaceSummary }, projectId: string | undefined): string {
+function senderKind(t: TFunction, { session, workspace }: SenderSource, projectId: string | undefined, name: string): string | undefined {
+	const project = projectId && workspace.id !== projectId ? workspace.name : undefined;
 	const agent = agentLabel(session.provider);
-	return projectId && workspace.id !== projectId
-		? t("chat.sender.sessionInProject", { agent, project: workspace.name })
-		: t("chat.sender.session", { agent });
+	if (!session.kind) return project ? t("chat.sender.sessionInProject", { agent, project }) : t("chat.sender.session", { agent });
+	const role = session.kind === "orchestrator" ? t("shell.orchestrator") : t("settings.models.workerRole");
+	const named = name.trim().toLowerCase() === role.toLowerCase();
+	const sender = [named ? undefined : role, session.agentUnknown ? undefined : agent].filter(Boolean).join(" · ");
+	if (!project) return sender || undefined;
+	return t("chat.sender.inProject", { sender: sender || role, project });
 }
 
 function SenderBubble({ avatar, name, href, linkHostId, kind, createdAt, queued, children }: { avatar: ReactNode; name: string; href?: string; linkHostId?: string; kind?: string; createdAt: string; queued?: boolean; children: ReactNode }) {
@@ -1186,7 +1192,7 @@ function SenderBubble({ avatar, name, href, linkHostId, kind, createdAt, queued,
 				<div className="mb-1 flex min-w-0 items-center gap-2">
 					{avatar}
 					{link ? (linkHostId ? <ChatLinkHost hostId={linkHostId}>{link}</ChatLinkHost> : link) : <span className="min-w-0 truncate font-medium text-foreground">{name}</span>}
-					{kind ? <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">{kind}</span> : null}
+					{kind ? <span title={kind} className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">{kind}</span> : null}
 					<span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">{formatMessageTimestamp(createdAt)}</span>
 				</div>
 				{children}

@@ -5259,6 +5259,7 @@
 	"chat.rollBackToHere": "ここまで巻き戻す",
 	"chat.taskNamed": "新しいタスク名: <task>{{title}}</task>",
 	"chat.sender.externalBot": "外部ボット",
+	"chat.sender.inProject": "{{project}} の {{sender}}",
 	"chat.sender.session": "{{agent}} セッション",
 	"chat.sender.sessionInProject": "{{project}} の {{agent}} セッション",
 	"chat.automation.ciFailing": "<pr>#{{number}}</pr> で<strong>CI が失敗</strong>しています",

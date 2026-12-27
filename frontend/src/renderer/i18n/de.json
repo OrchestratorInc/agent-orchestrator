@@ -5259,6 +5259,7 @@
 	"chat.rollBackToHere": "Bis hierher zurücksetzen",
 	"chat.taskNamed": "Neue Aufgabe benannt: <task>{{title}}</task>",
 	"chat.sender.externalBot": "Externer Bot",
+	"chat.sender.inProject": "{{sender}} in {{project}}",
 	"chat.sender.session": "{{agent}}-Sitzung",
 	"chat.sender.sessionInProject": "{{agent}}-Sitzung in {{project}}",
 	"chat.automation.ciFailing": "<strong>CI schlägt fehl</strong> bei <pr>#{{number}}</pr>",

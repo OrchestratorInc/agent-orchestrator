@@ -5369,6 +5369,7 @@
 	"chat.rollBackToHere": "Откатить до этого места",
 	"chat.taskNamed": "Новая задача с названием <task>{{title}}</task>",
 	"chat.sender.externalBot": "Внешний бот",
+	"chat.sender.inProject": "{{sender}} в {{project}}",
 	"chat.sender.session": "Сессия {{agent}}",
 	"chat.sender.sessionInProject": "Сессия {{agent}} в {{project}}",
 	"chat.automation.ciFailing": "<strong>Ошибка CI</strong> в <pr>#{{number}}</pr>",

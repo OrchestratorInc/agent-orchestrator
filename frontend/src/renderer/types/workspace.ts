@@ -161,6 +161,8 @@ export type WorkspaceSession = {
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;
 	provider: AgentProvider;
+	/** The daemon named no agent this app knows, so {@link provider} is only a default. */
+	agentUnknown?: true;
 	/**
 	 * The agent the project named for this session's role when the session's
 	 * agent was last chosen: at spawn, or by switching agents. Absent for

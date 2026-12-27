@@ -5241,6 +5241,7 @@
 	"chat.rollBackToHere": "回滚到此处",
 	"chat.taskNamed": "新任务已命名为 <task>{{title}}</task>",
 	"chat.sender.externalBot": "外部机器人",
+	"chat.sender.inProject": "{{project}} 中的 {{sender}}",
 	"chat.sender.session": "{{agent}} 会话",
 	"chat.sender.sessionInProject": "{{project}} 中的 {{agent}} 会话",
 	"chat.automation.ciFailing": "<pr>#{{number}}</pr> 的 <strong>CI 失败</strong>",
