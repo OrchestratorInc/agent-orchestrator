@@ -121,6 +121,7 @@ function SessionFileExplorerContent({
 	const [filter, setFilter] = useState("");
 	const [filterOpen, setFilterOpen] = useState(false);
 	const [treeEmpty, setTreeEmpty] = useState(false);
+	const [browsingWorkspace, setBrowsingWorkspace] = useState<string>();
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;
@@ -143,7 +144,7 @@ function SessionFileExplorerContent({
 	const setFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
 
 	const filesQuery = useQuery({
-		...sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId),
+		...sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId, "files"),
 		enabled: workspaceReady,
 		...(cloudHostOrg(hostId) ? {} : {
 			refetchInterval: (query: Query<WorkspaceFilesResponse>) => isMissingWorkspaceError(query.state.error)
@@ -163,6 +164,7 @@ function SessionFileExplorerContent({
 		checkedOutBranch,
 		// A preview of the old branch's file would be stale.
 		onBranchChange: () => {
+			setBrowsingWorkspace(undefined);
 			setPreviewRequest(null);
 			setSelectedPath(null);
 		},
@@ -178,16 +180,23 @@ function SessionFileExplorerContent({
 		[filesData],
 	);
 	const hasChanges = filesData ? hasReviewableChanges(filesData) : false;
-	const loadingReview = changedOnly && filesQuery.isPending && Boolean(cloudHostOrg(hostId)) && workspaceReady && !onOtherBranch && !threadRequest;
+	const loadingReview = changedOnly && filesQuery.isPending && Boolean(cloudHostOrg(hostId)) && workspaceReady && !onOtherBranch && !review.target.source && !threadRequest;
 	const showChanges = changedOnly && !loadingReview && (!filesData || hasChanges || onOtherBranch);
-	const keepBrowsing = loadingReview ? () => setFilesChangedOnly(uiKey, false) : undefined;
- const source = review.target.source ?? WORKSPACE_SOURCE;
+	const keepBrowsing = loadingReview ? () => {
+		setBrowsingWorkspace(uiKey);
+		setFilesChangedOnly(uiKey, false);
+	} : undefined;
+	const source = !changedOnly && !onOtherBranch && browsingWorkspace === uiKey ? WORKSPACE_SOURCE : review.target.source ?? WORKSPACE_SOURCE;
+	useEffect(() => {
+		if (changedOnly) setBrowsingWorkspace(undefined);
+	}, [changedOnly]);
 	const splitView = !showChanges && isMaximized;
 	const showChangesTrigger = Boolean(filesData) && (hasChanges || onOtherBranch);
 	const branchMenu = review.branchMenu;
 
 	useEffect(() => {
 		setSelectedPath(null);
+		setBrowsingWorkspace(undefined);
 		setFilter("");
 	}, [uiKey]);
 	// Nothing to review on the checked-out branch (its PR merged, say): no review
@@ -212,8 +221,9 @@ function SessionFileExplorerContent({
 	const prefetchBusy = useRef(false);
 	useEffect(() => () => {
 		if (prefetchTimer.current) clearTimeout(prefetchTimer.current);
-	}, [uiKey]);
+	}, [uiKey, workspaceReady]);
 	const prefetchPath = useCallback((node: TreeNode) => {
+		if (!workspaceReady) return;
 		if (prefetchTimer.current) clearTimeout(prefetchTimer.current);
 		prefetchTimer.current = setTimeout(() => {
 			prefetchTimer.current = undefined;
@@ -224,7 +234,7 @@ function SessionFileExplorerContent({
 				: queryClient.prefetchQuery({ ...sessionSourceFileQueryOptions(sessionId,source,node.path,undefined,"combined",undefined,"",hostId), staleTime: 5_000 });
 			void request.finally(() => { prefetchBusy.current = false; });
 		}, 100);
-	}, [queryClient, sessionId, hostId,source]);
+	}, [queryClient, sessionId, hostId, source, workspaceReady]);
 
 	const handleSelectPath = (node: TreeNode) => {
 		if (isMaximized && node.path === selectedPath) return;
@@ -466,6 +476,17 @@ function SessionFileExplorerContent({
 	// pickers at its start, the filter centred, the view controls and minimize
 	// at its end, so the review needs no row of its own.
 	const headerInTitlebar = isMaximized && Boolean(filesTopbarHost) && !filesActionsHost;
+	const manifestError = filesQuery.isError ? (
+		<PanelMessage compact={!showChanges} action={<RetryButton disabled={!workspaceReady} onClick={() => {
+			clearMissingWorkspace(sessionId, hostId);
+			void filesQuery.refetch();
+		}} />}>
+			{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
+				: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
+				: filesQuery.error.message || t("files.error.loadWorkspace")}
+			{pollingStopped ? <span className="mt-1 block">{t("files.reviewPollingStopped")}</span> : null}
+		</PanelMessage>
+	) : null;
 	const headerInFrame = showHeader && !headerInTitlebar && !toolbarRow;
 
 	// What to review, then which branch: the changes picker truncates last,
@@ -572,6 +593,7 @@ function SessionFileExplorerContent({
 			) : null}
 			{/* The branch already shows in its picker; this row only appears to
 			    explain an automatic fall back to the checked-out branch. */}
+			{!showChanges && !filesData && cloudHostOrg(hostId) ? manifestError : null}
 			{review.notice ? (
 				<p className="shrink-0 border-b border-border px-3 py-1 text-caption text-muted-foreground" role="status">
 					{review.notice}
@@ -581,15 +603,7 @@ function SessionFileExplorerContent({
 				filesQuery.isPending ? (
 					<PanelMessage>{t("files.loading")}</PanelMessage>
 				) : filesQuery.isError ? (
-					<PanelMessage action={<RetryButton onClick={() => {
-						clearMissingWorkspace(sessionId, hostId);
-						void filesQuery.refetch();
-					}} />}>
-						{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
-							: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
-							: filesQuery.error.message || t("files.error.loadWorkspace")}
-						{pollingStopped ? <span className="mt-1 block">{t("files.reviewPollingStopped")}</span> : null}
-					</PanelMessage>
+					manifestError
 				) : filesData ? (
 					isMaximized ? (
 						// The review keeps its panel whether or not the rail shows, so a

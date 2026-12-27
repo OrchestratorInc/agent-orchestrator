@@ -17,23 +17,24 @@ export function cloudDaemonBaseUrl(orgId: string): string | undefined {
 	return baseUrl ? `${baseUrl.replace(/\/+$/, "")}/api/cloud/v1/orgs/${encodeURIComponent(orgId)}/daemon` : undefined;
 }
 
-export function cloudDaemonClient(orgId: string): DaemonClient | undefined {
+export function cloudDaemonClient(orgId: string, reader?: "files"): DaemonClient | undefined {
 	const baseUrl = cloudDaemonBaseUrl(orgId);
 	if (!baseUrl) return undefined;
-	const cached = clients.get(baseUrl);
+	const key = reader ? `${reader}:${baseUrl}` : baseUrl;
+	const cached = clients.get(key);
 	if (cached) return cached;
-	const client = withApiErrorOwnership(createClient<paths>({ baseUrl, fetch: (request) => cloudDaemonFetch(orgId, request) }));
-	clients.set(baseUrl, client);
+	const client = withApiErrorOwnership(createClient<paths>({ baseUrl, fetch: (request) => cloudDaemonFetch(orgId, request, reader) }));
+	clients.set(key, client);
 	return client;
 }
 
-async function cloudDaemonFetch(orgId: string, request: Request): Promise<Response> {
+async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files"): Promise<Response> {
 	const { method, signal } = request;
 	const [, session, area] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(new URL(request.url).pathname) ?? [];
 	const sessionId = session && area === "workspace" ? decodeURIComponent(session) : undefined;
 	const waits = sessionId !== undefined && method !== "PUT";
 	for (let preparing = 0; ; ) {
-		if (waits) await cloudWorkerStartingEnd(orgId, sessionId, signal);
+		if (waits) await cloudWorkerStartingEnd(orgId, sessionId, signal, reader);
 		const response = await cloudCpFetch(request.clone());
 		if (response.ok) {
 			if (sessionId) noteCloudWorkerAnswered(orgId, sessionId);

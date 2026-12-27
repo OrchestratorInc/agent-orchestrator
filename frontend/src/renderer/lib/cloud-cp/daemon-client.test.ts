@@ -12,7 +12,7 @@ import { appI18n } from "../../i18n";
 const request = vi.fn();
 const HOST = cloudHostId("org_1");
 const TREE = "/api/v1/sessions/{sessionId}/workspace/tree" as const;
-const tree = () => clientForSessionHost(HOST).GET(TREE, { params: { path: { sessionId: "ses_1" }, query: { path: "src" } } });
+const tree = (reader?: "files") => clientForSessionHost(HOST, reader).GET(TREE, { params: { path: { sessionId: "ses_1" }, query: { path: "src" } } });
 const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => ({ status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 
 beforeEach(async () => {
@@ -87,14 +87,15 @@ describe("a Cloud organization as a session host", () => {
 		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
 		request.mockResolvedValueOnce(answer(503, { error: "unavailable", code: "WORKER_STARTING", message: "Starting." }, { "retry-after": "5" }));
 		request.mockResolvedValue(answer(200, { sessionId: "ses_1", path: "src", entries: [], truncated: false }));
-		const first = tree();
-		await vi.advanceTimersByTimeAsync(1_000);
-		const second = tree();
-		await vi.advanceTimersByTimeAsync(3_000);
+		const background = tree();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(request).not.toHaveBeenCalled();
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(3_900);
 		expect(request).toHaveBeenCalledTimes(1);
 		await vi.advanceTimersByTimeAsync(2_000);
-		expect((await first).data?.path).toBe("src");
-		expect((await second).data?.path).toBe("src");
+		expect((await files).data?.path).toBe("src");
+		expect((await background).data?.path).toBe("src");
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
 	});
 

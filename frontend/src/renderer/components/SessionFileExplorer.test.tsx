@@ -134,13 +134,18 @@ describe("SessionFileExplorer", () => {
 		hostBGetMock.mockReset();
 	});
 
-	it("keeps a file opened in the Cloud tree while the review was loading", async () => {
-		const manifest = getMock.getMockImplementation()!;
+	it("keeps the working file open through a failed manifest and a commits-only retry", async () => {
 		const pending = Promise.withResolvers<unknown>();
-		getMock.mockReturnValueOnce(pending.promise);
+		const file = { path: "src/App.tsx", status: "modified", additions: 1, deletions: 0, size: 10, binary: false };
+		getMock.mockReturnValueOnce(pending.promise).mockImplementation((path: string) => path.endsWith("/manifest") ? Promise.resolve({ data: {
+			sessionId: "sess-1", files: [file], workspaceVersion: "version-1", truncated: false,
+			sections: { uncommitted: [], committed: [file], staged: [], unstaged: [], untracked: [] },
+			summary: { additions: 1, deletions: 0, files: 1 },
+		} }) : new Promise(() => {}));
 		renderWithQuery(<SessionFileExplorer hostId="cloud:org-1" isMaximized sessionId="sess-1" />);
 		await userEvent.click(screen.getByText("select src/App.tsx"));
-		await act(async () => pending.resolve(await manifest()));
+		await act(async () => pending.resolve({ error: { message: "Failed" }, response: new Response(null, { status: 504 }) }));
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		await screen.findByRole("tab", { name: "Changes" });
 		expect(screen.getByTestId("content-pane").textContent).toBe("src/App.tsx");
 	});
