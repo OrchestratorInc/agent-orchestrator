@@ -66,6 +66,8 @@ const PERCENT: Record<Severity, string> = {
 type CompactControl = {
 	onCompact: () => void | Promise<unknown>;
 	blockedReason?: string;
+	/** What compacting does, when it differs from the agent's own compaction. */
+	note?: string;
 };
 
 export function ContextMeter({
@@ -73,6 +75,7 @@ export function ContextMeter({
 	compactsAt,
 	onCompact,
 	compactBlockedReason,
+	compactNote,
 	className,
 }: {
 	usage?: ConversationUsage;
@@ -82,6 +85,8 @@ export function ContextMeter({
 	onCompact?: () => void | Promise<unknown>;
 	/** Why compacting cannot run right now (a turn is running, one is already compacting). */
 	compactBlockedReason?: string;
+	/** What compacting does here, when it is not the agent's own compaction. */
+	compactNote?: string;
 	className?: string;
 }) {
 	if (usage === undefined || (usage.contextUsed <= 0 && usage.contextWindow <= 0)) return null;
@@ -95,7 +100,7 @@ export function ContextMeter({
 				<ContextReadout
 					usage={usage}
 					compactsAt={compactsAt}
-					compact={onCompact ? { onCompact, blockedReason: compactBlockedReason } : undefined}
+					compact={onCompact ? { onCompact, blockedReason: compactBlockedReason, note: compactNote } : undefined}
 				/>
 			</div>
 		</TooltipProvider>
@@ -380,7 +385,7 @@ function CompactCard({
 			>
 				<ReadoutBody
 					headline={headline}
-					notes={[notes, failure]}
+					notes={[notes, compact.note ? <p key="note">{compact.note}</p> : null, failure]}
 					action={
 						<Tooltip>
 							<TooltipTrigger asChild>

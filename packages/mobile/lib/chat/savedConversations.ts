@@ -273,7 +273,7 @@ async function writeSaved(key: string, page: ConversationPage, now: number): Pro
 	// Written whole beside the old page, then moved over it (see the top of this
 	// file): a write cut short leaves the old page as it was.
 	const replacement = new File(directory, replacementOf(name));
-	replacement.write(await sealed.combined());
+	replacement.writeSync(await sealed.combined());
 	replacement.moveSync(new File(directory, name), { overwrite: true });
 	await keepReadableReplacements(directory, name, encryptionKey, now);
 	pruneSaved(directory, name, now);

@@ -17,6 +17,7 @@ Module._load = function(name, parent, main) {
  if (name === "@expo/ui") return { Host: "Host" };
  if (name === "@expo/ui/swift-ui") return new Proxy({ useNativeState: () => native }, { get: (target, key) => key in target ? target[key] : String(key) });
  if (name === "@expo/ui/swift-ui/modifiers") return new Proxy({}, { get: (_, key) => key === "Animation" ? { spring: () => ({}) } : () => ({}) });
+ if (name.endsWith("/native-host")) return { InlineHost: "Host", ScreenHost: "Host" };
  if (name.endsWith("/glass")) return { glassPanel: () => ({}) };
  if (name.endsWith("/haptics")) return { haptics: {} };
  if (name.endsWith("/ThemeProvider")) return { useTheme: () => ({}), useThemeState: () => ({ scheme: "light" }) };

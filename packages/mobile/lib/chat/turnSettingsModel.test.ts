@@ -296,7 +296,7 @@ describe("default labels", () => {
 	const choices = (options: ChatConfigOption[], id: string) =>
 		options.find((option) => option.id === id)?.choices.map((choice) => [choice.value, choice.name]);
 	const claudeChat = snapshot({ harness: "claude-code", settings: {} });
-	// A row's choices as the menus list them: [value, label].
+	// A row's choices as the menus and wheels list them: [value, label].
 	const rowChoices = (chat: ConversationSnapshot, options: ChatConfigOption[], id: string) =>
 		turnSettingsRows(chat, [], options).find((row) => row.id === `option:${id}`)?.choices.map((choice) => [choice.value, choice.label]);
 
@@ -913,5 +913,26 @@ describe("AGY model variants", () => {
 		expect(turnSettingWrite(cloud.settings, effort, "gemini-4-carbon-low")).toEqual({ kind: "settings", settings: { model: "gemini-4-carbon-low", reasoningEffort: undefined } });
 		expect(turnSettingsParts(cloud, catalog, [])).toMatchObject({ model: "Gemini 4 Carbon", effort: "High" });
 		expect(turnSettingsParts({ ...cloud, settings: { model: "retired-agy-model" } }, catalog, []).model).toBe("retired-agy-model");
+	});
+
+	describe("a Cloud chat whose catalog defaults to another model", () => {
+		const catalog = [
+			...modelOption("").choices.map((choice) => ({ id: choice.value, displayName: choice.name, default: false })),
+			{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+			{ id: "gemini-4-hydrogen-low", displayName: "Gemini 4 Hydrogen (Low)", default: false },
+		];
+		const cloud = (settings: { model?: string; reasoningEffort?: string }) => ({ ...agy, capabilities: [], settings });
+
+		it("names a model saved without its level by that model", () => {
+			expect(turnSettingsParts(cloud({ model: "gemini-4-neon", reasoningEffort: "high" }), catalog, [])).toMatchObject({ model: "Gemini 4 Neon", effort: "High" });
+		});
+
+		it("names a saved model the catalog lacks as saved, not the default", () => {
+			expect(turnSettingsParts(cloud({ model: "retired-agy-model" }), catalog, []).model).toBe("retired-agy-model");
+		});
+
+		it("names the default when nothing is saved", () => {
+			expect(turnSettingsParts(cloud({}), catalog, []).model).toBe("Gemini 4 Hydrogen");
+		});
 	});
 });

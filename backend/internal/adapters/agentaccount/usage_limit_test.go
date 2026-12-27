@@ -417,3 +417,23 @@ func TestCodexReadAccountCheckedSkipsUsage(t *testing.T) {
 		t.Fatalf("factory = %+v, client = %+v", factory, client)
 	}
 }
+
+func TestClaudeLimitsWorkWhenTheCLIRefusesTheLeanFlags(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the CLI")
+	}
+	bin := filepath.Join(t.TempDir(), "claude")
+	script := `#!/bin/sh
+case "$*" in *--strict-mcp-config*) echo "You cannot use --strict-mcp-config when an enterprise MCP config is present" >&2; exit 1;; esac
+read -r _
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"ao-usage","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":42}}}}}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &Claude{Binary: func(context.Context) (string, error) { return bin, nil }}
+	limits, err := c.Limits(context.Background(), "")
+	if err != nil || len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 42 {
+		t.Fatalf("limits = %+v, %v", limits, err)
+	}
+}

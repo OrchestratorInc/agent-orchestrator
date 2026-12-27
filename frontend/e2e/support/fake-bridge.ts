@@ -82,6 +82,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					pushes: false,
 					onState: () => () => undefined,
 				},
+				wrapped: { stats: async () => null },
 				triage: {
 					launch: async () => ({ ok: true }),
 				},
@@ -89,11 +90,14 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
+						authorize: async () => ({ granted: true }),
 						onEvent: unsubscribe,
 					},
 					app: {
 						getVersion: async () => version,
 						chooseDirectory: async () => null,
+						chooseDirectories: async () => [],
+						chooseZipFile: async () => null,
 						checkGitRepository: async () => true,
 						openExternal: async () => undefined,
 						openChromeExtensions: async () => undefined,
@@ -121,6 +125,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onCloseShellTerminalShortcut: unsubscribe,
 					setCloseShellTerminalShortcutEnabled: () => undefined,
 					setChatDraftRisk: () => undefined,
+					onChatDraftFlushRequest: unsubscribe,
+					resolveChatDraftFlush: () => undefined,
 					onOpenSettingsShortcut: unsubscribe,
 					onPreviousSessionShortcut: unsubscribe,
 					onNextSessionShortcut: unsubscribe,
@@ -160,6 +166,9 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onFullScreen: () => () => undefined,
 					isFocused: async () => true,
 					onFocused: () => () => undefined,
+					dragStart: () => undefined,
+					dragMove: () => undefined,
+					dragEnd: () => undefined,
 				},
 				theme: {
 					set: async () => undefined,
@@ -201,6 +210,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				artifactSnapshot: {
 					request: async () => false,
+				},
+				cloudMove: {
+					uploadArtifacts: async () => ({ left: [] }),
+					downloadArtifacts: async () => ({ files: [], left: [] }),
+					onArtifactsProgress: () => () => undefined,
 				},
 				cloudArtifact: {
 					fetch: async () => new Uint8Array(),
@@ -371,6 +385,11 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					detachAgentTabs: async (viewId: string) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
 					showProfileMenu: async () => undefined,
 					selectProfile: async () => undefined,
@@ -411,6 +430,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onProfileSwitchConfirm: unsubscribe,
 					onProfileSwitchFailed: unsubscribe,
 					onPageFocus: unsubscribe,
+					setNewTabsInCloud: () => undefined,
+					onNewTab: unsubscribe,
 				},
 				vault: {
 					list: async () => ({ available: false, items: [] }),
@@ -459,6 +480,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				appState: {
 					firstRunLaunch: () => false,
+					sideBySide: () => false,
 					getMigration: async () => ({ status: "completed" }),
 					setMigration: async () => undefined,
 					getExperimentCohort: async () => null,
@@ -521,6 +543,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				remotes: {
 					list: async () => [],
 					syncAccountHosts: async () => undefined,
+					rename: async () => false,
 					linkAccountHost: async () => undefined,
 					add: async () => "offline" as const,
 					update: async () => "offline" as const,
@@ -546,11 +569,14 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
+					logHarnessSync: async () => undefined,
 				},
 				cloud: {
 					getSession: async () => null,
 					signIn: async () => undefined,
 					signOut: async () => undefined,
+					finishPaneSplit: async () => undefined,
+					claimPaneSplit: async () => true,
 					providerAuthAvailable: async () => false,
 					cancelProviderAuth: async () => undefined,
 					connectProviderAuth: async () => undefined,
@@ -590,6 +616,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					closeStream: () => undefined,
 					onStreamEvent: unsubscribe,
 					agentBrowserUrl: async () => "",
+					desktopEndpoint: async () => null,
 				},
 			} satisfies AoBridge;
 			(window as unknown as { __aoFakeUpdates: { setStatus: (status: UpdateStatus) => void } }).__aoFakeUpdates = {
@@ -1189,6 +1216,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					pushes: false,
 					onState: () => () => undefined,
 				},
+				wrapped: { stats: async () => null },
 				triage: {
 					launch: async () => ({ ok: true }),
 				},
@@ -1196,11 +1224,14 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
+						authorize: async () => ({ granted: true }),
 						onEvent: unsubscribe,
 					},
 					app: {
 						getVersion: async () => version,
 						chooseDirectory: async () => null,
+						chooseDirectories: async () => [],
+						chooseZipFile: async () => null,
 						checkGitRepository: async () => true,
 						openExternal: async () => undefined,
 						openChromeExtensions: async () => undefined,
@@ -1228,6 +1259,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onCloseShellTerminalShortcut: unsubscribe,
 					setCloseShellTerminalShortcutEnabled: () => undefined,
 					setChatDraftRisk: () => undefined,
+					onChatDraftFlushRequest: unsubscribe,
+					resolveChatDraftFlush: () => undefined,
 					onOpenSettingsShortcut: unsubscribe,
 					onPreviousSessionShortcut: unsubscribe,
 					onNextSessionShortcut: unsubscribe,
@@ -1267,6 +1300,9 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onFullScreen: () => () => undefined,
 					isFocused: async () => true,
 					onFocused: () => () => undefined,
+					dragStart: () => undefined,
+					dragMove: () => undefined,
+					dragEnd: () => undefined,
 				},
 				theme: {
 					set: async () => undefined,
@@ -1304,6 +1340,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				},
 				artifactSnapshot: {
 					request: async () => false,
+				},
+				cloudMove: {
+					uploadArtifacts: async () => ({ left: [] }),
+					downloadArtifacts: async () => ({ files: [], left: [] }),
+					onArtifactsProgress: () => () => undefined,
 				},
 				cloudArtifact: {
 					fetch: async () => new Uint8Array(),
@@ -1475,6 +1516,11 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						activeTabId: "t1",
 						tabs: [{ id: "t1", url: "", title: "", active: true }],
 					}),
+					detachAgentTabs: async (viewId: string) => ({
+						viewId,
+						activeTabId: "t1",
+						tabs: [{ id: "t1", url: "", title: "", active: true }],
+					}),
 					getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
 					showProfileMenu: async () => undefined,
 					selectProfile: async () => undefined,
@@ -1515,6 +1561,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onProfileSwitchConfirm: unsubscribe,
 					onProfileSwitchFailed: unsubscribe,
 					onPageFocus: unsubscribe,
+					setNewTabsInCloud: () => undefined,
+					onNewTab: unsubscribe,
 				},
 				vault: {
 					list: async () => ({ available: false, items: [] }),
@@ -1558,7 +1606,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
-				appState: { firstRunLaunch: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
+				appState: { firstRunLaunch: () => false, sideBySide: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
@@ -1611,6 +1659,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				remotes: {
 					list: async () => [],
 					syncAccountHosts: async () => undefined,
+					rename: async () => false,
 					linkAccountHost: async () => undefined,
 					add: async () => "offline" as const,
 					update: async () => "offline" as const,
@@ -1636,11 +1685,14 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
+					logHarnessSync: async () => undefined,
 				},
 				cloud: {
 					getSession: async () => null,
 					signIn: async () => undefined,
 					signOut: async () => undefined,
+					finishPaneSplit: async () => undefined,
+					claimPaneSplit: async () => true,
 					providerAuthAvailable: async () => false,
 					cancelProviderAuth: async () => undefined,
 					connectProviderAuth: async () => undefined,
@@ -1680,6 +1732,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					closeStream: () => undefined,
 					onStreamEvent: unsubscribe,
 					agentBrowserUrl: async () => "",
+					desktopEndpoint: async () => null,
 				},
 			} satisfies AoBridge;
 			(window as unknown as { ao: unknown }).ao = ao;

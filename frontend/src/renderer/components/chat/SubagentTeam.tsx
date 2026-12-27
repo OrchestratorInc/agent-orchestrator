@@ -19,8 +19,9 @@ import { ChevronRight, Square } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
-import { useConversation } from "../../hooks/useConversation";
+import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { ActivityTransition, ChatHostId, ResponseSpinner } from "./ChatTimelineItems";
+import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { SubagentTranscript } from "./SubagentTranscript";
 import {
 	isUnfinished,
@@ -49,6 +50,36 @@ const DEFAULT_AGENT_TYPE = "general-purpose";
  * has no panel; rows there open inline instead.
  */
 export const OpenSubagentContext = createContext<((launchId: string) => void) | undefined>(undefined);
+
+/**
+ * The subagents a turn launched, in a bubbles chat (a bot's): the bot says it in
+ * a reply bubble, "I started a subagent: A." Where the chat has a Subagents
+ * panel, a name opens that child there.
+ */
+export function SubagentsBubble({ launches, harness, onOpen }: {
+	launches: ConversationActivity[];
+	/** Whose agents these are, for the mark. */
+	harness?: string;
+	onOpen?: (launchId: string) => void;
+}) {
+	const { t } = useTranslation();
+	const names = useMemo(
+		() => launches.map((launch) => (
+			<span key={launch.id}>
+				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
+				{onOpen ? (
+					<Pressable className={cn("inline rounded-sm focus-visible:ring-2 focus-visible:ring-ring/60", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
+						{readSubagent(launch, [], false).title}
+					</Pressable>
+				) : (
+					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
+				)}
+			</span>
+		)),
+		[launches, harness, onOpen],
+	);
+	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;
+}
 
 export function SubagentTeam({
 	launches,
@@ -355,7 +386,7 @@ export function SubagentTypeLabel({ agent }: { agent: Subagent }) {
 }
 
 /** How long the child has worked, or did: counting while it works, hidden under a second. */
-export function elapsedLabel(agent: Subagent, now: number): string | undefined {
+export function elapsedLabel(agent: Pick<Subagent, "state" | "startedAt" | "endedAt">, now: number): string | undefined {
 	const elapsedMs = (agent.endedAt ?? (isUnfinished(agent) ? now : agent.startedAt)) - agent.startedAt;
 	return isUnfinished(agent) || elapsedMs >= 1_000 ? formatElapsed(elapsedMs) : undefined;
 }
@@ -447,7 +478,7 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 
 /** The line of a child that has its own conversation, read from there. */
 function SessionLineText({ agent }: { agent: Subagent }) {
-	const { snapshot } = useConversation(launchedSession(agent.launch), useContext(ChatHostId));
+	const { snapshot } = useContext(SubagentSourceContext).useConversation(launchedSession(agent.launch), useContext(ChatHostId));
 	const steps = useMemo(
 		() => (snapshot ? sessionChildTranscript(agent, snapshot.items, true).steps.filter((step) => !step.detail?.sentToChild) : []),
 		[agent, snapshot],

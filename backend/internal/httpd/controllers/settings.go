@@ -17,7 +17,8 @@ import (
 type SettingsService interface {
 	Get(ctx context.Context) (settingssvc.Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (settingssvc.Snapshot, error)
-	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault) (settingssvc.Snapshot, error)
+	SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, patch settingssvc.HarnessDefaultPatch) (settingssvc.Snapshot, error)
+	SetStandaloneDefault(ctx context.Context, value domain.StandaloneDefault) (settingssvc.Snapshot, error)
 	SetChatHibernationEnabled(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSkillSharing(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCanvas(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -40,6 +41,17 @@ type SettingsController struct {
 	Svc SettingsService
 	// ClaudeInChrome reports the Claude in Chrome page; nil answers 501.
 	ClaudeInChrome ClaudeInChromeStatusSource
+	// DataDir holds this computer's id for Cloud skills.
+	DataDir string
+	// Orchestrators marks each orchestrator's conversation when Orchestrator
+	// V2 is turned off; nil leaves the conversations unmarked.
+	Orchestrators OrchestratorModeMarker
+}
+
+// OrchestratorModeMarker marks, in each project's orchestrator conversation,
+// where it went back from Orchestrator V2 to V1.
+type OrchestratorModeMarker interface {
+	MarkOrchestratorsV1(ctx context.Context)
 }
 
 // Register mounts the settings routes.
@@ -48,8 +60,11 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
 	r.Patch("/settings/skill-sharing", c.setSkillSharing)
+	c.registerSharedSkills(r)
 	r.Patch("/settings/canvas", c.setCanvas)
-	r.Patch("/settings/bots-experience", c.setBotsExperience)
+	r.Patch("/settings/notifications-revamp", c.setNotificationsRevamp)
+	r.Patch("/settings/orchestrator-notifications", c.setOrchestratorNotifications)
+	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
 	r.Get("/settings/claude-in-chrome", c.getClaudeInChrome)
@@ -59,6 +74,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
 	r.Patch("/settings/harness-defaults/{agent}", c.setHarnessDefault)
+	r.Put("/settings/standalone-default", c.setStandaloneDefault)
 }
 
 func (c *SettingsController) get(w http.ResponseWriter, r *http.Request) {
@@ -167,33 +183,119 @@ func (c *SettingsController) setCanvas(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
-// BotsExperienceSettings switches the Bots Experience setting. It is separate
-// from SettingsService so services that predate bots need not implement it.
-type BotsExperienceSettings interface {
-	SetBotsExperience(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
-}
-
-// setBotsExperience switches whether the app shows the bot UI. Nothing in the
-// daemon is gated on it: the bot routes and the CLI work either way.
-func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.Svc.(BotsExperienceSettings)
-	if c.Svc == nil || !ok {
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
-		return
+// patchOptionalSwitch saves an `{"enabled": bool}` switch whose service setter
+// is optional. unsupported is the setter's error for a store that cannot save it.
+func (c *SettingsController) patchOptionalSwitch(w http.ResponseWriter, r *http.Request, path, invalidCode string, unsupported error,
+	set func(context.Context, bool) (settingssvc.Snapshot, error),
+) {
+	var req struct {
+		Enabled *bool `json:"enabled"`
 	}
-	var req UpdateBotsExperienceRequest
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
 	if req.Enabled == nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"BOTS_EXPERIENCE_INVALID", "enabled must be true or false", nil)
+			invalidCode, "enabled must be true or false", nil)
 		return
 	}
-	snapshot, err := svc.SetBotsExperience(r.Context(), *req.Enabled)
-	if errors.Is(err, settingssvc.ErrBotsExperienceUnsupported) {
+	snapshot, err := set(r.Context(), *req.Enabled)
+	if errors.Is(err, unsupported) {
 		// The service has the setter but its store cannot save it.
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
+		apispec.NotImplemented(w, r, "PATCH", path)
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// NotificationsRevampSettings switches the Notifications revamp setting. It is
+// separate from SettingsService so services that predate it need not
+// implement it.
+type NotificationsRevampSettings interface {
+	SetNotificationsRevamp(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+}
+
+// setNotificationsRevamp saves the app's Notifications revamp switch. While it
+// is off the daemon records no session-reply notifications.
+func (c *SettingsController) setNotificationsRevamp(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(NotificationsRevampSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/notifications-revamp")
+		return
+	}
+	c.patchOptionalSwitch(w, r, "/api/v1/settings/notifications-revamp", "NOTIFICATIONS_REVAMP_INVALID",
+		settingssvc.ErrNotificationsRevampUnsupported, svc.SetNotificationsRevamp)
+}
+
+// OrchestratorModeSettings switches the Orchestrator mode. It is separate
+// from SettingsService so services that predate V2 need not implement it.
+type OrchestratorModeSettings interface {
+	SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode) (settingssvc.Snapshot, error)
+}
+
+// setOrchestratorMode switches which interface the app shows. Nothing in the
+// daemon reads it; going back to V1 marks the orchestrators' conversations.
+func (c *SettingsController) setOrchestratorMode(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(OrchestratorModeSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/orchestrator-mode")
+		return
+	}
+	var req UpdateOrchestratorModeRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	snapshot, err := svc.SetOrchestratorMode(r.Context(), req.Mode)
+	if errors.Is(err, settingssvc.ErrInvalidOrchestratorMode) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"ORCHESTRATOR_MODE_INVALID", "mode must be v1 or v2", nil)
+		return
+	}
+	if errors.Is(err, settingssvc.ErrOrchestratorModeUnsupported) {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/orchestrator-mode")
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	if c.Orchestrators != nil && req.Mode == domain.OrchestratorModeV1 {
+		// The mode is saved; the markers are written even if the client has gone.
+		c.Orchestrators.MarkOrchestratorsV1(context.WithoutCancel(r.Context()))
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+// OrchestratorNotificationsSettings switches the orchestrator notifications.
+// It is separate from SettingsService so services that predate it need not
+// implement it.
+type OrchestratorNotificationsSettings interface {
+	SetOrchestratorNotifications(ctx context.Context, update domain.OrchestratorNotificationsUpdate) (settingssvc.Snapshot, error)
+}
+
+func (c *SettingsController) setOrchestratorNotifications(w http.ResponseWriter, r *http.Request) {
+	const path = "/api/v1/settings/orchestrator-notifications"
+	svc, ok := c.Svc.(OrchestratorNotificationsSettings)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "PATCH", path)
+		return
+	}
+	var req UpdateOrchestratorNotificationsRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.NeedsYou == nil && req.Routines == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"ORCHESTRATOR_NOTIFICATIONS_INVALID", "needsYou or routines is required", nil)
+		return
+	}
+	snapshot, err := svc.SetOrchestratorNotifications(r.Context(), domain.OrchestratorNotificationsUpdate{NeedsYou: req.NeedsYou, Routines: req.Routines})
+	if errors.Is(err, settingssvc.ErrOrchestratorNotificationsUnsupported) {
+		apispec.NotImplemented(w, r, "PATCH", path)
 		return
 	}
 	if err != nil {
@@ -411,6 +513,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 	return SettingsResponse{
 		DefaultSessionMode:     string(snapshot.DefaultSessionMode),
 		HarnessDefaults:        snapshot.HarnessDefaults,
+		StandaloneDefault:      snapshot.StandaloneDefault,
 		ChatHarnesses:          names,
 		Client:                 offering.Client,
 		LocalEnabled:           offering.LocalEnabled,
@@ -421,13 +524,18 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		CommitAttribution:      snapshot.CommitAttribution,
 		SkillSharing:           snapshot.SkillSharing,
 		Canvas:                 snapshot.Canvas,
-		BotsExperience:         snapshot.BotsExperience,
-		SessionRetentionDays:   snapshot.SessionRetentionDays,
-		CloudEnabled:           offering.CloudEnabled(),
-		AccountHandoff:         snapshot.AccountHandoff,
-		ArchiveOnMerge:         snapshot.ArchiveOnMerge,
-		CloudControlPlaneURL:   offering.CloudControlPlaneURL,
-		TrackerIntakeEnabled:   offering.TrackerIntakeEnabled,
+		NotificationsRevamp:    snapshot.NotificationsRevamp,
+		OrchestratorMode:       snapshot.OrchestratorMode.WithDefault(),
+		OrchestratorNotifications: OrchestratorNotificationSettings{
+			NeedsYou: snapshot.OrchestratorNotifications.NeedsYou,
+			Routines: snapshot.OrchestratorNotifications.Routines,
+		},
+		SessionRetentionDays: snapshot.SessionRetentionDays,
+		CloudEnabled:         offering.CloudEnabled(),
+		AccountHandoff:       snapshot.AccountHandoff,
+		ArchiveOnMerge:       snapshot.ArchiveOnMerge,
+		CloudControlPlaneURL: offering.CloudControlPlaneURL,
+		TrackerIntakeEnabled: offering.TrackerIntakeEnabled,
 	}
 }
 
@@ -440,18 +548,43 @@ func (c *SettingsController) setHarnessDefault(w http.ResponseWriter, r *http.Re
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
-	if req.DisabledModels == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "disabledModels is required; use an empty list to offer every model", nil)
+	if req.DisabledModels == nil && req.Permissions == nil && req.DefaultModel == nil && req.DefaultEffort == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", "name at least one of disabledModels, permissions, defaultModel, or defaultEffort; use an empty disabledModels list to offer every model", nil)
 		return
 	}
 	agent := domain.AgentHarness(chi.URLParam(r, "agent"))
-	snapshot, err := c.Svc.SetHarnessDefault(r.Context(), agent, domain.HarnessDefault{DisabledModels: *req.DisabledModels})
+	snapshot, err := c.Svc.SetHarnessDefault(r.Context(), agent, settingssvc.HarnessDefaultPatch{
+		DisabledModels: req.DisabledModels, Permissions: req.Permissions, DefaultModel: req.DefaultModel, DefaultEffort: req.DefaultEffort,
+	})
 	if errors.Is(err, settingssvc.ErrUnknownHarness) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "HARNESS_NOT_FOUND", err.Error(), nil)
 		return
 	}
 	if errors.Is(err, settingssvc.ErrInvalidHarnessDefault) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setStandaloneDefault(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/settings/standalone-default")
+		return
+	}
+	var req UpdateStandaloneDefaultRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	snapshot, err := c.Svc.SetStandaloneDefault(r.Context(), domain.StandaloneDefault{
+		Agent: domain.AgentHarness(req.Agent), Model: req.Model, Effort: req.Effort,
+	})
+	if errors.Is(err, settingssvc.ErrUnknownHarness) || errors.Is(err, settingssvc.ErrInvalidStandaloneDefault) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "STANDALONE_DEFAULT_INVALID", err.Error(), nil)
 		return
 	}
 	if err != nil {

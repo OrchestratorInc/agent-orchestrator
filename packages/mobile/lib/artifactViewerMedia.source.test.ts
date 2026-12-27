@@ -18,7 +18,7 @@ describe("artifact viewer media wiring", () => {
 	const body = between(viewer, "function ArtifactBody(", "function NoPreview(");
 
 	it("tells an HTML page whether it is the page on screen", () => {
-		expect(body).toContain("<ArtifactWeb backend={backend} file={file} version={artifact.updatedAt} page={file} active={active} />");
+		expect(body).toContain("<ArtifactWeb backend={backend} file={file} version={artifact.updatedAt} page={file} active={active} versionOf={versionOf} />");
 	});
 
 	it("writes the gate for the page as it is now, into every frame, only for an HTML page", () => {
@@ -36,6 +36,6 @@ describe("artifact viewer media wiring", () => {
 	});
 
 	it("never remounts the page for its media: the key is the file's version, how it loads, and Retry", () => {
-		expect(web).toContain("key={`${version}|${inlined.html ? \"inline\" : \"url\"}|${attempt}`}");
+		expect(web).toContain("key={`${version}|${pageFile ? \"local\" : \"url\"}|${attempt}`}");
 	});
 });

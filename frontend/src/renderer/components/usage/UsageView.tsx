@@ -39,10 +39,10 @@ import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
 
 /** Limits and Spend in both scopes; AO Cloud (the org's plan usage) in Cloud only. */
-type UsageTab = "limits" | "spend" | "aoCloud";
+export type UsageTab = "limits" | "spend" | "aoCloud";
 const LOCAL_VIEWS: UsageTab[] = ["limits", "spend"];
 /** Where the sessions ran: this computer (the daemon's report) or AO Cloud. */
-type UsageScope = "local" | "cloud";
+export type UsageScope = "local" | "cloud";
 const SCOPES: UsageScope[] = ["local", "cloud"];
 const ALL_PROJECTS = "all";
 const PERIODS = [
@@ -52,10 +52,10 @@ const PERIODS = [
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
 
-export function UsageView() {
+export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
-	const [tab, setTab] = useState<UsageTab>("limits");
-	const [selectedScope, setScope] = useState<UsageScope>("local");
+	const [tab, setTab] = useState<UsageTab>(initialView);
+	const [selectedScope, setScope] = useState<UsageScope>(initialScope ?? (initialView === "aoCloud" ? "cloud" : "local"));
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
 	const [days, setDays] = useState(7);
@@ -169,7 +169,7 @@ export function UsageView() {
 					<div className="flex min-h-control-md items-center gap-2">
 						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
 							{views.map((value) => (
-								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => setTab(value)}>
+								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => { setTab(value); setScope(scope); }}>
 									{t(`usage.view.${value}`)}
 								</Button>
 							))}
@@ -225,8 +225,8 @@ export function UsageView() {
 							) : null}
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} disabled={refreshing} onClick={() => void refresh()}>
-										<RefreshCw aria-hidden="true" className={cn("size-icon-sm", refreshing && "animate-spin motion-reduce:animate-none")} />
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} onClick={() => void refresh()}>
+										<RefreshCw aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</TooltipTrigger>
 								<TooltipContent side="bottom">{t("usage.refresh")}</TooltipContent>

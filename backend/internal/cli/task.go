@@ -950,6 +950,8 @@ type taskMessage struct {
 	Sequence int64  `json:"sequence"`
 	Role     string `json:"role"`
 	Text     string `json:"text"`
+
+	ClientMessageID string `json:"clientMessageId"`
 }
 
 type taskBatchedDelivery struct {
@@ -1142,6 +1144,11 @@ func (c *commandContext) taskStatus(ctx context.Context, id taskID) taskResult {
 }
 
 func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskObservation) {
+	if _, terminal := id.terminalSince(); id.strict && !terminal && c.local == nil && !c.noTaskRoute && !c.onCloud() {
+		if obs, ok := c.observeTaskRoute(ctx, id); ok {
+			return obs
+		}
+	}
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {

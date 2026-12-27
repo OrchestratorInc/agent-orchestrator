@@ -2,10 +2,12 @@ import type { ReactNode } from "react";
 import type { ComposerImageAsset, PasteOverflow } from "./chat/composerImages";
 import type { ChatConfigOption, ChatSkill } from "./chat/types";
 import type { FastToggle } from "./effort-slider";
+import type { WheelAccounts } from "./model-wheel-accounts";
 import type { EffortChoice } from "./modelEffort";
 import type { VoiceState } from "./voice/types";
 
 export type SpawnComposerOption = {
+	unavailableReason?: string;
 	id: string;
 	label: string;
 	/**
@@ -17,6 +19,8 @@ export type SpawnComposerOption = {
 	sectionBreakBefore?: boolean;
 	/** The name where the whole label has no room, such as a control's face. */
 	shortLabel?: string;
+	/** A second line under the label in its menu, such as Cloud's "1 hour free". */
+	detail?: string;
 };
 
 /**
@@ -31,6 +35,8 @@ export type SpawnAgentModels = {
 	total: number;
 	/** The model the catalog marks as its default, when it names one. */
 	defaultLabel?: string;
+	defaultId?: string;
+	allowCustom?: boolean;
 };
 
 export type SpawnComposerVoice = {
@@ -86,6 +92,8 @@ export type SpawnComposerControlsProps = {
 	 * chat does; none before it has.
 	 */
 	settingsTemplate?: readonly ChatConfigOption[];
+	/** The picked agent's accounts, for the model picker; absent on Cloud. */
+	accounts?: WheelAccounts;
 	focused?: boolean;
 	/**
 	 * Claude Code's Ultracode, the switch at the slider's left: only for a
@@ -111,7 +119,7 @@ export type SpawnComposerControlsProps = {
 	placeholder: string;
 	/** The picked files, shown above the composer as the chat shows its own. */
 	attachments: ReactNode;
-	onSpawn: () => void;
+	onSpawn: (prompt: string) => void;
 	busy: boolean;
 	disabled: boolean;
 };

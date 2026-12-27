@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { draftStagedPaths, readChatSessionDraft, writeChatAttachments, writeChatQueuedEdit } from "../../lib/chat-drafts";
 import { useUiStore } from "../../stores/ui-store";
 import { TooltipProvider } from "../ui/tooltip";
-import { ChatComposer } from "./ChatComposer";
+import { ChatComposer, pastedTextFileName } from "./ChatComposer";
 
 function render(ui: ReactElement) {
 	return rtlRender(ui, { wrapper: TooltipProvider });
@@ -123,4 +123,11 @@ describe("draftStagedPaths", () => {
 		expect([...draftStagedPaths(draft, { composer: true })]).toEqual([path]);
 		expect([...draftStagedPaths(draft, { composer: false })]).toEqual([]);
 	});
+});
+
+it("names pasted text without splitting a character at the length cap", () => {
+	const name = pastedTextFileName(`${"a".repeat(59)}😀 more`, []);
+	expect(name).toBe(`${"a".repeat(59)}.txt`);
+	expect(() => encodeURIComponent(name)).not.toThrow();
+	expect(pastedTextFileName(`${"a".repeat(58)}😀 more`, [])).toBe(`${"a".repeat(58)}😀.txt`);
 });

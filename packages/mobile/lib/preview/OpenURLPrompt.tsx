@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
@@ -27,7 +27,7 @@ function OpenURLCard({ onSubmit, onDismiss, defaultValue: pageAddress = "" }: Om
 	// meanwhile, the field and what Open sends stay the same address.
 	const defaultValue = useRef(pageAddress).current;
 	const typed = useRef(defaultValue);
-	const input = useRef<TextInput>(null);
+	const input = useRef<TextInputInstance>(null);
 	// `selectTextOnFocus` is skipped when the focus comes from `autoFocus` (found
 	// on the Simulator: the caret sat at the end and typing appended), so the
 	// address is selected once it has focus, unless the person already edited it.

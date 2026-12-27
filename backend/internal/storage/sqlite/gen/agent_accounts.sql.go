@@ -362,6 +362,48 @@ func (q *Queries) ListDeviceAgentAccountIdentities(ctx context.Context) ([]Devic
 	return items, nil
 }
 
+const runningAgentAccounts = `-- name: RunningAgentAccounts :many
+SELECT DISTINCT CAST(COALESCE(
+    (SELECT a.account_id FROM session_agent_accounts a
+     WHERE a.session_id = s.id AND a.provider = ?1
+     ORDER BY a.bound_at DESC LIMIT 1),
+    (SELECT account_id FROM agent_account_defaults WHERE provider = ?1),
+    ?2
+) AS TEXT) AS account_id
+FROM sessions s
+WHERE s.harness = ?3 AND s.is_terminated = 0 AND s.is_task_preparation = 0
+  AND s.hibernated_at IS NULL AND s.activity_state <> 'exited'
+`
+
+type RunningAgentAccountsParams struct {
+	Provider string
+	DeviceID string
+	Harness  domain.AgentHarness
+}
+
+func (q *Queries) RunningAgentAccounts(ctx context.Context, arg RunningAgentAccountsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, runningAgentAccounts, arg.Provider, arg.DeviceID, arg.Harness)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sessionAgentAccountChangedSince = `-- name: SessionAgentAccountChangedSince :one
 SELECT EXISTS (
     SELECT 1 FROM sessions s

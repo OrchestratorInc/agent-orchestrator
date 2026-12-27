@@ -13,7 +13,8 @@ import { parseUnifiedDiff } from "../../lib/diff-parser";
 import { fileReferenceSource } from "../../lib/file-reference-source";
 import { workspaceSelectionKey } from "../../lib/files-review-selection";
 import { useUiStore } from "../../stores/ui-store";
-import { FileAnnotationComposer, LineFeedbackButtonControl, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
+import { prepareFoldedLineButtons } from "../diffs/foldedLineButtons";
+import { FileAnnotationComposer, focusReviewFile, LineFeedbackButtonControl, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "../diffs/pierreTheme";
 import { SelectionAskButton } from "../diffs/SelectionAskButton";
 import { hydratedCopy, patchIdentity } from "../diffs/trailingContext";
@@ -31,7 +32,7 @@ function metadataForPath(patch: string, path: string): FileDiffMetadata | null {
 }
 
 export function CloudDiffFile({
-	annotation, annotationRange, baseUrl, chatReferences = true, client, commitSha, fallback, file, onActiveSelectionChange, orgId, patch, scope,
+	annotation, annotationRange, baseUrl, chatReferences = true, client, commitSha, fallback, file, onActiveSelectionChange, orgId, patch, revealLine, scope,
 	sessionId, source, split, surface, view, workspaceVersion,
 }: {
 	annotation: FileAnnotationModel;
@@ -47,6 +48,8 @@ export function CloudDiffFile({
 	onActiveSelectionChange: (active: boolean) => void;
 	orgId: string;
 	patch: string;
+	/** A line of the new file to scroll to (a review thread's); a new key asks again. */
+	revealLine?: { line: number; requestKey: number };
 	scope: CloudCpWorkspaceReviewScope;
 	sessionId: string;
 	/** What the diff shows, for chat references: a branch's or PR's picked commits, or (unset) the worktree. */
@@ -106,7 +109,22 @@ export function CloudDiffFile({
 		[annotationRange, hydration.data, metadata],
 	);
 	const annotationReveal = useFileAnnotationReveal(containerRef, annotationRange, { ready: !annotationRange || !metadata || (hydration.isSuccess && !hydration.isFetching), contentKey: fileDiff });
-	const onPostRender = useLatestCallback(() => annotationReveal.reveal());
+	const revealedRequest = useRef<number | undefined>(undefined);
+	const revealRequestedLine = useLatestCallback(() => {
+		if (!revealLine || revealedRequest.current === revealLine.requestKey) return;
+		const rows = [...(containerRef.current?.querySelectorAll("diffs-container") ?? [])]
+			.flatMap((host) => (host.shadowRoot ? [...host.shadowRoot.querySelectorAll<HTMLElement>(`[data-line="${revealLine.line}"][data-line-type]`)] : []));
+		const row = rows.find((element) => element.dataset.lineType !== "change-deletion" && !element.closest("[data-deletions]"));
+		if (!row) return;
+		revealedRequest.current = revealLine.requestKey;
+		row.scrollIntoView({ block: "center" });
+	});
+	useEffect(() => revealRequestedLine(), [revealLine?.line, revealLine?.requestKey, revealRequestedLine]);
+	const onPostRender = useLatestCallback((host: HTMLElement) => {
+		prepareFoldedLineButtons(host, t("files.showFoldedLines"));
+		annotationReveal.reveal();
+		revealRequestedLine();
+	});
 	const beginLineAnnotation = useCallback((side: "deletions" | "additions", line: number) => {
 		const rowIndex = rows.findIndex((row) => (side === "deletions" ? row.oldNo : row.newNo) === line);
 		const row = rowIndex >= 0 ? rows[rowIndex] : undefined;
@@ -146,7 +164,7 @@ export function CloudDiffFile({
 			}}
 			renderAnnotation={(line) => {
 				const target = activeTargets.find((open) => open.line === line.lineNumber && (open.side === "old" ? "deletions" : "additions") === line.side);
-				return target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null;
+				return target ? <FileAnnotationComposer annotation={annotation} returnFocus={surface === "review" ? () => focusReviewFile(file.path) : undefined} target={target} /> : null;
 			}}
 			renderGutterUtility={(getHoveredLine) => <LineFeedbackButtonControl gutter label={t("files.addFeedback")} onClick={() => {
 				const line = getHoveredLine();

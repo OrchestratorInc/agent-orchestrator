@@ -1,13 +1,15 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DictationMessage } from "../../../shared/dictation";
+import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { useDictation } from "./useDictation";
 
 describe("useDictation", () => {
 	afterEach(() => vi.restoreAllMocks());
 
-	it("does not let a late superseded event for an earlier run end the next composer's dictation", () => {
+	it("does not let a late superseded event for an earlier run end the next composer's dictation", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { selected: "native-macos" } } as never);
 		const listeners = new Set<(event: DictationMessage) => void>();
 		vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => {
 			listeners.add(listener);
@@ -19,11 +21,14 @@ describe("useDictation", () => {
 		const first = renderHook(() => useDictation(target()));
 		const next = renderHook(() => useDictation(target()));
 
-		act(() => first.result.current.toggle());
+		await act(async () => first.result.current.toggle());
 		const firstRun = start.mock.calls[0]?.[0] as number;
 		// Main told this renderer another surface took the mic, but the event is
 		// still in flight when the user starts the next composer.
-		act(() => next.result.current.toggle());
+		await act(async () => {
+			next.result.current.toggle();
+			for (const listener of [...listeners]) listener({ type: "end", text: "", run: firstRun });
+		});
 		const nextRun = start.mock.calls[1]?.[0] as number;
 		expect(nextRun).not.toBe(firstRun);
 

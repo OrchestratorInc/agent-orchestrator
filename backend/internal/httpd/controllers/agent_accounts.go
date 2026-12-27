@@ -105,7 +105,7 @@ func agentAccountResponse(view agentaccounts.AccountView) AgentAccountResponse {
 	out := AgentAccountResponse{
 		ID: view.Account.ID, Provider: view.Account.Provider, Device: view.Account.Device(), Kind: kind, Name: view.Account.Name, KeyHint: view.Account.KeyHint, Color: view.Account.Color,
 		Email: view.Account.Email, Plan: view.Account.Plan, Default: view.Default, SignedIn: view.SignedIn, LoggedIn: view.LoggedIn,
-		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName,
+		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName, Refreshing: view.Refreshing,
 	}
 	out.Harness, _ = domain.AgentHarnessFor(view.Account.Provider)
 	if out.Problem == "" && view.SignedIn {
@@ -331,9 +331,10 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionAgentAccountsResponse{
-		Claude: accounts[domain.AgentAccountProviderClaude],
-		Codex:  accounts[domain.AgentAccountProviderCodex],
-		Agy:    accounts[domain.AgentAccountProviderAgy],
+		Claude:   accounts[domain.AgentAccountProviderClaude],
+		Codex:    accounts[domain.AgentAccountProviderCodex],
+		Agy:      accounts[domain.AgentAccountProviderAgy],
+		Opencode: accounts[domain.AgentAccountProviderOpencode],
 	})
 }
 

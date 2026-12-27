@@ -1,12 +1,13 @@
+import { Image } from "expo-image";
+import { previewDecodesAtViewSize } from "./imageDecode";
 import { useCallback, useState } from "react";
-import { Image, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { ArtifactThumbnail, hasContentThumbnail } from "./ArtifactThumbnail";
 import { artifactExtensionLabel, artifactViewKind, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { artifactVisual } from "./artifactVisual";
 import { sourceKey, useVerifiedFor, useVerifiedOnMount } from "./heldBackend";
 import { Feather } from "./icons";
-import { imageSourceForPlatform } from "./imageSource";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { fontScaleCap, space, type } from "./tokens";
@@ -55,19 +56,8 @@ export function ArtifactPoster({ artifact, backend, sessionId, visible, versionO
 	const preview = verified && Boolean(backend && hasContentThumbnail(artifact)) && previewFailedAt !== attempt;
 	const onPreviewFailed = useCallback(() => setPreviewFailedAt(attempt), [attempt]);
 	const visual = artifactVisual(artifact, t);
-	// Cropped from the top, as the desktop's object-cover object-top: a phone
-	// screenshot shows its status bar and header, not its middle.
-	const [box, setBox] = useState<{ width: number; height: number }>();
-	const [aspect, setAspect] = useState<number>();
-	const onLayout = (event: LayoutChangeEvent) => {
-		const { width, height } = event.nativeEvent.layout;
-		setBox({ width, height });
-	};
-	const pictureStyle = box && aspect && box.width / aspect > box.height
-		? { position: "absolute" as const, top: 0, left: 0, width: box.width, height: box.width / aspect }
-		: StyleSheet.absoluteFill;
 	return (
-		<View onLayout={picture ? onLayout : undefined} style={[styles.poster, { backgroundColor: preview ? t.bgSubtle : visual.tint }, style]}>
+		<View style={[styles.poster, { backgroundColor: preview ? t.bgSubtle : visual.tint }, style]}>
 			{preview ? null : <>
 				<Feather name={visual.icon} size={iconSize} color={visual.color} />
 				<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.extension, { color: visual.color }]}>{artifactExtensionLabel(artifact.path)}</Text>
@@ -76,14 +66,14 @@ export function ArtifactPoster({ artifact, backend, sessionId, visible, versionO
 			{picture ? (
 				<Image
 					accessibilityIgnoresInvertColors
-					source={imageSourceForPlatform(picture)}
-					resizeMode="cover"
+					source={picture}
+					contentFit="cover"
+					contentPosition="top"
+					cachePolicy="memory-disk"
+					enforceEarlyResizing={previewDecodesAtViewSize(artifact.size)}
+					recyclingKey={picture.uri}
 					onError={() => setFailedUri(picture.uri)}
-					onLoad={(event) => {
-						const { width, height } = event.nativeEvent.source;
-						if (width > 0 && height > 0) setAspect(width / height);
-					}}
-					style={pictureStyle}
+					style={StyleSheet.absoluteFill}
 				/>
 			) : null}
 		</View>

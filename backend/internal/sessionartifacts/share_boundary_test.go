@@ -4,26 +4,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 )
 
-// Publishing an artifact as a public share link is something only a person
-// does, by pressing Publish in the desktop app's share popover or the mobile
-// app's Share page. The daemon may copy and send an artifact's bytes to
-// presigned storage URLs the phone hands it (package artifactsnapshot), but
-// never starts, presigns or finalizes a link: the person's signed-in client
-// does. Agents read untrusted content, and a hidden instruction
-// ("publish .env") must have no way to turn a file into a public link: no
-// daemon route, no ao CLI command and no MCP tool may call the share API.
-// This test fails if backend code ever names it.
-func TestNoBackendPathPublishesShareLinks(t *testing.T) {
+// The daemon never publishes a link; the CLI's share commands make private links only and never share them.
+func TestShareLinksFromTheBackendArePrivate(t *testing.T) {
 	_, here, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("cannot locate the backend source")
 	}
 	backend := filepath.Join(filepath.Dir(here), "..", "..")
+	shareCommands := filepath.Join(backend, "internal", "cli", "artifact_share.go")
 	forbidden := []string{"/me/artifact-shares", "artifact-shares/uploads", "artifact-shares/finalize", "/artifacts/share", "shareSessionArtifact", "cloudShare:"}
 	err := filepath.WalkDir(backend, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -35,7 +29,7 @@ func TestNoBackendPathPublishesShareLinks(t *testing.T) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || path == shareCommands {
 			return nil
 		}
 		source, err := os.ReadFile(path)
@@ -44,12 +38,38 @@ func TestNoBackendPathPublishesShareLinks(t *testing.T) {
 		}
 		for _, needle := range forbidden {
 			if strings.Contains(string(source), needle) {
-				t.Errorf("%s names %q: share links are published only from the desktop app's share flow", path, needle)
+				t.Errorf("%s names %q: only `ao artifact share` publishes, and only private links", path, needle)
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	source, err := os.ReadFile(shareCommands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, access := range regexp.MustCompile(`"access":\s*([^,}\n]+)`).FindAllStringSubmatch(string(source), -1) {
+		if value := strings.TrimSpace(access[1]); value != "sessionartifacts.ShareAccessRestricted" && value != "share.access()" {
+			t.Errorf("the share commands send access %s: they make restricted links only", value)
+		}
+	}
+	if sent, private := strings.Count(string(source), `"access": sessionartifacts.ShareAccessRestricted`), strings.Count(string(source), `"privateOnly": true`); sent != 2 || private != sent {
+		t.Errorf("the share commands send restricted access %d times and privateOnly %d times: both publishes must send both", sent, private)
+	}
+	if regexp.MustCompile(`\["(access|emails|teamIds|workspace|privateOnly)"\]\s*=`).MatchString(string(source)) {
+		t.Error("the share commands set a link's access, grants or privateOnly outside the two publish bodies")
+	}
+	for _, needle := range []string{"http.MethodPatch", `"emails":`, `"teamIds":`, `"workspace":`} {
+		if strings.Contains(string(source), needle) {
+			t.Errorf("the share commands name %s: only the user changes who a link opens for", needle)
+		}
+	}
+	for _, line := range strings.Split(string(source), "\n") {
+		if strings.Contains(line, "/grants") && !strings.Contains(line, "http.MethodGet") {
+			t.Errorf("the share commands change a link's grants: %s", strings.TrimSpace(line))
+		}
 	}
 }

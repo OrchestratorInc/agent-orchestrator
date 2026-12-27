@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -62,6 +63,9 @@ func newSessionMoveCommand(ctx *commandContext) *cobra.Command {
 			"Run it again to finish a move that did not complete. --cancel stops a move still waiting for its turn, or keeps an unfinished one here.",
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if ctx.daemonHosted() {
+				return cloudRefusal("moving a session is not available in Orchestrator Cloud")
+			}
 			if ctx.host != "" {
 				return usageError{errors.New("usage: ao session move runs on the machine the session is on; drop --host")}
 			}
@@ -138,8 +142,9 @@ func (c *commandContext) moveSession(ctx context.Context, out io.Writer, id, to,
 // matchingProject is the destination's one project with the repository of projectID here.
 type projectRepoList struct {
 	Projects []struct {
-		ID      string `json:"id"`
-		RepoKey string `json:"repoKey"`
+		ID             string `json:"id"`
+		RepoKey        string `json:"repoKey"`
+		CurrentRepoKey string `json:"currentRepoKey"`
 	} `json:"projects"`
 }
 
@@ -149,10 +154,10 @@ func (c *commandContext) matchingProject(ctx context.Context, dest accountHost, 
 	if err := c.getJSON(ctx, "projects", &here); err != nil {
 		return "", err
 	}
-	repoKey := ""
+	repoKey, keys := "", []string(nil)
 	for _, p := range here.Projects {
 		if p.ID == projectID {
-			repoKey = p.RepoKey
+			repoKey, keys = p.RepoKey, []string{p.RepoKey, p.CurrentRepoKey}
 		}
 	}
 	if repoKey == "" {
@@ -169,7 +174,7 @@ func (c *commandContext) matchingProject(ctx context.Context, dest accountHost, 
 	}
 	var matches []string
 	for _, p := range there.Projects {
-		if p.RepoKey == repoKey {
+		if domain.RepoKeysMatch(keys, []string{p.RepoKey, p.CurrentRepoKey}) {
 			matches = append(matches, p.ID)
 		}
 	}

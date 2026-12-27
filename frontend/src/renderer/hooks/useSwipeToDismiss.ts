@@ -2,8 +2,8 @@ import { type RefObject, useCallback, useEffect, useRef } from "react";
 import { aoBridge } from "../lib/bridge";
 import { claimSwipe, NO_SWIPE_NAV_ATTRIBUTE } from "../lib/swipe-ownership";
 
-// A two-finger horizontal trackpad swipe, or a pointer drag, to the right moves
-// the element with the fingers. Letting go past DISMISS_FRACTION of its width,
+// A two-finger horizontal trackpad swipe, or a pointer drag, toward `direction`
+// (the right unless told otherwise) moves the element with the fingers. Letting go past DISMISS_FRACTION of its width,
 // or flicking it, slides it out and dismisses it; anything shorter springs back.
 // As in SwipeNavigation, the main process relays native scroll begin/end, so
 // momentum after the lift is ignored; without that signal a gesture ends after
@@ -34,11 +34,11 @@ function prefersReducedMotion(): boolean {
 	return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/** Slides the element out to the right (a swipe) or fades it in place (the ×
+/** Slides the element out toward `sign` (1 right, -1 left; a swipe) or fades it in place (the ×
  * button), then closes the gap it leaves so the content below moves up instead
  * of jumping, then calls `done`. Without `fade` a slide keeps the element
  * opaque all the way out; its container's clip is what hides it. */
-function leave(element: HTMLElement, from: number, done: () => void, style: "slide" | "fade" = "slide", fade = true): number {
+function leave(element: HTMLElement, from: number, done: () => void, style: "slide" | "fade" = "slide", fade = true, sign = 1): number {
 	if (prefersReducedMotion()) {
 		done();
 		return 0;
@@ -48,7 +48,7 @@ function leave(element: HTMLElement, from: number, done: () => void, style: "sli
 	element.style.transition = style === "slide"
 		? `transform ${outMs}ms var(--ease-out)${slideFades ? `, opacity ${outMs}ms var(--ease-out)` : ""}`
 		: `opacity ${outMs}ms var(--ease-out)`;
-	if (style === "slide") element.style.transform = `translate3d(${Math.max(from, 0) + (element.offsetWidth || 1) + 24}px, 0, 0)`;
+	if (style === "slide") element.style.transform = `translate3d(${sign * (Math.max(from, 0) + (element.offsetWidth || 1) + 24)}px, 0, 0)`;
 	if (style === "fade" || slideFades) element.style.opacity = "0";
 	return window.setTimeout(() => {
 		element.style.height = `${element.offsetHeight}px`;
@@ -75,8 +75,14 @@ function restore(element: HTMLElement): void {
 /** Wires swipe-to-dismiss on `ref` and returns a quick fade-out for a × button.
  * If `onDismiss` resolves to false the dismissal failed and the element comes back.
  * `fade: false` keeps the element fully opaque while it is swiped and as it
- * slides out, for a floating card whose text must stay readable over content. */
-export function useSwipeToDismiss(ref: RefObject<HTMLElement | null>, onDismiss: () => void | Promise<boolean>, enabled = true, { fade = true }: { fade?: boolean } = {}): () => void {
+ * slides out, for a floating card whose text must stay readable over content.
+ * `direction: "left"` swipes it out to the left, for one that sits by the left edge. */
+export function useSwipeToDismiss(
+	ref: RefObject<HTMLElement | null>,
+	onDismiss: () => void | Promise<boolean>,
+	enabled = true,
+	{ fade = true, direction = "right" }: { fade?: boolean; direction?: "left" | "right" } = {},
+): () => void {
 	const dismissRef = useRef(onDismiss);
 	dismissRef.current = onDismiss;
 	const leaving = useRef(false);
@@ -111,11 +117,13 @@ export function useSwipeToDismiss(ref: RefObject<HTMLElement | null>, onDismiss:
 		let outTimer: number | undefined;
 		let nativePhases = false;
 		let fingersDown = false;
+		// Distances below are along the dismiss direction; sign turns them into x.
+		const sign = direction === "left" ? -1 : 1;
 
 		// Written straight to the DOM: wheel events arrive far faster than React should re-render.
 		const paint = (x: number, ms = 0) => {
 			element.style.transition = ms ? `transform ${ms}ms var(--ease-out)${fade ? `, opacity ${ms}ms var(--ease-out)` : ""}` : "none";
-			element.style.transform = x > 0 && !prefersReducedMotion() ? `translate3d(${x}px, 0, 0)` : "";
+			element.style.transform = x > 0 && !prefersReducedMotion() ? `translate3d(${sign * x}px, 0, 0)` : "";
 			if (fade) element.style.opacity = x > 0 ? String(Math.max(0, 1 - x / (element.offsetWidth || 1))) : "";
 		};
 
@@ -138,7 +146,7 @@ export function useSwipeToDismiss(ref: RefObject<HTMLElement | null>, onDismiss:
 			const width = element.offsetWidth || 1;
 			if (offset >= width * DISMISS_FRACTION || (offset > AXIS_DECIDE_PX && speed >= FLICK_SPEED_PX)) {
 				leaving.current = true;
-				outTimer = leave(element, offset, complete, "slide", fade);
+				outTimer = leave(element, offset, complete, "slide", fade, sign);
 				return;
 			}
 			offset = 0;
@@ -172,18 +180,18 @@ export function useSwipeToDismiss(ref: RefObject<HTMLElement | null>, onDismiss:
 			if (mode === "ignored") return;
 			if (mode === "idle") mode = "pending";
 			// Fingers moving right scroll toward the left edge (negative deltaX).
-			speed = -event.deltaX;
+			speed = -sign * event.deltaX;
 			if (mode === "pending") {
 				sumX += event.deltaX;
 				sumY += event.deltaY;
 				if (decide(sumX, sumY)) {
 					claimSwipe();
-					track(-sumX);
+					track(-sign * sumX);
 				}
 				return;
 			}
 			claimSwipe();
-			track(offset - event.deltaX);
+			track(offset - sign * event.deltaX);
 			if (speed > 0 && speed < lastSpeed) decay += 1;
 			else {
 				decay = 0;
@@ -215,10 +223,10 @@ export function useSwipeToDismiss(ref: RefObject<HTMLElement | null>, onDismiss:
 				const dx = move.clientX - startX;
 				if (mode === "pending" && decide(dx, move.clientY - startY)) element.setPointerCapture?.(event.pointerId);
 				if (mode !== "tracking") return;
-				speed = ((move.clientX - lastX) / Math.max(1, move.timeStamp - lastTime)) * 16;
+				speed = sign * ((move.clientX - lastX) / Math.max(1, move.timeStamp - lastTime)) * 16;
 				lastX = move.clientX;
 				lastTime = move.timeStamp;
-				track(dx);
+				track(sign * dx);
 			};
 			const onUp = (up: PointerEvent) => {
 				if (up.pointerId !== event.pointerId) return;
@@ -266,8 +274,11 @@ export function useSwipeToDismiss(ref: RefObject<HTMLElement | null>, onDismiss:
 			element.removeEventListener("wheel", onWheel);
 			element.removeEventListener("pointerdown", onPointerDown);
 			window.clearTimeout(idleTimer);
-			window.clearTimeout(outTimer);
+			// A swipe already accepted finishes even if swiping is switched off
+			// meanwhile (a toast pushed behind a newer one); cancelling it would
+			// strand the element off-screen. Only an unmounted element drops it.
+			if (!(leaving.current && element.isConnected)) window.clearTimeout(outTimer);
 		};
-	}, [complete, enabled, fade, ref]);
+	}, [complete, direction, enabled, fade, ref]);
 	return dismiss;
 }
