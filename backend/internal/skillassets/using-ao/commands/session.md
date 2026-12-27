@@ -442,6 +442,9 @@ ao session switch --from <agent> [agent] [flags]
 | `--json` | Print the switch result or, with `--from`, the results in session list order | Off |
 
 After a switch attempt, check `outcome` separately from `messageSent`.
+When the CLI tries to send a follow-up, `messageDelivery` is `sent`,
+`not_sent` or `unconfirmed`. A false `messageSent` alone does not mean
+it is safe to resend. The CLI omits `messageDelivery` if it skipped the send.
 If the switch reply is lost, `unknown` means you should check
 `ao session get <id>` before retrying. A confirmed switch keeps its outcome
 even when the follow-up message fails. If delivery is uncertain, inspect

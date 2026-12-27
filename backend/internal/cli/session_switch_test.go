@@ -119,8 +119,9 @@ func TestSessionSwitchWaitsForTheNewAgentToTakeTheMessage(t *testing.T) {
 	calls.busySends = 2
 	writeRunFileFor(t, cfg, srv)
 	sleeps := 0
-	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: func(time.Duration) { sleeps++ }},
-		"session", "switch", "demo-1", "codex", "-m", "take over")
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: func(time.Duration) { sleeps++ }},
+		"session", "switch", "demo-1", "codex", "-m", "take over", "--json")
+	wantOutput(t, out, `"messageSent": true`, `"messageDelivery": "sent"`)
 	if err != nil || len(calls.sends) != 1 || sleeps != 2 {
 		t.Fatalf("err = %v sends = %q sleeps = %d", err, calls.sends, sleeps)
 	}
@@ -431,7 +432,7 @@ func TestSessionSwitchUnconfirmedTerminalDelivery(t *testing.T) {
 	out, _, err := executeCLIRoot(t, fakeClockDeps(), "session", "switch", "demo-1", "codex", "-m", "continue", "--json")
 	var result sessionSwitchResult
 	if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Outcome != "switched" || result.MessageSent ||
-		result.Code != calls.busyCode || !strings.Contains(result.Error, "terminal") || !strings.Contains(result.Error, "unconfirmed") || len(calls.sends) != 0 {
+		result.MessageDelivery != "unconfirmed" || result.Code != calls.busyCode || !strings.Contains(result.Error, "terminal") || !strings.Contains(result.Error, "unconfirmed") || len(calls.sends) != 0 {
 		t.Fatalf("out=%s err=%v sends=%v", out, err, calls.sends)
 	}
 }
@@ -551,7 +552,9 @@ func TestSessionSwitchBatchKeepsOrderAndConfirmedUpdates(t *testing.T) {
 		t.Fatalf("out=%s err=%v", out, err)
 	}
 	first, last := batch.Sessions[0], batch.Sessions[1]
-	if first.SessionID != "demo-1" || first.Outcome != "unknown" || first.RequestID != "r1" || last.SessionID != "demo-2" || last.Outcome != "updated" || last.RequestID != "r2" || last.MessageSent || !strings.Contains(first.Error, "ao session get demo-1 --host office") || !strings.Contains(last.Error, "ao session history demo-2 --host office") ||
+	if first.SessionID != "demo-1" || first.Outcome != "unknown" || first.RequestID != "r1" || first.MessageDelivery != "" ||
+		last.SessionID != "demo-2" || last.Outcome != "updated" || last.RequestID != "r2" || last.MessageSent || last.MessageDelivery != "unconfirmed" ||
+		!strings.Contains(first.Error, "ao session get demo-1 --host office") || !strings.Contains(last.Error, "ao session history demo-2 --host office") ||
 		!strings.Contains(last.Error, "live chat or terminal") || !strings.Contains(last.Error, "queued or running") {
 		t.Fatalf("out=%s", out)
 	}
@@ -590,7 +593,7 @@ func TestSessionSwitchHostOfflineBeforeWrite(t *testing.T) {
 			out, err := f.exec(t, "session", "switch", "demo-1", "codex", "--host", "box", "--message", "continue", "--json")
 			var result sessionSwitchResult
 			if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Outcome != tc.outcome || result.MessageSent || !strings.Contains(result.Error, "offline") ||
-				tc.outcome == "switched" && !strings.Contains(result.Error, "message was not sent") {
+				tc.outcome == "switched" && (result.MessageDelivery != "not_sent" || !strings.Contains(result.Error, "message was not sent")) {
 				t.Fatalf("out=%s err=%v", out, err)
 			}
 		})

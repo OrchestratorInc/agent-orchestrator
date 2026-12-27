@@ -48,13 +48,14 @@ type sessionSwitchResponse struct {
 }
 
 type sessionSwitchResult struct {
-	SessionID   string `json:"sessionId"`
-	Agent       string `json:"agent"`
-	Outcome     string `json:"outcome"`
-	MessageSent bool   `json:"messageSent"`
-	Error       string `json:"error,omitempty"`
-	Code        string `json:"code,omitempty"`
-	RequestID   string `json:"requestId,omitempty"`
+	SessionID       string `json:"sessionId"`
+	Agent           string `json:"agent"`
+	Outcome         string `json:"outcome"`
+	MessageSent     bool   `json:"messageSent"`
+	MessageDelivery string `json:"messageDelivery,omitempty"`
+	Error           string `json:"error,omitempty"`
+	Code            string `json:"code,omitempty"`
+	RequestID       string `json:"requestId,omitempty"`
 	sessionSwitchResponse
 }
 
@@ -280,9 +281,9 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 			if err != nil {
 				result.recordError(err)
 				switch {
-				case errors.Is(err, errMessageNotSent):
+				case result.MessageDelivery == "not_sent":
 					unsent++
-				case errors.Is(err, errMessageUnconfirmed):
+				case result.MessageDelivery == "unconfirmed":
 					unconfirmed++
 				case result.Outcome == "unknown":
 					uncertain++
@@ -379,11 +380,6 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 	return c.finishSwitch(ctx, out, switched, opts.message)
 }
 
-var (
-	errMessageNotSent     = errors.New("switched, but the message was not sent")
-	errMessageUnconfirmed = errors.New("switched, but message delivery is unconfirmed")
-)
-
 func (c *commandContext) restoreOnPicks(ctx context.Context, out io.Writer, id, agent string, opts sessionSwitchOptions) (sessionSwitchResult, error) {
 	restored := sessionSwitchResult{SessionID: id, Agent: agent}
 	if _, err := c.postRestore(ctx, id, restorePicks{Model: opts.model, Effort: opts.effort}); err != nil {
@@ -402,15 +398,22 @@ func (c *commandContext) finishSwitch(ctx context.Context, out io.Writer, result
 	}
 	if err := c.sendAfterSwitch(ctx, result.SessionID, message); err != nil {
 		var apiErr apiResponseError
-		if errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "SESSION_DELIVERY_UNCONFIRMED" {
-			return result, fmt.Errorf("%w: %w. Check %s and inspect the session's terminal in the app before sending again", errMessageUnconfirmed, err, c.sessionGetCommand(result.SessionID))
+		terminal := errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "SESSION_DELIVERY_UNCONFIRMED"
+		if !terminal && !switchOutcomeUnknown(err) {
+			result.MessageDelivery = "not_sent"
+			return result, fmt.Errorf("switched, but the message was not sent: %w", err)
 		}
-		if switchOutcomeUnknown(err) {
+		result.MessageDelivery = "unconfirmed"
+		var hint string
+		if terminal {
+			hint = fmt.Sprintf("Check %s and inspect the session's terminal in the app before sending again", c.sessionGetCommand(result.SessionID))
+		} else {
 			history := c.onHost(fmt.Sprintf("`ao session history %s`", result.SessionID))
-			return result, fmt.Errorf("%w: %w. Check the live chat or terminal before sending again. A missing message in %s may still be queued or running", errMessageUnconfirmed, err, history)
+			hint = fmt.Sprintf("Check the live chat or terminal before sending again. A missing message in %s may still be queued or running", history)
 		}
-		return result, fmt.Errorf("%w: %w", errMessageNotSent, err)
+		return result, fmt.Errorf("switched, but message delivery is unconfirmed: %w. %s", err, hint)
 	}
+	result.MessageDelivery = "sent"
 	result.MessageSent = true
 	_, err := fmt.Fprintf(out, "sent message to %s\n", result.SessionID)
 	return result, err
