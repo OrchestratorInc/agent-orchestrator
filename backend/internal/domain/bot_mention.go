@@ -14,6 +14,9 @@ const (
 	BotMentionFailed  BotMentionState = "failed"
 )
 
+// BotMentionClientIDPrefix starts the client message id of a message the user shared from another orchestrator's chat.
+const BotMentionClientIDPrefix = "bot-mention:"
+
 // BotMention is one orchestrator mentioned in one message.
 type BotMention struct {
 	OriginSessionID SessionID

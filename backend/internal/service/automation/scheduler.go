@@ -129,7 +129,7 @@ func (s *Service) materializeDefinition(ctx context.Context, store schedulerStor
 		return err
 	}
 	runs := []domain.AutomationRun{{
-		ID: domain.AutomationRunID("automation-run-" + s.newID()), AutomationID: definition.ID,
+		ID: domain.AutomationRunID(domain.AutomationRunIDPrefix + s.newID()), AutomationID: definition.ID,
 		ScheduledFor: last, Status: domain.AutomationRunPending,
 		CreatedAt: now, UpdatedAt: now,
 	}}

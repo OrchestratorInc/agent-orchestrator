@@ -538,8 +538,15 @@ func (c *Controller) rejectSteerBeforeDispatch(
 func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (SteerResult, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	if c.goesFirst(ctx, msg) {
-		result, err := c.steerUserFirstLocked(ctx, msg)
+	var deliver func(context.Context, ports.ChatUserMessage) (SteerOrSendResult, error)
+	switch {
+	case c.goesFirst(ctx, msg):
+		deliver = c.steerUserFirstLocked
+	case domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) && c.putsUserFirst(ctx):
+		deliver = c.steerRelayedLocked
+	}
+	if deliver != nil {
+		result, err := deliver(ctx, msg)
 		if result.Steered {
 			return result.Steer, err
 		}
@@ -814,6 +821,8 @@ func (c *Controller) SteerOrSend(
 			turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
 			return SteerOrSendResult{Turn: turn}, err
 		}
+	} else if c.putsUserFirst(ctx) {
+		return c.steerRelayedLocked(ctx, msg)
 	}
 
 	if _, active := c.awaitAcknowledgedTurn(ctx); active {
