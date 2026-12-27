@@ -879,14 +879,23 @@ func TestGetAgentHooksReseedsAOManagedConfigWithoutAuth(t *testing.T) {
 // A key removed or replaced in the user's Kimi config must not live on in AO's
 // copy. A key entered only in AO's Kimi home is the user's and stays.
 func TestGetAgentHooksFollowsAPIKeyRemovedFromUserConfig(t *testing.T) {
-	const ownProvider = "\n[providers.own]\napi_key = \"ao-only-key\"\n"
+	const (
+		before = "[providers.moonshot]\napi_key = \"first-key\"\n[providers.other]\napi_key = \"other-key\"\n"
+		own    = "\n[providers.own]\napi_key = \"ao-only-key\"\n"
+	)
+	rotated := strings.Replace(before, "first-key", "second-key", 1)
 	for _, tt := range []struct {
-		name, addToCopy, after string
-		want, gone             []string
+		name, addToCopy string
+		after           []string
+		want, gone      []string
 	}{
-		{"removed", "", "# empty\n", nil, []string{"first-key", "[providers.moonshot]"}},
-		{"replaced", "", "[providers.moonshot]\napi_key = \"second-key\"\n", []string{"second-key"}, []string{"first-key"}},
-		{"own key kept", ownProvider, "", []string{"ao-only-key"}, []string{"first-key"}},
+		{"all removed", "", []string{"# empty\n"}, nil, []string{"first-key", "other-key", "[providers.moonshot]"}},
+		{"one removed", "", []string{"[providers.other]\napi_key = \"other-key\"\n"}, []string{"other-key"}, []string{"first-key", "[providers.moonshot]"}},
+		{"one replaced", "", []string{rotated}, []string{"second-key", "other-key"}, []string{"first-key"}},
+		{"added back", "", []string{"[providers.other]\napi_key = \"other-key\"\n", before}, []string{"first-key", "other-key"}, nil},
+		{"own key kept, all removed", own, []string{""}, []string{"ao-only-key"}, []string{"first-key", "other-key"}},
+		{"own key kept, one replaced", own, []string{rotated}, []string{"ao-only-key", "[providers.moonshot]\napi_key = \"second-key\"", "other-key"}, []string{"first-key"}},
+		{"own key kept, added back", own, []string{"", rotated}, []string{"ao-only-key", "[providers.moonshot]\napi_key = \"second-key\"", "other-key"}, []string{"first-key"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			userHome, aoHome := t.TempDir(), t.TempDir()
@@ -906,7 +915,7 @@ func TestGetAgentHooksFollowsAPIKeyRemovedFromUserConfig(t *testing.T) {
 				}
 				return string(data)
 			}
-			if err := os.WriteFile(source, []byte("[providers.moonshot]\napi_key = \"first-key\"\n"), 0o600); err != nil {
+			if err := os.WriteFile(source, []byte(before), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			first := run()
@@ -916,10 +925,13 @@ func TestGetAgentHooksFollowsAPIKeyRemovedFromUserConfig(t *testing.T) {
 			if err := os.WriteFile(target, []byte(first+tt.addToCopy), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(source, []byte(tt.after), 0o600); err != nil {
-				t.Fatal(err)
+			var got string
+			for _, after := range tt.after {
+				if err := os.WriteFile(source, []byte(after), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				got = run()
 			}
-			got := run()
 			for _, want := range append(tt.want, "ao hooks kimi session-start") {
 				if !strings.Contains(got, want) {
 					t.Fatalf("config is missing %q:\n%s", want, got)
