@@ -18,6 +18,8 @@ func TestSavedKeyIsUsedOnlyWithoutACredentialOfTheUsersOwn(t *testing.T) {
 	}{
 		{name: "fresh profile", key: "test-secret", want: true},
 		{name: "signed out", key: "test-secret", config: "defaultModel: minimax/MiniMax-M4\nminimaxModelSource: token_plan\nminimax_api: {}\nprovider:\n  minimax: {}\n", state: `{"status":"anonymous"}`, want: true},
+		{name: "own address", key: "test-secret", config: "minimax_api:\n  baseURL: https://gateway.invalid\n", want: true},
+		{name: "empty config", key: "test-secret", config: "null\n", want: true},
 		{name: "no key"},
 		{name: "account", key: "test-secret", state: `{"status":"authenticated"}`},
 		{name: "login in flight", key: "test-secret", state: `{"status":"authorizing"}`},
@@ -64,6 +66,9 @@ func TestSavedKeyIsUsedOnlyWithoutACredentialOfTheUsersOwn(t *testing.T) {
 			config, raw := launch(tc.key)
 			if got := strings.Contains(raw, "${MINIMAX_API_KEY}") && config["minimaxModelSource"] == "minimax_api_key"; got != tc.want {
 				t.Fatalf("saved key used = %v, want %v:\n%s", got, tc.want, raw)
+			}
+			if strings.Contains(raw, "gateway.invalid") != strings.Contains(tc.config, "gateway.invalid") {
+				t.Fatalf("the user's address was lost:\n%s", raw)
 			}
 			if strings.Contains(raw, "test-secret") {
 				t.Fatalf("private config holds the key:\n%s", raw)

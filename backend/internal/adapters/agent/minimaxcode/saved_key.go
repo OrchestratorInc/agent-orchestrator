@@ -58,11 +58,19 @@ func SavedKeyConfig(env map[string]string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	config := map[string]any{}
+	var config map[string]any
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return nil, false, errors.New("MiniMax provider config is not valid YAML")
 	}
-	config["minimax_api"] = map[string]any{"apiKey": "${" + savedKeyEnv + "}"}
+	if config == nil {
+		config = map[string]any{}
+	}
+	api, _ := config["minimax_api"].(map[string]any)
+	if api == nil {
+		api = map[string]any{}
+	}
+	api["apiKey"] = "${" + savedKeyEnv + "}"
+	config["minimax_api"] = api
 	config["minimaxModelSource"] = "minimax_api_key"
 	data, err = yaml.Marshal(config)
 	return data, err == nil, err
