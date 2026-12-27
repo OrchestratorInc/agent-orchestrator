@@ -320,10 +320,10 @@ describe("BillingSection", () => {
 		const enterpriseCloud = within(card("enterprise")).getByRole("list", { name: "Cloud agents" });
 		expect(within(enterpriseCloud).getByText("Unlimited simultaneous cloud agents")).toBeInTheDocument();
 		expect(within(card("enterprise")).getByText("Collaborate on cloud agents")).toBeInTheDocument();
-		// Bring-your-own Coder is a Pro feature.
-		expect(within(card("pro")).getByText("Bring your own Coder deployment")).toBeInTheDocument();
+		// Every paid plan has bring-your-own Coder.
+		expect(within(card("starter")).getByText("Bring your own Coder deployment")).toBeInTheDocument();
+		expect(within(card("free")).queryByText("Bring your own Coder deployment")).not.toBeInTheDocument();
 		expect(within(card("enterprise")).queryByText("Bring your own Coder deployment")).not.toBeInTheDocument();
-		expect(within(card("starter")).queryByText(/Coder/)).not.toBeInTheDocument();
 		expect(within(card("pro")).getByText("Everything in Starter")).toBeInTheDocument();
 		expect(within(card("pro")).queryByText("Agents keep working when your computer sleeps")).not.toBeInTheDocument();
 		const enterprise = card("enterprise");
@@ -723,7 +723,7 @@ describe("BillingSection yearly billing", () => {
 			await screen.findByText("Sign in to Orchestrator Cloud to manage billing.");
 			expect(screen.getAllByTestId("plan-card").map((element) => element.dataset.plan)).toEqual(["free", "starter", "pro", "enterprise"]);
 			expect(within(card("starter")).getByText("Agents keep working when your computer sleeps")).toBeInTheDocument();
-			expect(within(card("pro")).getByText("Bring your own Coder deployment")).toBeInTheDocument();
+			expect(within(card("starter")).getByText("Bring your own Coder deployment")).toBeInTheDocument();
 			expect(within(card("starter")).getByText("—")).toBeInTheDocument();
 			expect(screen.queryByText("Loading billing")).not.toBeInTheDocument();
 			fireEvent.click(screen.getByRole("button", { name: "Sign in" }));

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -195,6 +196,10 @@ func TestTaskNamingAfterLatePreparedWorkspace(t *testing.T) {
 }
 
 func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
+	con, lpt0 := "con", "lpt0"
+	if runtime.GOOS == "windows" {
+		con, lpt0 = "con-task", "lpt0-task"
+	}
 	for _, tt := range []struct {
 		name      string
 		result    string
@@ -205,6 +210,8 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 	}{
 		{name: "token label is not the task", err: errors.New("offline"), prompt: "[via api-bot] Fix login redirect"},
 		{name: "generated slug keeps explicit title", result: `{"title":"Replace this title","slug":"login-redirect"}`, slug: "login-redirect", keepTitle: true},
+		{name: "reserved generated slug", result: `{"slug":"CON"}`, slug: con},
+		{name: "reserved fallback slug", err: errors.New("offline"), prompt: "lpt0", slug: lpt0},
 		{name: "provider error", err: errors.New("offline")},
 		{name: "malformed response", result: "Here is a title"},
 		{name: "unusable response", result: `{"title":"...","slug":"你好"}`},

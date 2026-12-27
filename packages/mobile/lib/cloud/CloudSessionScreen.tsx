@@ -1,5 +1,6 @@
 import { Stack, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight, useIsFocused } from "expo-router/react-navigation";
+import * as Crypto from "expo-crypto";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
@@ -11,6 +12,7 @@ import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { SwitchModelSourceContext, type SwitchModelSource } from "../chat/ProviderSwitchMarker";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { TurnRecoveryContext, type TurnRecovery } from "../chat/UsageLimitNotice";
+import { useTurnsAgain, type TurnsAgain } from "../chat/turnRetry";
 import { usageLimitedTurn } from "../chat/usageLimit";
 import { composerOpening } from "../chat/composerOpening";
 import { useCardGlide } from "../chat/cardGlide";
@@ -24,7 +26,7 @@ import { MessageFileSourceContext } from "../chat/messageFiles";
 import { questionInChat } from "../chat/orchestratorQuestion";
 import { requestDockModel } from "../chat/requestDockModel";
 import { SessionStartupStatus } from "../chat/SessionStartup";
-import { sendWaitsInQueue, type ChatConfigOption, type ChatImage, type ChatResource, type InputResponse, type MessageFile, type TurnSettings } from "../chat/types";
+import { sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatResource, type InputResponse, type MessageFile, type TurnSettings } from "../chat/types";
 import { newestSequence, OPTIMISTIC_SETTLED_MS, type SendAnchor } from "../chat/timelineScroll";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { cloudFilesBackend } from "../files/cloudBackend";
@@ -85,7 +87,13 @@ import { cloudChatStageTitle, cloudLifecycleStage } from "./lifecycle";
 import { CLOUD_HOST_ID, cloudOrchestratorIdentity, cloudSessionRow } from "./mapping";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { useOrchestratorSetup } from "../chat/useOrchestratorSetup";
+import type { MessageSource } from "../chat/messageFinder";
+import { MessageActionsContext, useMessageActions, useSwipeToReply } from "../chat/messageActions";
+import { useReadingVisit } from "../chat/newMessages";
+import { useOnScreen } from "../chat/useChatViewLease";
+import { useForeground } from "../useForeground";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
+import type { ResponseQuoteRequest } from "../chat/responseQuotes";
 import { useExperiment } from "../experiments/store";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { markCloudRepliesRead } from "../orchestrator/unreadReplies";
@@ -147,6 +155,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const router = useRouter();
 	const openPage = useOpenPage();
 	const focused = useIsFocused();
+	const onScreen = useOnScreen();
+	const foreground = useForeground();
 	const cloud = useCloud();
 	const getAppState = useAppSnapshot();
 	const { client, org, status, sessions, projects } = cloud;
@@ -320,6 +330,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
 	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;
+	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground && current === "chat", snapshot?.latestSequence);
 	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
@@ -369,18 +380,6 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const interfaceSwitch = useInterfaceTransitionWith(interfaceBackend, sessionId, readSwitchedSession);
 	// The turn its agent's own usage limit holds: Resume runs it now, auto-resume at the reset.
 	const heldLimit = Boolean(session?.agentUsageLimit) && !readOnly && !terminated;
-	const turnRecovery = useMemo<TurnRecovery | null>(() => heldLimit && orgId && snapshot ? {
-		limitedTurnId: usageLimitedTurn(snapshot)?.id,
-		resume: async (turnId) => {
-			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
-			await readSwitchedSession();
-		},
-		setAutoResume: async (turnId, enabled) => {
-			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
-			await readSwitchedSession();
-		},
-		accountLabel: () => undefined,
-	} : null, [client, heldLimit, orgId, readSwitchedSession, sessionId, snapshot]);
 	const switchTarget = tui ? "tui" as const : "chat" as const;
 	const switchTo = tui ? "chat" as const : "tui" as const;
 	// The same route switches the session's agent (a transition naming a
@@ -544,7 +543,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		? (file: MessageFile) => cloudAttachmentUri(client, orgId, sessionId, file)
 		: null, [client, orgId, sessionId]);
 	const { send: sendMessage, steer: steerTurn } = conversation;
-	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[]) => {
+	const sendUntracked = useCallback(async (text: string, images?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => {
 		const sources = composerUploadSources(images, resources, cloudUploadDeps.readBytes);
 		if (sources.length && (!attachmentLimit || !orgId)) throw new AoError("CLOUD_ATTACHMENTS_UNAVAILABLE", "This organization's plan doesn't take attachments.");
 		if (sources.length > MAX_CLOUD_ATTACHMENTS) throw new AoError("CLOUD_ATTACHMENTS_TOO_MANY", `A message can carry up to ${MAX_CLOUD_ATTACHMENTS} files.`);
@@ -558,7 +557,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		// before the switched session is read, is the new agent's too.
 		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning) || Boolean(switchedTo);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
-		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
+		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), ...(excerpts?.[0] ? { excerpt: excerpts[0] } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch, switchedTo]);
@@ -578,8 +577,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const hasFace = Boolean(orchestratorFace);
 	const sendFromComposer = useCallback(async (...args: Parameters<typeof send>) => {
 		if (!hasFace || !snapshot) return send(...args);
-		const [text, images, resources] = args;
-		const shown = !images?.length && !resources?.length && !sendWaitsInQueue(snapshot) ? text : undefined;
+		const [text, images, resources, excerpts] = args;
+		const shown = !images?.length && !resources?.length && !excerpts?.length && !sendWaitsInQueue(snapshot) ? text : undefined;
 		const at = Date.now();
 		const change = (next: (anchor: SendAnchor) => SendAnchor | undefined) => setSendAnchor((anchor) => anchor?.at === at ? next(anchor) : anchor);
 		setSendAnchor({ conversationId: snapshot.conversationId, after: newestSequence(snapshot.items), at, kind: "send", text: shown, closesKeyboard: sendClosesKeyboard.current });
@@ -592,7 +591,58 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 			throw error;
 		}
 	}, [hasFace, send, snapshot]);
+	const canAnswer = hasFace && Boolean(snapshot) && !terminated && !readOnly && !tui && !lease.locked && !mobileInterfaceTransitionIsBusy(transition);
+	const reactTo = useCallback(async (emoji: string, excerpt: ChatExcerpt) => {
+		try {
+			const afterSwitch = Boolean(agentSwitchRunning) || Boolean(switchedTo);
+			await trackMessageSent("chat", () => sendMessage(emoji, [], { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}), excerpt }));
+			leaseRef.current.sent();
+		} catch (error) {
+			if (!isAbortError(error)) Alert.alert("Couldn't react", cloudErrorMessage(error));
+			throw error;
+		}
+	}, [agentSwitchRunning, sendMessage, switchedTo]);
+	const [quoteRequest, setQuoteRequest] = useState<ResponseQuoteRequest>();
+	const requestSequence = useRef<number | undefined>(undefined);
+	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => {
+		setDismissedRequest(requestSequence.current);
+		setQuoteRequest({ id: source.id!, text, source, composerKey: sessionId });
+	}, [sessionId]);
+	const quoteHandled = useCallback((id: string) => setQuoteRequest((current) => current?.id === id ? undefined : current), []);
+	const messageActions = useMessageActions({ on: hasFace, items: snapshot?.items, storageKey: `cloud.${sessionId}`, newId: Crypto.randomUUID, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
+	useSwipeToReply(canAnswer);
+	const showMessage = useCallback((source: MessageSource) => messageActions?.finder.show?.(source), [messageActions?.finder]);
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
+	// A picked agent takes the next message, so a Continue to the running one would be left waiting.
+	const again = useTurnsAgain(snapshot, queuedActions.retry || queuedActions.continue);
+	const turnsAgain = useMemo<TurnsAgain>(() => ({
+		retryable: queuedActions.retry ? again.retryable : new Set(),
+		...(queuedActions.continue && !pendingSwitch ? { continuableId: again.continuableId } : {}),
+	}), [again, pendingSwitch, queuedActions.continue, queuedActions.retry]);
+	const againRef = useRef(conversation);
+	againRef.current = conversation;
+	const limitedTurnId = heldLimit && snapshot ? usageLimitedTurn(snapshot)?.id : undefined;
+	const turnRecovery = useMemo<TurnRecovery | null>(() => orgId ? {
+		limitedTurnId,
+		resume: async (turnId) => {
+			await client.resumeAgentUsageLimit(orgId, sessionId, turnId);
+			await readSwitchedSession();
+		},
+		setAutoResume: async (turnId, enabled) => {
+			await client.setAgentUsageLimitAutoResume(orgId, sessionId, turnId, enabled);
+			await readSwitchedSession();
+		},
+		again: turnsAgain,
+		retry: async (turnId) => {
+			await againRef.current.retryTurn(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		},
+		continueTurn: async (turnId) => {
+			await againRef.current.continueTurn(turnId, leaseGrant(leaseRef.current));
+			leaseRef.current.sent();
+		},
+		accountLabel: () => undefined,
+	} : null, [client, limitedTurnId, orgId, readSwitchedSession, sessionId, turnsAgain]);
 	const { promoteQueuedTurn: steerQueued, cancelQueuedTurn: deleteQueued } = conversation;
 	const promoteQueuedTurn = useCallback(async (turnId: string) => {
 		try {
@@ -663,6 +713,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	// The blocking request takes the composer's place until it is answered.
 	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace));
 	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
+	requestSequence.current = request?.sequence;
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
 	const answeredBelow = request && !requestDismissed && request.canAnswerInline ? request.sequence : undefined;
 	const cardShowing = Boolean(request && !requestDismissed);
@@ -1106,9 +1157,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
 							<TurnRecoveryContext.Provider value={turnRecovery}>
+							<MessageActionsContext.Provider value={messageActions}>
 							<CloudChatScope value>
 							<ChatTimeline
 								snapshot={shownSnapshot ?? snapshot}
+								visit={visit}
 								loadingOlder={conversation.loadingOlder}
 								olderError={conversation.olderError}
 								onLoadOlder={conversation.loadOlder}
@@ -1134,6 +1187,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 								jumpHidden={composerOpen}
 							/>
 							</CloudChatScope>
+							</MessageActionsContext.Provider>
 							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
@@ -1192,6 +1246,9 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					presence={presence}
 					onDraftChange={lease.noteDraft}
 					onSendStart={noteSendStart}
+					quoteRequest={quoteRequest?.composerKey === sessionId ? quoteRequest : undefined}
+					onQuoteHandled={quoteHandled}
+					onShowMessage={showMessage}
 					// Held while the switch stops this interface: the next one takes the message.
 					pending={conversation.sending || mobileInterfaceTransitionIsBusy(transition)}
 					interrupting={conversation.stopping}

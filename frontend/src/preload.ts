@@ -1,3 +1,4 @@
+import type { WrappedStats } from "./shared/wrapped";
 import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
 import type { TriageResult } from "./main/triage-launch";
 import type { VaultListResult } from "./main/browser-vault-ipc";
@@ -331,6 +332,9 @@ const sideBySide = (() => {
 })();
 
 const api = {
+	wrapped: {
+		stats: () => ipcRenderer.invoke("wrapped:stats") as Promise<WrappedStats | null>,
+	},
 	triage: {
 		launch: () => ipcRenderer.invoke("triage.launch") as Promise<TriageResult>,
 	},
@@ -1251,7 +1255,7 @@ const api = {
 		// The name this machine is listed under on the account's other devices.
 		computerName: () => ipcRenderer.invoke("remotes:computerName") as Promise<string>,
 		setLend: (hostId: string, kind: "browser" | "screen", on: boolean) => ipcRenderer.invoke("remotes:setLend", hostId, kind, on) as Promise<void>,
-		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean }) =>
+		startMove: (hostId: string, sessionId: string, input: { projectId: string; transferId?: string; stopTurn?: boolean; afterTurn?: boolean }) =>
 			ipcRenderer.invoke("remotes:startMove", hostId, sessionId, input) as Promise<{ ok: boolean; status: number; body: unknown }>,
 		onLendChanged: (listener: () => void) => {
 			const handler = () => listener();
