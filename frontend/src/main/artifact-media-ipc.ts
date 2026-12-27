@@ -26,6 +26,8 @@ export type ArtifactMediaIpcDeps = {
 	isTrustedSender: (sender: WebContents) => boolean;
 	/** The API bases session files are read from: the local daemon's and each connected host's proxy. */
 	apiBases: () => string[];
+	/** The configured control plane, the only server Cloud files are read from. */
+	cloudControlPlaneUrl: () => Promise<string | null>;
 	/** The Origin the daemon and the host proxies accept. */
 	rendererOrigin: () => string;
 	/** Marks a saved file as downloaded; markDownloaded unless a test replaces it. */
@@ -51,13 +53,13 @@ export function isSessionFileUrl(url: string, apiBases: readonly string[]): bool
 type OpenArtifact = (signal: AbortSignal) => Promise<Response>;
 
 /** How to request url, or undefined when it is not an artifact this app may save. */
-function artifactOpener(session: Pick<Session, "fetch">, url: string, deps: Pick<ArtifactMediaIpcDeps, "apiBases" | "rendererOrigin">): OpenArtifact | undefined {
+function artifactOpener(session: Pick<Session, "fetch">, url: string, deps: Pick<ArtifactMediaIpcDeps, "apiBases" | "rendererOrigin">, controlPlaneUrl: string | null): OpenArtifact | undefined {
 	const request = (signal: AbortSignal, init: RequestInit = {}) => (target: string) => fetchWithIdleTimeout(
 		(source, options) => session.fetch(source, { ...options, signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal }),
 		target,
 		{ ...init, cache: "no-store" },
 	);
-	if (isCloudArtifactUrl(url)) return (signal) => requestCloudArtifact(request(signal), url);
+	if (controlPlaneUrl && isCloudArtifactUrl(url) && new URL(url).origin === URL.parse(controlPlaneUrl)?.origin) return (signal) => requestCloudArtifact(request(signal), url);
 	if (!isSessionFileUrl(url, deps.apiBases())) return undefined;
 	return async (signal) => {
 		const response = await request(signal, { headers: { Origin: deps.rendererOrigin() }, redirect: "error", credentials: "omit" })(url);
@@ -105,7 +107,7 @@ export function registerArtifactMediaIpc(deps: ArtifactMediaIpcDeps): () => void
 	/** True once saved, false when the person cancels, null for a URL this does not read. */
 	deps.ipcMain.handle("artifactMedia:save", async (event, input: { url: string; name: string }): Promise<boolean | null> => {
 		if (!deps.isTrustedSender(event.sender)) throw new Error("Untrusted artifact save request.");
-		const open = artifactOpener(event.sender.session, String(input.url), deps);
+		const open = artifactOpener(event.sender.session, String(input.url), deps, await deps.cloudControlPlaneUrl());
 		if (!open) return null;
 		// Asked once before the dialog, so an expired link or a missing file is said first.
 		await withArtifact(open, quitting.signal, () => undefined);

@@ -4837,6 +4837,7 @@ app.once("will-quit", registerArtifactMediaIpc({
 		...(daemonStatus.state === "ready" && daemonStatus.port ? [`http://127.0.0.1:${daemonStatus.port}`] : []),
 		...remoteRegistry.apiBases(),
 	],
+	cloudControlPlaneUrl: () => cloudControlPlaneUrl(),
 	rendererOrigin: () => rendererOriginOf(rendererUrl()),
 }));
 const artifactSnapshotRenderer = createArtifactSnapshotRenderer({

@@ -28,6 +28,7 @@ function setup({ canceled = false, trusted = true, respond }: { canceled?: boole
 		appName: "Orchestrator",
 		isTrustedSender: () => trusted,
 		apiBases: () => [DAEMON, HOST],
+		cloudControlPlaneUrl: async () => "https://cloud.example/",
 		rendererOrigin: () => "app://renderer",
 		markDownloaded,
 	});
@@ -91,12 +92,19 @@ describe("artifactMedia:save", () => {
 		expect(await readdir(dir)).toEqual([]);
 	});
 
-	it("reads nothing for a URL that is not an artifact, or for another page", async () => {
-		const other = setup({ respond: () => new Response("x") });
-		await expect(other.save("https://example.com/demo.mp4")).resolves.toBeNull();
+	it.each([
+		"https://example.com/demo.mp4",
+		"https://other.example/api/cloud/v1/artifact-files/access/demo.mp4",
+		"http://cloud.example/api/cloud/v1/artifact-files/access/demo.mp4",
+	])("reads nothing from %s", async (url) => {
+		const { fetch, save } = setup({ respond: () => new Response("x") });
+		await expect(save(url)).resolves.toBeNull();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("reads nothing for another page", async () => {
 		const untrusted = setup({ trusted: false, respond: () => new Response("x") });
 		await expect(untrusted.save()).rejects.toThrow("Untrusted");
-		expect(other.fetch).not.toHaveBeenCalled();
 		expect(untrusted.fetch).not.toHaveBeenCalled();
 	});
 });
