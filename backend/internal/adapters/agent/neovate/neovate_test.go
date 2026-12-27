@@ -444,3 +444,27 @@ func TestLaunchStartsNodeInsteadOfTheWindowsShim(t *testing.T) {
 		t.Fatalf("command = %q, %v", cmd, err)
 	}
 }
+
+func TestOnlyALiveApprovalPromptReadsAsBlocked(t *testing.T) {
+	composer := "\n\n" + strings.Repeat("─", 40) + "\n>  \n" + strings.Repeat("─", 40) + "\n  [openai/gpt-4.1] | project-1 | 0.0K | 100%\n"
+	bash := "Bash command\n  rm -rf build\n\nDo you want to proceed?\n\n> 1. Yes\n  2. Yes, and don't ask again for bash commands in\n    /tmp/x\n  3. Type here to tell neovate what to do differently\n\nEsc to exit\n"
+	write := "Create file proof.txt\n hello\n\nDo you want to create proof.txt?\n\n  1. Yes\n> 2. Yes, allow all edits during this session\n  3. Type here to tell neovate what to do differently\n\nEsc to exit\n"
+	busy := "Processing... (Esc to cancel, ↓ 27 tokens)"
+	for name, tc := range map[string]struct {
+		screen string
+		want   domain.ActivityState
+	}{
+		"bash prompt":                {bash, domain.ActivityBlocked},
+		"write prompt":               {write, domain.ActivityBlocked},
+		"quoted prompt":              {bash + composer, ""},
+		"other dialog":               {"Select a session\n\n> 1. Yes\n  2. No\n\nEsc to exit\n", ""},
+		"running after approval":     {"bash(sleep 45)\n\n" + busy + composer, domain.ActivityActive},
+		"busy text higher in a turn": {busy + "\nThat line is what Neovate prints." + composer, ""},
+		"idle composer":              {"neovate\ndone" + composer, ""},
+	} {
+		got, ok := (&Plugin{}).DetectTerminalActivity(tc.screen)
+		if got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: got %q %v, want %q", name, got, ok, tc.want)
+		}
+	}
+}
