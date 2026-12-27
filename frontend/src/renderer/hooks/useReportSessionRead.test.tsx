@@ -1,15 +1,17 @@
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CloudCpError } from "../lib/cloud-cp/errors";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
-import { useReportSessionRead } from "./useReportSessionRead";
+import { useReportCloudSessionRead, useReportSessionRead } from "./useReportSessionRead";
 
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-const { localPost, remotePost, bridge } = vi.hoisted(() => {
+const { localPost, remotePost, bridge, cloud } = vi.hoisted(() => {
 	const listeners = new Set<(attended: boolean) => void>();
 	return {
+		cloud: { client: { markSessionRead: vi.fn(async (_org: string, _id: string, readAt: string) => ({ readAt })) }, ready: true },
 		localPost: vi.fn(async () => ({ response: new Response(null, { status: 200 }) })),
 		remotePost: vi.fn(async () => ({ response: new Response(null, { status: 200 }) })),
 		bridge: {
@@ -23,6 +25,7 @@ const { localPost, remotePost, bridge } = vi.hoisted(() => {
 	};
 });
 
+vi.mock("./useCloudCp", () => ({ useCloudCp: () => cloud }));
 vi.mock("../lib/api-client", () => ({ apiClient: { POST: localPost } }));
 vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ POST: remotePost }) }));
 vi.mock("../lib/bridge", () => ({
@@ -152,6 +155,52 @@ describe("useReportSessionRead", () => {
 			expect(remotePost).toHaveBeenCalledTimes(3);
 			await act(() => vi.advanceTimersByTimeAsync(60_000));
 			expect(remotePost).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("useReportCloudSessionRead", () => {
+	const session = (over: Partial<WorkspaceSession> = {}) => ({ id: "c1", cloud: { orgId: "org" }, ...over }) as WorkspaceSession;
+	const reply = Date.parse("2026-12-15T10:00:00Z");
+	beforeEach(() => {
+		cloud.client.markSessionRead.mockClear();
+		bridge.attended = true;
+	});
+
+	it("tells Cloud each newer reply once, and nothing already read on another device", async () => {
+		const { rerender } = renderHook(({ home, times }) => useReportCloudSessionRead(home, times), { initialProps: { home: session({ readAt: "2026-12-15T10:00:00Z" }), times: [reply] } });
+		await settle();
+		expect(cloud.client.markSessionRead).not.toHaveBeenCalled();
+		rerender({ home: session({ readAt: "2026-12-15T10:00:00Z" }), times: [reply, reply + 1000] });
+		rerender({ home: session({ readAt: "2026-12-15T10:00:00Z" }), times: [reply, reply + 1000] });
+		expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(1);
+		expect(cloud.client.markSessionRead).toHaveBeenCalledWith("org", "c1", "2026-12-15T10:00:01.000Z");
+	});
+
+	it("marks nothing while the window is not in front, or for a chat shared by another organization", async () => {
+		bridge.attended = false;
+		renderHook(() => useReportCloudSessionRead(session(), [reply]));
+		await settle();
+		bridge.attended = true;
+		renderHook(() => useReportCloudSessionRead(session({ cloud: { orgId: "org", shared: true } } as Partial<WorkspaceSession>), [reply]));
+		await settle();
+		expect(cloud.client.markSessionRead).not.toHaveBeenCalled();
+	});
+
+	it("tries a failed read again, but not on a Cloud without the route", async () => {
+		vi.useFakeTimers();
+		try {
+			cloud.client.markSessionRead
+				.mockRejectedValueOnce(new CloudCpError("busy", { status: 503 }))
+				.mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
+			renderHook(() => useReportCloudSessionRead(session(), [reply]));
+			await settle();
+			await act(() => vi.advanceTimersByTimeAsync(10_000));
+			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
+			await act(() => vi.advanceTimersByTimeAsync(60_000));
+			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
 		} finally {
 			vi.useRealTimers();
 		}

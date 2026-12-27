@@ -199,6 +199,7 @@ import type { CloudCpCreditLedger,
 	CloudCpSessionMoveCancelled,
 	CloudCpSessionStartResponse,
 	CloudCpSessionPinResponse,
+	CloudCpSessionReadResponse,
 	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
 	CloudCpRenderAccessResponse,
@@ -407,6 +408,8 @@ export interface CloudCpClient {
 	deleteSessionFolder(orgId: string, projectId: string, folderId: string): Promise<void>;
 	/** File sessions in a folder, or with null take them out of theirs. */
 	assignSessionFolder(orgId: string, projectId: string, folderId: string | null, sessionIds: string[]): Promise<void>;
+	/** Record how far the caller read a session's chat, for all their devices. */
+	markSessionRead(orgId: string, sessionId: string, upTo: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionReadResponse>;
 	/** Stop or turn back on the run of a turn its agent's usage limit holds, at the reset. */
 	setSessionAgentUsageLimitAutoResume(orgId: string, sessionId: string, turnId: string, enabled: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentUsageLimitResponse>;
 	/** Run a turn its agent's usage limit holds again now, ahead of the queue. */
@@ -1526,6 +1529,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/${seg(folderId)}`),
 		assignSessionFolder: (orgId, projectId, folderId, sessionIds) =>
 			requestVoid("POST", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/session-folders/assign`, { body: { ...(folderId ? { folderId } : {}), sessionIds } }),
+		markSessionRead: (orgId, sessionId, upTo, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/read`, { body: { upTo }, signal: o?.signal }),
 		setSessionAgentUsageLimitAutoResume: (orgId, sessionId, turnId, enabled, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/auto-resume`, { body: { turnId, enabled }, signal: o?.signal }),
 		resumeSessionAgentUsageLimit: (orgId, sessionId, turnId, o) =>

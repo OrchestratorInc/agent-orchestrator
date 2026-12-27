@@ -98,7 +98,9 @@ import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import type { ResponseQuoteRequest } from "../chat/responseQuotes";
 import { useExperiment } from "../experiments/store";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
-import { markCloudRepliesRead } from "../orchestrator/unreadReplies";
+import { newestReplyAt } from "../orchestrator/latestMessage";
+import { markCloudRepliesRead, readUntilOf } from "../orchestrator/unreadReplies";
+import { useMarkChatRead } from "../chat/useMarkChatRead";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
@@ -337,11 +339,23 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		settingUp,
 	}), [bots, faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
-	// Cloud keeps no read mark: this phone remembers what it showed, for the unread count.
+	// This phone remembers what it showed, so its own count clears at once.
 	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;
 	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground && current === "chat", snapshot?.latestSequence);
 	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
+	// Cloud keeps the mark for the person's other devices.
+	const newestReply = useMemo(() => (orchestratorFace && snapshot ? newestReplyAt(snapshot) : undefined), [orchestratorFace, snapshot]);
+	const reportRead = useCallback(async (id: string, upTo: string) => {
+		if (!ownOrgId) return;
+		// An older control plane has no read marks: nothing to try again.
+		await client.markSessionRead(ownOrgId, id, upTo).catch((error: unknown) => { if (!(error instanceof CloudError && error.status === 404)) throw error; });
+	}, [client, ownOrgId]);
+	useMarkChatRead(
+		onScreen && foreground && current === "chat",
+		ownOrgId && session && newestReply ? { id: session.id, unread: Date.parse(newestReply) > readUntilOf(session.readAt), replyAt: newestReply } : undefined,
+		reportRead,
+	);
 	const title = orchestratorFace?.name || session?.displayName?.trim() || (session?.kind === "orchestrator" ? "Orchestrator" : cloudAgentLabel(harness));
 	const headerState = snapshot?.controller.state ?? (terminated ? "stopped" : undefined);
 	// Whether this view has seen the agent connected or working: after that, the
