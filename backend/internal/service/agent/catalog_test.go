@@ -107,8 +107,13 @@ type fakeModelCache struct {
 }
 
 type fakeSessionUsageLookup struct {
+	usage   map[domain.AgentHarness]domain.HarnessSessionUsage
 	records []domain.SessionRecord
 	err     error
+}
+
+func (f fakeSessionUsageLookup) ListHarnessSessionUsage(context.Context, []domain.AgentHarness) (map[domain.AgentHarness]domain.HarnessSessionUsage, error) {
+	return f.usage, f.err
 }
 
 func (f fakeSessionUsageLookup) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
@@ -1571,10 +1576,9 @@ func TestListRanksAgentsByRetainedSessionUsage(t *testing.T) {
 		harnessAgent("codex", "Codex", nil),
 		harnessAgent("goose", "Goose", nil),
 	})
-	svc.sessions = fakeSessionUsageLookup{records: []domain.SessionRecord{
-		{Harness: domain.AgentHarness("claude-code"), CreatedAt: newer},
-		{Harness: domain.AgentHarness("codex"), CreatedAt: older},
-		{Harness: domain.AgentHarness("codex"), CreatedAt: newer},
+	svc.sessions = fakeSessionUsageLookup{usage: map[domain.AgentHarness]domain.HarnessSessionUsage{
+		domain.HarnessClaudeCode: {Count: 1, LastUsedAt: newer},
+		domain.HarnessCodex:      {Count: 2, LastUsedAt: newer},
 	}}
 
 	got, err := svc.List(context.Background())
@@ -3075,6 +3079,10 @@ func TestWarmModelCatalogsStartsAsynchronously(t *testing.T) {
 
 // Catalog browsing must not wait on recency hints used only by task pickers.
 type forbiddenCatalogSessionLookup struct{}
+
+func (forbiddenCatalogSessionLookup) ListHarnessSessionUsage(context.Context, []domain.AgentHarness) (map[domain.AgentHarness]domain.HarnessSessionUsage, error) {
+	panic("catalog-only read queried session usage")
+}
 
 func (forbiddenCatalogSessionLookup) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
 	panic("catalog-only read scanned session history")

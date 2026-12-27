@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { cloudArtifactAccessQueryKey, cloudArtifactFileUrl, useCloudArtifactAccess } from "../hooks/useCloudArtifacts";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { artifactContentUrl } from "../lib/artifact-content-url";
+import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
+import { invalidatePaints, readPaint, refreshPaint, subscribePaint } from "../lib/chat-artifact-paints";
 import { useTranslation } from "react-i18next";
 import { ARTIFACT_SNAPSHOT_RETRY_MS, type ArtifactSnapshotJob, type ArtifactSnapshotSize, artifactSnapshotDimensions, artifactSnapshotUrl, isAccountBoundSnapshot } from "../../shared/artifact-snapshot";
 import {
@@ -192,13 +198,94 @@ function ArtifactIconPlaceholder({ row }: { row: ArtifactRow }) {
 	);
 }
 
-/**
- * A chat turn's or the Summary's 5:4 artifact tile. A local HTML page shows its shared 5:4
- * snapshot, so every tile of it shows one picture and at most one runs the page; every other
- * kind, and a Cloud or another host's page, draws live as before.
- */
-export function ArtifactTileThumbnail({ row, previewLive = true }: { row: ArtifactRow; previewLive?: boolean }) {
+export function ArtifactTileThumbnail({ row, previewLive = true, chat }: { row: ArtifactRow; previewLive?: boolean; chat?: boolean }) {
+	if (chat && previewLive && typeof aoBridge.artifactSnapshot?.paint === "function") return <ChatThumbnail row={row} />;
 	const local = !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST);
 	if (row.kind === "html" && local) return <ArtifactSnapshotThumbnail previewLive={previewLive} row={row} size="5:4" />;
 	return <ArtifactThumbnail pageHeight={artifactSnapshotDimensions({ size: "5:4" }).pageHeight} previewLive={previewLive} row={row} />;
+}
+
+const tileSize = artifactSnapshotDimensions({ size: "5:4" });
+
+function ChatThumbnail({ row }: { row: ArtifactRow }) {
+	const appearance = useSyncExternalStore(subscribeToSnapshotTheme, snapshotThemeKey);
+	const job = artifactSnapshotJob(row, appearance, "5:4");
+	const bound = isAccountBoundSnapshot(job);
+	const { baseUrl, userId, ready } = useCloudCp(bound);
+	const client = useQueryClient();
+	const access = useCloudArtifactAccess({ id: row.sessionId, cloud: row.cloud }, Boolean(row.cloud));
+	const grant = row.cloud ? client.getQueryData<{ expiresAt: number }>(cloudArtifactAccessQueryKey(baseUrl, row.cloud.orgId, row.sessionId)) : undefined;
+	const expiresAt = row.cloud ? grant?.expiresAt ?? 0 : Infinity;
+	const status = (access.error as { status?: number } | null)?.status;
+	const denied = Boolean(row.cloud) && (status === 401 || status === 403 || status === 404 || status === 410);
+	const signedOut = bound && (!ready || !userId);
+	const enabled = !signedOut && (!row.cloud || Boolean(access.data && !denied && expiresAt > Date.now()));
+	const key = JSON.stringify([
+		artifactSnapshotUrl(job), row.id, row.sha256, row.kind, row.rawUrl, row.inlineUrl, row.previewUrl,
+		bound && userId, bound && baseUrl, row.cloud?.shared, row.cloud?.sharedVia,
+	]);
+	const subscribe = useCallback((listener: () => void) => subscribePaint(key, listener), [key]);
+	const paint = useSyncExternalStore(subscribe, () => enabled ? readPaint(key) : undefined);
+	const image = paint === "denied" ? undefined : paint;
+	const localPage = !bound && row.kind === "html";
+	const live = useLiveLease(liveKey(job), localPage && !paint);
+	const container = useRef<HTMLSpanElement>(null);
+	const canvas = useRef<HTMLCanvasElement>(null);
+	useLayoutEffect(() => {
+		if (image) canvas.current?.getContext("2d")?.drawImage(image, 0, 0);
+	}, [image]);
+
+	const refresh = useEffectEvent(async () => {
+		const owner = { sessionId: row.sessionId, path: row.path, hostId: row.hostId, cloud: Boolean(row.cloud) };
+		const url = row.cloud && access.data ? cloudArtifactFileUrl(access.data, row.path, row.updatedAt) : artifactContentUrl(row.sessionId, row.path, row.rawUrl);
+		return refreshPaint(key, owner, expiresAt, async () => {
+			if (readPaint(key) && url) {
+				const signal = AbortSignal.timeout(10_000);
+				const response = row.cloud ? await cloudCpFetch(url, { method: "HEAD", signal }, userId) : await fetch(url, { cache: "no-store", signal });
+				await response.body?.cancel().catch(() => undefined);
+				if ([401, 403, 404, 409, 410].includes(response.status)) {
+					if (row.cloud && response.status === 401) void access.refetch({ cancelRefetch: false });
+					return "denied";
+				}
+				if (!response.ok) return null;
+			}
+			return aoBridge.artifactSnapshot.paint(job, userId);
+		});
+	});
+	useEffect(() => {
+		if (denied) {
+			invalidatePaints((owner) => Boolean(owner.cloud) && owner.sessionId === row.sessionId);
+			return;
+		}
+		const element = container.current;
+		if (!element || !enabled) return;
+		let timer: ReturnType<typeof setTimeout>;
+		let generation = 0;
+		const observer = new IntersectionObserver(([entry]) => {
+			clearTimeout(timer);
+			const current = ++generation;
+			if (!entry?.isIntersecting) return;
+			let attempts = 0;
+			const attempt = async () => {
+				if (current !== generation || element.querySelector('[data-preview-state="unavailable"]')) return;
+				const result = await refresh();
+				if (result === "retry" && current === generation && ++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
+			};
+			timer = setTimeout(attempt, readPaint(key) ? 0 : 150);
+		});
+		observer.observe(element);
+		return () => {
+			generation++;
+			clearTimeout(timer);
+			observer.disconnect();
+		};
+	}, [key, enabled, expiresAt, denied, row.sessionId]);
+
+	return (
+		<span ref={container} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
+			{image ? <canvas ref={canvas} width={tileSize.width} height={tileSize.height} className="size-full" />
+				: signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
+				: <ArtifactThumbnail key={key} row={row} pageHeight={tileSize.pageHeight} />}
+		</span>
+	);
 }

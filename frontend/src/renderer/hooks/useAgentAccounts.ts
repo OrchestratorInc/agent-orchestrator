@@ -6,6 +6,7 @@ import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
 import { agentAccountsQueryKeyFor, refreshAccountQueries, remoteHost } from "../lib/account-queries";
+import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { agentReadinessQueryKeyForHost, cacheAgentReadiness, ensureAgentReadiness, type AgentReadiness, type AgentReadinessSnapshot } from "./useAgentReadinessQuery";
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
@@ -51,6 +52,7 @@ export async function fetchAgentAccounts(refresh = false, hostId?: HostId, cache
 
 export async function refreshAgentAccounts(queryClient: QueryClient, hostId?: HostId) {
 	const queryKey = agentAccountsQueryKeyFor(hostId);
+	cancelAccountLimitsRefresh(queryClient, queryKey);
 	await queryClient.cancelQueries({ queryKey, exact: true });
 	try {
 		return await queryClient.fetchQuery({
@@ -206,6 +208,11 @@ export function useAgentAccountActions(hostId?: HostId) {
 	const queryClient = useQueryClient();
 	const queryKey = agentAccountsQueryKeyFor(hostId);
 	const host = remoteHost(hostId);
+	const refresh = useAccountLimitsRefresh(queryKey, (signal) => fetchAgentAccounts(true, hostId, false, signal));
+	const reloadAccounts = () => {
+		cancelAccountLimitsRefresh(queryClient, queryKey);
+		return refreshAccountQueries(queryClient, { queryKey, exact: true });
+	};
 	const refreshLogin = async (provider?: AgentAccountProvider) => {
 		const filters = { queryKey: agentReadinessQueryKeyForHost(host), exact: true };
 		const readiness = queryClient.getQueryCache().find(filters);
@@ -232,6 +239,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 	) => {
 		const before = queryClient.getQueryState<AgentAccount[]>(queryKey);
 		const { accounts } = unwrap(await change);
+		cancelAccountLimitsRefresh(queryClient, queryKey);
 		await queryClient.cancelQueries({ queryKey, exact: true });
 		const changed = queryClient.getQueryState(queryKey)?.dataUpdateCount !== before?.dataUpdateCount;
 		if (changed) {
@@ -242,25 +250,31 @@ export function useAgentAccountActions(hostId?: HostId) {
 		void refreshLogin(provider ?? accounts.find((item) => item.id === accountId)?.provider ?? before?.data?.find((item) => item.id === accountId)?.provider);
 	};
 	return {
-		refresh: () => refreshAgentAccounts(queryClient, hostId),
+		refresh,
 		/** Adds an account. With a method the CLI signs in in the background and
 		 * the app follows its authOperationId; without one it runs in a terminal. */
 		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } }));
-			if (result.account) void refreshLogin(result.provider);
+			if (result.account) {
+				cancelAccountLimitsRefresh(queryClient, queryKey);
+				void refreshLogin(result.provider);
+			}
 			return result;
 		},
 		/** Signs a saved account in again in its own folder; verify and cancel are the same as a new sign-in. */
 		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request }));
-			if (result.account) void refreshLogin(result.provider);
+			if (result.account) {
+				cancelAccountLimitsRefresh(queryClient, queryKey);
+				void refreshLogin(result.provider);
+			}
 			return result;
 		},
 		verifyLogin: async (operationId: string) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login/{operationId}/verify", { params: { path: { operationId } } }));
 			if (result.status === "complete") {
 				void refreshLogin(result.account?.provider);
-				await refreshAccountQueries(queryClient, { queryKey, exact: true });
+				await reloadAccounts();
 			}
 			return result;
 		},
@@ -274,7 +288,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 		/** Renames an account and sets its color; an empty color takes the first one no other account of the provider uses. */
 		update: async (accountId: string, change: { name?: string; color?: AgentAccountColor | "" }) => {
 			const updated = unwrap(await client(hostId).PATCH("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } }, body: change }));
-			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			await reloadAccounts();
 			return updated;
 		},
 		replaceApiKey: async (accountId: string, apiKey: string) =>
@@ -289,7 +303,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/reset-credit", {
 				params: { path: { accountId } }, body: { idempotencyKey: crypto.randomUUID() },
 			}));
-			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			await reloadAccounts();
 			return result.outcome;
 		},
 		/** Starts the durable move; the shared interface-transition status shows its progress. */
