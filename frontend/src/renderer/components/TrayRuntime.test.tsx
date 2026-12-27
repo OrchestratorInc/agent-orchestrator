@@ -29,6 +29,7 @@ vi.mock("../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => h.mo
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined }));
 vi.mock("../lib/tray-mascot-icon", () => ({
 	trayMascotIcon: async (look: string) => ({ x1: `data:image/png;base64,1-${look}`, x2: `data:image/png;base64,2-${look}` }),
+	trayStayAwakeIcons: async () => undefined,
 }));
 
 vi.mock("../lib/bridge", () => ({

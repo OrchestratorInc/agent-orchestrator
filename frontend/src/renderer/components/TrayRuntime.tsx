@@ -6,13 +6,13 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { useWorkspaceTraySessions } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { orderedSidebarProjects } from "../lib/sidebar-order";
-import { trayMascotIcon } from "../lib/tray-mascot-icon";
+import { trayMascotIcon, trayStayAwakeIcons } from "../lib/tray-mascot-icon";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useResolvedTheme, useUiStore } from "../stores/ui-store";
 import type { WorkspaceSummary } from "../types/workspace";
 import { orchestratorSidebarLayout, projectBotTarget, sidebarOrchestrators } from "./projectbots/ProjectBotsSidebar";
-import type { TrayOrchestratorEntry } from "../../shared/tray";
+import type { TrayOrchestratorEntry, TrayStayAwakeIcons } from "../../shared/tray";
 
 type TrayBot = { projectId: string; hostId?: string; name: string; look: string };
 
@@ -56,6 +56,7 @@ export function TrayRuntime({ workspaces = NO_WORKSPACES, remoteWorkspaces = NO_
 	const bots = useTrayBots(workspaces, remoteWorkspaces, remoteHosts);
 	const botsKey = JSON.stringify(bots);
 	const [orchestrators, setOrchestrators] = useState<TrayOrchestratorEntry[]>([]);
+	const [stayAwakeIcons, setStayAwakeIcons] = useState<TrayStayAwakeIcons>();
 
 	useEffect(() => {
 		let current = true;
@@ -68,14 +69,24 @@ export function TrayRuntime({ workspaces = NO_WORKSPACES, remoteWorkspaces = NO_
 		};
 	}, [botsKey, theme]);
 
+	useEffect(() => {
+		let current = true;
+		void trayStayAwakeIcons().then((icons) => {
+			if (current) setStayAwakeIcons(icons);
+		});
+		return () => {
+			current = false;
+		};
+	}, [theme]);
+
 	const lastPushed = useRef<string | null>(null);
 	const orchestratorsKey = useMemo(() => JSON.stringify(orchestrators), [orchestrators]);
-	const serialized = `${JSON.stringify(sessions)}\n${orchestratorsKey}`;
+	const serialized = `${JSON.stringify(sessions)}\n${orchestratorsKey}\n${stayAwakeIcons?.off.x2 ?? ""}`;
 	useEffect(() => {
 		if (lastPushed.current === serialized) return;
 		lastPushed.current = serialized;
-		aoBridge.tray.setAttentionState({ sessions, orchestrators });
-	}, [orchestrators, serialized, sessions]);
+		aoBridge.tray.setAttentionState({ sessions, orchestrators, stayAwakeIcons });
+	}, [orchestrators, serialized, sessions, stayAwakeIcons]);
 
 	useEffect(() => {
 		return aoBridge.tray.onOpenOrchestrator((target) => {

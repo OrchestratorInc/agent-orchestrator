@@ -18,7 +18,7 @@ type PluralMessageKey = TrayMessageKey extends infer Key extends string
 function catalogFor(locale: AppLocale): Record<TrayMessageKey, string> & Partial<Record<string, string>> {
 	return trayCatalogs[locale] ?? trayCatalogs.en;
 }
-import type { TrayAttentionState, TrayOpenOrchestratorTarget, TrayOrchestratorEntry, TrayOrchestratorIcon } from "../shared/tray";
+import type { TrayAttentionState, TrayOpenOrchestratorTarget, TrayOrchestratorEntry, TrayOrchestratorIcon, TrayStayAwakeIcons } from "../shared/tray";
 
 function format(template: string, vars: Record<string, string | number>): string {
 	return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => String(vars[key] ?? match));
@@ -74,6 +74,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 	let orchestratorIcons = new Map<string, NativeImage>();
 	let awake: boolean | null = false;
 	let awakeToggle: AwakeToggleState | null = null;
+	let stayAwakeIcons: TrayStayAwakeIcons | undefined;
 	let lastAwake = false;
 	let locale = options.locale;
 	let catalog = catalogFor(locale);
@@ -99,6 +100,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		orchestratorIcons.set(icon.x2, image);
 		return image;
 	};
+	const keptIcons = () => new Set([...orchestrators.flatMap((entry) => (entry.icon ? [entry.icon.x2] : [])), stayAwakeIcons?.off.x2, stayAwakeIcons?.on.x2]);
 
 	const orchestratorItem = (entry: TrayOrchestratorEntry): MenuItemConstructorOptions => {
 		const icon = orchestratorIcon(entry.icon);
@@ -130,7 +132,18 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		const stayAwake = awakeToggle;
 		if (stayAwake?.supported && options.setStayAwake) {
 			const setStayAwake = options.setStayAwake;
-			items.push({ label: t("awake.title"), type: "checkbox", checked: stayAwake.on, click: (item) => setStayAwake(item.checked) }, { type: "separator" });
+			// A checkbox would add macOS's state column to every row: the icon shows the state instead.
+			const icon = orchestratorIcon(stayAwake.on ? stayAwakeIcons?.on : stayAwakeIcons?.off);
+			items.push({
+				label: t("awake.title"),
+				...(icon ? { icon } : {}),
+				click: () => {
+					const on = !stayAwake.on;
+					awakeToggle = { ...stayAwake, on };
+					render();
+					setStayAwake(on);
+				},
+			}, { type: "separator" });
 		}
 		const settingsAccelerator = options.settingsAccelerator?.();
 		items.push(
@@ -157,8 +170,9 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		setState(state) {
 			attentionCount = state.sessions?.length ?? 0;
 			orchestrators = state.orchestrators ?? [];
-			const shown = new Set(orchestrators.flatMap((entry) => (entry.icon ? [entry.icon.x2] : [])));
-			orchestratorIcons = new Map([...orchestratorIcons].filter(([key]) => shown.has(key)));
+			if (state.stayAwakeIcons) stayAwakeIcons = state.stayAwakeIcons;
+			const kept = keptIcons();
+			orchestratorIcons = new Map([...orchestratorIcons].filter(([key]) => kept.has(key)));
 			render();
 		},
 		setLocale(next) {
@@ -182,7 +196,8 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		clear() {
 			attentionCount = 0;
 			orchestrators = [];
-			orchestratorIcons = new Map();
+			const kept = keptIcons();
+			orchestratorIcons = new Map([...orchestratorIcons].filter(([key]) => kept.has(key)));
 			render();
 		},
 		dispose() {

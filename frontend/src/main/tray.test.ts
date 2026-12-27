@@ -12,7 +12,7 @@ type MenuItem = {
 	checked?: boolean;
 	registerAccelerator?: boolean;
 	icon?: { reps: { scaleFactor: number; dataURL: string }[]; setTemplateImage: ReturnType<typeof vi.fn> };
-	click?: (item?: { checked?: boolean }) => void;
+	click?: () => void;
 	submenu?: MenuItem[];
 };
 
@@ -157,16 +157,22 @@ describe("createTrayController", () => {
 		expect(openSettings).toHaveBeenCalledTimes(1);
 	});
 
-	it("switches Stay Awake from a checkbox only where this Mac supports it", () => {
+	it("shows Stay Awake with a coffee or check icon only where this Mac supports it", () => {
 		const { controller, tray, setStayAwake } = setup();
 		controller.setAwakeToggle({ supported: false, on: false });
 		expect(labels(tray)).not.toContain("Stay Awake");
 		controller.setAwakeToggle({ supported: true, on: true });
+		controller.setState({ sessions: [], stayAwakeIcons: { off: { x1: `${PNG}1-off`, x2: `${PNG}2-off` }, on: { x1: `${PNG}1-on`, x2: `${PNG}2-on` } } });
 		const item = tray.template.find((i) => i.label === "Stay Awake");
-		expect(item).toMatchObject({ type: "checkbox", checked: true });
+		expect(item?.type).toBeUndefined();
+		expect(item?.icon?.reps.map((rep) => rep.dataURL)).toEqual([`${PNG}1-on`, `${PNG}2-on`]);
 		expect(labels(tray)).toEqual(["Stay Awake", "separator", "Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
-		item?.click?.({ checked: false });
+		item?.click?.();
 		expect(setStayAwake).toHaveBeenCalledWith(false);
+		const flipped = tray.template.find((i) => i.label === "Stay Awake");
+		expect(flipped?.icon?.reps.map((rep) => rep.dataURL)).toEqual([`${PNG}1-off`, `${PNG}2-off`]);
+		flipped?.click?.();
+		expect(setStayAwake).toHaveBeenLastCalledWith(true);
 		controller.setAwakeToggle(null);
 		expect(labels(tray)).not.toContain("Stay Awake");
 	});

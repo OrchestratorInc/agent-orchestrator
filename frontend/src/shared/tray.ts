@@ -21,9 +21,13 @@ export type TrayOrchestratorEntry = {
 	icon?: TrayOrchestratorIcon;
 };
 
+/** The Stay Awake row's icon: the app's Coffee icon while off, its Check icon while on. */
+export type TrayStayAwakeIcons = { off: TrayOrchestratorIcon; on: TrayOrchestratorIcon };
+
 export type TrayAttentionState = {
 	sessions: TraySessionEntry[];
 	orchestrators?: TrayOrchestratorEntry[];
+	stayAwakeIcons?: TrayStayAwakeIcons;
 };
 
 export type TrayOpenOrchestratorTarget = {
