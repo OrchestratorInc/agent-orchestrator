@@ -1652,7 +1652,11 @@ func TestSideArtifactClaimWhileMainTurnEndsDoesNotDeadlock(t *testing.T) {
 			h.svc.ClaimSideArtifacts(context.Background(), host, []string{"side.html"})
 			close(claimed)
 		}()
-		<-claiming
+		select {
+		case <-claiming:
+		case <-time.After(5 * time.Second):
+			t.Error("the side claim never reached the first main turn")
+		}
 	}
 	h.source(t)
 	dir := artifactDirFor(t, h.harness)

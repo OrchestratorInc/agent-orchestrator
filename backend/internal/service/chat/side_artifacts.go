@@ -66,7 +66,11 @@ func (a *artifactTurns) end(turn *artifactTurn) {
 
 func (a *artifactTurns) endLocked(turn *artifactTurn) {
 	delete(a.open, turn)
-	turn.baseline, turn.overlaps = nil, nil
+	turn.baseline = nil
+	// A side turn keeps its links: a registration in flight may still claim from an ended main turn.
+	if !turn.side {
+		turn.overlaps = nil
+	}
 }
 
 // endMain drops a main turn whose controller stopped before it finished.
