@@ -177,11 +177,16 @@ func TestCloneForMoveReturnsTheProjectAnEarlierRequestMade(t *testing.T) {
 	}
 	_, err := m.CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: remote("other/app"), DestinationParent: parent}, func(int, projectsvc.CloneProgress) {})
 	wantCode(t, err, "CLONE_DESTINATION_EXISTS")
-	if err := os.RemoveAll(filepath.Join(parent, "app")); err != nil {
-		t.Fatal(err)
+	for folder, in := range map[string]projectsvc.CloneInput{
+		"app":      {RemoteURL: server.URL + "/acme/app.git", DestinationParent: parent},
+		"shop/web": {RemoteURL: server.URL + "/acme/api.git", WorkspaceRemoteURLs: []string{server.URL + "/acme/web.git"}, DestinationParent: parent, Name: ptr("shop")},
+	} {
+		if err := os.RemoveAll(filepath.Join(parent, folder)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+		wantCode(t, err, "PROJECT_PATH_MISSING")
 	}
-	_, err = m.CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: server.URL + "/acme/app.git", DestinationParent: parent}, func(int, projectsvc.CloneProgress) {})
-	wantCode(t, err, "PROJECT_PATH_MISSING")
 }
 
 func TestPartlyClonedFolderOfAMoveIsRemoved(t *testing.T) {

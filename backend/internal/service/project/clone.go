@@ -152,6 +152,7 @@ func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bo
 		return Project{}, false, nil
 	}
 	have := []string{domain.RepositoryKey(row.RepoOriginURL)}
+	folders := []string{row.Path}
 	if row.Kind.WithDefault() == domain.ProjectKindWorkspace {
 		repos, err := m.store.ListWorkspaceRepos(ctx, row.ID)
 		if err != nil {
@@ -160,6 +161,7 @@ func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bo
 		have = nil
 		for _, repo := range repos {
 			have = append(have, domain.RepositoryKey(repo.RepoOriginURL))
+			folders = append(folders, repo.SourcePathUnder(row.Path))
 		}
 	}
 	want := []string{domain.RepositoryKey(in.RemoteURL)}
@@ -171,11 +173,12 @@ func (m *Service) clonedEarlier(ctx context.Context, in CloneInput) (Project, bo
 	if want[0] == "" || !slices.Equal(have, want) {
 		return Project{}, false, nil
 	}
-	project := m.projectFromRow(ctx, row)
-	if project.FolderMissing {
-		return Project{}, false, apierr.Conflict("PROJECT_PATH_MISSING", row.Path+" is a project here, but its folder is missing. Restore the folder or remove the project, then try again.", map[string]any{"path": row.Path})
+	for _, folder := range folders {
+		if exists, err := folderExists(folder); err == nil && !exists {
+			return Project{}, false, apierr.Conflict("PROJECT_PATH_MISSING", folder+" belongs to a project here, but the folder is missing. Restore the folder or remove the project, then try again.", map[string]any{"path": folder})
+		}
 	}
-	return project, true, nil
+	return m.projectFromRow(ctx, row), true, nil
 }
 
 func (m *Service) clone(ctx context.Context, in CloneInput, onProgress func(repository int, progress CloneProgress)) (Project, error) {
@@ -222,7 +225,7 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput, onProgress 
 		return Project{}, err
 	}
 	// A concurrent request that reuses these checkouts must not lose them to this one's rollback.
-	value, _ := m.workspaceClones.LoadOrStore(strings.ToLower(root), &sync.Mutex{})
+	value, _ := m.workspaceClones.LoadOrStore(strings.ToLower(comparablePath(root)), &sync.Mutex{})
 	cloning, _ := value.(*sync.Mutex)
 	cloning.Lock()
 	defer cloning.Unlock()
