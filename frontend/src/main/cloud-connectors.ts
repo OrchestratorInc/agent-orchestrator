@@ -49,6 +49,17 @@ const ORG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 type Consent = { syncId: string; initial: string; removing: boolean };
 type State = Record<string, Consent>;
 
+function savedScope(id: string): Scope | undefined {
+	try {
+		const parts: unknown = JSON.parse(id);
+		if (!Array.isArray(parts) || parts.length !== 3 || !parts.every(part => typeof part === "string" && part.length > 0)) return;
+		const [base, userId, orgId] = parts;
+		if (ORG_ID.test(orgId) && JSON.stringify(parts) === id) return { id, base, userId, orgId };
+	} catch {
+		// One malformed key must not hide another workspace's stop control.
+	}
+}
+
 function checkedBase(raw: unknown) {
 	return parseCloudBaseUrl(raw).href.replace(/\/+$/, "");
 }
@@ -70,8 +81,8 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 	const read = async (): Promise<State> => {
 		try {
 			const state = JSON.parse(await readFile(deps.stateFile, "utf8")) as State;
-			if (!state || typeof state !== "object" || Array.isArray(state) || Object.values(state).some((entry) =>
-				!entry || !ORG_ID.test(entry.syncId) || typeof entry.initial !== "string" || typeof entry.removing !== "boolean")) {
+			if (!state || typeof state !== "object" || Array.isArray(state) || Object.entries(state).some(([id, entry]) =>
+				savedScope(id) && (!entry || !ORG_ID.test(entry.syncId) || typeof entry.initial !== "string" || typeof entry.removing !== "boolean"))) {
 				throw new AoError("CLOUD_CONNECTORS_INVALID", "Cannot read connector sync settings.");
 			}
 			return state;
@@ -204,6 +215,9 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 				failed.delete(target.id);
 			});
 			await Promise.all([recorded, sent]);
+		} catch (error) {
+			if (removing) failed.add(target.id);
+			throw error;
 		} finally {
 			if (changes.get(target.id) === started) changes.delete(target.id);
 		}
@@ -215,9 +229,9 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			const state = await read();
 			const consent = state[target.id];
 			const otherWorkspaces = Object.entries(state).flatMap(([id, entry]) => {
-				const [server, userId, orgId] = JSON.parse(id) as string[];
-				if (server !== target.base || userId !== target.userId || orgId === target.orgId || !ORG_ID.test(orgId)) return [];
-				return [{ orgId, removalPending: entry.removing, failed: failed.has(id) || undefined }];
+				const saved = savedScope(id);
+				if (!saved || saved.base !== target.base || saved.userId !== target.userId || saved.orgId === target.orgId) return [];
+				return [{ orgId: saved.orgId, removalPending: entry.removing, failed: failed.has(id) || undefined }];
 			});
 			return { otherWorkspaces, sending: consent?.removing === false, removalPending: consent?.removing === true,
 				syncId: consent?.syncId, initialRevision: consent?.initial, failed: failed.has(target.id) || undefined };
@@ -230,18 +244,19 @@ export function createCloudConnectors(deps: CloudConnectorsDeps) {
 			queuedResync = serial(async () => {
 				queuedResync = null;
 				const state = await read();
-				const ids = Object.keys(state).sort((a, b) => Number(state[b].removing) - Number(state[a].removing));
-				if (!ids.length) return false;
+				const targets = Object.keys(state).map(savedScope).filter((value): value is Scope => !!value);
+				targets.sort((a, b) => Number(state[b.id].removing) - Number(state[a.id].removing));
+				if (!targets.length) return false;
 				const user = await deps.accountId();
 				if (!user) return false;
 				const base = checkedBase(await deps.controlPlaneUrl());
 				let changed = false;
 				let failure: unknown;
-				for (const id of ids) {
-					const [server, userId, orgId] = JSON.parse(id) as string[];
-					if (server !== base || user !== userId || typeof orgId !== "string" || !ORG_ID.test(orgId)) continue;
+				for (const target of targets) {
+					if (target.base !== base || target.userId !== user) continue;
+					const { id } = target;
 					try {
-						if (await send({ base, userId, orgId, id }, state, started)) changed = true;
+						if (await send(target, state, started)) changed = true;
 						failed.delete(id);
 					} catch (error) {
 						failed.add(id);
