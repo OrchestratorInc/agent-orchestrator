@@ -2072,12 +2072,13 @@ describe("Orchestrator V2 chat", () => {
 			expect(workingRows()[0]!.closest("[data-chat-turn]")).toBe(screen.getByText("What is the status?").closest("[data-chat-turn]"));
 		});
 
-		it("says it is working under a message that arrived after the user's turn began", () => {
+		it("says it is working under what the turn the user's message waits behind tells them", () => {
 			const told: ConversationActivity = {
-				kind: "activity", id: "told", sequence: 60, revision: 0, activityKind: "system", status: "completed", summary: "CI is green.", createdAt: at(6),
+				kind: "activity", id: "told", turnId: "t3", sequence: 60, revision: 0, activityKind: "system", status: "completed", summary: "CI is green.", createdAt: at(6),
 				detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "CI is green." } },
 			};
-			show(running("t3", [human("t3", 3, "Run the tests"), busy, told]));
+			const all = [wake, { ...human("t4", 4, "What is the status?"), delivery: "queued" as const }, told];
+			show(running("t3", botChatItems(all), ["t4"]), { wakeTurnIds: daemonTurnIds({ items: all, turns: [] }) });
 			expect(workingRows()).toHaveLength(1);
 			expect(screen.getByText("CI is green.").compareDocumentPosition(workingRows()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		});
