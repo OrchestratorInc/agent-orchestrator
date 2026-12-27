@@ -372,10 +372,15 @@ function creditsSection(plan: CloudPlanState | undefined, role: string | undefin
 function usageLimitSections({ setting, pending, error, change }: ReturnType<typeof useUsageLimitHandoff>): ReactElement[] | null {
 	if (!setting) return null;
 	const chosen = setting.fallbackAgents;
-	return [
-		<SettingsSection key="account" title="At a usage limit" footer="A Cloud chat moves to another of your signed-in accounts with room, and the prompt is sent again. It never moves to an API key.">
+	const switchesAgents = setting.agents.length > 0;
+	const account = (
+		<SettingsSection key="account" title="At a usage limit" footer={!switchesAgents && error ? error : "A Cloud chat moves to another of your signed-in accounts with room, and the prompt is sent again. It never moves to an API key."}>
 			<SettingsToggleRow icon="account" label="Move to another account" value={setting.accountHandoff} disabled={pending} onValueChange={(accountHandoff) => void change({ accountHandoff })} testID="cloud-settings-limit-account" />
-		</SettingsSection>,
+		</SettingsSection>
+	);
+	if (!switchesAgents) return [account];
+	return [
+		account,
 		<SettingsSection key="agent" title="Switch agent at a usage limit" footer={error ?? "When no account of its agent has room, the chat switches to the first of these that can take over. They are tried in the order you turn them on."}>
 			{fallbackAgentRows(setting).map((row) => (
 				<SettingsToggleRow

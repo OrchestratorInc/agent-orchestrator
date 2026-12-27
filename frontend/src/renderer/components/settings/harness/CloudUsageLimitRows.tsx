@@ -30,7 +30,7 @@ export function CloudUsageLimitRows({ movesAccounts }: { movesAccounts: boolean 
 				onCheckedChange={(accountHandoff) => change({ accountHandoff })}
 			/>
 		</HarnessDetailRow> : null}
-		<HarnessDetailRow label={<Explained info={t("settings.agentAccounts.fallback.cloudDescription")}>{t("settings.agentAccounts.fallback.label")}</Explained>}>
+		{setting.agents.length > 0 ? <HarnessDetailRow label={<Explained info={t("settings.agentAccounts.fallback.cloudDescription")}>{t("settings.agentAccounts.fallback.label")}</Explained>}>
 			<SettingsOptionMenu
 				aria-label={t("settings.agentAccounts.fallback.add")}
 				value=""
@@ -39,7 +39,7 @@ export function CloudUsageLimitRows({ movesAccounts }: { movesAccounts: boolean 
 				onChange={(agent) => { if (agent) change({ fallbackAgents: [...chosen, agent] }); }}
 				disabled={saving || remaining.length === 0}
 			/>
-		</HarnessDetailRow>
+		</HarnessDetailRow> : null}
 		{chosen.map((agent, index) => {
 			const name = agentLabel(agent);
 			const unavailable = setting.agents.find((entry) => entry.agent === agent)?.unavailable;

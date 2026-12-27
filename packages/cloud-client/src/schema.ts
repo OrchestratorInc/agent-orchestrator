@@ -12150,7 +12150,7 @@ export interface components {
             accountHandoff: boolean;
             /** @description The agents to switch the session to when no account of its own agent has room, in the order to try them. Empty switches to no other agent. */
             fallbackAgents: components["schemas"]["CloudAgentHarness"][];
-            /** @description Every agent fallbackAgents can hold. */
+            /** @description Every agent fallbackAgents can hold. Empty on a control plane that switches no session to another agent by itself. */
             agents: components["schemas"]["UsageLimitFallbackAgent"][];
         };
         UsageLimitFallbackAgent: {

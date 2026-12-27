@@ -25634,7 +25634,9 @@ components:
             $ref: "#/components/schemas/CloudAgentHarness"
         agents:
           type: array
-          description: Every agent fallbackAgents can hold.
+          description: >-
+            Every agent fallbackAgents can hold. Empty on a control plane that
+            switches no session to another agent by itself.
           items:
             $ref: "#/components/schemas/UsageLimitFallbackAgent"
     UsageLimitFallbackAgent:
