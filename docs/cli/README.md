@@ -698,7 +698,7 @@ the report. Re-running skips rows that already exist.
 | `ao account ls`                     | `GET /api/v1/agents/accounts`                  |
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
-| `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
+| `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition`; `--resume` waits too, then calls `POST /api/v1/sessions/{id}/conversation/usage-limit/resume` |
 | `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
 | `ao project repo ls/add/rm <project>` | `GET/POST /api/v1/projects/{id}/repos`, `DELETE /api/v1/projects/{id}/repos/{name}`; adding to a project whose folder is the user's repo first moves it onto a root Orchestrator owns |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
@@ -725,7 +725,7 @@ the report. Re-running skips rows that already exist.
 | `ao session top`                    | `GET /api/v1/sessions` and `GET /api/v1/usage/sessions/memory`; memory per live session. |
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
-| `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
+| `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [--resume] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m`. `--resume` sends `resumeUsageLimit` and the message with the switch, or calls `POST .../conversation/usage-limit/resume` when the agent does not change. In Orchestrator V2 an agent may switch only itself and its own workers (`NOT_YOUR_WORKER`) |
 | `ao session answer <id> [<answer>...]` | `GET /api/v1/sessions/{id}/conversation`, then `POST .../conversation/approvals/{requestId}/resolve` or `.../inputs/{requestId}/resolve` |
 | `ao subagent start "<brief>"`       | `POST /api/v1/sessions` with `kind: subagent` and the calling session, or `--session`, as parent; `--wait` then polls `GET /api/v1/sessions/{id}/subagent-result` |
 | `ao subagent ls [<session-id>]`     | `GET /api/v1/sessions?kind=subagent` |

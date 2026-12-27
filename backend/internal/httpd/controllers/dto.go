@@ -4262,6 +4262,10 @@ type ProviderSwitchRequest struct {
 	// handoff note hands its request over, which a failed turn's is otherwise left
 	// out of. It must still be the chat's latest turn, or the switch is refused.
 	ResumeTurnID string `json:"resumeTurnId,omitempty" maxLength:"200"`
+	// ResumeUsageLimit is ResumeTurnID for a caller that does not read the chat:
+	// it resumes the chat's latest request, or refuses the switch when that one
+	// did not stop at a usage limit. Message may be left out.
+	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 	// Message is sent to the new agent as its first turn once the switch
 	// completes, in the same request. Attachments are sent separately.
 	Message *SendConversationMessageRequest `json:"message,omitempty"`

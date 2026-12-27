@@ -16,7 +16,7 @@ Adding, signing in, signing out, and removing accounts stay in the desktop app
 ao account ls [--agent claude-code|codex|agy|opencode] [--refresh] [--json]
 ao account default <account-id>
 ao account show [session-id] [--json]
-ao account switch <session-id> <account-id> [--stop-turn] [--wait] [--timeout 3m]
+ao account switch <session-id> <account-id> [--stop-turn] [--wait] [--resume] [--timeout 3m]
 ```
 
 `show` without a session id uses this session (`AO_SESSION_ID`).
@@ -29,7 +29,8 @@ ao account switch <session-id> <account-id> [--stop-turn] [--wait] [--timeout 3m
 | `ls` | `--refresh` | Read sign-in state and limits again instead of cached values | Off |
 | `switch` | `--stop-turn` | Stop a turn in progress now instead of waiting for it to finish | Off |
 | `switch` | `--wait` | Return only when the move completes or fails | Off |
-| `switch` | `--timeout` | How long `--wait` waits | `3m` |
+| `switch` | `--resume` | Wait for the move, then run the request a usage limit stopped again | Off |
+| `switch` | `--timeout` | How long `--wait` and `--resume` wait | `3m` |
 
 ## Moving a session
 
@@ -43,6 +44,26 @@ limit.
 
 To move your own session, run `switch` without `--wait`: the move starts after
 your turn ends, so waiting for it in that turn never finishes.
+
+In Orchestrator V2 an agent can move only itself and the workers it started;
+any other session is refused with `NOT_YOUR_WORKER`.
+
+## A worker stopped at its usage limit
+
+Move it to an account with room left and resume in one command:
+
+```bash
+ao account ls --agent codex
+ao account switch mer-3 <account-id> --resume
+```
+
+The stopped request runs again first, then the messages queued behind it, in
+order. Nothing is cancelled. If the move worked and the resume did not, run the
+same command again: it does not move the session twice. `--resume` does not go
+with `--stop-turn`, nor with your own session.
+
+To move the worker to another agent instead, see `ao session switch --resume`
+in [session.md](session.md).
 
 ## Antigravity (agy) accounts
 

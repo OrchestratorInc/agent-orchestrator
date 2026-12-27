@@ -305,15 +305,8 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 	}
 	message := opts.message
 	name, sender, host := c.sender(ctx)
-	prefix := "[from " + sender + "] "
-	if sender == "" {
-		prefix = "[via " + name + "] "
-		if strings.HasPrefix(strings.TrimSpace(opts.message), "/") {
-			prefix = ""
-		}
-	}
 	if !opts.recoverOnly {
-		message = prefix + message
+		message = messagePrefix(name, sender, message) + message
 	}
 
 	// PathEscape: session ids are already "-"/digit safe, but may later come
@@ -349,6 +342,21 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		return delivery, nil
 	}
 	return "", c.steerMessage(ctx, path, message, sender, name, host, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+}
+
+func messagePrefix(name, sender, message string) string {
+	switch {
+	case sender != "":
+		return "[from " + sender + "] "
+	case strings.HasPrefix(strings.TrimSpace(message), "/"):
+		return ""
+	}
+	return "[via " + name + "] "
+}
+
+func (c *commandContext) senderPrefix(ctx context.Context, message string) string {
+	name, sender, _ := c.sender(ctx)
+	return messagePrefix(name, sender, message)
 }
 
 func (c *commandContext) sender(ctx context.Context) (name, session string, host *senderHostAPI) {

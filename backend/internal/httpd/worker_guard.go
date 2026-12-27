@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
@@ -65,6 +68,14 @@ var userSettingRoutes = map[string]string{
 	"DELETE /api/v1/access/tokens/{tokenId}":          "ao token revoke",
 }
 
+// switchRoutes move a session to another agent or account. In Orchestrator V2 an
+// orchestrator or its worker switches only itself and the sessions it started.
+var switchRoutes = map[string]bool{
+	"POST /api/v1/sessions/{sessionId}/provider-switch":                  true,
+	"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue": true,
+	"PUT /api/v1/agents/accounts/sessions/{sessionId}":                   true,
+}
+
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:
 // only the orchestrator starts workers. A worker still starts its own subagents, and a
 // standalone session, in a project with no orchestrator, keeps every command.
@@ -76,6 +87,8 @@ type workerGuard struct {
 	// orchestratedWorker reports a worker session in a project with a live orchestrator, or a
 	// subagent of one: a subagent acts for its worker and may start subagents but not workers.
 	orchestratedWorker func(context.Context, domain.SessionID) bool
+	// maySwitch reports whether caller may switch target (switchRoutes).
+	maySwitch func(ctx context.Context, caller, target domain.SessionID) (bool, error)
 }
 
 func (g *workerGuard) middleware(next http.Handler) http.Handler {
@@ -98,6 +111,26 @@ func (g *workerGuard) middleware(next http.Handler) http.Handler {
 			}
 			if mode == domain.OrchestratorModeV2 {
 				envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", code, message, nil)
+				return
+			}
+		}
+		if g.maySwitch != nil && switchRoutes[r.Method+" "+rctx.RoutePattern()] {
+			mode, err := g.currentMode(r.Context())
+			allowed := true
+			if err == nil && mode == domain.OrchestratorModeV2 {
+				target := rctx.URLParam("sessionId")
+				if unescaped, unescapeErr := url.PathUnescape(target); unescapeErr == nil {
+					target = unescaped
+				}
+				allowed, err = g.maySwitch(r.Context(), domain.SessionID(id), domain.SessionID(target))
+			}
+			if err != nil {
+				envelope.WriteError(w, r, err)
+				return
+			}
+			if !allowed {
+				envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "NOT_YOUR_WORKER",
+					"That session is not one of your workers. An agent can switch only itself and the sessions it started. Ask the user to switch this one.", nil)
 				return
 			}
 		}
@@ -283,5 +316,45 @@ func orchestratedWorkerCheck(sessions guardSessions) func(context.Context, domai
 		active := true
 		orchestrators, err := sessions.List(ctx, sessionsvc.ListFilter{ProjectID: rec.ProjectID, Active: &active, OrchestratorOnly: true})
 		return err == nil && len(orchestrators) > 0
+	}
+}
+
+// maySwitchCheck lets an orchestrator, its worker or their subagent switch itself and the
+// sessions it started; an orchestrator also those of the ended orchestrator it replaced.
+// A session in a project with no orchestrator is not held to this.
+func maySwitchCheck(sessions interface {
+	guardSessions
+	GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
+}) func(context.Context, domain.SessionID, domain.SessionID) (bool, error) {
+	record := func(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+		rec, err := sessions.GetRecord(ctx, id)
+		var apiErr *apierr.Error
+		if errors.As(err, &apiErr) && apiErr.Kind == apierr.KindNotFound {
+			return rec, false, nil
+		}
+		return rec, err == nil, err
+	}
+	orchestrated := orchestratedWorkerCheck(sessions)
+	return func(ctx context.Context, from, to domain.SessionID) (bool, error) {
+		if from == to {
+			return true, nil
+		}
+		self, found, err := record(ctx, from)
+		if err != nil {
+			return false, err
+		}
+		if !found || (self.Kind != domain.KindOrchestrator && !orchestrated(ctx, from)) {
+			return true, nil
+		}
+		// An unknown target goes on, for the route's own 404.
+		target, found, err := record(ctx, to)
+		if err != nil || !found || target.ParentSessionID == from {
+			return err == nil, err
+		}
+		if self.Kind != domain.KindOrchestrator || self.ProjectID == "" || target.ParentSessionID == "" || target.ProjectID != self.ProjectID {
+			return false, nil
+		}
+		parent, found, err := record(ctx, target.ParentSessionID)
+		return found && parent.Kind == domain.KindOrchestrator && parent.IsTerminated && parent.ProjectID == self.ProjectID, err
 	}
 }

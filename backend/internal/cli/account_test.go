@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -67,6 +68,12 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 			state.mu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":"requested","targetAccountId":`+jsonQuote(req.AccountID)+`}}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/agents/accounts/sessions/demo-2":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"AGENT_ACCOUNT_UNCHANGED","message":"already on that account"}`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversation/usage-limit/resume"):
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"turnId":"turn-2","state":"queued"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1/interface-transition":
 			state.mu.Lock()
 			state.polls++
@@ -289,5 +296,33 @@ func TestAccountSwitchWaitStopsWhenSuperseded(t *testing.T) {
 	}
 	if state.polls != 2 {
 		t.Fatalf("polled %d times, want 2", state.polls)
+	}
+}
+
+func TestAccountSwitchResume(t *testing.T) {
+	old := accountSwitchPoll
+	accountSwitchPoll = time.Millisecond
+	t.Cleanup(func() { accountSwitchPoll = old })
+	resumes := func(state *accountServer, id string) int {
+		return len(slices.DeleteFunc(slices.Clone(state.requests), func(r string) bool {
+			return r != "POST /api/v1/sessions/"+id+"/conversation/usage-limit/resume"
+		}))
+	}
+
+	out, state, err := runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume")
+	if err != nil || state.polls != 2 || resumes(state, "demo-1") != 1 || !strings.Contains(out, "moved demo-1 to work\nresumed") {
+		t.Fatalf("resume after the move: out = %q requests = %v err = %v", out, state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "failed", "account", "switch", "demo-1", "work", "--resume")
+	if err == nil || resumes(state, "demo-1") != 0 {
+		t.Fatalf("resume after a failed move: requests = %v err = %v", state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "completed", "account", "switch", "demo-2", "work", "--resume")
+	if err != nil || resumes(state, "demo-2") != 1 {
+		t.Fatalf("rerun after the move: requests = %v err = %v", state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume", "--stop-turn")
+	if ExitCode(err) != 2 || len(state.switches) != 0 {
+		t.Fatalf("--resume --stop-turn: requests = %v err = %v", state.requests, err)
 	}
 }

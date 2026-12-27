@@ -99,6 +99,11 @@ type turnAutoResumeService interface {
 	SetTurnAutoResume(context.Context, domain.SessionID, string, bool) error
 }
 
+type usageLimitResumeService interface {
+	UsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
+	ResumeUsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
+}
+
 type switchAndContinueService interface {
 	SwitchAndContinue(context.Context, domain.SessionID, chatsvc.SwitchAndContinueRequest) (chatsvc.SwitchAndContinueResult, error)
 }
@@ -194,6 +199,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/edit", c.editMessage)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/retry", c.retryTurn)
 	r.Patch("/sessions/{sessionId}/conversation/turns/{turnId}/auto-resume", c.setTurnAutoResume)
+	r.Post("/sessions/{sessionId}/conversation/usage-limit/resume", c.resumeUsageLimit)
 	r.Post("/sessions/{sessionId}/conversation/branches/{branchId}/activate", c.activateBranch)
 	r.Put("/sessions/{sessionId}/conversation/title", c.setTitle)
 	r.Post("/sessions/{sessionId}/conversation/mcp/reload", c.reloadMCPServers)
@@ -463,6 +469,26 @@ func (c *ConversationsController) retryTurn(w http.ResponseWriter, r *http.Reque
 		TurnID:         turn.ID,
 		ProviderTurnID: turn.ProviderTurnID,
 		State:          turn.State,
+	})
+}
+
+func (c *ConversationsController) resumeUsageLimit(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(usageLimitResumeService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/{sessionId}/conversation/usage-limit/resume")
+		return
+	}
+	turn, err := svc.ResumeUsageLimitedTurn(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
+	if errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_USAGE_LIMIT_NOT_HELD", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationRetryError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, RetryTurnResponse{
+		TurnID: turn.ID, ProviderTurnID: turn.ProviderTurnID, State: turn.State,
 	})
 }
 

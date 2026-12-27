@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1003,5 +1004,33 @@ func TestAccountHandoffAgyFallbackRetriesTransientResetLookup(t *testing.T) {
 	}
 	if stored.UsageLimit == nil || !stored.UsageLimit.AutoResume || stored.UsageLimit.ResetsAt == nil || !stored.UsageLimit.ResetsAt.Equal(reset) {
 		t.Fatalf("after retry usageLimit = %+v, want auto-resume armed at %s", stored.UsageLimit, reset)
+	}
+}
+
+func TestResumeUsageLimitedTurnRunsTheRequestOnceAheadOfTheQueue(t *testing.T) {
+	h := newHarnessForHarness(t, domain.HarnessCodex)
+	ctx := context.Background()
+	if _, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession); !errors.Is(err, chatsvc.ErrNoUsageLimitedTurn) {
+		t.Fatalf("resume without a usage limit = %v", err)
+	}
+	failUsageLimitedTurnBehindQueue(t, h, "queued note")
+	first, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "finish this task" {
+		t.Fatalf("provider received %v, want the limited prompt again before the queue", got)
+	}
+	assertTurnStaysQueued(t, h, "queued note")
+	if again, err := h.svc.ResumeUsageLimitedTurn(ctx, testSession); err == nil && again.ID != first.ID {
+		t.Fatalf("a repeated resume started turn %s besides %s", again.ID, first.ID)
+	}
+	if got := h.conv.sentTexts(); len(got) != 2 {
+		t.Fatalf("a repeated resume sent the prompt again: %v", got)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: first.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 3 })
+	if got := h.conv.sentTexts(); !strings.Contains(got[2], "queued note") {
+		t.Fatalf("provider received %v, want the queue after the resumed request", got)
 	}
 }

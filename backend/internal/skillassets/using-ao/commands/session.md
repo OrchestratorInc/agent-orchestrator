@@ -413,10 +413,23 @@ models (Claude Code, Codex). A running Chat agent only takes a model from its
 own list, and the refusal names them.
 
 A switch that has to stop the agent is refused while it is working or waiting
-on an approval. `--force` stops the current turn, cancels queued messages and
+on an approval. Wait for it with `ao session wait`, or use `--force`, which stops the current turn, cancels queued messages and
 pending approvals, and switches anyway. Use it when the agent is stuck. On a
 Chat settings change, `--force` stops the current turn so the next one runs on
 the new settings.
+
+`--resume` is for a worker stopped at its usage limit. The new agent gets the
+stopped request in its handoff note and carries on with it, and messages queued
+behind it are kept. It does not go with `--force` or `--from`. With no agent or
+setting named, it runs the stopped request again where the session is. To keep
+the agent and change its account, use `ao account switch <id> <account-id>
+--resume` ([account.md](account.md)).
+
+If a switch times out or its answer is lost, it may still complete. Check
+`ao session get <id>` before you run it or send its message again.
+
+In Orchestrator V2 an agent can switch only itself and the workers it started.
+Any other session is refused with `NOT_YOUR_WORKER`, and `--from` skips it.
 
 `--from <agent>` makes the same change to every session on that agent,
 orchestrators included, except the agent session running the command. It runs
@@ -439,6 +452,7 @@ ao session switch --from <agent> [agent] [flags]
 | `-m, --message string` | Message to send to the agent after the switch, as `ao send` does | - |
 | `--model string` | Model to run | current one, or the new agent's default |
 | `--permission string` | `default` (the agent's own config), `accept-edits`, `auto`, or `bypass-permissions` | the session's current mode |
+| `--resume` | Also resume the request a usage limit stopped, keeping the queue | - |
 
 **Examples:**
 
@@ -455,6 +469,11 @@ ao session switch mer-3 --model opus --effort high
 ```bash
 # Move to Codex on a chosen model, effort, and permission mode
 ao session switch mer-3 codex --model gpt-6.1-sol --effort low --permission accept-edits
+```
+
+```bash
+# mer-3 hit its Claude limit: carry on in Codex
+ao session switch mer-3 codex --resume
 ```
 
 ```bash

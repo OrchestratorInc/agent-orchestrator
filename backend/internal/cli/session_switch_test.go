@@ -26,6 +26,10 @@ type switchCommandCalls struct {
 	switchBody   string
 	terminated   bool
 	restores     []map[string]any
+	resumes      int
+	resumeCode   string
+	notMine      string
+	postSwitch   bool
 }
 
 func switchCommandServer(t *testing.T, status int, code string) (*httptest.Server, *switchCommandCalls) {
@@ -54,12 +58,29 @@ func switchCommandServer(t *testing.T, status int, code string) (*httptest.Serve
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			calls.switches = append(calls.switches, in)
 			calls.switched = append(calls.switched, strings.Split(r.URL.Path, "/")[4])
+			if calls.notMine == strings.Split(r.URL.Path, "/")[4] {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"forbidden","code":"NOT_YOUR_WORKER","message":"refused"}`))
+				return
+			}
 			if code != "" {
+				if calls.postSwitch {
+					w.Header().Set("X-AO-Provider-Switched", "1")
+				}
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte(`{"error":"conflict","code":"` + code + `","message":"refused"}`))
 				return
 			}
 			_, _ = w.Write([]byte(cmp.Or(calls.switchBody, `{"status":"ok"}`)))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversation/usage-limit/resume"):
+			calls.resumes++
+			if calls.resumeCode != "" {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":"conflict","code":"` + calls.resumeCode + `","message":"refused"}`))
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"turnId":"turn-2","state":"queued"}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/send"):
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
@@ -449,5 +470,85 @@ func TestSessionSwitchToOwnAgentWithoutPicksDoesNotRestore(t *testing.T) {
 	_, _, _ = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "switch", "demo-1", "claude-code")
 	if len(calls.restores) != 0 || len(calls.switches) != 1 {
 		t.Fatalf("switches = %v restores = %v, want the daemon's switch only", calls.switches, calls.restores)
+	}
+}
+
+func TestSessionSwitchResume(t *testing.T) {
+	run := func(t *testing.T, status int, code string, setup func(*switchCommandCalls), args ...string) (*switchCommandCalls, string, error) {
+		t.Helper()
+		cfg := setConfigEnv(t)
+		srv, calls := switchCommandServer(t, status, code)
+		setup(calls)
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: func(time.Duration) {}},
+			append([]string{"session", "switch", "demo-1"}, args...)...)
+		return calls, out, err
+	}
+	none := func(*switchCommandCalls) {}
+
+	calls, out, err := run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = `{"status":"ok","message":{"turnId":"turn-2"}}` }, "codex", "--resume", "-m", "Mind the schema.")
+	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != true || calls.resumes != 0 || len(calls.sends) != 0 {
+		t.Fatalf("another agent: calls = %+v err = %v", calls, err)
+	}
+	message, _ := calls.switches[0]["message"].(map[string]any)
+	if text, _ := message["text"].(string); !strings.HasSuffix(text, "] Mind the schema.") || message["clientMessageId"] == "" || !strings.Contains(out, "resumed the usage-limited request of demo-1") {
+		t.Fatalf("another agent: message = %v out = %q", message, out)
+	}
+
+	_, _, err = run(t, 0, "", none, "codex", "--resume", "-m", "Mind the schema.")
+	if err == nil || !strings.Contains(err.Error(), "switched, but the message was not sent") {
+		t.Fatalf("undelivered message: err = %v", err)
+	}
+
+	_, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.switchBody = `{"status":"ok","message":{"state":"unconfirmed"}}` }, "codex", "--resume", "-m", "Mind the schema.")
+	if err == nil || !strings.Contains(err.Error(), "before sending it again") {
+		t.Fatalf("unconfirmed message: err = %v", err)
+	}
+
+	calls, _, err = run(t, http.StatusGatewayTimeout, "SWITCH_STILL_RUNNING", none, "codex", "--resume", "-m", "Mind the schema.")
+	if err == nil || !strings.Contains(err.Error(), "may still have completed") || len(calls.switches) != 1 || calls.resumes != 0 || len(calls.sends) != 0 {
+		t.Fatalf("timed out: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, 0, "", none, "--model", "opus", "--resume", "-m", "go on")
+	if err != nil || len(calls.switches) != 1 || calls.switches[0]["resumeUsageLimit"] != nil || calls.resumes != 1 || len(calls.sends) != 1 {
+		t.Fatalf("new model: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, 0, "", none, "--resume")
+	if err != nil || len(calls.switches) != 0 || calls.resumes != 1 {
+		t.Fatalf("resume alone: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, http.StatusConflict, "PROVIDER_SWITCH_already_active", none, "codex", "--resume")
+	if err != nil || calls.resumes != 1 {
+		t.Fatalf("switched meanwhile: calls = %+v err = %v", calls, err)
+	}
+
+	_, _, err = run(t, http.StatusConflict, "CHAT_BUSY", func(c *switchCommandCalls) { c.postSwitch = true }, "codex", "--resume")
+	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "switched demo-1 to codex, but its request was not resumed") {
+		t.Fatalf("failed after the switch: err = %v", err)
+	}
+
+	calls, _, err = run(t, 0, "", func(c *switchCommandCalls) { c.resumeCode = "CHAT_USAGE_LIMIT_NOT_HELD" }, "--resume", "-m", "go on")
+	if err == nil || ExitCode(err) != 1 || len(calls.sends) != 0 {
+		t.Fatalf("nothing to resume: calls = %+v err = %v", calls, err)
+	}
+
+	calls, _, err = run(t, 0, "", none, "codex", "--resume", "--force")
+	if ExitCode(err) != 2 || len(calls.switches) != 0 {
+		t.Fatalf("--resume --force: calls = %+v err = %v", calls, err)
+	}
+}
+
+func TestSessionSwitchFromSkipsSessionsOfOtherOrchestrators(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.sessions = `{"sessions":[{"id":"demo-1","harness":"claude-code"},{"id":"demo-2","harness":"claude-code"}]}`
+	calls.notMine = "demo-2"
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "switch", "--from", "claude", "codex")
+	if err != nil || !strings.Contains(out, "skipped demo-2, not one of your workers") || !strings.Contains(out, "switched 1 sessions from claude-code to codex") {
+		t.Fatalf("out = %q err = %v", out, err)
 	}
 }

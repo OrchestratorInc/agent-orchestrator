@@ -58,6 +58,7 @@ type accountTransition struct {
 type switchSessionAccountResponse struct {
 	SessionID  string            `json:"sessionId"`
 	Transition accountTransition `json:"transition"`
+	Resumed    bool              `json:"resumed,omitempty"`
 }
 
 type sessionTransitionStatus struct {
@@ -285,23 +286,40 @@ func accountSessionID(args []string) (string, error) {
 }
 
 func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
-	var stopTurn, wait bool
+	var stopTurn, wait, resume bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
 		Use:   "switch <session-id> <account-id>",
 		Short: "Move a session to another account; the agent continues the same conversation there",
 		Long: "Move a session to another account. The agent restarts in the same conversation on the new account.\n" +
 			"A working agent finishes its turn first, unless --stop-turn stops it now.\n" +
-			"An agent that moves its own session without --stop-turn moves after its turn ends, so do not pass --wait then.",
+			"An agent that moves its own session without --stop-turn moves after its turn ends, so do not pass --wait then.\n" +
+			"--resume waits for the move, then runs the request the old account's usage limit stopped again, ahead of the messages\n" +
+			"queued behind it. If the session is already on the account, it only resumes. It keeps the queue, so it does not go with --stop-turn.\n" +
+			"An Orchestrator V2 orchestrator moves only itself and its own workers; others are refused with NOT_YOUR_WORKER.",
 		Args: exactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionID, accountID := args[0], args[1]
+			switch {
+			case resume && stopTurn:
+				return usageError{fmt.Errorf("usage: --resume keeps the session's queued messages, so it does not go with --stop-turn")}
+			case resume && sessionID == callerSession():
+				return usageError{fmt.Errorf("usage: --resume waits for the move, which starts only after this session's own turn ends; move it without --resume")}
+			}
 			var res switchSessionAccountResponse
-			if err := ctx.putJSON(cmd.Context(), "agents/accounts/sessions/"+url.PathEscape(sessionID), switchSessionAccountRequest{AccountID: accountID, StopTurn: stopTurn}, &res); err != nil {
+			err := ctx.putJSON(cmd.Context(), "agents/accounts/sessions/"+url.PathEscape(sessionID), switchSessionAccountRequest{AccountID: accountID, StopTurn: stopTurn}, &res)
+			out := cmd.OutOrStdout()
+			if resume && refusedWithCode(err, "AGENT_ACCOUNT_UNCHANGED") {
+				if err := ctx.resumeUsageLimit(cmd.Context(), sessionID); err != nil {
+					return fmt.Errorf("%s is already on %s, but its request was not resumed: %w", sessionID, accountID, err)
+				}
+				return ctx.printResult(out, switchSessionAccountResponse{SessionID: sessionID, Resumed: true},
+					fmt.Sprintf("%s is already on %s\nresumed the usage-limited request of %[1]s", sessionID, accountID))
+			}
+			if err != nil {
 				return err
 			}
-			out := cmd.OutOrStdout()
-			if !wait {
+			if !wait && !resume {
 				return ctx.printResult(out, res, fmt.Sprintf("moving %s to %s (transition %s, %s)", sessionID, accountID, res.Transition.ID, res.Transition.Phase))
 			}
 			done, err := ctx.awaitAccountSwitch(cmd.Context(), sessionID, res.Transition, timeout)
@@ -315,13 +333,21 @@ func newAccountSwitchCommand(ctx *commandContext) *cobra.Command {
 				}
 				return fmt.Errorf("move of %s to %s ended %s: %s", sessionID, accountID, done.Phase, dash(detail))
 			}
-			return ctx.printResult(out, switchSessionAccountResponse{SessionID: sessionID, Transition: done}, fmt.Sprintf("moved %s to %s", sessionID, accountID))
+			moved := fmt.Sprintf("moved %s to %s", sessionID, accountID)
+			if resume {
+				if err := ctx.resumeUsageLimit(cmd.Context(), sessionID); err != nil {
+					return fmt.Errorf("%s, but its request was not resumed: %w", moved, err)
+				}
+				moved += "\nresumed the usage-limited request of " + sessionID
+			}
+			return ctx.printResult(out, switchSessionAccountResponse{SessionID: sessionID, Transition: done, Resumed: resume}, moved)
 		},
 	}
 	markJSON(cmd)
 	cmd.Flags().BoolVar(&stopTurn, "stop-turn", false, "Stop a turn in progress now instead of waiting for it to finish")
 	cmd.Flags().BoolVar(&wait, "wait", false, "Wait until the move completes or fails")
-	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Minute, "How long --wait waits")
+	cmd.Flags().BoolVar(&resume, "resume", false, "Wait for the move, then run the request a usage limit stopped again, keeping the queue")
+	cmd.Flags().DurationVar(&timeout, "timeout", 3*time.Minute, "How long --wait and --resume wait")
 	return cmd
 }
 

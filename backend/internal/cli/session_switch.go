@@ -27,6 +27,8 @@ type sessionSwitchOptions struct {
 	permission string
 	message    string
 	force      bool
+	resume     bool
+	running    string
 }
 
 func (o sessionSwitchOptions) picks() string {
@@ -47,11 +49,19 @@ type sessionSwitchResponse struct {
 	Warnings                []string `json:"warnings"`
 }
 
+type sessionSwitchAnswer struct {
+	sessionSwitchResponse
+	Message *struct {
+		State string `json:"state"`
+	} `json:"message"`
+}
+
 type sessionSwitchResult struct {
 	SessionID   string `json:"sessionId"`
 	Agent       string `json:"agent"`
 	Outcome     string `json:"outcome"`
 	MessageSent bool   `json:"messageSent"`
+	Resumed     bool   `json:"resumed,omitempty"`
 	Error       string `json:"error,omitempty"`
 	Code        string `json:"code,omitempty"`
 	RequestID   string `json:"requestId,omitempty"`
@@ -86,6 +96,14 @@ type sessionSwitchRequest struct {
 	Effort         string `json:"effort,omitempty"`
 	PermissionMode string `json:"permissionMode,omitempty"`
 	Force          bool   `json:"force,omitempty"`
+
+	ResumeUsageLimit bool                  `json:"resumeUsageLimit,omitempty"`
+	Message          *sessionSwitchMessage `json:"message,omitempty"`
+}
+
+type sessionSwitchMessage struct {
+	Text            string `json:"text"`
+	ClientMessageID string `json:"clientMessageId"`
 }
 
 const switchFromLimit = 4
@@ -111,16 +129,27 @@ on an approval. --force stops the current turn, cancels queued messages and
 pending approvals, and switches anyway. On a Chat settings change, --force stops
 the current turn so the next one runs on the new settings.
 
+--resume also picks up the request a usage limit stopped. A new agent gets it in
+full in its handoff note, and the same agent runs it again ahead of the messages
+queued behind it. It works for Chat sessions, keeps every queued message, and
+does not go with --force. With no agent or setting to change, it only resumes. To keep the agent and change its account instead, run
+ao account switch <id> <account-id> --resume.
+
+An Orchestrator V2 orchestrator switches only itself and its own workers, and a
+worker only itself and its subagents; other sessions are refused with
+NOT_YOUR_WORKER.
+
 --from <agent> makes the same change to every session on that agent,
-orchestrators included, except the agent session running the command. It runs
-four at a time and exits 1 if any of them was not switched or did not get the
-message.
+orchestrators included, except the agent session running the command and those
+it may not switch. It runs four at a time and exits 1 if any of them was not
+switched or did not get the message.
 
 --message is sent to the agent once the switch completes, as ao send would.
 Run ao agent ls for the agents you can switch to.`,
 		Example: `  ao session switch ao-12 codex
   ao session switch ao-12 --model opus --effort high
   ao session switch ao-12 codex --model gpt-6.1-sol --effort low --permission accept-edits
+  ao session switch ao-12 codex --resume
   ao session switch --from claude codex --force -m "Claude is down. Take over."`,
 		Args: func(_ *cobra.Command, args []string) error {
 			low, high := 1, 2
@@ -141,7 +170,13 @@ Run ao agent ls for the agents you can switch to.`,
 					return err
 				}
 			}
-			if agent == "" && opts.picks() == "" {
+			switch {
+			case opts.resume && opts.force:
+				return usageError{errors.New("usage: --resume keeps the session's queued messages, so it does not go with --force")}
+			case opts.resume && opts.from != "":
+				return usageError{errors.New("usage: --resume takes one session id, not --from")}
+			}
+			if agent == "" && opts.picks() == "" && !opts.resume {
 				return usageError{errors.New("usage: name an agent to switch to, or a --model, --effort or --permission to change")}
 			}
 			switch opts.permission {
@@ -161,6 +196,7 @@ Run ao agent ls for the agents you can switch to.`,
 				if agent == "" {
 					agent = res.Session.Harness
 				}
+				opts.running = res.Session.Harness
 				// A terminated session has no agent to switch in place: a new model
 				// or effort for its own agent restores it on them instead.
 				out := cmd.OutOrStdout()
@@ -197,6 +233,7 @@ Run ao agent ls for the agents you can switch to.`,
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort; empty keeps the current one, or the new agent's default")
 	f.StringVar(&opts.permission, "permission", "", "Permission mode: default (the agent's own config), accept-edits, auto or bypass-permissions; empty keeps the session's")
 	f.StringVarP(&opts.message, "message", "m", "", "Message to send to the agent after the switch")
+	f.BoolVar(&opts.resume, "resume", false, "Also resume the request a usage limit stopped, keeping the queue")
 	f.BoolVar(&opts.force, "force", false, "Stop the current turn, queued messages and pending approvals, then switch")
 	return markJSON(cmd)
 }
@@ -242,7 +279,7 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 		return err
 	}
 	var mu sync.Mutex
-	failed, unsent := 0, 0
+	failed, unsent, skipped := 0, 0, 0
 	var group errgroup.Group
 	group.SetLimit(switchFromLimit)
 	for _, id := range ids {
@@ -253,6 +290,13 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 			defer mu.Unlock()
 			_, _ = out.Write(lines.Bytes())
 			_, _ = errOut.Write(warnings.Bytes())
+			if refusedWithCode(err, "NOT_YOUR_WORKER") {
+				skipped++
+				result.Outcome, result.Code = "skipped", "NOT_YOUR_WORKER"
+				results = append(results, result)
+				_, _ = fmt.Fprintf(out, "skipped %s, not one of your workers\n", id)
+				return nil
+			}
 			if errors.Is(err, errMessageNotSent) {
 				unsent++
 			} else if err != nil {
@@ -278,12 +322,13 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 		})
 	}
 	_ = group.Wait()
-	done := fmt.Sprintf("switched %d sessions from %s to %s", len(ids), from, agent)
+	mine := len(ids) - skipped
+	done := fmt.Sprintf("switched %d sessions from %s to %s", mine, from, agent)
 	if from == agent {
-		done = fmt.Sprintf("applied %s to %d sessions on %s", opts.picks(), len(ids), from)
+		done = fmt.Sprintf("applied %s to %d sessions on %s", opts.picks(), mine, from)
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d of %d sessions on %s were not switched", failed, len(ids), from)
+		return fmt.Errorf("%d of %d sessions on %s were not switched", failed, mine, from)
 	}
 	if unsent > 0 {
 		return fmt.Errorf("%s, but %d did not get the message", done, unsent)
@@ -294,12 +339,24 @@ func (c *commandContext) switchSessionsFrom(ctx context.Context, cmd *cobra.Comm
 
 func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Writer, id, agent string, opts sessionSwitchOptions) (sessionSwitchResult, error) {
 	switched := sessionSwitchResult{SessionID: id, Agent: agent, Outcome: "switched"}
-	var result sessionSwitchResponse
+	var answer sessionSwitchAnswer
+	// The same agent runs its own request again; another one is handed it with the switch.
+	handOver := opts.resume && agent != opts.running
+	var message *sessionSwitchMessage
+	if handOver && strings.TrimSpace(opts.message) != "" {
+		message = &sessionSwitchMessage{Text: c.senderPrefix(ctx, opts.message) + opts.message, ClientMessageID: uuid.NewString()}
+	}
+	if opts.resume && !handOver && opts.picks() == "" {
+		switched.Outcome = "resumed"
+		return c.resumeAfterSwitch(ctx, out, id, agent, opts.message, switched)
+	}
 	err := c.doJSONPathWithHeadersAndTimeout(ctx, http.MethodPost, "/api/v1/sessions/"+url.PathEscape(id)+"/provider-switch", sessionSwitchRequest{
 		TargetHarness: agent, IdempotencyKey: uuid.NewString(),
 		Model: opts.model, Effort: opts.effort,
 		PermissionMode: opts.permission, Force: opts.force,
-	}, &result, nil, 0)
+		ResumeUsageLimit: handOver, Message: message,
+	}, &answer, nil, 0)
+	result := answer.sessionSwitchResponse
 	var responseErr apiResponseError
 	hasResponseErr := errors.As(err, &responseErr)
 	picks := opts.picks()
@@ -325,6 +382,7 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 		}
 	case hasResponseErr && responseErr.ErrorBody.Code == "PROVIDER_SWITCH_already_active":
 		switched.Outcome = "already_active"
+		handOver = false
 		line := fmt.Sprintf("%s is already on %s", id, agent)
 		if picks != "" {
 			line += " with " + picks
@@ -333,21 +391,58 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 			return switched, err
 		}
 	case hasResponseErr && !opts.force && (responseErr.ErrorBody.Code == "PROVIDER_SWITCH_busy" || responseErr.ErrorBody.Code == "PROVIDER_SWITCH_pending_interaction"):
-		return switched, fmt.Errorf("%w; rerun with --force to stop it and switch", err)
+		if opts.resume {
+			return switched, fmt.Errorf("%w; wait for it to go idle, then rerun", err)
+		}
+		return switched, fmt.Errorf("%w; wait for it to go idle, or rerun with --force to stop it, cancel its queued messages and switch", err)
+	case hasResponseErr && responseErr.ProviderSwitched:
+		return switched, fmt.Errorf("switched %s to %s, but its request was not resumed: %w; run ao session switch %[1]s --resume", id, agent, err)
 	case switchOutcomeUnknown(err):
 		return switched, fmt.Errorf("%w; the switch may still have completed: check ao session get %s", err, id)
 	default:
 		return switched, err
 	}
-	if strings.TrimSpace(opts.message) == "" {
+	if handOver {
+		switched.Resumed = true
+		if _, err := fmt.Fprintf(out, "resumed the usage-limited request of %s\n", id); err != nil || message == nil {
+			return switched, err
+		}
+		if answer.Message == nil {
+			return switched, fmt.Errorf("%w; send it with ao send", errMessageNotSent)
+		}
+		if answer.Message.State == "unconfirmed" {
+			return switched, fmt.Errorf("switched, but %s may or may not have the message; check ao session get %[1]s before sending it again", id)
+		}
+		switched.MessageSent = true
 		return switched, nil
 	}
-	if err := c.sendAfterSwitch(ctx, id, opts.message); err != nil {
-		return switched, fmt.Errorf("%w: %w", errMessageNotSent, err)
+	if opts.resume {
+		return c.resumeAfterSwitch(ctx, out, id, agent, opts.message, switched)
 	}
-	switched.MessageSent = true
-	_, err = fmt.Fprintf(out, "sent message to %s\n", id)
-	return switched, err
+	return c.messageAfterSwitch(ctx, out, id, opts.message, switched)
+}
+
+func (c *commandContext) resumeAfterSwitch(ctx context.Context, out io.Writer, id, agent, message string, result sessionSwitchResult) (sessionSwitchResult, error) {
+	if err := c.resumeUsageLimit(ctx, id); err != nil {
+		return result, fmt.Errorf("%s is on %s, but its request was not resumed: %w", id, agent, err)
+	}
+	result.Resumed = true
+	if _, err := fmt.Fprintf(out, "resumed the usage-limited request of %s\n", id); err != nil {
+		return result, err
+	}
+	return c.messageAfterSwitch(ctx, out, id, message, result)
+}
+
+func (c *commandContext) messageAfterSwitch(ctx context.Context, out io.Writer, id, message string, result sessionSwitchResult) (sessionSwitchResult, error) {
+	if strings.TrimSpace(message) == "" {
+		return result, nil
+	}
+	if err := c.sendAfterSwitch(ctx, id, message); err != nil {
+		return result, fmt.Errorf("%w: %w", errMessageNotSent, err)
+	}
+	result.MessageSent = true
+	_, err := fmt.Fprintf(out, "sent message to %s\n", id)
+	return result, err
 }
 
 var errMessageNotSent = errors.New("switched, but the message was not sent")
@@ -360,15 +455,10 @@ func (c *commandContext) restoreOnPicks(ctx context.Context, out io.Writer, id, 
 	if _, err := fmt.Fprintf(out, "restored %s on %s: %s\n", id, agent, opts.picks()); err != nil {
 		return restored, err
 	}
-	if strings.TrimSpace(opts.message) == "" {
-		return restored, nil
+	if opts.resume {
+		return c.resumeAfterSwitch(ctx, out, id, agent, opts.message, restored)
 	}
-	if err := c.sendAfterSwitch(ctx, id, opts.message); err != nil {
-		return restored, fmt.Errorf("%w: %w", errMessageNotSent, err)
-	}
-	restored.MessageSent = true
-	_, err := fmt.Fprintf(out, "sent message to %s\n", id)
-	return restored, err
+	return c.messageAfterSwitch(ctx, out, id, opts.message, restored)
 }
 
 func knownAgentFlag(raw string) (string, error) {
@@ -404,6 +494,19 @@ func switchOutcomeUnknown(err error) bool {
 		return true
 	}
 	return false
+}
+
+func refusedWithCode(err error, code string) bool {
+	var responseErr apiResponseError
+	return errors.As(err, &responseErr) && responseErr.ErrorBody.Code == code
+}
+
+// resumeUsageLimit runs the request the session's usage limit stopped again on
+// what the session runs now, once the switch before it has let go of the chat.
+func (c *commandContext) resumeUsageLimit(ctx context.Context, id string) error {
+	return c.retryWhileCode(ctx, []string{"SESSION_STARTUP_PENDING", "CHAT_INTERFACE_TRANSITION"}, func() error {
+		return c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/conversation/usage-limit/resume", struct{}{}, nil)
+	})
 }
 
 func (c *commandContext) sendAfterSwitch(ctx context.Context, id, message string) error {
