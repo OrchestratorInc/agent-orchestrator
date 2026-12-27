@@ -22,6 +22,8 @@ vi.mock("expo-crypto", async () => { const { createHash } = await import("node:c
 vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
+const upload = vi.hoisted(() => vi.fn());
+vi.mock("expo-file-system", () => ({ File: class { constructor(readonly uri: string) {} upload(url: string, options: object) { return upload(this.uri, url, options); } } }));
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
@@ -894,4 +896,31 @@ it("continues a stopped turn under one id until the chat no longer offers it, an
 	await act(async () => { back(config); });
 	expect(posts("/messages")).toHaveLength(sent);
 	expect(refused).toBeInstanceOf(Error);
+});
+
+it("uploads a picked video, then sends the message naming its path", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	request.mockClear();
+	const answer = request.getMockImplementation()!;
+	upload.mockResolvedValue({ status: 201, headers: {}, body: JSON.stringify({ uploadId: "up-1", bytes: 9 }) });
+	request.mockImplementation(async (cfg, path: string, init?: RequestInit, timeout?: number, options?: { fetch?: typeof fetch }) => options?.fetch ? options.fetch(`http://qa-host${path}`, init) : answer(cfg, path, init));
+	await act(async () => { await conversation.send("Watch this", images, [{ uri: "file:///cache/clip.mov", name: "IMG_0002.MOV", mimeType: "video/quicktime" }]); });
+	expect(upload).toHaveBeenCalledWith("file:///cache/clip.mov", "http://qa-host/api/v1/attachment-uploads", expect.objectContaining({ headers: { "Content-Type": "application/octet-stream" } }));
+	expect(JSON.parse(String(posts("/attachments")[0][2].body))).toEqual({ attachments: [...images, { mimeType: "video/quicktime", uploadId: "up-1" }] });
+	const sent = JSON.parse(String(posts("/messages")[0][2].body));
+	expect(sent.text).toContain("- .ao/attachments/new.png");
+	expect(sent.resources).toBeUndefined();
+});
+
+it("says to update a computer that can't take a video, and sends nothing", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	request.mockClear();
+	const answer = request.getMockImplementation()!;
+	request.mockImplementation(async (cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/attachment-uploads")) throw new ApiError(404, "404 Not Found");
+		return answer(cfg, path, init);
+	});
+	await act(async () => { await expect(conversation.send("Watch this", undefined, [{ uri: "file:///cache/clip.mov", name: "clip.mov", mimeType: "video/quicktime" }])).rejects.toThrow("Update Orchestrator on this computer"); });
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(false);
 });

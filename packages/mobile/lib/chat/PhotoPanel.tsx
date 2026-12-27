@@ -4,7 +4,8 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "
 import Animated from "react-native-reanimated";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
-import { fontScaleCap, iconSize, onCamera, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { formatMediaTime } from "../mediaTime";
+import { fontScaleCap, iconSize, onCamera, onImage, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import type { AttachPanelRequest } from "./attachPanelStore";
 import { frameCorners } from "./cameraPanelLayout";
 import { ControlGlass } from "./control-glass";
@@ -15,13 +16,14 @@ import { PanelStill, useAttachPanel } from "./useAttachPanel";
 import { AoError } from "../../../shared/telemetry/ao-error";
 
 export const PHOTO_READ_FAILED = "Couldn't read that photo. Try again.";
+export const VIDEO_READ_FAILED = "Couldn't read that video. Try again.";
 /** How long a photo may take to read before the panel says it is working on it. */
 const READING_SHOWN_AFTER_MS = 250;
 const DISC_SIZE = touchTarget;
 
 /**
  * The app's own recent photos, as ChatGPT draws them: the library's newest
- * photos in a grid of three, filling a rounded panel over the page it was
+ * photos and videos in a grid of three, filling a rounded panel over the page it was
  * opened from, with Back and All Photos along its foot. One tap attaches a
  * photo with no review step: it fills the panel and flies down into its tile
  * in the composer, where it can be removed. All Photos closes the panel for
@@ -70,8 +72,9 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 		try {
 			const read = await readLibraryPhoto(photo, { base64: request.base64 });
 			if (stopWaiting()) void land(read);
-		} catch {
-			if (stopWaiting()) letGo(() => request.reject(new AoError("PHOTO_READ_FAILED", PHOTO_READ_FAILED)));
+		} catch (cause) {
+			const failed = cause instanceof AoError ? cause : new AoError("PHOTO_READ_FAILED", photo.videoSeconds === undefined ? PHOTO_READ_FAILED : VIDEO_READ_FAILED);
+			if (stopWaiting()) letGo(() => request.reject(failed));
 		} finally {
 			clearTimeout(working);
 			setReading(false);
@@ -109,12 +112,13 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 						renderItem={({ item, index }: { item: LibraryPhoto; index: number }) => (
 							<Pressable
 								accessibilityRole="button"
-								accessibilityLabel={`Photo ${index + 1}`}
+								accessibilityLabel={item.videoSeconds === undefined ? `Photo ${index + 1}` : `Video ${index + 1}, ${formatMediaTime(item.videoSeconds)}`}
 								onPress={() => void choose(item)}
 								style={({ pressed }) => [{ width: cell, height: cell }, pressed && styles.pressed]}
 								testID={`photo-panel-photo-${item.id}`}
 							>
 								<Image source={{ uri: item.uri }} contentFit="cover" recyclingKey={item.id} transition={0} style={StyleSheet.absoluteFill} accessibilityIgnoresInvertColors />
+								{item.videoSeconds === undefined ? null : <Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.length}>{formatMediaTime(item.videoSeconds)}</Text>}
 							</Pressable>
 						)}
 						onEndReached={loadMore}
@@ -126,7 +130,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 					/>
 					{photos?.length === 0 ? (
 						<View style={styles.empty} pointerEvents="none">
-							<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.emptyText}>No photos to show</Text>
+							<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.emptyText}>No photos or videos to show</Text>
 						</View>
 					) : null}
 					<Animated.View style={[styles.controls, { bottom: panel.footGap }, panel.controlsStyle]} pointerEvents="box-none">
@@ -141,7 +145,7 @@ export function PhotoPanel({ request }: { request: AttachPanelRequest }) {
 			<PanelStill panel={panel}>
 				{reading ? (
 					<View style={styles.reading} pointerEvents="none">
-						<ActivityIndicator color={onCamera.controlMark} accessibilityLabel="Reading photo" />
+						<ActivityIndicator color={onCamera.controlMark} accessibilityLabel="Loading" />
 					</View>
 				) : null}
 			</PanelStill>
@@ -168,6 +172,7 @@ const styles = StyleSheet.create({
 	},
 	grid: { gap: PHOTO_GRID_GAP },
 	row: { gap: PHOTO_GRID_GAP },
+	length: { ...type.caption2, position: "absolute", right: space.xs, bottom: space.xs, paddingHorizontal: space.xs, borderRadius: radius.pill, overflow: "hidden", color: onImage.mark, backgroundColor: onImage.disc, fontVariant: ["tabular-nums"] },
 	empty: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", padding: space.xl },
 	emptyText: { ...type.body, color: onCamera.controlMark, opacity: stateOpacity.pressed },
 	controls: {

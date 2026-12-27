@@ -1,0 +1,60 @@
+import { attachmentSizeLabel } from "../cloud/attachments";
+
+/** A video from the photos panel or the system picker: a local copy, sent as a file rather than inline. */
+export type PickedVideo = {
+	kind: "video";
+	uri: string;
+	width: number;
+	height: number;
+	mimeType: string;
+	fileName: string;
+	bytes: number;
+	/** Null when it couldn't be read. */
+	seconds: number | null;
+	/** Its first frame, small, as a data URI; null when it couldn't be drawn. */
+	poster: string | null;
+};
+
+export function isPickedVideo(asset: object): asset is PickedVideo {
+	return "kind" in asset && asset.kind === "video";
+}
+
+/** Under the 100 MB one request through a machine's Cloudflare address may carry. */
+export const MAX_VIDEO_BYTES = 95 * 1024 * 1024;
+
+export function videoTooLarge(maxBytes: number): string {
+	return `Each video must be under ${attachmentSizeLabel(maxBytes)}.`;
+}
+
+/** Twice the composer tile's longest side in points, as sharp as it needs to be. */
+const POSTER_SIDE = 320;
+
+/** A video's first frame as a small JPEG data URI, or null when it can't be drawn. */
+export async function videoPoster(uri: string): Promise<string | null> {
+	try {
+		const [{ createVideoPlayer }, { ImageManipulator, SaveFormat }] = await Promise.all([import("expo-video"), import("expo-image-manipulator")]);
+		const player = createVideoPlayer(null);
+		try {
+			await player.replaceAsync(uri);
+			const [frame] = await player.generateThumbnailsAsync(0, { maxWidth: POSTER_SIDE, maxHeight: POSTER_SIDE });
+			if (!frame) return null;
+			const context = ImageManipulator.manipulate(frame);
+			try {
+				const image = await context.renderAsync();
+				try {
+					const { base64 } = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.7, base64: true });
+					return base64 ? `data:image/jpeg;base64,${base64}` : null;
+				} finally {
+					image.release();
+				}
+			} finally {
+				context.release();
+				frame.release();
+			}
+		} finally {
+			player.release();
+		}
+	} catch {
+		return null;
+	}
+}

@@ -1,3 +1,5 @@
+import { isPickedVideo, type PickedVideo } from "./pickedVideo";
+
 export const CAMERA_UNAVAILABLE = "Camera isn't available on this device.";
 export const CAMERA_DENIED = "Camera access is off for Orchestrator. Turn it on in Settings to take a photo.";
 export const CAMERA_CAPTURE_FAILED = "Couldn't take the photo. Try again.";
@@ -51,8 +53,8 @@ export type PanelOrigin = {
 /** Which panel a request opens: the camera, or the recent photos grid. */
 export type AttachPanelKind = "camera" | "photos";
 
-/** What the photos panel answers: a photo, "library" for the full picker, or null. */
-export type PhotoPanelChoice = CapturedPhoto | "library" | null;
+/** What the photos panel answers: a photo or video, "library" for the full picker, or null. */
+export type PhotoPanelChoice = CapturedPhoto | PickedVideo | "library" | null;
 
 /** The one open panel's request. Settling it closes the panel. */
 export type AttachPanelRequest = {
@@ -63,13 +65,13 @@ export type AttachPanelRequest = {
 	/** Null when the panel was opened from anywhere but the attach menu. */
 	origin: PanelOrigin | null;
 	/** Settles the request and closes the panel. */
-	resolve(photo: CapturedPhoto | null): void;
+	resolve(photo: CapturedPhoto | PickedVideo | null): void;
 	reject(error: Error): void;
 	/**
 	 * Hands the photo to the composer while the panel stays up, so the panel
 	 * can carry it to the tile it becomes. A later resolve only closes.
 	 */
-	deliver(photo: CapturedPhoto): void;
+	deliver(photo: CapturedPhoto | PickedVideo): void;
 	/** The photos panel's "All Photos": closes and asks for the system picker. */
 	browse(): void;
 };
@@ -92,11 +94,11 @@ function emit() {
  */
 export async function openCameraPanel({ base64 }: { base64: boolean }): Promise<CapturedPhoto | null> {
 	const choice = await openPanel("camera", base64);
-	return choice === "library" ? null : choice;
+	return choice === "library" || (choice && isPickedVideo(choice)) ? null : choice;
 }
 
 /**
- * Opens the recent photos panel (see ./PhotoPanel) and resolves to the photo
+ * Opens the recent photos panel (see ./PhotoPanel) and resolves to the photo or video
  * chosen, "library" when All Photos was asked for, or null when it is closed.
  */
 export function openPhotoPanel({ base64 }: { base64: boolean }): Promise<PhotoPanelChoice> {

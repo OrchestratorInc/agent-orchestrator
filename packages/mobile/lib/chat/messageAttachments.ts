@@ -75,6 +75,10 @@ export function isImageAttachment(path: string): boolean {
 	return IMAGE_ATTACHMENT_PATH.test(path);
 }
 
+export function isVideoAttachment(name: string): boolean {
+	return /\.(?:mov|mp4|m4v|webm)$/i.test(name);
+}
+
 export function attachmentName(path: string): string {
 	return path.slice(path.lastIndexOf("/") + 1);
 }

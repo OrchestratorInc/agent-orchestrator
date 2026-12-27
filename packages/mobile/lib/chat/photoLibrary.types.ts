@@ -1,4 +1,4 @@
-/** A photo in the library, as the photos panel's grid draws it. */
+/** A photo or video in the library, as the photos panel's grid draws it. */
 export type LibraryPhoto = {
 	id: string;
 	/** `ph://` on iOS, which expo-image draws straight from the library. */
@@ -6,6 +6,8 @@ export type LibraryPhoto = {
 	width: number;
 	height: number;
 	fileName: string;
+	/** A video's length; absent on a photo. */
+	videoSeconds?: number;
 };
 
 /** A page of the library, newest first, and where the next one starts. */

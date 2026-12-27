@@ -48,7 +48,7 @@
 			},
 			"infoPlist": {
 				"NSLocalNetworkUsageDescription": "Orchestrator connects to the Orchestrator app running on your computer over your local network.",
-				"NSPhotoLibraryUsageDescription": "Orchestrator uses your photo library so you can attach images to an agent conversation.",
+				"NSPhotoLibraryUsageDescription": "Orchestrator uses your photo library so you can attach photos and videos to an agent conversation.",
 				"PHPhotoLibraryPreventAutomaticLimitedAccessAlert": true,
 				"NSAppTransportSecurity": {
 					"NSAllowsLocalNetworking": true
@@ -133,7 +133,7 @@
 			[
 				"expo-image-picker",
 				{
-					"photosPermission": "Allow Orchestrator to attach images to agent conversations.",
+					"photosPermission": "Allow Orchestrator to attach photos and videos to agent conversations.",
 					"cameraPermission": "Allow Orchestrator to scan pairing QR codes and take photos to attach to conversations."
 				}
 			],

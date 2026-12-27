@@ -5,6 +5,7 @@ import { Dimensions, Pressable, ScrollView, StyleSheet, Text, View, type ViewIns
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
 import { haptics } from "../haptics";
+import { formatMediaTime } from "../mediaTime";
 import { ImageViewer } from "../ImageViewer";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
@@ -13,7 +14,7 @@ import { fontScaleCap, iconSize, onImage, radius, space, touchTarget, type } fro
 import { claimPhotoLanding, isExpectingPhoto, landingFollow, landingPhotoArrived, landingPhotoKey, photoTileRevealed, photoTileShown, reportPhotoLanding, subscribePhotoLanding } from "./photoLanding";
 
 /** One attachment waiting to be sent: a picture when there is one to show, else its name. */
-export type ComposerTrayItem = { key: string; name: string; previewUri?: string; pending?: boolean };
+export type ComposerTrayItem = { key: string; name: string; previewUri?: string; /** Set on a video, whose preview is its first frame. */ video?: { seconds: number | null } };
 
 export const TRAY_TILE_SIZE = touchTarget + iconSize.xxl;
 // The pill's corner is its inset plus the tile's, so the two curves run
@@ -28,11 +29,12 @@ const FILE_TILE_MAX_WIDTH = 160;
 const REMOVE_DISC_SIZE = iconSize.xl;
 export const removeSlop = (touchTarget - REMOVE_DISC_SIZE) / 2;
 const REMOVE_INSET = Math.max(space.xs, removeSlop);
+export const VIDEO_SYMBOL = { ios: "video.fill", android: "videocam" } as const;
 
 /**
  * The attachments waiting in a composer, drawn inside its pill above the
- * field: photos as rounded thumbnails that open full screen on tap, anything
- * else as a tile of the same height that names it, each with a remove disc in
+ * field: photos as rounded thumbnails that open full screen on tap, videos as
+ * their first frame and length, anything else as a tile of the same height that names it, each with a remove disc in
  * its corner. Shared by the session, reviewer and new-task composers.
  */
 export function ComposerAttachmentTray({ items: sources, onRemove }: { items: readonly ComposerTrayItem[]; onRemove(key: string): void }) {
@@ -121,27 +123,34 @@ export function ComposerAttachmentTray({ items: sources, onRemove }: { items: re
 					);
 					const preview = item.previewUri;
 					const landing = item.key === landingKey;
+					const length = item.video?.seconds ? formatMediaTime(item.video.seconds) : undefined;
+					const picture = landing && !arrived ? <View style={styles.thumbImage} /> : <Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} onDisplay={() => photoTileShown(item.key)} style={styles.thumbImage} />;
 					return preview ? (
 						<View
 							key={item.key}
 							ref={(view) => { if (view) tiles.current.set(item.key, view); else tiles.current.delete(item.key); }}
 							style={[styles.thumb, landing && styles.landing]}
 						>
-							<Pressable
+							{item.video ? <View accessible accessibilityRole="image" accessibilityLabel={["Video", item.name, length].filter(Boolean).join(", ")}>
+								{picture}
+								<View style={styles.videoMark}>
+									<AppSymbol name={VIDEO_SYMBOL} size={iconSize.xs} color={onImage.mark} />
+									{length ? <Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.videoLength}>{length}</Text> : null}
+								</View>
+							</View> : <Pressable
 								accessibilityRole="imagebutton"
 								accessibilityLabel={`Open ${item.name}`}
 								android_ripple={buttonFeedback.android_ripple}
 								onPress={() => setViewingKey(item.key)}
 								style={({ pressed }) => [styles.thumbOpen, pressed && buttonFeedback.pressed]}
 							>
-								{landing && !arrived ? <View style={styles.thumbImage} /> : <Image accessibilityIgnoresInvertColors source={{ uri: preview }} contentFit="cover" cachePolicy="memory-disk" recyclingKey={preview} onDisplay={() => photoTileShown(item.key)} style={styles.thumbImage} />}
-							</Pressable>
-							{progress}
+								{picture}
+							</Pressable>}
 							{remove}
 						</View>
 					) : (
 						<View key={item.key} style={styles.fileTile}>
-							{progress ?? <AppSymbol name="fileText" size={iconSize.lg} color={t.textSecondary} />}
+							<AppSymbol name={item.video ? VIDEO_SYMBOL : "fileText"} size={iconSize.lg} color={t.textSecondary} />
 							<Text numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} ellipsizeMode="tail" style={styles.fileName}>{item.name}</Text>
 							{remove}
 						</View>
@@ -180,6 +189,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	landing: { opacity: 0 },
 	thumbOpen: { borderRadius: TILE_RADIUS, borderCurve: "continuous", overflow: "hidden" },
 	thumbImage: { width: TRAY_TILE_SIZE, height: TRAY_TILE_SIZE, borderRadius: TILE_RADIUS, borderCurve: "continuous", backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderSubtle },
+	videoMark: { position: "absolute", left: space.xs, bottom: space.xs, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.xs, borderRadius: radius.pill, backgroundColor: onImage.disc },
+	videoLength: { ...type.caption2, color: onImage.mark, fontVariant: ["tabular-nums"] },
 	// As tall as a photo; wider when the name needs it, so short names keep a square.
 	fileTile: { minHeight: TRAY_TILE_SIZE, minWidth: TRAY_TILE_SIZE, maxWidth: FILE_TILE_MAX_WIDTH, justifyContent: "space-between", padding: space.sm, paddingRight: REMOVE_INSET + REMOVE_DISC_SIZE, borderRadius: TILE_RADIUS, borderCurve: "continuous", backgroundColor: t.accentTint },
 	fileProgress: { width: iconSize.lg, height: iconSize.lg },

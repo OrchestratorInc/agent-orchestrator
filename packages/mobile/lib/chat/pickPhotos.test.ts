@@ -10,6 +10,13 @@ vi.mock("expo-image-picker", () => ({
 	launchImageLibraryAsync: fixtures.launchImageLibraryAsync,
 	UIImagePickerPreferredAssetRepresentationMode: { Compatible: "compatible" },
 }));
+vi.mock("expo-video", () => ({
+	createVideoPlayer: () => ({ replaceAsync: async () => {}, generateThumbnailsAsync: async () => [{ release() {} }], release() {} }),
+}));
+vi.mock("expo-image-manipulator", () => ({
+	ImageManipulator: { manipulate: () => ({ renderAsync: async () => ({ saveAsync: async () => ({ base64: "cG9zdGVy" }), release() {} }), release() {} }) },
+	SaveFormat: { JPEG: "jpeg" },
+}));
 vi.mock("./photoLibrary", () => ({
 	get PHOTO_PANEL_AVAILABLE() {
 		return fixtures.panelAvailable;
@@ -63,7 +70,7 @@ describe("pickAttachmentPhotos", () => {
 		(await openedPanel()).browse();
 		await expect(chosen).resolves.toEqual(picked);
 		expect(fixtures.launchImageLibraryAsync).toHaveBeenCalledWith({
-			mediaTypes: ["images"],
+			mediaTypes: ["images", "videos"],
 			base64: false,
 			quality: 0.82,
 			allowsMultipleSelection: true,
@@ -89,6 +96,16 @@ describe("pickAttachmentPhotos", () => {
 		unregister?.();
 		unregister = undefined;
 		await expect(pickAttachmentPhotos({ base64: true, selectionLimit: 4 })).resolves.toEqual(picked);
+	});
+
+	it("hands a video back as a file to upload, beside the photos picked with it", async () => {
+		fixtures.panelAvailable = false;
+		const clip = { type: "video", uri: "file:///cache/clip.mov", width: 1920, height: 1080, mimeType: "video/quicktime", fileName: "IMG_0002.MOV", fileSize: 5_000_000, duration: 12_400, base64: null };
+		fixtures.launchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: [picked[0], clip] });
+		await expect(pickAttachmentPhotos({ base64: true, selectionLimit: 4 })).resolves.toEqual([
+			picked[0],
+			{ kind: "video", uri: "file:///cache/clip.mov", width: 1920, height: 1080, mimeType: "video/quicktime", fileName: "IMG_0002.MOV", bytes: 5_000_000, seconds: 12.4, poster: "data:image/jpeg;base64,cG9zdGVy" },
+		]);
 	});
 
 	it("returns null when the system picker is cancelled", async () => {

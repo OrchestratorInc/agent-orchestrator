@@ -196,7 +196,7 @@ describe("PhotoPanel", () => {
 	it("says so when there are no photos to show", async () => {
 		fixtures.recentPhotos.mockResolvedValue({ photos: [], next: null });
 		await openPanel();
-		expect(renderer!.root.findAllByType("Text" as never).map((text) => text.props.children)).toContain("No photos to show");
+		expect(renderer!.root.findAllByType("Text" as never).map((text) => text.props.children)).toContain("No photos or videos to show");
 	});
 
 	it("starts as the attach menu's card when it was opened from it", async () => {
@@ -240,7 +240,7 @@ describe("PhotoPanel", () => {
 			} finally {
 				vi.useRealTimers();
 			}
-			expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Reading photo").length).toBeGreaterThan(0);
+			expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Loading").length).toBeGreaterThan(0);
 			await act(async () => { byTestId(leave).props.onPress(); });
 			await act(async () => { settle(); });
 			await settled();

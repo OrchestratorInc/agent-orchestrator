@@ -6,13 +6,36 @@ const fixtures = vi.hoisted(() => ({
 	manipulate: vi.fn(),
 	saveAsync: vi.fn(),
 	released: [] as string[],
+	copyAsync: vi.fn(),
+	copiedBytes: 0,
+	deleted: [] as string[],
 }));
 vi.mock("expo-media-library/legacy", () => ({
 	requestPermissionsAsync: fixtures.requestPermissionsAsync,
 	getAssetsAsync: fixtures.getAssetsAsync,
-	MediaType: { photo: "photo" },
+	MediaType: { photo: "photo", video: "video" },
 	SortBy: { creationTime: "creationTime" },
 }));
+vi.mock("expo-video", () => ({
+	createVideoPlayer: () => ({ replaceAsync: async () => {}, generateThumbnailsAsync: async () => [{ release() {} }], release() {} }),
+}));
+vi.mock("expo-file-system/legacy", () => ({ copyAsync: fixtures.copyAsync }));
+vi.mock("expo-file-system", () => {
+	class File {
+		uri: string;
+		name: string;
+		constructor(folder: { uri: string }, name: string) { this.uri = `${folder.uri}/${name}`; this.name = name; }
+		get size() { return fixtures.copiedBytes; }
+		delete() { fixtures.deleted.push(this.name); }
+	}
+	class Directory {
+		uri: string;
+		constructor(root: string, name: string) { this.uri = `${root}/${name}`; }
+		create() {}
+		list() { return [new File(this, "1000-old.mov"), new File(this, `${Date.now()}-new.mov`)]; }
+	}
+	return { File, Directory, Paths: { cache: "file:///cache" } };
+});
 vi.mock("expo-image-manipulator", () => ({
 	ImageManipulator: { manipulate: fixtures.manipulate },
 	SaveFormat: { JPEG: "jpeg" },
@@ -24,6 +47,9 @@ const asset = { id: "A1/L0/001", uri: "ph://A1/L0/001", width: 4032, height: 302
 
 beforeEach(() => {
 	fixtures.released = [];
+	fixtures.deleted = [];
+	fixtures.copiedBytes = 5_000_000;
+	fixtures.copyAsync.mockReset().mockResolvedValue(undefined);
 	fixtures.saveAsync.mockReset().mockResolvedValue({ uri: "file:///cache/out.jpg", width: 4032, height: 3024, base64: "aGVsbG8=" });
 	fixtures.manipulate.mockReset().mockImplementation(() => ({
 		renderAsync: async () => ({ saveAsync: fixtures.saveAsync, release: () => fixtures.released.push("image") }),
@@ -48,7 +74,7 @@ describe("photo library (iOS)", () => {
 			photos: [{ id: "A1/L0/001", uri: "ph://A1/L0/001", width: 4032, height: 3024, fileName: "IMG_0001.HEIC" }],
 			next: "A1/L0/001",
 		});
-		expect(fixtures.getAssetsAsync).toHaveBeenCalledWith({ first: LIBRARY_PAGE_SIZE, after: undefined, mediaType: "photo", sortBy: [["creationTime", false]] });
+		expect(fixtures.getAssetsAsync).toHaveBeenCalledWith({ first: LIBRARY_PAGE_SIZE, after: undefined, mediaType: ["photo", "video"], sortBy: [["creationTime", false]] });
 		fixtures.getAssetsAsync.mockResolvedValue({ assets: [], endCursor: "", hasNextPage: false, totalCount: 2 });
 		await expect(recentPhotos("A1/L0/001")).resolves.toEqual({ photos: [], next: null });
 		expect(fixtures.getAssetsAsync).toHaveBeenLastCalledWith(expect.objectContaining({ after: "A1/L0/001" }));
@@ -74,6 +100,22 @@ describe("photo library (iOS)", () => {
 		const photo = { id: "x", uri: "ph://x", width: 8064, height: 6048, fileName: "IMG_0048.HEIC" };
 		await expect(readLibraryPhoto(photo, { base64: false })).resolves.toMatchObject({ width: 4096, height: 3072 });
 		expect(fixtures.manipulate).toHaveBeenCalledWith("ph://x", { maxWidth: MAX_PHOTO_SIDE, maxHeight: MAX_PHOTO_SIDE });
+	});
+
+	const clip = { id: "V1", uri: "ph://V1/L0/001", width: 1080, height: 1920, fileName: "IMG_0002.MOV", videoSeconds: 12.4 };
+
+	it("copies a video out as it is, clearing copies left from days ago", async () => {
+		fixtures.getAssetsAsync.mockResolvedValue({ assets: [{ ...asset, id: "V1", uri: clip.uri, width: 1080, height: 1920, filename: "IMG_0002.MOV", mediaType: "video", duration: 12.4 }], endCursor: "", hasNextPage: false, totalCount: 1 });
+		await expect(recentPhotos()).resolves.toEqual({ photos: [clip], next: null });
+		await expect(readLibraryPhoto(clip, { base64: true })).resolves.toMatchObject({ kind: "video", uri: expect.stringMatching(/^file:\/\/\/cache\/attached-videos\/.+\.mov$/), mimeType: "video/quicktime", fileName: "IMG_0002.MOV", bytes: 5_000_000, seconds: 12.4, poster: "data:image/jpeg;base64,aGVsbG8=" });
+		expect(fixtures.copyAsync).toHaveBeenCalledWith({ from: "ph://V1/L0/001", to: expect.stringContaining("attached-videos/") });
+		expect(fixtures.deleted).toEqual(["1000-old.mov"]);
+	});
+
+	it("says a video is too large, and keeps no copy of it", async () => {
+		fixtures.copiedBytes = 95 * 1024 * 1024 + 1;
+		await expect(readLibraryPhoto(clip, { base64: true })).rejects.toThrow("Each video must be under 95 MB.");
+		expect(fixtures.deleted).toHaveLength(2);
 	});
 
 	it("lets the native image go when saving fails", async () => {

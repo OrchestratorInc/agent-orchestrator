@@ -280,8 +280,7 @@ function SpawnPage() {
 	const [uploadProgress, setUploadProgress] = useState<{ uploaded: number; total: number }>();
 	// Keyed by place and name: picked files carry no id of their own, and the
 	// same file can be picked twice.
-	const pendingFiles = usePendingFiles(draftAccountId);
-	const trayItems = useMemo(() => [...attachments.map((item) => ({ key: trayFileKey(item), name: item.name, previewUri: spawnAttachmentPreview(item) })), ...pendingFiles.items], [attachments, pendingFiles.items]);
+	const trayItems = useMemo(() => attachments.map((item, index) => ({ key: `${index}-${item.name}`, name: item.name, previewUri: spawnAttachmentPreview(item), ...(item.video ? { video: { seconds: item.video.seconds } } : {}) })), [attachments]);
 	const [savedModel, setModel] = useState("");
 	// An effort picked here; until then the model runs at its own default.
 	const [effort, setEffort] = useState<string>();

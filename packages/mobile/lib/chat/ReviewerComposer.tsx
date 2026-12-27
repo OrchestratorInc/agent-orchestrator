@@ -26,8 +26,8 @@ import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./co
 import type { ChatImage, ChatResource } from "./types";
 import { pickWithPreviews } from "./pickedPhotos";
 import { deliveryUncertain } from "./pendingSend";
-import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
-import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { attachComposerImages, attachPickedMedia, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
 
 const MAX_FILE_BYTES = 500_000;
@@ -95,7 +95,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				? await takeAttachmentPhoto({ base64: true })
 				: await pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
 			if (!assets) return;
-			attachComposerImages(key, assets);
+			attachPickedMedia(key, assets);
 		} catch (cause) {
 			const notice = cause instanceof Error ? cause.message : "Could not attach this photo.";
 			if (!currentScope()) return;

@@ -91,8 +91,8 @@ import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseEx
 import { attachUploadFiles } from "./pickedDocuments";
 import { pickWithPreviews } from "./pickedPhotos";
 import { afterDraftWrites, deliveryUncertain } from "./pendingSend";
-import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
-import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { attachComposerImages, attachPickedMedia, MAX_ATTACHMENTS } from "./composerImages";
 import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { useImagePaste } from "./useImagePaste";
@@ -891,7 +891,7 @@ function Composer({
 				? await takeAttachmentPhoto({ base64: true })
 				: await pickAttachmentPhotos({ base64: true, selectionLimit: 4 });
 			if (!assets) return;
-			attachComposerImages(key, assets);
+			attachPickedMedia(key, assets, fileUploads?.maxBytes);
 		} catch (cause) {
 			const notice = userFacingError(cause, source === "camera" ? "Couldn't open the camera." : "Couldn't open your photo library.");
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
