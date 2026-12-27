@@ -1,13 +1,14 @@
 ---
 name: mobile-dev
 description: Use when a task changes, fixes, tests, records or opens a pull request for anything the Expo iOS/Android app shows or does, including edits under packages/mobile, shared packages or daemon routes the phone uses, and before running the app on a simulator, emulator or connected phone.
+compatibility: Scripts need bash on macOS or Linux, with git, Node 24, Go, curl, perl and ffmpeg. iOS needs a Mac with Xcode; Android needs the Android SDK and a JDK. Device steps use Orchestrator's ao device; without it, see references/without-orchestrator.md.
 ---
 
 # Mobile development
 
 If a person could see or feel the difference: build it locally, prove it on iOS and Android with demo data, show them, and open the pull request only after they say yes.
 
-Scripts are in this folder. Run them with `bash`, from anywhere in the checkout; each prints its usage with `help`. Set `S="$(git rev-parse --show-toplevel)/.agents/skills/mobile-dev/scripts"`, and `R` to the git remote for `OrchestratorInc/agent-orchestrator` (`git remote -v`; it may still show the older `Untrivial-ai` name).
+Scripts are in this folder. Run them with `bash`, from anywhere in the checkout; each prints its usage with `help`. Set `S="$(git rev-parse --show-toplevel)/.agents/skills/mobile-dev/scripts"`, and `R` to the git remote for `OrchestratorInc/agent-orchestrator` (find it with `git remote -v`).
 
 ## First: can anyone see or feel it?
 
@@ -39,7 +40,7 @@ Run `ao device status`. Test one iOS and one Android device, taking the first th
 
 - `DEVICES_DISABLED`: first ask the person to open this session's **Device tab** and press **Set up tools**. They can then watch and tap the same device you use.
 - Nothing installed for a platform: ask the person to connect their phone by cable, with the steps in [connected-phones.md](references/connected-phones.md). Offer installing a simulator or emulator as the other choice; it is many GB, so wait for their answer.
-- No Orchestrator: use the same scripts with a simulator or emulator the person starts.
+- No `ao` command: follow [without-orchestrator.md](references/without-orchestrator.md).
 - Nothing for one platform: carry on with the other and write "Not tested on <platform>" in the pull request. iOS builds need a Mac.
 - Nothing for either: keep working on the code and tests, tell the person you can't show them the change, and wait. Open a pull request without captures only if they choose that after being told.
 - While you wait for a device, carry on with the code. Reproduce the bug and capture "before" once one is ready.

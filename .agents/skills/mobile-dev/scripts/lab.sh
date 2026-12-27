@@ -9,7 +9,8 @@ A throwaway Orchestrator daemon with its own data, for testing and recording.
   lab.sh connect ios|android AGENT_DEVICE
                           pair the installed app; AGENT_DEVICE is the command ao device open printed
   lab.sh pair             print the host, port and password, to type them on a phone
-  lab.sh chat NAME TEXT   start a real demo chat (uses your signed-in Claude Code)
+  lab.sh chat NAME TEXT   start a real demo chat with your signed-in Claude Code; for another agent,
+                          set AO_MOBILE_LAB_AGENT to its name in ao spawn --help, such as codex
   lab.sh open AGENT_DEVICE NAME
                           tap the row for the chat called NAME on the Workers screen
   lab.sh ao ARGS...       run any ao command against the lab daemon
@@ -23,9 +24,11 @@ lab=${AO_MOBILE_LAB:-/tmp/ao-mobile-lab/$(basename "$root")-$(printf %s "$root" 
 marker="$lab/.ao-mobile-lab"
 
 lab_env() {
-	local port acp=${AO_ACP_RUNTIME_DIR:-}
+	local port dir acp=${AO_ACP_RUNTIME_DIR:-}
 	port=${lab_port:-$(run_value port)}
-	[ -n "$acp" ] || acp="/Applications/Agent Orchestrator.app/Contents/Resources/acp-runtime"
+	for dir in "/Applications/Agent Orchestrator.app/Contents/Resources/acp-runtime" "$HOME/.ao/host/current/resources/acp-runtime"; do
+		[ -n "$acp" ] || { [ -d "$dir" ] && acp=$dir; }
+	done
 	env -i HOME="$HOME" USER="${USER:-}" PATH="$PATH" SHELL="${SHELL:-/bin/sh}" LANG="${LANG:-en_US.UTF-8}" \
 		TMPDIR="${TMPDIR:-/tmp}" AO_DATA_DIR="$lab/data" AO_RUN_FILE="$lab/running.json" AO_PORT="$port" \
 		AO_TELEMETRY_REMOTE=off AO_HARNESS_UPDATE_CHECKS=off AO_ACP_RUNTIME_DIR="$acp" "$@"
@@ -135,7 +138,7 @@ open() {
 chat() {
 	need_running
 	[ $# -eq 2 ] || { usage >&2; exit 2; }
-	lab_env "$lab/ao" spawn --standalone --harness claude-code --mode chat --name "$1" --prompt "$2"
+	lab_env "$lab/ao" spawn --standalone --harness "${AO_MOBILE_LAB_AGENT:-claude-code}" --mode chat --name "$1" --prompt "$2"
 }
 
 lab_processes() {
