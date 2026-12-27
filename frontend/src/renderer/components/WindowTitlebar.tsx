@@ -12,6 +12,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
+import { isWebApp } from "../lib/web-app";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger, useShortcutKeys } from "./ui/tooltip";
 
@@ -19,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger, useShortcutKeys } from "./ui/t
 // keeps the existing minimal chrome. Only Windows loses the native title bar and
 // needs the app to paint its own (see the win32 branch in main.ts).
 const isWindows =
+  !isWebApp &&
   typeof navigator !== "undefined" &&
   /win/i.test(
     (navigator as Navigator & { userAgentData?: { platform?: string } })

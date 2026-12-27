@@ -48,7 +48,7 @@ function planSteps({ pick, files, golangci, configTests, lintScripts, tests }) {
       add('frontend', 'npx', ...related);
     }
   }
-  for (const [lane, cwd] of [['mobile', 'packages/mobile'], ['product-ui', 'packages/product-ui'], ['cloud', 'packages/cloud-client']]) {
+  for (const [lane, cwd] of [['mobile', 'packages/mobile'], ['product-ui', 'packages/product-ui'], ['cloud', 'packages/cloud-client'], ['web-gateway', 'packages/web-gateway']]) {
     if (!has(lane)) continue;
     add(cwd, 'npm', 'run', 'typecheck');
     if (tests) add(cwd, 'npm', 'test');

@@ -3,6 +3,7 @@ import { isOrchestratorSession, sessionIsActive, type WorkspaceSession } from ".
 import { useIsCloudSessionCreator } from "./useCloudAgentSwitch";
 import { useCloudGate } from "./useCloudGate";
 import { useCloudOffering } from "./useCloudOffering";
+import { isWebApp } from "../lib/web-app";
 
 /**
  * Whether a session can move from Orchestrator Cloud to this computer (the
@@ -16,7 +17,7 @@ export function useCanMoveSessionHere(session: WorkspaceSession | undefined): bo
 	const cloudOrgId = session?.cloud?.orgId;
 	const cloudOffering = useCloudOffering(Boolean(cloudOrgId), cloudOrgId);
 	const cloudCreator = useIsCloudSessionCreator(session?.cloud ? session : undefined);
-	if (!session) return false;
+	if (!session || isWebApp) return false;
 	return (
 		cloudEnabled &&
 		Boolean(session.cloud && !session.cloud.shared) &&

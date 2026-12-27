@@ -18,6 +18,7 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isWebApp } from "@/lib/web-app";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -63,7 +64,6 @@ function SidebarProvider({
 	keyboardShortcut?: boolean;
 }) {
 	const isMobile = useIsMobile();
-	const [openMobile, setOpenMobile] = React.useState(false);
 
 	// This is the internal state of the sidebar.
 	// We use openProp and setOpenProp for control from outside the component.
@@ -91,6 +91,12 @@ function SidebarProvider({
 		},
 		[setOpenProp, open],
 	);
+
+	// The web app's drawer follows the state its own buttons control.
+	const drawerControlled = isWebApp && Boolean(setOpenProp);
+	const [ownOpenMobile, setOwnOpenMobile] = React.useState(false);
+	const openMobile = drawerControlled ? open : ownOpenMobile;
+	const setOpenMobile = drawerControlled ? setOpen : setOwnOpenMobile;
 
 	// Helper to toggle the sidebar.
 	const toggleSidebar = React.useCallback(() => {
@@ -231,7 +237,11 @@ function Sidebar({
 					data-sidebar="sidebar"
 					data-slot="sidebar"
 					data-mobile="true"
-					className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+					onOpenAutoFocus={(event) => {
+						event.preventDefault();
+						(event.currentTarget as HTMLElement).focus();
+					}}
+					className="w-(--sidebar-width) bg-sidebar p-0 outline-none text-sidebar-foreground [&>button]:hidden"
 					style={
 						{
 							"--sidebar-width": SIDEBAR_WIDTH_MOBILE,

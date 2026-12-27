@@ -15,6 +15,10 @@ export type SavedRemoteHost = {
 	status: "connecting" | "connected" | "offline";
 	/** Why its connection ended, when the machine said: a refused password or an AO this desktop cannot talk to. */
 	failureReason?: "unauthorized" | "incompatible";
+	/** It did not answer at all. */
+	unreachable?: boolean;
+	/** What its last failed connection said, when that names the cause. */
+	error?: string;
 	/** Still connected, but its last check went unanswered. */
 	missedCheck?: true;
 };
@@ -36,11 +40,11 @@ export function publishSavedRemoteHosts(hosts: readonly SavedRemoteHost[]): void
 	const same = hosts.length === snapshot.length && hosts.every((host, index) => {
 		const previous = snapshot[index];
 		return previous?.hostId === host.hostId && previous.label === host.label && previous.status === host.status
-			&& previous.failureReason === host.failureReason && previous.missedCheck === host.missedCheck;
+			&& previous.failureReason === host.failureReason && previous.missedCheck === host.missedCheck && previous.error === host.error && previous.unreachable === host.unreachable;
 	});
 	if (same) return;
-	snapshot = hosts.map(({ hostId, label, status, failureReason, missedCheck }) => ({
-		hostId, label, status, ...(failureReason ? { failureReason } : {}), ...(missedCheck ? { missedCheck } : {}),
+	snapshot = hosts.map(({ hostId, label, status, failureReason, missedCheck, error, unreachable }) => ({
+		hostId, label, status, ...(failureReason ? { failureReason } : {}), ...(missedCheck ? { missedCheck } : {}), ...(error ? { error } : {}), ...(unreachable ? { unreachable } : {}),
 	}));
 	for (const listener of listeners) listener();
 }

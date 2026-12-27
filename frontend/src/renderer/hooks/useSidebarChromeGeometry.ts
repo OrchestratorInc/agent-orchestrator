@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject } from "react";
-import { isMacPlatform } from "../lib/platform";
+import { hasMacWindowChrome } from "../lib/window-chrome";
 
 /** `rail`: 0 open to 1 at the rail, set only for a sidebar that collapses to one. */
 export type SidebarChromeGeometry = { width: number; progress: number; rail?: number };
@@ -43,7 +43,7 @@ function collapseProgress(width: number, expandedWidth: number): number {
  */
 export function useSidebarChromeGeometry(ready: boolean, gapRef: RefObject<HTMLDivElement | null>, containerRef: RefObject<HTMLDivElement | null>, rail = false): void {
 	useLayoutEffect(() => {
-		if (!ready || !isMacPlatform()) return;
+		if (!ready || !hasMacWindowChrome()) return;
 		const gap = gapRef.current;
 		const container = containerRef.current;
 		if (!gap || !container) return;

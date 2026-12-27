@@ -13,6 +13,7 @@ import { CloudHarnessContent } from "./harness/CloudHarnessContent";
 import { LocalHarnessContent } from "./harness/LocalHarnessContent";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsSection } from "./SettingsSection";
+import { isWebApp } from "../../lib/web-app";
 
 export type HarnessView = "local" | "cloud";
 
@@ -41,9 +42,10 @@ export function HarnessSettingsSection({
 }) {
 	const { t } = useTranslation();
 	const { cloudEnabled } = useCloudGate();
-	const [view, setView] = useState<HarnessView>(initialView);
+	const startView: HarnessView = isWebApp && hostId === undefined ? "cloud" : initialView;
+	const [view, setView] = useState<HarnessView>(startView);
 	const [search, setSearch] = useState("");
-	useEffect(() => setView(initialView), [initialView]);
+	useEffect(() => setView(startView), [startView]);
 	const cloudView = cloudEnabled && view === "cloud";
 	const connected = useConnectedHosts();
 	const [selectedHostId, setSelectedHostId] = useState(hostId ?? LOCAL_HOST);
@@ -55,7 +57,7 @@ export function HarnessSettingsSection({
 	// One picker for where the harnesses run: this computer, Cloud, or a
 	// connected remote machine.
 	const whereOptions = [
-		{ value: LOCAL_HOST, label: t("settings.harness.thisComputer") },
+		...(isWebApp ? [] : [{ value: LOCAL_HOST, label: t("settings.harness.thisComputer") }]),
 		...(cloudEnabled ? [{ value: CLOUD_WHERE, label: t("settings.harness.viewCloud") }] : []),
 		...connected.map((id) => ({ value: id, label: labelForHost(id) ?? id, group: t("remote.hosts") })),
 		...(remoteOffline ? [{ value: selectedHostId, label: t("remote.hostLabel", { hostId: selectedHostId }), group: t("remote.hosts") }] : []),

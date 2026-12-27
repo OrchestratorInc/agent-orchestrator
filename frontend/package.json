@@ -19,6 +19,8 @@
 		"build:daemon": "node ./scripts/build-daemon.mjs",
 		"build:wake-helper": "node ./scripts/build-wake-helper.mjs",
 		"build:dictation-helper": "node ./scripts/build-dictation-helper.mjs",
+		"dev:hosted": "vite --config vite.web.config.ts",
+		"build:web": "vite build --config vite.web.config.ts",
 		"build:host": "node ./scripts/build-host-bundle.mjs",
 		"build:browser-extension": "node ./scripts/build-browser-extension.mjs",
 		"predev": "node ./scripts/dev-prepare.mjs",

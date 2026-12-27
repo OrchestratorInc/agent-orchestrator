@@ -76,6 +76,7 @@ import { FailedShellTerminal } from "./FailedShellTerminal";
 import type { HostId } from "../lib/hosts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureRendererException } from "../lib/telemetry";
+import { isWebApp } from "../lib/web-app";
 
 type TerminalPaneProps = {
 	session?: WorkspaceSession;
@@ -457,7 +458,7 @@ export function TerminalCacheProvider({
 					? terminalTarget.handleId
 					: terminalTarget?.kind === "shell" ? cloudPaneRequestId(terminalTarget.handleId) : undefined;
 				return createCloudTerminalMux({
-					wsBaseUrl: `${cloudCpRef.current.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "")}/api/cloud/v1`,
+					wsBaseUrl: `${(isWebApp ? window.location.origin : cloudCpRef.current.baseUrl).replace(/^http/i, "ws").replace(/\/+$/, "")}/api/cloud/v1`,
 					kind,
 					terminalId: ticketTerminalId,
 					cursor,
@@ -904,7 +905,7 @@ export function TerminalPane({
 	if (endedShell) {
 		return <EndedShellTerminal hostId={shellHostId} shell={endedShell} />;
 	}
-	if (!window.ao) {
+	if (!window.ao && !isWebApp) {
 		// A standalone shell has no agent and no branch, so it previews as a plain
 		// prompt rather than borrowing the session's agent transcript.
 		if (terminalTarget?.kind === "shell") {

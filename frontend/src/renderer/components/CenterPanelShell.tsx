@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { hasLinuxWindowChrome, hasMacWindowChrome } from "../lib/window-chrome";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { PageTopbarSurface } from "./PageTopbar";
 
@@ -34,8 +34,8 @@ export function CenterPanelShell({
 }) {
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const isFullScreen = useWindowFullScreen();
-	const isMac = isMacPlatform();
-	const isLinux = isLinuxPlatform();
+	const isMac = hasMacWindowChrome();
+	const isLinux = hasLinuxWindowChrome();
 	const align = titlebarAlign && isMac;
 	const titlebarClearance = align && !isSidebarOpen;
 	const linuxTitlebarClearance = titlebarAlign && isLinux && !isSidebarOpen;

@@ -189,7 +189,9 @@ import { BotMascot } from "./bots/BotMascot";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { ProjectOrchestratorsRail, useOpenProjectBotView, useProjectBotViewActive, useProjectOrchestratorBot } from "./projectbots/ProjectBotsSidebar";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
+import { isWebApp } from "../lib/web-app";
+import { hasLinuxWindowChrome, hasMacWindowChrome } from "../lib/window-chrome";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -210,7 +212,7 @@ import { RemoteHostsSection } from "./RemoteHostsSection";
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
 // under its custom titlebar.
 const isMac = isMacPlatform();
-const brandInTitlebar = isMac || isLinuxPlatform();
+const brandInTitlebar = hasMacWindowChrome() || hasLinuxWindowChrome();
 const noDragStyle = isMac ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties) : undefined;
 
 // One row-action layout shared by project rows, session rows, and the section
@@ -1587,7 +1589,7 @@ export const Sidebar = memo(function Sidebar({
 							</TooltipTrigger>
 							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
 						</Tooltip>
-						<Tooltip>
+						{isWebApp ? null : <Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
 									data-telemetry-id="sidebar.connect_mobile"
@@ -1604,7 +1606,7 @@ export const Sidebar = memo(function Sidebar({
 								</Pressable>
 							</TooltipTrigger>
 							<TooltipContent side="right">{t("settings.connectMobile")}</TooltipContent>
-						</Tooltip>
+						</Tooltip>}
 						{railBell}
 						<Tooltip>
 							<TooltipTrigger asChild onFocus={openOnKeyboardFocusOnly}>
@@ -3872,7 +3874,7 @@ function FooterAccountRow({
 				</TooltipTrigger>
 				<TooltipContent>{t("usage.title")}</TooltipContent>
 			</Tooltip>
-			<FooterMobileMenu onConnectMobile={onConnectMobile} tabIndex={tabIndex} />
+			{isWebApp ? null : <FooterMobileMenu onConnectMobile={onConnectMobile} tabIndex={tabIndex} />}
 			{notifications}
 			{configured ? (
 				<Tooltip>

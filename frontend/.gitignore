@@ -3,3 +3,4 @@ app-update.yml
 /update-helper/
 /dist-host/
 /.web-preview
+/dist-web/

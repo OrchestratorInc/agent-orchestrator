@@ -5,6 +5,7 @@ import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { aoBridge } from "./bridge";
 import { type ChatDraftScope, newChatDraftScope, readChatSessionDraft, writeChatComposerText } from "./chat-drafts";
 import { captureRendererEvent, routeSurface } from "./telemetry";
+import { isWebApp } from "./web-app";
 
 export type ReportProblemDiagnostics = {
 	appVersion: string;
@@ -87,15 +88,17 @@ function openReportAgent() {
 
 /**
  * Every Report a problem entry point runs this: an agent when the daemon is
- * ready, otherwise `ao triage` in the OS terminal. Returns the text to show if
- * it failed.
+ * ready, otherwise `ao triage` in the OS terminal. The web app has neither, so
+ * it opens a GitHub issue. Returns the text to show if it failed.
  */
 export async function startProblemReport(daemonState: DaemonStatus["state"]): Promise<string | undefined> {
 	const t = appI18n.t;
-	const destination = daemonState === "ready" ? "agent" : "terminal";
+	const destination = isWebApp ? "github" : daemonState === "ready" ? "agent" : "terminal";
 	let failure: string | undefined;
 	try {
-		if (destination === "agent") {
+		if (destination === "github") {
+			await aoBridge.app.openExternal(reportProblemDestinationUrl(await collectReportProblemDiagnostics()));
+		} else if (destination === "agent") {
 			openReportAgent();
 		} else {
 			const result = await aoBridge.triage.launch();

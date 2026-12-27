@@ -2,7 +2,7 @@ import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { hasLinuxWindowChrome, hasMacWindowChrome } from "../lib/window-chrome";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
 import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
@@ -10,8 +10,8 @@ import { BuildInfoTooltip } from "./BuildInfoTooltip";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
+const isMac = hasMacWindowChrome();
+const isLinux = hasLinuxWindowChrome();
 const noDragStyle = isMac
   ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties)
   : undefined;

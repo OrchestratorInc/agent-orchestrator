@@ -39,6 +39,8 @@ import type { EditorId } from "../../../shared/editor-handoff";
 import type { SessionMode } from "../../types/workspace";
 import type { TerminalShellKind } from "../../../shared/ui-locale";
 import { isMacPlatform, isWindowsPlatform } from "../../lib/platform";
+import { isWebApp } from "../../lib/web-app";
+import { hasMacWindowChrome } from "../../lib/window-chrome";
 import type { TerminalClickMode } from "../../lib/terminal-mouse";
 
 /**
@@ -487,9 +489,9 @@ export function GeneralSettingsSection({
 						/>
 					</div>
 				</SettingsRow>
-				{isMacPlatform() && <WindowTranslucencyRow />}
+				{hasMacWindowChrome() && <WindowTranslucencyRow />}
 				<PointerCursorRow />
-				<LegacySidebarRow />
+				{isWebApp ? null : <LegacySidebarRow />}
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -537,8 +539,7 @@ export function GeneralSettingsSection({
 
 			{/* Sessions */}
 			<SettingsSection title={t("settings.sessions")} grouped>
-				<SessionInterfaceRow />
-				<DefaultEditorRow />
+				{isWebApp ? null : <><SessionInterfaceRow /><DefaultEditorRow /></>}
 				<SettingsRow label={t("settings.chatSendKey.label")}>
 					<SettingsOptionMenu
 						aria-label={t("settings.chatSendKey.label")}
@@ -558,11 +559,13 @@ export function GeneralSettingsSection({
 						onChange={setChatFollowUpMode}
 					/>
 				</SettingsRow>
-				<VersionRefreshRow />
-				<SkillSharingRow />
-				<ArchiveOnMergeRow />
-				<SessionRetentionRow />
-				<TerminalShellRows />
+				{isWebApp ? null : <>
+					<VersionRefreshRow />
+					<SkillSharingRow />
+					<ArchiveOnMergeRow />
+					<SessionRetentionRow />
+					<TerminalShellRows />
+				</>}
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
 					<Switch
 						aria-label={t("settings.terminalCopyOnSelect")}
@@ -587,34 +590,36 @@ export function GeneralSettingsSection({
 
 			<ProfileSettingsSection />
 
-			<SettingsSection title={t("settings.privacy")} grouped>
-				<TelemetryEventsRow />
-				<AnalyticsRow />
-			</SettingsSection>
+			{isWebApp ? null : <>
+				<SettingsSection title={t("settings.privacy")} grouped>
+					<TelemetryEventsRow />
+					<AnalyticsRow />
+				</SettingsSection>
 
-			{/* Advanced */}
-			<SettingsSection title={t("settings.advanced")} grouped>
-				<SettingsRow label={t("settings.developerMode")}>
-					<Switch
-						aria-label={t("settings.developerMode")}
-						checked={developerMode}
-						onCheckedChange={setDeveloperMode}
-					/>
-				</SettingsRow>
-				{developerMode && <DiagnosticsRow />}
-				<CliLinkSettings />
-				<CliShadowSettingsRow />
-				{developerMode && <SplitPanesRow />}
-				{developerMode && <CanvasRow />}
-				{developerMode && <NotificationsRevampRow />}
-				{developerMode && <ProjectInstructionsRow />}
-				{developerMode && <ChromeAgentsRow />}
-				{developerMode && <CommitAttributionRow />}
-				{developerMode && <OrchestratorModeRow />}
-				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
-				{IS_DEV && developerMode && <SimulateNewMachineRow />}
-				{IS_DEV && developerMode && <ReplayOnboardingRow />}
-			</SettingsSection>
+				{/* Advanced */}
+				<SettingsSection title={t("settings.advanced")} grouped>
+					<SettingsRow label={t("settings.developerMode")}>
+						<Switch
+							aria-label={t("settings.developerMode")}
+							checked={developerMode}
+							onCheckedChange={setDeveloperMode}
+						/>
+					</SettingsRow>
+					{developerMode && <DiagnosticsRow />}
+					<CliLinkSettings />
+					<CliShadowSettingsRow />
+					{developerMode && <SplitPanesRow />}
+					{developerMode && <CanvasRow />}
+					{developerMode && <NotificationsRevampRow />}
+					{developerMode && <ProjectInstructionsRow />}
+					{developerMode && <ChromeAgentsRow />}
+					{developerMode && <CommitAttributionRow />}
+					{developerMode && <OrchestratorModeRow />}
+					{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
+					{IS_DEV && developerMode && <SimulateNewMachineRow />}
+					{IS_DEV && developerMode && <ReplayOnboardingRow />}
+				</SettingsSection>
+			</>}
 		</CloudSkillsPageContext.Provider>
 	);
 }

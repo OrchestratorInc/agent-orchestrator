@@ -4,6 +4,7 @@ import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
 import { createWebSideCloseBridge } from "./web-side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
 import { readLimitedBody } from "../../shared/limited-body";
+import { withWebBridge } from "../../shared/web-bridge";
 
 export type { FeatureBuild } from "../../main/feature-builds";
 
@@ -14,7 +15,7 @@ async function desktopIssueArtifactRequired(): Promise<never> {
 
 export const aoBridge: AoBridge =
 	window.ao ??
-	({
+	withWebBridge({
 		triage: {
 			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
 		},
@@ -630,4 +631,4 @@ export const aoBridge: AoBridge =
 			agentBrowserUrl: async () => "",
 			desktopEndpoint: async () => null,
 		},
-	} satisfies AoBridge);
+	} satisfies AoBridge, window.aoWeb);

@@ -36,6 +36,7 @@ import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { SETUP_CARD_CLASS } from "./SetupQuestionCard";
 import { type BotView } from "./bot-ops";
+import { isWebApp } from "../../lib/web-app";
 
 /**
  * Where a cloud orchestrator's repos come from (Orchestrator V2, repoKind
@@ -518,10 +519,10 @@ export function useCloudRepoAdder({ bot, saveRepos, cloudOrgId, enabled, disable
 						<GitHubIcon className="size-icon-sm" />
 						{sources.needsAuthorization ? t("createProject.authorizeGitHub") : t("projectBots.cloudRepos.addRepositories")}
 					</DropdownMenuItem>
-					<DropdownMenuItem onSelect={sources.openFolder}>
+					{isWebApp ? null : <DropdownMenuItem onSelect={sources.openFolder}>
 						<FolderOpen aria-hidden="true" />
 						{t("bots.repos.openFolder")}
-					</DropdownMenuItem>
+					</DropdownMenuItem>}
 				</DropdownMenuContent>
 			</DropdownMenu>
 			<CloudRepoPickerDialog

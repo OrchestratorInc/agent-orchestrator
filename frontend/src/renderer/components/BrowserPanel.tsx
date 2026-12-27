@@ -113,6 +113,7 @@ import { bridgeErrorMessage, CloudSigninsDialog } from "./CloudSigninsDialog";
 import { uiUsage } from "../lib/ui-usage-telemetry";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { isWebApp } from "../lib/web-app";
 
 // One-click viewport width presets for responsive testing — height is shown
 // for reference but not enforced (only width drives CSS breakpoints, and
@@ -2041,10 +2042,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							ref={slotRef}
 						/>
 					</div>
-					{showStaticPreview ? <StaticPreview url={navState.url} /> : null}
+					{isWebApp ? <WebBrowserNotice url={pageOnHost ? "" : navState.url} /> : showStaticPreview ? <StaticPreview url={navState.url} /> : null}
 					<BrowserImportStart
 						blank={navState.url === "" && !isBlankTabLoading}
-						fallback={
+						fallback={isWebApp ? null :
 							<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-5 text-center text-xs text-muted-foreground">
 								{navState.error ? null : <RutoIllustration className="mb-3" scene="browser" size="panel" />}
 								<p>{t("browser.emptyUrl")}</p>
@@ -2401,6 +2402,16 @@ function BrowserSuggestionIcon({ cachedFavicon, url, viewId }: { cachedFavicon?:
 			onError={() => setFavicon(undefined)}
 			src={favicon}
 		/>
+	);
+}
+
+function WebBrowserNotice({ url }: { url: string }) {
+	const { t } = useTranslation();
+	return (
+		<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background p-5 text-center text-sm text-muted-foreground">
+			<p>{t("webApp.browserNeedsDesktop")}</p>
+			{url.startsWith("https://") ? <Button onClick={() => void aoBridge.app.openExternal(url)} size="sm" type="button" variant="secondary">{t("webApp.openPage")}</Button> : null}
+		</div>
 	);
 }
 

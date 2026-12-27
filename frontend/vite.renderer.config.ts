@@ -84,7 +84,7 @@ const DEV_BUILD_INFO = {
 // developer's AO_CLOUD_CONTROL_PLANE_URL override so a custom control plane
 // keeps a working terminal in packaged builds too.
 // The hosted cloud control planes, plus AO_CLOUD_CONTROL_PLANE_URL when set.
-const CLOUD_CP_ORIGINS = (() => {
+export const CLOUD_CP_ORIGINS = (() => {
 	const origins = ["https://staging-api.aoagents.dev", "https://api.aoagents.dev"];
 	const override = process.env.AO_CLOUD_CONTROL_PLANE_URL?.trim();
 	if (!override) return origins;
@@ -101,7 +101,7 @@ const CLOUD_CP_ORIGINS = (() => {
 
 // Where published artifact links serve their files (one subdomain per link),
 // framed by the Artifacts page's preview of a link shared with this person.
-const SHARE_CONTENT_ORIGINS = ["https://*.orchestratorusercontent-staging.com", "https://*.orchestratorusercontent.com"];
+export const SHARE_CONTENT_ORIGINS = ["https://*.orchestratorusercontent-staging.com", "https://*.orchestratorusercontent.com"];
 
 const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^http/, "ws"));
 

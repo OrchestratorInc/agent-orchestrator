@@ -1,3 +1,5 @@
+import { isWebApp } from "./web-app";
+
 type NavigatorWithUserAgentData = Navigator & { userAgentData?: { platform?: string } };
 
 function navigatorPlatform(): string {
@@ -29,7 +31,7 @@ export function isLinuxPlatform(): boolean {
  * the fixed TitlebarNav cluster carries the sidebar toggle and history arrows.
  */
 export function hidesShellTopbar(): boolean {
-	return isMacPlatform();
+	return !isWebApp && isMacPlatform();
 }
 
 /** The primary shortcut modifier as a shortcut hint shows it before a key: "⌘" on macOS, "Ctrl+" elsewhere. */

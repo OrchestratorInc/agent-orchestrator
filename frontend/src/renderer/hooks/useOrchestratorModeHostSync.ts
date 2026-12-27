@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { hostNeedsOrchestratorMode, noteOrchestratorModeChanged, sendOrchestratorMode, type HostOrchestratorMode } from "../lib/orchestrator-mode-hosts";
+import { isWebApp } from "../lib/web-app";
 import { useConnectedHosts } from "./useHostConnection";
 import { useSettings } from "./useSettings";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
@@ -12,7 +13,8 @@ const RETRY_MS = 30_000;
  * mode: each daemon applies its own saved mode to its orchestrators, so the
  * switch has to reach all of them. An offline machine gets the latest choice
  * when it connects, and one that could not save it is tried again. Mounted
- * once, by the shell.
+ * once, by the shell. The web app always shows V2 and leaves every machine in
+ * the mode it was given.
  */
 export function useOrchestratorModeHostSync(): void {
 	const queryClient = useQueryClient();
@@ -24,7 +26,7 @@ export function useOrchestratorModeHostSync(): void {
 	const lastMode = useRef<HostOrchestratorMode>(undefined);
 
 	useEffect(() => {
-		if (!mode) return;
+		if (!mode || isWebApp) return;
 		if (lastMode.current && lastMode.current !== mode) noteOrchestratorModeChanged();
 		lastMode.current = mode;
 		const send = async (hostId: string) => {

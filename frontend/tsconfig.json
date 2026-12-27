@@ -36,6 +36,7 @@
 		"vite.main.config.ts",
 		"vite.preload.config.ts",
 		"vite.renderer.config.ts",
+		"vite.web.config.ts",
 		"playwright.config.ts"
 	],
 	"exclude": ["node_modules", "dist", "dist-electron", ".vite", "release", "out", "src/docs"]

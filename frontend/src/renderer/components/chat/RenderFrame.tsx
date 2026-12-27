@@ -230,7 +230,7 @@ function useRemoteRenderUrl(path: string | undefined): string | null | undefined
 		let live = true;
 		aoBridge.remotes.previewUrl(hostId, sessionId, path).then(
 			(next) => {
-				if (live) setLookup({ key, url: /^http:\/\//.test(next) ? next : null });
+				if (live) setLookup({ key, url: /^https?:\/\//.test(next) ? next : null });
 			},
 			(error: unknown) => {
 				console.error("remote render url", error);

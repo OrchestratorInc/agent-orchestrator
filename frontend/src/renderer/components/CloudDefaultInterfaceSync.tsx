@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useSettings } from "../hooks/useSettings";
 import { cloudDefaultInterfaceMode } from "../lib/cloud-session-create";
+import { isWebApp } from "../lib/web-app";
 
 /**
  * Keeps the control plane's copy of the user's "Default session interface"
@@ -16,7 +17,7 @@ export function CloudDefaultInterfaceSync() {
 	const { settings } = useSettings();
 	const mode = settings ? cloudDefaultInterfaceMode(settings) : null;
 	useEffect(() => {
-		if (!ready || mode === null) return;
+		if (isWebApp || !ready || mode === null) return;
 		const controller = new AbortController();
 		client.putDefaultInterface({ interfaceMode: mode }, { signal: controller.signal }).catch(() => undefined);
 		return () => controller.abort();

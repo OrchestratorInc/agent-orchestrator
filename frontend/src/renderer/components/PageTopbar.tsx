@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { hasLinuxWindowChrome, hasMacWindowChrome } from "../lib/window-chrome";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { cn } from "../lib/utils";
 import { NotificationCenter } from "./NotificationCenter";
@@ -21,7 +21,7 @@ import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 
 // Only macOS draws app content under a hidden titlebar. Windows has its own
 // titlebar above the panel and Linux keeps the native frame.
-const usesNativeDragRegion = isMacPlatform();
+const usesNativeDragRegion = hasMacWindowChrome();
 export const dragStyle = usesNativeDragRegion ? ({ WebkitAppRegion: "drag" } as CSSProperties) : undefined;
 export const noDragStyle = usesNativeDragRegion ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
 
@@ -125,7 +125,7 @@ function AttachTrailingScope({ container, host }: { container: HTMLDivElement; h
 // own titlebar above the panel.
 function usePageTopbarPaddingLeft() {
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
-	return !isSidebarOpen && isLinuxPlatform()
+	return !isSidebarOpen && hasLinuxWindowChrome()
 		? "calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset))"
 		: "var(--space-4_5)";
 }
@@ -151,12 +151,12 @@ export function PageTopbar({
 	const paddingLeft = usePageTopbarPaddingLeft();
 	// On macOS, the sidebar's live width, so the title's clearance
 	// (styles.css) follows the sidebar's animation instead of switching at once.
-	const clearanceRef = useSidebarChromeClearanceRef<HTMLElement>(isMacPlatform());
+	const clearanceRef = useSidebarChromeClearanceRef<HTMLElement>(hasMacWindowChrome());
 	return (
 		<PageTopbarFrame
 			ref={clearanceRef}
 			className={cn("workspace-topbar-container center-panel-titlebar relative z-chrome gap-3 border-b border-border-strong pr-(--gap-topbar-control)", className)}
-			style={{ ...dragStyle, paddingLeft: isMacPlatform() ? undefined : paddingLeft }}
+			style={{ ...dragStyle, paddingLeft: hasMacWindowChrome() ? undefined : paddingLeft }}
 			{...props}
 		>
 			<div className="flex min-w-0 flex-1 items-center gap-2.5">
