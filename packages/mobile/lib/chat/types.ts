@@ -182,6 +182,8 @@ export type InputResponse = { action: "accept" | "decline" | "cancel"; content?:
  * are meaningful without making the phone infer protocol-specific structures.
  */
 export type ActivityDetail = {
+	/** The turn that asked an async question, which the question itself is not grouped with. */
+	askedInTurnId?: string;
 	text?: string;
 	textTruncated?: boolean;
 	command?: string;

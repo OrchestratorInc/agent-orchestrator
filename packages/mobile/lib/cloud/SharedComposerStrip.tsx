@@ -39,7 +39,7 @@ export function SharedComposerStrip({ together, canWrite, waitingFor, settingsEr
 		<View style={styles.card} testID="shared-composer-strip">
 			{collaboration.writeRequests?.map((request) => {
 				const name = request.requestedBy.name || SOMEONE;
-				const busy = decidingId === request.id;
+				const busy = Boolean(decidingId);
 				return (
 					<View key={request.id} style={[styles.row, styles.ruled]}>
 						<Text numberOfLines={2} accessibilityLiveRegion="polite" style={[styles.text, styles.grow]}>{`${name} asks to write`}</Text>

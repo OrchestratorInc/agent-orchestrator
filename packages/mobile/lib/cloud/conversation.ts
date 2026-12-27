@@ -499,7 +499,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			const activity: ConversationActivity = {
 				kind: "activity", id: `cloud-input-${requestId}`, ...(payload.async === true ? {} : { turnId }), sequence: event.sequence, revision: 1,
 				activityKind: "user_input", status: "pending", summary: message || "Agent question",
-				requestId, detail: { inputMode, message, schema, url: inputMode === "url" ? str(payload.url) : undefined },
+				requestId, detail: { inputMode, ...(payload.async === true ? { askedInTurnId: turnId } : {}), message, schema, url: inputMode === "url" ? str(payload.url) : undefined },
 				createdAt: event.createdAt,
 			};
 			requests.set(requestId, activity);

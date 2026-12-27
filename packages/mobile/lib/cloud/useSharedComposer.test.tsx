@@ -5,7 +5,7 @@ import { PASTED_MARK } from "../../../shared/chat/shared-draft";
 
 const store = vi.hoisted(() => ({ hidden: null as string | null }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => store.hidden, setItem: async (_: string, value: string) => { store.hidden = value; } } }));
-const { DRAFT_PUBLISH_MS, useSharedDraft } = await import("./useSharedComposer");
+const { DRAFT_KEEP_MS, DRAFT_PUBLISH_MS, useSharedDraft } = await import("./useSharedComposer");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let draft: ReturnType<typeof useSharedDraft>;
@@ -49,4 +49,13 @@ it("shares no text once the writer keeps the draft to themselves", async () => {
 	await open("hidden");
 	await type("s", "se");
 	expect(publishSessionDraft.mock.calls.map(([, , sent]) => [sent.text, sent.hidden])).toEqual([["…", true]]);
+});
+
+it("removes a deleted draft again after the server could not be reached", async () => {
+	await open("removal");
+	await type("n", "no");
+	publishSessionDraft.mockRejectedValueOnce(new Error("offline"));
+	await type("");
+	await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+	expect(shared()).toEqual(["no", "", ""]);
 });

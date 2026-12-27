@@ -21,6 +21,28 @@ export function rememberPaste(draft: SharedDraft, pasted: string): SharedDraft {
 	return text === "" ? draft : { ...draft, pastes: [...draft.pastes, text].slice(-PASTES_KEPT) };
 }
 
+/** Keeps what an edited paste had become when text is deleted from it: an undo can put exactly that back. */
+function rememberCut(draft: SharedDraft, start: number, end: number): readonly string[] {
+	if (start === end) return draft.pastes;
+	const cut = draft.pasted.filter(([from, to]) => from < end && to > start).map(([from, to]) => draft.text.slice(from, to));
+	const unknown = cut.filter((text) => !draft.pastes.some((paste) => paste.includes(text)));
+	return unknown.length === 0 ? draft.pastes : [...draft.pastes, ...unknown].slice(-PASTES_KEPT);
+}
+
+/** Where an insert of several characters (an undo, a restored draft) brought back a paste, whole or in part. */
+function broughtBack(text: string, start: number, end: number, pastes: readonly string[]): Range[] {
+	if (end - start < MIN_REPASTE_CHARS) return [];
+	return pastes.flatMap((paste) => {
+		const core = paste.trim();
+		const found: Range[] = [];
+		if (core.length < MIN_REPASTE_CHARS) return found;
+		for (let at = text.indexOf(core, Math.max(0, start - core.length + 1)); at >= 0 && at < end; at = text.indexOf(core, at + 1)) {
+			found.push([Math.min(at, start), Math.max(at + core.length, end)]);
+		}
+		return found;
+	});
+}
+
 function fromPaste(inserted: string, pastes: readonly string[], largeInsert: number): boolean {
 	if (inserted.length >= largeInsert) return true;
 	const core = inserted.trim();
@@ -37,7 +59,6 @@ function fromPaste(inserted: string, pastes: readonly string[], largeInsert: num
 export function editSharedDraft(draft: SharedDraft, text: string, largeInsert = LARGE_INSERT_CHARS): SharedDraft {
 	const before = draft.text;
 	if (text === before) return draft;
-	if (text === "") return { ...draft, text, pasted: [] };
 	const limit = Math.min(before.length, text.length);
 	let start = 0;
 	while (start < limit && before[start] === text[start]) start += 1;
@@ -46,20 +67,21 @@ export function editSharedDraft(draft: SharedDraft, text: string, largeInsert = 
 	const oldEnd = before.length - tail;
 	const newEnd = text.length - tail;
 	const shift = newEnd - oldEnd;
-	const pasted: Range[] = [];
+	const pastes = rememberCut(draft, start, oldEnd);
+	const pasted: Range[] = broughtBack(text, start, newEnd, pastes);
 	for (const [from, to] of draft.pasted) {
 		if (to <= start) pasted.push([from, to]);
 		else if (from >= oldEnd) pasted.push([from + shift, to + shift]);
 		else pasted.push([Math.min(from, start), Math.max(to, oldEnd) + shift]);
 	}
-	if (fromPaste(text.slice(start, newEnd), draft.pastes, largeInsert)) pasted.push([start, newEnd]);
+	if (fromPaste(text.slice(start, newEnd), pastes, largeInsert)) pasted.push([start, newEnd]);
 	const merged: Range[] = [];
 	for (const range of pasted.filter(([from, to]) => to > from).sort((left, right) => left[0] - right[0])) {
 		const last = merged.at(-1);
 		if (last && range[0] <= last[1]) merged[merged.length - 1] = [last[0], Math.max(last[1], range[1])];
 		else merged.push(range);
 	}
-	return { ...draft, text, pasted: merged };
+	return { text, pasted: merged, pastes };
 }
 
 /** What others may read of the draft, with the caret's place in it. */

@@ -109,7 +109,7 @@ import { useComposerLease } from "./useComposerLease";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { SharedComposerStrip, SharedDraftReader } from "./SharedComposerStrip";
 import { nameList } from "./sharedPeople";
-import { useSharedComposer } from "./useSharedComposer";
+import { useSentEarlier, useSharedComposer } from "./useSharedComposer";
 import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
 import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
@@ -740,8 +740,14 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	requestSequence.current = request?.sequence;
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
 	// Only whoever sent a turn's message, and the owner, answer what it asks for.
-	const requestTurnId = request ? snapshot?.items.find((item) => item.sequence === request.sequence)?.turnId : undefined;
-	const waitingFor = request && !directsEveryTurn && !(requestTurnId && ownTurns.has(requestTurnId))
+	const requested = request ? snapshot?.items.find((item) => item.sequence === request.sequence) : undefined;
+	const requestTurnId = requested?.turnId ?? (requested?.kind === "activity" ? requested.detail?.askedInTurnId : undefined);
+	// A long turn's message can be above the loaded history: who sent it is read on its own.
+	const directedTurnId = requestTurnId ?? turnLifecycle?.runningTurnId ?? undefined;
+	const authorLoaded = snapshot?.items.some((item) => item.kind === "message" && item.role === "user" && item.turnId === directedTurnId);
+	const sentEarlier = useSentEarlier({ client, orgId, sessionId, me, turnId: directsEveryTurn || authorLoaded ? undefined : directedTurnId, before: snapshot?.items.find((item) => item.turnId === directedTurnId)?.sequence ?? requested?.sequence });
+	const directsTurn = (turnId: string) => directsEveryTurn || ownTurns.has(turnId) || (sentEarlier && turnId === directedTurnId);
+	const waitingFor = request && !directsEveryTurn && !(requestTurnId && directsTurn(requestTurnId))
 		? answererNames(snapshot?.items ?? [], requestTurnId, together.people.find((person) => person.userId === conversation.session?.createdByUserId)?.name)
 		: undefined;
 	const answeredBelow = request && (waitingFor || (!requestDismissed && request.canAnswerInline)) ? request.sequence : undefined;
@@ -1295,7 +1301,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 					onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}
 					// Only a turn a worker took can be stopped: cancelling a queued one
 					// would withdraw the message, so a waiting message offers no Stop.
-					onInterrupt={turnLifecycle?.runningTurnId && !readOnly && (directsEveryTurn || ownTurns.has(turnLifecycle.runningTurnId)) ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
+					onInterrupt={turnLifecycle?.runningTurnId && !readOnly && directsTurn(turnLifecycle.runningTurnId) ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
 					onSettings={chooseTurnSettings}
 					onConfigOption={chooseOption}
 					restingInset={chatKeyboard.restingInset}

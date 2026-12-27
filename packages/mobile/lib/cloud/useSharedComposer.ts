@@ -23,6 +23,16 @@ const HIDDEN_KEY = "cloud.sharedDraft.hidden";
 // A session's draft with its pasted parts, kept while another session is on screen.
 const keptDrafts = new Map<string, SharedDraft>();
 
+/** What this app has shared in a session. `shared` stays set until the server confirms the draft is gone. */
+type Publication = { shared: boolean; busy: boolean; again?: () => void };
+const publications = new Map<string, Publication>();
+
+function publicationOf(sessionId: string): Publication {
+	const known = publications.get(sessionId) ?? { shared: false, busy: false };
+	publications.set(sessionId, known);
+	return known;
+}
+
 type SharedClient = Pick<CloudClient, "publishSessionDraft" | "readSessionDraft" | "askToWrite" | "decideWriteRequest">;
 type Where = { client: SharedClient; orgId: string | undefined; sessionId: string };
 
@@ -38,9 +48,6 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 	const draft = useRef<SharedDraft>(keptDrafts.get(sessionId) ?? EMPTY_SHARED_DRAFT);
 	const caret = useRef(0);
 	const typedAt = useRef(0);
-	const shared = useRef(false);
-	const busy = useRef(false);
-	const again = useRef(false);
 	const publishTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const [writing, setWriting] = useState(false);
@@ -59,15 +66,16 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 		clearTimeout(publishTimer.current);
 		publishTimer.current = undefined;
 		if (!orgId) return;
-		if (busy.current) {
-			again.current = true;
+		const publication = publicationOf(sessionId);
+		if (publication.busy) {
+			publication.again = () => void publish();
 			return;
 		}
 		const { text, cursor } = readableDraft(draft.current, caret.current);
 		const has = text.trim() !== "" && now.current.active;
-		if (!has && !shared.current) return;
-		busy.current = true;
-		shared.current = has;
+		if (!has && !publication.shared) return;
+		publication.busy = true;
+		if (has) publication.shared = true;
 		try {
 			await client.publishSessionDraft(orgId, sessionId, has
 				? {
@@ -75,14 +83,14 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 					typing: Date.now() - typedAt.current < TYPING_IDLE_MS, ...(now.current.hidden ? { hidden: true } : {}),
 				}
 				: { text: "", cursor: 0, typing: false });
+			publication.shared = has;
 		} catch {
-			// Shown to nobody until the next share; the draft itself is safe in the field.
+			// Shared or removed again by the next keepalive; the draft itself is safe in the field.
 		} finally {
-			busy.current = false;
-			if (again.current) {
-				again.current = false;
-				void publish();
-			}
+			publication.busy = false;
+			const next = publication.again;
+			publication.again = undefined;
+			next?.();
 		}
 	}, [client, orgId, sessionId]);
 
@@ -125,6 +133,25 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 		void AsyncStorage.setItem(HIDDEN_KEY, next ? "1" : "0").catch(() => undefined);
 	}, []);
 	return { writing, hidden, setHidden, noteDraft };
+}
+
+/** Whether this person sent the turn, when its message is above the loaded history. */
+export function useSentEarlier({ client, orgId, sessionId, me, turnId, before }: { client: Pick<CloudClient, "listChatEvents">; orgId: string | undefined; sessionId: string; me: string; turnId: string | undefined; before: number | undefined }): boolean {
+	const [sent, setSent] = useState<{ turnId: string; mine: boolean }>();
+	const from = useRef(before);
+	from.current = before;
+	useEffect(() => {
+		if (!orgId || !me || !turnId) return;
+		const stop = new AbortController();
+		void client.listChatEvents(orgId, sessionId, { before: from.current, limit: 100, types: "chat.user_message", signal: stop.signal }).then(({ events }) => {
+			if (!stop.signal.aborted) setSent({ turnId, mine: events.some((event) => {
+				const payload = event.payload as { turnId?: unknown; authorUserId?: unknown } | null;
+				return event.type === "chat.user_message" && payload?.turnId === turnId && payload?.authorUserId === me;
+			}) });
+		}).catch(() => undefined);
+		return () => stop.abort();
+	}, [client, me, orgId, sessionId, turnId]);
+	return sent?.turnId === turnId && Boolean(sent?.mine);
 }
 
 /** Someone's draft as they write it, while this person looks at it. */
