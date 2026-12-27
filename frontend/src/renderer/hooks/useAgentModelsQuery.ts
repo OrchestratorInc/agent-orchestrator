@@ -44,9 +44,11 @@ async function requestAgentModels(
 	const result =
 		mode === "cached"
 			? await client.GET("/api/v1/agents/{agent}/models", {
+					signal,
 					params: { path, query: { projectId: catalogScope || undefined, ...(catalogOnly ? { catalogOnly: true } : {}) } },
 				})
 			: await client.POST("/api/v1/agents/{agent}/models/refresh", {
+					signal,
 					params: {
 						path,
 						query: { projectId: catalogScope || undefined, revalidate: mode === "revalidate" || undefined, ...(catalogOnly ? { catalogOnly: true } : {}) },
@@ -144,7 +146,11 @@ function sharedRefresh(agentId: string, scope: string, mode: "refresh" | "revali
 	const pending = pendingRefreshes.get(key);
 	if (pending) return pending.request;
 	const controller = new AbortController();
-	const request = requestAgentModels(agentId, scope, mode, hostId, catalogOnly, controller.signal).finally(() => {
+	const request = requestAgentModels(agentId, scope, mode, hostId, catalogOnly, controller.signal).catch((error: unknown) => {
+		// A transport can reject late with its own error after an account switch.
+		controller.signal.throwIfAborted();
+		throw error;
+	}).finally(() => {
 		if (pendingRefreshes.get(key)?.request === request) pendingRefreshes.delete(key);
 	});
 	pendingRefreshes.set(key, { host, agentId, controller, request });
@@ -166,8 +172,8 @@ export async function invalidateAgentModelCatalogs(queryClient: QueryClient, age
 			pending.controller.abort();
 		}
 	}
-	await queryClient.cancelQueries(filters);
 	clearCachedAgentModels(agentId, hostId);
+	await queryClient.cancelQueries(filters);
 	await queryClient.invalidateQueries(filters, { cancelRefetch: false });
 }
 

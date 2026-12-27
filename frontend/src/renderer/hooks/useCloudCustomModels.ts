@@ -17,7 +17,7 @@ import type {
 } from "../lib/cloud-cp";
 import type { CloudModelCatalog } from "../lib/cloud-model-catalog";
 import type { AgentEndpointStatus, SetAgentEndpointRequest } from "./useAgentEndpoint";
-import { useCloudCp } from "./useCloudCp";
+import { useCloudModelClient } from "./useCloudModelClient";
 
 export const CUSTOM_MODEL_ENDPOINTS_FEATURE = "custom-model-endpoints";
 /** The offering feature that says sessions run on saved endpoints (modelConnectionId). */
@@ -43,7 +43,7 @@ export function customModelSuggestions(connection: CloudCpCustomModelConnection)
 }
 
 export function useCloudCustomModels(orgId: string | undefined, enabled = true) {
-	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudModelClient(enabled);
 	const queryClient = useQueryClient();
 	// The connections are the signed-in user's own, so another user in the same
 	// organization never reads them from the cache.

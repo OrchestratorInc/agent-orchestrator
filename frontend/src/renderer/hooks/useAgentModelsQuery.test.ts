@@ -35,6 +35,7 @@ describe("cached model loading", () => {
 			expect(observer.getCurrentResult().isFetching).toBe(true);
 			expect(observer.getCurrentResult().isPending).toBe(false);
 			expect(apiClient.GET).toHaveBeenNthCalledWith(1, "/api/v1/agents/{agent}/models", {
+				signal: expect.any(AbortSignal),
 				params: { path: { agent: "codex" }, query: { projectId: undefined, catalogOnly: true } },
 			});
 			const enriched = { ...catalog, models: [{ ...catalog.models[0], lastUsedAt: "2026-10-18T01:00:00Z" }] };
@@ -308,17 +309,23 @@ describe("cached model loading", () => {
 		expect(apiClient.POST).toHaveBeenCalledTimes(2);
 	});
 
-	it("never reuses a delayed manual refresh across login or another credential scope", async () => {
+	it.each(["success", "failure"])("aborts a delayed manual refresh across login even on late %s", async (outcome) => {
 		const client = new QueryClient();
 		const old = Promise.withResolvers<{ data: AgentModelCatalog }>();
 		const fresh = { ...catalog, models: [{ id: "after", label: "After" }] };
 		vi.mocked(apiClient.POST).mockReturnValueOnce(old.promise as never).mockResolvedValue({ data: fresh } as never);
 		const pending = Promise.allSettled([refreshAgentModels("codex", "")]);
+		const expectAborted = (aborted: boolean) => expect(apiClient.POST).toHaveBeenNthCalledWith(
+			1, "/api/v1/agents/{agent}/models/refresh", expect.objectContaining({ signal: expect.objectContaining({ aborted }) }),
+		);
+		expectAborted(false);
 		expect(await refreshAgentModels("codex", "@cred:api_key")).toEqual(fresh);
 		await invalidateAgentModelCatalogs(client, "codex");
+		expectAborted(true);
 		expect(await refreshAgentModels("codex", "")).toEqual(fresh);
-		old.resolve({ data: catalog });
-		expect((await pending)[0].status).toBe("rejected");
+		if (outcome === "success") old.resolve({ data: catalog });
+		else old.reject(new Error("offline"));
+		expect((await pending)[0]).toMatchObject({ status: "rejected", reason: { name: "AbortError" } });
 		expect(readCachedAgentModels("codex", "")?.models).toEqual(fresh.models);
 		client.clear();
 	});

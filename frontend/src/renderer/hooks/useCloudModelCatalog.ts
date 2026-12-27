@@ -1,4 +1,4 @@
-import { focusManager, queryOptions, useQueries, useQuery, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { focusManager, queryOptions, skipToken, useQueries, useQuery, type Query, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { appI18n } from "../i18n";
 import { cloudModelLabel } from "../lib/agent-model-choices";
@@ -6,7 +6,7 @@ import { CLOUD_AGENT_PROVIDERS, CLOUD_CATALOG_HARNESSES } from "../lib/cloud-age
 import type { CloudCpAgentProvider, CloudCpClient, CloudCpProviderConnection } from "../lib/cloud-cp";
 import type { AgentModelCatalog } from "./useAgentModelsQuery";
 import { cloudModelCatalogGap, type CloudModelCatalog, type CloudModelCatalogGap } from "../lib/cloud-model-catalog";
-import { useCloudCp } from "./useCloudCp";
+import { useCloudModelClient } from "./useCloudModelClient";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
 
@@ -141,12 +141,13 @@ export function unavailableCloudModels(agent: string, catalog: CloudModelCatalog
  * lists no models for.
  */
 export function useCloudAgentCatalogOptions(orgId: string | undefined) {
-	const { client, baseUrl, userId } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudModelClient();
 	const connections = useProviderConnections();
 	return useCallback((agent: string) => {
 		if (!orgId || !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent)) return undefined;
 		return {
 			...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId, agent, connection: agentConnection(connections.data, agent) }),
+			...(connections.data === undefined ? { queryFn: skipToken } as const : {}),
 			select: (catalog: CloudModelCatalog) => {
 				const listed = cloudCatalogAsAgentCatalog(agent, catalog);
 				return { ...listed, models: [...listed.models, ...unavailableCloudModels(agent, catalog)] };
@@ -164,7 +165,7 @@ export function useCloudAgentCatalogOptions(orgId: string | undefined) {
  * focus and while still the release list stays with the pickers showing them.
  */
 export function useWarmCloudModelCatalogs(enabled = true): void {
-	const { client, baseUrl, userId, ready } = useCloudCp(enabled);
+	const { client, baseUrl, userId, ready } = useCloudModelClient(enabled);
 	const { org } = useCloudOrg(enabled);
 	const connections = useProviderConnections(enabled);
 	const orgId = org?.id;
@@ -193,7 +194,7 @@ export interface CloudModelCatalogState {
 	loading: boolean;
 	isFetching: boolean;
 	/** The query itself, for a caller that refreshes and reads the answer. */
-	query: UseQueryResult<CloudModelCatalog>;
+	query: Pick<UseQueryResult<unknown>, "isFetching" | "refetch">;
 }
 
 /**
@@ -212,11 +213,11 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 	/** Reads the list again this long after it is first asked, once per entry. */
 	readAgainAfterMs?: readonly number[];
 }): CloudModelCatalogState {
-	const { client, baseUrl, userId } = useCloudCp();
+	const { client, baseUrl, userId } = useCloudModelClient();
 	const connections = useProviderConnections();
 	const supported = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(agent);
 	const active = enabled && supported && Boolean(orgId);
-	const queryEnabled = active && (connections.data !== undefined || connections.isError);
+	const queryEnabled = active && connections.data !== undefined;
 	const connection = agentConnection(connections.data, agent);
 	const query = useQuery({
 		...cloudModelCatalogQueryOptions({ client, baseUrl, userId, orgId: orgId ?? "", agent, connection }),
@@ -230,6 +231,12 @@ export function useCloudModelCatalog({ orgId, agent, enabled, readAgainAfterMs }
 		const timers = readAgainKey.split(",").map((delay) => setTimeout(() => { void refetch({ cancelRefetch: false }); }, Number(delay)));
 		return () => { for (const timer of timers) clearTimeout(timer); };
 	}, [queryEnabled, readAgainKey, refetch, baseUrl, userId, orgId, agent, connection?.id, connection?.updatedAt]);
+	if (active && connections.data === undefined) {
+		return {
+			catalog: undefined, gap: connections.isError ? "failed" : undefined,
+			loading: !connections.isError, isFetching: connections.isFetching, query: connections,
+		};
+	}
 	const catalog = active ? query.data : undefined;
 	return {
 		catalog,

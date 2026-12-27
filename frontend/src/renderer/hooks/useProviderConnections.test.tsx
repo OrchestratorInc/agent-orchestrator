@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { useCloudModelCatalog } from "./useCloudModelCatalog";
 import { invalidateProviderConnections, providerConnectionsKey, providerConnectionsQueryKey, useProviderConnections } from "./useProviderConnections";
 
-const cp = vi.hoisted(() => ({ userId: "a", baseUrl: "https://one.test", ready: true, client: { listUserProviderConnections: vi.fn() } }));
+const cp = vi.hoisted(() => ({ userId: "a", baseUrl: "https://one.test", ready: true, client: { listUserProviderConnections: vi.fn(), listUserAgentModels: vi.fn() } }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => cp }));
 
 const connections = (id: string) => ({ providerConnections: [{ id, provider: "codex" }] });
@@ -15,6 +16,7 @@ function Probe() {
 
 beforeEach(() => {
 	cp.client.listUserProviderConnections.mockReset();
+	cp.client.listUserAgentModels.mockReset();
 	cp.userId = "a";
 	cp.baseUrl = "https://one.test";
 	cp.ready = true;
@@ -89,5 +91,47 @@ it("replaces a pending first read on login without cancelling another user's rea
 	await waitFor(() => expect(view.container.textContent).toBe("after-login"));
 	expect(list).toHaveBeenCalledTimes(2);
 	view.unmount();
+	client.clear();
+});
+
+it("withholds the previous list when resolving the new default fails and retries identity first", async () => {
+	const list = cp.client.listUserProviderConnections;
+	const saved = (id: string) => ({ providerConnections: [{ id, provider: "codex", label: "default", validationState: "valid", updatedAt: id }] });
+	list.mockResolvedValueOnce(saved("A")).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(saved("B"));
+	const models = cp.client.listUserAgentModels;
+	for (const id of ["A", "B"]) models.mockResolvedValueOnce({ source: "worker", models: [{ id }] });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const page = renderHook(() => useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("A"));
+	await act(() => invalidateProviderConnections(client, cp.baseUrl, cp.userId));
+	await waitFor(() => expect(page.result.current.gap).toBe("failed"));
+	expect(page.result.current.catalog).toBeUndefined();
+	expect(models).toHaveBeenCalledTimes(1);
+	await act(async () => { await page.result.current.query.refetch(); });
+	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("B"));
+	expect(list).toHaveBeenCalledTimes(3);
+	expect(models).toHaveBeenCalledTimes(2);
+	page.unmount();
+	client.clear();
+});
+
+it("refreshes the active account when main completed a save after a renderer account switch", async () => {
+	const list = cp.client.listUserProviderConnections.mockResolvedValueOnce(connections("before")).mockResolvedValueOnce(connections("after"));
+	const client = new QueryClient();
+	const captured = providerConnectionsKey(cp.baseUrl, "a");
+	const elsewhere = providerConnectionsKey("https://two.test", "b");
+	client.setQueryData(captured, connections("a"));
+	client.setQueryData(elsewhere, connections("other"));
+	cp.userId = "b";
+	const page = render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+	await waitFor(() => expect(page.container.textContent).toBe("before"));
+	await act(() => invalidateProviderConnections(client, cp.baseUrl, "a"));
+	await waitFor(() => expect(page.container.textContent).toBe("after"));
+	expect(list).toHaveBeenCalledTimes(2);
+	expect(client.getQueryData(captured)).toBeUndefined();
+	expect(client.getQueryData(elsewhere)).toEqual(connections("other"));
+	page.unmount();
 	client.clear();
 });

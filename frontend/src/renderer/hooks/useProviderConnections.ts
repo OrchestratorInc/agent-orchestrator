@@ -5,7 +5,7 @@
  * sessions in every org they belong to.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type { CloudCpProviderConnection } from "../lib/cloud-cp";
 import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
 import { useCloudCp } from "./useCloudCp";
@@ -14,6 +14,10 @@ export const providerConnectionsQueryKey = ["cloud-provider-connections"] as con
 
 export const providerConnectionsKey = (baseUrl: string, userId: string) =>
 	[...providerConnectionsQueryKey, baseUrl, userId] as const;
+
+export async function invalidateProviderConnections(client: QueryClient, baseUrl: string, userId: string) {
+	await client.resetQueries({ queryKey: providerConnectionsKey(baseUrl, userId), exact: true });
+}
 
 export function useProviderConnections(enabled = true) {
 	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
