@@ -65,22 +65,42 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	return providerAuthStatus(out, dataDir), nil
 }
 
-// LogoutArgs completes `mcode logout` with the account region the user's
-// profile last selected. Without --region, mcode logout signs out of
+// LogoutArgs is the mcode subcommand that signs out of the credential the
+// user's profile is using. `mcode logout` only ends an account sign-in, so an
+// API key in use is removed with its own command. For an account it names the
+// region last selected: without --region, mcode logout signs out of
 // MAVIS_REGION's account (China by default), not a saved Global login.
 func LogoutArgs() []string {
+	logout := []string{"logout"}
 	dataDir, err := sourceProfile(nil)
 	if err != nil {
-		return nil
+		return logout
+	}
+	if usesSavedAPIKey(dataDir) {
+		return []string{"provider", "remove", "minimax_api", "--yes"}
 	}
 	switch savedRegion(dataDir) {
 	case "en":
-		return []string{"--region", "global"}
+		return append(logout, "--region", "global")
 	case "cn":
-		return []string{"--region", "cn"}
+		return append(logout, "--region", "cn")
 	default:
-		return nil
+		return logout
 	}
+}
+
+func usesSavedAPIKey(dataDir string) bool {
+	data, err := readPrivateConfig(filepath.Join(dataDir, "config.yaml"))
+	if err != nil {
+		return false
+	}
+	var config struct {
+		Source string `yaml:"minimaxModelSource"`
+		API    struct {
+			APIKey string `yaml:"apiKey"`
+		} `yaml:"minimax_api"`
+	}
+	return yaml.Unmarshal(data, &config) == nil && config.Source == "minimax_api_key" && strings.TrimSpace(config.API.APIKey) != ""
 }
 
 // savedRegion reads MiniMax's region preference ({"version":1,"regions":
