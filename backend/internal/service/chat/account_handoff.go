@@ -60,6 +60,8 @@ type accountHandoff struct {
 	retryAt   time.Time
 	moved     atomic.Bool
 
+	sourceAccount string
+	awaitingReset bool
 	targetAccount string
 	transitionID  string
 	stepAt        time.Time
@@ -234,11 +236,12 @@ func (s *Service) claimAccountHandoffs(ctx context.Context, store accountHandoff
 		if _, accounts := domain.AgentAccountProviderFor(record.Harness); !found || !accounts {
 			continue
 		}
-		if account, err := deps.accounts.SessionAccountID(ctx, record.ID, record.Harness); err != nil || account == "" {
+		account, err := deps.accounts.SessionAccountID(ctx, record.ID, record.Harness)
+		if err != nil || account == "" {
 			s.log.Debug("account handoff: session account unavailable", "session", record.ID, "error", err)
 			continue
 		}
-		claimed = append(claimed, &accountHandoff{turnID: turn.ID, conversationID: turn.ConversationID, sessionID: record.ID, stepAt: s.now()})
+		claimed = append(claimed, &accountHandoff{turnID: turn.ID, conversationID: turn.ConversationID, sessionID: record.ID, sourceAccount: account, stepAt: s.now()})
 	}
 	return claimed, nil
 }
@@ -275,6 +278,9 @@ func (s *Service) selectAccountHandoff(ctx context.Context, store accountHandoff
 			return true, nil
 		}
 		return s.giveUpAfter(h, err)
+	}
+	if h.awaitingReset {
+		return s.stayOnAccount(ctx, h, source, "Retrying the original account's reset lookup.")
 	}
 	if source.RetryOfTurnID != "" && s.accountHandoffRetried(source.RetryOfTurnID) {
 		return s.stayOnAccount(ctx, h, source, "The retry on the new account was refused for a usage limit too.")
@@ -326,9 +332,9 @@ func (s *Service) settleAccountHandoffMove(ctx context.Context, store accountHan
 		if transition.Phase == domain.SessionInterfaceTransitionFailed {
 			source, err := s.store.TurnByID(ctx, h.turnID)
 			if err == nil {
-				err = s.armUsageLimitFallback(ctx, source)
+				return s.stayOnAccount(ctx, h, source, "The account move failed.")
 			}
-			if err != nil && !permanentUsageLimitResumeError(err) {
+			if !permanentUsageLimitResumeError(err) {
 				return s.giveUpAfter(h, err)
 			}
 		}
@@ -475,30 +481,28 @@ func (c *Controller) retryAccountHandoffTurn(ctx context.Context, turnID string)
 	if err := actionableUsageLimitTurn(ctx, c.store, source); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	return c.retryTurnLocked(ctx, turnID, false, LimitResolvedSwitchedLogin)
+	return c.retryTurnLocked(ctx, turnID, nil, LimitResolvedSwitchedLogin)
 }
 
 func (s *Service) stayOnAccount(ctx context.Context, h *accountHandoff, source domain.ConversationTurn, detail string) (bool, error) {
-	if err := s.armUsageLimitFallback(ctx, source); err != nil {
+	var err error
+	if limit := source.UsageLimit; limit != nil && !limit.AutoResume {
+		if limit.ResetsAt == nil {
+			err = s.resolveTurnUsageLimitReset(ctx, source, h.sourceAccount)
+		}
+		if err == nil {
+			err = s.SetTurnAutoResume(ctx, source.HandledBySessionID, source.ID, true)
+		}
+	}
+	if errors.Is(err, ports.ErrAgentAccountLimitsUnverified) {
+		h.awaitingReset = true
+		return s.giveUpAfter(h, err)
+	}
+	if err != nil && !permanentUsageLimitResumeError(err) {
 		return s.giveUpAfter(h, err)
 	}
 	s.log.Info("account handoff: session stays", "session", source.HandledBySessionID, "turn", source.ID, "detail", detail)
 	return true, nil
-}
-
-func (s *Service) armUsageLimitFallback(ctx context.Context, source domain.ConversationTurn) error {
-	if source.UsageLimit == nil || source.UsageLimit.AutoResume {
-		return nil
-	}
-	if source.UsageLimit.ResetsAt == nil {
-		if err := s.resolveTurnUsageLimitReset(ctx, source); err != nil && !permanentUsageLimitResumeError(err) {
-			return err
-		}
-	}
-	if err := s.SetTurnAutoResume(ctx, source.HandledBySessionID, source.ID, true); err != nil && !permanentUsageLimitResumeError(err) {
-		return err
-	}
-	return nil
 }
 
 func (s *Service) giveUpAfter(h *accountHandoff, cause error) (bool, error) {

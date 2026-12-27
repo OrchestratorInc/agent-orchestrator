@@ -2,6 +2,8 @@ package opencode
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"io"
@@ -15,7 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -23,13 +27,17 @@ import (
 
 const v2DataHomeDirName = "opencode-v2-home"
 
-// V2DatabaseName is relative to OpenCode's XDG data store. An inherited
-// absolute OPENCODE_DB otherwise takes precedence over XDG_DATA_HOME.
+// V2DatabaseName is the filename used in both the private store and its snapshots.
 const V2DatabaseName = "opencode.db"
 
-// V2StoreEnv returns the assignments for launches in an isolated store.
+// V2DatabasePath pins the existing database without redirecting XDG tools.
+func V2DatabasePath(home string) string {
+	return filepath.Join(home, "opencode", V2DatabaseName)
+}
+
+// V2StoreEnv selects the private store for an OpenCode 2 process.
 func V2StoreEnv(home string) []string {
-	return []string{"XDG_DATA_HOME=" + home, "OPENCODE_DB=" + V2DatabaseName}
+	return []string{"OPENCODE_DB=" + V2DatabasePath(home)}
 }
 
 func v2SourceDatabase(store, name string) string {
@@ -50,8 +58,7 @@ func v2SourceDatabase(store, name string) string {
 // guidance instead of consuming the whole budget.
 var v2LegacyDatabaseBusyTimeout = 10 * time.Second
 
-// V2DataHome returns the XDG_DATA_HOME OpenCode 2 runs with: a sibling of the
-// user's own data home, so OpenCode 1 and 2 never share a database.
+// V2DataHome locates the private OpenCode 2 store under the user's data home.
 func V2DataHome() (string, error) {
 	parent := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
 	if parent != "" && !filepath.IsAbs(parent) {
@@ -195,17 +202,20 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 	_, err = os.Stat(source)
 	sourceDirMissing := os.IsNotExist(err)
 	databasePath := v2SourceDatabase(source, os.Getenv("OPENCODE_DB"))
-	if sourceDirMissing {
+	if sourceDirMissing && databasePath != "" {
 		// The configured SQLite file can live outside the regular data tree.
-		if databasePath == "" {
-			return destinationHome, nil
+		_, err = os.Stat(databasePath)
+	}
+	switch {
+	case os.IsNotExist(err):
+		// OpenCode creates its native data directory, but an absolute OPENCODE_DB needs an existing parent.
+		if err := os.MkdirAll(destination, 0o700); err != nil {
+			return "", errors.Errorf("opencode: create database directory: %w", err)
 		}
-		if _, err := os.Stat(databasePath); os.IsNotExist(err) {
-			return destinationHome, nil
-		} else if err != nil {
-			return "", errors.Errorf("opencode: inspect legacy database: %w", err)
-		}
-	} else if err != nil {
+		return destinationHome, nil
+	case err != nil && sourceDirMissing:
+		return "", errors.Errorf("opencode: inspect legacy database: %w", err)
+	case err != nil:
 		return "", errors.Errorf("opencode: inspect legacy data store: %w", err)
 	}
 	if err := os.MkdirAll(destinationHome, 0o700); err != nil {
@@ -425,6 +435,126 @@ func snapshotSQLiteDatabase(ctx context.Context, source, destination string) err
 	}
 }
 
+func v2SessionMediaHashes(ctx context.Context, home, id string) ([]string, error) {
+	if _, err := os.Stat(V2DatabasePath(home)); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", ReadOnlyDSN(V2DatabasePath(home), 100))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	var hasRefs bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='blob_ref_v2')`).Scan(&hasRefs); err != nil || !hasRefs {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT b.hash FROM blob_ref_v2 r LEFT JOIN blob_v2 b ON b.id = r.blob_id
+		WHERE r.session_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var hashes []string
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		if len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {
+			return nil, errors.New("opencode: invalid attachment hash")
+		}
+		hashes = append(hashes, hash)
+	}
+	return hashes, rows.Err()
+}
+
+// RestoreV2SessionMedia returns the expected hashes even when no old files need copying.
+func RestoreV2SessionMedia(ctx context.Context, home, id string, env map[string]string, previousHomes ...string) ([]string, error) {
+	hashes, err := v2SessionMediaHashes(ctx, home, id)
+	if err != nil || len(hashes) == 0 {
+		return nil, err
+	}
+	data, err := nativeconfig.Resolve(env, "XDG_DATA_HOME", filepath.Join(".local", "share"))
+	if err != nil {
+		return hashes, err
+	}
+	if !filepath.IsAbs(data) {
+		return hashes, errors.New("opencode: session data home must be absolute")
+	}
+	if len(previousHomes) == 0 {
+		previousHomes = []string{home}
+	}
+	var restoreErr error
+	for _, previous := range previousHomes {
+		if data != previous {
+			restoreErr = errors.Join(restoreErr, restoreV2Blobs(ctx, previous, data, hashes))
+		}
+	}
+	return hashes, restoreErr
+}
+
+func restoreV2Blobs(ctx context.Context, previous, data string, hashes []string) error {
+	source, err := os.OpenRoot(filepath.Join(previous, "opencode", "blobs"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	target, err := os.OpenRoot(data)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = target.Close() }()
+	var restoreErr error
+	for _, hash := range hashes {
+		if err := restoreV2Blob(ctx, source, target, hash); err != nil && !errors.Is(err, os.ErrExist) {
+			restoreErr = errors.Join(restoreErr, err)
+		}
+	}
+	return restoreErr
+}
+
+func restoreV2Blob(ctx context.Context, source, target *os.Root, hash string) error {
+	name := filepath.Join("opencode", "blobs", hash)
+	if _, err := target.Lstat(name); !os.IsNotExist(err) {
+		return err
+	}
+	info, err := source.Lstat(hash)
+	if os.IsNotExist(err) || (err == nil && !info.Mode().IsRegular()) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	in, err := source.Open(hash)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	if err := target.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(name), ".restore-"+rand.Text())
+	out, err := target.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = target.Remove(tmp) }()
+	digest := sha256.New()
+	err = copyFileContext(ctx, io.MultiWriter(out, digest), in)
+	if err := errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", digest.Sum(nil)) != hash {
+		return errors.New("opencode: attachment content does not match its filename")
+	}
+	return target.Link(tmp, name)
+}
+
 // V2SessionSnapshot stages the old override only for sessions missing from the canonical store.
 func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, error) {
 	store := filepath.Join(home, "opencode")
@@ -433,19 +563,96 @@ func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, 
 	if source == "" || source == current {
 		return "", nil
 	}
-	if exists, err := v2HasSession(ctx, current, id); exists || err != nil {
+	if exists, err := storeHasSession(ctx, current, "session_v2", id); exists || err != nil {
 		return "", err
 	}
-	if exists, err := v2HasSession(ctx, source, id); !exists || err != nil {
+	if exists, err := storeHasSession(ctx, source, "session_v2", id); !exists || err != nil {
 		return "", err
 	}
-	snapshot, err := os.MkdirTemp(home, ".session-source-")
+	return stageSnapshot(home, id, func(destination string) error { return snapshotSQLiteDatabase(ctx, source, destination) })
+}
+
+// V1SessionSnapshot stages an OpenCode 1 store that holds only session id:
+// OpenCode 2 converts a whole store before it can use any session in it.
+func V1SessionSnapshot(ctx context.Context, home, store, database, id string) (string, error) {
+	source := v2SourceDatabase(store, database)
+	if source == "" {
+		return "", errors.Errorf("%w: no store in %s", ports.ErrOpenCodeHistoryGone, store)
+	}
+	if exists, err := storeHasSession(ctx, source, "session", id); err != nil {
+		return "", err
+	} else if !exists {
+		return "", errors.Errorf("%w: %s is not in %s", ports.ErrOpenCodeHistoryGone, id, source)
+	}
+	return stageSnapshot(home, id, func(destination string) error { return copyV1Session(ctx, source, destination, id) })
+}
+
+func copyV1Session(ctx context.Context, source, destination, id string) (err error) {
+	db, err := sql.Open("sqlite", destination)
 	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout = 10000`); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `ATTACH ? AS v1`, ReadOnlyDSN(source, 0)); err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	statements, err := v1SessionStatements(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement, id); err != nil {
+			return errors.Errorf("opencode: copy session %s: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func v1SessionStatements(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT m.sql, CASE WHEN m.type = 'table' THEN format('INSERT INTO main."%w" SELECT * FROM v1."%w"', m.name, m.name) ||
+		coalesce((SELECT ' WHERE ' || c.name || ' = ?1' FROM pragma_table_info(m.name, 'v1') AS c
+			WHERE c.name IN ('session_id', 'aggregate_id') OR (m.name = 'session' AND c.name = 'id')), '') ELSE '' END
+		FROM v1.sqlite_master AS m WHERE m.sql IS NOT NULL AND m.name NOT LIKE 'sqlite_%' ORDER BY m.type = 'table' DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var statements []string
+	for rows.Next() {
+		var create, fill string
+		if err := rows.Scan(&create, &fill); err != nil {
+			return nil, err
+		}
+		statements = append(statements, create, fill)
+	}
+	return statements, rows.Err()
+}
+
+// V1SessionConverted relies on OpenCode 2 writing a session with all its messages at once.
+func V1SessionConverted(ctx context.Context, snapshot, id string) (bool, error) {
+	return storeHasSession(ctx, filepath.Join(snapshot, "opencode", V2DatabaseName), "session_v2", id)
+}
+
+// stageSnapshot names the copy after its session, so opening the session again
+// replaces a copy that a killed daemon left behind.
+func stageSnapshot(home, id string, copyTo func(destination string) error) (string, error) {
+	snapshot := filepath.Join(home, ".session-source-"+id)
+	if err := os.RemoveAll(snapshot); err != nil {
 		return "", err
 	}
 	dir := filepath.Join(snapshot, "opencode")
-	if err = os.Mkdir(dir, 0o700); err == nil {
-		err = snapshotSQLiteDatabase(ctx, source, filepath.Join(dir, V2DatabaseName))
+	err := os.MkdirAll(dir, 0o700)
+	if err == nil {
+		err = copyTo(filepath.Join(dir, V2DatabaseName))
 	}
 	if err != nil {
 		return "", errors.Join(err, os.RemoveAll(snapshot))
@@ -453,7 +660,7 @@ func V2SessionSnapshot(ctx context.Context, home, database, id string) (string, 
 	return snapshot, nil
 }
 
-func v2HasSession(ctx context.Context, path, id string) (bool, error) {
+func storeHasSession(ctx context.Context, path, table, id string) (bool, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -470,10 +677,10 @@ func v2HasSession(ctx context.Context, path, id string) (bool, error) {
 	}
 	defer func() { _ = db.Close() }()
 	var exists bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_v2')`).Scan(&exists); err != nil || !exists {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)`, table).Scan(&exists); err != nil || !exists {
 		return false, err
 	}
-	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_v2 WHERE id = ?)`, id).Scan(&exists)
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+` WHERE id = ?)`, id).Scan(&exists)
 	return exists, err
 }
 

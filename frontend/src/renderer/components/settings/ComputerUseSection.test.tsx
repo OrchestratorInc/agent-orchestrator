@@ -41,6 +41,7 @@ vi.mock("../../hooks/useSettings", () => ({
 }));
 
 import { computerUseRunsElsewhereQueryKey, useComputerUseRunsElsewhere } from "../../hooks/useComputerUseRunsElsewhere";
+import { TooltipProvider } from "../ui/tooltip";
 import { ComputerUseSection } from "./ComputerUseSection";
 
 type Status = Record<string, unknown>;
@@ -73,6 +74,7 @@ function renderSection() {
 		<QueryClientProvider client={client}>
 			<ComputerUseSection />
 		</QueryClientProvider>,
+		{ wrapper: TooltipProvider },
 	) };
 }
 
@@ -572,6 +574,7 @@ describe("Other computers", () => {
 				<ComputerUseSection />
 				<RunsElsewhereProbe />
 			</QueryClientProvider>,
+			{ wrapper: TooltipProvider },
 		);
 
 		await waitFor(() => {
@@ -641,6 +644,7 @@ describe("Other computers", () => {
 				<ComputerUseSection />
 				<RunsElsewhereProbe />
 			</QueryClientProvider>,
+			{ wrapper: TooltipProvider },
 		);
 
 		const startButton = await screen.findByRole("button", { name: "Start" });
@@ -701,6 +705,7 @@ describe("Other computers", () => {
 				<RunsElsewhereProbe />
 				<ComputerUseSection />
 			</QueryClientProvider>,
+			{ wrapper: TooltipProvider },
 		);
 
 		expect(await screen.findByText("Computer use runs on Mac A. Change it on Mac A.")).toBeInTheDocument();

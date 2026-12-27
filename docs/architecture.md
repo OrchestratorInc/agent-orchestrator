@@ -789,6 +789,22 @@ row shows Steer. Cmd/Ctrl+Enter in an empty composer steers the next message,
 as Cmd/Ctrl+Enter steers a typed draft. A plain Enter in an empty composer does
 nothing.
 
+An Orchestrator V2 orchestrator's newest user message never waits behind a long
+step. The daemon records the message, then steers it into the running turn ahead
+of anything queued. When one tool call has kept it from the agent for 10 seconds,
+the daemon queues the turn's input again, stops the turn, and runs the message on
+its own; the stopped work runs after it. A background turn (a wake, report or
+automation) whose agent cannot take the message is stopped at once. Work the user
+started or joined resumes before reports, as a continuation whose replies they
+see. The agent has taken a message once every tool call it was waiting on ended,
+or it ended one reply and began another; text alone does not count. A driver whose
+steer returns only once the agent has the message says so, and that settles it. The daemon
+never stops a turn with an open approval or question, or one that runs no tool
+call and can be steered or is the user's. A stop that fails, or that is no longer
+wanted by the time it would reach the agent, is undone and the wait starts again.
+A steer whose outcome is unknown is never sent again. The desktop shows the message in the conversation, not the
+dock, and shows what a wake says from the message that joined it on.
+
 ---
 
 ## Persistence and CDC
@@ -1209,6 +1225,17 @@ terminal's foreground process group and its argv (`tcgetpgrp` with
 or stops drawing; nothing polls, and watches run only while a client subscribes
 to the `shell-agents` mux channel. Windows ConPTY and remote or cloud
 shells keep plain tabs.
+
+The centre tab strip's plus lists New terminal, the five most used installed
+agents that have a command line (the rest under More agents), the five most
+recent sessions and More sessions. Picking an agent sends `agent` with
+`POST /api/v1/shell-terminals`: the daemon resolves the agent's binary through
+its adapter and types its full path at the shell's first prompt (the same
+readiness cue that reopening with an agent uses), so quitting the agent leaves
+an ordinary shell. It refuses a chat-only or missing agent, and a shell other
+than bash, zsh, sh or fish (PowerShell, Command Prompt, bash or sh on Windows,
+but not WSL's System32 `bash.exe`); the menu hides agents for such a local
+shell and for Cloud sessions.
 
 ### Terminal architecture
 

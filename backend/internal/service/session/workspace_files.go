@@ -2082,22 +2082,22 @@ var workspaceEmptyTrees sync.Map
 // workspaceEmptyTree names the empty tree in root's object format (SHA-1 or
 // SHA-256). hash-object without -w computes the name and writes nothing; git
 // resolves the empty tree without it existing in the object store.
-func workspaceEmptyTree(ctx context.Context, root string) (string, bool) {
+func workspaceEmptyTree(ctx context.Context, root string) (string, error) {
 	if cached, ok := workspaceEmptyTrees.Load(root); ok {
 		if tree, ok := cached.(string); ok {
-			return tree, true
+			return tree, nil
 		}
 	}
 	out, err := gitWorkspaceOutput(ctx, root, "hash-object", "-t", "tree", os.DevNull)
 	if err != nil {
-		return "", false
+		return "", err
 	}
 	tree := strings.TrimSpace(out)
 	if tree == "" {
-		return "", false
+		return "", errors.New("git hash-object named no empty tree")
 	}
 	workspaceEmptyTrees.Store(root, tree)
-	return tree, true
+	return tree, nil
 }
 
 // headRevOrEmptyTree is the "before" side of the uncommitted scope: HEAD, or
@@ -2108,7 +2108,7 @@ func headRevOrEmptyTree(ctx context.Context, root string) string {
 	if _, ok := gitRevision(ctx, root, "HEAD"); ok {
 		return "HEAD"
 	}
-	if tree, ok := workspaceEmptyTree(ctx, root); ok {
+	if tree, err := workspaceEmptyTree(ctx, root); err == nil {
 		return tree
 	}
 	return "HEAD"
@@ -2781,8 +2781,8 @@ func truncateUTF8(in string, limit int) (string, bool) {
 // workspaceGitCommand builds the non-interactive, hook-free Git command every
 // workspace read runs, before any output handling.
 func workspaceGitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
-	globalArgs := make([]string, 0, 10+len(args))
-	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "diff.external=", "-c", "core.fsmonitor=false", "-C", root)
+	globalArgs := make([]string, 0, 12+len(args))
+	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "diff.external=", "-c", "diff.suppressBlankEmpty=false", "-c", "core.fsmonitor=false", "-C", root)
 	cmd := aoprocess.CommandContext(ctx, "git", append(globalArgs, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	return cmd

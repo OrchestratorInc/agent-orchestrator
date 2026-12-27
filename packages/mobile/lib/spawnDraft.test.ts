@@ -40,7 +40,7 @@ vi.mock("./hosts", () => ({ loadHosts: async () => store.hosts.map((id) => ({ id
 
 import { CloudTaskFilesUncertainError } from "./cloud/actions";
 import { CloudError } from "./cloud/errors";
-import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, forgetSpawnDraftFor, keepStagedFiles, loadSpawnDraft, requestMatches, saveBeforeStart, saveSpawnDraft, SPAWN_DRAFT_KEEP_MS, SPAWN_DRAFT_KEY, startRefused } from "./spawnDraft";
+import { attachmentsKey, clearSpawnDraft, clearStartedSpawnDraft, createSpawnDraftSaver, forgetSpawnDraftFor, loadSpawnDraft, requestMatches, saveBeforeStart, saveSpawnDraft, SPAWN_DRAFT_KEEP_MS, SPAWN_DRAFT_KEY, startRefused } from "./spawnDraft";
 
 const image = { name: "screen shot.png", mimeType: "image/png", data: "aW1hZ2U=", bytes: 5, previewUri: "file:///cache/picked.png" };
 const log = { name: "build.log", mimeType: "text/plain", data: "bG9n", bytes: 3 };
@@ -232,7 +232,7 @@ describe("the New task draft", () => {
 	// What was picked goes into the Start: restored without it (a model
 	// override), the next Start would send another request under a new id.
 	it("keeps what was picked: project, agent, model override, level, Fast mode, Ultracode, approval, mode, agent account", async () => {
-		const selections = { projectId: "web-app", harness: "codex", model: "gpt-5", effort: "high", fastMode: true, ultracode: true, startWorker: true, approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "codex" };
+		const selections = { projectId: "web-app", harness: "codex", model: "gpt-5", effort: "high", fastMode: true, ultracode: true, approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "codex" };
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [], selections });
 		expect((await loadSpawnDraft())?.selections).toEqual(selections);
 		// Anything not shaped as written is left out, not handed to the page.
@@ -244,9 +244,9 @@ describe("the New task draft", () => {
 
 	it("restores a draft without an agent that cannot start, keeping its text and files", async () => {
 		const attachments = [{ name: "log.txt", mimeType: "text/plain", bytes: 4, data: "bG9nIQ==" }];
-		await saveSpawnDraft({ prompt: "Ship it", attachments, selections: { projectId: "web-app", harness: "freebuff", model: "mimo/mimo-v2.5", effort: "high", fastMode: true, startWorker: true, approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "freebuff" } });
+		await saveSpawnDraft({ prompt: "Ship it", attachments, selections: { projectId: "web-app", harness: "freebuff", model: "mimo/mimo-v2.5", effort: "high", fastMode: true, approvalMode: "auto", mode: "tui", accountId: "work", accountHarness: "freebuff" } });
 		const draft = await loadSpawnDraft();
-		expect(draft?.selections).toEqual({ projectId: "web-app", startWorker: true, approvalMode: "auto", mode: "tui" });
+		expect(draft?.selections).toEqual({ projectId: "web-app", approvalMode: "auto", mode: "tui" });
 		expect(draft?.prompt).toBe("Ship it");
 		expect(draft?.attachments).toMatchObject(attachments);
 	});
@@ -270,7 +270,7 @@ describe("the New task draft", () => {
 		await saveSpawnDraft({ prompt: "Ship it", attachments: [] });
 		let attempts = 0;
 		const failing = createSpawnDraftSaver(async () => { attempts++; throw new Error("disk full"); });
-		const request = { id: "req-1", payload: "{}", attachments: "", staged: { sessionId: "s1", paths: ["/work/a.png"] } };
+		const request = { id: "req-1", payload: "{}", attachments: "" };
 		expect(await saveBeforeStart(failing, { prompt: "Ship it", attachments: [], request })).toBe(false);
 		expect(attempts).toBe(2);
 		expect(store.items.has(SPAWN_DRAFT_KEY)).toBe(false);
@@ -326,9 +326,9 @@ describe("the New task draft", () => {
 		await clearStartedSpawnDraft("req-1", { prompt: "Ship it now" });
 		expect((await loadSpawnDraft())?.prompt).toBe("Ship it");
 		const sent = { prompt: "Ship it", selections: { projectId: "p1", mode: "chat" } };
-		await saveSpawnDraft({ ...sent, attachments: [log], request, selections: { ...sent.selections, startWorker: true } });
+		await saveSpawnDraft({ ...sent, attachments: [log], request, selections: { ...sent.selections, ultracode: true } });
 		await clearStartedSpawnDraft("req-1", sent);
-		expect((await loadSpawnDraft())?.selections?.startWorker).toBe(true);
+		expect((await loadSpawnDraft())?.selections?.ultracode).toBe(true);
 		await saveSpawnDraft({ ...sent, attachments: [log], request });
 		await clearStartedSpawnDraft("req-1", sent);
 		expect(await loadSpawnDraft()).toBeNull();
@@ -342,11 +342,10 @@ describe("the New task draft", () => {
 		await saveBeforeStart(saver, sent);
 		saver.schedule({ ...sent, prompt: "Ship it tomorrow" });
 		await saver.flush();
-		await keepStagedFiles({ ...request, staged: { sessionId: "s1", paths: ["a.log"] } });
-		expect(await loadSpawnDraft()).toMatchObject({ prompt: "Ship it tomorrow", request: { staged: { sessionId: "s1", paths: ["a.log"] } } });
+		expect(await loadSpawnDraft()).toMatchObject({ prompt: "Ship it tomorrow" });
 		saver.schedule({ ...sent, prompt: "Ship it on Friday" });
 		await saver.flush().then(() => clearStartedSpawnDraft("req-1", sent));
-		expect(await loadSpawnDraft()).toMatchObject({ prompt: "Ship it on Friday", request: { staged: { sessionId: "s1", paths: ["a.log"] } } });
+		expect(await loadSpawnDraft()).toMatchObject({ prompt: "Ship it on Friday" });
 	});
 
 	it("reports a failed save from flush, without rejecting", async () => {

@@ -185,6 +185,15 @@ WHERE id = sqlc.arg(id)
   AND session_mode = 'chat'
   AND provider_conversation_id = sqlc.arg(expected_provider_conversation_id);
 
+-- name: MoveSessionHarness :execrows
+UPDATE sessions SET
+    harness = sqlc.arg(harness),
+    provider_conversation_id = sqlc.arg(provider_conversation_id)
+WHERE id = sqlc.arg(id)
+  AND harness = sqlc.arg(expected_harness)
+  AND agent_session_id = sqlc.arg(expected_agent_session_id)
+  AND provider_conversation_id = sqlc.arg(expected_provider_conversation_id);
+
 -- name: RecordSessionLatestUserPrompt :execrows
 UPDATE sessions SET
     latest_user_prompt = sqlc.arg(latest_user_prompt),
@@ -361,6 +370,12 @@ SELECT id, project_id, num, issue_id, kind, harness,
     runtime_released_launch_id, import_source, role_agent, moved_to, move_conversation_placed, move_started,
     parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, cloud_origin, browser_temporary
 FROM sessions WHERE project_id IS ? ORDER BY num;
+
+-- name: ListHarnessSessionUsage :many
+SELECT harness, COUNT(*) AS session_count, CAST(MAX(created_at) AS TEXT) AS last_used_at
+FROM sessions
+WHERE harness IN (sqlc.slice('harnesses'))
+GROUP BY harness;
 
 -- name: ListAllSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,

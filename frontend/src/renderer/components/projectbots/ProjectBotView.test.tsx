@@ -7,9 +7,10 @@ const { state, navigate, setBot, refetch, ensureEnabled } = vi.hoisted(() => ({
 	ensureEnabled: vi.fn(),
 	state: {
 		workspace: undefined as object | undefined,
-		ensure: { data: undefined as object | undefined, error: null as object | null },
+		ensure: { data: undefined as object | undefined, error: null as object | null, errorUpdateCount: 0 },
 		agents: [] as string[],
 		hosts: [] as object[],
+		hostsSettled: false,
 		cloudLoading: false,
 	},
 	navigate: vi.fn(),
@@ -21,7 +22,13 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ isSuccess: true, data: state.agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })) }) }));
 vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ selfServeBilling: true, canManageBilling: true }) }));
-vi.mock("../../hooks/useRemoteHosts", () => ({ useRemoteHosts: () => ({ hosts: state.hosts }) }));
+vi.mock("../../hooks/useHostConnection", () => ({
+	useConnectedHosts: () => (state.hosts as Array<{ hostId: string; status: string }>).filter((host) => host.status === "connected").map((host) => host.hostId),
+}));
+vi.mock("../../lib/shell-context", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/shell-context")>()),
+	useShellMaybe: () => ({ remoteHosts: state.hosts, remoteHostsSettled: state.hostsSettled }),
+}));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useCloudWorkspacesLoading: () => state.cloudLoading,
 	useWorkspaceQuery: () => ({ data: state.workspace ? [state.workspace] : [], isLoading: false }),
@@ -66,8 +73,9 @@ describe("ProjectBotView", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [], identity: bot };
-		state.ensure = { data: undefined, error: null };
+		state.ensure = { data: undefined, error: null, errorUpdateCount: 0 };
 		state.hosts = [];
+		state.hostsSettled = false;
 		state.cloudLoading = false;
 	});
 
@@ -97,6 +105,27 @@ describe("ProjectBotView", () => {
 		show();
 		expect(screen.getByText("chat ao-orchestrator-1")).toBeInTheDocument();
 		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("opens a Cloud orchestrator the project lists in Chat straight away, running or paused", () => {
+		for (const desiredState of ["running", "paused"]) {
+			state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", identity: bot,
+				sessions: [{ id: "cloud-orch-1", kind: "orchestrator", mode: "chat", isTerminated: false, cloud: { orgId: "org-1", orchestratorV2: true, desiredState } }] };
+			const { unmount } = show();
+			expect(screen.getByText("chat cloud-orch-1")).toBeInTheDocument();
+			expect(screen.queryByRole("status")).toBeNull();
+			unmount();
+		}
+	});
+
+	it("sets a Cloud orchestrator up until ensure-chat answers when it is stopped or its project switches to V2 first", () => {
+		const listed = (desiredState: string) => [{ id: "cloud-orch-1", kind: "orchestrator", mode: "chat", isTerminated: false, cloud: { orgId: "org-1", desiredState } }];
+		for (const [mode, desiredState] of [["v2", "stopped"], ["v1", "running"]]) {
+			state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: mode, identity: bot, sessions: listed(desiredState) };
+			const { unmount } = show();
+			expect(screen.getByRole("status")).toHaveTextContent("Setting up Ops");
+			unmount();
+		}
 	});
 
 	it("shows why the switch failed with a retry, never a terminal", async () => {
@@ -154,13 +183,46 @@ describe("ProjectBotView", () => {
 		show("h1");
 		expect(screen.getByRole("alert")).toHaveTextContent("Update Studio to use Orchestrator V2");
 	});
+
+	it("shows the kept chat while its host reconnects, and a reconnecting page with nothing kept", () => {
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true }];
+		state.workspace = { id: "ao", name: "ao", path: "/code/ao", sessions: [{ id: "ao-1", kind: "orchestrator", mode: "chat", isTerminated: false }], identity: bot };
+		const { unmount } = show("h1");
+		expect(screen.getByText("chat ao-1")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(ensureEnabled).not.toHaveBeenCalledWith(true);
+		unmount();
+		state.ensure = { data: undefined, error: new Error("socket hang up"), errorUpdateCount: 1 };
+		const failedBefore = show("h1");
+		expect(screen.getByText("chat ao-1")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "connected" }];
+		failedBefore.rerender(<ProjectBotView projectId="ao" hostId="h1" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByText("chat ao-1")).toBeInTheDocument();
+		state.ensure = { data: undefined, error: new Error("socket hang up"), errorUpdateCount: 2 };
+		failedBefore.rerender(<ProjectBotView projectId="ao" hostId="h1" panelOpen={false} onPanelOpenChange={() => undefined} />);
+		expect(screen.getByRole("alert")).toHaveTextContent("socket hang up");
+		failedBefore.unmount();
+		state.hosts = [{ hostId: "h1", label: "Studio", status: "offline", unreachable: true }];
+		state.ensure = { data: undefined, error: null, errorUpdateCount: 0 };
+		state.workspace = undefined;
+		const second = show("h1");
+		expect(screen.getByRole("heading", { name: "Reconnecting to Studio…" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Retry Studio" })).toBeVisible();
+		expect(navigate).not.toHaveBeenCalled();
+		second.unmount();
+		state.hosts = [];
+		state.hostsSettled = true;
+		show("h1");
+		expect(navigate).toHaveBeenCalledWith({ to: "/" });
+	});
 });
 
 describe("ProjectBotView after ready", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		state.hosts = [];
-		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null };
+		state.ensure = { data: { state: "ready", session: { id: "ao-1" } }, error: null, errorUpdateCount: 0 };
 	});
 
 	it("asks again when another window ends the orchestrator it shows", () => {
@@ -179,7 +241,7 @@ describe("ProjectBotView for a guest of a project shared from another organizati
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		state.ensure = { data: undefined, error: null };
+		state.ensure = { data: undefined, error: null, errorUpdateCount: 0 };
 	});
 
 	it("joins the running orchestrator without starting it or asking to set it up", () => {

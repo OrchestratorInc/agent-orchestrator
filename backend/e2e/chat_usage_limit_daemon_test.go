@@ -222,7 +222,7 @@ func newUsageLimitDaemonFixture(t *testing.T) *usageLimitDaemonFixture {
 	}
 	for name, script := range map[string]string{
 		"codex":      "#!/bin/sh\nwhile [ \"$1\" = '-c' ]; do shift 2; done\ncase \"$1\" in\n app-server)\n  if [ \"$2\" = 'generate-json-schema' ]; then\n   while [ \"$1\" != '--out' ]; do shift; done\n   printf '%s\\n' '{\"enum\":[\"account/read\",\"account/rateLimits/read\",\"account/updated\"]}' > \"$2/fixture.json\"\n   exit 0\n  fi\n  export AO_E2E_USAGE_PROVIDER=codex; exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeUsageLimitProvider$' ;;\n login) printf 'Logged in using an API key\\n' ;;\n --version) printf 'codex-cli 0.162.1\\n' ;;\n *) exit 2 ;;\nesac\n",
-		"claude":     "#!/bin/sh\ncase \"$1\" in\n auth) printf '%s\\n' '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\"}' ;;\n --version) printf '2.1.12 (Claude Code)\\n' ;;\n *) exit 2 ;;\nesac\n",
+		"claude":     "#!/bin/sh\ncase \"$1\" in\n auth) printf '%s\\n' '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\"}' ;;\n --version) printf '2.1.327 (Claude Code)\\n' ;;\n *) exit 2 ;;\nesac\n",
 		"claude-acp": "#!/bin/sh\nexport AO_E2E_USAGE_PROVIDER=claude-code\nexec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeUsageLimitProvider$'\n",
 	} {
 		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o700); err != nil {

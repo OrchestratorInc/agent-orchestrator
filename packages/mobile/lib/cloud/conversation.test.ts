@@ -1,9 +1,13 @@
+import { orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
-import { groupConversationByTurn, queuedConversationMessages } from "../chat/timelineModel";
+import { retryableTurnIds } from "../chat/turnRetry";
+import { groupConversationByTurn, nextPageSeams, type PageSeams, queuedConversationMessages, readableConversationItems } from "../chat/timelineModel";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
+import { waitsOnReader } from "../chat/liveStep";
+import { questionInChat } from "../chat/orchestratorQuestion";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -132,6 +136,32 @@ describe("cloud conversation projection", () => {
 		}
 		sequence = 0;
 		expect(cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t1", text: "Go" })]).controller.state).toBe("ready");
+	});
+
+	it("keeps a question open until it is answered or its turn ends", () => {
+		const schema = { type: "object", properties: { question_0: { type: "string", enum: ["a", "b"] } } };
+		const asked = [
+			event("chat.user_message", { turnId: "t1", text: "go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.input_requested", { turnId: "t1", requestId: "q1", mode: "form", message: "Which?", schema }),
+		];
+		const question = (...more: CloudClientEvent[]) => cloudConversationSnapshot(session(), [...asked, ...more]).items.find((item) => item.kind === "activity" && item.activityKind === "user_input");
+		expect(question()).toMatchObject({ id: "cloud-input-q1", status: "pending", requestId: "q1", detail: { inputMode: "form", message: "Which?", schema } });
+		expect(question(event("chat.input_resolved", { turnId: "t1", requestId: "q1", action: "accept", content: { question_0: "a" } }))).toMatchObject({ status: "resolved", inputResponse: { action: "accept", content: { question_0: "a" } } });
+		expect(question(event("chat.turn_completed", { turnId: "t1" }))).toMatchObject({ status: "cancelled" });
+	});
+
+	it("keeps a question Codex asked without waiting open after its turn", () => {
+		const schema = { type: "object", properties: { question_0: { type: "string", enum: ["a", "b"] } } };
+		const asked = [
+			event("chat.user_message", { turnId: "t1", text: "go" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.input_requested", { turnId: "t1", requestId: "q1", mode: "form", message: "Which?", schema, async: true }),
+			event("chat.turn_completed", { turnId: "t1" }),
+		];
+		const question = (...more: CloudClientEvent[]) => cloudConversationSnapshot(session(), [...asked, ...more]).items.find((item) => item.kind === "activity" && item.activityKind === "user_input");
+		expect(question()).toMatchObject({ status: "pending", requestId: "q1" });
+		expect(question(event("chat.input_resolved", { requestId: "q1", action: "accept", content: { question_0: "a" } }))).toMatchObject({ status: "resolved" });
 	});
 
 	it("tracks approvals until they are decided, and cancels them with their turn", () => {
@@ -267,6 +297,29 @@ describe("cloud conversation projection", () => {
 		]);
 	});
 
+	it("shows only the version of an edited message that is on screen, and offers its stopped turn to continue", () => {
+		sequence = 0;
+		const events = [
+			event("chat.user_message", { turnId: "t1", text: "Fix the bug" }),
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.turn_aborted", { turnId: "t1", error: "The worker exited" }),
+			event("chat.user_message", { turnId: "t2", text: "Fix the bug", retryOfTurnId: "t1" }),
+			event("chat.turn_completed", { turnId: "t2" }),
+			event("chat.branch_activated", { branchId: "b2" }),
+			event("chat.user_message", { turnId: "t3", text: "Fix the bgu" }),
+			event("chat.user_message_edited", { turnId: "t3", text: "Fix the other bug" }),
+			event("chat.turn_started", { turnId: "t3" }),
+			event("chat.compacted", {}),
+			event("chat.turn_interrupted", { turnId: "t3" }),
+		];
+		const shown = cloudConversationSnapshot(session(), events, { hiddenTurnIds: new Set(["t2"]) });
+		expect(shown.items.map((item) => item.kind === "message" ? item.text : item.summary)).toEqual(["Fix the bug", "Fix the other bug", "Compacted: the agent restarts from a summary"]);
+		expect(shown.continueTurnId).toBe("t3");
+		// The hidden retry used up the failed turn's one retry.
+		expect(retryableTurnIds(shown)).toEqual([]);
+		expect(retryableTurnIds(cloudConversationSnapshot(session(), events.slice(0, 3)))).toEqual(["t1"]);
+	});
+
 	it("shows automation prompts by their display text and drops Codex's stdin notice", () => {
 		sequence = 0;
 		const snapshot = cloudConversationSnapshot(session({ harness: "codex" }), [
@@ -380,6 +433,115 @@ describe("cloud conversation projection", () => {
 	});
 });
 
+describe("a Cloud V2 orchestrator's chat", () => {
+	it("shows what it told the user, with or without a turn, and hides the turns that woke it", () => {
+		const told = (id: string, text: string) => ({ activity: { id, kind: "system", summary: text, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text } } } });
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "hello", origin: "automation", clientMessageId: "orchestrator-greeting:1", text: "Say hello" }),
+			event("chat.assistant_delta", { turnId: "hello", itemId: "a", text: "Hi, I'm QA." }),
+			event("chat.turn_completed", { turnId: "hello" }),
+			event("chat.user_message", { turnId: "wake", origin: "automation", text: "Worker finished" }),
+			event("chat.assistant_delta", { turnId: "wake", itemId: "b", text: "Noted for myself." }),
+			event("chat.activity", { turnId: "wake", ...told("m1", "The run passed.") }),
+			event("chat.turn_completed", { turnId: "wake" }),
+			event("chat.activity", told("m2", "Two PRs wait on you.")),
+			event("chat.activity", told("m2", "Two PRs wait on you.")),
+		].map((item, index) => ({ ...item, sequence: index + 1 })));
+		const shown = orchestratorV2Items(snapshot.items, snapshot.turns);
+		expect(shown.map((item) => orchestratorMessageOf(item)?.text ?? (item.kind === "message" ? item.text : item.summary))).toEqual(["Hi, I'm QA.", "The run passed.", "Two PRs wait on you."]);
+	});
+
+	it("shows the reply to an earlier question's answer that joined a wake", () => {
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "ask", origin: "human", text: "Pick a database" }),
+			event("chat.input_requested", { turnId: "ask", requestId: "q1", async: true, mode: "form", message: "Which database?", schema: { type: "object", properties: { question_0: { type: "string", enum: ["Postgres", "SQLite"] } } } }),
+			event("chat.turn_completed", { turnId: "ask" }),
+			event("chat.user_message", { turnId: "wake", origin: "automation", text: "Worker finished" }),
+			event("chat.assistant_delta", { turnId: "wake", itemId: "a", text: "Noted for myself." }),
+			event("chat.input_resolved", { turnId: "ask", requestId: "q1", action: "accept", content: { question_0: "Postgres" } }),
+			event("chat.turn_steered", { turnId: "wake", text: "Which database?: Postgres", clientMessageId: "input-answer:q1" }),
+			event("chat.assistant_delta", { turnId: "wake", itemId: "b", text: "Postgres it is." }),
+			event("chat.turn_completed", { turnId: "wake" }),
+		].map((item, index) => ({ ...item, sequence: index + 1 })));
+		const shown = orchestratorV2Items(readableConversationItems(snapshot, undefined, true), snapshot.turns, true, snapshot.items);
+		expect(shown.map((item) => item.kind === "message" ? item.text : item.activityKind)).toEqual(["Pick a database", "user_input", "Postgres it is."]);
+	});
+});
+
+describe("where an orchestrator's question card sits when nothing waits for its answer", () => {
+	const schema = { type: "object", properties: { question_0: { type: "string", enum: ["Tea", "Coffee"] } } };
+	const prompt = (turnId: string, text: string, origin = "human") => [event("chat.user_message", { turnId, origin, text }), event("chat.turn_started", { turnId })];
+	const reply = (turnId: string, itemId: string, text: string) => event("chat.assistant_delta", { turnId, itemId, text });
+	const ask = (turnId: string, requestId = "q1") => event("chat.input_requested", { turnId, requestId, mode: "form", message: "Which drink?", schema, async: true });
+	const answer = (turnId: string, requestId = "q1") => event("chat.input_resolved", { turnId, requestId, action: "accept", content: { question_0: "Tea" } });
+	const end = (turnId: string) => event("chat.turn_completed", { turnId });
+	const numbered = (events: CloudClientEvent[]) => events.map((item, index) => ({ ...item, sequence: index + 1 }));
+	const groupsOf = (events: CloudClientEvent[], { kind = "orchestrator", partial = false, seams }: { kind?: string; partial?: boolean; seams?: PageSeams } = {}) => {
+		const snapshot = cloudConversationSnapshot({ ...session(), kind } as CloudSession, events, { partial });
+		const readable = readableConversationItems(snapshot, undefined, true);
+		const items = kind === "orchestrator" ? orchestratorV2Items(readable, snapshot.turns, true, snapshot.items) : readable;
+		const next = nextPageSeams(seams ?? { seams: new Set() }, items);
+		const groups = groupConversationByTurn(snapshot, items, next.seams);
+		const rowsOf = groups.map((group) => group.items.map((item) => item.kind === "message" ? item.text : item.activityKind === "user_input" ? `card ${item.status}` : item.summary));
+		return { groups: rowsOf, rows: rowsOf.flat(), keys: groups.map((group) => group.key), seams: next };
+	};
+	const held = [...prompt("t1", "Order"), reply("t1", "a", "Let me ask."), ask("t1"), answer("t1"), reply("t1", "b", "Tea.")];
+
+	it("keeps an answered card before the reply in the turn that asked", () => {
+		const later = [end("t1"), ...prompt("t2", "Thanks"), reply("t2", "c", "Welcome."), end("t2")];
+		expect(groupsOf(numbered(held)).rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea."]);
+		expect(groupsOf(numbered([...held, ...later])).rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea.", "Thanks", "Welcome."]);
+		expect(groupsOf(numbered([...held, ask("t1", "q2"), answer("t1", "q2"), reply("t1", "c", "Noted."), end("t1")])).rows)
+			.toEqual(["Order", "Let me ask.", "card resolved", "Tea.", "card resolved", "Noted."]);
+	});
+
+	it("draws an open card where it was asked and answers it in place", () => {
+		const open = [...prompt("t1", "Order"), ask("t1"), reply("t1", "a", "Tell me when ready."), end("t1")];
+		const before = groupsOf(numbered(open));
+		const after = groupsOf(numbered([...open, ...prompt("t2", "Tea"), answer("t1"), reply("t2", "b", "Tea it is.")]));
+		expect(before.groups).toEqual([["Order", "card pending", "Tell me when ready."]]);
+		expect(after.groups).toEqual([["Order", "card resolved", "Tell me when ready."], ["Tea", "Tea it is."]]);
+		expect(after.keys.slice(0, 1)).toEqual(before.keys);
+	});
+
+	it("asks the newest open card in the chat, and holds up neither its turn nor the live row", () => {
+		const running = cloudConversationSnapshot({ ...session(), kind: "orchestrator" } as CloudSession, numbered([...prompt("t1", "Order"), ask("t1"), ask("t1", "q2")]));
+		expect(questionInChat(running, true)?.requestId).toBe("q2");
+		expect(waitsOnReader(running.items)).toBe(false);
+	});
+
+	it("shows what a wake wrote after its question once that is answered, under a card that stays put", () => {
+		const open = [...prompt("w", "Worker finished", "automation"), ask("w"), reply("w", "a", "Trains run hourly."), end("w")];
+		const before = groupsOf(numbered(open));
+		const after = groupsOf(numbered([...open, ...prompt("t2", "Tea"), answer("w"), reply("t2", "b", "Tea it is.")]));
+		expect(before.groups).toEqual([["card pending"]]);
+		expect(after.groups).toEqual([["card resolved", "Trains run hourly."], ["Tea", "Tea it is."]]);
+		expect(after.keys[0]).toBe(before.keys[0]);
+	});
+
+	it("leaves what a wake wrote after ask_user gave up waiting to the daemon's tell, even once it is answered", () => {
+		const gaveUp = event("chat.activity", { turnId: "w", activity: { id: "tool", kind: "mcp_tool", status: "completed", summary: "ao: ask_user", detail: { content: [{ type: "content", content: { type: "text", text: "The user has not answered yet." } }] } } });
+		const told = event("chat.activity", { turnId: "w", activity: { id: "m", kind: "system", summary: "Trains run hourly.", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Trains run hourly." } } } });
+		const wake = [...prompt("w", "Worker finished", "automation"), ask("w"), gaveUp, reply("w", "a", "Which drink? Trains run hourly."), told, end("w")];
+		expect(groupsOf(numbered(wake)).rows).toEqual(["card pending", "ao: ask_user", "Trains run hourly."]);
+		expect(groupsOf(numbered([...wake, ...prompt("t2", "Tea"), answer("w")])).rows).toEqual(["card resolved", "ao: ask_user", "Trains run hourly.", "Tea"]);
+	});
+
+	it("keeps the order and the loaded rows' keys when an older page brings the start of the turn", () => {
+		const events = numbered([...held, end("t1")]);
+		for (let from = 1; from < held.length; from++) {
+			const page = groupsOf(events.slice(from), { partial: true });
+			const full = groupsOf(events, { seams: page.seams });
+			expect(full.rows).toEqual(["Order", "Let me ask.", "card resolved", "Tea."]);
+			expect(full.keys.slice(-page.keys.length)).toEqual(page.keys);
+		}
+	});
+
+	it("leaves other Cloud chats as they are", () => {
+		expect(groupsOf(numbered(held), { kind: "worker" }).rows).toEqual(["Order", "Let me ask.", "Tea.", "card resolved"]);
+	});
+});
+
 describe("the model a cloud session runs", () => {
 	const base = { id: "s", orgId: "o", projectId: "p", kind: "worker", harness: "claude-code", displayName: "", branch: "", mode: "trusted", interfaceMode: "chat", activityState: "idle", status: "idle", runtimeConnected: true, isTerminated: false, createdAt: "", updatedAt: "" } as CloudSession;
 
@@ -473,11 +635,11 @@ describe("queued messages", () => {
 	it("offers Steer and Delete where the session's organization lists them, to people who can write", () => {
 		const org = { id: "o", offering: { features: ["queued-steer", "queued-delete"] } } as Parameters<typeof queuedMessageActions>[0]["activeOrg"];
 		const input = { shared: false, orgId: "o", activeOrg: org, organizations: [], canWrite: true };
-		expect(queuedMessageActions(input)).toEqual({ steer: true, delete: true });
-		expect(queuedMessageActions({ ...input, activeOrg: { id: "o", offering: { features: ["queued-delete"] } } as typeof org })).toEqual({ steer: false, delete: true });
-		expect(queuedMessageActions({ ...input, activeOrg: { id: "other" } as typeof org, organizations: [org!] })).toEqual({ steer: true, delete: true });
-		expect(queuedMessageActions({ ...input, canWrite: false })).toEqual({ steer: false, delete: false });
-		expect(queuedMessageActions({ ...input, shared: true })).toEqual({ steer: false, delete: false });
+		expect(queuedMessageActions(input)).toMatchObject({ steer: true, delete: true });
+		expect(queuedMessageActions({ ...input, activeOrg: { id: "o", offering: { features: ["queued-delete"] } } as typeof org })).toMatchObject({ steer: false, delete: true });
+		expect(queuedMessageActions({ ...input, activeOrg: { id: "other" } as typeof org, organizations: [org!] })).toMatchObject({ steer: true, delete: true });
+		expect(queuedMessageActions({ ...input, canWrite: false })).toMatchObject({ steer: false, delete: false });
+		expect(queuedMessageActions({ ...input, shared: true })).toMatchObject({ steer: false, delete: false });
 	});
 });
 

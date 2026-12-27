@@ -9,6 +9,7 @@ import type { BotView } from "./bot-ops";
 const { surface, cloudSurface, hidesChanges, connection, workers, started } = vi.hoisted(() => ({ surface: vi.fn(), cloudSurface: vi.fn(), hidesChanges: vi.fn(), connection: { baseUrl: undefined as string | undefined }, workers: [{ id: "p1-2" }], started: [{ id: "p1-2" }, { id: "p1-1", isTerminated: true }] }));
 vi.mock("../chat/CloudSessionChatSurface", () => ({ CloudSessionChatSurface: (props: object) => { cloudSurface(props); hidesChanges("cloud", useContext(HideTurnChanges)); return null; } }));
 vi.mock("../chat/SessionChatSurface", () => ({ SessionChatSurface: (props: object) => { surface(props); hidesChanges("local", useContext(HideTurnChanges)); return null; } }));
+vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: {} }) }));
 vi.mock("../../hooks/useHostConnection", () => ({ useHostConnection: (hostId?: string) => (hostId ? connection : {}) }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => null }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => null }));
@@ -69,4 +70,10 @@ it.each(["bubbles", "full"] as const)("never shows a turn's changed files in a l
 	expect(hidesChanges).toHaveBeenLastCalledWith("local", true);
 	render(<BotChatReader style={style} bot={bot} home={{ ...home, id: "p1-cloud", cloud: { orgId: "org" } } as WorkspaceSession} setupActive={false} hideStartup={false} />);
 	expect(hidesChanges).toHaveBeenLastCalledWith("cloud", true);
+});
+
+it("draws a Cloud chat's side chats and subagents in the page's own panel", () => {
+	const panel = { subagentContainer: document.createElement("div"), onRevealSubagents: vi.fn(), sideChatContainer: document.createElement("div"), onSideChatsChange: vi.fn() };
+	render(<BotChatReader style="bubbles" bot={bot} home={{ ...home, cloud: { orgId: "org" } } as WorkspaceSession} setupActive={false} hideStartup={false} {...panel} />);
+	expect(cloudSurface).toHaveBeenLastCalledWith(expect.objectContaining(panel));
 });

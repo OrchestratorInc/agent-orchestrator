@@ -8,6 +8,7 @@ package gen
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1150,6 +1151,52 @@ func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.S
 	return items, nil
 }
 
+const listHarnessSessionUsage = `-- name: ListHarnessSessionUsage :many
+SELECT harness, COUNT(*) AS session_count, CAST(MAX(created_at) AS TEXT) AS last_used_at
+FROM sessions
+WHERE harness IN (/*SLICE:harnesses*/?)
+GROUP BY harness
+`
+
+type ListHarnessSessionUsageRow struct {
+	Harness      domain.AgentHarness
+	SessionCount int64
+	LastUsedAt   string
+}
+
+func (q *Queries) ListHarnessSessionUsage(ctx context.Context, harnesses []domain.AgentHarness) ([]ListHarnessSessionUsageRow, error) {
+	query := listHarnessSessionUsage
+	var queryParams []interface{}
+	if len(harnesses) > 0 {
+		for _, v := range harnesses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:harnesses*/?", strings.Repeat(",?", len(harnesses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:harnesses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHarnessSessionUsageRow{}
+	for rows.Next() {
+		var i ListHarnessSessionUsageRow
+		if err := rows.Scan(&i.Harness, &i.SessionCount, &i.LastUsedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveSessions = `-- name: ListLiveSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
@@ -1975,6 +2022,40 @@ func (q *Queries) MarkSessionMoved(ctx context.Context, arg MarkSessionMovedPara
 		arg.UpdatedAt,
 		arg.ID,
 		arg.MoveStarted,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const moveSessionHarness = `-- name: MoveSessionHarness :execrows
+UPDATE sessions SET
+    harness = ?1,
+    provider_conversation_id = ?2
+WHERE id = ?3
+  AND harness = ?4
+  AND agent_session_id = ?5
+  AND provider_conversation_id = ?6
+`
+
+type MoveSessionHarnessParams struct {
+	Harness                        domain.AgentHarness
+	ProviderConversationID         string
+	ID                             domain.SessionID
+	ExpectedHarness                domain.AgentHarness
+	ExpectedAgentSessionID         string
+	ExpectedProviderConversationID string
+}
+
+func (q *Queries) MoveSessionHarness(ctx context.Context, arg MoveSessionHarnessParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, moveSessionHarness,
+		arg.Harness,
+		arg.ProviderConversationID,
+		arg.ID,
+		arg.ExpectedHarness,
+		arg.ExpectedAgentSessionID,
+		arg.ExpectedProviderConversationID,
 	)
 	if err != nil {
 		return 0, err

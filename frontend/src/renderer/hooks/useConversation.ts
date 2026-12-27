@@ -41,7 +41,7 @@ import { warmChatMedia } from "../lib/chat-media-warm";
 import { toWireAttachments, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isMissingWorkspaceError, knownMissingWorkspace, recordWorkspaceResult, workspaceRecoveryEpoch } from "./useSessionWorkspaceFiles";
 import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
-import { resumeAgentError, resumeOpenElsewhere } from "./useCanResumeAgent";
+import { resumeAgentError, resumeInFlight, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
@@ -884,6 +884,9 @@ function sameConversationItem(a: ConversationItem, b: ConversationItem): boolean
 			a.senderSessionId !== b.senderSessionId ||
 			a.senderProjectId !== b.senderProjectId ||
 			a.senderDisplayName !== b.senderDisplayName ||
+			a.senderHost?.hostId !== b.senderHost?.hostId ||
+			a.senderHost?.sessionId !== b.senderHost?.sessionId ||
+			a.senderHost?.projectId !== b.senderHost?.projectId ||
 			a.clientMessageId !== b.clientMessageId ||
 			aContent.length !== bContent.length
 		) {
@@ -2815,8 +2818,14 @@ export function useConversationCommands(
 					params: { path: { sessionId: sessionId as string } },
 				},
 			);
-			if (error)
-				throw resumeAgentError(error, response.status);
+			if (error) {
+				const refused = resumeAgentError(error, response.status);
+				const inFlight = apiErrorCode(refused) === "AGENT_RESUME_IN_PROGRESS" ? resumeInFlight(sessionUiKey(sessionId as string, hostId)) : undefined;
+				if (!inFlight) throw refused;
+				await inFlight.catch((joined: unknown) => {
+					throw apiErrorCode(joined) ? joined : refused;
+				});
+			}
 			return data;
 		},
 		onSuccess: () => {
@@ -2992,7 +3001,7 @@ export function useConversationCommands(
 			return { sentOn: currentTurnIdRef.current };
 		},
 		onError: (_error, _input, sent) => setSteerRefusedOn({ sentOn: sent?.sentOn, arrivedOn: currentTurnIdRef.current }),
-		mutationFn: async (input: { text: string; attachments?: WireImageContent[]; clientMessageId?: string; recoverOnly?: boolean }) => {
+		mutationFn: async (input: { text: string; attachments?: WireImageContent[]; clientMessageId?: string; recoverOnly?: boolean; excerpts?: WireExcerptReference[] }) => {
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/steer",
 				{
@@ -3459,10 +3468,10 @@ export function useConversationCommands(
 		}
 	});
 	const activateBranchCommand = useLatestCallback((branchId: string) => activateBranch.mutateAsync(branchId));
-	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean): Promise<ChatSteerOutcome> => {
+	const steerCommand = useLatestCallback(async (text: string, attachments?: WireImageContent[], clientMessageId?: string, recoverOnly?: boolean, excerpts?: WireExcerptReference[]): Promise<ChatSteerOutcome> => {
 		try {
 			if (sessionId) recordDirectWorkerInteraction(sessionId, "chat", "worker", hostId);
-			await steer.mutateAsync({ text, attachments, clientMessageId, recoverOnly });
+			await steer.mutateAsync(excerpts?.length ? { text, attachments, clientMessageId, recoverOnly, excerpts } : { text, attachments, clientMessageId, recoverOnly });
 			return { status: "accepted" };
 		} catch (error) {
 			const outcome = steerNonAcceptance(error);
@@ -3480,11 +3489,14 @@ export function useConversationCommands(
 		if (!sessionId) return Promise.reject(new Error("No conversation session is selected."));
 		return reorderQueuedTurns.mutateAsync(turnIds);
 	});
+	const resetSwitchAndContinueError = useLatestCallback(() => switchAndContinue.reset());
 
 	return {
 		send: sendCommand,
 		pendingAcceptedTurnId:
 			trackedDispatch?.state === "accepted" ? trackedDispatch.turnId : undefined,
+		pendingAcceptedRequestId:
+			trackedDispatch?.state === "accepted" ? trackedDispatch.requestId : undefined,
 		acknowledgeAcceptedTurn,
 		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? NO_LOCAL_ECHOS : NO_LOCAL_ECHOS,
 		acknowledgeLocalEcho,
@@ -3537,7 +3549,7 @@ export function useConversationCommands(
 			switchAndContinue.variables?.targetSessionId === sessionId && switchAndContinue.error
 				? apiErrorMessage(switchAndContinue.error)
 				: undefined,
-		resetSwitchAndContinueError: () => switchAndContinue.reset(),
+		resetSwitchAndContinueError,
 		switchAndContinue: (
 			request: Omit<components["schemas"]["ControllersSwitchAndContinueConversationRequest"], "idempotencyKey"> & {
 				idempotencyKey?: string;
@@ -3667,6 +3679,8 @@ const DEFINITIVE_STEER_NON_ACCEPTANCE_CODES = new Set([
 	"CHAT_CONTROLLER_NOT_READY",
 	"CHAT_AUTH_REQUIRED",
 	"CHAT_OPEN_ELSEWHERE",
+	"CHAT_EXCERPT_INVALID",
+	"CHAT_EXCERPT_STALE",
 ]);
 
 function steerNonAcceptance(error: unknown): ChatSteerOutcome | undefined {
@@ -4165,6 +4179,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		continueTurnId: wire.continueTurnId,
 		conversationId: wire.conversationId,
 		supportsFileReferences: wire.supportsFileReferences,
+		supportsSteerExcerpts: wire.supportsSteerExcerpts,
 		sessionId: wire.sessionId,
 		harness: wire.harness ?? "",
 		mode: wire.mode as SessionMode,
@@ -4511,6 +4526,7 @@ function toMessage(wire: WireMessage): ConversationMessage {
 		senderSessionId: wire.senderSessionId,
 		senderProjectId: wire.senderProjectId,
 		senderDisplayName: wire.senderDisplayName,
+		senderHost: wire.senderHost,
 		clientMessageId: wire.clientMessageId,
 		createdAt: wire.createdAt,
 	};

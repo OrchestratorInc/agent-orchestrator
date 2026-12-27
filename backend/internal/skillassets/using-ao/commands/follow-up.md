@@ -7,11 +7,11 @@ Orchestrator V2 orchestrator can set follow-ups, from its own session.
 ## Syntax
 
 ```text
-ao follow-up in <duration> [--worker <session-id> [--state <state>]] <instruction>
-ao follow-up in <duration> --user [--unless <event> [--max-attempts <n>]] [--about <ref>] <instruction>
-ao follow-up watch <worker-session-id> --state <state> [--timeout <duration>] <instruction or condition>
-ao follow-up watch --user --state <event> [--about <ref>] <instruction>
-ao follow-up watch --pr <owner/repo#N or link> --state <pr-event> <instruction>
+ao follow-up in <duration> --requested-by <who> [--worker <session-id> [--state <state>]] <instruction>
+ao follow-up in <duration> --requested-by <who> --user [--unless <event> [--max-attempts <n>]] [--about <ref>] <instruction>
+ao follow-up watch <worker-session-id> --requested-by <who> --state <state> [--timeout <duration>] <instruction or condition>
+ao follow-up watch --requested-by <who> --user --state <event> [--about <ref>] <instruction>
+ao follow-up watch --requested-by <who> --pr <owner/repo#N or link> --state <pr-event> <instruction>
 ao follow-up list [--all]
 ao follow-up cancel <id>
 ```
@@ -22,6 +22,34 @@ ao follow-up cancel <id>
 `<event>` is `user_replied` (any message from the user), `question_answered`
 or `user_returned` (the user is back at the app). The text is up to 1000
 characters.
+
+## Who asked for it
+
+`--requested-by` is required when you set one:
+
+- `user`: the user asked for this reminder or watch, in the chat or in their
+  objective or rules. It shows in their app, where they can remove it.
+- `orchestrator`: it is your own idea, for your own work. The user never sees
+  it. It wakes you the same way, and what you tell the user after it fires
+  still reaches them.
+
+Ask whether the user would look for it in their list. Being asked to do the
+work is not being asked for the check on it, even in the same message:
+
+| The user says | You set | `--requested-by` |
+| --- | --- | --- |
+| "Remind me later to debug this" | a timer to remind them | `user` |
+| "Tell me when CI finishes on #42" | a PR watch | `user` |
+| "Check on that worker in an hour and tell me" | a timer about the worker | `user` |
+| "Claim these two PRs" | a 2-hour check on the worker | `orchestrator` |
+| "Fix the login bug" | a watch for the worker's done report | `orchestrator` |
+| "I'll decide tomorrow" | a nudge in case they don't answer | `orchestrator` |
+
+One message can need both: "claim #42 and remind me at 5 to test it" is a
+reminder with `user`, and any check you add on the worker is `orchestrator`.
+If you can't tell, use `user`. `--user` is something else: it says a follow-up
+is about the user, not who asked for it. If the user later asks for something
+you already set for yourself, cancel yours and set it again with `user`.
 
 ## When it fires
 
@@ -112,6 +140,8 @@ pause rules.
 
 A follow-up fires once (a nudge up to `--max-attempts` times). `list` shows open ones; `--all` adds fired, timed-out
 canceled and satisfied ones, and marks follow-ups with the user "with you".
+Each line ends with who asked for it, so you can answer when the user asks what
+is running.
 Cancel one you no longer need.
 
 ## Which one to use
@@ -129,12 +159,13 @@ Cancel one you no longer need.
 **Examples:**
 
 ```bash
-ao follow-up in 45m --worker ao-12 "Check whether CI passed on the PR"
-ao follow-up watch ao-12 --state done "Review the PR and merge if green"
-ao follow-up watch ao-12 --state checkpoint --timeout 3h "CI passes on your PR"
-ao follow-up in 2h --user --unless question_answered --about ntf_8c2 "Nudge about B's schema question"
-ao follow-up watch --user --state user_returned "Give the user the release summary"
-ao follow-up watch --pr acme/web#42 --state addressed "Review it again: check that each comment was fixed"
+ao follow-up in 3h --requested-by user "Remind the user to call the bank"
+ao follow-up in 45m --requested-by orchestrator --worker ao-12 "Check whether CI passed on the PR"
+ao follow-up watch ao-12 --requested-by orchestrator --state done "Review the PR and merge if green"
+ao follow-up watch ao-12 --requested-by orchestrator --state checkpoint --timeout 3h "CI passes on your PR"
+ao follow-up in 2h --requested-by orchestrator --user --unless question_answered --about ntf_8c2 "Nudge about B's schema question"
+ao follow-up watch --requested-by user --user --state user_returned "Give the user the release summary"
+ao follow-up watch --requested-by orchestrator --pr acme/web#42 --state addressed "Review it again: check that each comment was fixed"
 ao follow-up list
 ao follow-up cancel fu_3f9a2c1d7e4b
 ```
