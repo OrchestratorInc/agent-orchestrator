@@ -45,7 +45,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { MoveCloudAccess, useMoveSignIn } from "./MoveCloudAccess";
 import { MoveIllustration } from "./MoveIllustration";
 
-/** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
+/** The session the Move to AO Cloud dialog is open for, mounted once, beside the shell. */
 export function MoveSessionDialog() {
 	const session = useUiStore((state) => state.moveSessionTarget);
 	const close = useUiStore((state) => state.closeMoveSession);
