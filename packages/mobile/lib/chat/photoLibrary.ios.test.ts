@@ -17,7 +17,11 @@ vi.mock("expo-media-library/legacy", () => ({
 	SortBy: { creationTime: "creationTime" },
 }));
 vi.mock("expo-video", () => ({
-	createVideoPlayer: () => ({ replaceAsync: async () => {}, generateThumbnailsAsync: async () => [{ release() {} }], release() {} }),
+	createVideoPlayer: () => {
+		// As on a device, it has no frames the moment replaceAsync resolves.
+		const frames = [[], [{ release() {} }]];
+		return { replaceAsync: async () => {}, generateThumbnailsAsync: async () => frames.shift(), release() {} };
+	},
 }));
 vi.mock("expo-file-system/legacy", () => ({ copyAsync: fixtures.copyAsync }));
 vi.mock("expo-file-system", () => {

@@ -1,3 +1,4 @@
+import type { VideoPlayer, VideoThumbnail } from "expo-video";
 import { attachmentSizeLabel } from "../cloud/attachments";
 
 /** A video from the photos panel or the system picker: a local copy, sent as a file rather than inline. */
@@ -28,6 +29,8 @@ export function videoTooLarge(maxBytes: number): string {
 
 /** Twice the composer tile's longest side in points, as sharp as it needs to be. */
 const POSTER_SIDE = 320;
+const FRAME_TRIES = 20;
+const FRAME_RETRY_MS = 50;
 
 /** A video's first frame as a small JPEG data URI, or null when it can't be drawn. */
 export async function videoPoster(uri: string): Promise<string | null> {
@@ -36,7 +39,7 @@ export async function videoPoster(uri: string): Promise<string | null> {
 		const player = createVideoPlayer(null);
 		try {
 			await player.replaceAsync(uri);
-			const [frame] = await player.generateThumbnailsAsync(0, { maxWidth: POSTER_SIDE, maxHeight: POSTER_SIDE });
+			const frame = await firstFrame(player);
 			if (!frame) return null;
 			const context = ImageManipulator.manipulate(frame);
 			try {
@@ -57,4 +60,14 @@ export async function videoPoster(uri: string): Promise<string | null> {
 	} catch {
 		return null;
 	}
+}
+
+/** On iOS replaceAsync resolves just before the player has the video, and until then it has no frames to give. */
+async function firstFrame(player: VideoPlayer): Promise<VideoThumbnail | undefined> {
+	for (let attempt = 0; attempt < FRAME_TRIES; attempt += 1) {
+		const [frame] = await player.generateThumbnailsAsync(0, { maxWidth: POSTER_SIDE, maxHeight: POSTER_SIDE });
+		if (frame) return frame;
+		await new Promise((resolve) => setTimeout(resolve, FRAME_RETRY_MS));
+	}
+	return undefined;
 }
