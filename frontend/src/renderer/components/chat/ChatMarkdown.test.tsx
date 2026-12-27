@@ -242,9 +242,9 @@ describe("ChatMarkdown", () => {
 	});
 
 	it.each([false, true])("wraps long cells and keeps short ones whole (streaming=%s)", (streaming) => {
-		const text = "| n | date | page | note |\n| --- | --- | --- | --- |\n| 1,200 | 2026-01-14 | https://example.com/guides/linux-server/ | two words |\n| `v1.2` | **ok** | `sha256:9f86d081884c7d65` | a&b |\n\nend";
+		const text = "| n | date | page | note |\n| --- | --- | --- | --- |\n| 1,200 | 2026-01-14 | https://example.com/guides/linux-server/ | two words |\n| `v1.2` | **ok** | `sha256:9f86d081884c7d65` | 12345678<br>abcdefgh |\n\nend";
 		const { container } = renderWithQueries(<ChatMarkdown text={text} streaming={streaming} />);
-		expect([...container.querySelectorAll("td")].map((cell) => cell.getAttribute("data-cell-wrap"))).toEqual(["never", "never", "anywhere", null, "never", "never", "anywhere", "never"]);
+		expect([...container.querySelectorAll("td")].map((cell) => cell.getAttribute("data-cell-wrap"))).toEqual(["never", "never", "anywhere", null, "never", "never", "anywhere", null]);
 		expect(container.querySelector("table")?.closest("[data-no-swipe-nav]")).not.toBeNull();
 	});
 

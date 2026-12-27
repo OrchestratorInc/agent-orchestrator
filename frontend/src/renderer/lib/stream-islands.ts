@@ -116,7 +116,8 @@ export function cellWrap(text: string): "anywhere" | "never" | undefined {
 }
 
 export function cellIslands(html: string): string {
-	const wrap = cellWrap(unescapeHtml(html.replace(/<[^>]*>/g, "")));
+	const text = html.split(/(<[^>]*>)/).map((part, index) => index % 2 === 0 ? part : part.startsWith("<br") ? "\n" : "").join("");
+	const wrap = cellWrap(unescapeHtml(text));
 	const cell = proseIslands(html);
 	return wrap ? cell.replace(/^<t[dh]/, `$& data-cell-wrap="${wrap}"`) : cell;
 }

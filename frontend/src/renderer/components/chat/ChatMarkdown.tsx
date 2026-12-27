@@ -139,6 +139,7 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 const PLUGINS = [remarkGfm, remarkSessionLinks, remarkHtmlBreaks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
 const DEFAULT_EXCERPT_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeExcerptSource, { offset: 0 }]];
+const STREAM_HTML = { br: [] };
 const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
@@ -671,6 +672,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 			controls={false}
 			lineNumbers={false}
 			urlTransform={streamUrlTransform}
+			allowedHtml={STREAM_HTML}
 			islands={STREAM_ISLANDS}
 			onClickCapture={inertLinks}
 			onAuxClickCapture={inertLinks}
