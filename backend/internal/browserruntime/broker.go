@@ -106,6 +106,8 @@ type Status struct {
 	// ProtocolVersion is the negotiated wire protocol version of the active peer
 	// (0 when disconnected).
 	ProtocolVersion int
+	// RunAvailable reports whether the active peer can execute "run".
+	RunAvailable bool
 	// Target is set by the session router: which browser the session uses.
 	Target string
 	// RunsOn names the lending Mac while one serves this runtime.
@@ -154,6 +156,7 @@ type wireMessage struct {
 	Result        json.RawMessage        `json:"result,omitempty"`
 	Error         *CommandError          `json:"error,omitempty"`
 	Rows          []string               `json:"rows,omitempty"`
+	Run           bool                   `json:"run,omitempty"`
 }
 
 type pendingResult struct {
@@ -193,6 +196,7 @@ type Broker struct {
 	client                string
 	clientVersion         string
 	protocolVersion       int
+	runAvailable          bool
 	verifyPeer            func(net.Conn) error
 	exclusive             bool
 	pongAt                time.Time
@@ -307,6 +311,7 @@ func (b *Broker) Status() Status {
 		Client:          b.client,
 		ClientVersion:   b.clientVersion,
 		ProtocolVersion: b.protocolVersion,
+		RunAvailable:    b.runAvailable,
 	}
 }
 
@@ -642,6 +647,7 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 	b.client = hello.Client
 	b.clientVersion = hello.ClientVersion
 	b.protocolVersion = hello.Version
+	b.runAvailable = hello.Run
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	// v3+ runtimes are probed; v2 peers keep their connection but are never pinged.
@@ -947,6 +953,7 @@ func (b *Broker) detach(conn net.Conn) bool {
 	b.client = ""
 	b.clientVersion = ""
 	b.protocolVersion = 0
+	b.runAvailable = false
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	if b.writing == conn {

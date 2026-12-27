@@ -2498,6 +2498,7 @@ function establishBrowserRuntimeLink(): void {
 	if (browserRuntimeLink) dropBrowserRuntimeLink();
 	browserRuntimeLink = connectBrowserRuntime(address, {
 		token,
+		run: isBrowserEngineAvailable() && process.env.AO_BROWSER_ENGINE !== "legacy",
 		execute: (command, signal, context) => {
 			if (command.action === REMOTE_APP_UPDATE_ACTION) {
 				return runRemoteAppUpdate({

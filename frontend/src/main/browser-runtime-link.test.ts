@@ -771,9 +771,9 @@ describe("browser runtime link", () => {
 		});
 		fromDaemon.on("data", (chunk: Buffer) => stream.push(chunk));
 		const dial = vi.fn(() => stream);
-		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, rows: () => ["browser"] });
+		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, run: true, rows: () => ["browser"] });
 		handles.push(handle);
-		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 4, rows: ["browser"] }));
+		await vi.waitFor(() => expect(lines).toContainEqual({ type: "hello", version: 4, run: true, rows: ["browser"] }));
 		expect(dial).toHaveBeenCalledOnce();
 		fromDaemon.write(`${JSON.stringify({ type: "hello-ok" })}\n`);
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));

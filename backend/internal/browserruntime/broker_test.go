@@ -698,6 +698,43 @@ func TestBrokerAcceptsV2AndV3PeersAndTracksProtocolVersion(t *testing.T) {
 	}
 }
 
+func TestBrokerTracksRunAvailability(t *testing.T) {
+	broker := New(slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, tc := range []struct {
+		hello string
+		want  bool
+	}{
+		{`{"type":"hello","version":4,"run":true}`, true},
+		{`{"type":"hello","version":4,"run":false}`, false},
+		{`{"type":"hello","version":4}`, false},
+	} {
+		server, client := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			broker.ServeConn(ctx, server)
+			close(done)
+		}()
+		if _, err := io.WriteString(client, tc.hello+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		var reply wireMessage
+		if err := json.NewDecoder(client).Decode(&reply); err != nil || reply.Type != "hello-ok" {
+			t.Fatalf("%s reply = %#v, err=%v", tc.hello, reply, err)
+		}
+		waitConnected(t, broker)
+		if got := broker.Status().RunAvailable; got != tc.want {
+			t.Fatalf("%s RunAvailable = %v, want %v", tc.hello, got, tc.want)
+		}
+		_ = client.Close()
+		<-done
+		if status := broker.Status(); status.Connected || status.RunAvailable {
+			t.Fatalf("status after disconnect = %#v", status)
+		}
+	}
+}
+
 func TestBrokerCancelSessionCancelsActiveCommandsAndSkipsDestroy(t *testing.T) {
 	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())

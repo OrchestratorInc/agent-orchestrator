@@ -88,6 +88,8 @@ type BrowserRuntimeLinkOptions = {
 		context?: BrowserRuntimeExecuteContext,
 	) => Promise<unknown>;
 	token?: string;
+	/** Whether this app can execute the `run` command. */
+	run?: boolean;
 	log?: (message: string) => void;
 	onStateChange?: (state: BrowserRuntimeState) => void;
 	/**
@@ -489,7 +491,7 @@ export function connectBrowserRuntime(
 			}
 			opened = true;
 			const rows = options.rows?.();
-			void send({ type: "hello", version: helloVersion, token: options.token, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
+			void send({ type: "hello", version: helloVersion, token: options.token, run: options.run, ...(rows ? { rows } : {}) }, next, epoch).catch((error) => {
 				log(`browser-runtime-link: hello failed: ${String(error)}`);
 				next.destroy();
 			});
