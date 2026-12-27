@@ -988,6 +988,9 @@ func (s *Service) InvalidateModelCatalogs(agentID string) {
 		if err != nil {
 			return
 		}
+		// Persist every affected scope before waiting for a running discovery.
+		// Its older generation must not leave an idle record across a restart.
+		var scopes []string
 		for _, record := range records {
 			if record.Generation >= invalidatedAt || !activeModelCatalogScope(record.ProjectID) {
 				continue
@@ -995,7 +998,17 @@ func (s *Service) InvalidateModelCatalogs(agentID string) {
 			if s.ctx.Err() != nil {
 				return
 			}
-			_, _ = s.coalesceModelLoad(s.ctx, agentID, record.ProjectID, modelLoadInvalidated)
+			var catalog ports.AgentModelCatalog
+			if json.Unmarshal([]byte(record.CatalogJSON), &catalog) == nil {
+				_ = s.saveCatalog(s.ctx, record.ProjectID, queuedCatalog(catalog), invalidatedAt, 0)
+			}
+			scopes = append(scopes, record.ProjectID)
+		}
+		for _, scope := range scopes {
+			if s.ctx.Err() != nil {
+				return
+			}
+			_, _ = s.coalesceModelLoad(s.ctx, agentID, scope, modelLoadInvalidated)
 		}
 	}()
 }
@@ -1159,7 +1172,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			cached.RefreshState = cached.Catalog.RefreshState
 			cached.RetryAt = time.Time{}
 			_ = s.saveCatalog(s.ctx, projectID, cached.Catalog, generation, 0)
-		} else if mode == modelLoadInvalidated {
+		} else if mode == modelLoadInvalidated && cached.Generation > invalidatedAt {
 			return cached.Catalog, nil
 		}
 	}

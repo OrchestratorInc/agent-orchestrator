@@ -293,6 +293,12 @@ func TestModelInvalidationDuringDiscovery(t *testing.T) {
 				svc.InvalidateModelCatalogs("cursor")
 				go load()
 				synctest.Wait()
+				if tc.warm {
+					queued, ok, err := svc.cachedCatalog(ctx, "cursor", "")
+					if err != nil || !ok || queued.RefreshState != "queued" || queued.Generation != svc.modelInvalidatedAt["cursor"] {
+						t.Errorf("while obsolete discovery is blocked: saved=%+v ok=%v err=%v", queued, ok, err)
+					}
+				}
 				close(release)
 				for range 2 {
 					if got := <-results; got.Warning != "" || !reflect.DeepEqual(modelIDs(got), []string{"after"}) {

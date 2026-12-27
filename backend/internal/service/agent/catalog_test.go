@@ -1093,7 +1093,12 @@ func (f *fakeModelCache) UpsertAgentModelCatalog(_ context.Context, record ports
 	if f.records == nil {
 		f.records = map[string]ports.CachedAgentModelCatalog{}
 	}
-	f.records[record.AgentID+"\x00"+record.ProjectID] = record
+	key := record.AgentID + "\x00" + record.ProjectID
+	// Match the SQLite upsert when an older discovery finishes late.
+	if f.records[key].Generation > record.Generation {
+		return nil
+	}
+	f.records[key] = record
 	f.puts++
 	return nil
 }
