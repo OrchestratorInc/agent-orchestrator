@@ -26,7 +26,7 @@ export function createAwakeTrayMonitor(options: {
 	let lastAwake: string | undefined;
 	let lastActive: boolean | null = null;
 	let lastToggle: string | undefined;
-	let lastMobile: MobileStatus | undefined;
+	let lastMobile: { base: string; status: MobileStatus } | undefined;
 	let pollAgain = false;
 	let writes = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -72,8 +72,8 @@ export function createAwakeTrayMonitor(options: {
 		}
 		inFlight = true;
 		const generation = writes;
-		// A read that overlapped a menu bar write may predate it; the poll after the write replaces it.
-		const fresh = () => generation === writes;
+		// writes is odd while a menu bar write runs: a read that overlapped one may predate it, and the poll after it replaces it.
+		const fresh = () => generation === writes && generation % 2 === 0;
 		try {
 			const [awake, mobile] = await Promise.allSettled([
 				read(base, "awake").then((state: AwakeState) => { if (fresh()) publishAwake(state, base); return state; }),
@@ -84,11 +84,12 @@ export function createAwakeTrayMonitor(options: {
 			const active = states.some((state) => state === true) ? true : states.every((state) => state === false) ? false : null;
 			if (!disposed && base === options.baseURL() && fresh()) {
 				lastActive = active;
-				if (mobile.status === "fulfilled") lastMobile = mobile.value;
+				if (mobile.status === "fulfilled") lastMobile = { base, status: mobile.value };
+				const knownMobile = lastMobile?.base === base ? lastMobile.status : undefined;
 				options.setState(active);
 				publishToggle(awake.status === "fulfilled" && typeof awake.value.active === "boolean" ? {
 					supported: awake.value.capabilities?.find((capability) => capability.id === "idle")?.available ?? false,
-					on: !!awake.value.sessions?.some((session) => !session.endedAt) || awake.value.active || !!lastMobile?.keepAwake?.enabled || !!lastMobile?.keepAwake?.active,
+					on: !!awake.value.sessions?.some((session) => !session.endedAt) || awake.value.active || !!knownMobile?.keepAwake?.enabled || !!knownMobile?.keepAwake?.active,
 				} : null);
 			}
 		} finally {
@@ -120,14 +121,14 @@ export function createAwakeTrayMonitor(options: {
 		const setMobile = async (body: { enabled: boolean; lidClosed: boolean }) => {
 			const status = (await post("mobile/keep-awake", body)) as MobileStatus;
 			current();
-			if (status?.keepAwake) lastMobile = status;
+			if (status?.keepAwake) lastMobile = { base, status };
 		};
 		try {
 			if (!on) {
 				await Promise.allSettled([post("awake/stop"), setMobile({ enabled: false, lidClosed: false })]);
 				return;
 			}
-			if (lastMobile?.keepAwake?.lidSupported) await setMobile({ enabled: true, lidClosed: true }).catch(() => undefined);
+			if (lastMobile?.base === base && lastMobile.status.keepAwake?.lidSupported) await setMobile({ enabled: true, lidClosed: true }).catch(() => undefined);
 			current();
 			let state = (await read(base, "awake")) as AwakeState;
 			if (state.paused) state = await post("awake/resume");
