@@ -58,3 +58,29 @@ func TestGooseKeyLoginSelectsAWorkingProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestGooseKeyLoginRefusesValuesSharedThroughAnAnchor(t *testing.T) {
+	stubDeviceEnvironment(t)
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	root := t.TempDir()
+	t.Setenv("GOOSE_PATH_ROOT", root)
+	path := filepath.Join(root, "config", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, before := range []string{
+		"providers: {anthropic: &entry null}\nsaved: *entry\n",
+		"providers: {anthropic: {enabled: &choice false}}\nGOOSE_TELEMETRY_ENABLED: *choice\n",
+	} {
+		if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		svc := NewWithAgentResolver(foundExecutable("goose"), nil, nil, t.TempDir())
+		if _, err := svc.StartLoginWithModel(t.Context(), "goose", "env_ANTHROPIC_API_KEY", "test-secret", "m"); err == nil {
+			t.Fatalf("accepted %q", before)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != before {
+			t.Fatalf("config = %q, %v; want it unchanged", data, err)
+		}
+	}
+}

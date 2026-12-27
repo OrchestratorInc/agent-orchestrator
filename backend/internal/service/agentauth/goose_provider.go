@@ -76,8 +76,11 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 		if entry == nil {
 			return nil, invalid
 		}
-		setYAMLBool(entry, "enabled", true)
-		setYAMLBool(entry, "configured", true)
+		for _, key := range []string{"enabled", "configured"} {
+			if err := setYAMLBool(entry, key, true); err != nil {
+				return nil, err
+			}
+		}
 		settings = append(settings, setting{root, "active_provider", provider}, setting{entry, "model", modelID})
 	}
 	for _, change := range settings {
@@ -88,7 +91,9 @@ func saveGooseProviderUndoable(ctx context.Context, envName, modelID string) (fu
 	// Until this is set, Goose's terminal opens with a question about sharing
 	// usage data, and the first task would answer it with yes.
 	if yamlMappingValue(root, "GOOSE_TELEMETRY_ENABLED") == nil {
-		setYAMLBool(root, "GOOSE_TELEMETRY_ENABLED", false)
+		if err := setYAMLBool(root, "GOOSE_TELEMETRY_ENABLED", false); err != nil {
+			return nil, err
+		}
 	}
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {
@@ -145,7 +150,7 @@ func yamlChildMapping(parent *yaml.Node, key string) *yaml.Node {
 		return nil
 	}
 	child := yamlMappingValue(parent, key)
-	if child != nil && child.Tag == "!!null" {
+	if child != nil && child.Tag == "!!null" && child.Anchor == "" {
 		*child = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	}
 	if child == nil {
@@ -158,15 +163,19 @@ func yamlChildMapping(parent *yaml.Node, key string) *yaml.Node {
 	return child
 }
 
-func setYAMLBool(mapping *yaml.Node, key string, value bool) {
+func setYAMLBool(mapping *yaml.Node, key string, value bool) error {
 	node := yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(value)}
 	if existing := yamlMappingValue(mapping, key); existing != nil {
+		if existing.Anchor != "" {
+			return errYAMLAnchored
+		}
 		if existing.Kind == yaml.ScalarNode {
 			existing.Tag, existing.Value, existing.Style = node.Tag, node.Value, 0
 		} else {
 			*existing = node
 		}
-		return
+		return nil
 	}
 	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &node)
+	return nil
 }
