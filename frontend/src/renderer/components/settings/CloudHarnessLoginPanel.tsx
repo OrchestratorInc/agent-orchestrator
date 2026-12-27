@@ -21,6 +21,7 @@ import { LOGIN_METHOD_FORM_CLASS } from "./harness/CustomEndpointMethod";
 import { closeLoginMethodOnEscape, LoginMethodRow } from "./harness/harness-ui";
 
 const BROWSER_LOGIN = "browser_login";
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // The cloud harnesses and the ways each can log in. Browser login is the
 // default where the harness has one: the desktop app runs the agent CLI's own
@@ -120,7 +121,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	const [openMethod, setOpenMethod] = useState<string | null>(endpoint?.initiallyOpen || methods.some((method) => method.kind === "browser") ? null : methods[0].value);
 	const [secret, setSecret] = useState("");
 	const [phase, setPhase] = useState<"idle" | "saving" | "browser" | "cancelling" | "refreshing" | "refreshFailed">("idle");
-	const savedAccountId = useRef(account?.id);
+	const savedAccount = useRef(account);
 	const priorAccountIds = useRef(new Set<string>());
 	const needsBaseline = account?.id === "new" && methods.some((method) => method.kind === "browser");
 	const accounts = useCloudAgentAccounts(needsBaseline);
@@ -223,14 +224,16 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 
 	const confirmedAccount = () => {
 		const accounts = queryClient.getQueryState<CloudCpAgentAccount[]>(queries.list);
-		if (accounts?.status !== "success" || accounts.isInvalidated) return;
-		if (savedAccountId.current !== "new") {
-			return accounts.data?.find((row) => row.agent === agent && row.id === savedAccountId.current && row.validationState === "valid");
+		const target = savedAccount.current;
+		if (!target || accounts?.status !== "success" || accounts.isInvalidated) return;
+		if (target.id !== "new") {
+			return accounts.data?.find((row) => row.agent === agent && row.id === target.id && row.validationState === "valid"
+				&& (!target.credentialType || row.credentialType === target.credentialType));
 		}
-		// Browser IPC returns no ID. An add creates a new row, never a rename.
-		// Do not guess if multiple matching accounts appeared during the login.
+		// Legacy browser saves have no ID. A later deletion cannot disambiguate concurrent additions.
 		const added = accounts.data?.filter((row) => row.agent === agent && !priorAccountIds.current.has(row.id)
 			&& row.credentialType === CLOUD_BROWSER_SIGN_IN[agent]?.credentialType);
+		if (added && added.length > 1) savedAccount.current = undefined;
 		return added?.length === 1 && added[0].validationState === "valid" ? added[0] : undefined;
 	};
 
@@ -289,7 +292,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 				setError(t("cloudCredential.invalid", { state: saved.validationState }));
 				return;
 			}
-			if (account?.id === "new") savedAccountId.current = saved.id;
+			if (account?.id === "new") savedAccount.current = { id: saved.id };
 			setSecret("");
 			await finish();
 		} catch (err) {
@@ -317,12 +320,19 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 			// locally so local sessions use the same login. Only the default
 			// account's (the main process reads which account the control plane
 			// saved it as): another account must not change what local sessions use.
-			await aoBridge.cloud.connectProviderAuth({
+			const result = await aoBridge.cloud.connectProviderAuth({
 				baseUrl,
 				provider: agent,
 				persistLocalClaudeToken: agent === "claude-code",
 				...(account ? { account: account.id } : {}),
 			});
+			if (account && result !== undefined) {
+				const id = typeof result === "object" && result !== null && "accountId" in result ? result.accountId : undefined;
+				savedAccount.current = typeof id === "string" && ACCOUNT_ID.test(id)
+					&& (account.id === "new" ? !priorAccountIds.current.has(id) : id === account.id)
+					? { id, credentialType: CLOUD_BROWSER_SIGN_IN[agent]?.credentialType }
+					: undefined;
+			}
 		} catch (err) {
 			if (browserAttempt.current !== attempt) return;
 			browserAttempt.current = null;

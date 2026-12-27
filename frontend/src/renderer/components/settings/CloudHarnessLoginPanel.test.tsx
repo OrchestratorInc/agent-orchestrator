@@ -78,6 +78,8 @@ const { list: cloudAgentAccountsQueryKey, connections: providerConnectionsQueryK
 const limitsKey = cloudAgentAccountLimitsQueryKey("https://cloud.example.test", "user");
 const saved = { id: "saved", agent: "codex", credentialType: "access_token", validationState: "valid", isDefault: true };
 const replacement = { id: saved.id, credentialType: saved.credentialType };
+const browserRow = { ...saved, id: "87aba89d-825c-431c-b615-97030dba8c84", credentialType: "auth_json" };
+const concurrentRow = { ...browserRow, id: "f3a5db87-dd55-4771-ba14-0d7bc2dd82ea", isDefault: false };
 
 function ObservedLogin({ agent, account, onClose }: { agent: CloudHarness; account?: CloudHarnessLoginAccount; onClose: () => void }) {
 	useProviderConnections();
@@ -484,18 +486,20 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(pending.mock.calls).toEqual([[true], [false]]);
 	});
 
-	it.each(["login", "add", "replace", "retry", "browser"])("isolates %s across a same-URL user switch", async (step) => {
+	it.each(["login", "add", "replace", "retry", "browser", "browser add"])("isolates %s across a same-URL user switch", async (step) => {
 		const pending = Promise.withResolvers<unknown>();
 		const onClose = vi.fn();
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const account = step === "login" || step === "browser" ? undefined : step === "add" ? { id: "new" } : replacement;
+		const browser = step === "browser" || step === "browser add";
+		const account = step === "replace" || step === "retry" ? replacement
+			: step === "add" || step === "browser add" ? { id: "new" } : undefined;
 		const panel = () => <QueryClientProvider client={client}>
 			<ObservedLogin agent="codex" account={account} onClose={onClose} />
 		</QueryClientProvider>;
 		client.setQueryData(providerConnectionsQueryKey, []);
 		client.setQueryData(cloudAgentAccountsQueryKey, []);
 		const view = render(panel());
-		if (step === "browser") {
+		if (browser) {
 			bridgeMocks.connectProviderAuth.mockReturnValueOnce(pending.promise);
 			await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 		} else if (step === "login" || step === "add") {
@@ -516,9 +520,11 @@ describe("CloudHarnessLoginPanel", () => {
 		}
 		identity.userId = "other";
 		view.rerender(panel());
-		if (step === "browser") expect(bridgeMocks.cancelProviderAuth).toHaveBeenCalledTimes(1);
+		if (browser) expect(bridgeMocks.cancelProviderAuth).toHaveBeenCalledTimes(1);
 		const reads = cloudMocks.listUserProviderConnections.mock.calls.length;
-		await act(async () => pending.resolve({ agentAccount: saved, providerConnection: saved, agentAccounts: [saved] }));
+		const result = browser ? (account ? { accountId: browserRow.id } : undefined)
+			: { agentAccount: saved, providerConnection: saved, agentAccounts: [saved] };
+		await act(async () => pending.resolve(result));
 		expect(cloudMocks.listUserProviderConnections).toHaveBeenCalledTimes(reads);
 		expect(identity.unboundWrite).not.toHaveBeenCalled();
 		expect(screen.queryByRole("alert")).toBeNull();
@@ -658,12 +664,59 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps Retry available when multiple matching accounts appear during a browser login", async () => {
+	it.each(["accounts", "provider"])("checks the saved browser ID through late Cancel and concurrent additions (%s first)", async (first) => {
+		const save = Promise.withResolvers<{ accountId: string }>();
+		const list = Promise.withResolvers<unknown>();
+		const provider = Promise.withResolvers<unknown>();
+		bridgeMocks.connectProviderAuth.mockReturnValueOnce(save.promise);
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [concurrentRow] })
+			.mockResolvedValueOnce({ agentAccounts: [concurrentRow, { ...browserRow, validationState: "pending" }] })
+			.mockReturnValueOnce(list.promise);
+		const { onClose } = renderPanel("codex", { id: "new" });
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		await userEvent.keyboard("{Escape}");
+		await act(async () => save.resolve({ accountId: browserRow.id }));
+		expect(onClose).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(onClose).not.toHaveBeenCalled();
+		cloudMocks.listUserProviderConnections.mockReturnValueOnce(provider.promise);
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		const rows = first === "accounts" ? [browserRow, concurrentRow] : [concurrentRow, browserRow];
+		const finishList = () => list.resolve({ agentAccounts: rows });
+		const finishProvider = () => provider.resolve({ providerConnections: [{ provider: "codex", label: "default", validationState: "valid" }] });
+		await act(async () => (first === "accounts" ? finishList() : finishProvider()));
+		expect(onClose).not.toHaveBeenCalled();
+		await act(async () => (first === "accounts" ? finishProvider() : finishList()));
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([browserRow.id, concurrentRow.id])("requires a browser replacement to confirm the requested ID (%s)", async (accountId) => {
+		bridgeMocks.connectProviderAuth.mockResolvedValueOnce({ accountId });
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [browserRow, concurrentRow] });
+		const { onClose } = renderPanel("codex", browserRow, [browserRow, concurrentRow]);
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		expect(onClose).toHaveBeenCalledTimes(accountId === browserRow.id ? 1 : 0);
+	});
+
+	it("does not mistake a malformed browser result for a legacy addition", async () => {
+		bridgeMocks.connectProviderAuth.mockResolvedValueOnce({ accountId: "new" });
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [concurrentRow] });
+		const { onClose } = renderPanel("codex", { id: "new" });
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+	});
+
+	it("keeps an ambiguous legacy browser addition unconfirmed even if one candidate disappears", async () => {
+		bridgeMocks.connectProviderAuth.mockResolvedValueOnce(undefined);
 		const added = { ...saved, id: "added", credentialType: "auth_json" };
-		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [added, { ...added, id: "other" }] });
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [added, { ...added, id: "other" }] })
+			.mockResolvedValueOnce({ agentAccounts: [added] });
 		const { onClose } = renderPanel("codex", { id: "new" });
 		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 		expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();
+		await userEvent.keyboard("{Enter}");
 		expect(onClose).not.toHaveBeenCalled();
 	});
 
