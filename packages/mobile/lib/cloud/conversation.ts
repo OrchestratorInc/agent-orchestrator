@@ -18,7 +18,7 @@ import { cloudAgentLabel } from "./agents";
 import { effortLabel } from "../modelEffort";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
-import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { accountMovedActivity, agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
 import { readInputResponse } from "../chat/inputResponse";
 import { ORCHESTRATOR_MESSAGE_EVENT } from "../chat/orchestratorChat";
 import { readCloudRenderRef } from "../chat/renderFrameModel";
@@ -659,6 +659,11 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			// The session's agent changed: the "Switched" line, above a message held for the new agent.
 			const activity = agentSwitchedActivity(payload, event.sequence, event.createdAt);
 			if (activity) placeAgentSwitched(items, activity, (id) => turns.get(id)?.state === "queued");
+			continue;
+		}
+		if (event.type === "chat.agent_account_switched") {
+			const activity = accountMovedActivity(payload, event.sequence, event.createdAt);
+			if (activity) items.push(activity);
 			continue;
 		}
 

@@ -11,6 +11,7 @@ import type { AgentSwitchTarget } from "../agentSwitch";
 import type { SessionInterfaceTransition } from "../chat/api";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot } from "../chat/types";
 import { mobileInterfaceTransitionIsActive } from "../session/interfaceTransition";
+import { moveReason } from "../chat/usageLimit";
 import { cloudAgentLabel, isAgentConnected } from "./agents";
 import type { CloudProviderConnection } from "./types";
 
@@ -101,10 +102,11 @@ export function withRunningAgentSwitch(snapshot: ConversationSnapshot, running: 
  * Where the session's agent changed (`chat.agent_switched`): the "Switched"
  * line a local switch draws. A message sent while the switch ran was held for
  * the new agent, which answers it, so the line goes above that message, where
- * a local switch (done before its message is sent) draws it.
+ * a local switch (done before its message is sent) draws it. One that runs a
+ * refused message again (it names the turn) stays under that message.
  */
 export function placeAgentSwitched(items: ConversationItem[], activity: ConversationActivity, heldTurn: (turnId: string) => boolean): void {
-	const held = items.findIndex((item) => item.kind === "message" && item.role === "user" && item.turnId !== undefined && heldTurn(item.turnId));
+	const held = activity.turnId ? -1 : items.findIndex((item) => item.kind === "message" && item.role === "user" && item.turnId !== undefined && heldTurn(item.turnId));
 	if (held < 0) {
 		items.push(activity);
 		return;
@@ -122,14 +124,28 @@ export function agentSwitchedActivity(payload: Record<string, unknown>, sequence
 	const sourceHarness = text("sourceHarness");
 	const targetHarness = text("targetHarness");
 	if (!sourceHarness || !targetHarness) return undefined;
+	const turnId = text("turnId");
 	return {
-		kind: "activity", id: `cloud-agent-switched-${sequence}`, sequence, revision: 1,
+		kind: "activity", id: `cloud-agent-switched-${sequence}`, ...(turnId ? { turnId } : {}), sequence, revision: 1,
 		activityKind: "system", status: "completed",
 		summary: `Switched from ${cloudAgentLabel(sourceHarness)} to ${cloudAgentLabel(targetHarness)}`,
 		detail: {
 			event: "provider_switch", sourceHarness, targetHarness,
 			sourceModel: text("sourceModel"), targetModel: text("targetModel"), targetEffort: text("targetReasoningEffort"),
+			moveReason: moveReason(payload.reason),
 		},
+		createdAt,
+	};
+}
+
+export function accountMovedActivity(payload: Record<string, unknown>, sequence: number, createdAt: string): ConversationActivity | undefined {
+	const reason = moveReason(payload.reason);
+	if (!reason) return undefined;
+	const turnId = typeof payload.turnId === "string" && payload.turnId ? payload.turnId : undefined;
+	return {
+		kind: "activity", id: `cloud-account-moved-${sequence}`, ...(turnId ? { turnId } : {}), sequence, revision: 1,
+		activityKind: "system", status: "completed", summary: "Switched account",
+		detail: { event: "account.limit_handoff", moveReason: reason, ...(turnId ? { retry: "sent" } : {}) },
 		createdAt,
 	};
 }

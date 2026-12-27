@@ -12,6 +12,7 @@ import { useCreditOverflow } from "../../../lib/cloud/credits";
 import { canManageCredits, cloudAgentsOffered, cloudCredits, cloudPlanView, CREDITS_DESKTOP_NOTE, creditsLabel, FREE_HOUR_USED_NOTE, freePlanSummary, PLAN_DESKTOP_NOTE, planLimitReached } from "../../../lib/cloud/plan";
 import { useCloudPlan, type CloudPlanState } from "../../../lib/cloud/planStore";
 import type { CloudGitHubInstallation, CloudOffering, CloudProviderConnection } from "../../../lib/cloud/types";
+import { fallbackAgentRows, useUsageLimitHandoff } from "../../../lib/cloud/usageLimitHandoff";
 import { haptics } from "../../../lib/haptics";
 import { SettingsButtonRow, SettingsForm, SettingsMeterRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow, type SettingsTone } from "../../../lib/SettingsForm";
 import { Spinner } from "../../../lib/Spinner";
@@ -159,12 +160,14 @@ export default function CloudSettingsScreen() {
 	const t = useTheme();
 	const router = useRouter();
 	const glassInset = useGlassBarInset();
-	const { status, org, error, client, connections, connectionsLoaded, refresh, refreshConnections } = useCloud();
+	const { status, me, org, error, client, connections, connectionsLoaded, refresh, refreshConnections } = useCloud();
 	const github = useGitHubAccess(client, org?.id);
 	const plan = useCloudPlan(client, org?.id);
 	const creditOverflow = useCreditOverflow(client, org?.id);
+	const usageLimit = useUsageLimitHandoff(client, me?.usageLimitHandoff ? me.user.id : undefined);
 	const [retrying, setRetrying] = useState(false);
 	const { load: loadGitHub } = github;
+	const { load: loadUsageLimit } = usageLimit;
 	const reloadPlan = plan?.reload;
 
 	// Read again on every return, so an agent connected on its page, or on
@@ -172,8 +175,9 @@ export default function CloudSettingsScreen() {
 	useFocusEffect(useCallback(() => {
 		void refreshConnections();
 		void loadGitHub();
+		void loadUsageLimit();
 		void reloadPlan?.();
-	}, [loadGitHub, refreshConnections, reloadPlan]));
+	}, [loadGitHub, loadUsageLimit, refreshConnections, reloadPlan]));
 
 	if (status === "signed-out") {
 		return <View style={styles.fill}><CloudSignIn /></View>;
@@ -231,6 +235,8 @@ export default function CloudSettingsScreen() {
 						})}
 					</SettingsSection>
 				) : null}
+
+				{agentsOffered ? usageLimitSections(usageLimit) : null}
 
 				{agentsOffered ? githubSection(github) : null}
 
@@ -361,6 +367,29 @@ function creditsSection(plan: CloudPlanState | undefined, role: string | undefin
 			) : null}
 		</SettingsSection>
 	);
+}
+
+function usageLimitSections({ setting, pending, error, change }: ReturnType<typeof useUsageLimitHandoff>): ReactElement[] | null {
+	if (!setting) return null;
+	const chosen = setting.fallbackAgents;
+	return [
+		<SettingsSection key="account" title="At a usage limit" footer="A Cloud chat moves to another of your signed-in accounts with room, and the prompt is sent again. It never moves to an API key.">
+			<SettingsToggleRow icon="account" label="Move to another account" value={setting.accountHandoff} disabled={pending} onValueChange={(accountHandoff) => void change({ accountHandoff })} testID="cloud-settings-limit-account" />
+		</SettingsSection>,
+		<SettingsSection key="agent" title="Switch agent at a usage limit" footer={error ?? "When no account of its agent has room, the chat switches to the first of these that can take over. They are tried in the order you turn them on."}>
+			{fallbackAgentRows(setting).map((row) => (
+				<SettingsToggleRow
+					key={row.agent}
+					icon="terminal"
+					label={row.label}
+					value={row.chosen}
+					disabled={pending}
+					onValueChange={(on) => void change({ fallbackAgents: on ? [...chosen, row.agent] : chosen.filter((agent) => agent !== row.agent) })}
+					testID={`cloud-settings-limit-agent-${row.agent}`}
+				/>
+			))}
+		</SettingsSection>,
+	];
 }
 
 /**

@@ -632,6 +632,25 @@ describe("a shared session's owner-set settings", () => {
 		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
 	});
 
+	it("sends no approval mode saved before the session's latest agent switch, until one is picked again", async () => {
+		const key = "ao.cloud.turnSettings.org.s1.cursor";
+		const saved = new Map<string, string>([[key, JSON.stringify({ approvalMode: "bypass-permissions" })]]);
+		storage.getItem = async (name) => saved.get(name) ?? null;
+		storage.setItem = async (name, value) => { saved.set(name, value); };
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		const switched = { ...SESSION, currentApprovalMode: "accept-edits", agentSwitchId: "switch-1" };
+		const client = Object.assign(cloud(), { sendMessage, getSession: vi.fn(async () => ({ session: switched })) });
+		await open(client as never);
+		await settle();
+		expect(chat.snapshot?.settings.approvalMode).toBe("accept-edits");
+		await act(async () => { await chat.send("hi"); });
+		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("approvalMode");
+		await act(async () => { await chat.chooseSettings({ approvalMode: "auto" }); });
+		await act(async () => { await chat.send("again"); });
+		expect(sendMessage.mock.calls[1]?.[2]).toMatchObject({ approvalMode: "auto" });
+		expect(JSON.parse(saved.get(key) ?? "{}")).toMatchObject({ approvalMode: "auto", agentSwitchId: "switch-1" });
+	});
+
 	// A move whose removal failed left the older choice behind for the next agent to import too.
 	it("never hands an older choice another agent already took to the agent switched to", async () => {
 		const saved = new Map<string, string>([

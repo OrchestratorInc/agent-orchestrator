@@ -4,6 +4,7 @@ import { agentLabel } from "../../../product-ui/src/agents";
 import { effortLabel } from "../modelEffort";
 import { menuModelName, newestClaudeFamilyModel } from "../spawnModel";
 import type { ActivityDetail } from "./types";
+import { moveReason, REQUESTED_BY_ORCHESTRATOR } from "./usageLimit";
 
 export type ProviderSwitchSide = {
 	harness: string;
@@ -50,6 +51,11 @@ export function switchSideExtras(side: ProviderSwitchSide): string[] {
 		...(side.effort ? [effortLabel(side.effort)] : []),
 		...(side.compactWindow ? [`· ${side.compactWindow.toUpperCase()}`] : []),
 	];
+}
+
+export function providerSwitchReason(detail: ActivityDetail | undefined): string | undefined {
+	const reason = moveReason(detail?.moveReason);
+	return reason === "usage_limit" ? "Usage limit reached" : reason ? REQUESTED_BY_ORCHESTRATOR : undefined;
 }
 
 /** What a screen reader hears for the line, as on desktop. */

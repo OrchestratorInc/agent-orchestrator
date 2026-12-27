@@ -58,7 +58,15 @@ function listsModels(harness: string | undefined): harness is "claude-code" | "c
 	return harness === "claude-code" || harness === "codex" || harness === "agy";
 }
 
-export type CloudTurnSettings = { model?: string; reasoningEffort?: string; fastMode?: boolean; approvalMode?: CloudApprovalMode; plan?: boolean };
+export type CloudTurnSettings = {
+	model?: string;
+	reasoningEffort?: string;
+	fastMode?: boolean;
+	approvalMode?: CloudApprovalMode;
+	plan?: boolean;
+	/** The session's agent switch when this was saved: an approval mode from before the latest one was not picked for this agent. */
+	agentSwitchId?: string;
+};
 
 /**
  * A shared session's owner-set settings, as the composer's turn settings (the
@@ -376,6 +384,7 @@ export function useCloudConversation(input: {
 	// Counts the person's choices, so a stored choice read before one doesn't replace it.
 	const choices = useRef(0);
 	const harnessNow = session?.harness;
+	const agentSwitchNow = session?.agentSwitchId;
 	// The agent whose choice `ownSettings` holds: another one (a switch) drops it at once.
 	const settingsHarness = useRef<string | undefined>(undefined);
 	useEffect(() => {
@@ -392,11 +401,11 @@ export function useCloudConversation(input: {
 		const choicesAtRead = choices.current;
 		void readSettings(orgId, sessionId, harnessNow).then((value) => {
 			if (cancelled) return;
-			if (choices.current === choicesAtRead) setSettings(value);
+			if (choices.current === choicesAtRead) setSettings(agentSwitchNow && value.agentSwitchId !== agentSwitchNow ? { ...value, approvalMode: undefined } : value);
 			setSettingsRead(`${orgId}/${sessionId}`);
 		});
 		return () => { cancelled = true; };
-	}, [harnessNow, orgId, sessionId]);
+	}, [agentSwitchNow, harnessNow, orgId, sessionId]);
 
 	// Reads overlap (the polls, a worker-up read, a resume's follow-up) and may
 	// answer out of order: an answer is applied unless one from a read started
@@ -920,7 +929,7 @@ export function useCloudConversation(input: {
 		const currentModel = ownSettings.model ?? (session && cloudSessionModel(session));
 		const unavailable = next.model !== currentModel && models.find((model) => model.id === next.model)?.unavailableReason;
 		if (unavailable) throw new Error(unavailable);
-		const merged = { ...ownSettings, ...next };
+		const merged = { ...ownSettings, ...next, agentSwitchId: session?.agentSwitchId };
 		// The composer hands back the approval mode it shows; the session's is not a pick.
 		if (!ownSettings.approvalMode && merged.approvalMode === session?.currentApprovalMode) merged.approvalMode = undefined;
 		if (next.model !== undefined && next.model !== ownSettings.model && !models.find((model) => model.id === next.model)?.supportsFast) merged.fastMode = undefined;
