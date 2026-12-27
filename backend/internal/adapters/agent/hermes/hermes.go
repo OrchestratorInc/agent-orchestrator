@@ -1670,8 +1670,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 var markedSessions sync.Map
 
 const markedSessionQuery = `SELECT s.id FROM sessions s
-JOIN state_meta m ON m.key = 'gateway.local_policy.v1:' || s.id
-WHERE json_extract(json_extract(m.value, '$.policy.client_env_json'), '$.` + launchMarkerEnv + `') = ?
+JOIN (SELECT key, CASE WHEN json_valid(value) THEN json_extract(value, '$.policy.client_env_json') END AS env FROM state_meta) m
+ON m.key = 'gateway.local_policy.v1:' || s.id
+WHERE CASE WHEN json_valid(m.env) THEN json_extract(m.env, '$.` + launchMarkerEnv + `') END = ?
 ORDER BY s.started_at LIMIT 1`
 
 func markedSessionID(ctx context.Context, db *sql.DB, title string) (string, error) {

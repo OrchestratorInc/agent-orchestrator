@@ -91,11 +91,13 @@ func TestGatewayHermesLaunchWithModelIsUntitledAndRestorable(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	if _, err := db.Exec(`CREATE TABLE sessions(id TEXT PRIMARY KEY, title TEXT, started_at REAL);
 CREATE TABLE state_meta(key TEXT PRIMARY KEY, value TEXT);
-INSERT INTO sessions VALUES('other', 'Same folder', 1), ('mine', 'Auto title', 2), ('later', NULL, 3);
+INSERT INTO sessions VALUES('damaged', NULL, 0), ('damaged env', NULL, 0), ('other', 'Same folder', 1), ('mine', 'Auto title', 2), ('later', NULL, 3);
 INSERT INTO state_meta VALUES
-('gateway.local_policy.v1:other', json_object('policy', json_object('client_env_json', json_object('PATH', '/bin')))),
-('gateway.local_policy.v1:mine', json_object('policy', json_object('client_env_json', json_object('NODE_AO_HERMES_LAUNCH', ?1)))),
-('gateway.local_policy.v1:later', json_object('policy', json_object('client_env_json', json_object('NODE_AO_HERMES_LAUNCH', ?1))))`, env["NODE_AO_HERMES_LAUNCH"]); err != nil {
+('gateway.local_policy.v1:damaged', '{'),
+('gateway.local_policy.v1:damaged env', json_object('policy', json_object('client_env_json', '{'))),
+('gateway.local_policy.v1:other', json_object('policy', json_object('client_env_json', CAST(json_object('PATH', '/bin') AS TEXT)))),
+('gateway.local_policy.v1:mine', json_object('policy', json_object('client_env_json', CAST(json_object('NODE_AO_HERMES_LAUNCH', ?1) AS TEXT)))),
+('gateway.local_policy.v1:later', json_object('policy', json_object('client_env_json', CAST(json_object('NODE_AO_HERMES_LAUNCH', ?1) AS TEXT))))`, env["NODE_AO_HERMES_LAUNCH"]); err != nil {
 		t.Fatal(err)
 	}
 	restore, ok, err := New().GetRestoreCommand(t.Context(), ports.RestoreConfig{Config: cfg.Config, DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"}})
