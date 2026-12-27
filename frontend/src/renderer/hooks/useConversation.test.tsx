@@ -3275,6 +3275,28 @@ describe("kept-alive chat mutations across Activity hide/show", () => {
 		});
 	});
 
+	it("sends the source of each queued effort change only in the daemon settings request", async () => {
+		const queryClient = new QueryClient();
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		patchMock.mockResolvedValue({ data: { model: "next" } });
+		const { result } = renderHook(() => useConversationCommands("ao-local", undefined, false, true), { wrapper });
+		act(() => {
+			result.current.chooseSettings({ model: "next" }, "model");
+			result.current.chooseSettings({ model: "next", reasoningEffort: "high" }, "model");
+			result.current.chooseSettings({ model: "next", reasoningEffort: "high" }, "reasoningEffort");
+			result.current.chooseSettings({ model: "next" }, "reasoningEffort");
+		});
+		await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(4));
+		expect(patchMock.mock.calls.map(([, request]) => request.body)).toEqual([
+			{ model: "next", effortOverride: false },
+			{ model: "next", reasoningEffort: "high", effortOverride: false },
+			{ model: "next", reasoningEffort: "high", effortOverride: true },
+			{ model: "next", effortOverride: true },
+		]);
+	});
+
 	it("preserves command callback and retryControl identities across streaming rerenders", () => {
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },

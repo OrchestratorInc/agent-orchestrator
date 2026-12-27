@@ -91,7 +91,7 @@ func (f *fakeChatService) SetConfigOption(context.Context, domain.SessionID, str
 	return nil, nil
 }
 
-func (f *fakeChatService) SetTurnSettings(context.Context, domain.SessionID, domain.ConversationSettings) (domain.ConversationSettings, error) {
+func (f *fakeChatService) SetSessionTurnSettings(context.Context, domain.SessionID, domain.ConversationSettings, *bool) (domain.ConversationSettings, error) {
 	return domain.ConversationSettings{}, nil
 }
 

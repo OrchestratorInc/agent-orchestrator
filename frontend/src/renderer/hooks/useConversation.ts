@@ -3437,22 +3437,23 @@ export function useConversationCommands(
 			}
 		},
 	});
+	type SettingsWrite = { targetSessionId: string; settings: TurnSettings; picked?: keyof TurnSettings };
 	const chooseSettings = useMutation({
 		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
 		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
 		// Shown at once, so the next pick builds on this one rather than on the saved settings.
-		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
+		onMutate: async ({ targetSessionId, settings }: SettingsWrite) => {
 			await queryClient.cancelQueries({ queryKey: conversationQueryKey(targetSessionId, hostId) });
 			setSnapshotSettings(targetSessionId, settings);
 			return { write: ++settingsWrites.current.latest };
 		},
-		mutationFn: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
+		mutationFn: async ({ targetSessionId, settings, picked }: SettingsWrite) => {
 			const write = settingsWrites.current.queue.then(async () => {
 				const { data, error } = await clientForSessionHost(hostId).PATCH(
 					"/api/v1/sessions/{sessionId}/conversation/settings",
 					{
 						params: { path: { sessionId: targetSessionId } },
-						body: settings,
+						body: picked === "reasoningEffort" || picked === "model" ? { ...settings, effortOverride: picked === "reasoningEffort" } : settings,
 						// Later picks wait behind this one, so it must not hang forever.
 						signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
 					},
@@ -3869,7 +3870,7 @@ export function useConversationCommands(
 	});
 	const resumeAgentCommand = useLatestCallback(() => resume.mutateAsync());
 	const compactCommand = useLatestCallback(() => compact.mutateAsync());
-	const chooseSettingsCommand = useLatestCallback((settings: TurnSettings) => chooseSettings.mutate({ targetSessionId: sessionId as string, settings }));
+	const chooseSettingsCommand = useLatestCallback((settings: TurnSettings, picked?: keyof TurnSettings) => chooseSettings.mutate({ targetSessionId: sessionId as string, settings, picked }));
 	const restartAgentCommand = useLatestCallback(restartAgent);
 	const chooseStartSettingsCommand = useLatestCallback(async (settings: TurnSettings) => {
 		await chooseSettings.mutateAsync({ targetSessionId: sessionId as string, settings });

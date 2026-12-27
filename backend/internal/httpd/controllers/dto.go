@@ -4792,6 +4792,14 @@ type ConversationSkillResponse struct {
 	Source string `json:"source,omitempty"`
 }
 
+// SessionTurnSettingsRequest identifies a deliberate effort pick even when the level did not change.
+type SessionTurnSettingsRequest struct {
+	ConversationTurnSettingsPayload
+	// True for a direct effort pick or reset, false for a model-dependent default.
+	// Older clients omit the field.
+	EffortOverride *bool `json:"effortOverride,omitempty"`
+}
+
 // ConversationTurnSettingsPayload is the provider choices for the next turn. It is
 // both the request body for changing them and the echo of what is now stored.
 //

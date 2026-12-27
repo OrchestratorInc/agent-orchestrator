@@ -99,6 +99,26 @@ describe("AgentModelPicker", () => {
 		forgetLastModels();
 	});
 
+	it.each(["local", "cloud"] as const)("handles an explicit same-level pick in %s Chat", async (harnessView) => {
+		const user = userEvent.setup();
+		const onPickEffort = vi.fn();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker currentHarness="codex"
+					current={{ models: [{ id: "m", label: "Model" }], modelId: "m", modelLabel: "Model",
+						efforts: [{ value: "high", label: "High" }, { value: "low", label: "Low" }], effort: "high", onPickEffort }}
+					agentSwitch={{ projectId: "p", harnessView, allowEffortReselection: harnessView === "local", onPendingChange: vi.fn() }}
+				/>
+			</QueryClientProvider>,
+		);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.click(screen.getByRole("menuitem", { name: /Effort.*High/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "High" }));
+		expect(screen.queryByRole("menuitemradio", { name: "High" })).not.toBeInTheDocument();
+		if (harnessView === "local") expect(onPickEffort).toHaveBeenCalledExactlyOnceWith("high");
+		else expect(onPickEffort).not.toHaveBeenCalled();
+	});
+
 	it("lists the running agent's models under the agent rail, with its effort", async () => {
 		const user = userEvent.setup();
 		const { current } = open();

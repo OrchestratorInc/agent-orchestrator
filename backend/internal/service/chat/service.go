@@ -3843,6 +3843,11 @@ func (s *Service) SetTurnSettings(
 	id domain.SessionID,
 	settings domain.ConversationSettings,
 ) (domain.ConversationSettings, error) {
+	return s.SetSessionTurnSettings(ctx, id, settings, nil)
+}
+
+// SetSessionTurnSettings accepts the effort pick separately from a full settings snapshot.
+func (s *Service) SetSessionTurnSettings(ctx context.Context, id domain.SessionID, settings domain.ConversationSettings, effortOverride *bool) (domain.ConversationSettings, error) {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return domain.ConversationSettings{}, err
 	}
@@ -3852,7 +3857,7 @@ func (s *Service) SetTurnSettings(
 	}
 	defer release()
 	defer controller.settingsGate.unlock()
-	return s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), settings)
+	return s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), settings, effortOverride)
 }
 
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
@@ -4050,10 +4055,10 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 		return domain.ConversationSettings{}, err
 	}
 	defer controller.settingsGate.unlock()
-	return s.setTurnSettingsLocked(ctx, controller, owner, settings)
+	return s.setTurnSettingsLocked(ctx, controller, owner, settings, nil)
 }
 
-func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, effortOverride *bool) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
 	if settings.ApprovalMode == "" {
@@ -4105,7 +4110,12 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
 	}
 	if owner.Kind == domain.ConversationOwnerSession {
-		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings, settings.ReasoningEffort != previous.ReasoningEffort)
+		// Older pickers clear the effort when they switch models.
+		explicit := settings.ReasoningEffort != previous.ReasoningEffort && (settings.Model == previous.Model || settings.ReasoningEffort != "")
+		if effortOverride != nil {
+			explicit = *effortOverride
+		}
+		s.persistPickedSelection(domain.SessionID(owner.ID), previous, settings, explicit)
 	}
 	return controller.Settings(), nil
 }
