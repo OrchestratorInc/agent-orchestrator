@@ -216,11 +216,11 @@ export function FileContentPane({
 		return subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
 	}, [path, source.kind, commitSha, sessionId, queryClient, hostId]);
 	const mediaArtifact = source.kind === "artifact" && Boolean(fileMediaKind(path ?? ""));
-	const followsArtifactEvents = mediaArtifact && !source.cloud && !hostId;
+	const followsArtifactEvents = mediaArtifact && !source.cloud;
 	useEffect(() => {
 		if (!followsArtifactEvents || !active) return;
-		return subscribeArtifactFileChanges(sessionId, queryClient);
-	}, [active, followsArtifactEvents, queryClient, sessionId]);
+		return subscribeArtifactFileChanges(sessionId, queryClient, hostId);
+	}, [active, followsArtifactEvents, hostId, queryClient, sessionId]);
 	// A background refetch mid-selection would re-render the pane out from under
 	// an active native text selection.
 	const [selectionOrMenuActive, setSelectionOrMenuActive] = useState(false);

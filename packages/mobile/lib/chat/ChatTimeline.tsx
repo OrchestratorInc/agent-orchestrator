@@ -2,7 +2,7 @@ import { Feather } from "../icons";
 import { useStableFunctionProps } from "../useStableFunctionProps";
 import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
-import { Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import {
 	findNodeHandle,
 	FlatList,
@@ -43,7 +43,8 @@ import { LatticeLoader } from "./LatticeLoader";
 import { TurnPlan } from "./TurnPlan";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { FirstLineMarker } from "./FirstLineMarker";
-import { ProviderSwitchMarker } from "./ProviderSwitchMarker";
+import { TurnAgainButton, useTurnAgain } from "./TurnAgainButton";
+import { ContinuedMarker, ProviderSwitchMarker } from "./ProviderSwitchMarker";
 import { OrchestratorEraMarker, OrchestratorMessageRow } from "./OrchestratorMessage";
 import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChatContext";
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
@@ -179,6 +180,7 @@ import {
 	countActivityNodes,
 	partitionTurnItems,
 	settledTurnItems,
+	queuedAnswerRequestIds,
 	readableConversationItems,
 	sameActivities,
 	startupPlacement,
@@ -202,7 +204,7 @@ import { AccountHandoffRow, UsageLimitNotice } from "./UsageLimitNotice";
 import { accountHandoffNote } from "./usageLimit";
 import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
-import { ConversationHarness, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestEvent, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, sharedFrom, stripSenderPrefix, type PullRequestRef } from "./automationMessages";
 import { samePullRequest } from "../../../shared/chat/pull-request-automation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
@@ -231,7 +233,7 @@ function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
 	const next = new Map<string, ConversationGroup>();
 	const stable = groups.map((group) => {
 		const old = previous.current.get(group.key);
-		const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor &&
+		const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor && old.replyStart === group.replyStart &&
 			old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
 			? old
 			: group;
@@ -675,6 +677,14 @@ function Timeline({
 	const asked = questionInChat(snapshot, Boolean(orchestrator.face));
 	const askedId = asked?.id;
 	const superseded = useMemo(() => askedId !== undefined && questionSuperseded(snapshot.items, askedId), [askedId, snapshot.items]);
+	const queuedAnswersRef = useRef<ReadonlySet<string>>(new Set());
+	const queuedAnswers = useMemo(() => {
+		const next = queuedAnswerRequestIds(snapshot, sentTurnId);
+		const previous = queuedAnswersRef.current;
+		if (next.size === previous.size && [...next].every((id) => previous.has(id))) return previous;
+		queuedAnswersRef.current = next;
+		return next;
+	}, [snapshot, sentTurnId]);
 	const openQuestion = useMemo(() => askedId === undefined ? undefined : { id: askedId, harness: snapshot.harness, superseded, onResolve: onResolveInput }, [askedId, onResolveInput, snapshot.harness, superseded]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
@@ -1359,6 +1369,7 @@ function Timeline({
 				<LiveRepliesContext.Provider value={liveReplies ?? null}>
 					<Animated.View style={[styles.timelineWrap, growthLift]}>
 						<OrchestratorQuestionContext.Provider value={openQuestion}>
+						<QueuedAnswers.Provider value={queuedAnswers}>
 						<RevealFocusedField.Provider value={revealField}>
 						<MessageMenuProvider on={beforeOrchestrator !== undefined} hold={holdForMenu}>
 						<ReaderOpens.Provider value={readerOpens}>
@@ -1497,6 +1508,7 @@ function Timeline({
 						</ReaderOpens.Provider>
 						</MessageMenuProvider>
 						</RevealFocusedField.Provider>
+						</QueuedAnswers.Provider>
 						</OrchestratorQuestionContext.Provider>
 						{/* An unresolved edit whose prompt left the conversation keeps its Retry and
 						    Abandon controls here, apart from the list, as the desktop does. */}
@@ -1655,7 +1667,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const told = bubbles && !joinBelow ? orchestratorMessageOf(last) : undefined;
 		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
-	const partition = partitionTurnItems(items, group.turn);
+	const partition = partitionTurnItems(items, group.turn, group.replyStart);
 	if (bubbles) {
 		const said = items.filter((item) => saidInOrchestratorChat(item) && !startedWorkerOf(item));
 		const workers = items.flatMap((item) => startedWorkerOf(item) ?? []);
@@ -1664,14 +1676,14 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const reply = [...said].reverse().find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		const tail = items[items.length - 1];
 		const roomStyle = roomStyleFor(drawsRoomItem([said]));
-		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" }) : undefined;
+		const working = liveTurn && !answersNext ? orchestratorWorkingWords(items, { step: live.step, blocked, writing: tail?.kind === "message" && tail.role === "assistant" && tail.text !== "" }) : undefined;
 		return <OrchestratorTurnContext.Provider value>
 			<View style={roomStyle}>
 				{renderRows(said)}
 				{workers.length ? <StartedWorkers workers={workers} {...joins?.get(workersId ?? "")} /> : null}
 				{ended && group.turn?.state === "failed" && !group.turn.errorMessage && !group.turn.usageLimit ? <View style={styles.assistantRow}><ReplyBubble><Text style={styles.bubbleText}>I ran into a problem and could not finish.</Text></ReplyBubble></View> : null}
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
-				{ended && group.turn && reply && !joinBelow ? <TurnActions turn={group.turn} reply={reply} /> : null}
+				{ended && group.turn && !joinBelow ? reply ? <TurnActions turn={group.turn} reply={reply} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
 				{waiting}
 				{roomEnd(roomStyle)}
@@ -1687,19 +1699,21 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 		const roomStyle = roomStyleFor(true);
 		return <View style={roomStyle}>{renderRows(items)}{summary}{roomEnd(roomStyle)}</View>;
 	}
-	const reply = partition.final.find((item): item is ConversationMessage => item.kind === "message");
+	const last = partition.final[partition.final.length - 1];
+	const reply = last?.kind === "message" ? last : undefined;
 	const actions = endsTurn ? <TurnActions turn={group.turn} reply={reply} onRollback={canRollBack ? onRollback : undefined} onFork={onFork} /> : null;
 	// Running: the prompt, a live Working row, then the work as it streams in.
 	// Settled: the same row becomes "Worked for", folding the work away and
 	// leaving the notices and the final reply in view.
 	const roomStyle = roomStyleFor(drawsRoomItem([partition.prompt, partition.settled ? [] : partition.work, partition.notices, partition.final]));
 	const showsLive = liveTurn && !partition.settled;
+	const emptyEarlier = !endsTurn && partition.work.length === 0 && partition.notices.length === 0 && partition.final.length === 0;
 	const work = showsLive && (live.step || live.waiting.size) ? partition.work.filter((item) => item.id !== live.step?.id && !live.waiting.has(item.id)) : partition.work;
 	const tail = partition.work[partition.work.length - 1];
 	const writing = tail?.kind === "message" && tail.role === "assistant";
 	return <View style={roomStyle}>
 		{renderRows(partition.prompt)}
-		{showsLive ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
+		{showsLive || emptyEarlier ? null : <TurnStatusRow turn={group.turn} foldable={partition.settled && partition.work.length > 0} open={workedOpen} onToggle={() => onToggleWorked(group.key)} />}
 		{partition.settled ? (workedOpen ? <FoldBody style={{ gap: space.xs, paddingBottom: space.xs }}>{renderRows(partition.work, false)}</FoldBody> : null) : renderRows(work)}
 		{showsLive ? <LiveStatusRow turn={group.turn} step={live.step} stepStartedAt={live.stepStartedAt} blocked={blocked} writing={writing} /> : null}
 		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}{roomEnd(roomStyle)}
@@ -1815,11 +1829,13 @@ const TimelineItem = memo(function TimelineItem({
 	const joinedOwn = [above === "bubble" && styles.ownJoinsAbove, below === "bubble" && styles.ownJoinsBelow];
 	if (item.kind === "message") {
 		if (item.role === "user" && item.origin === "human") {
-			if (editor) return <View style={styles.userRow}>{editor}</View>;
-			const delivery = deliveryCopy(item.delivery);
 			// Reports the daemon folded in while the orchestrator was busy are drawn as
 			// the worker rows they are, above what the user typed.
 			const reports = piggybackedUpdates(item);
+			if (item.continuation) return reports.length > 0 ? <><WorkerUpdateRows updates={reports} /><ContinuedMarker /></> : <ContinuedMarker />;
+			if (editor) return <View style={styles.userRow}>{editor}</View>;
+			const delivery = deliveryCopy(item.delivery);
+			const embedded = item.content?.filter((content) => content.type === "resource" && content.name) ?? [];
 			const { body, attachments } = stagedAttachmentParts(humanVisibleText(item.text));
 			if (reports.length > 0 && reactionOf(item)) return <WorkerUpdateRows updates={reports} />;
 			const content = (
@@ -1828,6 +1844,7 @@ const TimelineItem = memo(function TimelineItem({
 					{body ? <SentText style={[styles.userText, tintedText]} text={body} /> : null}
 					{attachments.length > 0 ? <StagedAttachments sessionId={sessionId} paths={attachments} spaced={Boolean(body)} /> : null}
 					{item.files?.length ? <MessageFiles files={item.files} spaced={Boolean(body) || attachments.length > 0} /> : null}
+					{embedded.length > 0 ? <View style={[styles.attachments, Boolean(body) && styles.attachmentsSpaced]}>{embedded.map((file, index) => <StagedAttachment key={index} name={file.name!} tileSize={0} />)}</View> : null}
 					{delivery ? <Text style={styles.delivery}>{delivery}</Text> : null}
 				</>
 			);
@@ -1861,7 +1878,10 @@ const TimelineItem = memo(function TimelineItem({
 		// The note that asks a new orchestrator to open its chat is for the agent only (as on desktop).
 		if (item.role === "user" && item.origin !== "human" && item.clientMessageId?.startsWith("orchestrator-greeting:")) return null;
 		const shared = orchestratorOn ? sharedFrom(item) : null;
-		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+		if (shared) {
+			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+			return item.senderHost ? <HostSenderMessage sender={item.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
+		}
 		if (item.role === "user") {
 			return <OriginMessageView message={item} fallback={<OriginMessage label={item.senderLabel || (item.origin === "automation" ? "Automation" : "Orchestrator")} text={item.text} />} />;
 		}
@@ -1900,7 +1920,10 @@ const TimelineItem = memo(function TimelineItem({
 		// Another agent's message that arrived mid-turn names its sender, as one
 		// between turns does, and is marked steered as the person's own steer is.
 		const shared = orchestratorOn ? sharedFrom(item) : null;
-		if (shared) return <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+		if (shared) {
+			const card = <SharedMessage {...shared} bubble={[styles.userBubble, tintedBubble, { maxWidth: Math.floor(rowEstimate * 0.88) }]} text={[styles.userText, tintedText]} />;
+			return detail.senderHost ? <HostSenderMessage sender={detail.senderHost} body={shared.body} createdAt={item.createdAt} fallback={card} /> : card;
+		}
 		if (isAutomationSteer(detail)) {
 			const sender = detail.senderSessionId?.trim();
 			// AO Cloud's pull request feedback, queued then steered: its event, as it read while queued.
@@ -1959,11 +1982,18 @@ function TurnActions({ turn, reply, onRollback, onFork }: { turn: ConversationTu
 			{copyText ? <CopyResponseButton text={copyText} /> : null}
 			{canFork && onFork ? <TurnForkButton turnId={turn.id} onFork={onFork} compact /> : null}
 			{canRollBack && onRollback ? <TurnRollbackButton turnId={turn.id} onRollback={onRollback} compact /> : null}
+			<TurnAgainButton turnId={turn.id} />
 			{/* The row's height is fixed, so the time stops growing where its line
 			    still fits it; uncapped, the largest text sizes cut it off. */}
 			{time ? <Text style={styles.turnTime} maxFontSizeMultiplier={fontScaleCap.chrome} accessibilityLabel={`Written ${time}`}>{time}</Text> : null}
 		</View>
 	);
+}
+
+/** The same row for a turn that ended with no reply to act on. */
+function TurnAgainRow({ turnId }: { turnId: string }) {
+	const styles = useThemedStyles(makeStyles);
+	return useTurnAgain(turnId) ? <View style={styles.turnActions}><TurnAgainButton turnId={turnId} /></View> : null;
 }
 
 /** The same row under what an orchestrator told the user outside a reply. */
@@ -2870,6 +2900,9 @@ function ChangedFiles({ turn, changed }: { turn: ConversationTurn; changed: Diff
 	</View>;
 }
 
+// Android wraps selectable text past its one line and clips the rest instead of ending it with "…".
+const ONE_LINE_SELECTABLE = Platform.OS !== "android";
+
 /**
  * What was asked, with no way to answer it — for a request whose controls live
  * in the composer. The timeline stays the record; the composer is the surface.
@@ -2880,7 +2913,7 @@ function RequestEcho({ title, detail }: { title: string; detail?: string }) {
 	return <View style={styles.approvalResolved}>
 		<View style={[styles.approvalDot, { backgroundColor: t.amber }]} />
 		<Text style={styles.approvalResolvedLabel}>{title}</Text>
-		{detail ? <Text selectable numberOfLines={1} style={styles.approvalResolvedCommand}>{detail}</Text> : null}
+		{detail ? <Text selectable={ONE_LINE_SELECTABLE} numberOfLines={1} style={styles.approvalResolvedCommand}>{detail}</Text> : null}
 	</View>;
 }
 
@@ -2897,7 +2930,7 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 	if (!pending) return <View style={styles.approvalResolved}>
 		<Feather name={presentation.icon} size={iconSize.xs} color={t.textFaint} />
 		<Text style={styles.approvalResolvedLabel}>{presentation.title}</Text>
-		<Text selectable numberOfLines={1} style={styles.approvalResolvedCommand}>{command}</Text>
+		<Text selectable={ONE_LINE_SELECTABLE} numberOfLines={1} style={styles.approvalResolvedCommand}>{command}</Text>
 	</View>;
 	return <View style={styles.approvalRequest}>
 		<View style={styles.approvalStatus}><View style={styles.approvalDot} /><Text style={styles.approvalStatusText}>{presentation.title}</Text></View>
@@ -2929,11 +2962,15 @@ function ApprovalCard({ activity, busy, onDecide, handledBelow }: { activity: Co
 	</View>;
 }
 
+/** Request ids of the questions whose answer still waits in the queue behind the running turn. */
+const QueuedAnswers = createContext<ReadonlySet<string>>(new Set());
+
 /** An agent's question that is no longer open, with its answer or how it ended (the desktop's ElicitationHistory). */
 function AnsweredRequest({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const styles = useThemedStyles(makeStyles);
-	const said = askedAndAnswered(activity, harness);
-	const accepted = Boolean(givenAnswers(activity));
+	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
+	const said = askedAndAnswered(activity, harness).map((part) => (queued ? { ...part, answered: [] } : part));
+	const accepted = !queued && Boolean(givenAnswers(activity));
 	return <View style={[styles.requestCard, styles.requestCardResolved]}>
 		{said.map(({ key, asked, answered }, index) => <View key={key} style={styles.answeredQuestion}>
 			<ChatMarkdown text={asked} />
@@ -2941,7 +2978,7 @@ function AnsweredRequest({ activity, harness }: { activity: ConversationActivity
 				{label ? <Text style={styles.answerLabel}>{label}</Text> : null}
 				<Text selectable style={[styles.answerText, label ? styles.answerTextLabelled : undefined]}>{text}</Text>
 			</View>)}
-			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerText}>{questionEnding(activity, "Question closed")}</Text> : null}
+			{!answered.length && (accepted || index === said.length - 1) ? <Text style={styles.answerText}>{queued ? "Queued" : questionEnding(activity, "Question closed")}</Text> : null}
 		</View>)}
 	</View>;
 }
