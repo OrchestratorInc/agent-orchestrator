@@ -188,10 +188,16 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 	}
 	defer gate.unlock()
 	if c, err := s.Controller(id); err == nil {
-		if !c.sendMu.TryLock() {
-			return ErrTurnRunning
+		if c.sendMu.TryLock() {
+			defer c.sendMu.Unlock()
+		} else {
+			// A retry of this source rechecks the consent version in its insert transaction.
+			c.retryConsentMu.Lock()
+			defer c.retryConsentMu.Unlock()
+			if c.autoResumeSource != turnID {
+				return ErrTurnRunning
+			}
 		}
-		defer c.sendMu.Unlock()
 	}
 	err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, source.UsageLimit.ResetsAt, true, "")
 	if err == nil {
@@ -532,6 +538,14 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string, arm
 	if source.UsageLimit.ArmVersion != armVersion || source.UsageLimit.RequiresVerification || source.UsageLimit.ResetsAt.After(c.now()) {
 		return domain.ConversationTurn{}, domain.ErrConversationAutoResumeNotDue
 	}
+	c.retryConsentMu.Lock()
+	c.autoResumeSource = turnID
+	c.retryConsentMu.Unlock()
+	defer func() {
+		c.retryConsentMu.Lock()
+		c.autoResumeSource = ""
+		c.retryConsentMu.Unlock()
+	}()
 	return c.retryTurnLocked(ctx, turnID, &armVersion, LimitResolvedAutoResumed)
 }
 

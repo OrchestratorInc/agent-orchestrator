@@ -312,7 +312,9 @@ type Controller struct {
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
-	sendMu sync.Mutex
+	sendMu           sync.Mutex
+	retryConsentMu   sync.Mutex
+	autoResumeSource string
 	// A current-context copy fences dispatch, but Stop cancels it before waiting.
 	forkCancel context.CancelFunc
 	forkDone   chan struct{}
