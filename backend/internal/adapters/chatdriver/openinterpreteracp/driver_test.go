@@ -87,7 +87,7 @@ func TestModelOfAnotherProviderIsRefusedBeforeATurn(t *testing.T) {
 			if (err != nil) != tt.refused {
 				t.Fatalf("validateModel = %v, want refused %v", err, tt.refused)
 			}
-			if _, _, err := launch(t.Context(), cfg); errors.Is(err, ports.ErrChatConfigOptionInvalid) != tt.refused {
+			if _, _, err := launch(t.Context(), cfg); (err != nil) != tt.refused || (err != nil && !errors.Is(err, ports.ErrChatConfigOptionInvalid)) {
 				t.Fatalf("new chat = %v, want refused %v", err, tt.refused)
 			}
 			if tt.refused {
