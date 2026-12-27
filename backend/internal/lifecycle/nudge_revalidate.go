@@ -79,6 +79,7 @@ func sigTagFromClientID(clientMessageID string) (string, bool) {
 // Review-comment nudges are left alone: their Chat delivery is read back by a
 // deterministic id, which already treats a cancelled message as settled.
 func (m *Manager) QueuedNudgeDropped(ctx context.Context, _ domain.SessionID, clientMessageID string) error {
+	m.forgetPreSteerCISnapshot(clientMessageID)
 	key, ok := domain.PRNudgeKeyFromClientID(clientMessageID)
 	if !ok {
 		return nil

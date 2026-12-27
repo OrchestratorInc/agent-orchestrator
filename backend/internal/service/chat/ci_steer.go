@@ -1,0 +1,208 @@
+package chat
+
+import (
+	"context"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+const ciSteerPreamble = "[Automated CI update delivered mid-turn. Do not abandon your current task or override explicit user constraints on unrelated files. Address this CI failure during this turn. If the CI fix is independent of your in-progress edits, commit and push the CI fix as its own clean commit when possible; otherwise verify and push once your edits are consistent.]\n\n"
+
+func isQueuedCINudge(row domain.QueuedTurn) bool {
+	if row.ClientMessageID == "" || row.AuthoredByUser || normalizeOrigin(row.Origin) == domain.MessageOriginHuman {
+		return false
+	}
+	if row.ProviderSwitchJSON != "" {
+		return false
+	}
+	key, ok := domain.PRNudgeKeyFromClientID(row.ClientMessageID)
+	return ok && strings.HasPrefix(key, "ci:")
+}
+
+func allQueuedCINudges(batch []domain.QueuedTurn) bool {
+	if len(batch) == 0 {
+		return false
+	}
+	for _, row := range batch {
+		if !isQueuedCINudge(row) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) SteerQueuedCI(ctx context.Context, id domain.SessionID) (bool, error) {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if record.HibernatedAt != nil {
+		return false, nil
+	}
+	controller, err := s.Controller(id)
+	if err != nil {
+		return false, nil
+	}
+	return controller.SteerQueuedCI(ctx)
+}
+
+func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+
+	if c.handoffActive() || !c.busy() {
+		return false, nil
+	}
+	// agy acp uses overlapping session/prompt steering, which can silently drop mid-turn CI nudges.
+	if c.harness == domain.HarnessAgy {
+		return false, nil
+	}
+	steerer, ok := c.steerer()
+	if !ok {
+		return false, nil
+	}
+	if held, err := c.queueHeld(ctx); err != nil {
+		return false, err
+	} else if held || c.userWaits(ctx) {
+		return false, nil
+	}
+	target, ok := c.awaitAcknowledgedTurn(ctx)
+	if !ok {
+		return false, nil
+	}
+
+	c.dropStaleQueuedAutomation(ctx)
+
+	preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
+	if errors.Is(err, domain.ErrNoQueuedTurn) || len(preview) == 0 {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !allQueuedCINudges(preview) {
+		return false, nil
+	}
+
+	batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	if errors.Is(err, domain.ErrNoQueuedTurn) || len(batch) == 0 {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	turnIDs := queuedBatchIDs(batch)
+	if !allQueuedCINudges(batch) {
+		if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, turnIDs); releaseErr != nil {
+			return false, releaseErr
+		}
+		return false, nil
+	}
+
+	providerMessage, err := c.queuedBatchInput(ctx, batch, nil)
+	if err != nil {
+		if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, turnIDs); releaseErr != nil {
+			return false, errors.Join(err, releaseErr)
+		}
+		return false, err
+	}
+	providerMessage.Text = ciSteerPreamble + providerMessage.Text
+
+	sentAt := c.now()
+	ref, err := steerer.Steer(ctx, target, providerMessage)
+	if err != nil {
+		_, definitive, _ := classifySteerRejection(err)
+		if definitive {
+			if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, turnIDs); releaseErr != nil {
+				return false, errors.Errorf("%w: release refused CI steer batch: %w", ErrSteerDeliveryUncertain, releaseErr)
+			}
+			return false, nil
+		}
+		wrapped := classify(errors.Errorf("steer queued CI turn %s: %w", target, err))
+		if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
+			turnIDs, ErrSteerDeliveryUncertain.Error(), c.now(), false); failErr != nil {
+			c.log.Error("failed to settle uncertain steered CI batch", "error", failErr)
+		}
+		return false, wrapped
+	}
+
+	landed := ref.ProviderTurnID
+	if landed == "" {
+		landed = target
+	}
+	settleCtx := context.WithoutCancel(ctx)
+	if err := c.store.MarkQueuedBatchStarted(settleCtx, c.conversation.ID, turnIDs, c.now()); err != nil {
+		c.log.Error("failed to record steered CI batch acceptance", "error", err)
+	}
+	clientIDs := queuedClientIDs(batch)
+	c.reportDispatched(clientIDs...)
+	c.recordSteeredCITurn(landed, clientIDs)
+
+	providerInput := steerProviderInput{
+		Text:          providerMessage.Text,
+		Content:       providerMessage.Content,
+		SourceTurnIDs: turnIDs,
+		SentAt:        sentAt,
+		Taken:         ref.Taken,
+	}
+	targetTurn, err := c.store.TurnByProviderID(settleCtx, c.conversation.ID, landed)
+	if err == nil && targetTurn.ProviderInputText == "" {
+		err = c.store.RecordProviderInput(settleCtx, targetTurn.ID, providerMessage.Text)
+		providerInput.StoredOnTurn = err == nil
+	}
+	if err != nil {
+		if failErr := c.store.FailQueuedBatch(settleCtx, c.conversation.ID,
+			turnIDs, ErrSteerDeliveryUncertain.Error(), c.now(), true); failErr != nil {
+			c.log.Error("failed to settle steered CI batch with unrecorded provider input", "error", failErr)
+		}
+		return true, errors.Errorf("%w: record steered CI batch provider input: %w", ErrSteerDeliveryUncertain, err)
+	}
+
+	texts := make([]string, 0, len(batch))
+	for _, q := range batch {
+		texts = append(texts, q.Text)
+	}
+	displayMsg := ports.ChatUserMessage{
+		Text:            strings.Join(texts, "\n\n---\n\n"),
+		Origin:          domain.MessageOriginAutomation,
+		ClientMessageID: batch[0].ClientMessageID,
+	}
+	activityID, recordErr := c.recordSteer(settleCtx, landed, displayMsg, providerInput)
+	if recordErr != nil {
+		_ = c.store.FailQueuedBatch(settleCtx, c.conversation.ID,
+			turnIDs, ErrSteerDeliveryUncertain.Error(), c.now(), true)
+		return true, recordErr
+	}
+	if err := c.store.CompleteQueuedBatch(settleCtx, c.conversation.ID, turnIDs, landed, activityID, c.now()); err != nil {
+		_ = c.store.FailQueuedBatch(settleCtx, c.conversation.ID,
+			turnIDs, ErrSteerDeliveryUncertain.Error(), c.now(), true)
+		return true, errors.Errorf("%w: complete steered CI batch: %w", ErrSteerDeliveryUncertain, err)
+	}
+	return true, nil
+}
+
+func (c *Controller) recordSteeredCITurn(providerTurnID string, clientIDs []string) {
+	if providerTurnID == "" || len(clientIDs) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.steeredCITurns == nil {
+		c.steeredCITurns = map[string][]string{}
+	}
+	c.steeredCITurns[providerTurnID] = append(c.steeredCITurns[providerTurnID], clientIDs...)
+}
+
+func (c *Controller) takeSteeredCITurn(providerTurnID string) []string {
+	if providerTurnID == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ids := c.steeredCITurns[providerTurnID]
+	delete(c.steeredCITurns, providerTurnID)
+	return ids
+}

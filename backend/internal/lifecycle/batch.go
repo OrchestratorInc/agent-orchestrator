@@ -38,14 +38,19 @@ type chatQueue interface {
 	HasComposerDraft(id domain.SessionID) bool
 }
 
+type chatCISteerer interface {
+	SteerQueuedCI(ctx context.Context, id domain.SessionID) (bool, error)
+}
+
 // batchState is the PR feedback each session still owes its agent.
 type batchState struct {
 	mu       sync.Mutex
 	sessions map[domain.SessionID]*sessionBatch
 	// window is how long a session's flush waits after a PR check, so PRs
 	// checked in the same pass go together. Zero flushes inline (tests).
-	window time.Duration
-	chat   chatQueue
+	window        time.Duration
+	ciSteerWindow time.Duration
+	chat          chatQueue
 }
 
 type sessionBatch struct {
@@ -78,6 +83,18 @@ func (m *Manager) SetBatchWindow(d time.Duration) {
 	m.batch.window = d
 }
 
+func (m *Manager) SetCISteerWindow(d time.Duration) {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	m.batch.ciSteerWindow = d
+}
+
+func (m *Manager) batchChat() chatQueue {
+	m.batch.mu.Lock()
+	defer m.batch.mu.Unlock()
+	return m.batch.chat
+}
+
 // queueFeedback replaces prURL's items in id's batch with nudges (none removes
 // the PR) and schedules the session's flush. Inline, the flush's error is the
 // caller's.
@@ -101,11 +118,31 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 		sb.prs = append(sb.prs, prBatch{url: prURL, ident: ident, nudges: nudges})
 	}
 	window := m.batch.window
+	ciWindow := m.batch.ciSteerWindow
+	hasCI, hasUrgent := false, false
+	for _, pr := range sb.prs {
+		for _, n := range pr.nudges {
+			if strings.HasPrefix(n.key, "ci:") {
+				hasCI = true
+			}
+			if n.urgent {
+				hasUrgent = true
+			}
+		}
+	}
 	m.batch.mu.Unlock()
 	if window <= 0 {
 		return m.flushFeedback(ctx, id)
 	}
-	m.scheduleFlush(id, window)
+	delay := window
+	if ciWindow > window && hasCI && !hasUrgent {
+		if rec, ok, err := m.store.GetSession(ctx, id); err == nil && ok &&
+			rec.Activity.State == domain.ActivityActive &&
+			domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			delay = ciWindow
+		}
+	}
+	m.scheduleFlush(id, delay)
 	return nil
 }
 
@@ -274,13 +311,20 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 		return false
 	}
 	refused := false
+	var ciTracked []steeredCICandidate
 	for _, pr := range conflictPRsFirst(prs, due) {
 		for _, n := range conflictsFirst(pr.nudges) {
 			msg := n.msg
 			if n.urgent && due[n.key] && others(n.key) {
 				msg = conflictFirst + "\n\n" + n.msg
 			}
-			outcome, err := m.sendOnce(parkedCtx, id, pr.url, n.key, n.sig, msg, n.maxAttempts, false, n.fb)
+			sendCtx := parkedCtx
+			var ciClientID string
+			if due[n.key] && strings.HasPrefix(n.key, "ci:") {
+				ciClientID = sendOnceNudgeClientID(n.key, n.sig)
+				sendCtx = ports.WithClientMessageID(parkedCtx, ciClientID)
+			}
+			outcome, err := m.sendOnce(sendCtx, id, pr.url, n.key, n.sig, msg, n.maxAttempts, false, n.fb)
 			if err != nil {
 				m.forget(id, prs, sent, true, conflict)
 				m.retryLater(id)
@@ -290,6 +334,15 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 				sent[n.key] = n.sig
 				// Only a conflict that went out now may reach a waiting agent.
 				conflict = conflict || (n.urgent && due[n.key])
+				if ciClientID != "" {
+					ciTracked = append(ciTracked, steeredCICandidate{
+						clientID: ciClientID,
+						prURL:    pr.url,
+						key:      n.key,
+						sig:      n.sig,
+						msg:      msg,
+					})
+				}
 			} else {
 				refused = true
 			}
@@ -297,6 +350,9 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	}
 	if err := m.DeliverReviewDoneNotices(parkedCtx, id); err != nil {
 		slog.Default().WarnContext(ctx, "lifecycle: deliver review done notices", "session", id, "err", err)
+	}
+	if len(ciTracked) > 0 {
+		m.recordPreSteerCISnapshots(ctx, rec, ciTracked)
 	}
 	// A conflict goes even while the user types or the agent waits on them.
 	hold := !conflict && (chat.HasComposerDraft(id) || rec.Activity.State.NeedsInput())
@@ -306,6 +362,16 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	}
 	if !release || hold {
 		return nil
+	}
+	if !conflict && rec.Activity.State == domain.ActivityActive {
+		if steerer, ok := chat.(chatCISteerer); ok {
+			steered, steerErr := steerer.SteerQueuedCI(ctx, id)
+			if steerErr != nil {
+				slog.Default().WarnContext(ctx, "lifecycle: steer queued CI feedback failed; falling back to queue", "session", id, "err", steerErr)
+			} else if steered {
+				return nil
+			}
+		}
 	}
 	if err := chat.ReleaseQueued(ctx, id); err != nil {
 		m.forget(id, nil, nil, true, conflict) // keep the release owed for the next flush
