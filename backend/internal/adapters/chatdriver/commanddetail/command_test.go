@@ -1,6 +1,9 @@
 package commanddetail
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
 
 func TestUnwrapShell(t *testing.T) {
 	tests := []struct {
@@ -42,4 +45,19 @@ func TestUnwrapShell(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUnwrapShellInParallel(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 5000 {
+				if got := UnwrapShell(`bash -lc "echo it\\'s"`); got != `echo it\'s` {
+					t.Errorf("UnwrapShell = %q", got)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

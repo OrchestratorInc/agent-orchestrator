@@ -51,7 +51,7 @@ func quotedWord(text string) (string, bool) {
 			}
 		}
 	}
-	fields, err := expand.Fields(nil, words[0])
+	fields, err := expand.Fields(&expand.Config{}, words[0])
 	if err != nil || len(fields) != 1 {
 		return "", false
 	}
