@@ -5,7 +5,8 @@ import { clientForHost } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import type { WorkspaceSession } from "../types/workspace";
-import { useHostConnection } from "./useHostConnection";
+
+const RETRY_MS = 10_000;
 
 function useSeen(): boolean {
 	const mainViewVisible = useMainViewVisible();
@@ -29,16 +30,23 @@ function useSeen(): boolean {
 // Marks the shown reply read on its machine, which clears it on the phone.
 export function useReportSessionRead(session: WorkspaceSession | undefined, hostId?: string): void {
 	const seen = useSeen();
-	const { baseUrl } = useHostConnection(hostId as HostId | undefined);
 	const sent = useRef<string | null>(null);
+	const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const [retry, setRetry] = useState(0);
 	const id = session?.id;
 	const replyAt = session && !session.cloud && session.unread === true ? session.replyAt : undefined;
+	useEffect(() => () => clearTimeout(retryTimer.current), []);
 	useEffect(() => {
 		if (!seen || !id || !replyAt) return;
 		const key = `${hostId ?? ""}\n${id}\n${replyAt}`;
 		if (sent.current === key) return;
 		sent.current = key;
-		const retryLater = () => { if (sent.current === key) sent.current = null; };
+		const retryLater = () => {
+			if (sent.current !== key) return;
+			sent.current = null;
+			clearTimeout(retryTimer.current);
+			retryTimer.current = setTimeout(() => setRetry((count) => count + 1), RETRY_MS);
+		};
 		try {
 			const client = hostId ? clientForHost(hostId as HostId) : apiClient;
 			void client
@@ -47,5 +55,5 @@ export function useReportSessionRead(session: WorkspaceSession | undefined, host
 		} catch {
 			retryLater();
 		}
-	}, [baseUrl, hostId, id, replyAt, seen]);
+	}, [hostId, id, replyAt, retry, seen]);
 }

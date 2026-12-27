@@ -24,7 +24,7 @@ const { localPost, remotePost, bridge } = vi.hoisted(() => {
 });
 
 vi.mock("../lib/api-client", () => ({ apiClient: { POST: localPost } }));
-vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ POST: remotePost }), connectedHost: () => undefined, subscribeConnectedHosts: () => () => undefined }));
+vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ POST: remotePost }) }));
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		attention: {
@@ -135,5 +135,25 @@ describe("useReportSessionRead", () => {
 		act(() => bridge.set(true));
 		await settle();
 		expect(localPost).toHaveBeenCalledTimes(3);
+	});
+
+	it("tries a failed report again while the person keeps looking, until it is taken", async () => {
+		vi.useFakeTimers();
+		try {
+			remotePost
+				.mockImplementationOnce(() => { throw new Error("not connected"); })
+				.mockRejectedValueOnce(new Error("offline"));
+			renderHook(() => useReportSessionRead(unread(), "host-2"));
+			await settle();
+			expect(remotePost).toHaveBeenCalledTimes(1);
+			await act(() => vi.advanceTimersByTimeAsync(10_000));
+			expect(remotePost).toHaveBeenCalledTimes(2);
+			await act(() => vi.advanceTimersByTimeAsync(10_000));
+			expect(remotePost).toHaveBeenCalledTimes(3);
+			await act(() => vi.advanceTimersByTimeAsync(60_000));
+			expect(remotePost).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
