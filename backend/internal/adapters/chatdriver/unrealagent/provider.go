@@ -152,11 +152,6 @@ func runProvider(ctx context.Context, cfg providerConfig, input io.Reader, outpu
 	if runtime.failedTurn() != "" {
 		runtime.signalFailure()
 	}
-	defer func() {
-		if turnID := runtime.failedTurn(); turnID != "" {
-			_ = runtime.completeTurn(turnID, domain.TurnStateFailed)
-		}
-	}()
 	defer runtime.stopCoordinator()
 	if err := journal.writeControl(frame{Version: protocolVersion, Type: "ready"}); err != nil {
 		return err
@@ -317,7 +312,7 @@ func (runtime *providerRuntime) stopTurn(active string, state domain.TurnState, 
 	}
 	select {
 	case err := <-done:
-		if err != nil && !errors.Is(err, context.Canceled) {
+		if err != nil && (runtime.ctx.Err() != nil || !errors.Is(err, context.Canceled)) {
 			// The provider loop is the owner of coordinator failures. Preserve a
 			// failure observed while interrupt waits so the loop can project the
 			// terminal error and clear the active turn instead of being stranded.

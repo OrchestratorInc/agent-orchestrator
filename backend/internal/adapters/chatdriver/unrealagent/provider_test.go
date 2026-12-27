@@ -320,13 +320,21 @@ func TestProviderSettlesFailedTurnAfterRestart(t *testing.T) {
 	if err := stopped.writeActiveTurn(); err != nil {
 		t.Fatal(err)
 	}
+	client := &fakeProviderClient{request: make(chan llm.Request, 1)}
+	stopping, stopNow := context.WithCancel(t.Context())
+	defer stopNow()
+	stopWhenReady := writerFunc(func(value []byte) (int, error) { stopNow(); return len(value), nil })
+	idleInput, _ := io.Pipe()
+	_ = runProvider(stopping, cfg, idleInput, stopWhenReady, client, "test-model")
+	if active, err := stopped.readActiveTurn(); err != nil || !active.Failed {
+		t.Fatalf("turn after a shutdown = (%+v, %v), want it kept as failed until its commands are stopped", active, err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	stop := context.AfterFunc(ctx, func() { _ = outputReader.Close(); _ = inputWriter.Close() })
 	defer stop()
-	client := &fakeProviderClient{request: make(chan llm.Request, 1)}
 	done := make(chan error, 1)
 	go func() { done <- runProvider(ctx, cfg, inputReader, outputWriter, client, "test-model") }()
 	decoder := json.NewDecoder(outputReader)
