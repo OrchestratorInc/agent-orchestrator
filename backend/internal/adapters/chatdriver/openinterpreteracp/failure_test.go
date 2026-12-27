@@ -130,6 +130,9 @@ func TestPromptFailureWaitsForTheCurrentTurn(t *testing.T) {
 				if (got != nil) != (turn == failed) {
 					t.Fatalf("turn %d failure = %v", i, got)
 				}
+				if settled := homes.settledTurn("thread-1"); settled != fmt.Sprintf("turn-%d", i) {
+					t.Fatalf("turn %d was settled from %q", i, settled)
+				}
 			}
 		})
 	}
