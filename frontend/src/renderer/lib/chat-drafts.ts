@@ -96,7 +96,22 @@ export interface ChatDraftRetainedAttachment {
 
 export type ChatDraftDeliveryState = "dispatching" | "accepted";
 
+export interface CloudSwitchTarget {
+	harness: string;
+	model?: string;
+	effort?: string;
+	mode?: "read-only" | "standard" | "trusted";
+	transitionId?: string;
+}
+
+export interface CloudSwitchReceipt {
+	target: CloudSwitchTarget;
+	recovered: boolean;
+	bind: (transitionId: string) => boolean;
+}
+
 export interface ChatComposerDelivery {
+	cloudSwitch?: CloudSwitchTarget;
 	resetContext?: boolean;
 	/** Absent on legacy frozen receipts, which must keep their original prompt. */
 	fileReferenceFormat?: "quoted-v1";
@@ -209,6 +224,7 @@ export type DraftDeliveryResult<Mutation> =
 	| { ok: false; recovered: boolean; draft: ChatSessionDraft; mutation?: Mutation };
 
 export interface PrepareChatComposerDeliveryInput {
+	cloudSwitch?: CloudSwitchTarget;
 	resetContext?: boolean;
 	nativeImages?: boolean;
 	optimistic?: boolean;
@@ -843,6 +859,12 @@ function isDeliveryState(value: unknown): value is ChatDraftDeliveryState {
 function isComposerDelivery(value: unknown): value is ChatComposerDelivery {
 	if (!value || typeof value !== "object") return false;
 	const delivery = value as Partial<ChatComposerDelivery>;
+	const target = delivery.cloudSwitch;
+	if (target !== undefined && (!target || typeof target.harness !== "string" || !target.harness ||
+		(target.model !== undefined && typeof target.model !== "string") ||
+		(target.effort !== undefined && typeof target.effort !== "string") ||
+		(target.mode !== undefined && !["read-only", "standard", "trusted"].includes(target.mode)) ||
+		(target.transitionId !== undefined && typeof target.transitionId !== "string"))) return false;
 	return (
 		(delivery.resetContext === undefined || typeof delivery.resetContext === "boolean") &&
 		(delivery.kind === "send" || delivery.kind === "steer") &&
@@ -1177,6 +1199,7 @@ export function prepareChatComposerDelivery(
 	// shortcut: excerpt sends stay locked, enable optimism when refused references can be edited separately.
 	const optimistic = input.optimistic && excerpts.length === 0 && fileReferences.length === 0;
 	const mutation: ChatComposerDelivery = {
+		...(input.cloudSwitch ? { cloudSwitch: input.cloudSwitch } : {}),
 		...(input.resetContext ? { resetContext: true } : {}),
 		fileReferenceFormat: "quoted-v1",
 		...(input.nativeImages === undefined ? {} : { nativeImages: input.nativeImages }),
@@ -1207,6 +1230,16 @@ export function prepareChatComposerDelivery(
 	return result.ok
 		? { ok: true, recovered: false, draft: result.draft, mutation }
 		: { ok: false, recovered: false, draft: loaded.draft };
+}
+
+export function bindChatSwitchTransition(scope: ChatDraftScope, clientMessageId: string, transitionId: string): boolean {
+	const storage = rendererStorage();
+	const loaded = loadChatSessionDraft(scope, storage);
+	const delivery = loaded.draft.composer.delivery;
+	if (!loaded.ok || delivery?.clientMessageId !== clientMessageId || delivery.state !== "dispatching" ||
+		!delivery.cloudSwitch || delivery.cloudSwitch.transitionId) return false;
+	delivery.cloudSwitch.transitionId = transitionId;
+	return persistDraftProven(loaded.draft, storage).ok;
 }
 
 /** Persist the daemon's acceptance before attempting to remove the draft. */

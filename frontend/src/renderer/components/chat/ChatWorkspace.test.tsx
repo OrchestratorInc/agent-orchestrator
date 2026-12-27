@@ -3058,6 +3058,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(onSend.mock.calls[0]?.[3]).toEqual(onSteer.mock.calls[0]?.[5]);
 	});
 
+	it("retries a switched draft with its original transition after restart and restores it on conflict", async () => {
+		const snapshot = { ...idleSnapshot(chatFixtureEmpty), sessionId: "switch-recovery" };
+		const pick = { harness: "codex", model: "gpt-6.3-astra", effort: "high" };
+		const agentSwitch = { projectId: "p", cloudOrgId: "org", pending: pick, onPendingChange: vi.fn() };
+		const onSend = vi.fn().mockImplementationOnce(async (...args) => {
+			expect(args[8].bind("first-switch")).toBe(true);
+			throw new Error("interrupted");
+		}).mockRejectedValue({ code: "AGENT_SWITCH_CHANGED", message: "Check the agent and send again." });
+		const mount = (pending?: typeof pick) => render(
+			<QueryClientProvider client={new QueryClient()}>
+				<ChatWorkspace snapshot={snapshot} onSend={onSend} agentSwitch={{ ...agentSwitch, pending }} parkUnsentSends={false} />
+			</QueryClientProvider>,
+		);
+		const first = mount(pick);
+		await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Run checks");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(readChatSessionDraft(snapshot.sessionId).composer.delivery?.cloudSwitch).toEqual({ ...pick, transitionId: "first-switch" }));
+		await screen.findByRole("button", { name: "Retry message safely" });
+		first.unmount();
+		mount();
+		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+		expect(onSend.mock.calls[1][2]).toBe(onSend.mock.calls[0][2]);
+		expect(onSend.mock.calls[1][8]).toMatchObject({ recovered: true, target: { ...pick, transitionId: "first-switch" } });
+		await waitFor(() => expect(readChatSessionDraft(snapshot.sessionId).composer.delivery).toBeUndefined());
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveTextContent("Run checks");
+	});
+
 	it("keeps guidance separate from a pending Cloud switch even when Steer is the default", async () => {
 		const onSteer = vi.fn().mockResolvedValue({ status: "not-accepted", reason: "chat.draft.steerTurnEnded", code: "TURN_FINISHED" });
 		const onSend = vi.fn().mockResolvedValue(undefined);

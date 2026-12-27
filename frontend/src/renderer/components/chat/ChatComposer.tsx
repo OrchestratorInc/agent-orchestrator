@@ -169,6 +169,8 @@ import {
 	writeChatComposerResetContext,
 	type ChatDraftMutationToken,
 	type ChatComposerDelivery,
+	type CloudSwitchReceipt,
+	bindChatSwitchTransition,
 	type ChatDraftScope,
 	type ChatDraftAttachment,
 	type ChatDraftExcerptReference,
@@ -633,6 +635,7 @@ export const ChatComposer = memo(function ChatComposer({
 		/** The people and teams the message mentions. */
 		mentions?: ComposerMention[],
 		resetContext?: boolean,
+		switchReceipt?: CloudSwitchReceipt,
 	) => void | Promise<unknown>;
 	/** People and teams in the `@` menu; absent, `@` offers files only. */
 	mentions?: ComposerMentionSource;
@@ -762,7 +765,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onContinue?: () => Promise<unknown> | void;
 	/** A turn is actually running, so there is something to steer into. */
 	canSteer?: boolean;
-	pendingCloudSwitch?: boolean;
+	pendingCloudSwitch?: ChatComposerDelivery["cloudSwitch"];
 	/** A send mutation is in flight for this session. */
 	sendPending?: boolean;
 	steerPending?: boolean;
@@ -3527,6 +3530,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 		}
 		const prepared = prepareChatComposerDelivery(draftScope, {
+			cloudSwitch: !shouldSteer && !/^\/btw(?:\s|$)/i.test(body) ? pendingCloudSwitch : undefined,
 			resetContext: sendResetContext,
 			kind: recoveringDelivery?.kind ?? (shouldSteer ? "steer" : "send"),
 			optimistic: !shouldSteer || Boolean(steerOutcomes),
@@ -3561,7 +3565,12 @@ export const ChatComposer = memo(function ChatComposer({
 		preparedSend.current = undefined;
 		setPreparingSend(false);
 		setResetContext(Boolean(prepared.draft.composer.resetContext));
-		const send: typeof onSend = delivery.resetContext
+		const send: typeof onSend = delivery.cloudSwitch
+			? (...args) => onSend(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], delivery.resetContext, {
+				target: delivery.cloudSwitch!, recovered: prepared.recovered,
+				bind: (id) => bindChatSwitchTransition(draftScope, delivery.clientMessageId, id),
+			})
+			: delivery.resetContext
 			? (...args) => onSend(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], true)
 			: onSend;
 		// The saved delivery carries its comments' text and ids: a retry, even
@@ -3674,10 +3683,9 @@ export const ChatComposer = memo(function ChatComposer({
 		} catch (error) {
 			flushPendingDraftPersist();
 			flushPendingDraftsForScope(draftScopeKey);
-			// Refusal of a retry says nothing about a previous attempt whose response
-			// was lost. Only an initial, definitively unaccepted send can be edited.
-			const refused = delivery.kind === "send" && !prepared.recovered &&
-				DEFINITIVE_SEND_REJECTIONS.has(apiErrorCode(error) ?? "");
+			const code = apiErrorCode(error);
+			const refused = delivery.kind === "send" && ((!prepared.recovered && DEFINITIVE_SEND_REJECTIONS.has(code ?? "")) ||
+				(delivery.cloudSwitch && (code === "AGENT_SWITCH_CHANGED" || (!delivery.cloudSwitch.transitionId && code === AGENT_SWITCH_FAILED))));
 			// An unanswered send moves to the unsent strip instead of back into the box,
 			// by the same rule the park uses; anything it would refuse (excerpts, file
 			// references, a taken slot) keeps the restore and notice below.
@@ -3710,7 +3718,6 @@ export const ChatComposer = memo(function ChatComposer({
 				setDeliveryRecoveryNotice(null);
 				setTextDraftPersistenceError(cleared.ok ? null : "chat.draft.saveFailed");
 				// A failed agent switch is reported in its own strip above the box.
-				const code = apiErrorCode(error);
 				setSendError(code === AGENT_SWITCH_FAILED ? null : {
 					message: code === "CHAT_OPEN_ELSEWHERE" ? "chat.draft.openElsewhere" : apiErrorMessage(error),
 					code: sendRejectionCode(code),

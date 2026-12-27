@@ -56,7 +56,7 @@ import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { cloudSessionScriptsEnded, groupScriptRuns, parseScriptStepPayload, SCRIPT_STEP_EVENT, type ScriptRun } from "../../lib/cloud-script-runs";
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
-import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import type { ChatDraftExcerptReference, CloudSwitchReceipt, CloudSwitchTarget } from "../../lib/chat-drafts";
 import { CLOUD_ARTIFACT_CHANGED_EVENT } from "../../hooks/useArtifactFileChanges";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, OrchestratorMessageDetail, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
@@ -2398,6 +2398,8 @@ function cloudSkillsFailureReason(error: unknown): string {
 	if (isWorkerBusy(error)) return appI18n.t("chat.composer.skillsWorkerBusy");
 	return describeCloudError(error, appI18n.t, appI18n.t("chat.composer.skillsUnreachable")).summary;
 }
+type ConfirmedSwitch = CloudSwitchTarget & { transitionId: string };
+
 class CloudAgentChanged extends Error {}
 const MODELS_FAILED_RETRIES = 6;
 // The worker says it is still setting up the coding agent or its Chat adapter
@@ -3148,7 +3150,7 @@ export function CloudSessionChatSurface({
 		// `sessionId` and `orgId` name the session the send went to: this surface
 		// outlives it, and a send that first restored an archived session can run
 		// after another session was opened here.
-		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: PendingAgentSwitch; continuation?: boolean; sessionId: string; orgId?: string }) => {
+		mutationFn: async ({ text, attachmentIds, clientMessageId, display, mentions, afterSwitch, continuation, sessionId, orgId }: { text: string; attachmentIds?: string[]; clientMessageId?: string; display?: { text: string; content: ConversationContentSummary[] }; mentions?: ComposerMention[]; afterSwitch?: ConfirmedSwitch; continuation?: boolean; sessionId: string; orgId?: string }) => {
 			if (!cloud || !orgId) throw new Error("Cloud session context is unavailable.");
 			// The picks, mode and composer lease below are the shown session's. A
 			// message to a session no longer shown goes without them, and its worker
@@ -3158,7 +3160,7 @@ export function CloudSessionChatSurface({
 			// starts on the model and effort the switch named: the old agent's
 			// picks are not its.
 			const selectedSettings: CloudTurnSettings = afterSwitch
-				? { model: afterSwitch.model, reasoningEffort: switchEffort(afterSwitch) }
+				? { model: afterSwitch.model, reasoningEffort: afterSwitch.effort }
 				: shown && settingsRef.current.key === settingsKey ? settingsRef.current.settings : {};
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
@@ -3167,11 +3169,12 @@ export function CloudSessionChatSurface({
 				? selectedSettings.approvalMode : undefined;
 			const turnModel = cloudCatalogModel(listedModels, selectedSettings.model ?? pendingModel) ?? listedModels.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
+			const mode = afterSwitch ? afterSwitch.mode : !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
 				? "read-only" : cloud.permissionMode;
 			const composerEpoch = shown ? leaseRef.current.epoch : undefined;
 			const request = {
 				text,
+				...(afterSwitch ? { expectedAgentSwitch: { transitionId: afterSwitch.transitionId, harness: afterSwitch.harness } } : {}),
 				...(attachmentIds?.length ? { attachmentIds } : {}),
 				...(selectedSettings.model ? { model: selectedSettings.model } : {}),
 				...(selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
@@ -3204,6 +3207,10 @@ export function CloudSessionChatSurface({
 					return await post(request);
 				}
 			} catch (error) {
+				if (afterSwitch && error instanceof CloudCpError) {
+					if (error.code === "AGENT_SWITCH_CHANGED") void refreshCloudSessionLifecycle(queryClient);
+					if (error.status === 400 && error.code === "invalid_request") throw new AoError("validation_error", apiErrorMessage(error));
+				}
 				throw mentionRefusedError(error, Boolean(mentions?.length));
 			}
 		},
@@ -3411,12 +3418,13 @@ export function CloudSessionChatSurface({
 	useEffect(() => {
 		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchError]);
-	const startPickedSwitch = async (pick: PendingAgentSwitch, clientMessageId?: string) => {
+	const startPickedSwitch = async (pick: PendingAgentSwitch, clientMessageId?: string, receipt?: CloudSwitchReceipt) => {
 		const requested = { pick, sourceHarness: session.provider, sourceModel: shownSettings.model };
 		try {
 			if (!cloud || pick !== pendingSwitch || unavailableTarget) throw new Error(appI18n.t("agentSwitch.switchFailed"));
 			const response = await cloudSwitch.start(pick);
 			const transitionId = response?.transition?.id;
+			if (!transitionId || (receipt && !receipt.bind(transitionId))) throw new Error(appI18n.t("agentSwitch.switchFailed"));
 			if (clientMessageId) settleSend(cloud.orgId, session.id, clientMessageId, { agentSwitch: { ...requested, transitionId } });
 			await cloudSwitch.finished(pick.harness, transitionId);
 			const targetKey = `cloud-chat-settings:${cloud.orgId}:${session.id}:${pick.harness}`;
@@ -3428,6 +3436,7 @@ export function CloudSessionChatSurface({
 			setSelected(target);
 			if (clientMessageId) settleSend(cloud.orgId, session.id, clientMessageId, { agentSwitch: { ...requested, transitionId, confirmed: true, awaitingProvider: true } });
 			void refreshCloudSessionLifecycle(queryClient);
+			return transitionId;
 		} finally {
 			setChoice((current) => current === choice ? undefined : current);
 		}
@@ -4579,10 +4588,14 @@ export function CloudSessionChatSurface({
 			messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES}
 			onStageAttachments={stageAttachments}
 			cloudAttachments={stageAttachments ? cloudAttachments : undefined}
-			onSend={async (text, _attachments, sendId, excerpts, fileReferences, displayText, mentions) => {
+			onSend={async (text, _attachments, sendId, excerpts, fileReferences, displayText, mentions, _resetContext, receipt) => {
 				const clientMessageId = sendId ?? crypto.randomUUID();
 				const guard = deliveryGuard.current;
-				const changed = guard.settingsKey !== settingsKey || guard.pendingSwitch !== pendingSwitch;
+				const target = receipt?.target;
+				const recovery = receipt?.recovered;
+				const changed = guard.settingsKey !== settingsKey || guard.pendingSwitch !== pendingSwitch ||
+					(target && (recovery ? !target.transitionId : !pendingSwitch || pendingSwitch.harness !== target.harness ||
+						pendingSwitch.model !== target.model || switchEffort(pendingSwitch) !== target.effort));
 				const anotherSwitch = guard.switchingSend && guard.switchingSend.clientMessageId !== clientMessageId;
 				if (changed || anotherSwitch || guard.deliveryProblem) {
 					settleSend(cloud?.orgId, session.id, clientMessageId);
@@ -4626,7 +4639,7 @@ export function CloudSessionChatSurface({
 				const sentText = message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText;
 				showSend({
 					clientMessageId, kind: "message",
-					...(pendingSwitch ? { agentSwitch: { pick: pendingSwitch, sourceHarness: session.provider, sourceModel: shownSettings.model } } : {}),
+					...(!recovery && pendingSwitch ? { agentSwitch: { pick: pendingSwitch, sourceHarness: session.provider, sourceModel: shownSettings.model } } : {}),
 					payload: {
 						...cloudMessageBody(sentText, content.length ? { text: message.displayText, content } : undefined),
 						...(message.attachmentIds.length ? { attachments: sentCloudAttachments(displayText ?? text, message.attachmentIds) } : {}),
@@ -4637,7 +4650,7 @@ export function CloudSessionChatSurface({
 					settleSend(retryTarget.orgId, retryTarget.sessionId, clientMessageId, { unanswered: true });
 					throw error;
 				};
-				const sendMessage = (afterSwitch?: PendingAgentSwitch) => {
+				const sendMessage = (afterSwitch?: ConfirmedSwitch) => {
 					if (isOrchestratorSession(session)) {
 						useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(session.workspaceId, session.hostId), Date.now(), { ensureListed: cloud?.orchestratorV2 === true });
 					}
@@ -4655,6 +4668,7 @@ export function CloudSessionChatSurface({
 				// A new message replaces an earlier switch's failure.
 				setSwitchError(undefined);
 				const deliver = () => {
+					if (recovery && target?.transitionId) return sendMessage({ ...target, transitionId: target.transitionId });
 					if (!chosenSwitch) {
 						return sendMessage().then((sent) => {
 							const gate = retryGate.current;
@@ -4662,8 +4676,8 @@ export function CloudSessionChatSurface({
 							return sent;
 						});
 					}
-					return startPickedSwitch(chosenSwitch, clientMessageId).then(
-						() => sendMessage(chosenSwitch),
+					return startPickedSwitch(chosenSwitch, clientMessageId, receipt).then(
+						(transitionId) => sendMessage({ ...(target ?? { harness: chosenSwitch.harness, model: chosenSwitch.model, effort: switchEffort(chosenSwitch), mode: cloud?.permissionMode }), transitionId }),
 						(error: unknown) => {
 							setSwitchError(error);
 							throw Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });

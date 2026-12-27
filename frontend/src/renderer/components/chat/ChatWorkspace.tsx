@@ -116,6 +116,7 @@ import {
 	type ChatDraftQueuedEdit,
 	type ChatDraftAttachment,
 	type ChatDraftExcerptReference,
+	type CloudSwitchReceipt,
 	type ChatDraftRetainedAttachment,
 	type DraftClearResult,
 	type ChatDraftInlineEdit,
@@ -270,7 +271,7 @@ import { ChatLinkProvider, ChatSubagentLinks } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
-import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import { switchEffort, type AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
 import { ComposerChipSourcesContext, type ComposerChipSources } from "./ComposerChip";
@@ -635,6 +636,7 @@ export interface ChatWorkspaceProps {
 		/** The people and teams the message mentions. */
 		mentions?: ComposerMention[],
 		resetContext?: boolean,
+		switchReceipt?: CloudSwitchReceipt,
 	) => void | Promise<unknown>;
 	/** People and teams in the composer's @ menu (a shared Cloud session). */
 	composerMentions?: ComposerMentionSource;
@@ -1920,6 +1922,7 @@ function ChatWorkspaceContent({
 			mentions?: ComposerMention[],
 			resetContext?: boolean,
 			plain?: boolean,
+			switchReceipt?: CloudSwitchReceipt,
 		) => {
 			if (capturedQueueEdit) {
 				if (!onEditQueuedTurn) {
@@ -1982,7 +1985,9 @@ function ChatWorkspaceContent({
 			const openQuestion = openQuestionRequestId();
 			try {
 				// A refused send throws past the count.
-				sent = resetContext
+				sent = switchReceipt
+					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, resetContext, switchReceipt)
+					: resetContext
 					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, true)
 					: await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions);
 			} catch (error) {
@@ -2013,7 +2018,8 @@ function ChatWorkspaceContent({
 			displayText?: string,
 			mentions?: ComposerMention[],
 			resetContext?: boolean,
-		) => sendWithRoute(queueEdit, text, attachments, clientMessageId, retainedContent, excerpts, fileReferences, displayText, mentions, resetContext),
+			switchReceipt?: CloudSwitchReceipt,
+		) => sendWithRoute(queueEdit, text, attachments, clientMessageId, retainedContent, excerpts, fileReferences, displayText, mentions, resetContext, false, switchReceipt),
 		[queueEdit, sendWithRoute],
 	);
 	const stableInterrupt = useStableCallback(onInterrupt);
@@ -2077,7 +2083,10 @@ function ChatWorkspaceContent({
 	const steerEchoTarget = useStableCallback(() =>
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
-	const pendingCloudSwitch = Boolean(agentSwitch?.cloudOrgId && agentSwitch.pending);
+	const pendingPick = agentSwitch?.cloudOrgId ? agentSwitch.pending : undefined;
+	const pendingCloudSwitch = useMemo(() => pendingPick && ({
+		harness: pendingPick.harness, model: pendingPick.model, effort: switchEffort(pendingPick), mode: session?.cloud?.permissionMode,
+	}), [pendingPick, session?.cloud?.permissionMode]);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
 	const steer = useCallback(
 		async (

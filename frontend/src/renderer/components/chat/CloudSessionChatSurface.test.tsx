@@ -337,8 +337,35 @@ describe("CloudSessionChatSurface", () => {
 			act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code" }));
 			await act(async () => { await chat().onSend("Continue"); });
 			expect(cloudMocks.startInterfaceTransition.mock.calls[0][2]).toStrictEqual({ targetMode: "chat", policy: "drain", targetHarness: "claude-code" });
-			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toStrictEqual({ text: "Continue" });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toStrictEqual({ text: "Continue", expectedAgentSwitch: { transitionId: transition.id, harness: "claude-code" } });
 			expect(JSON.parse(localStorage.getItem(key)!)).toEqual({});
+		});
+
+		it("keeps a recovered send tied to its first switch and never starts another one", async () => {
+			renderSurface();
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			const target = { harness: "claude-code", model: claudeModel, effort: "high", transitionId: transition.id };
+			const retry = () => chat().onSend("Continue", undefined, "original", undefined, undefined, undefined, undefined, undefined, { target, recovered: true });
+			cloudMocks.sendSessionMessage.mockRejectedValueOnce(new CloudCpError("Switch changed", { status: 409, code: "AGENT_SWITCH_CHANGED" }));
+			await act(async () => { await expect(retry()).rejects.toMatchObject({ code: "AGENT_SWITCH_CHANGED" }); });
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledWith("org-1", session.id, {
+				text: "Continue", model: claudeModel, reasoningEffort: "high", expectedAgentSwitch: { transitionId: transition.id, harness: "claude-code" },
+			}, { idempotencyKey: "original" });
+			target.transitionId = "";
+			await act(async () => { await expect(retry()).rejects.toMatchObject({ code: "AGENT_SWITCH_FAILED" }); });
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
+			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+		});
+
+		it("does not resend without the switch guard to an older server", async () => {
+			renderSurface();
+			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
+			act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code", model: claudeModel }));
+			cloudMocks.sendSessionMessage.mockRejectedValueOnce(new CloudCpError("Unknown field", { status: 400, code: "invalid_request" }));
+			await act(async () => { await expect(chat().onSend("Continue")).rejects.toMatchObject({ code: "validation_error" }); });
+			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(1);
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].expectedAgentSwitch).toEqual({ transitionId: transition.id, harness: "claude-code" });
 		});
 
 		it("adopts a later native change once the worker has confirmed the switch choice", async () => {
@@ -671,7 +698,7 @@ describe("CloudSessionChatSurface", () => {
 				await act(async () => { await chat().onSend("Continue", undefined, "switch"); });
 				expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledWith("org-1", session.id,
 					{ targetMode: "chat", policy: "drain", targetHarness: target, model, ...effort });
-				expect(cloudMocks.sendSessionMessage.mock.calls[0][2]).toStrictEqual({ text: "Continue", model, ...effort });
+				expect(cloudMocks.sendSessionMessage.mock.calls[0][2]).toStrictEqual({ text: "Continue", model, ...effort, expectedAgentSwitch: { transitionId: transition.id, harness: target } });
 				cloudMocks.listChatModels.mockResolvedValue({ model: "other", reasoningEffort: "medium", models: [
 					{ id: "other", displayName: "Other", default: true }, { id: model, displayName: model },
 				] });
