@@ -12,7 +12,7 @@ vi.mock("../../lib/api-client", async (importOriginal) => ({
 vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 	const original = await importOriginal<typeof import("../../hooks/useCloudCp")>();
 	return {
-		useCloudCp: () => ({ ...original.useCloudCp(), ready: true, baseUrl: "https://cloud.test", client: { listUserAgentModels: api.cloudModels } }),
+		useCloudCp: () => ({ ...original.useCloudCp(), ready: true, baseUrl: "https://cloud.test", client: { listUserAgentModels: api.cloudModels, listUserProviderConnections: async () => ({ providerConnections: [] }) } }),
 	};
 });
 
