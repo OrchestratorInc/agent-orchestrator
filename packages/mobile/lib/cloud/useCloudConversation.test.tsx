@@ -1352,6 +1352,57 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.setSessionChatSettings.mock.calls.map(([, , settings]) => settings.approvalMode)).toEqual(["accept-edits"]);
 	});
 
+	it("puts a stricter mode sent later before an earlier visit's unsaved pick when Cloud holds none", async () => {
+		keep({ approvalMode: "bypass-permissions", unsavedApproval: { replaces: ["default"] } });
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits", authorUserId: "u" })]));
+		await start(client);
+		await show(live({ model: "opus" }));
+		await say();
+		expect(client.sentMode()).toBe("accept-edits");
+		expect(client.setSessionChatSettings.mock.calls.map(([, , settings]) => settings.approvalMode)).toEqual(["accept-edits"]);
+	});
+
+	it("keeps a wider mode picked after the last message when Cloud holds none and its save fails", async () => {
+		vi.useFakeTimers();
+		keep();
+		const client = owner();
+		client.listChatEvents.mockImplementation(async () => page([prompt(1, { approvalMode: "accept-edits", authorUserId: "u" })]));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		await act(async () => { streams.onLive?.(live({ model: "opus" })); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+		client.setSessionChatSettings.mockRejectedValue(new CloudError("Bad gateway", { status: 502 }));
+		await act(async () => { streams.onLive?.(live({ model: "opus" })); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS * 3); });
+		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+	});
+
+	it("saves and sends no kept mode from a reopened chat's old history before the new one is read", async () => {
+		keep({ approvalMode: "bypass-permissions" });
+		const first = owner();
+		first.listChatEvents.mockImplementation(async () => page([prompt(1, {})]));
+		await start(first);
+		close();
+		const client = owner();
+		let answer: (value: CloudChatEventsPage) => void = () => {};
+		client.listChatEvents.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+		await start(client);
+		await show(live({}));
+		let sent: Promise<void> | undefined;
+		act(() => { sent = chat.send("hi"); });
+		await settle();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		client.listChatEvents.mockImplementation(async () => page([]));
+		await act(async () => { answer(page([prompt(2, { approvalMode: "accept-edits", authorUserId: "u" })])); });
+		await act(async () => { await sent; });
+		await settle();
+		expect(client.sentMode()).toBe("accept-edits");
+		expect(client.setSessionChatSettings.mock.calls.map(([, , settings]) => settings.approvalMode)).toEqual(["accept-edits"]);
+	});
+
 	it("follows the mode another person who may configure the chat saved, as the chat's one setting", async () => {
 		keep({ approvalMode: "accept-edits" });
 		const client = owner();

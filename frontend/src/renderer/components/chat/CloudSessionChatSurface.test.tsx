@@ -4673,6 +4673,65 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.setSessionChatSettings).toHaveBeenCalledTimes(1);
 		});
 
+		it("puts a stricter mode sent later before an earlier visit's unsaved pick when Cloud holds none", async () => {
+			keep({ approvalMode: "bypass-permissions", unsavedApproval: { replaces: ["default"] } });
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [prompt(1, { approvalMode: "accept-edits", authorUserId: "user-1" })], hasMore: false, nextAfter: 1 });
+			await open(live({ model: "opus" }));
+			expect(await sentMode("older-pick")).toBe("accept-edits");
+			await waitFor(() => expect(savedModes()).toEqual(["accept-edits"]));
+		});
+
+		it("keeps a wider mode picked after the last message when Cloud holds none and its save fails", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				cloudMocks.listChatEvents.mockResolvedValue({ events: [prompt(1, { approvalMode: "accept-edits", authorUserId: "user-1" })], hasMore: false, nextAfter: 1 });
+				cloudMocks.setSessionChatSettings.mockReset().mockRejectedValue(new CloudCpError("Bad gateway", { status: 502 }));
+				await open(live({ model: "opus" }));
+				pick("bypass-permissions");
+				await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_SHARE_RETRY_MS * 3); });
+				expect(shown()).toBe("bypass-permissions");
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("saves and sends no kept mode from a reopened chat's old history before the new one is read", async () => {
+			keep({ approvalMode: "bypass-permissions" });
+			let answer: (page: unknown) => void = () => {};
+			cloudMocks.listChatEvents.mockReset().mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+			cloudLive.current = live({});
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [prompt(1, {})]);
+			render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "trusted" } }} /></QueryClientProvider>);
+			await waitFor(() => expect(cloudMocks.listChatEvents).toHaveBeenCalled());
+			let sent: Promise<unknown> | undefined;
+			act(() => { sent = chat().onSend("go", [], "cached"); });
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+			expect(cloudMocks.setSessionChatSettings).not.toHaveBeenCalled();
+			expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 2 });
+			await act(async () => { answer({ events: [prompt(2, { approvalMode: "accept-edits", authorUserId: "user-1" })], hasMore: false, nextAfter: 2 }); });
+			await act(async () => { await sent; });
+			expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].approvalMode).toBe("accept-edits");
+			await waitFor(() => expect(savedModes()).toEqual(["accept-edits"]));
+		});
+
+		it.each([["the history was read", false], ["the history can't be read", true]])("gives way to a stricter mode saved an hour after an offline pick when %s", async (_when, unread) => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				if (unread) cloudMocks.listChatEvents.mockReset().mockRejectedValue(new CloudCpError("fetch failed", { status: 0 }));
+				const view = await open();
+				pick("bypass-permissions");
+				vi.setSystemTime(Date.now() + 3_600_000);
+				await view.show(live({ approvalMode: "accept-edits" }));
+				await act(async () => { await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_SHARE_RETRY_MS * 2); });
+				expect(shown()).toBe("accept-edits");
+				expect(savedModes()).toEqual([]);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("saves no mode remembered for the project before the history names the chat's own", async () => {
 			localStorage.setItem(PROJECT_KEY, JSON.stringify({ approvalMode: "bypass-permissions", approvalModeChosen: true }));
 			let answer: (page: unknown) => void = () => {};

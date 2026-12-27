@@ -41,11 +41,11 @@ export function savedCloudApproval(pick: CloudApprovalPick, mode: CloudApproval 
  * modes it replaces. When another device may have saved one meanwhile, nothing
  * says which came last, so the stricter one stays; not while this device's own
  * save of that mode (`saving`) is unanswered. With none in Cloud, the mode its
- * person's last message named (`sent`) goes on, unless the kept one is stricter
- * or not saved yet.
+ * person's last message named (`sent`, left out for a pick made since) goes on,
+ * unless the kept one is stricter.
  */
 export function settleCloudApproval(harness: string, pick: CloudApprovalPick, cloud: CloudApproval | undefined, sent?: CloudApproval, saving?: CloudApproval): CloudApprovalPick {
-	if (!cloud) return !sent || (pick.mode && (pick.unsaved || stricterApproval(harness, pick.mode, sent) === pick.mode)) ? pick : { mode: sent, unsaved: { replaces: [] } };
+	if (!cloud) return !sent || (pick.mode && stricterApproval(harness, pick.mode, sent) === pick.mode) ? pick : { mode: sent, unsaved: { replaces: [] } };
 	if (!pick.unsaved || !pick.mode) return { mode: cloud };
 	// Also a pick back to Cloud's mode: a save of the one between may still land.
 	const place = pick.unsaved.replaces?.indexOf(cloud) ?? -1;

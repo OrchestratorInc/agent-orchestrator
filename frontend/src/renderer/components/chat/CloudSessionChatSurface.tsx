@@ -2893,6 +2893,11 @@ export function CloudSessionChatSurface({
 	const pendingModel = pendingSettings?.model;
 	const pendingEffort = pendingSettings?.reasoningEffort;
 	const eventsSettled = eventsQuery.isSuccess || eventsQuery.isError;
+	// Read, or could not be, since this chat was opened: a cached list may lack its newest messages.
+	const historyReadRef = useRef("");
+	if (!eventsQuery.isFetchedAfterMount) historyReadRef.current = "";
+	else if (!eventsQuery.isFetching) historyReadRef.current = settingsKey;
+	const historyRead = historyReadRef.current === settingsKey;
 	const liveCanConfigure = live?.canConfigure === true;
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	const shareSettingsNow = shareSettings.mutate;
@@ -2903,9 +2908,12 @@ export function CloudSessionChatSurface({
 	// The owner's mode follows them between devices: Cloud's, unless this
 	// window's pick is still on its way there.
 	useLayoutEffect(() => {
-		approvalReadyRef.current = live && (settingsLocked || cloudApproval || eventsSettled) ? settingsKey : undefined;
+		approvalReadyRef.current = live && (settingsLocked || cloudApproval || historyRead) ? settingsKey : undefined;
+		// History that loads just after a pick is older than it.
+		if (pickedHereRef.current && pickedJustNow()) pickedHereRef.current.sent = sentApproval;
 		if (!liveCanConfigure) return;
 		approvalReadRef.current = settingsKey;
+		if (!cloudApproval && !historyRead) return;
 		const allowed = (mode: ApprovalMode | undefined) => mode && sessionApprovalModes.includes(mode) ? mode : undefined;
 		const current = settingsRef.current.settings;
 		const kept = readCloudTurnSettings(settingsKey);
@@ -2913,10 +2921,11 @@ export function CloudSessionChatSurface({
 		const pick: CloudApprovalPick = current.unsavedApproval || kept.approvalMode ? { mode: current.approvalMode, unsaved: current.unsavedApproval } : {};
 		const cloudMode = allowed(cloudApproval);
 		if (pick.unsaved && !pick.unsaved.replaces && pickedJustNow()) pick.unsaved = { replaces: cloudMode && cloudMode !== pick.mode ? [cloudMode] : [] };
-		const { mode, unsaved } = settleCloudApproval(session.provider, pick, cloudMode, allowed(sentApproval), savingMode);
+		const newest = pick.unsaved && pickedHereRef.current && pickedHereRef.current.sent === sentApproval;
+		const { mode, unsaved } = settleCloudApproval(session.provider, pick, cloudMode, newest ? undefined : allowed(sentApproval), savingMode);
 		if (!mode || (mode === current.approvalMode && unsaved === current.unsavedApproval && mode === kept.approvalMode)) return;
 		keepApproval(mode, unsaved);
-	}, [cloudApproval, eventsSettled, live, keepApproval, liveCanConfigure, ownApproval, pickedJustNow, savingMode, sentApproval, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
+	}, [cloudApproval, historyRead, live, keepApproval, liveCanConfigure, ownApproval, pickedJustNow, savingMode, sentApproval, session.provider, sessionApprovalModes, settingsKey, settingsLocked, unsavedApproval]);
 	// The owner opening a session whose settings were never set makes their
 	// current choice the session's, once. A mode Cloud does not hold (its save
 	// failed, or an older app dropped it) is saved again until it does. The
@@ -2925,14 +2934,14 @@ export function CloudSessionChatSurface({
 	const approvalUnsaved = liveCanConfigure && (Boolean(unsavedApproval) || (!liveSettingsEmpty && !live?.chatSettings?.approvalMode && !cloudApproval && Boolean(ownApproval)));
 	const { isPending: sharing, isError: shareFailed } = shareSettings;
 	useEffect(() => {
-		if (!liveCanConfigure || !eventsSettled || settingsRef.current.key !== settingsKey) return;
+		if (!liveCanConfigure || !historyRead || settingsRef.current.key !== settingsKey) return;
 		const seeds = liveSettingsEmpty && seededSettingsRef.current !== settingsKey && Object.keys(toSessionChatSettings(settingsRef.current.settings)).length > 0;
 		seededSettingsRef.current = settingsKey;
 		if (seeds) shareSettingsNow(settingsRef.current.settings);
 		if (seeds || !approvalUnsaved || sharing) return;
 		const retry = setTimeout(() => shareSettingsNow({ ...settingsRef.current.settings, approvalOnly: true }), shareFailed ? CLOUD_SETTINGS_SHARE_RETRY_MS : 0);
 		return () => clearTimeout(retry);
-	}, [approvalUnsaved, eventsSettled, liveCanConfigure, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
+	}, [approvalUnsaved, historyRead, liveCanConfigure, liveSettingsEmpty, settingsKey, shareFailed, shareSettingsNow, sharing]);
 	const awaitingAgyCatalog = allowFallback && session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
 		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	// The agent's own model is never "unavailable": it is what the session runs.

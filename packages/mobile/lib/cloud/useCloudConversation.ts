@@ -274,6 +274,8 @@ export function useCloudConversation(input: {
 	const chatKey = orgId ? cloudChatKey(client.baseUrl, orgId, sessionId) : undefined;
 	const [events, setEvents] = useState<CloudClientEvent[]>(() => (chatKey && retainedCloudChat(chatKey)?.events) || []);
 	const [history, setHistory] = useState<CloudChatHistory | undefined>(() => chatKey ? retainedCloudChat(chatKey)?.history : undefined);
+	// Whether the history was read, or could not be, since this chat was opened: a held list may lack its newest messages.
+	const [historyRead, setHistoryRead] = useState(false);
 	const [eventsLoaded, setEventsLoaded] = useState(() => Boolean(chatKey && retainedCloudChat(chatKey)));
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ chatKey?: string; message: string } | undefined>(undefined);
@@ -324,15 +326,19 @@ export function useCloudConversation(input: {
 	const pickedHere = useRef<{ owner: string; at: number; sent: CloudApprovalPick["mode"] } | undefined>(undefined);
 	if (pickedHere.current?.owner !== settingsOwner) pickedHere.current = undefined;
 	const pickedJustNow = useCallback(() => pickedHere.current !== undefined && Date.now() - pickedHere.current.at < CLOUD_SETTINGS_WAIT_MS, []);
+	// History that loads just after a pick is older than it.
+	if (pickedHere.current && pickedJustNow()) pickedHere.current.sent = sentApproval;
+	const approvalKnown = Boolean(cloudApproval) || historyRead;
 	// The mode being saved from here now.
 	const [saving, setSaving] = useState<{ owner: string; mode: CloudApprovalPick["mode"] }>();
 	const savingMode = saving?.owner === settingsOwner ? saving.mode : undefined;
 	const kept = useMemo(() => {
-		if (!canConfigure || !harness || settingsRead !== settingsOwner) return keptSettings;
+		if (!canConfigure || !approvalKnown || !harness || settingsRead !== settingsOwner) return keptSettings;
 		const pick = approvalPick(keptSettings);
 		if (pick.unsaved && !pick.unsaved.replaces && pickedJustNow()) pick.unsaved = { replaces: cloudApproval && cloudApproval !== pick.mode ? [cloudApproval] : [] };
-		return withApproval(keptSettings, settleCloudApproval(harness, pick, cloudApproval, sentApproval, savingMode));
-	}, [canConfigure, cloudApproval, harness, keptSettings, pickedJustNow, savingMode, sentApproval, settingsOwner, settingsRead]);
+		const newest = pick.unsaved && pickedHere.current && pickedHere.current.sent === sentApproval;
+		return withApproval(keptSettings, settleCloudApproval(harness, pick, cloudApproval, newest ? undefined : sentApproval, savingMode));
+	}, [approvalKnown, canConfigure, cloudApproval, harness, keptSettings, pickedJustNow, savingMode, sentApproval, settingsOwner, settingsRead]);
 	const ownSettings = useMemo((): CloudTurnSettings => {
 		const { unsavedApproval: _unsaved, ...own } = kept;
 		return own;
@@ -393,6 +399,7 @@ export function useCloudConversation(input: {
 		setEvents(held?.events ?? []);
 		setHistory(held?.history);
 		setEventsLoaded(Boolean(held));
+		setHistoryRead(false);
 		setError(null);
 		setWake({ phase: "idle" });
 		resumed.current = false;
@@ -480,7 +487,9 @@ export function useCloudConversation(input: {
 				if (merged !== eventsRef.current) hold(chatKey, merged, historyRef.current);
 			}
 			setEventsLoaded(true);
+			setHistoryRead(true);
 		} catch (cause) {
+			if (own === generation.current) setHistoryRead(true);
 			setError(cloudErrorMessage(cause));
 		} finally {
 			loadingEvents.current = false;
@@ -788,7 +797,7 @@ export function useCloudConversation(input: {
 
 	// What a message sent now goes with, read again once a wait for the live settings ends.
 	const latest = useRef({ key: "", ready: false, kept, models, session, settings, sentApproval });
-	latest.current = { key: `${orgId}/${sessionId}`, ready: Boolean(live) && (settingsRead === settingsOwner || Boolean(lockedSettings)), kept, models, session, settings, sentApproval };
+	latest.current = { key: `${orgId}/${sessionId}`, ready: Boolean(live) && (Boolean(lockedSettings) || (approvalKnown && settingsRead === settingsOwner)), kept, models, session, settings, sentApproval };
 	// The live state never came: messages go without waiting until it does.
 	const liveMissing = useRef<string | undefined>(undefined);
 	if (live) liveMissing.current = undefined;
@@ -1110,12 +1119,12 @@ export function useCloudConversation(input: {
 	const liveSettingsEmpty = live ? Object.keys(live.chatSettings ?? {}).length === 0 : false;
 	const approvalUnsaved = Boolean(kept.unsavedApproval) || (!liveSettingsEmpty && Boolean(ownSettings.approvalMode) && !cloudApproval);
 	useEffect(() => {
-		if (!orgId || !canConfigure || settingsRead !== settingsOwner) return;
+		if (!orgId || !canConfigure || !approvalKnown || settingsRead !== settingsOwner) return;
 		const first = seeded.current !== settingsOwner;
 		seeded.current = settingsOwner;
 		const seeds = first && liveSettingsEmpty && Object.keys(shareable(ownSettings)).length > 0;
 		if (seeds || approvalUnsaved) setUnshared((current) => (current?.key === sessionKey ? current : { key: sessionKey, settings: ownSettings, approvalOnly: !seeds }));
-	}, [approvalUnsaved, canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsOwner, settingsRead, shareable, unshared]);
+	}, [approvalKnown, approvalUnsaved, canConfigure, liveSettingsEmpty, orgId, ownSettings, sessionKey, settingsOwner, settingsRead, shareable, unshared]);
 
 	const fastModel = session && fastLeftOut === sessionKey && ownSettings.fastMode && canConfigure && live?.chatSettings?.fastMode !== true
 		? cloudTurnSettings(models, session, ownSettings) : undefined;
