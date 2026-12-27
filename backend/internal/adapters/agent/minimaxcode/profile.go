@@ -153,6 +153,11 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 			return err
 		}
 	}
+	if saved, ok, err := SavedKeyConfig(cfg.Env); err != nil {
+		return err
+	} else if ok {
+		data = saved
+	}
 	var config map[string]any
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return errors.New("MiniMax provider config is not valid YAML")
