@@ -32,20 +32,20 @@ func (b *daemonBody) close() {
 	}
 }
 
-func (b *daemonBody) openFile(path string) error {
+func (b *daemonBody) openFile(ctx context.Context, path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 {
-		return errors.New("expected a non-empty regular file, not a symlink, directory or device")
+		return usageError{errors.New("expected a non-empty regular file, not a symlink, directory or device")}
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
 	}
 	if filepath.Clean(path) != resolved {
-		return errors.New("symlinks are not supported")
+		return usageError{errors.New("symlinks are not supported")}
 	}
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -60,7 +60,7 @@ func (b *daemonBody) openFile(path string) error {
 		return errors.New("file changed while opening")
 	}
 	hash := sha256.New()
-	if _, err := io.CopyN(hash, file, actual.Size()); err != nil {
+	if _, err := io.CopyN(hash, messagefiles.WithContext(ctx, file), actual.Size()); err != nil {
 		return err
 	}
 	b.files = append(b.files, messagefiles.File{Name: filepath.Base(path), Size: actual.Size(), SHA256: hex.EncodeToString(hash.Sum(nil))})
@@ -98,7 +98,7 @@ func (c *commandContext) postMessage(ctx context.Context, path string, body, out
 	upload := &daemonBody{data: data}
 	defer upload.close()
 	for _, path := range paths {
-		if err := upload.openFile(path); err != nil {
+		if err := upload.openFile(ctx, path); err != nil {
 			return fmt.Errorf("--attach %q: %w", path, err)
 		}
 	}

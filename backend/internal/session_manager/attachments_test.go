@@ -147,3 +147,26 @@ func TestAppendAttachmentReferences(t *testing.T) {
 		}
 	})
 }
+
+func TestFileSendTerminalReceiptsAcrossRestart(t *testing.T) {
+	for _, human := range []bool{false, true} {
+		st := newFakeStore()
+		st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI})
+		counted := &interactionCountingStore{fakeStore: st}
+		data := t.TempDir()
+		msg := &fakeMessenger{}
+		options := ports.MessageDeliveryOptions{ClientMessageID: "new-files", AuthoredByUser: human}
+		if !human {
+			options.SenderSessionID = "parent"
+		}
+		for range 2 {
+			m := New(Deps{Store: counted, Messenger: msg, DataDir: data, Agents: singleAgent{fakeAgent{}}})
+			if _, err := m.SendWithDeliveryState(context.Background(), "s1", "check the file", nil, options); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(msg.msgs) != 1 || human && msg.msgs[0] != "check the file" || !human && counted.calls != 1 {
+			t.Fatalf("human %v: writes %q, interactions %d", human, msg.msgs, counted.calls)
+		}
+	}
+}

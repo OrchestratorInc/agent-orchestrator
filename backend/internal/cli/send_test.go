@@ -968,7 +968,7 @@ func TestSendFilesRefusesUnsupportedAndInvalidFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"--attach", file}, {"--attach", t.TempDir()}, {"--attach", file, "--recover-only", "--steer", "--client-message-id", "abc"}, strings.Fields(strings.Repeat("--attach x ", 9))} {
-		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"send", "demo-1", "hello"}, args...)...); err == nil || capture.path != "" {
+		if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"send", "demo-1", "hello"}, args...)...); ExitCode(err) != 2 || capture.path != "" {
 			t.Fatalf("invalid files sent: %v %v", args, err)
 		}
 	}

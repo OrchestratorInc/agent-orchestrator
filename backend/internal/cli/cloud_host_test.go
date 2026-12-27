@@ -132,7 +132,7 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if err := files.Receive(func(f messagefiles.File, src io.Reader) error {
+		if err := files.Receive(r.Context(), func(f messagefiles.File, src io.Reader) error {
 			data, err := io.ReadAll(src)
 			req.body[f.Name] = string(data)
 			return err

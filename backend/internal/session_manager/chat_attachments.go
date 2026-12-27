@@ -42,7 +42,7 @@ func (m *Manager) stageAttachments(
 	id domain.SessionID,
 	attachments []ports.SpawnAttachment,
 	draft bool,
-) ([]string, error) {
+) (_ []string, resultErr error) {
 	if len(attachments) == 0 {
 		return nil, nil
 	}
@@ -71,12 +71,20 @@ func (m *Manager) stageAttachments(
 	}
 
 	refs := make([]string, 0, len(attachments))
+	if attachments[0].Fingerprint != "" {
+		defer func() {
+			if resultErr != nil && len(refs) > 0 {
+				_, _ = m.UpdateAttachmentLeases(context.WithoutCancel(ctx), id, refs, nil)
+			}
+		}()
+	}
 	for i, a := range attachments {
 		ext := a.Ext
 		if ext == "" {
 			ext = ".bin"
 		}
 		var name string
+		var reused bool
 		for attempt := 0; attempt < 8; attempt++ {
 			suffix, err := m.attachmentSuffix()
 			if err != nil {
@@ -95,9 +103,11 @@ func (m *Manager) stageAttachments(
 				break
 			}
 			if a.Fingerprint != "" && errors.Is(err, attachmentstore.ErrExists) {
-				if exists, checkErr := m.attachments.Exists(ctx, id, name); checkErr == nil && exists {
-					break
+				if err := m.attachments.RestoreFile(ctx, id, rec.Metadata.WorkspacePath, name); err != nil {
+					return nil, errors.Errorf("restore attachment %d: %w", i+1, err)
 				}
+				reused = true
+				break
 			}
 			if !errors.Is(err, attachmentstore.ErrExists) {
 				return nil, errors.Errorf("write attachment %d: %w", i+1, err)
@@ -107,9 +117,13 @@ func (m *Manager) stageAttachments(
 		if name == "" {
 			return nil, errors.Errorf("write attachment %d: could not allocate a unique name", i+1)
 		}
-		if draft {
+		if !reused && (draft || (a.Fingerprint != "" && rec.Mode == domain.SessionModeChat)) {
 			if leases, ok := m.chatAttachmentLeases(); ok {
-				if err := leases.LeaseChatAttachment(ctx, id, name, m.clock()); err != nil {
+				lease := leases.LeaseChatAttachment
+				if a.Fingerprint != "" {
+					lease = leases.LeaseDeliveryAttachment
+				}
+				if err := lease(ctx, id, name, m.clock()); err != nil {
 					// Unleased, the file would outlive the draft that dropped it.
 					m.rollbackUnleasedAttachment(ctx, leases, id, rec.Metadata.WorkspacePath, name)
 					return nil, errors.Errorf("lease attachment %d: %w", i+1, err)

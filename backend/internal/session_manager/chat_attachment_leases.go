@@ -38,6 +38,7 @@ const chatAttachmentCleanupTimeout = 30 * time.Second
 // deleted before its session.
 type chatAttachmentLeaseStore interface {
 	LeaseChatAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
+	LeaseDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
 	ReleaseChatAttachmentLeases(ctx context.Context, id domain.SessionID, names []string, now time.Time) error
 	RenewChatAttachmentLeases(ctx context.Context, id domain.SessionID, names []string, now time.Time) ([]string, error)
 	ExpireChatAttachmentLeases(ctx context.Context, id domain.SessionID, cutoff, now time.Time) error

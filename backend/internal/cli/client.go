@@ -131,6 +131,22 @@ func (c *commandContext) getJSON(ctx context.Context, path string, out any) erro
 	return c.doJSON(ctx, http.MethodGet, path, nil, out)
 }
 
+// Allow streaming for as long as needed, but bound the wait for a response.
+func uploadTimeouts(client *http.Client) {
+	client.Timeout = 0
+	if base, ok := client.Transport.(*http.Transport); ok && base != nil {
+		tr := base.Clone()
+		tr.ResponseHeaderTimeout = commandTimeout
+		client.Transport = tr
+	} else if client.Transport == nil {
+		if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
+			tr := def.Clone()
+			tr.ResponseHeaderTimeout = commandTimeout
+			client.Transport = tr
+		}
+	}
+}
+
 // postJSON sends body as JSON to POST /api/v1/<path> on the running daemon and
 // decodes a 2xx response into out (out may be nil). A non-2xx response becomes
 // an error built from the API error envelope. A missing run-file or a stale one
@@ -173,18 +189,7 @@ func (c *commandContext) postStream(ctx context.Context, path string, body io.Re
 		req.Header.Set("X-AO-Side-Conversation", sideID)
 	}
 	client := *c.deps.HTTPClient
-	client.Timeout = 0
-	if base, ok := client.Transport.(*http.Transport); ok && base != nil {
-		tr := base.Clone()
-		tr.ResponseHeaderTimeout = 2 * time.Minute
-		client.Transport = tr
-	} else if client.Transport == nil {
-		if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
-			tr := def.Clone()
-			tr.ResponseHeaderTimeout = 2 * time.Minute
-			client.Transport = tr
-		}
-	}
+	uploadTimeouts(&client)
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
 		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
@@ -470,6 +475,9 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 	// give daemon API calls far more headroom than the 2s status-probe timeout.
 	client := *c.deps.HTTPClient
 	client.Timeout = timeout
+	if payload != nil && len(payload.files) > 0 {
+		uploadTimeouts(&client)
+	}
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
 		return nil, daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
@@ -525,6 +533,9 @@ func (c *commandContext) callHost(ctx context.Context, host accountHost, method,
 	base := strings.TrimRight(host.URL, "/")
 	client := *c.deps.HTTPClient
 	client.Timeout = timeout
+	if payload != nil && len(payload.files) > 0 {
+		uploadTimeouts(&client)
+	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if err := c.checkHostIdentity(ctx, &client, host, base); err != nil {
 		return nil, err

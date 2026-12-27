@@ -82,7 +82,9 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 				if r.Match(route, req.Method, routePath(req)) {
 					switch route.RoutePattern() {
 					case "/api/v1/sessions", "/api/v1/cloud-spawns", "/api/v1/sessions/{sessionId}/send", "/api/v1/sessions/{sessionId}/conversation/steer-or-send":
-						decoded, err := controllers.WithMessageFiles(req)
+						rc := http.NewResponseController(w)
+						defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+						decoded, err := controllers.WithMessageFiles(rc, req)
 						if err != nil {
 							envelope.WriteAPIError(w, req, http.StatusBadRequest, "validation", "INVALID_FILE_REQUEST", err.Error(), nil)
 							return

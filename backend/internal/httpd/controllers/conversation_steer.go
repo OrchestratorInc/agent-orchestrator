@@ -58,10 +58,12 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 			apispec.NotImplemented(w, r, "POST", steerOrSendPath)
 			return
 		}
-		content, ok = c.Sessions.stageMessageFiles(w, r, req.ClientMessageID, req.RecoverOnly || len(content) > 0, &req.Text)
+		var release func()
+		content, release, ok = c.Sessions.stageMessageFiles(w, r, req.ClientMessageID, req.RecoverOnly || len(content) > 0, &req.Text)
 		if !ok {
 			return
 		}
+		defer release()
 	}
 	result, err := svc.SteerOrSend(
 		r.Context(),

@@ -215,3 +215,39 @@ func TestRemoveSessionAttachmentsStillRemovesDraftFiles(t *testing.T) {
 		t.Fatalf("reclaim after session data removal: %v", err)
 	}
 }
+
+func TestAgentFileLeaseReclaimsOnlyUnacceptedCopies(t *testing.T) {
+	f := newLeaseFixture(t)
+	ctx := context.Background()
+	files := draftFiles(1)
+	files[0].Fingerprint = "a123"
+	stage := func() []string {
+		t.Helper()
+		paths, err := f.manager().StageAttachments(ctx, f.id, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths
+	}
+	release := func(paths []string) {
+		t.Helper()
+		if _, err := f.manager().UpdateAttachmentLeases(ctx, f.id, paths, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths := stage()
+	release(paths)
+	f.requirePresent(t, paths[0], false)
+	retry := stage()
+	if !reflect.DeepEqual(retry, paths) {
+		t.Fatalf("retry changed paths: %v vs %v", retry, paths)
+	}
+	f.accept(t, "accepted", "Read "+paths[0])
+	release(paths)
+	f.requirePresent(t, paths[0], true)
+	if err := os.Remove(filepath.Join(f.workspace, filepath.FromSlash(paths[0]))); err != nil {
+		t.Fatal(err)
+	}
+	release(stage())
+	f.requirePresent(t, paths[0], true)
+}

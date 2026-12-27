@@ -512,6 +512,7 @@ type Manager struct {
 	accountOverrideMu           sync.Mutex
 	accountOverrides            map[domain.SessionID]string
 	attachments                 *attachmentstore.Store
+	terminalFileMu              sync.Mutex
 	attachmentSuffix            func() (string, error)
 	dataDir                     string
 	runFilePath                 string
@@ -7520,7 +7521,12 @@ func (m *Manager) sendWithConfirmationStop(
 		return state, err
 	}
 
-	if options.ClientMessageID != "" && !options.AuthoredByUser {
+	var recordWrite func(context.Context) error
+	if options.ClientMessageID != "" {
+		// Serialize the receipt lookup with the terminal write. Chat and the
+		// transition outbox have their own acceptance transactions above.
+		m.terminalFileMu.Lock()
+		defer m.terminalFileMu.Unlock()
 		rec, found, err := m.store.GetSession(ctx, id)
 		if err != nil {
 			return "", err
@@ -7528,7 +7534,7 @@ func (m *Manager) sendWithConfirmationStop(
 		if !found {
 			return "", ErrNotFound
 		}
-		if receipts, ok := m.store.(semanticDeliveryStore); ok {
+		if receipts, ok := m.store.(semanticDeliveryStore); ok && !options.AuthoredByUser {
 			accepted, err := receipts.SemanticDeliveryAccepted(ctx, id, rec.Metadata.RuntimeLaunchID, clientMessageID)
 			if err != nil {
 				return "", err
@@ -7537,6 +7543,14 @@ func (m *Manager) sendWithConfirmationStop(
 				return ports.MessageDeliveryAccepted, nil
 			}
 		}
+		accepted, record, err := m.attachments.TerminalReceipt(ctx, id, clientMessageID, message)
+		if err != nil {
+			return "", err
+		}
+		if accepted {
+			return ports.MessageDeliveryAccepted, nil
+		}
+		recordWrite = record
 	}
 
 	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
@@ -7614,6 +7628,18 @@ func (m *Manager) sendWithConfirmationStop(
 	// wrote; confirmActive must not press Enter on them. Wall time, like the
 	// terminal gate's lastInputAt.
 	inputBaseline := time.Now()
+	if recordWrite != nil {
+		prompt := afterWrite
+		afterWrite = func(writeCtx context.Context) error {
+			if err := recordWrite(context.WithoutCancel(writeCtx)); err != nil {
+				return errors.Errorf("record terminal file delivery: %w", err)
+			}
+			if prompt != nil {
+				return prompt(writeCtx)
+			}
+			return nil
+		}
+	}
 	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, message, composerBusy, afterWrite)
 	if err != nil {
 		return "", errors.Errorf("send %s: %w", id, err)
@@ -7636,7 +7662,7 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 	// Chat and transition queues persist interaction in their acceptance transaction.
 	// Only direct terminal sends need this separate fact; outbox replay already has it.
-	if options.SenderSessionID != "" && clientMessageID == "" {
+	if options.SenderSessionID != "" && (clientMessageID == "" || options.ClientMessageID != "") {
 		if recorder, ok := m.store.(ports.SessionInteractionRecorder); ok {
 			if err := recorder.RecordSessionInteraction(context.WithoutCancel(ctx), id, options.SenderSessionID, options.InteractionAt); err != nil {
 				return "", errors.Errorf("record interaction: %w", err)

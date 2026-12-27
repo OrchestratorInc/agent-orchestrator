@@ -1897,7 +1897,7 @@ func (m *Manager) queueDuringInterfaceTransition(
 	}
 	// The transition outbox stores only text. Let the CLI retry with the
 	// same handle and the complete native input once the handoff finishes.
-	if len(options.Content) > 0 {
+	if options.ClientMessageID != "" || len(options.Content) > 0 {
 		return false, ErrInterfaceTransitionInProgress
 	}
 	if strings.TrimSpace(clientMessageID) == "" {

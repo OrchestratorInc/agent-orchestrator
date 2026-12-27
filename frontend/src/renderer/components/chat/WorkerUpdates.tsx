@@ -67,12 +67,13 @@ function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudA
 }
 
 function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+	const { t } = useTranslation();
 	const source = useChatAttachmentSource();
 	if (!files.paths?.length && !files.cloudAttachments?.length) return null;
 	return (
 		<AttachmentStrip className="my-1">
 			{source && files.paths ? (
-				<StagedAttachmentItems paths={files.paths} sessionId={source.sessionId} apiBaseUrl={source.baseUrl ?? null} ariaLabel="Attached files" className="contents" />
+				<StagedAttachmentItems paths={files.paths} sessionId={source.sessionId} apiBaseUrl={source.baseUrl ?? null} ariaLabel={t("chat.attachment.list")} className="contents" />
 			) : null}
 			<CloudMessageAttachments attachments={files.cloudAttachments} className="contents" />
 		</AttachmentStrip>

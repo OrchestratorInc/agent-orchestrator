@@ -20,7 +20,8 @@ import (
 type messageFilesKey struct{}
 
 // WithMessageFiles exposes the command JSON to the usual access checks and leaves the file parts unread.
-func WithMessageFiles(r *http.Request) (*http.Request, error) {
+func WithMessageFiles(rc *http.ResponseController, r *http.Request) (*http.Request, error) {
+	r.Body = io.NopCloser(idleDeadlineReader{rc: rc, body: r.Body, idle: uploadIdleTimeout})
 	bundle, err := messagefiles.Open(r)
 	if err != nil {
 		return nil, err
@@ -41,13 +42,27 @@ func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachme
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_FILE_REQUEST", "File uploads require a delivery handle and cannot be combined with inline attachments or recovery", nil)
 		return nil, false
 	}
+	var sizes []int64
+	var names []string
+	for _, f := range bundle.Files {
+		sizes = append(sizes, f.Size)
+		names = append(names, f.Name)
+	}
+	release, err := store.ReserveUpload(r.Context(), sizes)
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusInsufficientStorage, "storage", "ATTACHMENT_FAILED", fmt.Sprintf("%q: %v", names, err), nil)
+		return nil, false
+	}
+	defer release()
+	var pending []string
 	var files []ports.SpawnAttachment
 	remaining := int64(maxConversationImagesBytes)
-	err := bundle.Receive(func(f messagefiles.File, src io.Reader) error {
+	err = bundle.Receive(r.Context(), func(f messagefiles.File, src io.Reader) error {
 		upload, size, err := store.Upload(r.Context(), src)
 		if err != nil {
 			return err
 		}
+		pending = append(pending, upload)
 		input, invalid := decodeAttachment(AttachmentInput{MimeType: f.MIME(), UploadID: upload}, 0)
 		if invalid != nil {
 			return errors.New(invalid.message)
@@ -76,22 +91,35 @@ func receiveMessageFiles(w http.ResponseWriter, r *http.Request, store *attachme
 		return nil
 	})
 	if err != nil {
+		for _, upload := range pending {
+			store.DiscardUpload(context.WithoutCancel(r.Context()), upload)
+		}
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "ATTACHMENT_FAILED", err.Error(), nil)
 		return nil, false
 	}
 	return files, true
 }
 
-func (c *SessionsController) stageMessageFiles(w http.ResponseWriter, r *http.Request, handle string, mixed bool, text *string) ([]ports.ChatContent, bool) {
+func (c *SessionsController) stageMessageFiles(w http.ResponseWriter, r *http.Request, handle string, mixed bool, text *string) ([]ports.ChatContent, func(), bool) {
 	files, ok := receiveMessageFiles(w, r, c.Attachments, handle, mixed)
 	if !ok || len(files) == 0 {
-		return nil, ok
+		return nil, nil, ok
 	}
 	refs, err := c.Svc.StageAttachments(r.Context(), sessionID(r), files)
+	for _, file := range files {
+		c.Attachments.DiscardUpload(context.WithoutCancel(r.Context()), file.Upload)
+	}
 	if err != nil {
 		writeAttachmentWriteError(w, r, err)
-		return nil, false
+		return nil, nil, false
 	}
 	*text = attachmentstore.AppendReferences(*text, refs)
-	return ports.AttachmentImages(files), true
+	release := func() {
+		// Chat acceptance commits the leases in the message transaction.
+		// Only uncommitted projections can be reclaimed here.
+		if drafts, ok := c.Svc.(draftAttachmentService); ok {
+			_, _ = drafts.UpdateAttachmentLeases(context.WithoutCancel(r.Context()), sessionID(r), refs, nil)
+		}
+	}
+	return ports.AttachmentImages(files), release, true
 }

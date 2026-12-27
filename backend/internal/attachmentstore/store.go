@@ -68,6 +68,8 @@ type Store struct {
 	dataDir string
 	// ponytail: fixed stripes bound memory; use keyed locks if unrelated uploads contend.
 	projectionLocks [64]sync.Mutex
+	spaceMu         sync.Mutex
+	reserved        int64
 }
 
 func (s *Store) projectionLock(id domain.SessionID) *sync.Mutex {

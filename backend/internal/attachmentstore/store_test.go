@@ -678,3 +678,19 @@ func TestStoreRejectsUnsafeNamesAndDoesNotImportSymlinks(t *testing.T) {
 		t.Fatalf("Open symlink import error = %v, want not exist", err)
 	}
 }
+
+func TestReserveUploadRejectsOverflowBeforeWriting(t *testing.T) {
+	store := New(t.TempDir())
+	ctx := context.Background()
+	if _, err := store.ReserveUpload(ctx, []int64{12, 1<<63 - 1}); err == nil || !strings.Contains(err.Error(), "attachment 2") {
+		t.Fatalf("invalid allocation: %v", err)
+	}
+	release, err := store.ReserveUpload(ctx, []int64{12, 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if store.reserved != 0 {
+		t.Fatalf("storage still reserved: %d", store.reserved)
+	}
+}

@@ -2,6 +2,7 @@ package messagefiles
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,23 @@ import (
 	"strings"
 	"unicode/utf8"
 )
+
+type contextReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+// WithContext stops reading a file or multipart body when the command is canceled.
+func WithContext(ctx context.Context, src io.Reader) io.Reader {
+	return contextReader{ctx, src}
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p)
+}
 
 // MaxFiles is the chat composer limit, including images.
 const MaxFiles = 8
@@ -101,14 +119,17 @@ func Open(r *http.Request) (*Bundle, error) {
 }
 
 // Receive verifies the length and digest of every part. Publish the message only after it succeeds.
-func (b *Bundle) Receive(save func(File, io.Reader) error) error {
+func (b *Bundle) Receive(ctx context.Context, save func(File, io.Reader) error) error {
 	for _, f := range b.Files {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%q: %w", f.Name, err)
+		}
 		part, err := b.parts.NextRawPart()
 		if err != nil || part.FormName() != "file" {
 			return fmt.Errorf("%q: missing file", f.Name)
 		}
 		hash := sha256.New()
-		data := &io.LimitedReader{R: io.TeeReader(part, hash), N: f.Size}
+		data := &io.LimitedReader{R: io.TeeReader(WithContext(ctx, part), hash), N: f.Size}
 		if err := save(f, data); err != nil {
 			return fmt.Errorf("%q: %w", f.Name, err)
 		}
@@ -157,7 +178,7 @@ func Encode(request json.RawMessage, files []File, readers []io.Reader) (io.Read
 }
 
 // Forward translates the command and streams verified parts to the next receiver. The caller closes the reader.
-func (b *Bundle) Forward(request json.RawMessage) (io.ReadCloser, string, error) {
+func (b *Bundle) Forward(ctx context.Context, request json.RawMessage) (io.ReadCloser, string, error) {
 	header, err := json.Marshal(Bundle{Request: request, Files: b.Files})
 	if err != nil {
 		return nil, "", err
@@ -166,9 +187,11 @@ func (b *Bundle) Forward(request json.RawMessage) (io.ReadCloser, string, error)
 	writer := multipart.NewWriter(out)
 	typ := writer.FormDataContentType()
 	go func() {
+		stop := context.AfterFunc(ctx, func() { _ = out.CloseWithError(ctx.Err()) })
+		defer stop()
 		err := writer.WriteField("request", string(header))
 		if err == nil {
-			err = b.Receive(func(_ File, r io.Reader) error {
+			err = b.Receive(ctx, func(_ File, r io.Reader) error {
 				dst, err := writer.CreateFormFile("file", "attachment")
 				if err != nil {
 					return err

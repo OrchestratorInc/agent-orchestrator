@@ -1962,6 +1962,9 @@ func (c *Controller) sendLocked(
 		}
 	}
 
+	// Keep the durable prompt usable by older readers on file-only providers.
+	// The client payload hash above still identifies the original request.
+	msg = c.providerImages(msg)
 	// Bind retries to the client request before adding durable continuation context.
 	var err error
 	msg, err = c.prepareContinuation(ctx, msg)
@@ -2336,7 +2339,7 @@ func retryPromptContent(raw string, capabilities ports.ChatCapabilities) ([]port
 			return nil, errors.Errorf("%w: unsupported attachment type %q", ErrRetryContentInvalid, item.Type)
 		}
 	}
-	return content, nil
+	return providerContent(content, capabilities), nil
 }
 
 // Settings reports the provider choices for the next turn.

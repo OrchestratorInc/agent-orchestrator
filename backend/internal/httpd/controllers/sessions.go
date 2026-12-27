@@ -2810,9 +2810,12 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 		}
 		attachment = &decoded
 	}
-	images, ok := c.stageMessageFiles(w, r, in.ClientMessageID, attachment != nil, &in.Message)
+	images, release, ok := c.stageMessageFiles(w, r, in.ClientMessageID, attachment != nil, &in.Message)
 	if !ok {
 		return
+	}
+	if release != nil {
+		defer release()
 	}
 	message := domain.SanitizeControlChars(in.Message)
 	name := senderName(r, in.SenderName, in.SenderSessionID)
