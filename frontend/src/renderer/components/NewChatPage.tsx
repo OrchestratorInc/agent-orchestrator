@@ -350,11 +350,12 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const projectMissing = projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID
 		&& (hostId ? hostProject.isFetched && !hostProject.isFetching && !hostProject.data
 			: listedWorkspaces !== undefined && !listedWorkspaces.some((workspace) => workspace.id === projectId));
-	const { pending: projectLookupPending } = usePlaceLookup(projectMissing, projectId, hostId);
+	const hostReading = restoredHost !== "" && (hostProject.isFetching || !hostProject.isFetched);
+	const { pending: projectLookupPending, gaveUp: projectLookupGaveUp } = usePlaceLookup(projectMissing, projectId, hostId, hostReading);
 	useEffect(() => {
-		if (!projectMissing || projectLookupPending || pendingLaunch || !onRestoredPlace(projectId)) return;
+		if (!(projectMissing || projectLookupGaveUp) || projectLookupPending || pendingLaunch || !onRestoredPlace(projectId)) return;
 		void navigate({ to: pagePath, search: {}, replace: true });
-	}, [navigate, pagePath, pendingLaunch, projectId, projectLookupPending, projectMissing]);
+	}, [navigate, pagePath, pendingLaunch, projectId, projectLookupGaveUp, projectLookupPending, projectMissing]);
 	const resolveLaunch = (clientMessageId: string) => {
 		clearPendingLaunch(hostKey, clientMessageId);
 		setLaunchRevision((revision) => revision + 1);

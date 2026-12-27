@@ -13,6 +13,7 @@ let restored = new Set<number>();
 let heading: -1 | 1 = -1;
 let cameFrom: number | undefined;
 let leaving: { id: string; keep: boolean } | undefined;
+let skipped = new Set<number>();
 let lastSaved = "";
 let tracked: RouterHistory | undefined;
 const placeListeners = new Set<() => void>();
@@ -125,6 +126,7 @@ export function trackRecentPlaces(history: RouterHistory): () => void {
 		const next = location.state.__TSR_index;
 		const left = leaving;
 		leaving = undefined;
+		if (!left) skipped.clear();
 		if (action.type === "PUSH" || action.type === "REPLACE") {
 			if (action.type === "PUSH") {
 				places = places.filter((place) => place.at < next).slice(1 - MAX_TRACKED);
@@ -154,6 +156,7 @@ export function trackRecentPlaces(history: RouterHistory): () => void {
 		heading = -1;
 		cameFrom = undefined;
 		leaving = undefined;
+		skipped = new Set();
 		lastSaved = "";
 	};
 }
@@ -179,25 +182,24 @@ export function placeOf(id: string): "restored" | "opened" | "elsewhere" {
 }
 
 /**
- * Steps off a restored page that cannot be shown: on in the same direction, else back to where the person was, else Home.
+ * Steps off a restored page that cannot be shown: on in the same direction, else back to where the person was,
+ * else to the nearest page the other way, else Home. A page already stepped off on this trip is not tried again.
  * `keep` leaves it in the list, for a page that may only be out of reach for now.
  */
 export function leaveMissingPlace(id: string, keep = false): boolean {
 	if (!tracked || !onRestoredPlace(id)) return false;
 	if (leaving) return true;
-	let target = heading < 0
-		? places.findLast((place) => place.at < current)?.at
-		: places.find((place) => place.at > current)?.at;
-	if (target === undefined && cameFrom !== undefined && cameFrom !== current) {
-		target = cameFrom;
-		cameFrom = undefined;
-		heading = heading < 0 ? 1 : -1;
-	}
+	skipped.add(current);
+	const untried = places.filter((place) => !skipped.has(place.at));
+	const behind = untried.findLast((place) => place.at < current)?.at;
+	const ahead = untried.find((place) => place.at > current)?.at;
+	const target = (heading < 0 ? behind : ahead) ?? untried.find((place) => place.at === cameFrom)?.at ?? behind ?? ahead;
 	if (target === undefined) {
 		if (keep) tracked.push("/");
 		else tracked.replace("/");
 		return true;
 	}
+	heading = target < current ? -1 : 1;
 	leaving = { id, keep };
 	tracked.go(target - current);
 	return true;

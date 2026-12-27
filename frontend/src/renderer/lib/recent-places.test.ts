@@ -137,6 +137,15 @@ it("skips the same missing page under several addresses, and keeps an unreachabl
 	expect(readRecentPlaces(dir)?.places.map((place) => place.href)).toEqual([REMOTE, "/"]);
 });
 
+it("goes to the nearest page ahead before Home, keeping the list", async () => {
+	writeRecentPlaces(dir, { at: 1, places: [REMOTE, "/sessions/gone", "/projects/gone", TWO].map((href, at) => ({ at, href })) });
+	await relaunch();
+	expect(await travel(() => leaveMissingPlace("gone"))).toBe(REMOTE);
+	expect(await travel(() => leaveMissingPlace("three", true))).toBe("/projects/gone");
+	expect(await travel(() => leaveMissingPlace("gone"))).toBe(TWO);
+	expect(readRecentPlaces(dir)?.places).toHaveLength(4);
+});
+
 it("leaves a first run on its own start page", async () => {
 	await visit(ONE);
 	useUiStore.setState({ firstRunLaunch: true });
