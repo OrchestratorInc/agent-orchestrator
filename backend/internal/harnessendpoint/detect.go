@@ -98,8 +98,8 @@ func Detect(ctx context.Context, client *http.Client, agentID, baseURL, key stri
 
 // ListModels returns the model IDs agentID's endpoint lists for a key sent in
 // style, in the endpoint's order. It fails with ErrKeyRejected on 401,
-// ErrListingForbidden on 403, and ErrNoModelListing when the endpoint or spec
-// has no listing. Errors never carry the key.
+// ErrListingForbidden on 403, and ErrNoModelListing when the endpoint (404 or
+// 405) or spec has no listing. Errors never carry the key.
 func ListModels(ctx context.Context, client *http.Client, agentID, baseURL string, style AuthStyle, key string) ([]string, error) {
 	spec, ok := specs[agentID]
 	if !ok {
@@ -158,8 +158,12 @@ func listModels(ctx context.Context, client *http.Client, spec Spec, baseURL str
 		return nil, ErrKeyRejected
 	case response.StatusCode == http.StatusForbidden:
 		return nil, ErrListingForbidden
-	case response.StatusCode < 200 || response.StatusCode >= 300:
+	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed:
 		return nil, errors.Errorf("%w: status %d", ErrNoModelListing, response.StatusCode)
+	case response.StatusCode < 200 || response.StatusCode >= 300:
+		// Any other failure may pass; it says nothing about whether the
+		// endpoint lists models.
+		return nil, errors.Errorf("list endpoint models: status %d", response.StatusCode)
 	case readErr != nil:
 		return nil, errors.Errorf("read endpoint models: %w", readErr)
 	}

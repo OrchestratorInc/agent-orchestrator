@@ -122,7 +122,7 @@ func backgroundTaskID(w http.ResponseWriter, r *http.Request) (string, bool) {
 func backgroundTaskResponse(reading chatsvc.BackgroundTaskSnapshot) BackgroundTasksResponse {
 	out := BackgroundTasksResponse{
 		SessionID: reading.SessionID, ControllerGeneration: reading.Generation,
-		Availability: reading.Availability, ObservedAt: reading.ObservedAt,
+		Availability: reading.Availability, ObservedAt: reading.ObservedAt, Watching: reading.Watching,
 		Tasks: make([]BackgroundTaskResponse, 0, len(reading.Tasks)),
 	}
 	for _, task := range reading.Tasks {

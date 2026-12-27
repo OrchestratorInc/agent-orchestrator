@@ -1,10 +1,11 @@
-import { Host, ProgressView } from "@expo/ui/swift-ui";
+import { ProgressView } from "@expo/ui/swift-ui";
 import { progressViewStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import { estimatedLoadProgress, loadProgressPercent } from "./loadProgress";
 import type { LoadingBarProps } from "./LoadingBar.types";
+import { InlineHost } from "../native-host";
 
 export type { LoadingBarProps } from "./LoadingBar.types";
 
@@ -32,9 +33,9 @@ export function LoadingBar({ loading, progress, accessibilityLabel }: LoadingBar
 			pointerEvents="none"
 			style={styles.bar}
 		>
-			<Host matchContents={{ vertical: true }} colorScheme={scheme}>
+			<InlineHost matchContents={{ vertical: true }} colorScheme={scheme}>
 				<ProgressView value={value} modifiers={[progressViewStyle("linear"), tint(t.accent)]} />
-			</Host>
+			</InlineHost>
 		</View>
 	);
 }

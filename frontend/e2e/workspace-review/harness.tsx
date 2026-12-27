@@ -22,7 +22,7 @@ function reviewLink(mixed: boolean) {
 	return `?${query}`;
 }
 const sessionId = "review-fixture";
-setApiBaseUrl(params.get("api") ?? location.origin);
+setApiBaseUrl(location.origin);
 const images: WorkspaceFilesResponse["files"] = ["first.png", "second.png", "last.png"].map((path) => ({ path, status: "added", additions: 0, deletions: 0, size: 600_000, binary: true }));
 const files: WorkspaceFilesResponse["files"] = mixed
 	? [{ path: "example.ts", status: "modified", additions: 1, deletions: 1, size: 128, binary: false }, ...images]

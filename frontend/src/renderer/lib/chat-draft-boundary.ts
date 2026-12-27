@@ -17,6 +17,9 @@ const boundaries = new Map<
 	Map<ChatDraftBoundarySource, readonly ChatDraftBoundaryKind[]>
 >();
 const boundarySnapshots = new Map<string, readonly ChatDraftBoundaryKind[]>();
+const windowDraftRisks = new Set<ChatDraftBoundaryKind>();
+const draftFlushers = new Set<() => void>();
+const retainedDraftFlushers = new Set<() => void>();
 const listeners = new Set<() => void>();
 
 function emitBoundaryChange(): void {
@@ -90,6 +93,49 @@ export function getChatDraftBoundaries(sessionId: string): readonly ChatDraftBou
 export function subscribeChatDraftBoundaries(listener: () => void): () => void {
 	listeners.add(listener);
 	return () => listeners.delete(listener);
+}
+
+export function registerChatDraftFlusher(flush: () => void): () => void {
+	draftFlushers.add(flush);
+	return () => {
+		draftFlushers.delete(flush);
+	};
+}
+
+export function registerRetainedChatDraftFlusher(flush: () => void): () => void {
+	retainedDraftFlushers.add(flush);
+	return () => {
+		retainedDraftFlushers.delete(flush);
+	};
+}
+
+export function flushPendingChatDrafts(): void {
+	for (const flush of Array.from(draftFlushers)) flush();
+	for (const flush of Array.from(retainedDraftFlushers)) flush();
+}
+
+export function pendingChatDraftFlusherCountForTest(): number {
+	return draftFlushers.size;
+}
+
+export function setWindowChatDraftRisk(kind: ChatDraftBoundaryKind, active: boolean): void {
+	if (active) windowDraftRisks.add(kind);
+	else windowDraftRisks.delete(kind);
+}
+
+export function getWindowChatDraftRisks(excludeSessionId?: string): readonly ChatDraftBoundaryKind[] {
+	if (boundarySnapshots.size === 0 && windowDraftRisks.size === 0) return EMPTY_BOUNDARIES;
+	const active: ChatDraftBoundaryKind[] = [];
+	for (const [sessionId, kinds] of boundarySnapshots) {
+		if (sessionId !== excludeSessionId) active.push(...kinds);
+	}
+	active.push(...windowDraftRisks);
+	return parseChatDraftBoundaryKinds(active) ?? EMPTY_BOUNDARIES;
+}
+
+export function flushAndGetWindowChatDraftRisks(): readonly ChatDraftBoundaryKind[] {
+	flushPendingChatDrafts();
+	return getWindowChatDraftRisks();
 }
 
 export function confirmDiscardChatDraft(

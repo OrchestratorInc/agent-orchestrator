@@ -1,6 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
+import { markAgentSwitched } from "../lib/agent-switch-coachmark";
 import { agentSwitchTarget, useCloudAgentSwitch } from "./useCloudAgentSwitch";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +14,8 @@ const mocks = vi.hoisted(() => ({
 	latest: { activityState: "idle", status: "idle" } as { activityState: string; status: string },
 	meUserId: "user-1" as string | undefined,
 }));
+
+vi.mock("../lib/agent-switch-coachmark", () => ({ markAgentSwitched: vi.fn() }));
 
 vi.mock("./useCloudCp", () => ({
 	useCloudCp: () => ({ client: { getSession: vi.fn(async () => ({ session: mocks.latest })) } }),
@@ -50,6 +53,20 @@ describe("useCloudAgentSwitch", () => {
 		mocks.starting = false;
 		mocks.latest = { activityState: "idle", status: "idle" };
 		mocks.meUserId = "user-1";
+	});
+
+	it("records a switch once it commits, even one made while nothing watched the session", async () => {
+		const id = "session-switch-signal";
+		const first = renderHook(() => useCloudAgentSwitch({ ...session, id, mode: "tui" }));
+		await first.result.current.start({ harness: "claude-code" });
+		// Starting a switch only asks for it.
+		expect(markAgentSwitched).not.toHaveBeenCalled();
+		first.unmount();
+		renderHook(() => useCloudAgentSwitch({ ...session, id, mode: "tui", provider: "claude-code" }));
+		expect(markAgentSwitched).toHaveBeenCalledWith(id);
+		vi.mocked(markAgentSwitched).mockClear();
+		renderHook(() => useCloudAgentSwitch({ ...session, id: "another-session", provider: "opencode" }));
+		expect(markAgentSwitched).not.toHaveBeenCalled();
 	});
 
 	it("offers agents the control plane can switch to and the person is signed in to, with a Chat in Chat", () => {

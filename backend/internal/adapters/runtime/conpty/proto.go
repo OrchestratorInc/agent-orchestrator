@@ -13,7 +13,8 @@ import (
 
 const (
 	// Version 5 adds MsgControlReq; older hosts ignore it and replay as before.
-	conPTYHostProtocolVersion         = 5
+	// Version 6 adds MsgReplayEnd after every viewer's snapshot.
+	conPTYHostProtocolVersion         = 6
 	conPTYStyledOutputProtocolVersion = 2
 	// Older hosts ignore MsgWatchForegroundReq and would stream raw output.
 	conPTYForegroundProtocolVersion = 3
@@ -38,6 +39,7 @@ const (
 	MsgWatchTitleReq      byte = 0x0d // client -> host: empty; turns the connection into a title watcher
 	MsgTitleState         byte = 0x0e // host -> watcher: JSON TitlePayload, sent on change
 	MsgControlReq         byte = 0x0f // client -> host: empty; sent first, the connection gets no replay and no terminal output
+	MsgReplayEnd          byte = 0x10 // host -> viewer: empty; follows every snapshot, even an empty one
 )
 
 // JSON payload structs shared with later tasks (kept minimal).

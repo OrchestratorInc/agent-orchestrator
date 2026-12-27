@@ -95,7 +95,8 @@ it("keeps a legacy host visible for re-pairing without a renderer identity probe
 	mocks.saved.splice(0, mocks.saved.length, legacy);
 	mocks.remotes.connect.mockRejectedValueOnce(new Error("remote host must be paired again to record its identity"));
 	const { result } = renderHook(() => useRemoteHosts());
-	await waitFor(() => expect(result.current.hosts).toEqual([{ ...legacy, status: "offline" }]));
+	// The reason stays with the host, so its row can say it must be paired again.
+	await waitFor(() => expect(result.current.hosts).toEqual([{ ...legacy, status: "offline", error: "remote host must be paired again to record its identity" }]));
 	expect(mocks.remotes.connect).toHaveBeenCalledWith(legacy.url, "");
 	expect(mocks.saved).toEqual([legacy]);
 });

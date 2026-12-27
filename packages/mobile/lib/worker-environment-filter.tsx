@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { FreshnessDot } from "./FreshnessDot";
 import { haptics } from "./haptics";
@@ -16,6 +16,9 @@ export type { WorkerEnvironmentFilterProps } from "./worker-environment-filter.t
 const CHIP_HEIGHT = 32;
 const CHIP_HIT_SLOP = { top: (touchTarget - CHIP_HEIGHT) / 2, bottom: (touchTarget - CHIP_HEIGHT) / 2, left: 2, right: 2 };
 
+const HOLD_MS = 300;
+const EDIT_ACTIONS = [{ name: "edit", label: "Edit machines" }];
+
 /**
  * The Workers board's machine filter on iOS: "All machines" and one chip per
  * paired machine, scrolling sideways, as Android's Material filter chips do.
@@ -24,10 +27,10 @@ const CHIP_HIT_SLOP = { top: (touchTarget - CHIP_HEIGHT) / 2, bottom: (touchTarg
  * chosen machine again goes back to every machine. A machine whose rows may
  * not be current wears its freshness dot before its name.
  */
-export function WorkerEnvironmentFilter({ environments, selectedEnvironmentId, onSelectEnvironment }: WorkerEnvironmentFilterProps) {
+export function WorkerEnvironmentFilter({ environments, selectedEnvironmentId, onSelectEnvironment, onEditMachines }: WorkerEnvironmentFilterProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const scrollRef = useRef<ScrollView>(null);
+	const scrollRef = useRef<ScrollViewInstance>(null);
 	const chips = useRef(new Map<string, { x: number; width: number }>());
 	const offset = useRef(0);
 	const viewport = useRef(0);
@@ -44,6 +47,11 @@ export function WorkerEnvironmentFilter({ environments, selectedEnvironmentId, o
 		else if (end > offset.current) scrollRef.current?.scrollTo({ x: end, animated: true });
 	}, []);
 	useEffect(() => reveal(selectedEnvironmentId), [reveal, selectedEnvironmentId]);
+
+	const edit = () => {
+		haptics.press();
+		onEditMachines();
+	};
 
 	const select = (environmentId: string) => {
 		if (environmentId === selectedEnvironmentId) return;
@@ -77,6 +85,10 @@ export function WorkerEnvironmentFilter({ environments, selectedEnvironmentId, o
 							? `${environment.label}, ${freshnessAccessibilityLabel(environment.freshness)}`
 							: environment.label}
 						accessibilityState={{ selected }}
+						accessibilityActions={EDIT_ACTIONS}
+						onAccessibilityAction={edit}
+						delayLongPress={HOLD_MS}
+						onLongPress={edit}
 						hitSlop={CHIP_HIT_SLOP}
 						onLayout={(event) => {
 							const { x, width } = event.nativeEvent.layout;

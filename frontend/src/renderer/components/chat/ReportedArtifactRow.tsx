@@ -5,10 +5,11 @@ import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hook
 import { subscribeArtifactFileChanges } from "../../lib/artifact-file-events";
 import type { ReportedArtifact } from "../../lib/render-frame";
 import { cn } from "../../lib/utils";
+import { artifactDragProps } from "../../lib/reference-drag";
 import { useUiStore } from "../../stores/ui-store";
 import { artifactFileIcon } from "../artifact-file-icon";
 import { Pressable } from "../ui/pressable";
-import { useChatArtifactFiles, useChatArtifactLinks, useChatArtifactsLoaded, useChatRemoteHost } from "./chat-image-source";
+import { useChatArtifactFiles, useChatArtifactLinks, useChatArtifactRow, useChatArtifactsLoaded, useChatRemoteHost } from "./chat-image-source";
 
 /**
  * Follows a local session's artifact directory while a row's file is missing
@@ -43,6 +44,8 @@ export function ReportedArtifactRow({ artifact }: { artifact: ReportedArtifact }
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const links = useChatArtifactLinks(artifact.path);
+	// Dragged onto a chat, the row attaches the file.
+	const row = useChatArtifactRow(artifact.path);
 	const chatArtifacts = useChatArtifactFiles();
 	// Read even when it holds nothing: the daemon leaves an empty list out.
 	const artifactsLoaded = useChatArtifactsLoaded();
@@ -91,6 +94,7 @@ export function ReportedArtifactRow({ artifact }: { artifact: ReportedArtifact }
 			data-testid="reported-artifact-row"
 			onClick={open}
 			title={links?.path ?? artifact.path}
+			{...artifactDragProps(row)}
 		>
 			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 font-medium text-foreground">{t("chat.artifact.label")}</span>

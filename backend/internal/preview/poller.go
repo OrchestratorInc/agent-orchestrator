@@ -15,7 +15,7 @@ import (
 const DefaultPollInterval = 250 * time.Millisecond
 
 type sessionPreviewSource interface {
-	ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListPreviewSessions(ctx context.Context) ([]domain.PreviewSession, error)
 }
 
 type previewSetter interface {
@@ -167,7 +167,7 @@ func (p *Poller) Poll(ctx context.Context) error {
 		if sess.Kind != domain.KindWorker {
 			continue
 		}
-		storedEntry, workspaceOwned := StoredWorkspaceEntry(sess.Metadata.PreviewURL, sess.ID)
+		storedEntry, workspaceOwned := StoredWorkspaceEntry(sess.PreviewURL, sess.ID)
 		previous, seenBefore := p.seen[sess.ID]
 		restoringCleared := false
 		if !workspaceOwned {
@@ -184,7 +184,7 @@ func (p *Poller) Poll(ctx context.Context) error {
 			workspaceOwned = true
 			restoringCleared = true
 		}
-		entry, ok := EntryAtPath(sess.Metadata.WorkspacePath, storedEntry)
+		entry, ok := EntryAtPath(sess.WorkspacePath, storedEntry)
 		if !ok {
 			if workspaceOwned {
 				if !restoringCleared {
@@ -224,11 +224,11 @@ func (p *Poller) Poll(ctx context.Context) error {
 	return nil
 }
 
-func (p *Poller) shouldRefresh(sess domain.SessionRecord, target string, seenBefore, workspaceOwned bool) bool {
-	current := strings.TrimSpace(sess.Metadata.PreviewURL)
+func (p *Poller) shouldRefresh(sess domain.PreviewSession, target string, seenBefore, workspaceOwned bool) bool {
+	current := strings.TrimSpace(sess.PreviewURL)
 	if current == "" {
 		if !seenBefore {
-			return sess.Metadata.PreviewRevision == 0
+			return sess.PreviewRevision == 0
 		}
 		previous := p.seen[sess.ID]
 		return previous.cleared

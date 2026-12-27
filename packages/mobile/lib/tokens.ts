@@ -44,10 +44,6 @@ export const font = {
 	mono: "GeistMono_400Regular",
 } as const;
 
-export function fontForWeight(weight: TypeToken["fontWeight"]): string {
-	return weight === "600" ? font.semibold : weight === "500" ? font.medium : font.regular;
-}
-
 /** The tracking scale, in em. */
 export const tracking = { tightXl: -0.02, tightLg: -0.01, tight: 0 } as const;
 
@@ -146,6 +142,12 @@ export const onImage = {
 	disc: "rgba(0,0,0,0.6)",
 	mark: "#ffffff",
 } as const;
+
+/**
+ * Desktop's Ultracode gradient (`.ultra-text`): blue to purple to pink and
+ * back. The same in both themes, as desktop draws it.
+ */
+export const ultraGradient = ["#5aa2ff", "#9b6dff", "#ed6ac4", "#9b6dff", "#5aa2ff"] as const;
 
 /** Icon ladder. Match the stroke to the weight of the text beside it. */
 export const iconSize = {

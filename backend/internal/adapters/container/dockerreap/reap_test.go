@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -201,4 +203,10 @@ func TestReapSessionContainers_ContextDeadlineExceededSparesEverything(t *testin
 	if removed != 0 {
 		t.Fatalf("removed = %d, want 0", removed)
 	}
+}
+
+func TestErrorOriginStack(t *testing.T) {
+	fr := &fakeRunner{t: t, script: []fakeCall{{err: errors.New("boom")}}}
+	_, err := newWithRunner(fr).ReapSessionContainers(context.Background(), domain.SessionID("sess-1"))
+	errorstest.RequireOriginStack(t, err, "adapters/container/dockerreap")
 }

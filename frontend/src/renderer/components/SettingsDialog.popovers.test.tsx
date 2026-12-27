@@ -90,6 +90,30 @@ it("names a Cloud workspace's repositories page from the project itself, without
 	expect(mocks.get).toHaveBeenCalledWith("org-2", "p", expect.anything());
 });
 
+it("keeps a workspace orchestrator's repositories page only while it holds the working folder", async () => {
+	const orchestrator = (config: Record<string, unknown>) => ({
+		...project({ layout: "workspace", repos: [{ url: "https://github.com/acme/11x" }], ...config }),
+		orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "" },
+	});
+	mocks.get.mockResolvedValue({ project: orchestrator({ workingDirectory: "~/work" }) });
+	useUiStore.getState().openProjectSettings("p", { section: "repositories", cloudOrgId: "org-1" });
+	renderSettings();
+	expect(await screen.findByRole("dialog", { name: "Workspace repositories" })).toBeInTheDocument();
+	expect(screen.getByRole("textbox", { name: "Working folder" })).toHaveValue("~/work");
+});
+
+it("drops a workspace orchestrator's repositories page when it holds no working folder", async () => {
+	mocks.get.mockResolvedValue({ project: {
+		...project({ layout: "workspace", repos: [{ url: "https://github.com/acme/11x" }] }),
+		orchestratorMode: "v2", identity: { name: "Nova", color: "blue", objective: "" },
+	} });
+	useUiStore.getState().openProjectSettings("p", { section: "repositories", cloudOrgId: "org-1" });
+	renderSettings();
+	await waitFor(() => expect(mocks.get).toHaveBeenCalled());
+	await waitFor(() => expect(screen.getByRole("dialog")).toHaveAccessibleName("General"));
+	expect(screen.queryByRole("dialog", { name: "Workspace repositories" })).not.toBeInTheDocument();
+});
+
 it("closes an open picker on Escape before the dialog, then the dialog", async () => {
 	useUiStore.getState().openProjectSettings("p", { section: "repositories", cloudOrgId: "org-1" });
 	renderSettings();

@@ -4,10 +4,10 @@ import { darkTheme } from "./theme";
 
 describe("notificationVisual", () => {
 	it("gives every known type its own label", () => {
-		const labels = ["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested"].map(
+		const labels = ["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "turn_finished"].map(
 			(t) => notificationVisual(darkTheme, t).label,
 		);
-		expect(new Set(labels).size).toBe(6);
+		expect(new Set(labels).size).toBe(7);
 	});
 
 	// The renderer draws these with GitHub's own vocabulary, and merged has its own
@@ -47,6 +47,16 @@ describe("notificationTarget", () => {
 			.toBe("/session/abc?hostId=host-a");
 		expect(notificationTarget({ type: "needs_input", sessionId: "abc", hostId: "host-a" }, new Set(["host-a", "host-b"])))
 			.toBe("/session/abc?hostId=host-a");
+	});
+
+	it("opens the session for a session's reply", () => {
+		expect(notificationTarget({ type: "turn_finished", sessionId: "abc", hostId: "host-a" }, "host-a"))
+			.toBe("/session/abc?hostId=host-a");
+	});
+
+	it("opens the orchestrator's chat for its own message", () => {
+		expect(notificationTarget({ type: "orchestrator_message", sessionId: "orch-1", hostId: "host-a" }, "host-a"))
+			.toBe("/session/orch-1?hostId=host-a");
 	});
 
 	it("sends legacy and other-machine pushes to the board", () => {

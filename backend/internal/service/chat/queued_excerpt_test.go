@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -164,10 +163,8 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 				states := turnStateByText(t, s)
 				return states["stale excerpt"] == domain.TurnStateFailed && states["next valid"] == domain.TurnStateRunning
 			})
-			// Typed messages take one turn each, so the last one waits its turn.
-			if state := turnStateByText(t, snapshot)["last valid"]; state != domain.TurnStateQueued {
-				t.Fatalf("last valid = %s, want queued behind next valid", state)
-			}
+			// Typed messages waiting together go as one turn: the provider input
+			// checked below carries last valid with next valid.
 			for _, turn := range snapshot.Turns {
 				if turn.ID == stale.ID && !strings.Contains(turn.ErrorMessage, "chat excerpt") {
 					t.Fatalf("failure reason = %q", turn.ErrorMessage)
@@ -177,16 +174,18 @@ func TestQueuedExcerptValidationFailureContinuesDrain(t *testing.T) {
 				ProviderTurnID: "provider-turn-3", TurnState: domain.TurnStateCompleted})
 			snapshot = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 				states := turnStateByText(t, s)
-				// The turn is marked running before its provider send returns, so
-				// wait for the send too rather than racing it.
-				return states["next valid"] == domain.TurnStateCompleted && states["last valid"] == domain.TurnStateRunning &&
-					len(h.conv.sentTexts()) == 4
+				return states["next valid"] == domain.TurnStateCompleted && len(h.conv.sentTexts()) == 3
 			})
 			if turnStateByText(t, snapshot)["stale excerpt"] != domain.TurnStateFailed {
 				t.Fatal("later drains retried the stale turn")
 			}
-			if got := h.conv.sentTexts(); len(got) != 4 || !reflect.DeepEqual(got[2:], []string{"next valid", "last valid"}) {
-				t.Fatalf("provider sends = %v", got)
+			got := h.conv.sentTexts()
+			if len(got) != 3 {
+				t.Fatalf("provider sends = %v, want next valid and last valid as one input", got)
+			}
+			items := parseDeliveredBatch(t, got[2])
+			if len(items) != 2 || items[0].Text != "next valid" || items[1].Text != "last valid" {
+				t.Fatalf("batched input = %+v", items)
 			}
 		})
 	}

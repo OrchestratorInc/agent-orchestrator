@@ -80,7 +80,7 @@ export async function startMacUpdateProgress(options: {
 	child.stdout?.destroy();
 	child.unref();
 	try {
-		await atomicJSON(path.join(root, "active.json"), { attempt: path.basename(attempt) });
+		await atomicJSON(path.join(root, "active.json"), { attempt: path.basename(attempt), startedAt: request.startedAt });
 		assertAlive();
 	} catch (error) {
 		child.kill();
@@ -88,6 +88,96 @@ export async function startMacUpdateProgress(options: {
 		throw error;
 	}
 	return { assertAlive, fail: (message) => atomicJSON(path.join(attempt, "error.json"), { message }) };
+}
+
+const IN_FLIGHT_RESTART_WINDOW_MS = 60_000;
+const SHIPIT_LINE_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d{3}) ShipIt\[\d+:\d+\] (.+)$/;
+
+// Settles immediately on "ShipIt quitting" for startup deferral; Swift parseShipItLog waits for !shipItActive + grace so launchd retries can resume.
+function shipItLogState(logText: string, sinceMs: number): "active" | "settled" | "unknown" {
+	const cutoff = sinceMs - 2_000;
+	let state: "active" | "settled" | "unknown" = "unknown";
+	for (const line of logText.split(/\r?\n/)) {
+		const match = SHIPIT_LINE_RE.exec(line);
+		if (!match) continue;
+		const ts = new Date(
+			Number(match[1]),
+			Number(match[2]) - 1,
+			Number(match[3]),
+			Number(match[4]),
+			Number(match[5]),
+			Number(match[6]),
+			Number(match[7]),
+		).getTime();
+		if (ts < cutoff) continue;
+		const message = match[8];
+		if (message.includes("Beginning installation") || message.includes("Resuming installation")) {
+			state = "active";
+		} else if (
+			message.includes("ShipIt quitting") ||
+			message.includes("Installation completed successfully") ||
+			message.includes("Installation cancelled:") ||
+			message.includes("Installation error:")
+		) {
+			state = "settled";
+		}
+	}
+	return state;
+}
+
+export function isShipItActivelyInstalling(logText: string, sinceMs: number): boolean {
+	return shipItLogState(logText, sinceMs) === "active";
+}
+
+export async function hasInFlightMacUpdateRestart(options: {
+	stateDir: string;
+	appPath: string;
+	version: string;
+	shipItLogPath?: string;
+	pid?: number;
+	now?: number;
+	windowMs?: number;
+}): Promise<boolean> {
+	try {
+		const root = path.join(options.stateDir, "update-restart");
+		const active = JSON.parse(await readFile(path.join(root, "active.json"), "utf8"));
+		if (typeof active.attempt !== "string" || !/^attempt-[a-zA-Z0-9]+$/.test(active.attempt)) return false;
+		const attempt = path.join(root, active.attempt);
+		try {
+			await readFile(path.join(attempt, "complete.json"), "utf8");
+			return false;
+		} catch {
+			// Not completed yet.
+		}
+		const request: RestartRequest = JSON.parse(await readFile(path.join(attempt, "request.json"), "utf8"));
+		const pid = options.pid ?? process.pid;
+		const age = (options.now ?? Date.now()) - request.startedAt;
+		const windowMs = options.windowMs ?? IN_FLIGHT_RESTART_WINDOW_MS;
+		if (
+			!Number.isInteger(request.parentPID) ||
+			request.parentPID <= 0 ||
+			request.parentPID === pid ||
+			!Number.isFinite(age) ||
+			age < 0 ||
+			age > 180_000 ||
+			request.version === options.version ||
+			request.appPath !== path.resolve(options.appPath)
+		) {
+			return false;
+		}
+		if (options.shipItLogPath) {
+			try {
+				const state = shipItLogState(await readFile(options.shipItLogPath, "utf8"), request.startedAt);
+				if (state === "active") return true;
+				if (state === "settled") return false;
+			} catch {
+				// No readable ShipIt log yet; fall back to the short recent-attempt window below.
+			}
+		}
+		return age <= windowMs;
+	} catch {
+		return false;
+	}
 }
 
 /** Only the replacement process, after loading its shell, can finish this attempt. */
