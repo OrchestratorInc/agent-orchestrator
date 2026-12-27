@@ -29,7 +29,7 @@ function renderControl(initial = cloudSession) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const control = (session: WorkspaceSession) => (
 		<QueryClientProvider client={client}>
-			<ResumeAgentControl session={session} hostId={session.hostId} />
+			<ResumeAgentControl session={session} />
 		</QueryClientProvider>
 	);
 	const { rerender } = render(control(initial));
