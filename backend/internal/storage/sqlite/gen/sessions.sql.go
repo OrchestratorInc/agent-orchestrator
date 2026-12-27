@@ -3396,7 +3396,7 @@ func (q *Queries) UpdateSessionArtifactOutput(ctx context.Context, arg UpdateSes
 
 const updateSessionEffort = `-- name: UpdateSessionEffort :execrows
 UPDATE sessions
-SET effort = ?1, move_effort_override = CASE WHEN move_effort_override IS NOT NULL THEN TRUE END
+SET effort = ?1, move_effort_override = TRUE
 WHERE id = ?2
 `
 

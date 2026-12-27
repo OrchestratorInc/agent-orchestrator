@@ -78,7 +78,7 @@ WHERE id = sqlc.arg(id);
 
 -- name: UpdateSessionEffort :execrows
 UPDATE sessions
-SET effort = sqlc.arg(effort), move_effort_override = CASE WHEN move_effort_override IS NOT NULL THEN TRUE END
+SET effort = sqlc.arg(effort), move_effort_override = TRUE
 WHERE id = sqlc.arg(id);
 
 -- name: SetSessionHibernated :execrows

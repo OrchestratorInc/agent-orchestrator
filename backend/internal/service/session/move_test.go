@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type moveStore struct {
@@ -488,6 +489,38 @@ func pushedBranch(t *testing.T) (string, string) {
 	git(root, "clone", "-q", "--bare", "-b", "main", src, origin)
 	git(root, "clone", "-q", origin, root+"/repo")
 	return root + "/repo", git(src, "rev-parse", "HEAD")
+}
+
+func TestLocalChatEffortClearExportsProviderReset(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moveManifest(rec, "local", nil).Effort != nil {
+		t.Fatal("untouched effort must be omitted")
+	}
+	manager := sessionmanager.New(sessionmanager.Deps{Store: st, DataDir: t.TempDir()})
+	for _, effort := range []string{"high", ""} {
+		if err := manager.PersistChatEffort(ctx, rec.ID, effort); err != nil {
+			t.Fatal(err)
+		}
+		stored, ok, err := st.GetSession(ctx, rec.ID)
+		if err != nil || !ok {
+			t.Fatalf("get session: ok=%v err=%v", ok, err)
+		}
+		if got := moveManifest(stored, "local", nil).Effort; got == nil || *got != effort {
+			t.Fatalf("local Chat selection %q lost on export", effort)
+		}
+	}
 }
 
 func TestMoveEffortRoundTrip(t *testing.T) {
