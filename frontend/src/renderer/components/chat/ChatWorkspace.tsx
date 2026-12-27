@@ -8551,6 +8551,11 @@ const TurnGroup = memo(function TurnGroup({
 		if (workerUpdates && (workerUpdatesOf(item).length > 0 || Boolean(botReactionOf(item)))) return false;
 		return true;
 	};
+	const steerAuthor = (run: TimelineRun) => {
+		const item = run.items[0];
+		return item?.kind === "activity" ? item.detail?.authorName : undefined;
+	};
+	const sameSteerAuthor = (left: TimelineRun, right: TimelineRun) => steerAuthor(left) === steerAuthor(right);
 	const hasWaitingReportsUnder = (run: TimelineRun): boolean => {
 		const item = run.items[0];
 		return Boolean(
@@ -8576,8 +8581,8 @@ const TurnGroup = memo(function TurnGroup({
 				const next = list[start + 1];
 				const steerCluster = isClubbableSteerRun(current)
 					? {
-							joinedAbove: Boolean(prev && isClubbableSteerRun(prev) && !hasWaitingReportsUnder(prev)),
-							hideFooter: Boolean(next && !hasWaitingReportsUnder(current) && isClubbableSteerRun(next)),
+							joinedAbove: Boolean(prev && isClubbableSteerRun(prev) && sameSteerAuthor(prev, current) && !hasWaitingReportsUnder(prev)),
+							hideFooter: Boolean(next && !hasWaitingReportsUnder(current) && isClubbableSteerRun(next) && sameSteerAuthor(current, next)),
 						}
 					: undefined;
 				out.push(...[renderWorkerRun(current, steerCluster)].flat());
