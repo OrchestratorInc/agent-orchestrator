@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpSessionSignIn } from "../lib/cloud-cp/types";
 
 const cloud = vi.hoisted(() => ({ listSessionSignIns: vi.fn(), stepSessionSignIn: vi.fn() }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, baseUrl: "https://cloud.test", ready: true }) }));
+const account = vi.hoisted(() => ({ userId: "user-1" }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloud, baseUrl: "https://cloud.test", ready: true, userId: account.userId }) }));
 vi.mock("./SignInScreen", () => ({ SignInScreen: ({ onShown }: { onShown: (shown: boolean) => void }) => <button data-testid="sign-in-screen" onClick={() => onShown(true)} /> }));
 
 import { DesktopKeys } from "../lib/desktop-stream";
@@ -24,17 +25,43 @@ function renderSignIns(first: Partial<CloudCpSessionSignIn>, after: Partial<Reco
 		server = { ...server, ...after[step.action] };
 		return server;
 	});
-	render(
-		<QueryClientProvider client={new QueryClient()}>
+	const client = new QueryClient();
+	const ui = () => (
+		<QueryClientProvider client={client}>
 			<SessionSignIns orgId="org-1" sessionId="s-1" version="1" />
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	const { rerender } = render(ui());
+	return () => rerender(ui());
 }
 
 const steps = () => cloud.stepSessionSignIn.mock.calls.map((call) => call[3]);
 
 describe("SessionSignIns", () => {
-	beforeEach(() => vi.clearAllMocks());
+	beforeEach(() => {
+		vi.clearAllMocks();
+		account.userId = "user-1";
+	});
+
+	it("shows nothing of the last account's after a switch", async () => {
+		const again = renderSignIns({ state: "open" });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		cloud.listSessionSignIns.mockReturnValue(new Promise(() => {}));
+		account.userId = "user-2";
+		again();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(screen.queryByTestId("sign-in-card")).toBeNull();
+	});
+
+	it("does not offer to cancel what is already on its way to the agent", async () => {
+		renderSignIns({ state: "open" }, { close: { state: "loading" } });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).queryByRole("button", { name: "Cancel" })).toBeNull();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+		expect(steps()).toEqual([{ action: "close" }]);
+	});
 
 	it("asks for nothing without a version, as for anyone but the session's starter", async () => {
 		render(<QueryClientProvider client={new QueryClient()}><SessionSignIns orgId="org-1" sessionId="s-1" /></QueryClientProvider>);

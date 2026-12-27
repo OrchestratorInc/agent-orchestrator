@@ -75,14 +75,19 @@ const windowIsOpen = (signIn: CloudCpSessionSignIn) => ["opening", "open", "savi
  * chat box for each, and the private window they sign in in. Only the person
  * who started the session gets any (version comes with their live state).
  */
-export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; sessionId: string; version?: string }) {
+export function SessionSignIns(props: { orgId: string; sessionId: string; version?: string }) {
+	const { userId } = useCloudCp(Boolean(props.version), { bindAccount: true });
+	return userId ? <AccountSignIns key={userId} userId={userId} {...props} /> : null;
+}
+
+function AccountSignIns({ userId, orgId, sessionId, version }: { userId: string; orgId: string; sessionId: string; version?: string }) {
 	const { t } = useTranslation();
 	const [seen, setSeen] = useState(version);
 	if (version && version !== seen) setSeen(version);
-	const { client, baseUrl, ready } = useCloudCp(Boolean(seen));
+	const { client, baseUrl, ready } = useCloudCp(Boolean(seen), { bindAccount: true });
 	const queryClient = useQueryClient();
 	const [shown, setShown] = useState<{ id: string; windowId?: string }>();
-	const queryKey = ["cloud-session-sign-ins", baseUrl, orgId, sessionId, seen];
+	const queryKey = ["cloud-session-sign-ins", baseUrl, userId, orgId, sessionId, seen];
 	const list = useQuery({
 		queryKey,
 		enabled: ready && Boolean(seen),
@@ -98,6 +103,7 @@ export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; s
 				signIns: (current?.signIns ?? list.data?.signIns ?? []).map((one) => one.id === next.id ? next : one),
 			}));
 			if (action === "open") setShown((current) => current?.id === next.id ? { id: next.id, windowId: next.windowId } : current);
+			if (action === "close" && next.state === "loading") setShown({ id: next.id, windowId: next.windowId });
 		},
 		onSettled: () => void queryClient.invalidateQueries({ queryKey }),
 	});
@@ -229,8 +235,9 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 	const live = view === "window" || view === "check";
 	const name = shortName(signIn);
 	const windowId = signIn.windowId ?? "";
+	const handedOver = signIn.state === "loading";
 	const giveUp = () => {
-		if (view !== "notSaved" && view !== "problem") onStep({ action: "close" });
+		if (view !== "notSaved" && view !== "problem" && !handedOver) onStep({ action: "close" });
 		onHide();
 	};
 	const button = (label: string, variant: "accent" | "secondary", onClick: () => void, enabled = true) => (
@@ -301,7 +308,7 @@ function SignInDialog({ busy, failure, screen, signIn, view, onAgain, onHide, on
 					</div>
 				) : null}
 				<div ref={footerRef} className={settingsDialogFooterClass}>
-					{view === "waiting" ? button(t("confirm.cancel"), "secondary", giveUp) : null}
+					{view === "waiting" ? button(t(handedOver ? "common.close" : "confirm.cancel"), "secondary", giveUp) : null}
 					{view === "window" ? <>{button(t("confirm.cancel"), "secondary", giveUp)}{button(t("signIns.window.done"), "accent", () => onStep({ action: "finish", windowId, save }))}</> : null}
 					{view === "check" ? <>{button(t("signIns.check.no"), "secondary", () => onStep({ action: "check", windowId, signedIn: false }))}{button(t("signIns.check.yes"), "accent", () => onStep({ action: "check", windowId, signedIn: true }), shown)}</> : null}
 					{view === "keepsPassword" ? <>{button(t("signIns.keepsPassword.no"), "secondary", giveUp)}{button(t("signIns.keepsPassword.yes"), "accent", () => onStep({ action: "allow", windowId }))}</> : null}
