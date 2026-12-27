@@ -1,4 +1,4 @@
-const LINK_TARGET = /\]\((?:[^()\s]|\([^()\s]*\))*\)|\b(?:https?|ao):\/\/[!-~]+/g;
+const LINK_TARGET = /\]\((?:[^()\s]|\([^()\s]*\))*\)|<(?:https?|ao):\/\/[^\s<>]+>|\b(?:https?|ao):\/\/[!-~]+/g;
 const NOTE_LENGTH = 240;
 
 type Item = { kind: "message"; role: string; text: string } | { kind: "activity" };

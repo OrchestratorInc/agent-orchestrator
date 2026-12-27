@@ -12,6 +12,7 @@ describe("isLongAnswer", () => {
 	it.each([
 		["Japanese prose right after a URL", `詳細はhttps://example.com/pr/5をご覧ください。${"監査が終わりました。".repeat(30)}`, true],
 		["a link target with parentheses", `[report](https://example.com/(tabs)/${"x".repeat(241)})`, false],
+		["a URL in angle brackets", `<https://example.com/${"é".repeat(241)}>`, false],
 	])("reads %s", (_, text, long) => {
 		expect(isLongAnswer(lead("t", { role: "assistant", origin: "provider", text }))).toBe(long);
 	});
