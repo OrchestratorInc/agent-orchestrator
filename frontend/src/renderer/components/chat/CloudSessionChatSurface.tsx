@@ -4,7 +4,7 @@ export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } 
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
 import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { SessionOpenOptions } from "../../lib/session-panel";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -75,6 +75,7 @@ import { cloudCatalogModel, cloudCatalogOffers, sameCloudModel } from "../../lib
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
+import { cloudSessionAgentAccountQueryKey } from "../../hooks/useCloudAgentAccounts";
 import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
@@ -614,6 +615,17 @@ export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: Clou
 // How long the stream gathers events before the chat redraws: one frame's
 // worth, so a burst of deltas is one snapshot rebuild, not one per token.
 const STREAM_FLUSH_MS = 32;
+export function applyCloudSessionModelCatalogRevisionEvent(queryClient: QueryClient, sessionId: string, revision: string): void {
+	const accountKey = cloudSessionAgentAccountQueryKey(sessionId);
+	void queryClient.cancelQueries({ queryKey: accountKey }).then(() => {
+		const account = queryClient.getQueryData<CloudCpSessionAgentAccount>(accountKey);
+		if (account) {
+			queryClient.setQueryData(accountKey, { ...account, modelCatalogRevision: revision });
+		} else {
+			void queryClient.invalidateQueries({ queryKey: accountKey });
+		}
+	});
+}
 /** How often the chat's events are read while its stream is up: a safety net. */
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
 /** How often they are read while the stream is down or still opening. */
@@ -642,6 +654,9 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	}, [streamKey]);
 	const onEvent = useCallback((event: CloudCpClientEvent) => {
 		if (!orgId || event.sessionId !== sessionId || typeof event.sequence !== "number") return;
+		if (event.type === "session.models.catalog.changed") {
+			applyCloudSessionModelCatalogRevisionEvent(queryClient, sessionId, event.payload.modelCatalogRevision);
+		}
 		if (batch.current.key !== streamKey) batch.current = { key: streamKey, events: [] };
 		const pending = batch.current;
 		pending.events.push(event);
@@ -1348,7 +1363,7 @@ function cloudSkillsFailureReason(error: unknown): string {
 	return describeCloudError(error, appI18n.t, appI18n.t("chat.composer.skillsUnreachable")).summary;
 }
 const MODELS_FAILED_RETRIES = 6;
-const SHARED_CHAT_MODELS_REFRESH_MS = 60_000;
+const LEGACY_SHARED_CHAT_MODELS_REFRESH_MS = 60_000;
 // The worker says it is still setting up the coding agent or its Chat adapter
 // (a template installing its tools in the background, or the worker's own
 // install of a pinned release). That clears within a minute or two, so it is
@@ -1745,13 +1760,14 @@ export function CloudSessionChatSurface({
 	const accountSwitch = useCloudSessionAccountSwitch(session, true);
 	const modelAccountScope = JSON.stringify([
 		cloud?.orgId ?? "", session.id, accountSwitch.catalogAccountId,
-		accountSwitch.accountRevision, accountSwitch.bindingRevision,
+		accountSwitch.accountRevision, accountSwitch.bindingRevision, accountSwitch.modelCatalogRevision ?? "",
 	]);
 	const modelAccountScopeRef = useRef(modelAccountScope);
 	modelAccountScopeRef.current = modelAccountScope;
 	const modelQueryScope = ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""] as const;
 	const modelQueryKey = [
 		...modelQueryScope, accountSwitch.catalogAccountId, accountSwitch.accountRevision, accountSwitch.bindingRevision,
+		accountSwitch.modelCatalogRevision ?? "",
 	] as const;
 	const modelsQuery = useQuery({
 		// A deleted session has no worker and cannot be resumed (only restored),
@@ -1764,10 +1780,10 @@ export function CloudSessionChatSurface({
 		// The TUI may change its native model while Chat is unmounted.
 		staleTime: 0,
 		refetchOnMount: "always",
-		// A shared viewer cannot read the owner's credential revision. Keep a
-		// connected shared chat current by asking its worker for the live catalog.
-		refetchInterval: session.cloud?.shared
-			? () => liveRef.current.connected ? SHARED_CHAT_MODELS_REFRESH_MS : false
+		// Older control planes do not expose a session-scoped catalog revision.
+		// Keep those shared views current with a fallback poll until they upgrade.
+		refetchInterval: session.cloud?.shared && !accountSwitch.modelCatalogRevision
+			? () => liveRef.current.connected ? LEGACY_SHARED_CHAT_MODELS_REFRESH_MS : false
 			: false,
 		// The session list can still call a worker connected for a few seconds
 		// after it left (a pause), or after a quick pause and resume it never saw.
