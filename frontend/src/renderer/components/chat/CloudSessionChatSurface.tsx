@@ -1831,14 +1831,15 @@ export function CloudSessionChatSurface({
 	// Legacy timestamps also advance on edits to the label. Recheck in the
 	// background in case the credential changed alongside a cosmetic edit.
 	const previousCatalog = useRef(catalogScope);
+	const refetchModels = modelsQuery.refetch;
 	useEffect(() => {
 		const previous = previousCatalog.current;
 		previousCatalog.current = catalogScope;
 		if (workerCatalogEnabled && previous.bindingKey === catalogScope.bindingKey && previous.revision === catalogScope.revision &&
 			previous.accountRevision && previous.accountRevision !== catalogScope.accountRevision) {
-			void modelsQuery.refetch();
+			void refetchModels();
 		}
-	}, [catalogScope, modelsQuery.refetch, workerCatalogEnabled]);
+	}, [catalogScope, refetchModels, workerCatalogEnabled]);
 	const scope = accountBindingReady ? modelAccountScope : undefined;
 	const [baseline, setBaseline] = useState({ settingsKey, scope });
 	if (baseline.settingsKey !== settingsKey || (!baseline.scope && scope)) setBaseline({ settingsKey, scope });
