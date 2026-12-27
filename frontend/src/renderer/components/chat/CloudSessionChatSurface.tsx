@@ -1907,7 +1907,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 					continue;
 				}
 				const activity: ConversationActivity = {
-					kind: "activity", id: `cloud-activity-${key}:${event.sequence}`, turnId: turnID, sequence: event.sequence, revision: 1,
+					kind: "activity", id: `cloud-activity-${key}`, turnId: turnID, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: value.status === "completed" ? "completed" : "running", summary: value.summary,
 					detail: { event: "provider.failure", text: typeof detail.text === "string" ? detail.text : undefined }, createdAt: event.createdAt,
 				};
@@ -2147,6 +2147,9 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 		if (turnState === "running" && !resumed) continue;
 		retry.status = turnState === "failed" && !resumed ? "failed" : "completed";
 		retry.revision++;
+	}
+	for (const [retry, through] of retries) {
+		if (retry.status !== "running") retry.id += `:${through}`;
 	}
 	for (const activity of activities.values()) {
 		const turnState = activity.turnId ? turns.get(activity.turnId)?.state : undefined;
