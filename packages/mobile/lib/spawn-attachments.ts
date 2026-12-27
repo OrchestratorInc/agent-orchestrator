@@ -77,7 +77,9 @@ export async function readSpawnAttachments(
 	maxFileBytes = MAX_FILE_BYTES,
 	keep: (file: PickedSpawnAttachment) => boolean = () => true,
 ): Promise<{ attachments: SpawnAttachment[]; error?: string }> {
-	let attachments = [...existing];
+	// A picked file can be removed while a later file is being read.
+	const accepted: { source: PickedSpawnAttachment; file: SpawnAttachment }[] = [];
+	const selected = () => [...existing, ...accepted.filter(({ source }) => keep(source)).map(({ file }) => file)];
 	let error: string | undefined;
 
 	for (const item of incoming) {
@@ -91,7 +93,7 @@ export async function readSpawnAttachments(
 			continue;
 		}
 		const candidate: SpawnAttachment = { name: item.name, mimeType: item.mimeType, bytes: item.bytes, data: "", ...(item.previewUri ? { previewUri: item.previewUri } : {}) };
-		const next = appendSpawnAttachments(attachments, [candidate], maxFileBytes);
+		const next = appendSpawnAttachments(selected(), [candidate], maxFileBytes);
 		if (next.error) {
 			error ??= next.error;
 			continue;
@@ -114,10 +116,10 @@ export async function readSpawnAttachments(
 		if (candidate.mimeType.trim().toLowerCase().startsWith("image/")) {
 			candidate.mimeType = sniffImageMimeType(candidate.data) ?? candidate.mimeType;
 		}
-		attachments = next.attachments;
+		accepted.push({ source: item, file: candidate });
 	}
 
-	return { attachments, error };
+	return { attachments: selected(), error };
 }
 
 /** The exported photo file the picker hands back. */

@@ -36,6 +36,22 @@ describe("appendSpawnAttachments", () => {
 });
 
 describe("readSpawnAttachments", () => {
+	it("frees capacity when an earlier tile is removed during another read", async () => {
+		const existing = { name: "brief.txt", mimeType: "text/plain", data: "YQ==", bytes: 20 * 1024 * 1024 };
+		const file = (name: string) => ({ name, mimeType: "video/quicktime", bytes: 40 * 1024 * 1024, readData: async () => "Yg==" });
+		const first = file("A.mov");
+		let removed = false;
+		const second = { ...file("B.mov"), readData: async () => {
+			removed = true;
+			return "Yg==";
+		} };
+		const result = await readSpawnAttachments([existing], [first, second, file("C.mov")], undefined,
+			(item) => !removed || item !== first);
+
+		expect(result.error).toBeUndefined();
+		expect(result.attachments.map((item) => item.name)).toEqual(["brief.txt", "B.mov", "C.mov"]);
+	});
+
 	it("refuses a file over the limit without reading it", async () => {
 		const readData = vi.fn(async () => "YQ==");
 		const result = await readSpawnAttachments([], [{ name: "video.mov", mimeType: "video/quicktime", bytes: 2 * 1024 * 1024, readData }], 1024 * 1024);
