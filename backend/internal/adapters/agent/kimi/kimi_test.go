@@ -3,6 +3,7 @@ package kimi
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -878,29 +879,42 @@ func TestGetAgentHooksReseedsAOManagedConfigWithoutAuth(t *testing.T) {
 
 // A key removed or replaced in the user's Kimi config must not live on in AO's
 // copy. A key entered only in AO's Kimi home is the user's and stays.
-func TestGetAgentHooksFollowsAPIKeyRemovedFromUserConfig(t *testing.T) {
+func TestGetAgentHooksFollowsCredentialsInUserConfig(t *testing.T) {
 	const (
-		before = "[providers.moonshot]\napi_key = \"first-key\"\n[providers.other]\napi_key = \"other-key\"\n"
-		own    = "\n[providers.own]\napi_key = \"ao-only-key\"\n"
+		moonshot = "[providers.moonshot]\nbase_url = \"https://old.invalid\"\napi_key = \"first-key\"\n[models.m]\nprovider = \"moonshot\"\n"
+		other    = "[providers.other]\napi_key = \"other-key\"\n"
+		service  = "[services.moonshot_search]\napi_key = \"search-key\"\n"
+		before   = "default_model = \"m\"\n" + moonshot + other + service
+		own      = "\n[providers.own]\napi_key = \"ao-only-key\"\n[[hooks]]\nevent = \"Stop\"\ncommand = \"my-hook\"\n"
+		account  = "[providers.account]\ntype = \"kimi\"\n[providers.account.oauth]\nkey = \"oauth/kimi-code\"\n[models.a]\nprovider = \"account\"\n"
 	)
-	rotated := strings.Replace(before, "first-key", "second-key", 1)
+	moved := strings.NewReplacer("first-key", "second-key", "old.invalid", "new.invalid").Replace(before)
+	kept := map[string]string{"own": "ao-only-key"}
 	for _, tt := range []struct {
 		name, addToCopy string
 		after           []string
-		want, gone      []string
+		want            map[string]string
+		wantModel       any
 	}{
-		{"all removed", "", []string{"# empty\n"}, nil, []string{"first-key", "other-key", "[providers.moonshot]"}},
-		{"one removed", "", []string{"[providers.other]\napi_key = \"other-key\"\n"}, []string{"other-key"}, []string{"first-key", "[providers.moonshot]"}},
-		{"one replaced", "", []string{rotated}, []string{"second-key", "other-key"}, []string{"first-key"}},
-		{"added back", "", []string{"[providers.other]\napi_key = \"other-key\"\n", before}, []string{"first-key", "other-key"}, nil},
-		{"own key kept, all removed", own, []string{""}, []string{"ao-only-key"}, []string{"first-key", "other-key"}},
-		{"own key kept, one replaced", own, []string{rotated}, []string{"ao-only-key", "[providers.moonshot]\napi_key = \"second-key\"", "other-key"}, []string{"first-key"}},
-		{"own key kept, added back", own, []string{"", rotated}, []string{"ao-only-key", "[providers.moonshot]\napi_key = \"second-key\"", "other-key"}, []string{"first-key"}},
+		{"all removed", own, []string{""}, kept, nil},
+		{"one removed", own, []string{other}, map[string]string{"own": "ao-only-key", "other": "other-key"}, nil},
+		{"key emptied", own, []string{"[providers.moonshot]\napi_key = \"\"\n"}, map[string]string{"own": "ao-only-key", "moonshot": ""}, "m"},
+		{"key and address replaced", own, []string{moved}, map[string]string{"own": "ao-only-key", "moonshot": "second-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
+		{"keys swapped", own, []string{strings.NewReplacer("first-key", "other-key", "other-key", "first-key").Replace(before)}, map[string]string{"own": "ao-only-key", "moonshot": "other-key", "other": "first-key", "moonshot_search": "search-key"}, "m"},
+		{"removed and added back", own, []string{"", before}, map[string]string{"own": "ao-only-key", "moonshot": "first-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
+		{"replaced by an account", own, []string{"default_model = \"a\"\n" + account}, map[string]string{"own": "ao-only-key", "account": ""}, "a"},
+		{"same key under another name", "\n[providers]\nown = { api_key = \"ao-only-key\" }\n[[hooks]]\ncommand = \"my-hook\"\n", []string{strings.ReplaceAll(other, "other-key", "ao-only-key"), ""}, kept, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			userHome, aoHome := t.TempDir(), t.TempDir()
 			t.Setenv(kimiCodeHomeEnv, userHome)
 			source, target := filepath.Join(userHome, "config.toml"), filepath.Join(aoHome, "config.toml")
+			write := func(path, data string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			run := func() string {
 				t.Helper()
 				if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
@@ -915,34 +929,45 @@ func TestGetAgentHooksFollowsAPIKeyRemovedFromUserConfig(t *testing.T) {
 				}
 				return string(data)
 			}
-			if err := os.WriteFile(source, []byte(before), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			first := run()
-			if !strings.Contains(first, "first-key") {
-				t.Fatalf("key was not copied:\n%s", first)
-			}
-			if err := os.WriteFile(target, []byte(first+tt.addToCopy), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			write(source, before)
+			write(target, run()+tt.addToCopy)
 			var got string
 			for _, after := range tt.after {
-				if err := os.WriteFile(source, []byte(after), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				write(source, after)
 				got = run()
 			}
-			for _, want := range append(tt.want, "ao hooks kimi session-start") {
+			var config struct {
+				DefaultModel any `toml:"default_model"`
+				Providers    map[string]struct {
+					APIKey  string `toml:"api_key"`
+					BaseURL string `toml:"base_url"`
+				}
+				Services map[string]struct {
+					APIKey string `toml:"api_key"`
+				}
+			}
+			if err := toml.Unmarshal([]byte(got), &config); err != nil {
+				t.Fatal(err)
+			}
+			keys := map[string]string{}
+			for name, provider := range config.Providers {
+				keys[name] = provider.APIKey
+				if provider.APIKey == "second-key" && provider.BaseURL != "https://new.invalid" {
+					t.Fatalf("new key kept the old address %q", provider.BaseURL)
+				}
+			}
+			for name, service := range config.Services {
+				keys[name] = service.APIKey
+			}
+			if !maps.Equal(keys, tt.want) || config.DefaultModel != tt.wantModel {
+				t.Fatalf("keys = %v, default model %v, want %v, %v", keys, config.DefaultModel, tt.want, tt.wantModel)
+			}
+			for _, want := range []string{"my-hook", "ao hooks kimi session-start"} {
 				if !strings.Contains(got, want) {
-					t.Fatalf("config is missing %q:\n%s", want, got)
+					t.Fatalf("config lost %q:\n%s", want, got)
 				}
 			}
-			for _, gone := range tt.gone {
-				if strings.Contains(got, gone) {
-					t.Fatalf("config still has %q:\n%s", gone, got)
-				}
-			}
-			record, err := os.ReadFile(filepath.Join(aoHome, kimiCopiedKeysFileName))
+			record, err := os.ReadFile(filepath.Join(aoHome, kimiCopiedRecordName))
 			if err != nil || strings.Contains(string(record), "-key") {
 				t.Fatalf("record = %q, err %v", record, err)
 			}

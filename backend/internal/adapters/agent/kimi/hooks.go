@@ -2,15 +2,10 @@ package kimi
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -23,10 +18,7 @@ import (
 
 var kimiAPIKeyLineRE = regexp.MustCompile(`(?m)^\s*api_key\s*=\s*("([^"]*)"|'([^']*)'|([^\s#]+))`)
 
-var kimiTableRE = regexp.MustCompile(`(?m)^\s*\[\[?\s*([^\[\]]+?)\s*\]`)
-
 const (
-	kimiCopiedKeysFileName  = "ao-copied-api-keys.json"
 	kimiInstructionsDirName = ".kimi"
 	// kimiCodeInstructionsDirName is where Kimi Code looks for project AGENTS.md.
 	kimiCodeInstructionsDirName = ".kimi-code"
@@ -139,6 +131,8 @@ func kimiInstructionsPath(workspacePath string) string {
 }
 
 func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
+	kimiConfigMu.Lock()
+	defer kimiConfigMu.Unlock()
 	home, ok := kimiCodeHomeFromEnv(cfg.Env)
 	if !ok {
 		return errors.New("kimi: Orchestrator-managed Kimi Code home is unavailable")
@@ -151,21 +145,20 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("read %s: %w", path, err)
 	}
-	source, hasSource, err := kimiSourceConfig(path)
+	source, err := kimiSourceConfig(path)
 	if err != nil {
 		return err
 	}
-	if hasSource {
-		recorded, err := loadCopiedKimiAPIKeys(home)
-		if err != nil {
-			return err
-		}
-		data = followKimiAPIKeys(data, source, recorded)
+	copied, err := loadKimiCopiedCredentials(home)
+	if err != nil {
+		return err
 	}
 	if seeded, ok, err := kimiSeedConfig(path, data); err != nil {
 		return err
 	} else if ok {
-		data = seeded
+		data, source = seeded, seeded
+	} else if data, err = followKimiCredentials(data, source, copied); err != nil {
+		return errors.Errorf("update %s: %w", path, err)
 	}
 	body := mergeKimiHooksConfig(string(data))
 	if toml.Unmarshal([]byte(body), &map[string]any{}) != nil {
@@ -189,13 +182,7 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return errors.Errorf("create Kimi config dir: %w", err)
 	}
-	if err := hookutil.AtomicWriteFile(path, []byte(body), 0o600); err != nil {
-		return errors.Errorf("write %s: %w", path, err)
-	}
-	if hasSource {
-		return recordCopiedKimiAPIKeys(home, source)
-	}
-	return nil
+	return writeKimiConfig(path, []byte(body), source, copied)
 }
 
 // ShareCredentials gives the Kimi home AO runs Kimi chats in the user's own
@@ -392,141 +379,14 @@ func removeKimiManagedHooks(existing string) string {
 }
 
 func kimiConfigHasAPIKey(data []byte) bool {
-	return len(kimiAPIKeyDigests(data)) > 0
-}
-
-// kimiAPIKeyLine is one api_key entry: its table, its quoted value and where
-// that value sits in the config.
-type kimiAPIKeyLine struct {
-	table, quoted, key string
-	start, end         int
-}
-
-func kimiAPIKeyLines(data []byte) []kimiAPIKeyLine {
-	text := string(data)
-	tables := kimiTableRE.FindAllStringSubmatchIndex(text, -1)
-	matches := kimiAPIKeyLineRE.FindAllStringSubmatchIndex(text, -1)
-	lines := make([]kimiAPIKeyLine, 0, len(matches))
-	table := ""
-	for _, loc := range matches {
-		for len(tables) > 0 && tables[0][0] < loc[0] {
-			table, tables = text[tables[0][2]:tables[0][3]], tables[1:]
-		}
-		line := kimiAPIKeyLine{table: table, quoted: text[loc[2]:loc[3]], start: loc[2], end: loc[3]}
-		for group := 4; group < len(loc); group += 2 {
-			if loc[group] >= 0 {
-				line.key = strings.TrimSpace(text[loc[group]:loc[group+1]])
+	for _, match := range kimiAPIKeyLineRE.FindAllStringSubmatch(string(data), -1) {
+		for _, group := range match[2:] {
+			if strings.TrimSpace(group) != "" {
+				return true
 			}
 		}
-		lines = append(lines, line)
 	}
-	return lines
-}
-
-func kimiAPIKeyDigests(data []byte) map[string]bool {
-	digests := map[string]bool{}
-	for _, line := range kimiAPIKeyLines(data) {
-		if line.key != "" {
-			digests[kimiKeyDigest(line.key)] = true
-		}
-	}
-	return digests
-}
-
-// kimiSourceConfig reads the user's own Kimi config, empty when there is none.
-// It reports false when AO runs Kimi in that same home.
-func kimiSourceConfig(targetPath string) ([]byte, bool, error) {
-	sourceHome, ok := kimiCodeHome()
-	if !ok {
-		return nil, false, nil
-	}
-	sourcePath := filepath.Join(sourceHome, "config.toml")
-	if sameKimiConfigPath(sourcePath, targetPath) {
-		return nil, false, nil
-	}
-	source, err := os.ReadFile(sourcePath) //nolint:gosec // the user's own Kimi config.
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, false, errors.Errorf("read source Kimi config %s: %w", sourcePath, err)
-	}
-	return source, true, nil
-}
-
-// followKimiAPIKeys applies a change of the API keys in the user's own Kimi
-// config to AO's copy. recorded holds the keys that config had at the last
-// launch, nil before the first. The copy is emptied, to be seeded again, unless
-// it also has a key entered only in AO's Kimi home. Then just the keys that
-// came from the user's config are updated, provider by provider.
-func followKimiAPIKeys(existing, source []byte, recorded map[string]bool) []byte {
-	current := kimiAPIKeyDigests(source)
-	if recorded == nil || maps.Equal(recorded, current) {
-		return existing
-	}
-	own := false
-	for digest := range kimiAPIKeyDigests(existing) {
-		own = own || !recorded[digest] && !current[digest]
-	}
-	if !own {
-		return nil
-	}
-	replacements := map[string]string{}
-	for _, line := range kimiAPIKeyLines(source) {
-		replacements[line.table] = line.quoted
-	}
-	var updated strings.Builder
-	last := 0
-	for _, line := range kimiAPIKeyLines(existing) {
-		if digest := kimiKeyDigest(line.key); line.key != "" && (!recorded[digest] || current[digest]) {
-			continue
-		}
-		replacement, ok := replacements[line.table]
-		if !ok {
-			replacement = `""`
-		}
-		updated.Write(existing[last:line.start])
-		updated.WriteString(replacement)
-		last = line.end
-	}
-	updated.Write(existing[last:])
-	return []byte(updated.String())
-}
-
-// recordCopiedKimiAPIKeys remembers, as digests, the keys in the user's own
-// config that AO's copy now follows.
-func recordCopiedKimiAPIKeys(home string, source []byte) error {
-	data, err := json.Marshal(slices.Sorted(maps.Keys(kimiAPIKeyDigests(source))))
-	if err != nil {
-		return errors.Errorf("encode copied Kimi keys: %w", err)
-	}
-	path := filepath.Join(home, kimiCopiedKeysFileName)
-	if err := hookutil.AtomicWriteFile(path, data, 0o600); err != nil {
-		return errors.Errorf("write %s: %w", path, err)
-	}
-	return nil
-}
-
-func loadCopiedKimiAPIKeys(home string) (map[string]bool, error) {
-	path := filepath.Join(home, kimiCopiedKeysFileName)
-	data, err := os.ReadFile(path) //nolint:gosec // AO's own record in its Kimi home.
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.Errorf("read %s: %w", path, err)
-	}
-	var digests []string
-	if err := json.Unmarshal(data, &digests); err != nil {
-		return nil, errors.Errorf("%s is not valid JSON; remove it: %w", path, err)
-	}
-	copied := make(map[string]bool, len(digests))
-	for _, digest := range digests {
-		copied[digest] = true
-	}
-	return copied, nil
-}
-
-func kimiKeyDigest(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])
+	return false
 }
 
 func sameKimiConfigPath(a, b string) bool {
