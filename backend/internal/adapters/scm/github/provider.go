@@ -422,7 +422,20 @@ func cancellationGateLog(log string) bool {
 // is not consulted there, because it still counts superseded runs. A STALE
 // check (never finished) is not a skip, so a stale-only set stays unknown.
 func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
-	return githubci.Board(statusRollup(pr))
+	return ciSummaryFromRollup(statusRollup(pr), false)
+}
+
+func ciSummaryFromRollup(roll map[string]any, finished bool) domain.CIState {
+	if roll == nil {
+		return domain.CIUnknown
+	}
+	contexts, _ := roll["contexts"].(map[string]any)
+	checks := ciChecks(nodes(contexts["nodes"]))
+	fallback, more := mapRollupState(str(roll["state"])), pageInfoHasMore(contexts)
+	if finished {
+		return githubci.Finished(checks, fallback, more)
+	}
+	return githubci.Board(checks, fallback, more)
 }
 
 // pageInfoHasMore reports whether the rollup contexts have a next page
@@ -633,7 +646,28 @@ func jobIDForCheck(pr map[string]any, name string) int64 {
 // complete workflow metadata (another app, or a token without Actions access)
 // is always kept: it can't be safely matched to its reruns.
 func latestCheckRuns(in []map[string]any) []map[string]any {
-	return githubci.Current(in)
+	out := make([]map[string]any, 0, len(in))
+	for _, i := range githubci.Current(ciChecks(in)) {
+		out = append(out, in[i])
+	}
+	return out
+}
+
+func ciChecks(in []map[string]any) []githubci.Check {
+	out := make([]githubci.Check, 0, len(in))
+	for _, node := range in {
+		suite, _ := node["checkSuite"].(map[string]any)
+		run, _ := suite["workflowRun"].(map[string]any)
+		workflow, _ := run["workflow"].(map[string]any)
+		id, event := num(workflow["databaseId"]), str(run["event"])
+		check := githubci.Check{Name: str(node["name"]), Run: num(run["runNumber"]), Attempt: num(run["runAttempt"]),
+			State: checkStatusFromGraphQL(node), Stale: strings.EqualFold(strings.TrimSpace(str(node["conclusion"])), "STALE")}
+		if str(node["__typename"]) == "CheckRun" && id > 0 && check.Run > 0 && check.Attempt > 0 && event != "" && check.Name != "" {
+			check.Workflow = strconv.FormatInt(int64(id), 10) + "\x00" + event
+		}
+		out = append(out, check)
+	}
+	return out
 }
 
 // statusRollup extracts the commits[0].commit.statusCheckRollup blob
@@ -655,7 +689,15 @@ func statusRollup(pr map[string]any) map[string]any {
 // onto the domain enum. Failure-class conclusions always win — pending
 // status with a final conclusion of "failure" is still a failed check.
 func checkStatusFromGraphQL(n map[string]any) domain.PRCheckStatus {
-	return githubci.Status(n)
+	kind := str(n["__typename"])
+	if kind == "StatusContext" {
+		return githubci.Status(kind, "", str(n["state"]))
+	}
+	state := githubci.Status(kind, str(n["status"]), str(n["conclusion"]))
+	if state == domain.PRCheckFailed && strings.EqualFold(strings.TrimSpace(str(n["conclusion"])), "FAILURE") && boolv(n["cancelledGateFailure"]) && checkSuiteConclusion(n) == "CANCELLED" {
+		return domain.PRCheckCancelled
+	}
+	return state
 }
 
 // checkSuiteConclusion is the upper-cased conclusion of the check suite a

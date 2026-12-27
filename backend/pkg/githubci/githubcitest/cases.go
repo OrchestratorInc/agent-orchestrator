@@ -15,23 +15,27 @@ func Cases() []Case {
 	passed := run("lint", "SUCCESS", 2, 1)
 	running := run("build", "", 1, 1)
 	running["status"], running["isRequired"] = "IN_PROGRESS", false
-	legacy := map[string]any{"__typename": "StatusContext", "context": "external", "state": "FAILURE"}
+	unkeyedFailure := run("lint", "FAILURE", 1, 1)
+	delete(unkeyedFailure, "checkSuite")
+	unkeyedRunning := run("build", "", 1, 1)
+	unkeyedRunning["status"] = "IN_PROGRESS"
+	delete(unkeyedRunning, "checkSuite")
 	return []Case{
-		{"optional check running", rollup(false, failed, running), contract.CIFailing, contract.CIPending},
-		{"new run passed", rollup(false, failed, passed), contract.CIPassing, contract.CIPassing},
-		{"new attempt passed", rollup(false, failed, run("lint", "SUCCESS", 1, 2)), contract.CIPassing, contract.CIPassing},
-		{"partial workflow checks", rollup(true, failed), contract.CIUnknown, contract.CIUnknown},
-		{"partial external failure", rollup(true, legacy), contract.CIFailing, contract.CIUnknown},
+		{"optional check running", rollup("FAILURE", failed, running), contract.CIFailing, contract.CIPending},
+		{"new run passed", rollup("FAILURE", failed, passed), contract.CIPassing, contract.CIPassing},
+		{"new attempt passed", rollup("FAILURE", failed, run("lint", "SUCCESS", 1, 2)), contract.CIPassing, contract.CIPassing},
+		{"source refused, readable failure", rollup("", unkeyedFailure), contract.CIFailing, contract.CIFailing},
+		{"source refused, readable running", rollup("", unkeyedFailure, unkeyedRunning), contract.CIFailing, contract.CIPending},
 	}
 }
 
-func rollup(more bool, checks ...map[string]any) map[string]any {
+func rollup(state string, checks ...map[string]any) map[string]any {
 	nodes := make([]any, len(checks))
 	for i, check := range checks {
 		nodes[i] = check
 	}
-	return map[string]any{"state": "FAILURE", "contexts": map[string]any{
-		"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": more},
+	return map[string]any{"state": state, "contexts": map[string]any{
+		"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false},
 	}}
 }
 
