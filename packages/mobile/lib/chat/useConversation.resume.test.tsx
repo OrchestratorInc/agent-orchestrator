@@ -141,6 +141,8 @@ it.each(["send", "steer"] as const)("restores both actions after reconnect until
 	for (const kind of [first, second] as const) {
 		await act(async () => { routes[kind].resolve(tunnel); await deliveries[kind]; });
 	}
+	const originalKey = "ao.chat.pending." + encodeURIComponent(JSON.stringify(["host.a", "resume"]));
+	expect(JSON.parse(fixture.stored.get(originalKey)!)).toMatchObject({ id: await deliveries[first], kind: first });
 	const reopen = async () => {
 		await act(async () => renderer!.unmount());
 		await act(async () => { renderer = create(<Harness cfg={tunnel} machine="host.a" />); });

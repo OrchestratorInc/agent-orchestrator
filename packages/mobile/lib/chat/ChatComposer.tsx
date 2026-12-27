@@ -299,7 +299,7 @@ function Composer({
 	/** `typed` is the draft as typed, where `text` adds Ultracode's prefix to it. */
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
-	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
+	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean; pastedIds?: string[] };
 	/** A Resume on the picked agent, sent from the transcript: Ultracode stays as picked for it. */
 	resumedSwitch?: { id: string; ultracode: boolean };
 	/**
@@ -656,8 +656,8 @@ function Composer({
 		if (resumedSwitch) keepUltracode.current(resumedSwitch.ultracode);
 	}, [resumedSwitch]);
 	useEffect(() => {
-		if (!completedRetry) return;
-		forgetRetriedAttachments(attachmentKey, completedRetry.id);
+		if (!completedRetry || (draftKey && !draftLoaded)) return;
+		forgetRetriedAttachments(attachmentKey, completedRetry.id, completedRetry.pastedIds);
 		// A switch delivered by Retry: Ultracode stays as picked for it, as when the send lands at once.
 		if (completedRetry.switchUltracode !== undefined) keepUltracode.current(completedRetry.switchUltracode);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
@@ -677,7 +677,7 @@ function Composer({
 			}
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch((cause) => setLocalError(userFacingError(cause)));
-	}, [completedRetry, draftKey, onAcknowledgeSend, attachmentKey]);
+	}, [completedRetry, draftKey, draftLoaded, onAcknowledgeSend, attachmentKey]);
 	// Discarding an uncertain send from its banner gives its text back to edit,
 	// unless something was typed since.
 	const restoredDiscard = useRef<string | undefined>(undefined);

@@ -550,3 +550,46 @@ it("offers the switch's own Fast mode while a switch is picked, never the runnin
 	await act(async () => renderer.update(<ChatComposer {...withPick({ harness: "codex", model: "gpt-5.1-mini", modelLabel: "mini" })} />));
 	expect(sliderHost().props.fast).toBeUndefined();
 });
+
+it.each([false, true])("clears only a delivered paste after a restart (new paste added: %s)", async (addPaste) => {
+	const stored = new Map<string, string>();
+	storage.getItem.mockImplementation(async (key) => stored.get(key) ?? null);
+	storage.setItem.mockImplementation(async (key, value) => { stored.set(key, value); });
+	storage.removeItem.mockImplementation(async (key) => { stored.delete(key); });
+	request.mockImplementation(async (_cfg, path: string) => {
+		if (path.endsWith("/messages")) throw new Error("No response");
+		return { json: async () => path.endsWith("/steer-or-send") ? { outcome: "sent" } : { controller: "ready", capabilities: ["embedded_context"], messages: [] } };
+	});
+	const p = { ...props(), machine: "host.retry", sessionId: "paste-" + addPaste, config: { host: "localhost", httpPort: "1234", muxPort: "1234", password: "test", hostId: "retry" } };
+	p.snapshot = { ...p.snapshot, capabilities: ["embedded_context"] };
+	let conversation!: ReturnType<typeof useMobileConversation>;
+	async function open() {
+		const { ChatComposer } = await import("./ChatComposer");
+		const { useMobileConversation } = await import("./useConversation");
+		function Harness() {
+			conversation = useMobileConversation(p.config, p.machine, p.sessionId);
+			return <ChatComposer {...p} onSend={(text, images, resources) => conversation.send(text, images, resources)} onAcknowledgeSend={conversation.acknowledgeSend} completedRetry={conversation.completedRetry} />;
+		}
+		await act(async () => { renderer = create(<Harness />); });
+	}
+	const type = (text: string) => act(() => renderer.root.findByType(TextInput).props.onChangeText(text));
+	const count = (name: string) => renderer.root.findAllByProps({ accessibilityLabel: "Remove " + name + ".txt" }).length;
+	await open();
+	type("Compare");
+	type("CompareOriginal\n" + "x".repeat(6000));
+	expect(count("Original")).toBe(1);
+	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Send message" }).props.onPress());
+	await act(async () => renderer.unmount());
+	vi.resetModules();
+	await open();
+	expect(count("Original")).toBe(1);
+	if (addPaste) type("CompareAnother\n" + "y".repeat(6000));
+	await act(async () => { await conversation.retrySend(conversation.pendingSends[0].id); });
+	expect(count("Original")).toBe(0);
+	expect(count("Another")).toBe(addPaste ? 1 : 0);
+	expect(renderer.root.findByType(TextInput).props.value).toBe(addPaste ? "Compare" : "");
+	const pastes = stored.get("ao.chat.draft." + p.machine + "." + p.sessionId + ".pasted");
+	if (addPaste) expect(JSON.parse(pastes!)).toMatchObject([{ name: "Another.txt" }]);
+	else expect(pastes).toBeUndefined();
+	expect(request.mock.calls.filter(([, path]) => path.endsWith("/messages"))).toHaveLength(1);
+});

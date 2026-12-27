@@ -24,6 +24,7 @@ export type PendingSendRecord = {
 	 */
 	attachmentsStaged?: boolean;
 	replacesAttachment?: true;
+	pastedIds?: string[];
 	/** Which files the send carried (attachmentFingerprint); absent on older records. */
 	attachmentsKey?: string;
 	excerpts?: ChatExcerpt[];
@@ -59,22 +60,23 @@ export async function readPendingSend(key: string): Promise<PendingSendRecord | 
 }
 
 export function readPendingSends(key: string): Promise<PendingSendRecord[]> {
-	return afterDraftWrites(key, () => loadPendingSends(key));
+	return afterDraftWrites(key, async () => (await loadPendingSends(key)).map(({ record }) => record));
 }
 
-async function loadPendingSends(key: string): Promise<PendingSendRecord[]> {
-	const raw = await AsyncStorage.getItem(key);
-	if (!raw) return [];
-	const saved = JSON.parse(raw);
-	if (!Array.isArray(saved)) return [validatePendingSend(saved)];
-	if (saved.length !== 2 || saved[0]?.id === saved[1]?.id || (saved[0]?.kind ?? "send") === (saved[1]?.kind ?? "send")) {
-		throw new Error("The previous message's retry record is damaged. Discard it before sending another message.");
+const concurrentKey = (key: string) => key + ".concurrent";
+
+async function loadPendingSends(key: string) {
+	const entries: { slot: string; record: PendingSendRecord }[] = [];
+	for (const slot of [key, concurrentKey(key)]) {
+		const raw = await AsyncStorage.getItem(slot);
+		if (raw) entries.push({ slot, record: validatePendingSend(JSON.parse(raw)) });
 	}
-	return saved.map(validatePendingSend);
+	return entries;
 }
 
 function validatePendingSend(saved: PendingSendRecord): PendingSendRecord {
 	if (!saved?.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
+		(saved.pastedIds !== undefined && (!Array.isArray(saved.pastedIds) || !saved.pastedIds.every((id) => typeof id === "string"))) ||
 		(saved.replacesAttachment !== undefined && saved.replacesAttachment !== true) ||
 		(saved.attachmentsStaged !== undefined && typeof saved.attachmentsStaged !== "boolean") ||
 		(saved.attachmentsKey !== undefined && typeof saved.attachmentsKey !== "string") ||
@@ -141,7 +143,7 @@ export function reservePendingSend(key: string, candidate: PendingSendRecord, re
 	return afterDraftWrites(key, async () => {
 		const records = await loadPendingSends(key);
 		if (records.length > 1) throw new Error("Resolve the previous messages before sending another one.");
-		const [existing] = records;
+		const existing = records[0]?.record;
 		const together = existing && existing.id === waitingWith && existing.id !== candidate.id && (existing.kind ?? "send") !== (candidate.kind ?? "send") && !replace;
 		if (existing && !together) {
 			if (!replace) {
@@ -153,7 +155,9 @@ export function reservePendingSend(key: string, candidate: PendingSendRecord, re
 		}
 		replace?.stillHere();
 		try {
-			await AsyncStorage.setItem(key, JSON.stringify(together ? [existing, candidate] : candidate));
+			const slot = records[0]?.slot ?? key;
+			const target = together ? (slot === key ? concurrentKey(key) : key) : slot;
+			await AsyncStorage.setItem(target, JSON.stringify(candidate));
 		} catch (cause) {
 			if (existing) throw cause;
 		}
@@ -212,10 +216,8 @@ export function receivedAsSameMessage(
 export async function clearPendingSend(key: string, id: string): Promise<void> {
 	await afterDraftWrites(key, async () => {
 		const records = await loadPendingSends(key);
-		if (!records.some((record) => record.id === id)) return;
-		const remaining = records.find((record) => record.id !== id);
-		if (remaining) await AsyncStorage.setItem(key, JSON.stringify(remaining));
-		else await AsyncStorage.removeItem(key);
+		const entry = records.find(({ record }) => record.id === id);
+		if (entry) await AsyncStorage.removeItem(entry.slot);
 	});
 }
 

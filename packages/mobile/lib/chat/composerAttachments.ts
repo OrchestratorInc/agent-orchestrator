@@ -61,6 +61,10 @@ export function restorePastedText(key: string): Promise<void> {
 
 const submitted = new WeakMap<ChatImage | ChatResource, string>();
 
+export function submittedPasteIds(key: string, resources: ChatResource[]): string[] {
+	return pastedOf(readComposerAttachments(key)).filter((item) => item.kind === "resource" && resources.includes(item.resource)).map((item) => item.id);
+}
+
 export function rememberSubmittedAttachments(id: string, images?: ChatImage[], resources?: ChatResource[]): void {
 	for (const image of images ?? []) submitted.set(image, id);
 	for (const resource of resources ?? []) submitted.set(resource, id);
@@ -116,8 +120,9 @@ export function forgetComposerAttachments(key: string, ids: ReadonlySet<string>)
 	dropSubmitted(key, (item) => ids.has(item.id));
 }
 
-export function forgetRetriedAttachments(key: string, id: string): void {
-	dropSubmitted(key, (item) => submitted.get(item.kind === "image" ? item.image : item.resource) === id);
+export function forgetRetriedAttachments(key: string, id: string, pastedIds?: string[]): void {
+	dropSubmitted(key, (item) => submitted.get(item.kind === "image" ? item.image : item.resource) === id ||
+		(item.id.startsWith(PASTED_TEXT_ID) && Boolean(pastedIds?.includes(item.id))));
 }
 
 function dropSubmitted(key: string, sent: (item: ComposerAttachment) => boolean): void {

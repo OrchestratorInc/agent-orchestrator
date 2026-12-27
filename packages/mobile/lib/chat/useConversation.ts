@@ -74,7 +74,7 @@ import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/conn
 import { trackMessageSent } from "../telemetry/messagesSent";
 import { excerptDraftText } from "./responseQuotes";
 import { mentionRefused, type BotMention } from "./botMentions";
-import { rememberSubmittedAttachments } from "./composerAttachments";
+import { rememberSubmittedAttachments, submittedPasteIds } from "./composerAttachments";
 import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingDraft, pendingSendConflict, pendingSendKey, readPendingSends, reservePendingSend, retriedDraft, type PendingSendRecord } from "./pendingSend";
 
 /**
@@ -168,7 +168,7 @@ export type MobileConversation = {
 	skills: ChatSkill[];
 	pendingSends: PendingSend[];
 	resolvingSendId?: string;
-	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean };
+	completedRetry?: { id: string; draftText: string; switchUltracode?: boolean; pastedIds?: string[] };
 	/** The last plain send discarded from its banner, whose text the composer takes back. */
 	discardedSend?: { id: string; text: string };
 	pendingActions: readonly ConversationAction[];
@@ -378,7 +378,7 @@ export function useMobileConversation(
 	const setPendingSendsFor = useCallback((key: string, update: (old: PendingSend[]) => PendingSend[]) => {
 		if (pendingKeyRef.current === key) setPendingSends(update);
 	}, []);
-	const [completedRetry, setCompletedRetry] = useState<{ id: string; draftText: string; switchUltracode?: boolean }>();
+	const [completedRetry, setCompletedRetry] = useState<MobileConversation["completedRetry"]>();
 	const [discardedSend, setDiscardedSend] = useState<{ id: string; text: string }>();
 	const [pendingActions, setPendingActions] = useState<ConversationAction[]>([]);
 	const [actionError, setActionError] = useState<string>();
@@ -1079,6 +1079,7 @@ export function useMobileConversation(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string, typed?: string, botMentions?: BotMention[]) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 			const id = requestedId ?? clientMessageId();
+			const pastedIds = resources?.length && !options?.reviewId ? submittedPasteIds(`${machine}.${sessionId}`, resources) : undefined;
 			const stillHere = sameVisit();
 			// Before anything is reserved: a record written here that never reaches
 			// `pendingSends` would block the next send with nothing to resolve.
@@ -1112,6 +1113,7 @@ export function useMobileConversation(
 				}
 				saved = await reserveReplacement({
 					...(retryId ? { id: retryId, replacesAttachment: true } : { id }),
+					...(pastedIds?.length ? { pastedIds } : {}),
 					...pendingDraft(text, typed, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
 					...(attachments?.length && !resources?.length ? { attachmentsStaged: true } : {}),
 					...(attachmentsKey ? { attachmentsKey } : {}),
@@ -1137,7 +1139,7 @@ export function useMobileConversation(
 			}, cfg);
 			return saved.id;
 		},
-		[connectionForSend, settleFailedSend, reserveReplacement, sameVisit, keepReserved, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
+		[connectionForSend, settleFailedSend, reserveReplacement, sameVisit, keepReserved, options?.reviewId, machine, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
 	// Each message from the chat composer counts once, delivered or not
 	// (messagesSent.ts). A Retry and an edit count where they happen below. A
@@ -1161,7 +1163,7 @@ export function useMobileConversation(
 					if (key) await clearPendingSend(key, id);
 					return;
 				}
-				setCompletedRetry({ id, draftText: retriedDraft(pending), ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
+				setCompletedRetry({ id, draftText: retriedDraft(pending), pastedIds: pending.pastedIds, ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		}, id),
 		[deliver, options?.reviewId, pendingKey, sameVisit, withFailedSendClaim],
