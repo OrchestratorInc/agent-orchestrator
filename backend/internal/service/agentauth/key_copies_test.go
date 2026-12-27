@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -49,7 +50,8 @@ func TestRemoveProviderKeyClearsContinueCopiesAndCanBeRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 	config, env := filepath.Join(dir, "config.yaml"), filepath.Join(dir, ".env")
-	writeKeyFile(t, env, "# mine\r\nOTHER=app-key\nexport ANTHROPIC_API_KEY = 'app-key' # note\nANTHROPIC_API_KEY=user-key\n")
+	const original = "# mine\r\nOTHER=app-key\nexport ANTHROPIC_API_KEY = 'app-key' # note\nANTHROPIC_API_KEY=user-key\n"
+	writeKeyFile(t, env, original)
 	writeKeyFile(t, config, "models: [app-key\n")
 	if _, err := svc.RemoveProviderKey(t.Context(), "ANTHROPIC_API_KEY", ""); err == nil {
 		t.Fatal("reported a key as removed while its copy could not be cleared")
@@ -57,6 +59,7 @@ func TestRemoveProviderKeyClearsContinueCopiesAndCanBeRetried(t *testing.T) {
 	if keys, err := providerkeys.Load(store); err != nil || keys["ANTHROPIC_API_KEY"] != "app-key" {
 		t.Fatalf("a failed removal lost the key needed to retry: %v, %v", keys, err)
 	}
+	wantFile(t, env, original)
 
 	writeKeyFile(t, config, "# mine\nmodels:\n  - {name: é app-key, apiKey: &k app-key}   # app-key\n  - name: b\n    apiKey: \"app-key\"\n  - apiKey: *k\n  - apiKey: user-key\n  - apiKey: app-key-2\n")
 	if err := os.Chmod(config, 0o640); err != nil {
@@ -130,15 +133,19 @@ func TestRemoveProviderKeyLeavesFilesForContinuesOwnKey(t *testing.T) {
 
 func TestContinueConfigWithoutKeyEditsOnlyTheKeyOrRefuses(t *testing.T) {
 	const ref = "${{ secrets.K }}"
+	long := strings.Repeat("x", 48)
 	for name, tt := range map[string]struct{ before, want string }{
 		"alias to an earlier model": {"models: [{apiKey: &k app-key}, {apiKey: app-key}, {apiKey: *k}] # app-key\n", "models: [{apiKey: &k \"" + ref + "\"}, {apiKey: \"" + ref + "\"}, {apiKey: *k}] # app-key\n"},
+		"alias to another field":    {"models: [{name: &k app-key, apiKey: *k}]\n", ""},
+		"merged defaults":           {"base: &b {apiKey: app-key}\nmodels: [{name: m, <<: *b}]\n", "base: &b {apiKey: \"" + ref + "\"}\nmodels: [{name: m, <<: *b}]\n"},
+		"long key after an alias":   {"models: [{apiKey: &k " + long + "}, {apiKey: " + long + "}, {apiKey: *k}]\n", "models: [{apiKey: &k \"" + ref + "\"}, {apiKey: \"" + ref + "\"}, {apiKey: *k}]\n"},
 		"wide characters":           {"models: [{name: éééééééé app-key, apiKey: app-key}]\n", "models: [{name: éééééééé app-key, apiKey: \"" + ref + "\"}]\n"},
 		"escaped":                   {"models:\n  - apiKey: \"app\\x2dkey\"\n", ""},
 		"unusual line breaks":       {"# a\u2028# b\u2028# c\nmodels:\n  - apiKey: app-key\n", ""},
 		"broken without the key":    {"models: [\n", "models: [\n"},
 		"broken with the key":       {"models: [{apiKey: app-key}\n", ""},
 	} {
-		got, err := continueConfigWithoutKey([]byte(tt.before), "K", func(v string) bool { return v == "app-key" })
+		got, err := continueConfigWithoutKey([]byte(tt.before), "K", func(v string) bool { return v == "app-key" || v == long })
 		if (err != nil) != (tt.want == "") || string(got) != tt.want {
 			t.Errorf("%s: got %q, %v; want %q", name, got, err, tt.want)
 		}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -112,14 +113,15 @@ func removeContinueKeyCopies(ctx context.Context, name string, ours func(string)
 	if err != nil {
 		return err
 	}
-	if err := rewriteKeyFile(ctx, path, func(data []byte) ([]byte, error) {
-		return withoutEnvKey(data, name, ours), nil
+	// Continue's own first run copies the key it was given into config.yaml.
+	// That edit can be refused, so it comes before anything else changes.
+	if err := rewriteKeyFile(ctx, filepath.Join(filepath.Dir(path), "config.yaml"), func(data []byte) ([]byte, error) {
+		return continueConfigWithoutKey(data, name, ours)
 	}); err != nil {
 		return err
 	}
-	// Continue's own first run copies the key it was given into config.yaml.
-	return rewriteKeyFile(ctx, filepath.Join(filepath.Dir(path), "config.yaml"), func(data []byte) ([]byte, error) {
-		return continueConfigWithoutKey(data, name, ours)
+	return rewriteKeyFile(ctx, path, func(data []byte) ([]byte, error) {
+		return withoutEnvKey(data, name, ours), nil
 	})
 }
 
@@ -189,6 +191,7 @@ func continueConfigWithoutKey(data []byte, name string, ours func(string) bool) 
 		return nil, err
 	}
 	unsafe := errors.New("the key is stored in a form that cannot be edited safely")
+	secret := "${{ secrets." + name + " }}"
 	lines := bytes.SplitAfter(data, []byte("\n"))
 	for _, node := range holders {
 		if node.Line > len(lines) {
@@ -204,17 +207,42 @@ func continueConfigWithoutKey(data []byte, name string, ours func(string) bool) 
 		if !bytes.HasPrefix(line[start:], []byte(node.Value)) {
 			return nil, unsafe
 		}
-		reference := "${{ secrets." + name + " }}"
+		reference := secret
 		if node.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) == 0 {
 			reference = `"` + reference + `"`
 		}
 		lines[node.Line-1] = append(append(bytes.Clone(line[:start]), reference...), line[start+len(node.Value):]...)
 	}
 	edited := bytes.Join(lines, nil)
-	if left, err := continueKeyHolders(edited, ours); err != nil || len(left) > 0 {
+	var before, after any
+	if yaml.Unmarshal(data, &before) != nil || yaml.Unmarshal(edited, &after) != nil {
+		return nil, unsafe
+	}
+	keyOrSecret := func(value string) bool { return value == secret || ours(value) }
+	hideAPIKeys(before, keyOrSecret)
+	hideAPIKeys(after, keyOrSecret)
+	if left, err := continueKeyHolders(edited, ours); err != nil || len(left) > 0 || !reflect.DeepEqual(before, after) {
 		return nil, unsafe
 	}
 	return edited, nil
+}
+
+// hideAPIKeys blanks each apiKey that matches, so that two configs which
+// differ only in those compare equal.
+func hideAPIKeys(value any, matches func(string) bool) {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, child := range value {
+			if text, ok := child.(string); ok && key == "apiKey" && matches(text) {
+				value[key] = ""
+			}
+			hideAPIKeys(child, matches)
+		}
+	case []any:
+		for _, child := range value {
+			hideAPIKeys(child, matches)
+		}
+	}
 }
 
 // yamlValuePrefix is what may come before a value's text: an anchor or a tag,
