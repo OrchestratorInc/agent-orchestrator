@@ -9,7 +9,7 @@ import { orderedSidebarProjects } from "../lib/sidebar-order";
 import { trayMascotIcon } from "../lib/tray-mascot-icon";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
-import { useResolvedTheme } from "../stores/ui-store";
+import { useResolvedTheme, useUiStore } from "../stores/ui-store";
 import type { WorkspaceSummary } from "../types/workspace";
 import { orchestratorSidebarLayout, projectBotTarget, sidebarOrchestrators } from "./projectbots/ProjectBotsSidebar";
 import type { TrayOrchestratorEntry } from "../../shared/tray";
@@ -79,6 +79,7 @@ export function TrayRuntime({ workspaces = NO_WORKSPACES, remoteWorkspaces = NO_
 
 	useEffect(() => {
 		return aoBridge.tray.onOpenOrchestrator((target) => {
+			if (useUiStore.getState().settingsModal) useUiStore.getState().leaveSettings();
 			void navigate(projectBotTarget({ id: target.projectId, hostId: target.hostId }));
 		});
 	}, [navigate]);

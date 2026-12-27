@@ -62,6 +62,7 @@ export function createAwakeTrayMonitor(options: {
 		const base = options.baseURL();
 		if (!base) {
 			lastActive = null;
+			lastMobile = undefined;
 			options.setState(null);
 			publishToggle(null);
 			schedule();
@@ -78,7 +79,7 @@ export function createAwakeTrayMonitor(options: {
 			const active = states.some((state) => state === true) ? true : states.every((state) => state === false) ? false : null;
 			if (!disposed && base === options.baseURL()) {
 				lastActive = active;
-				lastMobile = mobile.status === "fulfilled" ? mobile.value : undefined;
+				if (mobile.status === "fulfilled") lastMobile = mobile.value;
 				options.setState(active);
 				publishToggle(awake.status === "fulfilled" && typeof awake.value.active === "boolean" ? {
 					supported: awake.value.capabilities?.find((capability) => capability.id === "idle")?.available ?? false,
@@ -94,10 +95,14 @@ export function createAwakeTrayMonitor(options: {
 		}
 	};
 	// Mirrors the sidebar's switch: off releases every owner; on arms closed-lid wake where it can, then holds the Mac awake.
-	const setOn = async (on: boolean) => {
+	const apply = async (on: boolean) => {
 		const base = options.baseURL();
 		if (disposed || !base) return;
+		const current = () => {
+			if (disposed || options.baseURL() !== base) throw new Error("Stay Awake daemon changed");
+		};
 		const post = async (route: string, body?: unknown) => {
+			current();
 			const response = await options.request(`${base}/api/v1/${route}`, {
 				method: "POST",
 				...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
@@ -112,15 +117,24 @@ export function createAwakeTrayMonitor(options: {
 				return;
 			}
 			if (lastMobile?.keepAwake?.lidSupported) await post("mobile/keep-awake", { enabled: true, lidClosed: true }).catch(() => undefined);
+			current();
 			let state = (await read(base, "awake")) as AwakeState;
 			if (state.paused) state = await post("awake/resume");
 			if (!state.sessions?.some((session) => !session.endedAt)) await post("awake/sessions", { scope: "ao", mode: "indefinite", lidClosed: false });
 		} catch {
 			// The next poll shows what the daemon holds.
 		} finally {
+			// Republish after every attempt: the native checkbox already flipped, and the sidebar refreshes on a push.
+			lastToggle = undefined;
+			lastAwake = undefined;
 			if (inFlight) pollAgain = true;
 			else void poll();
 		}
+	};
+	let queue = Promise.resolve();
+	const setOn = (on: boolean) => {
+		queue = queue.then(() => apply(on));
+		return queue;
 	};
 	void poll();
 	return {

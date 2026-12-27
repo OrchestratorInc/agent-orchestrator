@@ -130,7 +130,7 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 		const stayAwake = awakeToggle;
 		if (stayAwake?.supported && options.setStayAwake) {
 			const setStayAwake = options.setStayAwake;
-			items.push({ label: t("awake.title"), type: "checkbox", checked: stayAwake.on, click: () => setStayAwake(!stayAwake.on) }, { type: "separator" });
+			items.push({ label: t("awake.title"), type: "checkbox", checked: stayAwake.on, click: (item) => setStayAwake(item.checked) }, { type: "separator" });
 		}
 		const settingsAccelerator = options.settingsAccelerator?.();
 		items.push(

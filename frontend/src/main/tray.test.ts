@@ -12,7 +12,7 @@ type MenuItem = {
 	checked?: boolean;
 	registerAccelerator?: boolean;
 	icon?: { reps: { scaleFactor: number; dataURL: string }[]; setTemplateImage: ReturnType<typeof vi.fn> };
-	click?: () => void;
+	click?: (item?: { checked?: boolean }) => void;
 	submenu?: MenuItem[];
 };
 
@@ -165,7 +165,7 @@ describe("createTrayController", () => {
 		const item = tray.template.find((i) => i.label === "Stay Awake");
 		expect(item).toMatchObject({ type: "checkbox", checked: true });
 		expect(labels(tray)).toEqual(["Stay Awake", "separator", "Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
-		item?.click?.();
+		item?.click?.({ checked: false });
 		expect(setStayAwake).toHaveBeenCalledWith(false);
 		controller.setAwakeToggle(null);
 		expect(labels(tray)).not.toContain("Stay Awake");
