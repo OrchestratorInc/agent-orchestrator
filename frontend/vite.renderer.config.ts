@@ -348,6 +348,7 @@ export default defineConfig({
 		"import.meta.env.VITE_AO_GIT_WORKTREE": JSON.stringify(DEV_BUILD_INFO.worktree),
 		"import.meta.env.VITE_AO_GIT_DIRTY": JSON.stringify(String(DEV_BUILD_INFO.isDirty)),
 		"import.meta.env.VITE_AO_TEAMS": JSON.stringify(TEAMS_FLAG),
+		"import.meta.env.VITE_AO_SKIP_INTRO": JSON.stringify(process.env.AO_DEV_SKIP_INTRO ?? ""),
 	},
 	// "@/" → the renderer root (src/renderer), the shadcn/ui import convention.
 	resolve: {
