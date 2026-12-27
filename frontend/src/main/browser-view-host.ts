@@ -1959,7 +1959,7 @@ export function createBrowserViewHost(
           const pendingUrl = entry.pendingNavigation?.url ?? entry.navigatingUrl;
           // Suppress the internal about:blank bootstrap load on a fresh blank tab
           // so clicking "+" or clearing a preview never flashes a loading indicator.
-          const isLoading = entry.crashedUrl !== undefined ? false : blank
+          const isLoading = entry.crashedUrl !== undefined ? webContents.isLoading() : blank
             ? Boolean(pendingUrl)
             : webContents.isLoading() || Boolean(entry.pendingNavigation) || Boolean(entry.navigatingUrl);
           return {

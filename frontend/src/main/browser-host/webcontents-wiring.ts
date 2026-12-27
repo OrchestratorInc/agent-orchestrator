@@ -245,8 +245,8 @@ export function wireNavEvents(
     update();
   });
   contents.on("did-stop-loading", () => {
-    if (entry.crashedUrl !== undefined) return;
     entry.navigatingUrl = undefined;
+    if (entry.crashedUrl !== undefined) return update();
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
     const annotationSession = annotationSessionFor(entry);
     contents.send("browser:annotation:setMode", {

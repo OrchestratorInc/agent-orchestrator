@@ -2078,7 +2078,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							)}
 							data-testid="browser-preview-error"
 						>
-							{navState.error}
+							{navState.error === "browser.pageCrashed" ? t("browser.pageCrashed") : navState.error}
 						</p>
 					) : null}
 				</div>

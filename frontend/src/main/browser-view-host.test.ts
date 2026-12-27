@@ -7501,9 +7501,15 @@ describe("browser:setBounds", () => {
 			expect(nav()).not.toHaveProperty("error");
 			await invoke("browser:selectTab", { viewId, tabId: "t1" });
 		}
-		expect(nav()).toMatchObject({ url, isLoading: false, error: expect.stringContaining("crashed") });
+		expect(nav()).toMatchObject({ url, isLoading: false, error: "browser.pageCrashed" });
 		expect(first.setVisible).toHaveBeenLastCalledWith(false);
 		await invoke("browser:reload", viewId);
+		Object.assign(first.webContents, { isLoading: () => true });
+		first.listeners.get("did-start-loading")?.();
+		expect(nav()).toMatchObject({ url, isLoading: true });
+		Object.assign(first.webContents, { isLoading: () => false });
+		first.listeners.get("did-stop-loading")?.();
+		expect(nav()).toMatchObject({ url, isLoading: false, error: "browser.pageCrashed" });
 		first.listeners.get("did-navigate")?.({} as never, url as never);
 		expect(nav()).toMatchObject({ url });
 		expect(nav()).not.toHaveProperty("error");
