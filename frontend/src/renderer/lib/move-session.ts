@@ -1001,6 +1001,18 @@ export async function moveSessionHere(
 		throw new MoveError(message, "import", apiErrorCode(imported.error), await restart(), pushed);
 	}
 
+	if (m.effort === "" && imported.data.session.effort) {
+		deps.onImportUnsettled?.();
+		throw new MoveError(
+			"The session started here with a reasoning effort set. The Cloud copy stays stopped. Reset the local session to the provider default before trying again.",
+			"import",
+			undefined,
+			false,
+			pushed,
+			"settle",
+		);
+	}
+
 	const notPlaced = new Set(imported.data.artifactsMissing ?? []);
 	const artifactsLeft = leftArtifacts([...downloaded.left, ...artifactFiles.filter((file) => notPlaced.has(file.path))]);
 	const artifactsUnconfirmed = exported.artifacts?.complete === false;

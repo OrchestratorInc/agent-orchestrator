@@ -1071,6 +1071,20 @@ describe("moveSessionHere", () => {
 		expect(cp.deleteSession).not.toHaveBeenCalled();
 	});
 
+	it.each(["chat", "terminal"] as const)("keeps the Cloud copy when an older daemon drops a %s reset, including on replay", async (mode) => {
+		const reset: CloudCpMoveExportResponse = { ...cloudExport, manifest: { ...cloudExport.manifest, interface: mode, effort: "" } };
+		const cp = cloudFake({ exportSessionMove: async () => reset });
+		const local = daemon(ok({ session: { id: "local-9", effort: "high" } }));
+		const onImportUnsettled = vi.fn();
+		for (const importUnsettled of [false, true]) {
+			await expect(moveSessionHere({ ...input, importUnsettled }, { daemon: local, cloud: cp, onImportUnsettled }))
+				.rejects.toMatchObject({ step: "import", rolledBack: false, followUp: "settle" });
+		}
+		expect(onImportUnsettled).toHaveBeenCalledTimes(2);
+		expect(cp.deleteSession).not.toHaveBeenCalled();
+		expect(cp.restartSessionAgent).not.toHaveBeenCalled();
+	});
+
 	describe("an export Orchestrator Cloud is still running (202)", () => {
 		const running = (retryAfterMs?: number) => ({ status: "running", moveId: "exp-1", branchMayBePushed: true, ...(retryAfterMs ? { retryAfterMs } : {}) });
 
