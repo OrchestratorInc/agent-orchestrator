@@ -1,6 +1,6 @@
 import { useDocumentVisible } from "../lib/document-visibility";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
-import { useEffect, useState, type ReactNode } from "react";
+import { type CSSProperties, useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, LoaderCircle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { cancelWaitingMove, useMoveStore, type MoveState } from "../lib/move-runner";
@@ -29,8 +29,8 @@ function GlobalToastStack({ toasts, trailing }: { toasts: Toast[]; trailing: Rea
 	const anchor = useToastAnchor();
 	return (
 		<div
-			className="pointer-events-none fixed z-[calc(var(--z-overlay)+1)] flex flex-col items-stretch gap-2"
-			style={{ top: anchor.top, right: anchor.right, width: anchor.width }}
+			className="pointer-events-none fixed top-(--toast-top) right-(--toast-right) z-[calc(var(--z-overlay)+1)] flex w-(--toast-width) flex-col items-stretch gap-2"
+			style={{ "--toast-top": `${anchor.top}px`, "--toast-right": `${anchor.right}px`, "--toast-width": `${anchor.width}px` } as CSSProperties}
 			data-browser-native-overlay="true"
 			data-toast-anchor=""
 			data-state="open"

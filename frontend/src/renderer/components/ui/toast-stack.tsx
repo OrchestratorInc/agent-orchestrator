@@ -160,8 +160,8 @@ export function ToastStack({ items, label, expandLabel, onPausedChange, onDismis
 	return (
 		<section ref={deckRef} role="region" aria-label={label} data-toast-stack="" data-global-toast="" data-expanded={open || undefined}
 			data-browser-native-overlay="true"
-			className="toast-stack fixed z-[calc(var(--z-overlay)+1)] touch-pan-y select-none"
-			style={{ WebkitAppRegion: "no-drag", top: anchor.top, right: anchor.right, width: anchor.width, height: fullHeight, maxHeight: anchor.maxHeight } as CSSProperties}
+			className="toast-stack fixed top-(--toast-top) right-(--toast-right) z-[calc(var(--z-overlay)+1)] w-(--toast-width) touch-pan-y select-none"
+			style={{ WebkitAppRegion: "no-drag", "--toast-top": `${anchor.top}px`, "--toast-right": `${anchor.right}px`, "--toast-width": `${anchor.width}px`, height: fullHeight, maxHeight: anchor.maxHeight } as CSSProperties}
 			onPointerEnter={() => setHovered(true)}
 			onPointerLeave={() => {
 				setHovered(false);

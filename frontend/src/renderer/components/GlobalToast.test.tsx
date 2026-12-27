@@ -144,8 +144,8 @@ describe("GlobalToast", () => {
 		const floating = deck();
 		expect(sidebar).not.toContainElement(floating);
 		expect(floating).toHaveClass("fixed");
-		expect(floating.style.top).not.toBe("");
-		expect(floating.style.right).not.toBe("");
+		expect(floating.style.getPropertyValue("--toast-top")).toMatch(/px$/);
+		expect(floating.style.getPropertyValue("--toast-right")).toMatch(/px$/);
 		act(() => vi.advanceTimersByTime(1000));
 		rerender(shell("rail"));
 		expect(deck()).toBe(floating);

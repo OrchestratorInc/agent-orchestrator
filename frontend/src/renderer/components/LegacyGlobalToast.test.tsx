@@ -57,7 +57,7 @@ describe("LegacyGlobalToast", () => {
 		render(<LegacyGlobalToast />);
 		const toast = screen.getByRole("status");
 		expect(toast.parentElement).toHaveClass("fixed", "flex-col");
-		expect(toast.parentElement?.style.top).not.toBe("");
+		expect(toast.parentElement?.style.getPropertyValue("--toast-top")).toMatch(/px$/);
 		expect(toast).toHaveClass("gap-2", "py-2");
 		expect(toast.querySelector("svg")).toHaveClass("icon-check", "text-success");
 		act(() => vi.advanceTimersByTime(3_499));
