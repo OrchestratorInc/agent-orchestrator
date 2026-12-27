@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,7 +16,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
@@ -882,5 +886,141 @@ func TestCloudRenewalPreservesRotationAcrossEditsOnlyForSameSignIn(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+// rotatingProvider spends a single-use grant when the request arrives and answers after a delay.
+func rotatingProvider(grant *atomic.Value, arrived chan<- struct{}, delay time.Duration) roundTrip {
+	return func(req *http.Request) (*http.Response, error) {
+		_ = req.ParseForm()
+		status, body := http.StatusOK, `{"access_token":"renewed","refresh_token":"rotated","token_type":"Bearer","expires_in":3600}`
+		if !grant.CompareAndSwap(req.Form.Get("refresh_token"), "rotated") {
+			status, body = http.StatusBadRequest, `{"error":"invalid_grant"}`
+		}
+		select {
+		case arrived <- struct{}{}:
+		default:
+		}
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(delay):
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	}
+}
+
+func TestACloudRenewalOutlivesItsExport(t *testing.T) {
+	for _, cause := range []string{"disconnect", "budget", "sign out"} {
+		t.Run(cause, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dir := t.TempDir()
+				svc := New(dir, testBaseURL)
+				svc.lookupIP = syntheticLookup
+				var grant atomic.Value
+				grant.Store("single-use")
+				arrived := make(chan struct{}, 1)
+				provider := rotatingProvider(&grant, arrived, 6*time.Second)
+				svc.http.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "stalled.example.test" {
+						<-req.Context().Done()
+						return nil, req.Context().Err()
+					}
+					return provider(req)
+				})
+				names := []string{"rotating"}
+				if cause == "budget" {
+					names = []string{"stalled", "rotating"}
+				}
+				for i, name := range names {
+					if _, err := svc.Create(t.Context(), httpInput(name)); err != nil {
+						t.Fatal(err)
+					}
+					svc.records[i].OAuth = &oauthToken{ClientID: "c", TokenURL: "https://" + name + ".example.test/token", AuthStyle: int(oauth2.AuthStyleInParams),
+						AccessToken: "old", RefreshToken: "single-use", Expiry: time.Now().Add(-time.Minute)}
+				}
+				ctx, disconnect := context.WithCancel(t.Context())
+				defer disconnect()
+				if cause != "budget" {
+					go func() { <-arrived; disconnect() }()
+				}
+				began := time.Now()
+				got, err := svc.CloudExport(ctx, true)
+				if cause == "budget" {
+					if err != nil || len(got) != 2 || got[0].URL != "" || got[1].URL != "" || time.Since(began) != 35*time.Second {
+						t.Errorf("export after %s = %+v, %v", time.Since(began), got, err)
+					}
+				} else if !errors.Is(err, context.Canceled) {
+					t.Errorf("a disconnected export returned %+v, %v", got, err)
+				}
+				if cause == "sign out" {
+					if _, err := svc.SignOut(t.Context(), "rotating"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := svc.CloseCloudRenewals(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				reloaded := New(dir, testBaseURL)
+				reloaded.http.Transport = svc.http.Transport
+				for _, service := range []*Service{svc, reloaded} {
+					rec, err := service.snapshot("rotating")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if cause == "sign out" {
+						if rec.OAuth != nil {
+							t.Error("a late renewal undid the sign-out")
+						}
+						continue
+					}
+					if rec.OAuth == nil {
+						t.Error("the sign-in was cleared")
+						continue
+					}
+					token, err := service.tokenSource(rec.ID).Token()
+					if err != nil || token.AccessToken != "renewed" || token.RefreshToken != "rotated" {
+						t.Errorf("the rotated sign-in was lost: %+v, %v", token, err)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestCloudExportKeepsAConnectorRenewedLocallyDuringLookup(t *testing.T) {
+	svc := New(t.TempDir(), testBaseURL)
+	created, err := svc.Create(t.Context(), httpInput("docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var grant atomic.Value
+	grant.Store("single-use")
+	svc.http.Transport = rotatingProvider(&grant, nil, 0)
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: "https://provider.example.test/token", AuthStyle: int(oauth2.AuthStyleInParams),
+		AccessToken: "old", RefreshToken: "single-use", Expiry: time.Now().Add(-time.Minute)}
+	svc.lookupIP = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		if _, err := svc.tokenSource(created.ID).Token(); err != nil {
+			t.Error(err)
+		}
+		return syntheticLookup(ctx, network, host)
+	}
+	got, err := svc.CloudExport(t.Context(), true)
+	if err != nil || len(got) != 1 || got[0].Headers["Authorization"] != "Bearer renewed" {
+		t.Fatalf("export after a local renewal = %+v, %v", got, err)
+	}
+}
+
+func TestCloudExportMarksAnExpiredSignInWithoutRelyingOnClocks(t *testing.T) {
+	svc := New(t.TempDir(), testBaseURL)
+	svc.lookupIP = syntheticLookup
+	if _, err := svc.Create(t.Context(), httpInput("docs")); err != nil {
+		t.Fatal(err)
+	}
+	expired := time.Now().Add(-time.Minute)
+	svc.records[0].OAuth = &oauthToken{AccessToken: "old", Expiry: expired}
+	got, err := svc.CloudExport(t.Context(), true)
+	if err != nil || len(got) != 1 || got[0].URL != "" || !got[0].SignInMissing || !got[0].ExpiresAt.Equal(expired) {
+		t.Fatalf("export of an expired sign-in = %+v, %v", got, err)
 	}
 }

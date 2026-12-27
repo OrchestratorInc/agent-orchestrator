@@ -53,6 +53,8 @@ type Service struct {
 	finished map[string]finishedSignIn
 	swept    time.Time
 	sources  map[string]*savingSource
+	renewals sync.WaitGroup
+	closing  bool
 	lookupIP func(context.Context, string, string) ([]netip.Addr, error)
 
 	sessions       map[string]*sessionUse

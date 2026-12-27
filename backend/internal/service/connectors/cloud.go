@@ -17,6 +17,9 @@ import (
 
 const cloudTokenFreshness = 20 * time.Minute
 
+// CloudRenewalLimit bounds a renewal that has started, whatever happens to the export that asked for it.
+const CloudRenewalLimit = 30 * time.Second
+
 const (
 	cloudMaxURLBytes   = 8192
 	cloudMaxValueBytes = 8192
@@ -80,11 +83,10 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth && !anonymousConnection(*rec) {
 			token, source, err := s.cloudToken(renewCtx, *rec, renew)
 			if err != nil || token == nil || token.AccessToken == "" || !token.Valid() {
-				one.URL, one.Headers = "", nil
+				// Cloud's clock can still place an expiry ahead, so never rely on it alone.
+				one.URL, one.Headers, one.SignInMissing = "", nil, true
 				if rec.OAuth != nil && !rec.OAuth.Expiry.IsZero() && !rec.OAuth.Expiry.After(s.now()) {
 					one.ExpiresAt = rec.OAuth.Expiry
-				} else {
-					one.SignInMissing = true
 				}
 			} else {
 				if one.Headers == nil {
@@ -209,9 +211,15 @@ func (s *Service) cloudEligibleLocked(rec record, source *savingSource) bool {
 		return false
 	}
 	current := s.records[i]
-	return current.Enabled && sameTarget(rec, current) && current.OAuth == rec.OAuth &&
+	return current.Enabled && sameTarget(rec, current) && current.OAuth != nil &&
 		current.UpdatedAt.Equal(rec.UpdatedAt) && current.ProjectID == "" &&
 		len(current.ProjectIDs) == 0 && len(current.ExcludedProjectIDs) == 0
+}
+
+type cloudRenewal struct {
+	token  *oauth2.Token
+	source *savingSource
+	err    error
 }
 
 func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oauth2.Token, *savingSource, error) {
@@ -219,34 +227,65 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 	if source == nil {
 		return nil, nil, nil
 	}
+	current, renewal := s.startCloudRenewal(ctx, rec, source, renew)
+	if renewal == nil {
+		if current == nil {
+			return nil, nil, nil
+		}
+		return current, source, nil
+	}
+	select {
+	case done := <-renewal:
+		return done.token, done.source, done.err
+	case <-ctx.Done():
+		if current.Valid() {
+			return current, source, nil
+		}
+		return nil, source, ctx.Err()
+	}
+}
+
+// startCloudRenewal returns the current token, or nil for a stale record, and
+// a channel when a renewal started.
+func (s *Service) startCloudRenewal(ctx context.Context, rec record, source *savingSource, renew bool) (*oauth2.Token, <-chan cloudRenewal) {
 	source.mu.Lock()
 	defer source.mu.Unlock()
 	current := source.token
 	if !renew || source.cloudRefresh != nil {
-		return &current, source, nil
+		return &current, nil
 	}
 
 	// DNS and waiting for a local token request can outlive an edit.
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !s.cloudEligibleLocked(rec, source) {
-		s.mu.Unlock()
-		return nil, nil, nil
+		return nil, nil
 	}
 	// Cloud may be the only consumer. Retry a failed save even when the
 	// access token is fresh enough to skip another provider request.
 	if source.unsaved {
 		source.unsaved = s.keepTokenLocked(source, &current) != nil
-		rec.OAuth = s.records[s.index(rec.ID)].OAuth
 	}
-	s.mu.Unlock()
-	if current.RefreshToken == "" ||
+	if current.RefreshToken == "" || s.closing || ctx.Err() != nil ||
 		(current.Valid() && (current.Expiry.IsZero() || !current.Expiry.Before(s.now().Add(cloudTokenFreshness)))) {
-		return &current, source, nil
+		return &current, nil
 	}
 	source.cloudRefresh = make(chan struct{})
-	source.mu.Unlock()
+	result := make(chan cloudRenewal, 1)
+	// The provider may spend the old grant as soon as it sees the request, so
+	// the reply must be saved even if the desktop has gone.
+	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CloudRenewalLimit)
+	s.renewals.Go(func() {
+		defer cancel()
+		result <- s.finishCloudRenewal(renewCtx, rec, source, current)
+	})
+	return &current, result
+}
+
+func (s *Service) finishCloudRenewal(ctx context.Context, rec record, source *savingSource, current oauth2.Token) cloudRenewal {
 	next, err := source.refresh(ctx, current.RefreshToken)
 	source.mu.Lock()
+	defer source.mu.Unlock()
 	close(source.cloudRefresh)
 	source.cloudRefresh = nil
 
@@ -255,23 +294,23 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 	eligible := s.cloudEligibleLocked(rec, source)
 	if err != nil {
 		if !eligible {
-			return nil, nil, nil
+			return cloudRenewal{}
 		}
 		if source.token.Valid() {
 			current = source.token
-			return &current, source, nil
+			return cloudRenewal{token: &current, source: source}
 		}
 		var refused *oauth2.RetrieveError
 		if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" {
 			_, _ = s.clearSignInLocked(rec.ID)
 		}
-		return nil, source, err
+		return cloudRenewal{source: source, err: err}
 	}
 	// A rotating provider has spent the old grant. Keep its replacement
 	// for the same local sign-in even if an edit invalidated this export.
 	rotated := next.RefreshToken != "" && next.RefreshToken != current.RefreshToken
 	if !eligible && (!rotated || s.sources[rec.ID] != source) {
-		return nil, nil, nil
+		return cloudRenewal{}
 	}
 	if next.RefreshToken == "" {
 		next.RefreshToken = current.RefreshToken
@@ -279,7 +318,25 @@ func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oaut
 	source.token = *next
 	source.unsaved = s.keepTokenLocked(source, next) != nil
 	if !eligible {
-		return nil, nil, nil
+		return cloudRenewal{}
 	}
-	return next, source, nil
+	return cloudRenewal{token: next, source: source}
+}
+
+// CloseCloudRenewals starts no more Cloud renewals and waits for the open ones to save.
+func (s *Service) CloseCloudRenewals(ctx context.Context) error {
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+	saved := make(chan struct{})
+	go func() {
+		s.renewals.Wait()
+		close(saved)
+	}()
+	select {
+	case <-saved:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
