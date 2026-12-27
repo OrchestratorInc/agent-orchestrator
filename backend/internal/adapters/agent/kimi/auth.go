@@ -54,6 +54,38 @@ func kimiLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	return status, found, err
 }
 
+// kimiSavedKeyModel is the model a saved key runs, since Kimi has no default
+// model until a provider is configured.
+const kimiSavedKeyModel = "kimi-k3"
+
+// useSavedKimiAPIKey hands a launch's Kimi or Moonshot key to Kimi Code, which
+// reads only KIMI_MODEL_* without a configured provider. Kimi's own sign-in or
+// provider, and a model the user set through the environment, stay in charge.
+func useSavedKimiAPIKey(env map[string]string) {
+	for _, name := range []string{"KIMI_MODEL_NAME", "KIMI_MODEL_API_KEY"} {
+		if strings.TrimSpace(env[name]) != "" || strings.TrimSpace(os.Getenv(name)) != "" {
+			return
+		}
+	}
+	key := strings.TrimSpace(env["KIMI_API_KEY"])
+	if key == "" {
+		key = strings.TrimSpace(env["MOONSHOT_API_KEY"])
+	}
+	if key == "" {
+		return
+	}
+	status, _, err := kimiStoredAuthStatus(context.Background())
+	if err != nil || status.HasCredential() {
+		return
+	}
+	status, _, _, err = kimiConfigAuth(filepath.Join(env[kimiCodeHomeEnv], "config.toml"))
+	if err != nil || status.HasCredential() {
+		return
+	}
+	env["KIMI_MODEL_API_KEY"] = key
+	env["KIMI_MODEL_NAME"] = kimiSavedKeyModel
+}
+
 func kimiStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, error) {
 	homes, ok := kimiAuthHomes()
 	if !ok {

@@ -1333,3 +1333,39 @@ func TestGetAgentHooksMergesIntoProfileWithEmptyHooksList(t *testing.T) {
 		}
 	}
 }
+
+func TestAugmentRuntimeEnvUsesSavedAPIKey(t *testing.T) {
+	const configured = "[providers.own]\ntype = \"kimi\"\napi_key = \"own-key\"\n"
+	for name, tc := range map[string]struct {
+		env                  map[string]string
+		userConfig, aoConfig string
+		wantKey, wantModel   string
+	}{
+		"Kimi key":             {env: map[string]string{"KIMI_API_KEY": "saved"}, wantKey: "saved", wantModel: "kimi-k3"},
+		"Moonshot key":         {env: map[string]string{"MOONSHOT_API_KEY": "saved"}, wantKey: "saved", wantModel: "kimi-k3"},
+		"no key":               {env: map[string]string{}},
+		"user's own provider":  {env: map[string]string{"KIMI_API_KEY": "saved"}, userConfig: configured},
+		"provider in AO home":  {env: map[string]string{"KIMI_API_KEY": "saved"}, aoConfig: configured},
+		"project's own values": {env: map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_NAME": "mine", "KIMI_MODEL_API_KEY": "own"}, wantKey: "own", wantModel: "mine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			userHome, dataDir := t.TempDir(), t.TempDir()
+			t.Setenv("KIMI_SHARE_DIR", filepath.Join(userHome, "share"))
+			t.Setenv(kimiCodeHomeEnv, userHome)
+			t.Setenv("KIMI_MODEL_NAME", "")
+			t.Setenv("KIMI_MODEL_API_KEY", "")
+			for home, config := range map[string]string{userHome: tc.userConfig, kimiCodeHomeDir(dataDir): tc.aoConfig} {
+				if err := os.MkdirAll(home, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			(&Plugin{}).AugmentRuntimeEnv(tc.env, dataDir)
+			if key, model := tc.env["KIMI_MODEL_API_KEY"], tc.env["KIMI_MODEL_NAME"]; key != tc.wantKey || model != tc.wantModel {
+				t.Fatalf("model env = %q, %q, want %q, %q", key, model, tc.wantKey, tc.wantModel)
+			}
+		})
+	}
+}
