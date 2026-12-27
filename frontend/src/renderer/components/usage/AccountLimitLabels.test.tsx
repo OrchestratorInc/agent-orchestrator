@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -13,21 +14,22 @@ vi.mock("../../hooks/useSessionInterfaceTransition", async (original) => ({
 	...await original<typeof import("../../hooks/useSessionInterfaceTransition")>(),
 	useSessionInterfaceTransitionStatus: () => ({}),
 }));
+vi.mock("../../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ baseUrl: "https://cloud.example.org", userId: "owner", ready: true, client: {} }),
+}));
 vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agentAccounts: true }) }));
 vi.mock("../../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "owner" }));
 vi.mock("../../hooks/useAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useAgentAccounts")>(),
 	useAgentAccounts: () => ({ data: [{ id: "a", provider: "codex", email: "local@example.org", signedIn: true, limits: { windows: readings.local } }] }),
 	useSessionAgentAccounts: () => ({ data: { codex: "a" } }),
-	useAgentAccountActions: () => ({}),
 	useAgentAccountLabel: () => vi.fn(),
 }));
 vi.mock("../../hooks/useCloudAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useCloudAgentAccounts")>(),
 	useCloudAgentAccounts: () => ({ data: [{ id: "a", agent: "codex", email: "cloud@example.org", validationState: "valid" }] }),
-	useCloudSessionAgentAccount: () => ({ data: { accountId: "a" } }),
+	useCloudSessionAgentAccount: () => ({ data: { agent: "codex", accountId: "a" } }),
 	useCloudAgentAccountLimits: () => ({ data: [{ accountId: "a", windows: readings.cloud }] }),
-	useCloudAgentAccountActions: () => ({}),
 }));
 
 function card(scope: "local" | "cloud") {
@@ -38,6 +40,13 @@ function card(scope: "local" | "cloud") {
 	return <><QuickAccountRow session={session} /><SessionAccountSummary session={session} /></>;
 }
 
+function renderCard(scope: "local" | "cloud") {
+	const client = new QueryClient();
+	return render(card(scope), {
+		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+	});
+}
+
 afterEach(() => { vi.useRealTimers(); });
 
 it("keeps the active reading on the trigger, in its menu and in the summary across scope changes", async () => {
@@ -46,7 +55,7 @@ it("keeps the active reading on the trigger, in its menu and in the summary acro
 	const weekly = { id: "weekly", label: "Weekly", usedPercent: 99.9, resetsAt: "2099-01-01T00:00:00Z" };
 	readings.local = [expired, weekly];
 	readings.cloud = [expired, { ...weekly, usedPercent: 0 }];
-	const { rerender } = render(card("local"));
+	const { rerender } = renderCard("local");
 	for (const scope of ["local", "cloud", "local"] as const) {
 		rerender(card(scope));
 		const used = scope === "cloud" ? "0" : "99.9";
@@ -72,7 +81,7 @@ it.each(["local", "cloud"] as const)("expires %s labels while open, then accepts
 	vi.setSystemTime(new Date("2026-12-01T13:00:00Z"));
 	const window = { id: "weekly", label: "Weekly", usedPercent: 99.99, resetsAt: "2026-12-01T13:00:01Z" };
 	readings[scope] = [window];
-	const { rerender } = render(card(scope));
+	const { rerender } = renderCard(scope);
 	const trigger = screen.getByTestId("quick-details-account-row");
 	expect(trigger).toHaveTextContent("Weekly >99.9% used");
 	expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "99.99");
@@ -111,7 +120,7 @@ it.each(["local", "cloud"] as const)("rechecks a late reading on return to %s be
 	const other = scope === "local" ? "cloud" : "local";
 	readings[scope] = [];
 	readings[other] = [{ id: "weekly", label: "Weekly", usedPercent: 0 }];
-	const { rerender } = render(card(scope));
+	const { rerender } = renderCard(scope);
 	const trigger = screen.getByTestId("quick-details-account-row");
 	expect(trigger.title).not.toContain("%");
 	rerender(card(other));
