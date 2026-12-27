@@ -101,8 +101,16 @@ func (p *Plugin) validateRestoreWorkspace(ctx context.Context, cfg ports.Restore
 }
 
 type sessionMetadata struct {
-	ID  string `json:"id"`
-	CWD string `json:"cwd"`
+	ID            string `json:"id"`
+	CWD           string `json:"cwd"`
+	ModelProvider string `json:"model_provider,omitempty"`
+}
+
+// RecordedProvider reports the provider a stored conversation runs on. The native client keeps it
+// for the conversation's lifetime, whatever the configuration says later.
+func RecordedProvider(ctx context.Context, home, id string) (string, bool) {
+	_, metadata, ok, err := findTranscript(ctx, filepath.Join(home, "sessions"), id)
+	return metadata.ModelProvider, err == nil && ok && metadata.ModelProvider != ""
 }
 
 // Validation bounds for native history. Records stream one at a time, so a

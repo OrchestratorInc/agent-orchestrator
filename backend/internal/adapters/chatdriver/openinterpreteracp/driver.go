@@ -4,6 +4,7 @@ package openinterpreteracp
 import (
 	"context"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +17,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
+)
+
+const (
+	bindingName  = "open-interpreter-acp"
+	providerFile = "model-provider"
 )
 
 // launch refuses text-only background calls (task naming): Open Interpreter has no
@@ -36,7 +42,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	}, log)
 }
 
-func configure(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	if err := saveProvider(ctx, cfg); err != nil {
+		return nil, nil, err
+	}
 	return []string{"acp", "-c", "check_for_update_on_startup=false"}, nil, nil
 }
 
@@ -45,10 +54,41 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	return acpdriver.ModelOption(settings)
 }
 
+// saveProvider keeps the provider this chat starts with: Open Interpreter 0.0.56 records it only once
+// the first turn runs, and a later config.toml change does not move the chat.
+func saveProvider(ctx context.Context, cfg acpdriver.LaunchConfig) error {
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return nil
+	}
+	home, err := nativeconfig.Resolve(cfg.Env, "INTERPRETER_HOME", ".openinterpreter")
+	if err != nil {
+		return err
+	}
+	_, err = acpdriver.WriteSessionPrompt(ctx, cfg, bindingName, providerFile, nativeProvider(ctx, cfg, home))
+	return err
+}
+
+func chatProvider(ctx context.Context, cfg acpdriver.LaunchConfig, home string) string {
+	if saved, err := os.ReadFile(filepath.Join(acpdriver.SessionPromptDir(cfg, bindingName), providerFile)); err == nil && cfg.DataDir != "" {
+		return strings.TrimSpace(string(saved))
+	}
+	return nativeProvider(ctx, cfg, home)
+}
+
+func nativeProvider(ctx context.Context, cfg acpdriver.LaunchConfig, home string) string {
+	if cfg.ProviderConversationID != "" {
+		if provider, ok := openinterpreter.RecordedProvider(ctx, home, cfg.ProviderConversationID); ok {
+			return provider
+		}
+	}
+	provider, _ := openinterpreter.ConfiguredProvider(home)
+	return provider
+}
+
 // validateModel refuses a model of another provider: `interpreter acp` 0.0.56 ignores -c model_provider
-// and would send it to the provider the user's configuration selects.
-func validateModel(_ context.Context, cfg acpdriver.LaunchConfig, model string) error {
-	provider, _, ok := openinterpreter.SplitProviderModel(strings.TrimSpace(model))
+// and would send it to the provider the chat started with.
+func validateModel(ctx context.Context, cfg acpdriver.LaunchConfig, model string) error {
+	wanted, _, ok := openinterpreter.SplitProviderModel(strings.TrimSpace(model))
 	if !ok {
 		return nil
 	}
@@ -56,16 +96,16 @@ func validateModel(_ context.Context, cfg acpdriver.LaunchConfig, model string) 
 	if err != nil {
 		return err
 	}
-	configured, known := openinterpreter.ConfiguredProvider(home)
-	if known && configured == provider {
+	provider := chatProvider(ctx, cfg, home)
+	if provider == wanted {
 		return nil
 	}
-	if !known {
-		configured = "a provider Orchestrator can't determine"
+	if provider == "" {
+		provider = "a provider Orchestrator can't determine"
 	}
-	return errors.Errorf("Open Interpreter Chat always uses the provider in its own configuration (%s), so it can't run %q. "+
+	return errors.Errorf("an Open Interpreter chat keeps the provider it started with (%s), so this one can't run %q. "+
 		"Use a terminal session for this model, or set model_provider = %q in %s and start a new chat",
-		configured, model, provider, filepath.Join(home, "config.toml"))
+		provider, model, wanted, filepath.Join(home, "config.toml"))
 }
 
 // dropRepeatedReply drops the final agent_message_chunk Open Interpreter 0.0.56 sends after streaming a reply,

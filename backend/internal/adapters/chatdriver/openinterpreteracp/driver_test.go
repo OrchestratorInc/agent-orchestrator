@@ -95,3 +95,51 @@ func TestModelOfAnotherProviderIsRefusedBeforeATurn(t *testing.T) {
 		})
 	}
 }
+
+func TestChatKeepsTheProviderItStartedWith(t *testing.T) {
+	const id = "01a2b961-d9c6-7430-8c06-ea6947de7e36"
+	home := t.TempDir()
+	configure := func(provider string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(`model_provider = "`+provider+`"`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allowed := func(cfg acpdriver.LaunchConfig, want string) {
+		t.Helper()
+		for _, provider := range []string{"openai", "anthropic"} {
+			if err := validateModel(t.Context(), cfg, provider+":m"); (err == nil) != (provider == want) {
+				t.Fatalf("%s model in a chat on %s: %v", provider, want, err)
+			}
+		}
+	}
+	start := func(cfg acpdriver.LaunchConfig) {
+		t.Helper()
+		if _, _, err := launch(t.Context(), cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := acpdriver.LaunchConfig{SessionID: "ao-1", DataDir: t.TempDir(), Env: map[string]string{"INTERPRETER_HOME": home}}
+
+	configure("openai")
+	start(cfg)
+	configure("anthropic")
+	allowed(cfg, "openai")
+
+	record := filepath.Join(home, "sessions", "2026", "12", "27", "rollout-2026-12-27T00-00-00-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte(`{"timestamp":"t","type":"session_meta","payload":{"id":"`+id+`","model_provider":"openai"}}
+{"timestamp":"t","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resumed := cfg
+	resumed.ProviderConversationID = id
+	start(resumed)
+	allowed(resumed, "openai")
+
+	start(cfg)
+	allowed(cfg, "anthropic")
+}
