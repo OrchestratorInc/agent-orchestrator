@@ -100,9 +100,9 @@ export function ReviewCommentsSection({
 		0,
 	);
 	return (
-		<InspectorSection meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
+		<InspectorSection fill={noPR} meta={total > 0 ? t("inspector.review.openCount", { count: total }) : undefined} surface={false} title={t("inspector.review.comments")}>
 			{noPR ? (
-				<div className="flex flex-col items-center px-5 py-6 text-center">
+				<div className="flex flex-1 flex-col items-center justify-center px-5 py-6 text-center">
 					<RutoIllustration className="mb-3" scene="reviewComments" size="panel" />
 					<p className={cn(inspectorEmptyClass, "m-0 max-w-xs text-balance")}>{t("inspector.review.commentsEmptyNoPR")}</p>
 				</div>

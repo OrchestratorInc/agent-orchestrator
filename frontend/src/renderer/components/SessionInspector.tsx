@@ -1681,7 +1681,7 @@ const ReviewsView = memo(function ReviewsView({
 	onWorkerMessageSent?: () => void;
 }) {
 	return (
-		<div role="tabpanel">
+		<div className="flex min-h-full flex-col" role="tabpanel">
 			<ReviewsSection hostId={hostId} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} />
 		</div>
 	);

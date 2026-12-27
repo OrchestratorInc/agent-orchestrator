@@ -22,7 +22,7 @@ export function CloudTokenUsage({ usage, unit, onUnitChange, illustration = true
 
 	if (usage.report.rows.length === 0) {
 		return (
-			<EmptyState className="py-16" scene={illustration ? "usage" : undefined} title={t("usage.cloud.empty.title")} description={t("usage.cloud.empty.body")}>
+			<EmptyState className="flex-1 justify-center pb-empty-offset-y" scene={illustration ? "usage" : undefined} title={t("usage.cloud.empty.title")} description={t("usage.cloud.empty.body")}>
 				<div className="mt-3 max-w-sm">{notes}</div>
 			</EmptyState>
 		);

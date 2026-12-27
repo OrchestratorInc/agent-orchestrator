@@ -57,7 +57,7 @@ export function CloudUsageLimits({ accounts, limits, now, className, illustratio
 	// Only subscription logins have plan limits: API keys don't.
 	if (groups.length === 0) {
 		return (
-			<EmptyState className={cn("py-16", className)} data-usage-cloud-limits="" scene={illustration ? "usage" : undefined} title={t("usage.cloudLimits.empty.title")} description={t("usage.cloudLimits.empty.body")} />
+			<EmptyState className={cn("flex-1 justify-center pb-empty-offset-y", className)} data-usage-cloud-limits="" scene={illustration ? "usage" : undefined} title={t("usage.cloudLimits.empty.title")} description={t("usage.cloudLimits.empty.body")} />
 		);
 	}
 

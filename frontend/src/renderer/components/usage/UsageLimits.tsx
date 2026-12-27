@@ -26,7 +26,7 @@ export function UsageLimits({ accounts, now, illustration = true }: { accounts: 
 	if (providers.length === 0) {
 		return (
 			<EmptyState
-				className="py-16"
+				className="flex-1 justify-center pb-empty-offset-y"
 				scene={illustration ? "usage" : undefined}
 				title={t("usage.limits.empty")}
 				description={t("usage.limits.emptyBody")}

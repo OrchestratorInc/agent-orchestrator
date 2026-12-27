@@ -148,7 +148,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
 	const cloudLimitsBody = cloudLimits.data === null ? (
 		// The control plane keeps accounts but doesn't report their limits.
-		<div className="flex flex-col items-center gap-1 py-16 text-center">
+		<div className="flex flex-1 flex-col items-center justify-center gap-1 pb-empty-offset-y text-center">
 			<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
 			<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
 		</div>
@@ -259,15 +259,16 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			</div>
 			<ScrollArea.Root asChild type="hover" scrollHideDelay={500}>
 				<main className="relative min-h-0 flex-1 overflow-hidden">
-					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none">
-						<div className="mx-auto w-full max-w-6xl px-6 pt-5 pb-6">
+					{/* An empty page sits in the middle of the height; Radix's inner box has to stretch for that. */}
+					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none [&>div]:flex! [&>div]:min-h-full [&>div]:flex-col">
+						<div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pt-5 pb-6">
 							<UsageNudge className="mb-5" />
 							{isCloud ? (
 								<>
 									{cloudPlan ? <CloudPlanUsage now={now} /> : cloudLimitsView ? cloudLimitsBody : cloudUsage.data ? (
 										<>
 											{staleError(cloudUsage.error)}
-											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
+											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60", cloudUsage.data.report.rows.length === 0 && "flex flex-1 flex-col")}>
 												<CloudTokenUsage illustration={!periodChosen && !cloudUsage.error} usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
 											</div>
 										</>
@@ -302,7 +303,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 							) : report.error ? (
 								failed(report.error)
 							) : (
-								<EmptyState className="py-16" scene={periodChosen || projectFilter !== ALL_PROJECTS ? undefined : "usage"} title={t("usage.empty.title")} description={t("usage.empty.body")} />
+								<EmptyState className="flex-1 justify-center pb-empty-offset-y" scene={periodChosen || projectFilter !== ALL_PROJECTS ? undefined : "usage"} title={t("usage.empty.title")} description={t("usage.empty.body")} />
 							)}
 						</div>
 					</ScrollArea.Viewport>
