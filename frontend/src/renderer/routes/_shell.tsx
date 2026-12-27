@@ -1272,7 +1272,7 @@ function ShellLayout() {
 	);
 	const openRemoteProjectOrchestrator = useCallback(async (hostId: string, projectId: string) => {
 		const isProject = (item: WorkspaceSummary) => item.hostId === hostId && item.id === projectId;
-		const listed = savedRowState("project", projectId, hostId) === undefined ? remoteWorkspaces.find(isProject) : undefined;
+		const listed = !sidebarListsRef.current.savedShown && savedRowState("project", projectId, hostId) === undefined ? remoteWorkspaces.find(isProject) : undefined;
 		const workspace = listed ?? sidebarListsRef.current.remoteWorkspaces.find(isProject);
 		if (!workspace) return;
 		// A saved row opens a page, which waits for the machine; it never starts an orchestrator.

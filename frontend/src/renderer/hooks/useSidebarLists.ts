@@ -186,5 +186,5 @@ export function useSidebarLists(input: SidebarInput) {
 		return found;
 	}, [cloudError, hosts, shown, states]);
 
-	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, saved: saved !== undefined, notices };
+	return { ...lists, remoteHosts: hosts, loading: !shown && !saved, saved: saved !== undefined, savedShown: !shown && saved !== undefined, notices };
 }

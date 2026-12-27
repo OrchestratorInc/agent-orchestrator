@@ -760,7 +760,10 @@ describe("shell workspace startup", () => {
 		expect(shellMocks.remoteDelete).toHaveBeenCalledWith(expect.anything(), { params: { path: { id: "kept" } } });
 	});
 
-	it("opens a saved row's own orchestrator while its machine's sessions are still unread, and starts none", async () => {
+	it.each([
+		["its machine's sessions are still unread", []],
+		["the saved list still shows because another machine has not answered", ["box-a"]],
+	])("opens a saved row's own orchestrator, and starts none, while %s", async (_when, loadedSessionHostIds) => {
 		useUiStore.setState({ developerMode: true, remoteHosts: true });
 		shellMocks.state.cloudSessionStatus = "authenticated";
 		const project = (sessions: unknown[]) => ({ hostId: "box-a", id: "infra", name: "Infra", path: "/infra", sessions }) as unknown as WorkspaceSummary;
@@ -768,15 +771,15 @@ describe("shell workspace startup", () => {
 			workspaces: [], remoteWorkspaces: [project([{ id: "infra-orch", kind: "orchestrator", status: "working", hostId: "box-a" }])],
 			hosts: [{ hostId: "box-a", label: "Box A", url: "https://box-a.test" }],
 		});
-		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connected" }], listed: true, settled: true, refresh: async () => undefined };
+		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connected" }, { hostId: "box-b", status: "connecting" }], listed: true, settled: true, refresh: async () => undefined };
 		shellMocks.state.remoteLoadedProjectHostIds = ["box-a"];
-		shellMocks.state.remoteLoadedSessionHostIds = [];
+		shellMocks.state.remoteLoadedSessionHostIds = loadedSessionHostIds;
 		shellMocks.state.remoteWorkspaces = [project([])];
 		await renderShell();
 		act(() => shellMocks.state.openRemoteOrchestrator?.("box-a", "infra"));
 		expect(shellMocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { hostId: "box-a", projectId: "infra", sessionId: "infra-orch" } }));
 		localStorage.clear();
-		Object.assign(shellMocks.state, { remoteWorkspaces: [], remoteLoadedProjectHostIds: [], remoteHostsState: { hosts: [], listed: false, settled: true, refresh: async () => undefined } });
+		Object.assign(shellMocks.state, { remoteWorkspaces: [], remoteLoadedProjectHostIds: [], remoteLoadedSessionHostIds: [], remoteHostsState: { hosts: [], listed: false, settled: true, refresh: async () => undefined } });
 	});
 
 	it("resyncs Developer Mode when an attached daemon restarts on the same port", async () => {
