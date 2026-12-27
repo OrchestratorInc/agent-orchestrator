@@ -747,7 +747,7 @@ export function NewOrchestratorRepos({ draft, onDraft, name, look, creating, mad
 				<div className="mt-3">{sources.element}</div>
 			) : (
 				<>
-					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col">
+					<div role="group" aria-label={t("bots.setup.reposQuestion")} className="mt-3 flex flex-col first:mt-0">
 						<div className={cn(long && !adding ? "grid grid-cols-2" : "flex flex-col", "mb-1")}>
 							{adds}
 						</div>
