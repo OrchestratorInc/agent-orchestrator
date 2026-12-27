@@ -47,10 +47,6 @@ export function branchId(branch: FilesBranch): string {
 	return `branch:${branch.name}`;
 }
 
-export function sameBranch(a: FilesBranch, b: FilesBranch): boolean {
-	return branchId(a) === branchId(b);
-}
-
 /** The branch as the trigger names it. `checkedOutName` is the worktree's branch, when known. */
 export function branchLabel(branch: FilesBranch, checkedOutName?: string): string {
 	if (branch.kind === "pull_request") return `PR #${branch.number}`;

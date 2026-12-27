@@ -289,6 +289,12 @@ WHERE parent_branch_id IS NULL
         )
   );
 
+-- name: ReplaceConversationBranchProvider :exec
+UPDATE conversation_branches
+SET provider_conversation_id = sqlc.arg(provider_conversation_id)
+WHERE conversation_branches.provider_conversation_id = sqlc.arg(expected_provider_conversation_id)
+  AND conversation_id IN (SELECT c.id FROM conversations AS c WHERE c.current_session_id = sqlc.arg(session_id));
+
 -- name: InsertConversationBranch :exec
 INSERT INTO conversation_branches (
     id, conversation_id, session_id, provider_conversation_id,
@@ -796,6 +802,11 @@ WHERE id = ? AND state IN ('queued', 'running');
 UPDATE conversation_turns
 SET state = 'running', started_at = COALESCE(started_at, ?)
 WHERE id = ? AND state IN ('queued', 'running');
+
+-- name: SetConversationTurnDispatchedSettings :exec
+UPDATE conversation_turns
+SET model = ?, reasoning_effort = ?
+WHERE id = ? AND conversation_id = ?;
 
 -- name: SettleConversationTurn :exec
 UPDATE conversation_turns
@@ -1445,6 +1456,10 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id,
+       conversation_messages.authored_by_user,
        conversation_turns.provider_switch_json
 FROM conversation_turns
 JOIN conversation_messages
@@ -1549,6 +1564,9 @@ SELECT conversation_turns.id,
        conversation_messages.sender_session_id,
        conversation_messages.sender_project_id,
        conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id,
        conversation_turns.provider_switch_json,
        conversation_messages.authored_by_user
 FROM conversation_turns
@@ -1567,6 +1585,34 @@ SET provider_switch_json = sqlc.arg(provider_switch_json)
 WHERE id = sqlc.arg(id)
   AND conversation_id = sqlc.arg(conversation_id)
   AND state = 'queued';
+
+-- name: SetQueuedComposerSwitch :execrows
+UPDATE conversation_turns
+SET provider_switch_json = sqlc.arg(provider_switch_json)
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND state = 'queued' AND promotion_started_at IS NULL
+  AND CASE WHEN json_valid(provider_switch_json)
+           THEN coalesce(json_extract(provider_switch_json, '$.resetContext'), 0) = 0
+           ELSE provider_switch_json = '' END
+  AND EXISTS (
+      SELECT 1 FROM conversation_messages m
+      WHERE m.turn_id = conversation_turns.id AND m.role = 'user' AND m.origin = 'human'
+  );
+
+-- name: ReleaseQueuedComposerSwitch :exec
+UPDATE conversation_turns
+SET provider_switch_json = ''
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.provider_switch_json = sqlc.arg(provider_switch_json)
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS boundary
+      WHERE boundary.conversation_id = conversation_turns.conversation_id
+        AND boundary.state = 'queued'
+        AND boundary.provider_switch_json <> ''
+        AND boundary.provider_switch_json <> sqlc.arg(provider_switch_json)
+        AND (boundary.requested_at, boundary.rowid) < (conversation_turns.requested_at, conversation_turns.rowid)
+  );
 
 -- Claim one selected queue item before contacting the provider. execrows is the
 -- compare-and-set result: zero means the turn is absent, settled, or already being
@@ -1588,7 +1634,10 @@ SELECT conversation_turns.id,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
-       conversation_messages.sender_display_name
+       conversation_messages.sender_display_name,
+       conversation_messages.sender_host_id,
+       conversation_messages.sender_host_session_id,
+       conversation_messages.sender_host_project_id
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -1662,14 +1711,22 @@ UPDATE conversation_turns
 SET provider_input_text = ?
 WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_text = '';
 
--- Stopping the agent stops the queue with it: a brake that starts new work
--- instead of ending it would be the wrong shape for the button the user pressed.
--- The cutoff is the moment the user pressed stop, so a message typed after that
--- is still delivered rather than swept up by a cancellation it predates.
 -- name: CancelQueuedConversationTurns :exec
 UPDATE conversation_turns
 SET state = 'interrupted', completed_at = ?
-WHERE conversation_id = ? AND state = 'queued' AND requested_at <= ?;
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued'
+  AND conversation_turns.requested_at <= sqlc.arg(requested_at)
+  AND NOT EXISTS (
+      SELECT 1 FROM conversation_turns AS handoff
+      WHERE CAST(sqlc.arg(current_harness) AS TEXT) <> ''
+        AND handoff.conversation_id = conversation_turns.conversation_id
+        AND handoff.state = 'queued'
+        AND (handoff.requested_at, handoff.rowid) <= (conversation_turns.requested_at, conversation_turns.rowid)
+        AND CASE WHEN json_valid(handoff.provider_switch_json)
+                 THEN json_extract(handoff.provider_switch_json, '$.targetHarness') <> CAST(sqlc.arg(current_harness) AS TEXT)
+            END
+  );
 
 -- name: DropQueuedConversationTurns :execrows
 UPDATE conversation_turns
@@ -1770,8 +1827,9 @@ INSERT INTO conversation_messages (
     id, conversation_id, turn_id, sequence, revision, role, origin,
     text, streaming, provider_item_id, client_message_id, client_payload_hash,
     delivery_content_json, continuation, authored_by_user, sender_session_id, sender_project_id, sender_display_name,
+    sender_host_id, sender_host_session_id, sender_host_project_id,
     created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: IncrementUsageMessageSummary :exec
 -- Adds one human message: a direct Chat message (pending_count), a steer, or
@@ -2350,7 +2408,7 @@ JOIN conversation_messages
     AND conversation_messages.role = 'user'
 WHERE conversation_turns.id = sqlc.arg(id)
   AND conversation_turns.conversation_id = sqlc.arg(conversation_id)
-  AND conversation_turns.state = 'failed'
+  AND conversation_turns.state = sqlc.arg(state)
 LIMIT 1;
 
 -- Content blocks for every message absorbed by a failed provider turn.
@@ -2742,6 +2800,133 @@ WHERE message.turn_id = sqlc.arg(turn_id)
   ), 0)
 ORDER BY message.sequence ASC;
 
+-- Where the user's own message first joined a turn while it ran; 0 when none did.
+-- name: SelectTurnFirstUserSteerSequence :one
+SELECT CAST(COALESCE(MIN(sequence), 0) AS INTEGER) FROM conversation_activities
+WHERE turn_id = sqlc.arg(turn_id)
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+
+-- Where the user's own latest message joined a turn while it ran; 0 when none did.
+-- name: SelectTurnLastUserSteerSequence :one
+SELECT CAST(COALESCE(MAX(sequence), 0) AS INTEGER) FROM conversation_activities
+WHERE turn_id = sqlc.arg(turn_id)
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''));
+
+-- A turn's tool calls, leaving out work it put in the background.
+-- name: SelectTurnToolTimes :many
+SELECT id, status, created_at, updated_at FROM conversation_activities
+WHERE turn_id = sqlc.arg(turn_id)
+  AND kind IN ('command', 'file_change', 'mcp_tool')
+  AND CASE WHEN json_valid(detail_json) THEN COALESCE(json_extract(detail_json, '$.background'), 0) ELSE 0 END = 0
+ORDER BY sequence;
+
+-- name: TurnAsksUser :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM conversation_activities
+    WHERE turn_id = sqlc.arg(turn_id) AND kind IN ('approval', 'user_input') AND status IN ('pending', 'running')
+) AS INTEGER);
+
+-- name: SelectTurnReplyTimes :many
+SELECT streaming, created_at, updated_at FROM conversation_messages
+WHERE turn_id = sqlc.arg(turn_id) AND role = 'assistant' AND text <> ''
+ORDER BY sequence;
+
+-- The user's messages that joined a turn; held marks one the turn was stopped for before the agent took it.
+-- name: SelectTurnUserSteers :many
+SELECT id, created_at,
+       CAST(COALESCE(json_extract(detail_json, '$.sentAt'), '') AS TEXT) AS sent_at,
+       CAST(COALESCE(json_extract(detail_json, '$.taken'), 0) AS INTEGER) AS taken,
+       CAST(COALESCE(json_extract(detail_json, '$.sourceTurnId'), '') AS TEXT) AS source_turn_id,
+       CAST(COALESCE(json_extract(detail_json, '$.held'), 0) AS INTEGER) AS held
+FROM conversation_activities
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND turn_id = sqlc.arg(turn_id)
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND (json_extract(detail_json, '$.authoredByUser') = 1
+       OR (json_extract(detail_json, '$.origin') = 'human'
+           AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+ORDER BY sequence;
+
+-- name: MarkConversationSteerHeld :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.held', 1),
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- name: ReleaseHeldConversationSteers :exec
+UPDATE conversation_activities
+SET detail_json = json_remove(detail_json, '$.held'),
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND turn_id = sqlc.arg(turn_id)
+  AND kind = 'system'
+  AND json_extract(detail_json, '$.event') = 'steer'
+  AND json_extract(detail_json, '$.held') = 1;
+
+-- Unlinked as well as cancelled, so its source can be sent again later.
+-- name: DropQueuedConversationRetry :exec
+UPDATE conversation_turns
+SET state = 'cancelled', completed_at = sqlc.arg(completed_at), retry_of_turn_id = NULL
+WHERE conversation_id = sqlc.arg(conversation_id)
+  AND retry_of_turn_id = sqlc.arg(retry_of_turn_id)
+  AND state = 'queued'
+  AND promotion_started_at IS NULL;
+
+-- The turn a queued message was steered into, and the row that shows it there.
+-- name: SelectPromotedTurnSteer :one
+SELECT steer.id, turn.provider_turn_id
+FROM conversation_activities AS steer
+JOIN conversation_turns AS turn ON turn.id = steer.turn_id
+WHERE steer.conversation_id = sqlc.arg(conversation_id)
+  AND steer.kind = 'system'
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND json_extract(steer.detail_json, '$.sourceTurnId') = CAST(sqlc.arg(source_turn_id) AS TEXT)
+ORDER BY steer.sequence DESC
+LIMIT 1;
+
+-- name: RequeuePromotedConversationTurn :execrows
+UPDATE conversation_turns
+SET state = 'queued', completed_at = NULL, promoted_to_turn_id = NULL
+WHERE id = sqlc.arg(id)
+  AND conversation_id = sqlc.arg(conversation_id)
+  AND state = 'completed'
+  AND promoted_to_turn_id = sqlc.arg(turn_id);
+
+-- Turns that ended or died without taking a held message of the user's. A
+-- completed turn did take it.
+-- name: ListTurnsWithHeldSteers :many
+SELECT DISTINCT turn.id, turn.conversation_id
+FROM conversation_turns AS turn
+JOIN conversation_activities AS steer ON steer.turn_id = turn.id
+WHERE turn.handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND turn.state <> 'completed'
+  AND steer.kind = 'system'
+  AND json_extract(steer.detail_json, '$.event') = 'steer'
+  AND json_extract(steer.detail_json, '$.held') = 1;
+
+-- name: MarkConversationSteerReturned :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.event', 'steer_returned'),
+    revision = revision + 1,
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
+
+-- name: SelectTurnAssistantTextsAfter :many
+SELECT text FROM conversation_messages
+WHERE turn_id = sqlc.arg(turn_id) AND role = 'assistant' AND text != '' AND sequence > sqlc.arg(after_sequence)
+ORDER BY sequence;
+
 -- The message that started a turn: its first user message, and whether it is
 -- the conversation's first user message (a spawned session's task).
 -- name: SelectTurnLeadUserMessage :one
@@ -2763,3 +2948,11 @@ SELECT text FROM conversation_messages
 WHERE conversation_id = ? AND turn_id = ? AND role = 'assistant'
 ORDER BY sequence DESC
 LIMIT 1;
+
+-- name: GetSwitchContinueOutcome :one
+SELECT result_json FROM switch_continue_outcomes
+WHERE conversation_id = ? AND idempotency_key = ?;
+
+-- name: SaveSwitchContinueOutcome :exec
+INSERT INTO switch_continue_outcomes (conversation_id, idempotency_key, result_json)
+VALUES (?, ?, ?);

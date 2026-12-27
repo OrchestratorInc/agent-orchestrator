@@ -1,6 +1,7 @@
 import { Search } from "@/components/app-icons";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { normalizeModelSearch } from "../../lib/model-search";
 import { cn } from "../../lib/utils";
 
 const INITIAL_VISIBLE_COUNT = 100;
@@ -72,16 +73,16 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 	const [search, setSearch] = useState("");
 	const showSearch = searchable ?? models.length >= 10;
 	const query = showSearch ? search.trim() : "";
-	const normalizedQuery = query.toLocaleLowerCase();
+	const normalizedQuery = normalizeModelSearch(query);
 	// A query or large catalog can contain hundreds of rows (e.g. OpenCode has 500+ models);
 	// rendering them all at once freezes the menu on open. Window initial render and append on scroll.
-	const lowered = useMemo(() => models.map((model) => model.label.toLocaleLowerCase()), [models]);
+	const searchableLabels = useMemo(() => models.map((model) => normalizeModelSearch(model.label)), [models]);
 	const allMatches = useMemo(() => {
 		if (!normalizedQuery) return browse ?? models;
-		const found = models.filter((_, index) => lowered[index].includes(normalizedQuery));
+		const found = models.filter((_, index) => searchableLabels[index].includes(normalizedQuery));
 		if (!leads) return found;
 		return [...found.filter((model) => leads(model, normalizedQuery)), ...found.filter((model) => !leads(model, normalizedQuery))];
-	}, [browse, models, lowered, normalizedQuery, leads]);
+	}, [browse, models, searchableLabels, normalizedQuery, leads]);
 
 	const initialLimit = useMemo(() => {
 		if (normalizedQuery) return MAX_SEARCH_RESULTS;

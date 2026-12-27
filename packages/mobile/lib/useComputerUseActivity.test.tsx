@@ -13,8 +13,8 @@ const turn = { id: "turn-1", state: "running" as const, requestedAt: "2026-12-17
 const earlier = { id: "earlier", tool: "click", at: "2026-12-17T11:00:00Z", ok: true, screenshots: [] };
 const step = { id: "step", tool: "click", at: "2026-12-17T12:01:10Z", ok: true, screenshots: [] };
 let refresh = () => {};
-function Probe({ visible = true, running = true, server = config, current = turn }: { visible?: boolean; running?: boolean; server?: typeof config; current?: typeof turn | Omit<typeof turn, "startedAt"> }) {
-	const activity = useComputerUseActivity(server, "worker", visible, running ? current : undefined);
+function Probe({ visible = true, running = true, server = config, current = turn, agent }: { visible?: boolean; running?: boolean; server?: typeof config; current?: typeof turn | Omit<typeof turn, "startedAt">; agent?: string }) {
+	const activity = useComputerUseActivity(server, "worker", visible, running ? current : undefined, agent);
 	refresh = activity.refresh;
 	return `${activity.hasSteps ? "menu" : "-"} ${activity.active ? "pill" : "-"}`;
 }
@@ -67,6 +67,17 @@ it("reads on refresh while the menu sheet holds the chat's focus", async () => {
 	});
 	expect(read).toHaveBeenCalledTimes(2);
 	expect(shown()).toBe("menu pill");
+});
+
+it("reads a terminal again when the agent's activity changes, without leaving the screen", async () => {
+	await act(async () => { renderer = create(<Probe running={false} agent="active" />); });
+	expect(shown()).toBe("- -");
+	await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60_000); });
+	expect(read).toHaveBeenCalledTimes(1);
+	read.mockResolvedValue([step]);
+	await act(async () => renderer.update(<Probe running={false} agent="waiting_input" />));
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(shown()).toBe("menu -");
 });
 
 it("skips hidden chats", async () => {

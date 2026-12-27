@@ -28,6 +28,7 @@ import { CupertinoChevron } from "../cupertinoChevron";
 import { BAR_SEAM, Frost, type FrostStop } from "../frost";
 import { HEADER_PILL_SIZE, HeaderPillButton } from "../headerPill";
 import { OrchestratorSquare, projectMonogram } from "../orchestrator-strip";
+import { useOrchestratorNames } from "../orchestrator/useOrchestratorPresentation";
 import { MAX_SPAWN_ATTACHMENTS, photoPickerAttachment, type PickedSpawnAttachment } from "../spawn-attachments";
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
@@ -197,16 +198,20 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 		if (!heldWorkers.current && workers.length) heldWorkers.current = list.flatMap((section) => section.data.map(hostedSessionKey));
 		return list.map((section) => ({ ...section, data: holdOrder(section.data, hostedSessionKey, heldWorkers.current ?? []) }));
 	}, [workers, query, projectNameFor, t]);
+	const nameOf = useOrchestratorNames();
 	const squares = useMemo(() => {
 		const needle = query.trim().toLocaleLowerCase();
-		return needle ? orchestrators.filter((row) => row.project.name.toLocaleLowerCase().includes(needle)) : orchestrators;
-	}, [orchestrators, query]);
+		return needle ? orchestrators.filter((row) => [row.project.name, nameOf(row.project)].some((name) => name.toLocaleLowerCase().includes(needle))) : orchestrators;
+	}, [nameOf, orchestrators, query]);
 	const pictures = useProjectAvatars(useMemo(() => squares.map((row) => row.project), [squares]), THUMB * 3);
 	const twinNames = useMemo(() => {
 		const counts = new Map<string, number>();
-		for (const row of orchestrators) counts.set(row.project.name, (counts.get(row.project.name) ?? 0) + 1);
+		for (const row of orchestrators) {
+			const name = nameOf(row.project);
+			counts.set(name, (counts.get(name) ?? 0) + 1);
+		}
 		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
-	}, [orchestrators]);
+	}, [nameOf, orchestrators]);
 
 	// ---- picking: the row's place on screen is where the header starts ----
 	const startCompose = useCallback((target: ShareTarget, key: string) => {
@@ -432,7 +437,7 @@ export function ShareSheet({ share, workers, orchestrators, projectNameFor, show
 								const key = hostedProjectKey(row.project);
 								const sessionId = row.link?.id ?? "";
 								const selected = picked?.kind === "orchestrator" && picked.sessionId === sessionId && picked.hostId === row.project.hostId;
-								const machine = twinNames.has(row.project.name) ? row.project.hostName : undefined;
+								const machine = twinNames.has(nameOf(row.project)) ? row.project.hostName : undefined;
 								return (
 									<View key={key} ref={(view) => { if (view) rowRefs.current.set(`o:${key}`, view); else rowRefs.current.delete(`o:${key}`); }} collapsable={false}>
 										<OrchestratorSquare

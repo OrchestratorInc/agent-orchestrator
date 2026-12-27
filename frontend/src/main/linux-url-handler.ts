@@ -56,14 +56,17 @@ export function isLinuxAppImage(platform: NodeJS.Platform = process.platform, is
 // No Exec line holds a control character, and GLib checks the program exists before it
 // un-escapes %%, so it ignores an entry whose path has a %.
 const UNSAFE_EXEC_PATH = /[\u0000-\u001f\u007f%]/;
+const NEEDS_EXEC_QUOTES = /[ \t\n"'`\\$<>~|&;*?#()%]/;
 
 /**
  * Exec= quoting per the Desktop Entry spec, in its two layers: the quoting
  * rule escapes " ` $ \ inside the double quotes, then the string rule escapes
  * every backslash again (so a literal $ is \\$ and a backslash is \\\\).
  * Matches `ao start`'s desktopExecPath.
+ * Quotes only a path that needs them: xdg-open on Hyprland reads them as part of the file name.
  */
 export function desktopExecPath(appPath: string): string {
+	if (!NEEDS_EXEC_QUOTES.test(appPath)) return appPath;
 	const quoted = appPath.replace(/[\\"`$]/g, (c) => `\\${c}`);
 	const stringEscaped = quoted.replace(/\\/g, "\\\\");
 	return `"${stringEscaped.replace(/%/g, "%%")}"`;
@@ -72,6 +75,8 @@ export function desktopExecPath(appPath: string): string {
 /** Reverses desktopExecPath for an Exec line this module wrote; null for anything else. */
 export function execPathFromEntry(entry: string): string | null {
 	const line = entry.split("\n").find((l) => l.startsWith("Exec="));
+	const plain = line?.match(/^Exec=(\/[^ ]*) %u$/);
+	if (plain) return plain[1];
 	const match = line?.match(/^Exec="(.*)" %u$/);
 	if (!match) return null;
 	const unstrung = match[1].replace(/%%/g, "%").replace(/\\\\/g, "\\");
@@ -118,7 +123,7 @@ function isMissingCommand(error: unknown): boolean {
 }
 
 /**
- * An AppImage writes the entry when it is missing or names another path, and
+ * An AppImage writes the entry when it is missing or different, and
  * makes it the default for each scheme. Any other build (deb/rpm) keeps the
  * package's own registration and only removes an entry of ours whose
  * executable is gone (a deleted AppImage, an uninstalled package). Never throws.

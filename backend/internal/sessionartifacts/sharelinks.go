@@ -35,6 +35,9 @@ type ShareRecord struct {
 	URL         string            `json:"url,omitempty"`
 	Access      string            `json:"access,omitempty"`
 	PageFiles   map[string]string `json:"pageFiles,omitempty"`
+	// An HTML page's own SHA-256 when published, and its uploaded copy's: they differ when it was rewritten to load copied libraries.
+	PageSHA256     string `json:"pageSha256,omitempty"`
+	UploadedSHA256 string `json:"uploadedSha256,omitempty"`
 }
 
 type shareRecordFields ShareRecord
@@ -56,7 +59,7 @@ func (r *ShareRecord) UnmarshalJSON(data []byte) error {
 
 // MarshalJSON writes a record holding only its link ID as that ID, as the desktop does.
 func (r ShareRecord) MarshalJSON() ([]byte, error) {
-	if r.Fingerprint == "" && r.URL == "" && r.Access == "" && len(r.PageFiles) == 0 {
+	if r.Fingerprint == "" && r.URL == "" && r.Access == "" && len(r.PageFiles) == 0 && r.PageSHA256 == "" && r.UploadedSHA256 == "" {
 		return json.Marshal(r.ShareID)
 	}
 	return json.Marshal(shareRecordFields(r))
@@ -162,6 +165,16 @@ func (l *ShareLinks) Records() (map[string]ShareRecord, uint64, error) {
 		return nil, 0, err
 	}
 	return maps.Clone(l.records), l.writes, nil
+}
+
+// SessionRecords is Records for one session's files only.
+func (l *ShareLinks) SessionRecords(id domain.SessionID) (map[string]ShareRecord, uint64, error) {
+	records, generation, err := l.Records()
+	maps.DeleteFunc(records, func(key string, _ ShareRecord) bool {
+		parts, ok := parseRecordKey(key)
+		return !ok || parts[1] != string(id)
+	})
+	return records, generation, err
 }
 
 // Set records that the file at key was published to record's link.

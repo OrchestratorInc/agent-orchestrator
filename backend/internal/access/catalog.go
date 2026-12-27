@@ -105,6 +105,7 @@ var catalog = []Action{
 	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
 
 	onSession("session.delete", LevelManage, http.MethodDelete, ""),
+	onSession("session.share-links", LevelManage, http.MethodGet, "/share-links"),
 	{ID: "session.cleanup", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/sessions/cleanup", Project: ProjectQuery, Key: "project"},
 
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
@@ -125,6 +126,11 @@ var catalog = []Action{
 	onProject("project.move", LevelManage, http.MethodPost, "/move"),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
 	onProject("project.routines", LevelRead, http.MethodGet, "/routines"),
+	{ID: "session-folder.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/session-folders", Project: ProjectQuery, Key: "project"},
+	onProject("session-folder.create", LevelOperate, http.MethodPost, "/session-folders"),
+	onProject("session-folder.assign", LevelOperate, http.MethodPost, "/session-folders/assign"),
+	onProject("session-folder.rename", LevelOperate, http.MethodPatch, "/session-folders/{folderId}"),
+	onProject("session-folder.delete", LevelOperate, http.MethodDelete, "/session-folders/{folderId}"),
 	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
 	onProject("project.identity", LevelManage, http.MethodPatch, "/identity"),
 	onProject("project.orchestrator.ensure-chat", LevelOperate, http.MethodPost, "/orchestrator/ensure-chat"),
@@ -134,6 +140,7 @@ var catalog = []Action{
 	onProject("project.repo.remove", LevelManage, http.MethodDelete, "/repos/{name}"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
 
+	everyProject("pr.merge-access", LevelRead, http.MethodGet, "/api/v1/prs/{id}/merge-access"),
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),
 	everyProject("pr.resolve-comments", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/resolve-comments"),
 

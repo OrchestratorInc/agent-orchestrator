@@ -239,8 +239,12 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err != nil || !session {
 		return err
 	}
-	// Codex's default is full access, and the mode picker shows it as such.
-	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
+	harness := domain.AgentHarness(conversation.Harness)
+	mode := conversation.Settings.ApprovalMode
+	// Codex's default is full access, and agy chats run ACP yolo for auto.
+	fullAccess := string(domain.PortablePermissionMode(harness, domain.PermissionMode(mode))) == fullAccessMode ||
+		(harness == domain.HarnessAgy && domain.PermissionMode(mode) == domain.PermissionModeAuto)
+	if !fullAccess {
 		if mode == "" {
 			mode = "not set"
 		}
@@ -669,22 +673,23 @@ var catalog = []catalogTool{
 			"Pass requestId, so that a retry of this call does not start a second session. " +
 			"The project, agent and model default to this session's project and that project's settings.",
 		props: map[string]any{
-			"prompt":      stringProp("The task, as a complete brief."),
-			"projectId":   stringProp("Project id. Defaults to this session's project."),
-			"kind":        enumProp("Defaults to worker.", "worker", "orchestrator"),
-			"harness":     stringProp("Agent id from capabilities. Defaults to the project's agent for the kind."),
-			"model":       stringProp("Model id from agent_models."),
-			"effort":      stringProp("Reasoning effort, when the agent has one."),
-			"mode":        enumProp("Interface. Defaults to the project's setting.", "chat", "tui"),
-			"branch":      stringProp("Branch name for the session."),
-			"baseBranch":  stringProp("Branch to start from. Defaults to the project's default branch."),
-			"displayName": stringProp("Name shown in the sidebar."),
-			"requestId":   requestIDProp,
+			"prompt":           stringProp("The task, as a complete brief."),
+			"projectId":        stringProp("Project id. Defaults to this session's project."),
+			"kind":             enumProp("Defaults to worker.", "worker", "orchestrator"),
+			"harness":          stringProp("Agent id from capabilities. Defaults to the project's agent for the kind."),
+			"model":            stringProp("Model id from agent_models."),
+			"effort":           stringProp("Reasoning effort, when the agent has one."),
+			"mode":             enumProp("Interface. Defaults to the project's setting.", "chat", "tui"),
+			"branch":           stringProp("Branch name for the session."),
+			"baseBranch":       stringProp("Branch to start from. Defaults to the project's default branch."),
+			"displayName":      stringProp("Name shown in the sidebar."),
+			"browserTemporary": map[string]any{"type": "boolean", "description": "true starts its browser signed out and separate from every other session, for example to test as a second customer. Omit it when the task needs the user's sign-ins."},
+			"requestId":        requestIDProp,
 		},
 		required: []string{"prompt"},
 		call:     callSessionSpawn,
 	},
-	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent. The agent reads it as its next instruction.", true,
+	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent on this machine. The agent reads it as its next instruction. For a session on another of the user's machines, run ao send --host instead.", true,
 		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",

@@ -65,11 +65,16 @@ function useDefaultConnections(offering: UseCloudOfferingResult) {
 	return { connections: own, providers: providers.data };
 }
 
+/** The org's plan ended: its own Coder stays its default, though its sessions can't start there, and it may move to another provider. */
+function keepsEndedDefault({ providers, defaultProvider }: UseCloudOfferingResult): boolean {
+	return defaultProvider !== "" && !providers.includes(defaultProvider);
+}
+
 function DefaultCloudSandboxSectionInner() {
 	const { t } = useTranslation();
 	const offering = useCloudOffering();
 	const { connections } = useDefaultConnections(offering);
-	const sandboxChoice = (offering.offersProviderChoice || connections.length > 0) && Boolean(offering.org?.id);
+	const sandboxChoice = (offering.offersProviderChoice || keepsEndedDefault(offering) || connections.length > 0) && Boolean(offering.org?.id);
 	return (
 		<SettingsSection title={t("settings.cloud")} sectionId="cloudSandbox" grouped>
 			{sandboxChoice ? <DefaultCloudSandboxRowInner /> : null}
@@ -108,10 +113,11 @@ function DefaultCloudSandboxRowInner() {
 	const [error, setError] = useState<string | null>(null);
 	const orgId = offering.org?.id ?? "";
 	if (offering.providers.length === 0 || orgId === "") return null;
-	const choice = offering.offersProviderChoice || own.connections.length > 0;
+	const providers = keepsEndedDefault(offering) ? [offering.defaultProvider, ...offering.providers] : offering.providers;
+	const choice = offering.offersProviderChoice || keepsEndedDefault(offering) || own.connections.length > 0;
 
 	const options: SettingsOption<string>[] = [
-		...offering.providers.map((provider) => ({
+		...providers.map((provider) => ({
 			value: provider,
 			label: t(`createProject.sandboxProvider.${provider}`, { defaultValue: provider }),
 		})),

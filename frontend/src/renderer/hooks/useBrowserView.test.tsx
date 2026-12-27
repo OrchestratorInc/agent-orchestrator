@@ -47,6 +47,8 @@ function setupBridge() {
 	const annotationStateListeners = new Set<AnnotationStateListener>();
 	const bridge = {
 		nativeCompositionEnabled: false,
+		setNewTabsInCloud: vi.fn(),
+		onNewTab: vi.fn(() => () => undefined),
 		stateFor(viewId: string): BrowserNavState {
 			return {
 				viewId,
@@ -2032,7 +2034,32 @@ describe("useBrowserView", () => {
 				expect(browser.navigate).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: "localhost:3001" });
 			});
 
-			it("opens it here and says so while the sandbox's browser is not up", async () => {
+			it("opens a new tab in the sandbox's browser, starting it, and never on this computer", async () => {
+				const browser = setupBridge();
+				const lookup = vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockImplementation(async (_base, _org, _session, start) => (start ? agentUrl : ""));
+				browser.getTabs.mockResolvedValue({ viewId: cloudViewId, activeTabId: "", tabs: [] });
+				const { result } = renderHook(() => useBrowserView(cloud));
+				await waitFor(() => expect(result.current.viewId).toBe(cloudViewId));
+				await act(async () => expect(await result.current.openTab()).toBe(true));
+				expect(lookup).toHaveBeenLastCalledWith("https://cp.example", "org-1", "ses-1", true);
+				expect(browser.openTab.mock.calls).toEqual([[{ viewId: cloudViewId, url: agentUrl, show: true }]]);
+				await act(() => result.current.navigateFromAddress!("https://example.com/"));
+				expect(browser.openTab).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: agentUrl, show: true, address: "https://example.com/" });
+				expect(browser.navigate).not.toHaveBeenCalled();
+			});
+
+			it("opens nothing here while the Cloud connection is not ready", async () => {
+				const browser = setupBridge();
+				browser.getTabs.mockResolvedValue({ viewId: cloudViewId, activeTabId: "", tabs: [] });
+				const { result } = renderHook(() => useBrowserView({ sessionId: "ses-1", isCloudSession: true, active: true, poppedOut: false }));
+				await waitFor(() => expect(result.current.viewId).toBe(cloudViewId));
+				await act(async () => expect(await result.current.openTab()).toBe(false));
+				await act(() => result.current.navigateFromAddress!("https://example.com/"));
+				expect(browser.openTab).not.toHaveBeenCalled();
+				expect(browser.navigate).not.toHaveBeenCalled();
+			});
+
+			it("opens nothing here while the sandbox's browser is unavailable", async () => {
 				const browser = setupBridge();
 				vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("");
 				browser.getTabs.mockResolvedValue({ viewId: cloudViewId, activeTabId: "t1", tabs: [{ id: "t1", url: "", title: "", active: true }] });
@@ -2040,13 +2067,15 @@ describe("useBrowserView", () => {
 				await waitFor(() => expect(result.current.viewId).toBe(cloudViewId));
 				await act(() => result.current.navigateFromAddress!("http://localhost:3001/"));
 				expect(browser.selectTab).not.toHaveBeenCalled();
-				expect(browser.navigate).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: "http://localhost:3001/" });
-				expect(result.current.tabNotice).toBe("Opened on this computer");
+				await act(async () => expect(await result.current.openTab()).toBe(false));
+				expect(browser.navigate).not.toHaveBeenCalled();
+				expect(browser.openTab).not.toHaveBeenCalled();
 			});
 
 			it("leaves other addresses, and a local session's localhost, in the tab the person is on", async () => {
 				const browser = setupBridge();
 				vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("");
+				browser.getTabs.mockResolvedValue({ viewId: cloudViewId, activeTabId: "t1", tabs: [{ id: "t1", url: "https://docs.example/", title: "Docs", active: true }] });
 				const { result } = renderHook(() => useBrowserView(cloud));
 				await waitFor(() => expect(result.current.viewId).toBe(cloudViewId));
 				await act(() => result.current.navigateFromAddress!("https://example.com/"));

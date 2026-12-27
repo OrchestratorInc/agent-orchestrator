@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/review/terminal"
 )
 
 var (
@@ -47,7 +48,6 @@ type Target string
 
 // The exhaustive set of installable targets. No other value is ever accepted.
 const (
-	TargetTmux            Target = "tmux"
 	TargetGH              Target = "gh"
 	TargetClaude          Target = "claude"
 	TargetClaudeCode      Target = "claude-code"
@@ -94,6 +94,8 @@ const (
 	TargetStakpak         Target = "stakpak"
 	TargetOpenInterpreter Target = "open-interpreter"
 	TargetTau             Target = "tau"
+	TargetPerplexity      Target = "perplexity"
+	TargetFreebuff        Target = "freebuff"
 	// TargetCloudflared is the optional connector that makes a paired phone
 	// reachable from outside the local network.
 	TargetCloudflared Target = "cloudflared"
@@ -110,7 +112,7 @@ var agentTargets = []Target{
 	TargetContinue, TargetDevin, TargetKiro, TargetKilocode, TargetVibe,
 	TargetMuse, TargetAgy, TargetAutohand, TargetKimchi, TargetPrimeAgent,
 	TargetOMP, TargetFX, TargetUnreal, TargetCodewhale, TargetMiMoCode, TargetMiniMaxCode, TargetDeepSeek, TargetOpenHands,
-	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau,
+	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau, TargetPerplexity, TargetFreebuff,
 }
 
 var agentTargetSet = func() map[Target]bool {
@@ -124,7 +126,7 @@ var agentTargetSet = func() map[Target]bool {
 // systemTargetSet is the stable contract of the legacy /system/install route.
 // Agent-only targets use /agents/{agent}/install instead.
 var systemTargetSet = map[Target]bool{
-	TargetTmux: true, TargetGH: true, TargetClaude: true, TargetCloudflared: true,
+	TargetGH: true, TargetClaude: true, TargetCloudflared: true,
 	TargetCuaDriver: true, TargetCodex: true, TargetOpencode: true, TargetOpencodeV2: true, TargetCopilot: true,
 }
 
@@ -157,7 +159,7 @@ func Valid(target Target) bool {
 //
 // This is the package's answer to "how is this installed here?" Keeping one
 // resolver lets the daemon expose a plan preview and lets the bootstrap CLI
-// print the same manual tmux remedy without either caller executing arbitrary
+// print the same manual remedy without either caller executing arbitrary
 // input. The caller supplies the PATH lookup boundary explicitly.
 func Resolve(goos string, lookPath func(string) (string, error), target Target) Plan {
 	if !Valid(target) {
@@ -182,7 +184,7 @@ func (f executableFinderFunc) LookPath(file string) (string, error) { return f(f
 // should test len(Command).
 type Plan struct {
 	Target  Target
-	Command []string // argv, e.g. ["brew", "install", "tmux"]
+	Command []string // argv, e.g. ["brew", "install", "gh"]
 	// Prepare runs before Command with the same environment, e.g. refreshing
 	// Homebrew's metadata so `brew upgrade` sees the release AO announced. A
 	// failed step is noted in the output; Command still runs and post-update
@@ -353,17 +355,17 @@ var homebrewFormulaBuiltLine = regexp.MustCompile(`The formula built, but you ma
 
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
-	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
+	Target              Target    `json:"target" enum:"gh,claude,claude-code,codex,cursor,opencode,opencode-v2,aider,copilot,grok,kimi,pi,amp,auggie,droid,crush,cline,goose,qwen,gemini,continue,devin,kiro,kilocode,vibe,muse,agy,autohand,kimchi,prime-agent,omp,fx,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau,perplexity,freebuff,cloudflared,cua-driver" description:"Fixed install target this job ran (or is running) for."`
 	Status              Status    `json:"status" enum:"idle,running,waiting_for_idle,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job. waiting_for_idle: the update runs once every session using the harness is idle (Windows)."`
 	Method              string    `json:"method,omitempty" description:"Server-owned installation method selected for this harness job."`
-	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install tmux\", for display even before/without output."`
+	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install gh\", for display even before/without output."`
 	ExpectedDestination string    `json:"expectedDestination,omitempty" description:"Expected or adapter-resolved executable destination."`
 	Output              string    `json:"output,omitempty" description:"Combined stdout+stderr from the install command, tail-capped to the last ~4000 bytes. Published while the command runs."`
 	Progress            *Progress `json:"progress,omitempty" description:"While installing, the phase and percentage the installer's output reports. Absent in every other status."`
 	Error               string    `json:"error,omitempty" description:"Set on failure or when the target is unsupported on this machine: the exec error, the Unsupported reason, or a timeout message."`
 	// FailureCause is derived from Error and Output and carries none of
 	// their text, so the desktop may send it as analytics.
-	FailureCause FailureCause `json:"failureCause,omitempty" enum:"timeout,not_found_after_install,verify_failed,node_missing,npm_missing,brew_missing,tool_missing,xcode_tools_missing,disk_full,permission_denied,network,locked,exit_nonzero,other" description:"Set only when status is failed: why, from a closed list read from the error and output."`
+	FailureCause FailureCause `json:"failureCause,omitempty" enum:"timeout,not_found_after_install,verify_failed,version_unreadable,version_unsupported,login_rejected,node_missing,npm_missing,brew_missing,tool_missing,xcode_tools_missing,disk_full,permission_denied,network,locked,exit_nonzero,other" description:"Set only when status is failed: why, from a closed list read from the error and output."`
 	Notice       string       `json:"notice,omitempty" description:"Fixed user-visible consequence to acknowledge before running this install."`
 	// Pointers, not time.Time: omitempty has no effect on a struct, so a bare
 	// time.Time always serializes (as the zero value's "0001-01-01..."
@@ -402,7 +404,8 @@ type Deps struct {
 	Verifier HarnessVerifier
 	Sessions SessionLister
 	// Reviewers, when set, keeps maintenance away from live reviewers too.
-	Reviewers ReviewerLister
+	Reviewers       ReviewerLister
+	ReviewerRuntime terminal.MaintenanceRuntime
 	// DisableUpdateChecks stops update advisories from reaching the network
 	// (AO_HARNESS_UPDATE_CHECKS=off).
 	DisableUpdateChecks bool
@@ -451,6 +454,7 @@ type Service struct {
 	verifier              HarnessVerifier
 	sessions              SessionLister
 	reviewers             ReviewerLister
+	reviewerRuntime       terminal.MaintenanceRuntime
 	// goos selects the platform branch in planFor. Real use is always
 	// runtime.GOOS; tests override it to exercise every OS branch from one
 	// machine, the same seam lookPath provides for PATH probing.
@@ -574,6 +578,7 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 		verifier:                   deps.Verifier,
 		sessions:                   deps.Sessions,
 		reviewers:                  deps.Reviewers,
+		reviewerRuntime:            deps.ReviewerRuntime,
 		updateChecksDisabled:       deps.DisableUpdateChecks,
 		updateWhileRunningDisabled: deps.DisableUpdateWhileRunning,
 		updateWhenIdle:             deps.UpdateWhenIdle,
@@ -862,7 +867,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			// installed copy's prefix and its Node do not apply.
 			plannedPrefix := plan.PackagePrefix
 			if baseline != nil && baseline.path != "" {
-				plan = targetInstalledCopy(s.goos, plan, target, baseline.path)
+				plan = targetInstalledCopy(s.goos, plan, target, baseline.installed)
 			}
 			if target == TargetKimi {
 				binaryPath := ""
@@ -923,7 +928,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		var active *HarnessActiveError
 		switch {
 		case errors.Is(err, errUpdateWhenIdle) && !plan.Unsupported:
-			s.emitHarnessUpdate(target, UpdateWhileRunningIdle, "waiting", 0)
+			s.emitHarnessUpdate(target, UpdateWhileRunningIdle, "waiting", 0, "")
 			// Wait for idle sessions without holding the harness meanwhile.
 			return s.startIdleUpdate(ctx, plan, baseline)
 		case errors.As(err, &active):
@@ -931,7 +936,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			if active.Starting {
 				result = "refused_starting"
 			}
-			s.emitHarnessUpdate(target, active.Level, result, active.Count())
+			s.emitHarnessUpdate(target, active.Level, result, active.Count(), "")
 		}
 		if err != nil {
 			return Job{}, err
@@ -1489,10 +1494,21 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		env = append(env, "HOMEBREW_NO_INSTALL_CLEANUP=1")
 		s.deferHomebrewCleanup(plan.Target, packageWithoutLatest(plan.Package))
 	}
+	if operation == AgentOperationInstall && plan.Target == TargetOpencode && plan.Script != nil && s.officialVersion != nil {
+		version, err := s.officialVersion(ctx, TargetOpencode)
+		if interrupted() {
+			return
+		}
+		if err != nil {
+			s.finishAgentJob(job, StatusFailed, "", fmt.Sprintf("Could not look up the newest OpenCode 1 release, so nothing was installed. Retry install. (%v)", err), "")
+			return
+		}
+		env = append(env, "VERSION="+version)
+	}
 	progress := newProgressTracker(outputWriter)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
-	cleanupFailed := false
+	cleanupFailed, loginRejected := false, false
 	if plan.managed {
 		runErr = s.runManagedInstall(ctx, plan, baseline, env, progress)
 	} else if plan.Script != nil {
@@ -1512,11 +1528,12 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			env = append(env, vendorUpdateEnv[plan.Target]...)
 			env = append(env, grokEnv...)
 		}
+		commandOutput := io.Writer(progress)
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
-				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env}, progress, progress)
+				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env}, commandOutput, commandOutput)
 			}
-			return s.commands.Run(ctx, argv, progress, progress)
+			return s.commands.Run(ctx, argv, commandOutput, commandOutput)
 		}
 		for _, argv := range plan.Prepare {
 			if err := runCommand(ctx, argv); err != nil && ctx.Err() == nil {
@@ -1525,6 +1542,15 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 		if ctx.Err() == nil {
 			runErr = runCommand(ctx, plan.Command)
+		}
+		if runErr != nil && ctx.Err() == nil && operation == AgentOperationUpdate && plan.Target == TargetCursor &&
+			strings.Contains(out.String(), cursorLoginRejected) {
+			_, _ = io.WriteString(out, cursorAnonymousRetry)
+			env = append(env, cursorIgnoreSavedLogin)
+			retryOutput := &markedOutput{dst: progress, marker: cursorLoginRejectedText, maxPending: maxOutputBytes}
+			commandOutput = retryOutput
+			runErr = runCommand(ctx, plan.Command)
+			loginRejected = retryOutput.Confirmed()
 		}
 		// Cleanup undoes what Prepare changed, so it runs even after a timeout
 		// or a failed Command. Each step has its own deadline: one that hangs
@@ -1573,10 +1599,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			strings.Contains(out.String(), "The existing installation was not changed.") {
 			message = fmt.Sprintf("Autohand could not start the downloaded CLI; the existing installation was not changed. Its startup check can time out on a busy machine. Let other updates finish, then retry. (%v)", runErr)
 		}
-		// Cursor's update service accepts anonymous requests but rejects a
-		// stale or revoked saved login, which `cursor-agent status` still
-		// reports as logged in. Without a stored login the update succeeds.
-		if plan.Target == TargetCursor && strings.Contains(out.String(), "[unauthenticated]") {
+		if loginRejected {
 			message = fmt.Sprintf("Cursor's update service rejected the CLI's saved login. Log out of Cursor, update, then log in again. (%v)", runErr)
 		}
 		// winget reports "no package found" for an ID its catalog dropped, and
@@ -1602,6 +1625,17 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	}
 	s.runAgentVerification(s.backgroundContext, job, baseline, updaterReport)
 }
+
+// Cursor's update service accepts anonymous requests but rejects a stale or
+// revoked saved login, which `cursor-agent status` still reports as logged in.
+// The memory store makes one command ignore that login and leaves it saved.
+const (
+	cursorLoginRejected    = "[unauthenticated]"
+	cursorIgnoreSavedLogin = "AGENT_CLI_CREDENTIAL_STORE=memory"
+	cursorAnonymousRetry   = "\nCursor rejected the saved login. Updating without it.\n"
+)
+
+var cursorLoginRejectedText = regexp.MustCompile(regexp.QuoteMeta(cursorLoginRejected))
 
 // wingetNoApplicationsFound is APPINSTALLER_CLI_ERROR_NO_APPLICATIONS_FOUND,
 // winget's exit code for an ID its catalog does not have. Matching the code,
@@ -1766,7 +1800,7 @@ func (s *Service) finishAgentJob(job *Job, status Status, output, errorMessage, 
 		return
 	}
 	if wasUpdate {
-		s.emitHarnessUpdate(target, level, string(status), 0)
+		s.emitHarnessUpdate(target, level, string(status), 0, snapshot.FailureCause)
 	}
 	if status == StatusSucceeded && callback != nil {
 		callback(target)
@@ -1935,8 +1969,6 @@ func (w *markedOutput) Confirmed() bool {
 // probing PATH via s.executables so tests can inject deterministic results.
 func (s *Service) planFor(target Target) Plan {
 	switch target {
-	case TargetTmux:
-		return s.planTmux()
 	case TargetGH:
 		return s.planGH()
 	case TargetClaude:
@@ -1955,22 +1987,6 @@ func (s *Service) planFor(target Target) Plan {
 		return s.planCuaDriver()
 	default:
 		return Plan{Target: target, Unsupported: true, Reason: "unknown install target"}
-	}
-}
-
-func (s *Service) planTmux() Plan {
-	switch s.goos {
-	case "windows":
-		return Plan{
-			Target: TargetTmux, Unsupported: true,
-			Reason: "tmux is not required on Windows; Orchestrator uses the built-in ConPTY terminal runtime instead.",
-		}
-	case "darwin":
-		return s.planBrew(TargetTmux, "tmux")
-	case "linux":
-		return s.planLinuxPackage(TargetTmux, func(string) string { return "tmux" })
-	default:
-		return Plan{Target: TargetTmux, Unsupported: true, Reason: "tmux installation is not supported on this platform."}
 	}
 }
 

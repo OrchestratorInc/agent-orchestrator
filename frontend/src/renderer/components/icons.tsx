@@ -14,32 +14,6 @@ export function BrowserIcon({ strokeWidth, ...props }: SVGProps<SVGSVGElement>) 
 	);
 }
 
-// Codex mark: a rounded terminal tile holding a `<` prompt and a caret bar,
-// drawn monochrome in lucide's 24x24 stroke style so it inherits color/size
-// from the slot it sits in (unlike the full-color brand logo, which carries a
-// white background chip and a gradient that won't theme against our surfaces).
-export function CodexIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
-	return (
-		<svg
-			xmlns="http://www.w3.org/2000/svg"
-			width="24"
-			height="24"
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			strokeWidth="2"
-			strokeLinecap="round"
-			strokeLinejoin="round"
-			className={className}
-			{...props}
-		>
-			<rect x="3" y="3" width="18" height="18" rx="5" />
-			<path d="M10.5 9.5 8 12l2.5 2.5" />
-			<path d="M13.5 14.5H16" />
-		</svg>
-	);
-}
-
 // Orchestrator mark: a parent node curving smoothly into three child nodes,
 // drawn on the shared 20x20 / 1.55 editorial stroke system (see ICONS.md).
 export function OrchestratorIcon({ className, strokeWidth, ...props }: SVGProps<SVGSVGElement>) {

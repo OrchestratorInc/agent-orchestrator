@@ -507,12 +507,20 @@ type fakeLauncher struct {
 	onSpawn          func(LaunchSpec)
 	onRestore        func(LaunchSpec)
 	onNotify         func(string, LaunchSpec)
+	onAlive          func(context.Context) error
 	// reportsActivity opts the fake's harness into the run lifecycle's
 	// first-activity and idle rules.
 	reportsActivity bool
 	// killOnDestroy makes Destroy confirm the kill, as a real process-group
 	// kill does.
 	killOnDestroy bool
+	// policyStale makes PolicyCurrent return false so tests can simulate a live
+	// pane launched before a required launch-time policy change.
+	policyStale bool
+}
+
+func (f *fakeLauncher) PolicyCurrent(context.Context, domain.ReviewerHarness, string, string) bool {
+	return !f.policyStale
 }
 
 func (f *fakeLauncher) ReportsActivity(domain.ReviewerHarness) bool { return f.reportsActivity }
@@ -572,8 +580,13 @@ func (f *fakeLauncher) Notify(_ context.Context, handleID string, spec LaunchSpe
 	}
 	return f.notifyErr
 }
-func (f *fakeLauncher) Alive(_ context.Context, _, _ string) (bool, error) {
+func (f *fakeLauncher) Alive(ctx context.Context, _, _ string) (bool, error) {
 	f.aliveChecked = true
+	if f.onAlive != nil {
+		if err := f.onAlive(ctx); err != nil {
+			return false, err
+		}
+	}
 	return f.alive || f.spawned || f.restored, f.aliveErr
 }
 func (f *fakeLauncher) Reusable(domain.ReviewerHarness) bool {
@@ -2806,6 +2819,249 @@ func TestTriggerRespawnsLivePaneWithoutReviewerAgentSession(t *testing.T) {
 	}
 	if !launcher.spawned || launcher.notified {
 		t.Fatalf("expected spawn when live pane has no native reviewer session id: %+v", launcher)
+	}
+}
+
+func TestTriggerReplacesLivePaneWithOutdatedLaunchPolicy(t *testing.T) {
+	store := &fakeStore{
+		review: &domain.Review{
+			ID:               "rev-1",
+			SessionID:        "mer-1",
+			Harness:          domain.ReviewerAgy,
+			ReviewerHandleID: "review-mer-1",
+			ReviewerLaunchID: "launch-old",
+		},
+		runs: []domain.ReviewRun{{
+			ID:        "run-old",
+			ReviewID:  "rev-1",
+			SessionID: "mer-1",
+			Harness:   domain.ReviewerAgy,
+			LaunchID:  "launch-old",
+			PRURL:     "https://github.com/o/r/pull/1",
+			TargetSHA: "sha0",
+			Status:    domain.ReviewRunRunning,
+		}},
+	}
+	launcher := &fakeLauncher{alive: true, handle: "review-mer-1", policyStale: true}
+	projects := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerAgy}}}}
+	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), projects, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	if !launcher.spawned || launcher.notified {
+		t.Fatalf("stale-policy pane must be replaced via Spawn, not Notify: %+v", launcher)
+	}
+}
+
+func TestReadoptRejectsLivePaneWithOutdatedLaunchPolicy(t *testing.T) {
+	review := domain.Review{
+		ID:               "rev-1",
+		SessionID:        "mer-1",
+		Harness:          domain.ReviewerAgy,
+		ReviewerHandleID: "review-mer-1",
+		ReviewerLaunchID: "launch-old",
+	}
+	run := domain.ReviewRun{
+		ID:        "run-old",
+		ReviewID:  "rev-1",
+		SessionID: "mer-1",
+		Harness:   domain.ReviewerAgy,
+		LaunchID:  "launch-old",
+		Status:    domain.ReviewRunRunning,
+	}
+	launcher := &fakeLauncher{alive: true, handle: "review-mer-1", policyStale: true}
+	eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+	if eng.readoptable(context.Background(), run, review, map[string]reviewerProbe{}) {
+		t.Fatal("stale-policy pane must not be readopted across daemon restart")
+	}
+	launcher.policyStale = false
+	if !eng.readoptable(context.Background(), run, review, map[string]reviewerProbe{}) {
+		t.Fatal("current-policy pane should remain readoptable across daemon restart")
+	}
+}
+
+// staleAgyPaneServingOtherPR is a live Agy pane with an outdated launch policy
+// that is still running a model-a pass on PR 2 while PR 1 needs review.
+func staleAgyPaneServingOtherPR() (*fakeStore, domain.SessionRecord, fakePRs, *fakeLauncher) {
+	store := &fakeStore{
+		review: &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerAgy, ReviewerHandleID: "review-mer-1", ReviewerLaunchID: "launch-old"},
+		runs: []domain.ReviewRun{{
+			ID: "run-pr2", ReviewID: "rev-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/2", TargetSHA: "sha2",
+			Harness: domain.ReviewerAgy, LaunchID: "launch-old", ReviewerModel: "model-a",
+			Status: domain.ReviewRunRunning,
+		}, {
+			ID: "run-pr1-old", ReviewID: "rev-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha0",
+			Harness: domain.ReviewerAgy, LaunchID: "launch-old", ReviewerModel: "model-a",
+			Status: domain.ReviewRunRunning,
+		}},
+	}
+	worker := liveWorker()
+	worker.ReviewerHarness = domain.ReviewerAgy
+	worker.ReviewerConfig = domain.AgentConfig{Model: "model-b"}
+	prs := fakePRs{prs: []domain.PullRequest{
+		{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "sha1"},
+		{URL: "https://github.com/o/r/pull/2", Number: 2, HeadSHA: "sha2"},
+	}}
+	return store, worker, prs, &fakeLauncher{alive: true, handle: "review-mer-1", policyStale: true}
+}
+
+// Replacing an outdated pane kills every pass it serves, not only the ones due
+// in this trigger. A pass on another PR restarts on the replacement, and every
+// pass records the replacement's configured model, not the killed pane's.
+func TestTriggerStaleLaunchPolicyRestartsPassesServedByReplacedPane(t *testing.T) {
+	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	store.review.ReviewerHandleID = "ptyhost-v1:review-mer-1"
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	if !launcher.spawned || launcher.notified {
+		t.Fatalf("stale-policy pane must be replaced via Spawn, not Notify: %+v", launcher)
+	}
+	if launcher.gotSpec.ReplaceTerminalHandleID != "ptyhost-v1:review-mer-1" || launcher.destroyed {
+		t.Fatalf("native pane must be replaced during Spawn only: %+v", launcher)
+	}
+	newLaunch := launcher.gotSpec.LaunchID
+	if newLaunch == "" || newLaunch == "launch-old" {
+		t.Fatalf("replacement launch id = %q", newLaunch)
+	}
+	queued := map[string]string{}
+	for _, task := range launcher.gotSpec.ReviewQueue {
+		queued[task.PRURL] = task.TargetSHA
+	}
+	if len(launcher.gotSpec.ReviewQueue) != 2 || queued[prs.prs[0].URL] != "sha1" || queued[prs.prs[1].URL] != "sha2" {
+		t.Fatalf("replacement queue = %+v, want only the two current heads", launcher.gotSpec.ReviewQueue)
+	}
+	if len(store.runs) != 3 {
+		t.Fatalf("runs = %+v, want the old and new PR 1 passes and the restarted PR 2 pass", store.runs)
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-pr1-old" {
+			if run.Status != domain.ReviewRunSuperseded || run.LaunchID != "launch-old" {
+				t.Fatalf("old PR 1 pass = %s on %q, want superseded on the old launch", run.Status, run.LaunchID)
+			}
+			continue
+		}
+		if run.Status != domain.ReviewRunRunning || run.LaunchID != newLaunch {
+			t.Fatalf("run %s = %s on %q, want running on the replacement %q", run.ID, run.Status, run.LaunchID, newLaunch)
+		}
+		if run.ReviewerModel != "model-b" {
+			t.Fatalf("run %s recorded model %q, want the replacement's model-b", run.ID, run.ReviewerModel)
+		}
+	}
+}
+
+func TestTargetedTriggerSkipsSupersededSiblingDuringPolicyReplacement(t *testing.T) {
+	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	prs.prs[1].HeadSHA = "sha3"
+	engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+	if _, err := engine.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: prs.prs[0].URL}); err != nil {
+		t.Fatalf("Trigger: %v", err)
+	}
+	queue := launcher.gotSpec.ReviewQueue
+	if len(queue) != 1 || queue[0].PRURL != prs.prs[0].URL || queue[0].TargetSHA != "sha1" {
+		t.Fatalf("replacement queue = %+v, want only PR 1's current head", queue)
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-pr2" && (run.Status != domain.ReviewRunSuperseded || run.LaunchID != "launch-old") {
+			t.Fatalf("old PR 2 pass = %s on %q, want superseded on the old launch", run.Status, run.LaunchID)
+		}
+	}
+}
+
+// When the replacement fails to start after Spawn already cleared the stable
+// handle, the restarted pass must not be put back on the dead pane.
+func TestTriggerStaleLaunchPolicySpawnFailureSettlesPassesOnDeadPane(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		paneKilled bool
+		want       domain.ReviewRunStatus
+		wantLaunch string
+	}{
+		{name: "previous pane killed", paneKilled: true, want: domain.ReviewRunFailed},
+		{name: "previous pane alive", paneKilled: false, want: domain.ReviewRunRunning, wantLaunch: "launch-old"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+			launcher.spawnErr = errors.New("spawn failed")
+			if tc.paneKilled {
+				// The real launcher destroys the pane on the handle before
+				// starting the replacement.
+				launcher.onSpawn = func(LaunchSpec) { launcher.alive, launcher.spawned = false, false }
+			}
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+			if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err == nil {
+				t.Fatal("Trigger succeeded, want launch failure")
+			}
+			for _, run := range store.runs {
+				if run.ID != "run-pr2" && run.ID != "run-pr1-old" {
+					continue
+				}
+				if run.Status != tc.want {
+					t.Fatalf("run %s = %s, want %s", run.ID, run.Status, tc.want)
+				}
+				if tc.wantLaunch != "" && run.LaunchID != tc.wantLaunch {
+					t.Fatalf("run %s launch = %q, want %q", run.ID, run.LaunchID, tc.wantLaunch)
+				}
+			}
+		})
+	}
+}
+
+// When the request context is canceled after Spawn already destroyed the old
+// pane, the rollback liveness probe must still run with a live context so the
+// restarted pass fails instead of reverting onto the dead launch.
+func TestTriggerStaleLaunchPolicyCanceledSpawnFailureSettlesPasses(t *testing.T) {
+	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	ctx, cancel := context.WithCancel(context.Background())
+	launcher.spawnErr = context.Canceled
+	launcher.onSpawn = func(LaunchSpec) {
+		launcher.alive, launcher.spawned = false, false
+		cancel()
+	}
+	launcher.onAlive = func(probeCtx context.Context) error {
+		return probeCtx.Err()
+	}
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+	if _, err := trigger(ctx, eng, "mer-1", "", domain.AgentConfig{}); err == nil {
+		t.Fatal("Trigger succeeded, want launch failure")
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-pr2" && run.Status != domain.ReviewRunFailed {
+			t.Fatalf("PR 2 pass = %s, want failed", run.Status)
+		}
+	}
+	if store.review == nil || store.review.ReviewerActivityState != domain.ActivityExited {
+		t.Fatalf("restored review = %+v, want activity exited", store.review)
+	}
+}
+
+// When a DB write fails after Spawn already replaced the stable handle, cleanup
+// destroys the replacement pane and must fail restarted passes rather than
+// reverting them onto the destroyed previous launch.
+func TestTriggerStaleLaunchPolicyPostSpawnFailureSettlesPasses(t *testing.T) {
+	store, worker, prs, launcher := staleAgyPaneServingOtherPR()
+	store.upsertErr = errors.New("upsert failed")
+	store.upsertErrCall = 3
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prs, fakeProjects{}, launcher)
+
+	if _, err := trigger(context.Background(), eng, "mer-1", "", domain.AgentConfig{}); err == nil {
+		t.Fatal("Trigger succeeded, want post-spawn upsert failure")
+	}
+	if !launcher.spawned || !launcher.destroyed || launcher.destroyCalls == 0 {
+		t.Fatalf("expected spawned replacement handle to be destroyed on post-spawn failure: %+v", launcher)
+	}
+	for _, run := range store.runs {
+		if run.ID == "run-pr2" && run.Status != domain.ReviewRunFailed {
+			t.Fatalf("PR 2 pass = %s, want failed", run.Status)
+		}
+	}
+	if store.review == nil || store.review.ReviewerActivityState != domain.ActivityExited {
+		t.Fatalf("restored review = %+v, want activity exited", store.review)
 	}
 }
 

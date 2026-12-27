@@ -230,7 +230,7 @@ describe("UsageView", () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(within(screen.getByRole("group", { name: "Usage view" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["AO Cloud"]);
+		expect(within(screen.getByRole("group", { name: "Usage view" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cloud"]);
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
 		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, false);
@@ -243,8 +243,8 @@ describe("UsageView", () => {
 		mocks.planAvailable = true;
 		mocks.cloudAvailable = true;
 		renderView({ initialScope: "cloud", initialView: "aoCloud" });
-		expect(screen.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
-		expect(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "AO Cloud" })).toHaveAttribute("aria-pressed", "true");
+		expect(within(screen.getByRole("group", { name: "Where sessions ran" })).getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+		expect(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
 	});
 
@@ -252,7 +252,7 @@ describe("UsageView", () => {
 		mocks.planAvailable = true;
 		mocks.cloudAvailable = true;
 		const view = renderView({ initialView: "aoCloud" });
-		expect(screen.getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
+		expect(within(screen.getByRole("group", { name: "Where sessions ran" })).getByRole("button", { name: "Cloud" })).toHaveAttribute("aria-pressed", "true");
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
 		view.unmount();
 		renderView({ initialScope: "local", initialView: "aoCloud" });
@@ -267,8 +267,8 @@ describe("UsageView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
 		const views = screen.getByRole("group", { name: "Usage view" });
-		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend", "AO Cloud"]);
-		await user.click(within(views).getByRole("button", { name: "AO Cloud" }));
+		expect(within(views).getAllByRole("button").map((button) => button.textContent)).toEqual(["Limits", "Spend", "Cloud"]);
+		await user.click(within(views).getByRole("button", { name: "Cloud" }));
 		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Local" }));

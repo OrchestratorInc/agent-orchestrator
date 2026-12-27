@@ -1,12 +1,23 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render as baseRender, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement, useState, type ReactElement, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { imageCommentAnchor } from "../../../shared/artifact-comments";
-import { useArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
-import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
+import { useArtifactCommentQueue, type ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
+import { artifactCommentsKey, useArtifactCommentsStore, type LocalArtifactThread } from "../../stores/artifact-comments-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { closeOneNoteLayer } from "./ArtifactNoteBox";
+import { carryLocalThreads } from "./carry-local-threads";
 import { LocalArtifactThreadsFooter } from "./LocalArtifactThreadsFooter";
+
+const testQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function QueryWrapper({ children }: { children: ReactNode }) {
+	const [client] = useState(testQueryClient);
+	return createElement(QueryClientProvider, { client }, children);
+}
+const render = ((ui: ReactElement, options?: Parameters<typeof baseRender>[1]) => baseRender(ui, { wrapper: QueryWrapper, ...options })) as typeof baseRender;
+
 
 const key = artifactCommentsKey("sess-1", "plan.md");
 const owner = { sessionId: "sess-1", path: "plan.md", name: "plan.md" };
@@ -23,6 +34,75 @@ function WideFooter({ path }: { path: string }) {
 
 describe("LocalArtifactThreadsFooter", () => {
 	afterEach(() => useArtifactCommentsStore.setState({ pending: {}, sending: [], outdated: {}, shown: null }));
+
+	const kept = ["k1", "k2"].map((id): LocalArtifactThread => ({ id, place: { kind: "file" }, createdAt: "2026-12-21T00:00:00Z", comments: [{ id: `c-${id}`, body: `Note ${id}`, createdAt: "2026-12-21T00:00:00Z" }] }));
+	const onLink: LocalArtifactThread = { ...kept[0]!, id: "t1", comments: [{ id: "c-t1", body: "On the page", createdAt: "2026-12-21T00:00:00Z", author: "Sam" }] };
+	const onlyHere = new Set(["k1", "k2"]);
+
+	it("marks the threads only on this computer in a published file's list, resolved ones too", async () => {
+		const resolved = { ...kept[1]!, resolvedAt: "2026-12-21T01:00:00Z" };
+		const queue = {
+			key, owner, comments: [], threads: [onLink, kept[0]!, resolved], canSend: true, checkedLines: new Set(), noFeedback: false, send: vi.fn(), setResolved: vi.fn(),
+			published: { thread: () => undefined, actions: {} as never, viewer: { userId: "u-1", isOwner: true }, onlyHere, keptHere: 1, moveHere: vi.fn() },
+		} as unknown as ArtifactCommentQueue;
+		render(<TooltipProvider><LocalArtifactThreadsFooter queue={queue} /></TooltipProvider>);
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
+		expect(screen.getByText("On the page").closest("button")).not.toHaveTextContent("Only on this computer");
+		expect(screen.getByText("Note k1").closest("button")).toHaveTextContent("2Whole fileOnly on this computerNote k1");
+		await userEvent.click(screen.getByRole("button", { name: /resolved/i }));
+		expect(screen.getAllByText("Only on this computer")).toHaveLength(2);
+		await userEvent.click(screen.getByRole("button", { name: "Reopen" }));
+		expect(queue.setResolved).toHaveBeenCalledExactlyOnceWith("k2", false);
+	});
+
+	it("offers to move threads only kept here onto the published page, and says which did not go", async () => {
+		const moveHere = vi.fn().mockResolvedValue({ failed: 1, partial: 0 });
+		const queue: ArtifactCommentQueue = {
+			key, owner: { ...owner, hostId: undefined, artifactId: undefined }, comments: [], threads: kept, add: vi.fn(), addAt: vi.fn(), canSend: true, checkedLines: new Set(), noFeedback: false, send: vi.fn(), setResolved: vi.fn(), version: undefined,
+			published: { thread: () => undefined, actions: {} as never, viewer: { userId: "u-1", isOwner: true }, onlyHere, keptHere: 2, moveHere },
+		};
+		render(<TooltipProvider><LocalArtifactThreadsFooter queue={queue} /></TooltipProvider>);
+
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
+		const row = screen.getByTestId("threads-kept-here");
+		expect(row).toHaveTextContent("2 open threads are still only on this computerMay quote text that isn't on the page");
+		await userEvent.click(screen.getByRole("button", { name: "Move to page" }));
+		expect(moveHere).toHaveBeenCalledOnce();
+		expect(await screen.findByText("1 thread couldn't go on the published page. It stays on this computer.")).toBeInTheDocument();
+	});
+
+	it("shows Move to page as busy while a publish moves the file's threads", async () => {
+		useArtifactCommentsStore.setState({ pending: { [key]: { ...owner, comments: [], threads: kept } } });
+		const moveHere = vi.fn().mockResolvedValue({ failed: 0, partial: 0 });
+		const queue = {
+			key, owner, comments: [], threads: kept, canSend: true, checkedLines: new Set(), noFeedback: false, send: vi.fn(), setResolved: vi.fn(),
+			published: { thread: () => undefined, actions: {} as never, viewer: { userId: "u-1", isOwner: true }, onlyHere, keptHere: 2, moveHere },
+		} as unknown as ArtifactCommentQueue;
+		render(<TooltipProvider><LocalArtifactThreadsFooter queue={queue} /></TooltipProvider>);
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
+		let stop = (_error: Error) => {};
+		const client = { listArtifactShareComments: () => new Promise((_resolve, reject) => { stop = reject; }) } as unknown as Parameters<typeof carryLocalThreads>[0];
+		let publish!: Promise<unknown>;
+		act(() => { publish = carryLocalThreads(client, "plan-link", key, "(comment)", (thread) => thread.id === "k1").catch(() => undefined); });
+		await userEvent.click(screen.getByRole("button", { name: "Move to page" }));
+		expect(moveHere).not.toHaveBeenCalled();
+		await act(async () => { stop(new Error("offline")); await publish; });
+		await userEvent.click(screen.getByRole("button", { name: "Move to page" }));
+		expect(moveHere).toHaveBeenCalledOnce();
+	});
+
+	it("says both which threads did not move and which moved only in part", async () => {
+		const queue = {
+			key, owner, comments: [], threads: kept, canSend: true, checkedLines: new Set(), noFeedback: false, send: vi.fn(), setResolved: vi.fn(),
+			published: { thread: () => undefined, actions: {} as never, viewer: { userId: "u-1", isOwner: true }, onlyHere, keptHere: 2, moveHere: vi.fn().mockResolvedValue({ failed: 2, partial: 1 }) },
+		} as unknown as ArtifactCommentQueue;
+		render(<TooltipProvider><LocalArtifactThreadsFooter queue={queue} /></TooltipProvider>);
+		await userEvent.click(screen.getByRole("button", { name: "Review" }));
+		await userEvent.click(screen.getByRole("button", { name: "Move to page" }));
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("1 thread couldn't go on the published page.");
+		expect(alert.textContent!.length).toBeGreaterThan("1 thread couldn't go on the published page. It stays on this computer.".length);
+	});
 
 	it("sends this file's open threads in chat at once, and keeps them on the file", async () => {
 		const store = useArtifactCommentsStore.getState();

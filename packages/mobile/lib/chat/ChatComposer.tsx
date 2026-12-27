@@ -3,13 +3,14 @@ import type { ServerConfig } from "../config";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useIsFocused } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { switchOffersFast } from "../agentSwitch";
 import { AccessibilityInfo, ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, { FadeIn, FadeOut, interpolate, measure, useAnimatedReaction, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { useReanimatedFocusedInput, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import type { CardGlide } from "./cardGlide";
+import { ConnectorRequestCard, type ConnectorCardActions, type ConnectorCardModel } from "./ConnectorRequestCard";
 import { useComposerDockRise } from "./composerDock";
 import { rememberChatSettings } from "./chatSettingsTemplate";
 import { useHeldSettings } from "./useHeldSettings";
@@ -36,9 +37,13 @@ import {
 	findComposerSuggestion,
 	rankComposerCatalog,
 	replaceComposerSuggestion,
-	type ComposerPickerCatalog,
+	type RankedSuggestion,
 	type ComposerSuggestion,
 } from "./composerSuggestions";
+import { BOT_MENTION_FILES_COPY, mentionedBots, type ComposerBot } from "./botMentions";
+import { shownReferences, withoutReference, withReferenceLinks, type ComposerReference, type ReferenceCandidates } from "./composerReferences";
+import { ComposerReferenceChips } from "./ComposerReferenceChips";
+import { mentionMenu, rankMentions, type MentionLevel } from "./mentionMenu";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
 import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
@@ -52,6 +57,7 @@ import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
+import type { WheelAccounts } from "../model-wheel-accounts";
 import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
@@ -61,6 +67,7 @@ import { isSentDraft, ULTRACODE_HARNESS, ultracodeKey, withUltracode } from "./u
 import { useChatModelWheel } from "./useChatModelWheel";
 import { useChatPermissions } from "./useChatPermissions";
 import { compactCount } from "../files/model";
+import { useOrchestratorChat } from "./orchestratorChatContext";
 import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent, type ComposerDeliveryIntent } from "./composerDeliveryModel";
 import { HardwareReturn } from "./HardwareReturn";
 import { useKeyboardSendRefocus } from "./useKeyboardSendRefocus";
@@ -73,10 +80,15 @@ import { queuedConversationMessages } from "./timelineModel";
 import { userFacingError } from "../connectionError";
 import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
+import { isReplyId } from "./messageReactions";
+import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
+import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
-import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
+import { composerTrayItems, forgetComposerAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
 import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
+import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { useImagePaste } from "./useImagePaste";
 import { isAbortError } from "../request";
 
@@ -114,6 +126,7 @@ const steer = { ios: "arrow.turn.up.right", android: "turn_right" } as const;
 const queued = { ios: "arrow.turn.down.right", android: "subdirectory_arrow_right" } as const;
 /** Sent once the running turn ends. */
 const approvalGlyph = { ios: "shield", android: "shield" } as const;
+const connectorGlyph = { ios: "powerplug", android: "power" } as const;
 /** Dictate, filled as on the new-task sheet's round button. */
 const dictateGlyph = { ios: "mic.fill", android: "mic" } as const;
 const OPEN_FIELD_INSET = COMPOSER_OPEN_FIELD_INSET;
@@ -128,15 +141,15 @@ const DICTATION_INSET = space.md;
  * back into whichever composer is open.
  */
 const sendsInFlight = new Map<string, string>();
-const failedSendListeners = new Map<string, Set<(text: string) => void>>();
+const failedSendListeners = new Map<string, Set<(text: string, references: ComposerReference[]) => void>>();
 /** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
 const SEND_AGAIN_COPY = "Send again to retry.";
 
 function deliveryUncertain(cause: unknown): boolean {
 	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
 }
-function sendFailed(draftKey: string, text: string) {
-	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text);
+function sendFailed(draftKey: string, text: string, references: ComposerReference[]) {
+	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text, references);
 }
 
 /** The chat's composer, sharing the screen's keyboard handler when there is one (see KeyboardMotionScope). */
@@ -144,13 +157,18 @@ export function ChatComposer(props: ComponentProps<typeof Composer>) {
 	return <KeyboardMotionScope><Composer {...props} /></KeyboardMotionScope>;
 }
 
+// What fits one line of the closed pill after "Switching to": a second line would make the pill jump.
+const SWITCHING_NAME_MAX = 21;
+
 function Composer({
 	quoteRequest,
 	onQuoteHandled,
+	onShowMessage,
 	pullRequests,
 	onOpenPullRequest,
 	pullRequestListRequest,
 	onExpandedChange,
+	reportsDraft = false,
 	sessionId,
 	config,
 	machine,
@@ -171,6 +189,8 @@ function Composer({
 	disabled: disabledProp,
 	lockedPlaceholder,
 	settingsLocked,
+	accounts,
+	switchingAccount,
 	notice,
 	presence,
 	onDraftChange,
@@ -204,6 +224,8 @@ function Composer({
 	onShowRequest,
 	onDismissRequest,
 	onRestoreRequest,
+	connector,
+	connectorRestore,
 	openingTurnId,
 	startingAgentName,
 	idlePlaceholder,
@@ -212,11 +234,16 @@ function Composer({
 	fileUploads,
 	attachmentsUnavailable,
 	cloud = false,
+	wakesOnSend = false,
+	bots,
+	onReferences,
 	machineState,
 	onRetryMachine,
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
+	/** Brings the message a reply answers into view. */
+	onShowMessage?(source: MessageSource): void;
 	/** Every PR the session raised, for its chip and the list the chip opens. */
 	pullRequests?: SessionPullRequests;
 	/** Opens one PR's review: the chip's with one PR, a picked row's with several. */
@@ -225,6 +252,8 @@ function Composer({
 	pullRequestListRequest?: number;
 	/** Told as the pill opens and closes, so the screen can clear what floats over it. */
 	onExpandedChange?(expanded: boolean): void;
+	/** The person has this computer's chat open: the daemon hears while a draft waits. */
+	reportsDraft?: boolean;
 	sessionId: string;
 	config: ServerConfig | null;
 	/** The store's `machine`: keys the draft and attachments, which must survive the connection dropping. */
@@ -257,6 +286,10 @@ function Composer({
 	 * session): they show, read-only, as the desktop's settingsLocked does.
 	 */
 	settingsLocked?: boolean;
+	/** The running agent's accounts, for the model picker. */
+	accounts?: WheelAccounts;
+	/** The account the chat is switching to, by name: the field says so, and the pill shimmers, until it is done. */
+	switchingAccount?: string;
 	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
 	notice?: ReactNode;
 	/**
@@ -291,7 +324,8 @@ function Composer({
 	 * timeline lays the message out for the keyboard's resting state.
 	 */
 	onSendStart?(closesKeyboard: boolean): void;
-	onSteer(text: string, typed?: string): Promise<string>;
+	/** `orSend`: goes as an ordinary message if the turn has just ended. */
+	onSteer(text: string, typed?: string, orSend?: boolean): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which puts Steer on the draft instead. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
@@ -336,6 +370,9 @@ function Composer({
 	onShowRequest(sequence: number): void;
 	onDismissRequest(): void;
 	onRestoreRequest(): void;
+	// Data, not a render function: StableChatComposer forwards function props, so a new one never redraws.
+	connector?: { model: ConnectorCardModel; actions: ConnectorCardActions; onDismiss(): void };
+	connectorRestore?: { title: string; onRestore(): void };
 	/** A starting session's brief, which the timeline shows as sent. */
 	openingTurnId?: string;
 	/** Set while the session starts, for the placeholder. */
@@ -367,6 +404,12 @@ function Composer({
 	 * offline, keeping the draft but not sending it into a machine known gone.
 	 */
 	machineState?: ComposerMachineState | null;
+	/** Sending wakes a stopped agent, so the composer stays open for it. */
+	wakesOnSend?: boolean;
+	/** The orchestrators `@` can mention. A message that mentions one never steers the running turn. */
+	bots?: readonly ComposerBot[];
+	/** The sessions and pull requests `@` offers, read as it opens. Left out where a chat cannot link them (Cloud), whose `@` lists files at once. */
+	onReferences?(): ReferenceCandidates;
 	/** Checks the machine again now: the round button's face while it can't be reached. */
 	onRetryMachine?(): void;
 }) {
@@ -385,19 +428,24 @@ function Composer({
 	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
 	const [text, setText] = useState("");
 	const [quotes, setQuotes] = useState<ResponseQuote[]>([]);
+	// Every one picked here; the draft links those whose words are still in the field, so a restored draft links them again.
+	const pickedReferences = useRef<ComposerReference[]>([]);
+	// The last send's, which leave the field with its text and come back only with it.
+	const sentReferences = useRef<ComposerReference[]>([]);
 	const inputRef = useRef<TextInputInstance>(null);
 	const pillRef = useRef<ViewInstance>(null);
 	const chatFocused = useIsFocused();
 	// A blocking request takes the pill's place (requestCard), and the editor
 	// would sit over it: it closes, its edits already the composer's. So does a
 	// page opened over the chat (a notification's session, say).
-	const requestShown = Boolean(request && !requestDismissed);
+	const requestShown = Boolean((request && !requestDismissed) || connector);
 	const consumedQuote = useRef<string | undefined>(undefined);
 	const [draftLoaded, setDraftLoaded] = useState(false);
 	// Undefined until the field reports a selection: text set from outside (a
 	// restored draft, a transcript) leaves the native caret at its end without
 	// a selection event, so an unknown caret reads as the end of the text.
 	const [cursor, setCursor] = useState<number>();
+	const fieldSelection = useRef<{ start: number; end: number }>(undefined);
 	// Every change to the draft or its caret (typing, dictation, a mention, the
 	// clear after a send) reaches a shared session's composer lease.
 	const draftChange = useRef(onDraftChange);
@@ -433,7 +481,7 @@ function Composer({
 	const quotaChip = quotaChipModel(snapshot.rateLimits);
 	// A blocking question is the next thing to do, so it takes the input's place
 	// rather than pointing at a card somewhere up the timeline.
-	const requestCard = request && !requestDismissed ? (
+	const requestCard = (request && !requestDismissed ? (
 		<RequestCard
 			key={request.sequence}
 			model={request}
@@ -444,11 +492,22 @@ function Composer({
 			onShow={onShowRequest}
 			onDismiss={onDismissRequest}
 		/>
-	) : null;
+	) : null) ?? (connector ? (
+		<ConnectorRequestCard
+			key={connector.model.kind === "request" ? connector.model.view.id : `${connector.model.kind}:${connector.model.key}`}
+			model={connector.model}
+			actions={connector.actions}
+			growth={fieldGrowth}
+			glide={cardGlide}
+			onDismiss={connector.onDismiss}
+		/>
+	) : null);
 	const canSteer = snapshot.capabilities?.includes("steer") && !steerUnavailable && active;
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
 	const hasDraft = Boolean(text.trim() || quotes.length);
+	/** A reply says something of its own; quotes alone can go as context. */
+	const onlyReplies = !text.trim() && quotes.length > 0 && quotes.every((quote) => isReplyId(quote.source?.id));
 	const listening = voice.state === "starting" || voice.state === "recording";
 	const transcribing = voice.state === "transcribing";
 	const dictating = listening || transcribing;
@@ -490,12 +549,21 @@ function Composer({
 	const { closedByBlur } = useKeyboardMotion();
 	const { input: focusedInput } = useReanimatedFocusedInput();
 	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
+	useComposerDraftSignal(reportsDraft ? config : null, sessionId, hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
-	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
-	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder });
-	const stopped = snapshot.controller.state === "stopped";
+	// An orchestrator has no Stop, as on the desktop: a message reaches it while it works.
+	const direct = Boolean(useOrchestratorChat().face);
+	// A message that switches its agent waits its turn.
+	const directSteer = direct && !otherAgents?.pending?.harness;
+	const primaryAction = composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
+	const references = useMemo(() => shownReferences(text, pickedReferences.current), [text]);
+	const mentionsBot = useMemo(() => mentionedBots(withReferenceLinks(text, pickedReferences.current), bots).length > 0, [bots, text]);
+	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0 && !mentionsBot);
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), canSteerQueued: Boolean(onPromoteQueuedTurn), hasDraft, hasAttachments: attachments.length > 0, idlePlaceholder, direct: directSteer });
+	const sendLabel = (active || starting) && !(directSteer && steerEligible) ? "Queue message" : "Send message";
+	const agentStopped = snapshot.controller.state === "stopped";
+	const stopped = agentStopped && !wakesOnSend;
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const pickerGate = useRef(createRequestGate()).current;
@@ -508,7 +576,9 @@ function Composer({
 	useEffect(() => {
 		if (!quoteRequest || consumedQuote.current === quoteRequest.id) return;
 		consumedQuote.current = quoteRequest.id;
-		const next = [...latestQuotes.current, { id: quoteRequest.id, text: quoteRequest.text, source: quoteRequest.source }];
+		// A message answers one other, so a new reply takes the last one's place.
+		const kept = isReplyId(quoteRequest.source?.id) ? latestQuotes.current.filter((quote) => !isReplyId(quote.source?.id)) : latestQuotes.current;
+		const next = [...kept, { id: quoteRequest.id, text: quoteRequest.text, source: quoteRequest.source }];
 		latestQuotes.current = next;
 		setQuotes(next);
 		onQuoteHandled?.(quoteRequest.id);
@@ -532,21 +602,32 @@ function Composer({
 				if (!mounted) return;
 				const draft = decodeResponseDraft(value);
 				// The stored copy of a send still in flight is not a draft (see `sendsInFlight`).
-				const text = draft.text === sendsInFlight.get(draftKey) ? "" : draft.text;
+				const sending = draft.text === sendsInFlight.get(draftKey);
+				const text = sending ? "" : draft.text;
+				if (sending) sentReferences.current = draft.references ?? [];
 				// Text typed before the read finished wins, and so does its caret.
-				if (!latestText.current) setCursor(undefined);
+				if (!latestText.current) {
+					setCursor(undefined);
+					if (!sending) pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
+				}
 				setText((current) => current || text);
-				setQuotes((current) => [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id)), ...current]);
+				setQuotes((current) => {
+					const answers = current.some((quote) => isReplyId(quote.source?.id));
+					return [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id) && !(answers && isReplyId(quote.source?.id))), ...current];
+				});
 			})
+			.catch(() => {})
+			.then(() => restorePastedText(attachmentKey))
 			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
-	}, [draftKey]);
+	}, [attachmentKey, draftKey]);
 	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
 		if (!draftKey) return;
-		const restore = (sent: string) => {
+		const restore = (sent: string, references: ComposerReference[]) => {
 			if (latestText.current) return;
+			pickedReferences.current = references;
 			latestText.current = sent;
 			setText(sent);
 		};
@@ -569,7 +650,7 @@ function Composer({
 		// once it lands. A draft typed since and cleared again is saved as cleared.
 		if (sendsInFlight.has(draftKey) && !text && quotes.length === 0 && !heldSinceSend.current) return;
 		draftTimer.current = setTimeout(() => {
-			const value = encodeResponseDraft(text, quotes);
+			const value = encodeResponseDraft(text, quotes, pickedReferences.current);
 			void afterDraftWrites(draftKey, () => value ? AsyncStorage.setItem(draftKey, value) : AsyncStorage.removeItem(draftKey)).catch(() => {});
 		}, 250);
 		return () => { if (draftTimer.current) clearTimeout(draftTimer.current); };
@@ -586,6 +667,7 @@ function Composer({
 		const currentQuotes = latestQuotes.current;
 		const matches = currentQuotes.every((quote) => isChatExcerpt({ ...quote.source, text: quote.text })) && isSentDraft(completedRetry.draftText, responseReplyText(current, currentQuotes), responseExcerpts(currentQuotes));
 		if (matches) {
+			pickedReferences.current = [];
 			latestText.current = "";
 			setText("");
 			latestQuotes.current = [];
@@ -594,7 +676,7 @@ function Composer({
 		}
 		void (async () => {
 			if (draftKey) {
-				await afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes)));
+				await afterDraftWrites(draftKey, () => matches ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current)));
 			}
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch((cause) => setLocalError(userFacingError(cause)));
@@ -606,6 +688,7 @@ function Composer({
 		if (!discardedSend || restoredDiscard.current === discardedSend.id) return;
 		restoredDiscard.current = discardedSend.id;
 		if (latestText.current || latestQuotes.current.length) return;
+		pickedReferences.current = sentReferences.current;
 		latestText.current = discardedSend.text;
 		setText(discardedSend.text);
 	}, [discardedSend]);
@@ -634,6 +717,14 @@ function Composer({
 		const text = latestText.current;
 		const trimmed = responseReplyText(text, quotes);
 		if (!trimmed && attachments.length === 0) return;
+		const references = pickedReferences.current;
+		const outgoing = withReferenceLinks(trimmed, references);
+		const mentions = mentionedBots(outgoing, bots).length > 0;
+		if (mentions && (attachments.length > 0 || quotes.length > 0)) {
+			setLocalError(BOT_MENTION_FILES_COPY);
+			haptics.error();
+			return;
+		}
 		// This send owns these attachments and no others: it can finish after the
 		// conversation was left and reopened, and the new composer may have added more.
 		const sentKey = attachmentKey;
@@ -650,14 +741,17 @@ function Composer({
 		dismissAttachmentNotice();
 		setSubmitting(true);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
-		const route = composerDeliveryRoute(intent, steerEligible);
+		// A steer stays with the agent running now, so a message that switches it waits its turn.
+		const route = mentions ? "send" : composerDeliveryRoute(intent, steerEligible, direct && !receiving.current.switchTo);
 		// A plain message leaves the field the moment it is sent, as the
 		// conversation shows it at once (ChatTimeline's optimistic message); a send
 		// that fails puts it back. One with files or quotes stays until it lands,
 		// and so does one that waits in the queue, which nothing shows until then.
 		const clearedAtSend = attachments.length === 0 && quotes.length === 0 && (route === "steer" || !sendWaits);
+		sentReferences.current = references;
 		if (clearedAtSend) {
 			if (draftKey) sendsInFlight.set(draftKey, text);
+			pickedReferences.current = [];
 			heldSinceSend.current = false;
 			latestText.current = "";
 			setText("");
@@ -666,12 +760,12 @@ function Composer({
 		try {
 			// Submission cancels the debounce; persist before a preflight can reject.
 			if (draftKey) {
-				await afterDraftWrites(draftKey, () => AsyncStorage.setItem(draftKey, encodeResponseDraft(text, quotes)));
+				await afterDraftWrites(draftKey, () => AsyncStorage.setItem(draftKey, encodeResponseDraft(text, quotes, references)));
 			}
 			const excerpts = responseExcerpts(quotes);
 			const images = attachments.filter((item): item is Extract<Attachment, { kind: "image" }> => item.kind === "image").map((item) => item.image);
 			const resources = attachments.filter((item): item is Extract<Attachment, { kind: "resource" }> => item.kind === "resource").map((item) => item.resource);
-			// With Ultracode's prefix added, the draft as typed goes too: a retry's
+			// With Ultracode's prefix or a reference's link added, the draft as typed goes too: a retry's
 			// completion matches the composer against it, exactly.
 			// Ultracode is Claude Code's. A send that switches the chat goes to the
 			// agent picked, and asks for Ultracode as picked for that switch
@@ -682,10 +776,10 @@ function Composer({
 			const asksUltracode = switching
 				? switching === ULTRACODE_HARNESS && switchUltracode && !cloud
 				: running === ULTRACODE_HARNESS && ultracodeOn.current();
-			const sentText = asksUltracode ? withUltracode(trimmed) : trimmed;
+			const sentText = asksUltracode ? withUltracode(outgoing) : outgoing;
 			const typed: [] | [string] = sentText === trimmed ? [] : [trimmed];
 			const id = route === "steer"
-				? await onSteer(sentText, ...typed)
+				? await (direct && !switchTo ? onSteer(sentText, typed[0], true) : onSteer(sentText, ...typed))
 				: await onSend(sentText, images.length ? images : undefined, resources.length ? resources : undefined, excerpts.length ? excerpts : undefined, ...typed);
 			// The switch landed: Ultracode stays as picked for it for the messages
 			// after it, off for any agent but Claude Code, as desktop's switched()
@@ -695,15 +789,16 @@ function Composer({
 				const current = latestText.current;
 				const currentQuotes = latestQuotes.current;
 				const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;
-				const sentDraft = encodeResponseDraft(text, quotes);
+				const sentDraft = encodeResponseDraft(text, quotes, references);
 				await afterDraftWrites(draftKey, async () => {
-					if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes));
+					if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes, pickedReferences.current));
 					// Only the sent copy: a composer opened since may have saved a new draft.
 					if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
 				});
 			}
 			await onAcknowledgeSend(id);
 			if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {
+				pickedReferences.current = [];
 				latestText.current = "";
 				setText("");
 				latestQuotes.current = [];
@@ -718,7 +813,7 @@ function Composer({
 			// sent from the field after a Discard could arrive twice.
 			if (clearedAtSend && deliveryUncertain(cause)) {
 				if (draftKey) {
-					const sentDraft = encodeResponseDraft(text, quotes);
+					const sentDraft = encodeResponseDraft(text, quotes, references);
 					await afterDraftWrites(draftKey, async () => {
 						if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
 					}).catch(() => {});
@@ -727,8 +822,9 @@ function Composer({
 				// Unless something new was typed meanwhile; a composer opened since gets it instead.
 				// Only this send's entry: a composer opened since may have one in flight.
 				if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
-				sendFailed(draftKey, text);
+				sendFailed(draftKey, text, references);
 			} else if (clearedAtSend && latestText.current === "") {
+				pickedReferences.current = references;
 				latestText.current = text;
 				setText(text);
 			}
@@ -742,17 +838,32 @@ function Composer({
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
 			setSubmitting(false);
 		}
-	}, [quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
+	}, [quotes, attachments, steerEligible, direct, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud, bots]);
 	// The full-screen editor sends long after it opened: it calls the send that
 	// matches the draft as it is then, not as it was when the editor opened.
 	const latestSubmit = useRef(submit);
 	latestSubmit.current = submit;
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
-	const pasteLayout = useImagePaste(stopped || machineDown || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
+	const attachOff = stopped || machineDown || submitting || Boolean(attachmentsUnavailable);
+	const pasteLayout = useImagePaste(attachOff ? null : (assets, overflow) => {
 		setLocalError(undefined);
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
+	// The full-screen editor is where long text is worked on, so there it stays text.
+	const takeTyped = (value: string) => {
+		watchFieldBriefly();
+		// Before the draft is read back its files are not counted, so a long paste stays text.
+		const paste = attachOff || (draftKey && !draftLoaded) || !(canEmbedFiles || fileUploads) ? undefined : longPasteIn(latestText.current, value, fieldSelection.current);
+		const file = paste && pastedTextAttachment(paste.pasted, readComposerAttachments(attachmentKey).items, fileUploads?.maxBytes ?? MAX_EMBEDDED_FILE_BYTES);
+		const next = paste && file ? paste.rest : value;
+		if (file) {
+			updateComposerAttachments(attachmentKey, (current) => ({ items: [...current.items, file], notice: current.notice }));
+			haptics.tap();
+		}
+		latestText.current = next;
+		setText(next);
+	};
 	const addImage = async () => {
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
@@ -826,6 +937,22 @@ function Composer({
 	// composer would answer a question nobody is asking.
 	const suggestion = useMemo(() => focused ? findComposerSuggestion(text, cursor) : undefined, [cursor, focused, text]);
 	const suggestionKind = suggestion?.kind;
+	const mentioning = suggestionKind === "files";
+	const [candidates, setCandidates] = useState<ReferenceCandidates>();
+	const [openLevel, setOpenLevel] = useState<MentionLevel>();
+	const bareMention = mentioning && !suggestion?.query;
+	useLayoutEffect(() => { setCandidates(mentioning ? onReferences?.() : undefined); }, [mentioning, onReferences]);
+	useEffect(() => { if (!bareMention) setOpenLevel(undefined); }, [bareMention]);
+	// A bare `@` with nothing to offer but files lists them at once.
+	const menu = bareMention && onReferences ? candidates ?? NO_CANDIDATES : undefined;
+	const grouped = Boolean(menu && (!candidates || bots || candidates.sessions.length || candidates.pullRequests.length));
+	const level = grouped ? openLevel : undefined;
+	const levelKey = level ? `${level.group}:${level.group === "files" ? level.folder : ""}` : undefined;
+	// The file list can hold thousands of paths: it is read once the menu needs it, not for a bare `@`.
+	const filesAsked = useRef(false);
+	if (!mentioning) filesAsked.current = false;
+	else if (!grouped || level?.group === "files") filesAsked.current = true;
+	const catalogKind = mentioning && !filesAsked.current ? undefined : suggestionKind;
 	const [loadedSkills, setLoadedSkills] = useState<ChatSkill[]>();
 	const [loadedFiles, setLoadedFiles] = useState<{ paths: string[]; truncated: boolean }>();
 	const [loadingSuggestions, setLoadingSuggestions] = useState<ComposerSuggestion["kind"]>();
@@ -833,15 +960,18 @@ function Composer({
 	// reload when it opens, not every time a load settles.
 	const loaders = useRef({ onLoadSkills, onLoadFiles });
 	loaders.current = { onLoadSkills, onLoadFiles };
+	// Files still on the way as `@` is typed join below what is shown, so no row moves under a finger.
+	const filesLate = useRef(false);
+	if (!mentioning) filesLate.current = !(loadedFiles?.paths ?? filePaths).length;
 	useEffect(() => {
-		if (!suggestionKind) {
+		if (!catalogKind) {
 			pickerGate.invalidate();
 			setLoadingSuggestions(undefined);
 			return;
 		}
 		const request = pickerGate.begin();
-		setLoadingSuggestions(suggestionKind);
-		const load = suggestionKind === "skills"
+		setLoadingSuggestions(catalogKind);
+		const load = catalogKind === "skills"
 			? loaders.current.onLoadSkills().then((next) => { if (pickerGate.isCurrent(request)) setLoadedSkills(next); })
 			: loaders.current.onLoadFiles().then((next) => { if (pickerGate.isCurrent(request)) setLoadedFiles(next); });
 		// A failed reload drops the earlier result rather than keep it over the
@@ -849,27 +979,37 @@ function Composer({
 		void load
 			.catch(() => {
 				if (!pickerGate.isCurrent(request)) return;
-				if (suggestionKind === "skills") setLoadedSkills(undefined);
+				if (catalogKind === "skills") setLoadedSkills(undefined);
 				else setLoadedFiles(undefined);
 			})
 			.finally(() => { if (pickerGate.isCurrent(request)) setLoadingSuggestions(undefined); });
-	}, [pickerGate, suggestionKind]);
+	}, [pickerGate, catalogKind]);
 	const suggestionItems = useMemo(() => {
 		if (!suggestion) return undefined;
-		const catalog: ComposerPickerCatalog = suggestion.kind === "skills"
-			? { kind: "skills", skills: loadedSkills ?? skills }
-			: { kind: "files", paths: loadedFiles?.paths ?? filePaths };
-		const empty = catalog.kind === "skills" ? !catalog.skills.length : !catalog.paths.length;
-		if (empty && loadingSuggestions === suggestion.kind) return undefined;
-		return rankComposerCatalog(catalog, suggestion.query);
-	}, [filePaths, loadedFiles, loadedSkills, loadingSuggestions, skills, suggestion]);
+		if (suggestion.kind === "skills") {
+			const known = loadedSkills ?? skills;
+			return !known.length && loadingSuggestions === "skills" ? undefined : rankComposerCatalog({ kind: "skills", skills: known }, suggestion.query);
+		}
+		const known = loadedFiles?.paths ?? filePaths;
+		const paths = known.length || (loadedFiles && loadingSuggestions !== "files") ? known : undefined;
+		if (grouped) return mentionMenu({ bots, candidates: menu ?? NO_CANDIDATES, files: paths ?? (level && loadingSuggestions !== "files" ? NO_PATHS : undefined), partial: loadedFiles?.truncated ?? filePathsTruncated, level });
+		const files = paths ?? (loadingSuggestions === "files" ? undefined : NO_PATHS);
+		return rankMentions({ bots, candidates, files: files && rankComposerCatalog({ kind: "files", paths: files }, suggestion.query), filesLate: filesLate.current, query: suggestion.query });
+	}, [bots, candidates, filePaths, filePathsTruncated, grouped, level, loadedFiles, loadedSkills, loadingSuggestions, menu, skills, suggestion]);
 	// Text that only looks like a trigger (`/usr/bin`, an unknown command) gets
 	// no list rather than an empty one in the way.
 	const showSuggestions = Boolean(suggestion && !(suggestionItems?.length === 0 && suggestion.query.trim()));
-	const selectSuggestion = useCallback((value: string) => {
+	const selectSuggestion = useCallback((choice: RankedSuggestion) => {
+		if (choice.moves) {
+			setOpenLevel(choice.moves.to);
+			return;
+		}
 		const trigger = findComposerSuggestion(latestText.current, latestCursor.current);
 		if (!trigger) return;
-		const next = replaceComposerSuggestion(latestText.current, trigger, value);
+		const reference = choice.reference?.(pickedReferences.current);
+		if (reference) pickedReferences.current = [...pickedReferences.current.filter((other) => other.token !== reference.token), reference];
+		const words = reference?.token ?? (choice.bot ? `@${choice.value}` : undefined);
+		const next = replaceComposerSuggestion(latestText.current, trigger, words ?? choice.value, words !== undefined);
 		// After the separator, whether inserted or already there: a caret left
 		// against the token would still read as the trigger and keep the list open.
 		const tokenEnd = next.length - (latestText.current.length - trigger.end);
@@ -879,9 +1019,15 @@ function Composer({
 		setText(next);
 		setCursor(caret);
 	}, []);
+	const removeReference = useCallback((reference: ComposerReference) => {
+		const next = withoutReference(latestText.current, reference, pickedReferences.current);
+		latestText.current = next;
+		setText(next);
+		setCursor(undefined);
+	}, []);
 	// A setting picked here shows at once and rides along with later saves (useHeldSettings).
 	const heldSettings = useHeldSettings(snapshot, configOptions ?? NO_OPTIONS, onSettings, onConfigOption);
-	const settingsProps = { snapshot: heldSettings.snapshot, models, options: heldSettings.options, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings: heldSettings.onSettings, onOption: heldSettings.onOption };
+	const settingsProps = { snapshot: heldSettings.snapshot, models, options: heldSettings.options, disabled: disabled || settingsLocked || agentStopped || pending || submitting, onSettings: heldSettings.onSettings, onOption: heldSettings.onOption };
 	// Ultracode has no field on the daemon: it is kept per conversation here.
 	const effort = useChatEffort({ ...settingsProps, ultracodeKey: machine ? ultracodeKey(machine, sessionId) : null, cloud });
 	// Claude's Fast, learned for New task: the model this chat runs offers it,
@@ -953,7 +1099,8 @@ function Composer({
 		if (!chatFocused) modelSlider.setOpen(false);
 	}, [chatFocused, modelSlider]);
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
-	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
+	const fieldEditable = !stopped && !submitting && !locked;
+	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider], fieldEditable);
 	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);
 	// The PR list floats over the composer as the pickers do; each closes the others.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
@@ -1023,10 +1170,10 @@ function Composer({
 			) : null}
 		</View>
 	) : null;
-	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
+	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : machineState ? machineState.text : stopped ? "Agent is stopped" : switchingAccount ? `Switching to ${switchingAccount.slice(0, SWITCHING_NAME_MAX)}…` : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || machineDown || pending || submitting || (draftKey && !draftLoaded));
-	const nothingToSend = !hasDraft && attachments.length === 0;
+	const nothingToSend = (!hasDraft || onlyReplies) && attachments.length === 0;
 	const send = (intent: ComposerDeliveryIntent, from?: "keyboard") => {
 		if (!canSubmit || nothingToSend || machineDown) return;
 		settle(() => { void latestSubmit.current(intent, from); });
@@ -1056,13 +1203,13 @@ function Composer({
 				initialText: latestText.current,
 				placeholder,
 				fieldLabel: "Message the agent",
-				sendLabel: active || starting ? "Queue message" : "Send message",
+				sendLabel,
 				onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
 				onSend: () => { void latestSubmit.current("send"); },
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || machineDown || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -1085,7 +1232,7 @@ function Composer({
 		: primary === "stopTurn"
 		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
-			? <Pressable accessibilityRole="button" accessibilityLabel={active || starting ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
+			? <Pressable accessibilityRole="button" accessibilityLabel={sendLabel} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => send("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
 				accessibilityRole="button"
 				accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
@@ -1324,8 +1471,24 @@ function Composer({
 					<Button title="Answer" variant="secondary" onPress={onRestoreRequest} />
 				</View>
 			</View> : null}
+			{!request && !requestCard && connectorRestore ? <View
+				accessible
+				accessibilityRole="button"
+				accessibilityLabel={`${connectorRestore.title}. Answer it`}
+				accessibilityActions={[{ name: "activate", label: "Answer" }]}
+				onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === "activate") connectorRestore.onRestore(); }}
+				onAccessibilityTap={connectorRestore.onRestore}
+				style={styles.restore}
+			>
+				<AppSymbol name={connectorGlyph} size={iconSize.xs} color={t.amber} />
+				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.restoreText}>{connectorRestore.title}</Text>
+				<View importantForAccessibility="no-hide-descendants">
+					<Button title="Answer" variant="secondary" onPress={connectorRestore.onRestore} />
+				</View>
+			</View> : null}
 			{!requestCard && suggestion && showSuggestions ? <ComposerSuggestionPanel
 				kind={suggestion.kind}
+				level={levelKey}
 				items={suggestionItems}
 				truncated={suggestion.kind === "files" ? (loadedFiles?.truncated ?? filePathsTruncated) : undefined}
 				onSelect={selectSuggestion}
@@ -1340,19 +1503,22 @@ function Composer({
 				if (prList.open) setPillHeight(latestPillHeight.current);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
-				{(starting || machineReconnecting) && !stopped ? <ComposerStartingShimmer /> : null}
+				{(starting || machineReconnecting || switchingAccount) && !stopped ? <ComposerStartingShimmer /> : null}
 				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
-					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
-						<Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>
+					{quotes.map((quote) => { const reply = isReplyId(quote.source?.id); const source = sourceOfExcerpt(quote.source); return <View key={quote.id} style={[styles.quote, reply && styles.replyRow]}>
+						{reply
+							? <View style={styles.replyQuote}><ReplyPreview id={quote.source?.id} text={quote.text} onPress={onShowMessage && source ? () => onShowMessage(source) : undefined} /></View>
+							: <Text numberOfLines={2} style={styles.quoteText} accessibilityLabel={`Quoted response: ${quote.text}`}>{quote.text}</Text>}
 						<Pressable accessibilityRole="button" accessibilityLabel={`Remove quote: ${quote.text}`} android_ripple={iconFeedback.android_ripple} onPress={() => {
 							const next = latestQuotes.current.filter((item) => item.id !== quote.id);
 							latestQuotes.current = next;
 							setQuotes(next);
-						}} style={({ pressed }) => [styles.removeQuote, pressed && iconFeedback.pressed]}><AppSymbol name="close" size={iconSize.md} color={t.textSecondary} /></Pressable>
-					</View>)}
+						}} style={({ pressed }) => [styles.removeQuote, pressed && iconFeedback.pressed]}>{reply ? <View style={styles.removeReply}><AppSymbol name="close" size={iconSize.xs} weight="bold" color={t.textSecondary} /></View> : <AppSymbol name="close" size={iconSize.md} color={t.textSecondary} />}</Pressable>
+					</View>; })}
 				</ScrollView> : null}
 				{/* What goes with the message, inside the pill over the field. */}
+				<ComposerReferenceChips references={references} onRemove={removeReference} />
 				<ComposerAttachmentTray items={trayItems} onRemove={(id) => removeComposerAttachment(attachmentKey, id)} />
 				{/* The field keeps one place in the tree whatever the pill's shape, so it
 				    keeps its focus as the pill opens around it. While the mic is open
@@ -1385,10 +1551,14 @@ function Composer({
 								onFieldLayout(event);
 							}}
 							accessibilityLabel="Message the agent"
-							editable={!stopped && !submitting && !locked}
+							editable={fieldEditable}
 							value={text}
-							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
-							onSelectionChange={(event) => { if (!editor.editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
+							onChangeText={takeTyped}
+							onSelectionChange={(event) => {
+								if (editor.editorOpen.current) return;
+								fieldSelection.current = event.nativeEvent.selection;
+								setCursor(event.nativeEvent.selection.start);
+							}}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => { setFocused(false); blurred(); }}
 							placeholder={placeholder}
@@ -1400,7 +1570,7 @@ function Composer({
 							// each new line first scrolled the field and cut off its top line.
 							style={[styles.input, styles.framedInput, fieldSize.input, dictating && styles.hiddenField]}
 							multiline
-							maxLength={40_000}
+							maxLength={COMPOSER_MAX_CHARS}
 						/>
 						</Pressable>
 					</HardwareReturn>
@@ -1427,7 +1597,7 @@ function Composer({
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
 			</View>}
-			{editor.overlay({ text, sendBlocked, canSendEmpty: quotes.length > 0 || attachments.length > 0 })}
+			{editor.overlay({ text, sendBlocked, canSendEmpty: (quotes.length > 0 && !onlyReplies) || attachments.length > 0 })}
 			{/* The effort slider and the permission picker open over the
 			    keyboard, in a window of their own, as ChatGPT's do (see
 			    ComposerOverlay's overKeyboard). */}
@@ -1448,6 +1618,7 @@ function Composer({
 					agentsLocked={modelWheel.agentsLocked}
 					choose={modelWheel.choose}
 					toggleSetting={modelWheel.toggleSetting}
+					accounts={accounts}
 				/>
 			</>}
 		</Animated.View>
@@ -1519,6 +1690,8 @@ function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, compact,
 }
 
 const NO_OPTIONS: ChatConfigOption[] = [];
+const NO_PATHS: string[] = [];
+const NO_CANDIDATES: ReferenceCandidates = { sessions: [], pullRequests: [] };
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	...composerStyleRules(t),
@@ -1550,9 +1723,13 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
 	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },
-	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs, marginHorizontal: space.sm },
-	quote: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
+	quotes: { maxHeight: 120, flexGrow: 0, marginTop: space.xxs },
+	quote: { minHeight: touchTarget, marginHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.sm },
+	// Its bar on the field's text edge, its remove button over the send button.
+	replyRow: { marginLeft: OPEN_FIELD_INSET, marginRight: 0, paddingLeft: 0 },
+	replyQuote: { flex: 1, minWidth: 0 },
 	quoteText: { ...type.subheadline, flex: 1, minWidth: 0, paddingVertical: space.xs, color: t.textSecondary },
+	removeReply: { width: 24, height: 24, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.textPrimary + "1A" },
 	removeQuote: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	// The composer, or a control in it, that cannot act right now.
 	inactive: { opacity: stateOpacity.disabled },

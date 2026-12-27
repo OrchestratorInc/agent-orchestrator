@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // PR events a PR watch waits for.
@@ -21,10 +23,10 @@ const (
 )
 
 // MaxWatchedPRs is how many different PRs all orchestrators on this computer can watch at once.
-const MaxWatchedPRs = 50
+const MaxWatchedPRs = orchestratorv2.MaxWatchedPRs
 
 // DefaultPRWatchLimit is how many different PRs one orchestrator watches at once until the user asks for more.
-const DefaultPRWatchLimit = 5
+const DefaultPRWatchLimit = orchestratorv2.DefaultPRWatchLimit
 
 // ValidPRWatchEvent reports a PR event a watch can wait for.
 func ValidPRWatchEvent(e FollowUpEvent) bool {

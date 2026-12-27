@@ -258,7 +258,7 @@ function ArchiveOnMergePreview() {
 							)}
 						>
 							<Archive className="size-icon-sm shrink-0" />
-							<span className="min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
+							<span className="min-w-0 flex-1 truncate">{t("worker.archived")}</span>
 							<span
 								className={cn(
 									"font-sans text-caption tabular-nums",
@@ -274,7 +274,7 @@ function ArchiveOnMergePreview() {
 				<div className="flex min-w-0 flex-1 flex-col pr-2 pb-2 pl-1">
 					<div className="flex h-10 shrink-0 items-center justify-between px-2">
 						<span className="text-subtitle font-semibold tracking-tight text-foreground">
-							{t("projectClickNotice.previewBoard")}
+							{t("archiveOnMergeNotice.previewBoard")}
 						</span>
 					</div>
 
@@ -480,8 +480,6 @@ export function ArchiveOnMergeNotice() {
 	const workspaceQuery = useWorkspaceQuery();
 	const seen = useUiStore((state) => state.archiveOnMergeNoticeSeen);
 	const firstRunOnboardingOpen = useUiStore((state) => state.firstRunOnboardingOpen);
-	const projectClickNoticeSeen = useUiStore((state) => state.projectClickOrchestratorNoticeSeen);
-	const projectClickNoticeOpen = useUiStore((state) => state.projectClickOrchestratorNoticeOpen);
 	const markSeen = useUiStore((state) => state.markArchiveOnMergeNoticeSeen);
 	const setNoticeOpen = useUiStore((state) => state.setArchiveOnMergeNoticeOpen);
 	const keepOpen = useUpdateArchiveOnMerge("notice_modal");
@@ -519,8 +517,6 @@ export function ArchiveOnMergeNotice() {
 	const waitingForBlockingFlow =
 		firstRunPrompt === "loading" ||
 		firstRunOnboardingOpen ||
-		projectClickNoticeOpen ||
-		!projectClickNoticeSeen ||
 		(firstRunPrompt === "pending" && (!workspaceQuery.isSuccess || projectCount === 0));
 
 	const open = !seen && !usesPreviewWorkspaceData && daemonReady && !waitingForBlockingFlow;

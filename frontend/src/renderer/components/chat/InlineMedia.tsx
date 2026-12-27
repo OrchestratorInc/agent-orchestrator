@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Download, FilePlus, Maximize2 } from "@/components/app-icons";
-import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { localMediaSrc, requestVideoPoster, subscribeVideoPosters, videoPoster } from "../../lib/chat-media-warm";
 import { apiErrorException } from "../../lib/api-error-exception";
+import { clientForSessionHost } from "../../lib/host-clients";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { mediaFileName } from "../../lib/render-frame";
 import { cn } from "../../lib/utils";
@@ -47,10 +48,10 @@ async function downloadMedia(url: string, fileName: string) {
 }
 
 /** Keeps the posted photo or video as a session artifact; resolves to the saved file name. */
-async function saveMediaAsArtifact(media: MediaRef): Promise<string> {
+async function saveMediaAsArtifact(media: MediaRef, hostId?: string): Promise<string> {
 	// readMediaRef only accepts /api/v1/sessions/{sessionId}/media/{mediaId}.
 	const sessionId = decodeURIComponent(media.path.split("/")[4] ?? "");
-	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/media/{mediaId}/artifact", {
+	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/media/{mediaId}/artifact", {
 		params: { path: { sessionId, mediaId: media.id } },
 		body: { title: media.title },
 	});
@@ -169,9 +170,10 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 			.finally(() => setSaving(false));
 	};
 
+	const canSaveArtifact = !remote || Boolean(remote.hostId);
 	const saveArtifact = () => {
 		setSavingArtifact(true);
-		void saveMediaAsArtifact(media)
+		void saveMediaAsArtifact(media, remote?.hostId)
 			.then((name) => showGlobalToast(t("chat.media.savedAsArtifact", { name })))
 			.catch((error: unknown) => {
 				console.error("save media as artifact", error);
@@ -198,7 +200,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 				<MediaAction label={t("chat.media.save")} disabled={saving} onClick={save}>
 					<Download aria-hidden="true" className="size-icon-sm" />
 				</MediaAction>
-				{!remote ? (
+				{canSaveArtifact ? (
 					<MediaAction label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
 						<FilePlus aria-hidden="true" className="size-icon-sm" />
 					</MediaAction>
@@ -212,7 +214,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 			<MediaAction variant="media" label={t("chat.media.save")} disabled={saving} onClick={save}>
 				<Download aria-hidden="true" className="size-icon-sm" />
 			</MediaAction>
-			{!remote ? (
+			{canSaveArtifact ? (
 				<MediaAction variant="media" label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
 					<FilePlus aria-hidden="true" className="size-icon-sm" />
 				</MediaAction>
@@ -323,7 +325,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					src={src}
 					name={media.title}
 					details={details}
-					onSaveAsArtifact={remote || media.kind !== "image" ? undefined : saveArtifact}
+					onSaveAsArtifact={!canSaveArtifact || media.kind !== "image" ? undefined : saveArtifact}
 					artifactBusy={savingArtifact}
 					wrapMedia={media.kind === "image" ? wrapPhotoMenu : undefined}
 				/>

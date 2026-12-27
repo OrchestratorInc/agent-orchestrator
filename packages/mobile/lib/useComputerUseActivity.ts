@@ -28,7 +28,7 @@ export type ComputerUseActivity = {
  * when its turn ends, or when the menu opens (`refresh`). Steps from earlier
  * turns stay reachable through the menu.
  */
-export function useComputerUseActivity(config: ServerConfig | null | undefined, id: string, visible: boolean, runningTurn: ConversationTurn | undefined): ComputerUseActivity {
+export function useComputerUseActivity(config: ServerConfig | null | undefined, id: string, visible: boolean, runningTurn: ConversationTurn | undefined, activity?: string): ComputerUseActivity {
 	const scope = config && id ? `${machineIdentity(config)}\n${id}` : "";
 	// Only the real start: a queued turn has none yet, and its enqueue time
 	// could match steps the previous turn made after it.
@@ -46,7 +46,8 @@ export function useComputerUseActivity(config: ServerConfig | null | undefined, 
 	const active = Boolean(turn) && Number.isFinite(start) && newest !== null && newest >= start;
 	const live = visible && Boolean(turn) && Number.isFinite(start) && newest !== null && !active;
 
-	// One read on open, on each turn start and end, and after a lockout. A 404
+	// One read on open, on each turn start and end, on each change of `activity`
+	// (a terminal has no turns), and after a lockout. A 404
 	// (an older daemon) holds nothing: the next of these reads asks again, so
 	// the entry returns once the paired computer is updated.
 	useEffect(() => {
@@ -54,7 +55,7 @@ export function useComputerUseActivity(config: ServerConfig | null | undefined, 
 		const controller = new AbortController();
 		void readTimeline(config, id, gate.current, controller.signal, setRead, setRetry);
 		return () => controller.abort();
-	}, [config, id, retry, scope, turn, visible]);
+	}, [activity, config, id, retry, scope, turn, visible]);
 
 	// Then, while the running turn may still make its first step, every few seconds.
 	useEffect(() => {

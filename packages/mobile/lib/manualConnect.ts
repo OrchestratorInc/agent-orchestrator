@@ -56,6 +56,7 @@ export async function adoptManualConnection(
 	deps: AdoptManualDeps,
 	name: string,
 	fallbackToken?: string,
+	accountId?: string,
 ): Promise<string> {
 	const machineName = name.trim();
 	if (!machineName) throw new Error("Machine name is required");
@@ -64,6 +65,7 @@ export async function adoptManualConnection(
 	await deps.saveHost({
 		id: hostId,
 		name: machineName,
+		...(accountId ? { nameUnsentTo: accountId } : {}),
 		platform: "",
 		endpoints: [manualEndpoint(cfg)],
 		token: cfg.password,

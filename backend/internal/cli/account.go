@@ -35,9 +35,10 @@ type agentAccountsResponse struct {
 }
 
 type sessionAgentAccounts struct {
-	Claude string `json:"claude,omitempty"`
-	Codex  string `json:"codex,omitempty"`
-	Agy    string `json:"agy,omitempty"`
+	Claude   string `json:"claude,omitempty"`
+	Codex    string `json:"codex,omitempty"`
+	Agy      string `json:"agy,omitempty"`
+	Opencode string `json:"opencode,omitempty"`
 }
 
 type switchSessionAccountRequest struct {
@@ -68,7 +69,7 @@ var accountSwitchPoll = time.Second
 func newAccountCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "account",
-		Short: "List Claude Code and Codex subscription accounts, set the default, and move a session to another account",
+		Short: "List Claude Code, Codex, Antigravity (agy) and OpenCode subscription accounts, set the default, and move a session to another account",
 	}
 	cmd.AddCommand(newAccountListCommand(ctx), newAccountDefaultCommand(ctx), newAccountShowCommand(ctx), newAccountSwitchCommand(ctx))
 	return cmd
@@ -84,8 +85,11 @@ func accountProvider(agent string) (string, error) {
 		return "codex", nil
 	case "agy":
 		return "agy", nil
+	case "opencode", "opencode-v2":
+		// Both OpenCode harnesses use the same OpenCode account provider.
+		return "opencode", nil
 	}
-	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, or agy, got %q", agent)}
+	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, agy, or opencode, got %q", agent)}
 }
 
 func newAccountListCommand(ctx *commandContext) *cobra.Command {
@@ -121,7 +125,7 @@ func newAccountListCommand(ctx *commandContext) *cobra.Command {
 			return writeAccountList(cmd, accounts)
 		},
 	}
-	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, or agy")
+	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, agy, or opencode")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Read each account's sign-in and limits again instead of using cached values")
 	ctx.bindJSON(cmd, &asJSON)
 	return cmd
@@ -262,7 +266,7 @@ func newAccountShowCommand(ctx *commandContext) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			out := cmd.OutOrStdout()
-			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\nagy: %s\n", dash(res.Claude), dash(res.Codex), dash(res.Agy))
+			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\nagy: %s\nopencode: %s\n", dash(res.Claude), dash(res.Codex), dash(res.Agy), dash(res.Opencode))
 			return err
 		},
 	}

@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerComposerDropTarget, type ComposerDropTarget } from "./composer-drop-targets";
 import { liftReferenceFromColumn, REFERENCE_DRAG_TYPE, startReferenceDrag, type DraggedReference } from "./reference-drag";
+import { registerSessionPaneTarget } from "./session-pane-target";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -86,6 +87,34 @@ describe("startReferenceDrag", () => {
 		expect(target.addReference).toHaveBeenCalledWith(pr);
 		expect(target.setDragging).toHaveBeenLastCalledWith(false);
 		fireEvent.dragEnd(row, { dataTransfer });
+	});
+
+	it("opens a session dragged over the center as a pane, and keeps the composer box its chip", () => {
+		const { messages, target } = chat();
+		const commit = vi.fn();
+		cleanups.push(registerSessionPaneTarget({
+			sessionId: "here",
+			canOpen: () => true,
+			open: vi.fn(),
+			showing: () => false,
+			focusedPaneSessionId: () => undefined,
+			dropAt: (id) => (id === "worker" ? { area: { left: 400, top: 0, width: 400, height: 600 }, commit } : null),
+		}));
+		const worker: DraggedReference = { kind: "session", href: "ao://sessions/proj/worker", title: "Worker", provider: "codex" };
+		const row = source(worker);
+		const dataTransfer = transfer();
+		fireEvent.dragStart(row, { dataTransfer });
+		fireEvent.dragOver(messages, { dataTransfer });
+		expect(target.setDragging).not.toHaveBeenLastCalledWith(true);
+		expect(document.querySelector(".pane-drop-area")).not.toBeNull();
+		fireEvent.dragOver(target.element(), { dataTransfer });
+		expect(target.setDragging).toHaveBeenLastCalledWith(true);
+		expect(document.querySelector(".pane-drop-area")).toBeNull();
+		fireEvent.dragOver(messages, { dataTransfer });
+		fireEvent.drop(messages, { dataTransfer });
+		expect(commit).toHaveBeenCalledOnce();
+		expect(target.addReference).not.toHaveBeenCalled();
+		expect(document.querySelector(".pane-drop-area")).toBeNull();
 	});
 
 	it("previews what the chat under the pointer would get, until the drag leaves or drops", () => {

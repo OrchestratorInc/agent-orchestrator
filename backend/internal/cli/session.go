@@ -170,7 +170,9 @@ func (c *commandContext) sessionURL(ctx context.Context, id string) string {
 }
 
 type deleteSessionResponse struct {
-	SessionID string `json:"sessionId"`
+	SessionID   string        `json:"sessionId"`
+	ClosedLinks []deletedLink `json:"closedLinks,omitempty"`
+	LiveLinks   []deletedLink `json:"liveLinks,omitempty"`
 }
 
 // killSessionRequest names the AO session running the command, so the session
@@ -526,7 +528,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 		Use:   "delete <id>",
 		Short: "Permanently delete a terminated session",
 		Long: "Permanently delete a terminated session's record and its Orchestrator history (conversation, PR facts and attachments). " +
-			"Its artifact files are kept, view only, on the Artifacts page, the way the desktop app keeps them; pass --delete-artifacts to delete them too. " +
+			"Its artifact files are kept on the Artifacts page, the way the desktop app keeps them: they can't be edited, and comments on them don't go to an agent. Pass --delete-artifacts to delete them too. " +
 			"The session must be terminated and its worktree cleaned up first (ao session cleanup, or --cleanup). Git branches, pull requests and agent account usage totals are kept.",
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -540,7 +542,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVar(&opts.cleanup, "cleanup", false, "Clean up a worktree still on disk first (never forced; a dirty or locked one refuses the delete)")
-	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them, view only, on the Artifacts page")
+	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them on the Artifacts page")
 	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().BoolVar(&opts.keepArtifacts, "keep-artifacts", false, "Keep the session's artifact files (the default)")
 	_ = cmd.Flags().MarkHidden("keep-artifacts")
@@ -741,10 +743,18 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
-	return writeClaimPRResult(cmd, res, opts.review)
+	asked := ""
+	if c.daemonHosted() {
+		asked = resolvedRef
+	}
+	return writeClaimPRResult(cmd, res, opts.review, asked)
 }
 
 func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (projectDetails, error) {
+	if c.host != "" && c.daemonHosted() {
+		defer func(host string) { c.host = host }(c.host)
+		c.host = ""
+	}
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
 		return projectDetails{}, err
@@ -752,9 +762,13 @@ func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (pr
 	return res.Project, nil
 }
 
-func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool) error {
+func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool, asked string) error {
 	out := cmd.OutOrStdout()
-	if len(res.PRs) == 0 {
+	if len(res.PRs) == 0 && asked != "" {
+		if _, err := fmt.Fprintf(out, "asked session %s to claim PR %s; it runs the claim itself\n", res.SessionID, asked); err != nil {
+			return err
+		}
+	} else if len(res.PRs) == 0 {
 		if _, err := fmt.Fprintf(out, "session %s claimed PR\n", res.SessionID); err != nil {
 			return err
 		}
@@ -1072,8 +1086,21 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 			return err
 		}
 	}
+	var links []linkToClose
+	closesLinks := opts.deleteArtifacts && !c.onCloud() && !c.dryRun
+	if closesLinks {
+		var err error
+		if links, err = c.linksToClose(ctx, id); err != nil {
+			return err
+		}
+	}
 	out := cmd.OutOrStdout()
 	if !opts.yes {
+		if len(links) > 0 {
+			if _, err := fmt.Fprintf(out, "Its published links stop opening too:%s\n", listLinks(links)); err != nil {
+				return err
+			}
+		}
 		what := " and its history"
 		if opts.deleteArtifacts {
 			what = ", its history and its artifact files"
@@ -1085,6 +1112,17 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 		if !confirmed {
 			_, err := fmt.Fprintln(out, "aborted")
 			return err
+		}
+		if closesLinks {
+			shown := links
+			if links, err = c.linksToClose(ctx, id); err != nil {
+				return err
+			}
+			if added := linksNotIn(links, shown); len(added) > 0 {
+				if _, err := fmt.Fprintf(out, "Published since you were asked, so these links stop opening too:%s\n", listLinks(added)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	params := url.Values{}
@@ -1100,11 +1138,20 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 	if err := c.deleteJSON(ctx, apiPath("sessions/"+url.PathEscape(id), params), &res); err != nil {
 		return err
 	}
+	closed, live, liveErr := c.closeLinks(ctx, id, links)
+	res.ClosedLinks, res.LiveLinks = deletedLinks(closed), deletedLinks(live)
 	if opts.json {
-		return writeJSON(out, res)
+		return cmp.Or(writeJSON(out, res), liveErr)
 	}
-	_, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID)
-	return err
+	if _, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID); err != nil {
+		return err
+	}
+	if len(closed) > 0 {
+		if _, err := fmt.Fprintf(out, "Unpublished its links:%s\n", listLinks(closed)); err != nil {
+			return err
+		}
+	}
+	return liveErr
 }
 
 // restorePicks are the model and effort a restore relaunches on in place of

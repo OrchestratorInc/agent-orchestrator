@@ -163,7 +163,7 @@ export function SessionBranchSummary({
 		</InspectorSection> : null;
 	}
 
-	const commitsRow = commitsRowView(facts, t, openPRConflicting);
+	const commitsRow = merged && !facts.branch?.remoteBranch ? null : commitsRowView(facts, t, openPRConflicting);
 	// The base the daemon counted against names the update and conflict actions.
 	const behindBase = facts.branch?.base;
 	const hasWork = facts.uncommitted.length > 0 || commitsRow !== null;
@@ -257,7 +257,7 @@ export function SessionBranchSummary({
 		// A merged session keeps its branch commits as history, not as work: only
 		// new uncommitted or unpushed work earns a working tree. Being behind the
 		// base is not work, as for hasWork above.
-		const newWork = facts.uncommitted.length > 0 || (facts.branch?.unpushed ?? 0) > 0;
+		const newWork = facts.uncommitted.length > 0 || hasUnpushedWork(facts.branch, merged);
 		const showWorkingTree = !workInPR && ((merged ? newWork : hasWork) || action !== null || sendError !== null || (openPRNumber === undefined && !merged && (checkoutBranch || naming)));
 		const workingTreeTitle = checkoutBranch
 			? t("inspector.workingTreeBranch", { branch: branchTopic(checkoutBranch) })
@@ -490,10 +490,13 @@ export function branchPushNote(branch: SessionBranchState, t: TFunction): { note
 	return { note: t("inspector.git.pushed"), noteTone: "muted" };
 }
 
+function hasUnpushedWork(branch: SessionBranchState | undefined, merged: boolean): boolean {
+	return Boolean(branch && branch.unpushed > 0 && (branch.remoteBranch || !merged));
+}
+
 export function gitActionPlan(facts: GitFacts, openPRNumber: number | undefined, shippedHeadShas: string[] = [], prConflicting = false, merged = false): GitActionPlan | null {
 	if (!facts.loaded) return null;
 	const dirty = facts.uncommitted.length > 0;
-	const unpushed = facts.branch?.unpushed ?? 0;
 	const head = facts.branch?.head;
 	// A squash or rebase merge leaves the branch "ahead" of its base for good, so
 	// a tip that is a merged or closed PR's head has nothing new to ship or update.
@@ -512,7 +515,7 @@ export function gitActionPlan(facts: GitFacts, openPRNumber: number | undefined,
 	if (branchRemoteAhead(facts.branch) > 0) return { primary: "syncRemote", menu: dirty ? ["commit"] : [] };
 	// Work comes first: nothing offers a PR until every change is committed and pushed.
 	if (dirty) return { primary: "commitPush", menu: ["commit", ...update] };
-	if (unpushed > 0) return { primary: "push", menu: update };
+	if (hasUnpushedWork(facts.branch, merged)) return { primary: "push", menu: update };
 	if (openPRNumber === undefined && (facts.branch?.commits ?? 0) > 0 && !shipped) return { primary: "createPR", menu: ["createDraftPR", ...update] };
 	return update.length ? { primary: update[0], menu: [] } : null;
 }

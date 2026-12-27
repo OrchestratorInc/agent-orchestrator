@@ -19,6 +19,7 @@ import { projectBotViewId } from "../bots/bot-ops";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
+import { useNewOrchestratorAgent } from "./NewOrchestratorAgent";
 import { NewOrchestratorRepos, type PickedRepo, type RepoDraft } from "./NewOrchestratorRepos";
 import { OnboardingBack, OnboardingDialog, OnboardingPreviewMotion, type OnboardingStep, PreviewMascot } from "./OnboardingDialog";
 import { ORCHESTRATOR_OBJECTIVES, type OrchestratorObjective, type OrchestratorObjectiveId } from "./orchestrator-objectives";
@@ -102,6 +103,8 @@ function IdentityPreview({ look, title, description, name, onName, onEnter }: {
 const ROW_CLASS = "flex w-full items-center gap-3 rounded-lg border-y border-transparent bg-clip-padding px-3 py-2 text-left ring-inset";
 const rowState = (checked: boolean) => (checked ? "bg-interactive-hover" : "hover:bg-interactive-hover");
 
+const OBJECTIVE_INPUT_MAX_LENGTH = 2000;
+
 function ObjectiveRow({ objective, checked }: { objective: OrchestratorObjective; checked: boolean }) {
 	const { t } = useTranslation();
 	return (
@@ -142,9 +145,9 @@ function CharacterGrid({ color, value, onChange }: { color: BotColor; value: Bot
 					value={character}
 					aria-label={t(BOT_CHARACTER_LABEL_KEYS[character].name)}
 					// A clear border keeps the fills apart while the cells touch, so hover never drops between them.
-					className="flex h-12 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
+					className="flex h-16 items-center justify-center rounded-md border-2 border-transparent bg-clip-padding outline-none ring-inset hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=checked]:bg-interactive-hover"
 				>
-					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-6 w-7" />
+					<BotMascot animation="choice" color={botLookToken(color, character)} className="h-10 w-11 max-w-full" />
 				</RadioGroupPrimitive.Item>
 			))}
 		</RadioGroupPrimitive.Root>
@@ -217,6 +220,8 @@ export function NewOrchestratorOnboarding() {
 	const [creating, setCreating] = useState(false);
 	const [error, setError] = useState<string>();
 	useEffect(() => setError(undefined), [step]);
+	const agent = useNewOrchestratorAgent({ cloud: repos.cloud, hostId, cloudOrgId, disabled: creating || Boolean(made) });
+	const agentPick = agent.pick;
 
 	const create = useCallback(async (cloud: boolean, picked: readonly PickedRepo[]) => {
 		setError(undefined);
@@ -230,6 +235,7 @@ export function NewOrchestratorOnboarding() {
 					color: look,
 					objective: objectiveText,
 					...(objective ? { objectiveTemplate: objective.id } : {}),
+					...(agentPick ? { agent: agentPick } : {}),
 				});
 				setMade({ id: projectId, cloud, name: shownName.trim() });
 				useSidebarViewStore.getState().touchOrchestrator(sessionUiKey(projectId, hostId), Date.now(), { ensureListed: true });
@@ -248,7 +254,7 @@ export function NewOrchestratorOnboarding() {
 		} finally {
 			setCreating(false);
 		}
-	}, [addRepos, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, t]);
+	}, [addRepos, agentPick, close, createCloud, createLocal, hostId, look, made, navigate, objective, objectiveText, shownName, t]);
 
 	if (step === "repos") {
 		return (
@@ -260,6 +266,8 @@ export function NewOrchestratorOnboarding() {
 				creating={creating}
 				made={made}
 				error={error}
+				agent={agent.element}
+				agentPending={agent.pending}
 				onBack={() => setStep("character")}
 				onClose={close}
 				onCreate={create}
@@ -291,16 +299,17 @@ export function NewOrchestratorOnboarding() {
 					id="new-orchestrator-objective"
 					value={objectiveValue}
 					placeholder={t("projectBots.objectives.writeOwn")}
-					maxLength={ORCHESTRATOR_OBJECTIVE_MAX_LENGTH}
+					maxLength={OBJECTIVE_INPUT_MAX_LENGTH}
 					rows={3}
 					aria-invalid={objectiveTooLong || undefined}
 					onChange={(event) => setEdited(event.target.value)}
 					className="min-h-0 resize-none placeholder:text-passive"
 				/>
+				<p className="mt-1.5 text-right text-xs text-muted-foreground tabular-nums">{objectiveValue.length}/{OBJECTIVE_INPUT_MAX_LENGTH}</p>
 				{objectiveTooLong ? <p role="alert" className="mt-2 text-sm text-error">{t("projectBots.objectives.tooLong")}</p> : null}
 				<p className="mt-6 mb-2.5 text-sm font-medium text-foreground">{t("bots.character")}</p>
 				<CharacterGrid color={shownColor} value={character} onChange={setCharacter} />
-				<BotColorPicker value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center" />
+				<BotColorPicker size="lg" value={color} onChange={setColor} onPreview={setHoverColor} className="mt-5 justify-center gap-3" />
 			</OnboardingDialog>
 		);
 	}

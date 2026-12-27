@@ -42,6 +42,10 @@ const (
 	// pass globs the provider's whole transcript tree for it, and the pipeline
 	// keeps retrying discovery every 30 seconds.
 	finalizingDiscoveryGrace = time.Hour
+	// discoveryMissTTL is how long a transcript tree search that found nothing
+	// is trusted. Each search lists every provider project directory, so it
+	// outlasts the reconcile interval; a hook always searches again.
+	discoveryMissTTL = 10 * time.Minute
 )
 
 var nativeUsageIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -289,6 +293,7 @@ func resolveQwenStoragePath(path, home, workspace string) string {
 type collectorStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(context.Context) ([]domain.SessionRecord, error)
 	UpsertUsageBinding(context.Context, domain.UsageBindingRecord) (domain.UsageBindingRecord, error)
 	UpsertUsageBindingForChatGeneration(context.Context, domain.UsageBindingRecord, string) (domain.UsageBindingRecord, bool, bool, error)
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
@@ -324,6 +329,10 @@ type Collector struct {
 	discoveryAfterID int64
 	// Guarded separately from mu, which RecordHook holds across the whole hook.
 	routeMu sync.RWMutex
+	missMu  sync.Mutex
+	// discoveryMisses records when a tree search for a harness and native id
+	// last found nothing.
+	discoveryMisses map[string]time.Time
 }
 
 func (c *Collector) qwenUsageRoot(ctx context.Context, sessionID domain.SessionID) (string, error) {
@@ -568,7 +577,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	}
 	if signal.NativeSessionID != "" && mainPath == "" &&
 		(session.Harness != domain.HarnessClaudeCode || finalizing && !existsForDiscovery) {
-		mainPath, err = c.discoverPath(ctx, session.Harness, signal.NativeSessionID, session.ID, session.Metadata.WorkspacePath, false)
+		mainPath, err = c.discoverPath(ctx, session.Harness, signal.NativeSessionID, session.ID, session.Metadata.WorkspacePath, false, false)
 		if err != nil {
 			return err
 		}
@@ -682,6 +691,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 			c.notifySourceInventory(true)
 			return err
 		}
+		c.forgetDiscoveryMiss(binding.Harness, binding.NativeRootID)
 		inventoryChanged = inventoryChanged || changed
 		if session.Harness == domain.HarnessKimi {
 			if err := c.registerDiscoveredKimiAgents(ctx, binding, mainArtifact.path, now, false); err != nil {
@@ -1027,7 +1037,7 @@ func (c *Collector) backfillSession(ctx context.Context, session domain.SessionR
 	if err != nil {
 		return err
 	}
-	path, err := c.discoverPath(ctx, session.Harness, nativeID, session.ID, session.Metadata.WorkspacePath, direct)
+	path, err := c.discoverPath(ctx, session.Harness, nativeID, session.ID, session.Metadata.WorkspacePath, direct, true)
 	if err != nil {
 		return err
 	}
@@ -1126,7 +1136,7 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	defer c.mu.Release(1)
 
 	var errs []error
-	sessions, err := c.store.ListAllSessions(ctx)
+	sessions, err := c.store.ListLiveSessions(ctx)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -1473,7 +1483,7 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		targetState = domain.UsageBindingFinalizing
 	}
 
-	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID, session.Metadata.WorkspacePath, false)
+	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID, session.Metadata.WorkspacePath, false, !finalizingDiscoveryExpired(binding, targetState, now))
 	if err != nil {
 		return err
 	}
@@ -2919,7 +2929,7 @@ func pathWithinRoot(ctx context.Context, path, root string) bool {
 
 // discoverPath finds a native transcript. direct limits Claude to the
 // workspace's own project directory.
-func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct bool) (string, error) {
+func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct, useMissCache bool) (string, error) {
 	if !nativeUsageIDPattern.MatchString(nativeID) {
 		return "", nil
 	}
@@ -2962,6 +2972,12 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 			}
 		}
 	}
+	if len(patterns) == 0 {
+		return "", nil
+	}
+	if useMissCache && c.recentDiscoveryMiss(harness, nativeID) {
+		return "", nil
+	}
 	type candidate struct {
 		path string
 		mod  time.Time
@@ -2989,9 +3005,47 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].mod.After(matches[j].mod) })
 	if len(matches) == 0 {
+		c.recordDiscoveryMiss(harness, nativeID)
 		return "", nil
 	}
 	return matches[0].path, nil
+}
+
+func discoveryMissKey(harness domain.AgentHarness, nativeID string) string {
+	return string(harness) + "\x00" + nativeID
+}
+
+func (c *Collector) recentDiscoveryMiss(harness domain.AgentHarness, nativeID string) bool {
+	key := discoveryMissKey(harness, nativeID)
+	c.missMu.Lock()
+	defer c.missMu.Unlock()
+	at, ok := c.discoveryMisses[key]
+	if ok && c.now().Sub(at) < discoveryMissTTL {
+		return true
+	}
+	delete(c.discoveryMisses, key)
+	return false
+}
+
+func (c *Collector) recordDiscoveryMiss(harness domain.AgentHarness, nativeID string) {
+	c.missMu.Lock()
+	defer c.missMu.Unlock()
+	if c.discoveryMisses == nil {
+		c.discoveryMisses = map[string]time.Time{}
+	}
+	now := c.now()
+	for key, at := range c.discoveryMisses {
+		if now.Sub(at) >= discoveryMissTTL {
+			delete(c.discoveryMisses, key)
+		}
+	}
+	c.discoveryMisses[discoveryMissKey(harness, nativeID)] = now
+}
+
+func (c *Collector) forgetDiscoveryMiss(harness domain.AgentHarness, nativeID string) {
+	c.missMu.Lock()
+	defer c.missMu.Unlock()
+	delete(c.discoveryMisses, discoveryMissKey(harness, nativeID))
 }
 
 func qwenUsageFilename(name string) bool {

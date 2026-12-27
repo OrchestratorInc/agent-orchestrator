@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { friendlyVersion, HarnessUpdateNotice, noticeCoversLiveBrowser } from "./HarnessUpdateNotice";
 import { useHarnessUpdateNoticeRect } from "../hooks/useHarnessUpdateNoticeClearance";
 import { apiClient } from "../lib/api-client";
+import { aoBridge } from "../lib/bridge";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { appI18n } from "../i18n";
 import { updateAdvisoryQueryKey, installJobsQueryKey, installerQueryKey, trackInstallRequest } from "../hooks/useHarnessUpdates";
@@ -12,6 +13,7 @@ import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
 import { autoAttemptedReleases, refusedHarnessStarts, useHarnessAutoUpdateStore } from "../stores/harness-auto-update-store";
 import { useHarnessUpdateActivityStore } from "../stores/harness-update-activity-store";
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
 import type { AgentId } from "../lib/agent-options";
 
@@ -61,7 +63,7 @@ describe("startup harness update notice", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
+		useUiStore.setState({ settingsModal: null, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		autoAttemptedReleases.clear();
 		refusedHarnessStarts.clear();
@@ -84,17 +86,6 @@ describe("startup harness update notice", () => {
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
 		expect(notice).not.toHaveAttribute("data-browser-native-overlay");
 		expect(notice).toHaveClass("absolute", "top-3", "right-3");
-	});
-
-	it("stays hidden while the one-time project-click notice modal is open and appears after it closes", async () => {
-		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true });
-		mountNotice();
-		// Let all readiness and advisory queries settle while the modal is open.
-		await waitFor(() => expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", expect.anything()));
-		expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull();
-
-		act(() => useUiStore.setState({ projectClickOrchestratorNoticeOpen: false }));
-		expect(await screen.findByRole("region", { name: "Agent updates available" })).toBeInTheDocument();
 	});
 
 	it("stays hidden while the one-time archive-on-merge notice modal is open and appears after it closes", async () => {
@@ -236,6 +227,45 @@ describe("startup harness update notice", () => {
 		}));
 		expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/{agent}/update-advisory", expect.objectContaining({ params: expect.objectContaining({ query: { refresh: true } }) }));
 		expect(useUiStore.getState().settingsModal).toBe(before);
+	});
+
+	it("says per saved host what the sync did, and syncs nothing with the switch off", async () => {
+		publishSavedRemoteHosts([{ hostId: "h-tryy", label: "tryy", status: "offline" }]);
+		useUiStore.setState({ syncHarnessUpdates: false });
+		const first = mountNotice();
+		await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything()));
+		expect(screen.queryByText("Claude Code on your other hosts")).toBeNull();
+		first.unmount();
+		useUiStore.setState({ syncHarnessUpdates: true });
+		mountNotice();
+		await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+		expect(await screen.findByText("Claude Code on your other hosts")).toBeTruthy();
+		expect(screen.getByText("tryy: not updated, not connected")).toBeTruthy();
+		publishSavedRemoteHosts([]);
+		useUiStore.setState({ syncHarnessUpdates: false });
+	});
+
+	it("hands an update another machine started here to the sidebar, without a click", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			let jobs: unknown[] = [];
+			const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+			vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/agents/install-jobs"
+				? { data: { jobs } } as never
+				: (get as (path: string, options: unknown) => Promise<never>)(path, options));
+			mountNotice();
+			const notice = await screen.findByRole("region", { name: "Agent updates available" });
+			expect(within(notice).getByRole("button", { name: "Update" })).toBeTruthy();
+			// The idle check is timed from the first jobs read, which can land after the notice shows.
+			await waitFor(() => expect(vi.mocked(apiClient.GET).mock.calls.some((call) => (call as unknown[])[0] === "/api/v1/agents/install-jobs")).toBe(true));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			jobs = [{ target: "claude-code", status: "installing", method: "official-installer", startedAt: "2026-12-19T10:00:00Z", updatedAt: "2026-12-19T10:00:00Z" }];
+			await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+			await waitFor(() => expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull());
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("updates the collapsed notification stack once and continues after a failed start", async () => {
@@ -613,7 +643,7 @@ describe("harness updates while sessions run", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		localStorage.clear();
-		useUiStore.setState({ settingsModal: null, projectClickOrchestratorNoticeOpen: false, archiveOnMergeNoticeOpen: false });
+		useUiStore.setState({ settingsModal: null, archiveOnMergeNoticeOpen: false });
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		autoAttemptedReleases.clear();
 		refusedHarnessStarts.clear();
@@ -768,6 +798,33 @@ describe("harness updates while sessions run", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
+	it("keeps automatic updates and updates that failed here off the other hosts", async () => {
+		publishSavedRemoteHosts([{ hostId: "h-tryy", label: "tryy", status: "offline" }]);
+		useUiStore.setState({ syncHarnessUpdates: true });
+		const log = vi.spyOn(aoBridge.remotes, "logHarnessSync");
+		try {
+			useHarnessAutoUpdateStore.setState({ enabled: true });
+			const first = mountNotice();
+			await waitFor(() => expect(installs).toHaveLength(1));
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+			expect(log).not.toHaveBeenCalled();
+			first.unmount();
+			useHarnessAutoUpdateStore.setState({ enabled: false });
+			autoAttemptedReleases.clear();
+			installs.length = 0;
+			installResponse = (agent) => ({ data: { target: agent, status: "unsupported", error: "The npm prefix that owns Claude Code is not writable." } });
+			mountNotice();
+			await userEvent.click(within(await screen.findByRole("region", { name: "Agent updates available" })).getByRole("button", { name: "Update" }));
+			await waitFor(() => expect(installs).toHaveLength(1));
+			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+			expect(log).not.toHaveBeenCalled();
+		} finally {
+			log.mockRestore();
+			publishSavedRemoteHosts([]);
+			useUiStore.setState({ syncHarnessUpdates: false });
+		}
+	});
+
 	it("shows no card and starts nothing for an automatic update whose sessions must end first", async () => {
 		useHarnessAutoUpdateStore.setState({ enabled: true });
 		advisories["claude-code"] = { ...claudeAdvisory, inUse: { liveSessions: 1, sessionIds: ["s1"], level: "blocked" } };
@@ -823,7 +880,7 @@ describe("harness updates while sessions run", () => {
 		expect(installs).toHaveLength(0);
 		other.resolve();
 		await pending;
-		act(() => client.setQueryData(installJobsQueryKey, [{ target: "tmux", status: "succeeded" }]));
+		act(() => client.setQueryData(installJobsQueryKey, [{ target: "gh", status: "succeeded" }]));
 		await waitFor(() => expect(installs).toHaveLength(1));
 	});
 

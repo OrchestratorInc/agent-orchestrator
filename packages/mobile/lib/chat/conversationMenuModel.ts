@@ -52,9 +52,9 @@ export type ConversationMenuState = {
 	switchingToChat?: boolean;
 	/** Something the agent produced is ready to preview. */
 	previewReady?: boolean;
-	/** The simulator or emulator this session holds, when it holds one. */
 	/** The session has made a computer-use call, so its steps can be opened. */
 	hasComputerUse?: boolean;
+	/** The simulator or emulator this session holds, when it holds one. */
 	deviceName?: string;
 	/** Files in the session's artifact directory, when known. */
 	artifactCount?: number;
