@@ -2466,6 +2466,50 @@ func TestServiceSchedulerLocalizedStatusStillWorks(t *testing.T) {
 	}
 }
 
+func TestServiceSchedulerQueuedTaskCountsAsRunning(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "windows"
+	t.Cleanup(func() { serviceGOOS = old })
+
+	var calls []serviceCall
+	registered := map[string]bool{}
+	deps := serviceSchedulerDeps(&calls, registered, nil)
+	if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &commandContext{deps: deps.withDefaults()}
+	spec, err := ctx.currentServiceSpec(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Between logon and the first start Get-ScheduledTask answers Queued, not
+	// Running. The task is enabled and about to run, so a reinstall at that
+	// moment must treat it as the service's own task.
+	inner := deps.CommandOutput
+	deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "powershell":
+			return []byte("Queued\r\n"), nil
+		case name == "schtasks" && args[0] == "/query" && !slices.Contains(args, "/xml"):
+			return []byte("Estado: En cola\r\n"), nil
+		}
+		return inner(ctx, name, args...)
+	}
+	ctx.deps = deps.withDefaults()
+	running, enabled, err := ctx.serviceState(context.Background(), spec)
+	if err != nil || !running || !enabled {
+		t.Fatalf("serviceState = (%v, %v, %v), want a queued task reported as running and enabled", running, enabled, err)
+	}
+	if _, _, err := executeCLI(t, deps, "service", "status"); err != nil {
+		t.Fatalf("service status with a queued task: %v", err)
+	}
+	if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait", "--json"); err != nil {
+		t.Fatalf("reinstall with a queued task: %v", err)
+	}
+}
+
 func TestServiceSchedulerLeavesForeignTaskAlone(t *testing.T) {
 	setConfigEnv(t)
 	setServiceHome(t)

@@ -18,7 +18,7 @@ There are two ways to get `ao`:
   ```
 
   ```powershell
-  irm https://orchestrator.inc/cli/install.ps1 | iex
+  irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
   ```
 
   Put `~/.local/bin` on your `PATH` if it isn't already (the installer prints the line to add), or set `AO_INSTALL_BIN_DIR` to write `ao` somewhere else. On Windows the installer adds its folder to your user `PATH` itself, and `-NoPath` leaves `PATH` alone. `ao update` updates this install later.
