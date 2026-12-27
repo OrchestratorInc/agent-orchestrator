@@ -6,7 +6,7 @@
  * /me/providers connection, so every change here refreshes that list too.
  */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
@@ -14,19 +14,22 @@ import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
 import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
-import { providerConnectionsQueryKey } from "./useProviderConnections";
-import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
+import { providerConnectionsKey, providerConnectionsQueryKey } from "./useProviderConnections";
 
 export const cloudAgentAccountsQueryKey = ["cloud-agent-accounts"] as const;
-const sessionAccountKey = (sessionId: string) => [...cloudAgentAccountsQueryKey, "session", sessionId] as const;
+export const cloudAgentAccountsListKey = (baseUrl: string, userId: string) =>
+	[...cloudAgentAccountsQueryKey, "list", baseUrl, userId] as const;
+export const cloudSessionAccountKey = (baseUrl: string, userId: string, orgId: string, sessionId: string, agent?: string) =>
+	[...cloudAgentAccountsQueryKey, "session", baseUrl, userId, orgId, sessionId, agent] as const;
 
 export function useCloudAgentAccounts(enabled = true) {
-	const { client, ready } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled, { bindAccount: true });
 	return useQuery({
-		queryKey: cloudAgentAccountsQueryKey,
+		queryKey: cloudAgentAccountsListKey(baseUrl, userId),
 		enabled: ready && enabled,
 		staleTime: 30_000,
-		queryFn: async (): Promise<CloudCpAgentAccount[]> => (await client.listAgentAccounts()).agentAccounts,
+		refetchOnReconnect: "always",
+		queryFn: async ({ signal }): Promise<CloudCpAgentAccount[]> => (await client.listAgentAccounts({ signal })).agentAccounts,
 	});
 }
 
@@ -68,10 +71,11 @@ export function useCloudAgentAccountLimits(enabled = true) {
 }
 
 /** The account a Cloud session's agent runs on. */
-export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined) {
-	const { client, ready } = useCloudCp(Boolean(orgId && sessionId));
+export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string) {
+	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId), { bindAccount: true });
 	return useQuery({
-		queryKey: sessionAccountKey(sessionId ?? ""),
+		queryKey: cloudSessionAccountKey(baseUrl, userId, orgId ?? "", sessionId ?? "", agent),
+		refetchOnReconnect: "always",
 		enabled: ready && Boolean(orgId && sessionId),
 		queryFn: ({ signal }) => client.getSessionAgentAccount(orgId ?? "", sessionId ?? "", { signal }),
 	});
@@ -100,18 +104,25 @@ export function isCloudSubscriptionAccount(account: Pick<CloudCpAgentAccount, "c
 /** How long Refresh waits for fresh readings before giving up. */
 const CLOUD_LIMITS_REFRESH_TIMEOUT_MS = 30_000;
 
+export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUrl: string, userId: string) {
+	const connections = { queryKey: providerConnectionsKey(baseUrl, userId), exact: true };
+	const belongsToUser = (key: readonly unknown[]) => key[2] === baseUrl && key[3] === userId;
+	await Promise.all([
+		queryClient.resetQueries(connections),
+		queryClient.cancelQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: ({ queryKey }) => belongsToUser(queryKey) && queryKey[1] !== "limits" })
+			.then(() => queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: ({ queryKey }) => belongsToUser(queryKey) }, { cancelRefetch: false })),
+	]);
+}
+
 export function useCloudAgentAccountActions() {
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const refreshIdentity = useRef<{ baseUrl: string; userId: string } | null>(null);
 	useEffect(() => {
 		refreshIdentity.current = ready ? { baseUrl, userId } : null;
 		return () => { refreshIdentity.current = null; };
 	}, [baseUrl, userId, ready]);
-	const refresh = () => Promise.all([
-		queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey }),
-		queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey }),
-	]);
+	const refresh = () => refreshCloudAgentAccounts(queryClient, baseUrl, userId);
 	return {
 		refresh,
 		/**
@@ -176,10 +187,11 @@ export function useCloudAgentAccountActions() {
 		 * its window and fail: as an agent switch does, a terminal whose agent's
 		 * latest activity is idle is stopped directly, and a working one drains.
 		 */
-		switchSession: async (orgId: string, sessionId: string, accountId: string, stopTurn = false, terminal = false) => {
+		switchSession: async (orgId: string, sessionId: string, accountId: string, stopTurn = false, terminal = false, signal?: AbortSignal) => {
 			let interrupt = stopTurn;
 			if (!interrupt && terminal) {
-				const { session: latest } = await client.getSession(orgId, sessionId);
+				const { session: latest } = await client.getSession(orgId, sessionId, { signal });
+				if (signal?.aborted) return;
 				interrupt = !["active", "waiting_input", "blocked"].includes(latest.activityState) &&
 					latest.status !== "working" && latest.status !== "needs_input";
 			}
@@ -187,9 +199,8 @@ export function useCloudAgentAccountActions() {
 				accountId,
 				...(interrupt ? { policy: "interrupt" as const } : {}),
 			});
-			await queryClient.invalidateQueries({ queryKey: sessionInterfaceTransitionQueryKey(sessionId, { orgId }) });
 			return transition;
 		},
-		refreshSession: (sessionId: string) => queryClient.invalidateQueries({ queryKey: sessionAccountKey(sessionId) }),
+		sessionKey: (sessionId: string, orgId: string, agent?: string) => cloudSessionAccountKey(baseUrl, userId, orgId, sessionId, agent),
 	};
 }
