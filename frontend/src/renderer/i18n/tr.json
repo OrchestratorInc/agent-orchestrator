@@ -5149,7 +5149,7 @@
 	"chat.rollBackToHere": "Buraya geri dön",
 	"chat.taskNamed": "Yeni görevin adı: <task>{{title}}</task>",
 	"chat.sender.externalBot": "Harici bot",
-	"chat.sender.inProject": "{{project}} içinde {{sender}}",
+	"chat.sender.inProject": "{{sender}} ({{project}})",
 	"chat.sender.session": "{{agent}} oturumu",
 	"chat.sender.sessionInProject": "{{project}} içinde {{agent}} oturumu",
 	"chat.automation.ciFailing": "<pr>#{{number}}</pr> üzerinde <strong>CI başarısız</strong>",

@@ -5259,7 +5259,7 @@
 	"chat.rollBackToHere": "여기까지 되돌리기",
 	"chat.taskNamed": "새 작업 이름: <task>{{title}}</task>",
 	"chat.sender.externalBot": "외부 봇",
-	"chat.sender.inProject": "{{project}}의 {{sender}}",
+	"chat.sender.inProject": "{{sender}} ({{project}})",
 	"chat.sender.session": "{{agent}} 세션",
 	"chat.sender.sessionInProject": "{{project}}의 {{agent}} 세션",
 	"chat.automation.ciFailing": "<pr>#{{number}}</pr>에서 <strong>CI 실패</strong>",
