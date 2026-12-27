@@ -587,6 +587,7 @@ export interface ChatWorkspaceProps {
 	settingsReady?: boolean;
 	/** The agent's own settings have not arrived; the bar shows the saved ones, disabled. */
 	settingsLoading?: boolean;
+	allowDeviceCatalog?: boolean;
 	/** The model this chat's agent last reported running, named while its settings load. */
 	lastModel?: string;
 	/** Freeze agent-owned Chat controls while a durable session mutation owns input. */
@@ -1089,6 +1090,7 @@ function ChatWorkspaceContent({
 	startingSteps,
 	settingsReady = true,
 	settingsLoading = false,
+	allowDeviceCatalog = false,
 	lastModel,
 	agentInputDisabled = false,
 	newWorkDisabled = false,
@@ -2519,7 +2521,7 @@ function ChatWorkspaceContent({
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} compactNote={compactNote} /> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
-					modelsLoading={settingsLoading}
+					modelsLoading={settingsLoading && allowDeviceCatalog}
 					lastModel={lastModel}
 					models={models ?? []}
 					settings={stableSettings}
@@ -2559,6 +2561,7 @@ function ChatWorkspaceContent({
 			settingsReady,
 			settingsLocked,
 			settingsLoading,
+			allowDeviceCatalog,
 			lastModel,
 			configOptionError,
 			configOptionPending,

@@ -64,6 +64,13 @@ function signedOutSnapshot({ didWork }: { didWork: boolean }): ConversationSnaps
 	};
 }
 
+const cloudSession = {
+	id: chatFixture.sessionId, workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Cloud chat",
+	provider: "claude-code", kind: "worker", mode: "chat", status: "working", updatedAt: "2026-08-15T00:00:00Z",
+	activity: { state: "active", lastActivityAt: "2026-08-15T00:00:00Z" }, prs: [], runtimeConnected: true,
+	cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "running", observedState: "running" },
+} satisfies WorkspaceSession;
+
 const band = () => screen.getByTestId("login-band");
 /** The refused messages' lines, in timeline order. */
 const statusLines = () => screen.getAllByTestId("login-status");
@@ -478,6 +485,28 @@ describe("ChatWorkspace refused login", () => {
 		}
 	});
 
+	it("gates the device catalog in the actual picker during local and Cloud loading and recovers on return", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		client.setQueryData(["agent-models", "codex", ""], { models: [{ id: "device-only", label: "Device Only", isDefault: true }] });
+		const snapshot = { ...chatFixture, harness: "codex", settings: {}, turns: [], items: [] };
+		const draw = (allowed: boolean, cloud = false, cloudOrgId?: string) => <QueryClientProvider client={client}>
+			<ChatWorkspace snapshot={snapshot} session={cloud ? { ...cloudSession, provider: "codex" } : undefined}
+				settingsLoading allowDeviceCatalog={allowed} onChooseSettings={vi.fn()}
+				agentSwitch={{ projectId: "p", onPendingChange: vi.fn(), cloudOrgId, harnessView: cloud ? "cloud" : "local" }} />
+		</QueryClientProvider>;
+		const { rerender } = render(draw(true));
+		const trigger = () => screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
+		await waitFor(() => expect(trigger()).toHaveTextContent("Device Only"));
+		rerender(draw(false));
+		expect(trigger()).not.toHaveTextContent("Device Only");
+		rerender(draw(false, true));
+		expect(trigger()).not.toHaveTextContent("Device Only");
+		rerender(draw(false, true, "org-1"));
+		expect(trigger()).not.toHaveTextContent("Device Only");
+		rerender(draw(true));
+		await waitFor(() => expect(trigger()).toHaveTextContent("Device Only"));
+	});
+
 	it("retries a failed binding before accepting a device login", async () => {
 		const lookup = slowAccountLookup();
 		const snapshot = signedOutSnapshot({ didWork: false });
@@ -754,12 +783,7 @@ describe("ChatWorkspace refused login", () => {
 	});
 
 	it("holds a cloud chat's composer while its agent's Cloud login is refused, and offers the login", async () => {
-		const session = {
-			id: chatFixture.sessionId, workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Cloud chat",
-			provider: "claude-code", kind: "worker", mode: "chat", status: "working", updatedAt: "2026-08-15T00:00:00Z",
-			activity: { state: "active", lastActivityAt: "2026-08-15T00:00:00Z" }, prs: [], runtimeConnected: true,
-			cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "running", observedState: "running" },
-		} satisfies WorkspaceSession;
+		const session = cloudSession;
 		const snapshot = signedOutSnapshot({ didWork: false });
 		const retry = vi.fn();
 		const local = <ChatWorkspace snapshot={snapshot} retryControl={{ retry }} />;

@@ -102,6 +102,32 @@ it("rejects late login reads after a Cloud user round trip even when the origina
 	for (const read of reads) expect(read).toHaveBeenCalledTimes(3);
 });
 
+it("clears the previous provider on a failed post-mutation refresh and rejects its late response before recovery", async () => {
+	const old = Promise.withResolvers<unknown>();
+	const read = cloud.client.listUserProviderConnections;
+	read.mockResolvedValueOnce({ providerConnections: [{ id: "original" }] })
+		.mockReturnValueOnce(old.promise)
+		.mockRejectedValueOnce(new Error("offline"))
+		.mockResolvedValue({ providerConnections: [{ id: "replacement" }] });
+	const { result } = renderHook(() => ({ providers: useProviderConnections(), actions: useCloudAgentAccountActions() }), { wrapper: Wrapper });
+	await waitFor(() => expect(result.current.providers.data?.[0]?.id).toBe("original"));
+	expect(result.current.providers.isError).toBe(false);
+	const previous = result.current.providers.refetch();
+	await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+	await act(async () => result.current.actions.makeDefault("replacement"));
+	await waitFor(() => expect(result.current.providers.isError).toBe(true));
+	expect(result.current.providers.data).toBeUndefined();
+	expect(read.mock.calls[1][0].signal.aborted).toBe(true);
+	await act(async () => {
+		old.resolve({ providerConnections: [{ id: "old" }] });
+		await previous;
+	});
+	expect(result.current.providers.data).toBeUndefined();
+	await act(async () => { await result.current.providers.refetch(); });
+	await waitFor(() => expect(result.current.providers.data?.[0]?.id).toBe("replacement"));
+	expect(read).toHaveBeenCalledTimes(4);
+});
+
 it("replaces initial reads started before a default change even if they finish last", async () => {
 	const old = Promise.withResolvers<void>();
 	cloud.client.listAgentAccounts.mockImplementationOnce(async () => { await old.promise; return { agentAccounts: [{ id: "old" }] }; })

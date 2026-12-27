@@ -67,6 +67,8 @@ type MoveRequest = { scope: object } & (
 	| { phase: "failed"; message: string }
 );
 
+const bindingReads = new WeakMap<object, { id: string; promise: Promise<void> }>();
+
 function useAccountMove({ session, shown, bindingKey, savedId, context, label, start }: {
 	session: WorkspaceSession;
 	shown: boolean;
@@ -93,9 +95,26 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 	const accountMove = shown ? (transition?.targetAccountId ? transition : endedAccountMove) : undefined;
 	const moving = interfaceTransitionIsActive(transition) && Boolean(accountMove);
 	const settledPhase = endedAccountMove ? "unreported" : accountMove && !moving ? accountMove.phase : undefined;
-	const settled = useMemo(() => settledPhase ? { scope, id: accountMove?.id, phase: settledPhase } : undefined, [scope, accountMove?.id, settledPhase]);
+	const settled = useMemo(() => settledPhase && accountMove?.id ? { scope, id: accountMove.id, phase: settledPhase } : undefined, [scope, accountMove?.id, settledPhase]);
 	const [read, setRead] = useState<{ settled: typeof settled; confirmed?: SessionInterfaceTransition }>();
-	const reread = useEffectEvent(() => refreshAccountQueries(queryClient, { queryKey: bindingKey, exact: true }));
+	const reread = useEffectEvent((id: string) => {
+		const filters = { queryKey: bindingKey, exact: true };
+		const query = queryClient.getQueryCache().find(filters);
+		if (!query) return refreshAccountQueries(queryClient, filters);
+		const pending = bindingReads.get(query);
+		if (pending?.id === id) return pending.promise;
+		const promise = refreshAccountQueries(queryClient, filters).then(async () => {
+			let joined: Promise<unknown> | undefined;
+			while (query.state.fetchStatus === "fetching" && query.promise && query.promise !== joined) {
+				joined = query.promise;
+				await joined.catch(() => undefined);
+			}
+		}).finally(() => {
+			if (bindingReads.get(query)?.promise === promise) bindingReads.delete(query);
+		});
+		bindingReads.set(query, { id, promise });
+		return promise;
+	});
 	const consumeEndedMove = useEffectEvent(() => {
 		if (!endedAccountMove) return;
 		const status = queryClient.getQueryData<SessionInterfaceTransitionStatus>(queryKey);
@@ -108,7 +127,7 @@ function useAccountMove({ session, shown, bindingKey, savedId, context, label, s
 	useEffect(() => {
 		if (!settled) return;
 		let current = true;
-		void reread().then(() => { if (current) setRead({ settled, confirmed: consumeEndedMove() }); });
+		void reread(settled.id).then(() => { if (current) setRead({ settled, confirmed: consumeEndedMove() }); });
 		return () => { current = false; };
 	}, [settled]);
 
@@ -293,7 +312,7 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	} : undefined, [currentId, moving, onPick, options, shown]);
 
 	const loading = shown && (accounts.isLoading || current.isLoading);
-	const bound = readBinding && current.isSuccess && current.fetchStatus === "idle" && accounts.isSuccess && current.data.agent === session.provider
+	const bound = readBinding && current.isSuccess && current.fetchStatus === "idle" && accounts.isSuccess && accounts.fetchStatus === "idle" && current.data.agent === session.provider
 		? providerAccounts.find((account) => account.id === current.data.accountId) : undefined;
 	return { shown, loading, bound, agentAccounts, ownLogin, meUserId, choice, label, moving, status, dialog, error, clearError };
 }

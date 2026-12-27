@@ -1,12 +1,12 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { isCancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { isCancelledError, replaceEqualDeep, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
 import { agentAccountsQueryKeyFor, refreshAccountQueries, remoteHost } from "../lib/account-queries";
-import { agentReadinessQueryKeyForHost, cacheAgentReadiness, ensureAgentReadiness, type AgentReadinessSnapshot } from "./useAgentReadinessQuery";
+import { agentReadinessQueryKeyForHost, cacheAgentReadiness, ensureAgentReadiness, type AgentReadiness, type AgentReadinessSnapshot } from "./useAgentReadinessQuery";
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
@@ -212,13 +212,15 @@ export function useAgentAccountActions(hostId?: HostId) {
 		if (!provider || !readiness) return;
 		const checks = loginChecks.get(readiness) ?? {};
 		loginChecks.set(readiness, checks);
-		const before = readiness.state.dataUpdateCount;
-		const check = ensureAgentReadiness([agentAccountProviderHarness[provider]], "display", host);
+		const harness = agentAccountProviderHarness[provider];
+		const entry = () => queryClient.getQueryData<AgentReadiness>(filters.queryKey)?.agents.find((agent) => agent.id === harness);
+		const before = entry();
+		const check = ensureAgentReadiness([harness], "display", host);
 		checks[provider] = check;
 		const next = await check.catch(() => undefined);
 		if (checks[provider] !== check || queryClient.getQueryCache().find(filters) !== readiness) return;
 		delete checks[provider];
-		if (readiness.state.dataUpdateCount !== before) return;
+		if (replaceEqualDeep(before, entry()) !== before) return;
 		if (!next || !readiness.state.data) return refreshAccountQueries(queryClient, filters);
 		void queryClient.cancelQueries(filters);
 		cacheAgentReadiness(queryClient, next, host);

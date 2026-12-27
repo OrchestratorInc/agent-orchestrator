@@ -238,6 +238,28 @@ it("keeps a late forced account refresh from restoring the login before a defaul
 	expect(client.getQueryData(agentAccountsQueryKeyFor())).toEqual([after]);
 });
 
+it("keeps independent readiness results across providers when they arrive in reverse order", async () => {
+	const first = Promise.withResolvers<unknown>();
+	const accounts = [{ id: "a", provider: "codex" }, { id: "b", provider: "claude" }];
+	GET.mockReset().mockResolvedValue({ data: { accounts } });
+	POST.mockReset().mockResolvedValue({ data: { accounts } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const key = agentReadinessQueryKeyForHost();
+	const codex = agentReadiness("codex");
+	const claude = agentReadiness("claude-code");
+	client.setQueryData(key, { agents: [codex, claude].map(({ id }) => agentReadiness(id, id, { authentication: "unauthorized" })) });
+	ensure.mockReset().mockReturnValueOnce(first.promise).mockResolvedValueOnce({ data: { agents: [claude] } });
+	const { result } = accountView(client);
+	await waitFor(() => expect(result.current.accounts.data).toEqual(accounts));
+	await act(async () => {
+		await result.current.actions.makeDefault("a");
+		await result.current.actions.makeDefault("b");
+	});
+	await act(async () => first.resolve({ data: { agents: [codex] } }));
+	expect(client.getQueryData(key)).toEqual({ agents: [claude, codex] });
+	expect(ensure).toHaveBeenCalledTimes(2);
+});
+
 it("keeps a sign-out written during a default login check", async () => {
 	const old = Promise.withResolvers<unknown>();
 	const saved = { id: "saved", provider: "codex" };

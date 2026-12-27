@@ -19,7 +19,7 @@ import { providerConnectionsKey, providerConnectionsQueryKey } from "./useProvid
 export const cloudAgentAccountsQueryKey = ["cloud-agent-accounts"] as const;
 export const cloudAgentAccountsListKey = (baseUrl: string, userId: string) =>
 	[...cloudAgentAccountsQueryKey, "list", baseUrl, userId] as const;
-const sessionAccountKey = (baseUrl: string, userId: string, orgId: string, sessionId: string, agent?: string) =>
+export const cloudSessionAccountKey = (baseUrl: string, userId: string, orgId: string, sessionId: string, agent?: string) =>
 	[...cloudAgentAccountsQueryKey, "session", baseUrl, userId, orgId, sessionId, agent] as const;
 
 export function useCloudAgentAccounts(enabled = true) {
@@ -74,7 +74,7 @@ export function useCloudAgentAccountLimits(enabled = true) {
 export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string) {
 	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId), { bindAccount: true });
 	return useQuery({
-		queryKey: sessionAccountKey(baseUrl, userId, orgId ?? "", sessionId ?? "", agent),
+		queryKey: cloudSessionAccountKey(baseUrl, userId, orgId ?? "", sessionId ?? "", agent),
 		refetchOnReconnect: "always",
 		enabled: ready && Boolean(orgId && sessionId),
 		queryFn: ({ signal }) => client.getSessionAgentAccount(orgId ?? "", sessionId ?? "", { signal }),
@@ -108,12 +108,9 @@ export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUr
 	const connections = { queryKey: providerConnectionsKey(baseUrl, userId), exact: true };
 	const belongsToUser = (key: readonly unknown[]) => key[2] === baseUrl && key[3] === userId;
 	await Promise.all([
-		queryClient.cancelQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: ({ queryKey }) => belongsToUser(queryKey) && queryKey[1] !== "limits" }),
-		queryClient.cancelQueries(connections),
-	]);
-	await Promise.all([
-		queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: ({ queryKey }) => belongsToUser(queryKey) }, { cancelRefetch: false }),
-		queryClient.invalidateQueries(connections, { cancelRefetch: false }),
+		queryClient.resetQueries(connections),
+		queryClient.cancelQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: ({ queryKey }) => belongsToUser(queryKey) && queryKey[1] !== "limits" })
+			.then(() => queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, predicate: ({ queryKey }) => belongsToUser(queryKey) }, { cancelRefetch: false })),
 	]);
 }
 
@@ -204,6 +201,6 @@ export function useCloudAgentAccountActions() {
 			});
 			return transition;
 		},
-		sessionKey: (sessionId: string, orgId: string, agent?: string) => sessionAccountKey(baseUrl, userId, orgId, sessionId, agent),
+		sessionKey: (sessionId: string, orgId: string, agent?: string) => cloudSessionAccountKey(baseUrl, userId, orgId, sessionId, agent),
 	};
 }

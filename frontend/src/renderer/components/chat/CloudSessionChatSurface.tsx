@@ -38,7 +38,7 @@ import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
 import { SendsDirectly } from "./chatBubble";
 import { refreshAccountQueries } from "../../lib/account-queries";
-import { cloudAgentAccountsListKey } from "../../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountsListKey, cloudSessionAccountKey } from "../../hooks/useCloudAgentAccounts";
 import { providerConnectionsKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import type { CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
 import { cloudChatStartingInPlace, cloudSessionFacts, cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
@@ -2518,7 +2518,7 @@ export function CloudSessionChatSurface({
 	const cloud = session.cloud;
 	const openSessionLink = useSessionLinkNavigation(undefined, "cloud");
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser);
-	const { client, ready, userId, baseUrl } = useCloudCp();
+	const { client, ready, userId, baseUrl } = useCloudCp(true, { bindAccount: true });
 	// Sent file references resolve through the control plane. One that cannot
 	// resolve them (an older one) marks this resolver unsupported, so the chips
 	// show their captures alone and offer no opening.
@@ -3372,14 +3372,20 @@ export function CloudSessionChatSurface({
 	const wakeTurnIds = useMemo(() => (itemFilter ? daemonTurnIds(snapshot) : undefined), [itemFilter, snapshot]);
 	const hiddenWorkerReports = useWorkerUpdateIndex(itemFilter ? snapshot.items : undefined);
 	const latestFailedTurn = latestLoginCandidate(snapshot)?.id;
-	const seenFailedTurn = useRef(latestFailedTurn);
+	const failedLogin = latestFailedTurn && ownLogin && ready
+		? JSON.stringify([baseUrl, userId, cloud?.orgId, session.id, session.provider, latestFailedTurn, agentAccounts]) : undefined;
+	const seenFailedTurn = useRef(failedLogin);
 	useEffect(() => {
-		if (seenFailedTurn.current === latestFailedTurn) return;
-		seenFailedTurn.current = latestFailedTurn;
-		if (!latestFailedTurn || !ownLogin) return;
+		if (!latestFailedTurn) seenFailedTurn.current = undefined;
+		if (!failedLogin || !cloud?.orgId || seenFailedTurn.current === failedLogin) return;
+		seenFailedTurn.current = failedLogin;
 		void refreshAccountQueries(queryClient, { queryKey: providerConnectionsKey(baseUrl, userId), exact: true });
-		if (agentAccounts) void refreshAccountQueries(queryClient, { queryKey: cloudAgentAccountsListKey(baseUrl, userId), exact: true });
-	}, [agentAccounts, baseUrl, latestFailedTurn, ownLogin, queryClient, userId]);
+		if (!agentAccounts) return;
+		void refreshAccountQueries(queryClient, { queryKey: cloudAgentAccountsListKey(baseUrl, userId), exact: true });
+		void refreshAccountQueries(queryClient, {
+			queryKey: cloudSessionAccountKey(baseUrl, userId, cloud.orgId, session.id, session.provider), exact: true,
+		});
+	}, [agentAccounts, baseUrl, cloud?.orgId, failedLogin, latestFailedTurn, queryClient, session.id, session.provider, userId]);
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
 	// or an edit whose message is older, show none either) read further back, a

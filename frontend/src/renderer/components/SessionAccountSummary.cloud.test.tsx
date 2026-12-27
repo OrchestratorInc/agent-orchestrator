@@ -285,6 +285,41 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		expect(result.current.moving).toBe(false);
 	});
 
+	it("keeps the picker disabled through competing binding reads after an omitted account move", async () => {
+		const next = Promise.withResolvers<unknown>();
+		const replacement = Promise.withResolvers<unknown>();
+		cloud.switchSessionAgentAccount.mockResolvedValue({ transition: {
+			id: "ended", phase: "requested", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
+		} });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const mount = () => renderHook(() => useCloudSessionAccountSwitch(session()), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		const first = mount();
+		await waitFor(() => expect(first.result.current.choice?.value).toBe("a-1"));
+		cloud.getSessionAgentAccount.mockReturnValueOnce(next.promise).mockReturnValueOnce(replacement.promise);
+		await act(async () => first.result.current.choice!.onPick("a-2"));
+		await waitFor(() => expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(2));
+		const second = mount();
+		await act(async () => {});
+		expect(first.result.current.choice?.disabled).toBe(true);
+		expect(second.result.current.choice?.disabled).toBe(true);
+		expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(2);
+		const refresh = queryClient.invalidateQueries({ queryKey: ["cloud-agent-accounts", "session"] });
+		await act(async () => next.resolve({ agent: "codex", accountId: "a-1" }));
+		expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(3);
+		expect(first.result.current.choice?.disabled).toBe(true);
+		expect(second.result.current.choice?.disabled).toBe(true);
+		await act(async () => {
+			replacement.resolve({ agent: "codex", accountId: "a-2" });
+			await refresh;
+		});
+		for (const { result } of [first, second]) {
+			await waitFor(() => expect(result.current.choice?.value).toBe("a-2"));
+			expect(result.current.choice?.disabled).toBe(false);
+		}
+	});
+
 	it.each(["cancelled", "unavailable"])("does not claim the move succeeded when Cloud omits it and the binding is %s", async (outcome) => {
 		const next = Promise.withResolvers<unknown>();
 		cloud.switchSessionAgentAccount.mockResolvedValue({ transition: {

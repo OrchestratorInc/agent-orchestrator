@@ -261,6 +261,15 @@ describe("CloudSessionChatSurface", () => {
 				expect(chat().snapshot.turns[0].failureCode).toBe(bound === "valid" ? undefined : "auth_required");
 			});
 
+			function failTurn(queryClient: QueryClient) {
+				act(() => {
+					queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [
+						{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "t", attempt: 1 }, createdAt: session.updatedAt },
+						{ sessionId: session.id, sequence: 2, type: "chat.turn_aborted", payload: { turnId: "t", attempt: 1, error: "Failed" }, createdAt: session.updatedAt },
+					]);
+				});
+			}
+
 			it("refreshes both views of the creator's default login when a new turn fails", async () => {
 				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 				const key = ["cloud-provider-connections", cloudSetup.baseUrl, "user-1"];
@@ -277,17 +286,44 @@ describe("CloudSessionChatSurface", () => {
 				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [{ ...account, validationState: "invalid" }] });
 				const invalid = { ...login, validationState: "invalid" };
 				cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [invalid] });
-				act(() => {
-					queryClient.setQueryData(["cloud-chat-events", "org-1", session.id], [
-						{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId: "t", attempt: 1 }, createdAt: session.updatedAt },
-						{ sessionId: session.id, sequence: 2, type: "chat.turn_aborted", payload: { turnId: "t", attempt: 1, error: "Failed" }, createdAt: session.updatedAt },
-					]);
-				});
+				failTurn(queryClient);
 				await waitFor(() => expect(chat().snapshot.turns[0]?.failureCode).toBe("auth_required"));
 				expect(queryClient.getQueryData(key)).toEqual([invalid]);
 				expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
 				expect(cloudMocks.listUserProviderConnections).toHaveBeenCalledOnce();
 				expect(cloudMocks.listAgentAccounts).toHaveBeenCalledTimes(2);
+			});
+
+			it.each(["after an external switch", "when the owner becomes known"])("refreshes the failed turn's binding %s", async (scenario) => {
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+				const key = ["cloud-agent-accounts", "session", cloudSetup.baseUrl, "user-1", "org-1", session.id, "codex"];
+				const other = [...key.slice(0, -1), "claude-code"];
+				queryClient.setQueryData(other, { agent: "claude-code", accountId: "other" });
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				const draw = () => <QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession }} /></QueryClientProvider>;
+				const view = render(draw());
+				await waitFor(() => expect(chat()?.agentSwitch?.account?.value).toBe("a-1"));
+				if (scenario === "when the owner becomes known") {
+					cloudSetup.meUserId = "";
+					view.rerender(draw());
+				}
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid" },
+					{ id: "a-2", agent: "codex", name: "Personal", validationState: "invalid" },
+				] });
+				cloudMocks.getSessionAgentAccount.mockResolvedValue({ agent: "codex", accountId: "a-2" });
+				failTurn(queryClient);
+				await waitFor(() => expect(chat().snapshot.turns[0]?.state).toBe("failed"));
+				if (!cloudSetup.meUserId) {
+					expect(cloudMocks.listAgentAccounts).toHaveBeenCalledOnce();
+					cloudSetup.meUserId = "user-1";
+					view.rerender(draw());
+				}
+				await waitFor(() => expect(chat().snapshot.turns[0]?.failureCode).toBe("auth_required"));
+				expect(chat().agentSwitch.account.value).toBe("a-2");
+				expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+				expect(cloudMocks.listAgentAccounts).toHaveBeenCalledTimes(2);
+				expect(cloudMocks.getSessionAgentAccount).toHaveBeenCalledTimes(2);
 			});
 
 			it("keeps a late Cloud default catalog out of a session moved to a different login", async () => {
