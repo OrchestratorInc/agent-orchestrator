@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 	cloudRefreshLimits: vi.fn(),
 	cloudLimits: [] as unknown[] | null | undefined,
 	cloudError: null as Error | null,
+	cloudAccountsError: null as Error | null,
 	dataUpdatedAt: 0,
 	localAccounts: [] as unknown[] | undefined,
 	localError: null as Error | null,
@@ -48,7 +49,7 @@ vi.mock("../../hooks/useCloudAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useCloudAgentAccounts")>(),
 	useCloudAgentAccounts: (enabled: boolean) => {
 		mocks.cloudEnabled.push(enabled);
-		return { data: enabled ? mocks.cloudAccounts : undefined, isFetching: enabled && mocks.cloudAccounts === undefined, error: null };
+		return { data: enabled ? mocks.cloudAccounts : undefined, isFetching: enabled && mocks.cloudAccounts === undefined && !mocks.cloudAccountsError, error: mocks.cloudAccountsError };
 	},
 	useCloudAgentAccountLimits: () => ({ data: mocks.cloudLimits, dataUpdatedAt: mocks.dataUpdatedAt, isFetching: mocks.cloudLimits === undefined && !mocks.cloudError, error: mocks.cloudError }),
 	useCloudAgentAccountActions: () => ({ refreshLimits: mocks.cloudRefreshLimits }),
@@ -88,6 +89,7 @@ describe("UsageView", () => {
 		mocks.cloudRefetch.mockReset().mockResolvedValue(undefined);
 		mocks.cloudEnabled = [];
 		mocks.cloudAccounts = [];
+		mocks.cloudAccountsError = null;
 		mocks.userId = "first";
 		mocks.baseUrl = "https://cloud.example.org";
 		mocks.cloudLimits = [];
@@ -593,6 +595,44 @@ describe("UsageView", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled();
 		expect(useUiStore.getState().globalToasts).toEqual([]);
+	});
+
+	it.each(["successful retry", "newer reading"])("keeps a failed Cloud refresh after account list recovery until a %s", async (recovery) => {
+		const user = userEvent.setup();
+		const client = new QueryClient();
+		mocks.cloudAvailable = true;
+		mocks.cloudAccounts = undefined;
+		mocks.cloudAccountsError = new Error("Accounts unavailable");
+		const reading = { accountId: "work", observedAt: "2026-12-01T10:00:00Z", windows: [{ id: "week", label: "Weekly", usedPercent: 45 }] };
+		mocks.cloudLimits = [reading];
+		mocks.cloudRefreshLimits.mockRejectedValueOnce(new Error("Quota refresh failed"));
+		renderView({ initialScope: "cloud" }, client);
+		expect(screen.getByRole("alert")).toHaveTextContent("Accounts unavailable");
+		const click = (name: string) => user.click(screen.getByRole("button", { name }));
+		await click("Refresh");
+		await waitFor(() => expect(client.isMutating()).toBe(0));
+		await click("Local");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+		// The failed vendor refresh reloads accounts without replacing quotas.
+		mocks.cloudAccountsError = null;
+		mocks.cloudAccounts = [{ id: "work", agent: "codex", credentialType: "auth_json", validationState: "valid" }];
+		await click("Cloud");
+		expect(screen.getByRole("alert")).toHaveTextContent("Quota refresh failed");
+		expect(screen.getByText(/^Showing numbers from/)).toBeInTheDocument();
+		expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "45");
+
+		if (recovery === "successful retry") {
+			await click("Refresh");
+			await waitFor(() => expect(client.isMutating()).toBe(0));
+		} else {
+			await click("Local");
+			mocks.cloudLimits = [{ ...reading, observedAt: "2026-12-01T10:01:00Z" }];
+			await click("Cloud");
+		}
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.queryByText(/^Showing numbers from/)).not.toBeInTheDocument();
+		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(recovery === "successful retry" ? 2 : 1);
 	});
 
 	it("distinguishes a missing Cloud reading from an account removed since the failed refresh", async () => {

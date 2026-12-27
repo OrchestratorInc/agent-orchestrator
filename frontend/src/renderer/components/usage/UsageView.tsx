@@ -174,8 +174,11 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	});
 	const cloudRefresh = useLimitRefresh(cloudAgentAccountLimitsQueryKey(baseUrl, userId), cloudActions.refreshLimits, () => {
 		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
+		// Accounts may reload independently after a failed refresh. Keep cached
+		// timestamps until we know which subscriptions are still present.
+		if (!cloudAccounts.data) return readings;
 		const times: ReadingTimes = new Map();
-		for (const group of groupCloudLimitAccounts(cloudAccounts.data ?? [])) {
+		for (const group of groupCloudLimitAccounts(cloudAccounts.data)) {
 			for (const account of group.accounts) {
 				if (account.validationState === "invalid") continue;
 				times.set(account.id, readings.get(account.id));
