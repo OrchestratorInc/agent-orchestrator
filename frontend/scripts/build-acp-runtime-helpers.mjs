@@ -60,9 +60,10 @@ async function aoRecentTurn(sessionId, current) {
 		for (const mib of [1, 4, 16, 64]) {
 			const limit = mib * 1024 * 1024;
 			if (limit >= size) break;
-			const tail = Buffer.alloc(limit);
-			const { bytesRead } = await file.read(tail, 0, limit, size - limit);
-			if (bytesRead !== limit) break;
+			// Include the preceding byte so a prompt starting exactly at the limit survives the first-line skip.
+			const tail = Buffer.alloc(limit + 1);
+			const { bytesRead } = await file.read(tail, 0, tail.length, size - tail.length);
+			if (bytesRead !== tail.length) break;
 			const records = [];
 			for (const line of tail.toString("utf8").split("\n").slice(1)) {
 				if (!line) continue;

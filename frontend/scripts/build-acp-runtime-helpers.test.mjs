@@ -766,10 +766,11 @@ async function replay(current, detached) {
 
 	it("recovers the turn across a compaction without loading the entire large transcript", async () => {
 		const transcript = join(temporaryDirectory(), "session.jsonl");
-		const result = { ...toolResult, message: { content: [{ type: "tool_result", content: "x".repeat(1024 * 1024) }] } };
+		const result = { ...toolResult, message: { content: [{ type: "tool_result", content: "" }] } };
 		const turn = [prompt, result, summary, notice, answer];
-		const prefix = JSON.stringify({ ...older[1], message: { content: "x".repeat(4 * 1024 * 1024) } });
-		writeFileSync(transcript, [prefix, ...turn.map(entry => JSON.stringify(entry)), '{"type":'].join("\n"));
+		const tail = () => [...turn.map(entry => JSON.stringify(entry)), '{"type":'].join("\n");
+		result.message.content[0].content = "x".repeat(4 * 1024 * 1024 - Buffer.byteLength(tail()));
+		writeFileSync(transcript, JSON.stringify(older[1]) + "\n" + tail());
 		const replay = patchedReplay(async (_id, _current, _logger, _dir, options) => {
 			if (!options?.records) throw new Error("unbounded history load");
 			return options.records;
