@@ -5485,7 +5485,7 @@
 	"settings.agentAccounts.sessionAccount": "계정",
 	"settings.agentAccounts.handoff": "사용 한도에 도달하면 다른 계정으로 이동",
 	"settings.agentAccounts.handoffDescription": "Claude Code, Codex, AGY에 적용됩니다. Chat 세션이 사용 한도에 도달하면 Orchestrator가 여유가 있는 다른 로그인 계정으로 옮기고 프롬프트를 한 번 다시 시도합니다. 여유가 있는 계정이 없으면 제공업체가 재설정 시간을 알려 줄 때 Orchestrator가 그 시간에 세션을 재개합니다. API 키 계정에는 사용 한도가 없으므로 세션이 이 계정으로 옮겨지거나 이 계정에서 옮겨지지 않습니다. 세션은 Claude Code, Codex 또는 AGY CLI 로그인으로 옮겨지지 않습니다.",
-	"settings.agentAccounts.handoffCloudDescription": "Cloud의 Claude Code, Codex, Cursor에 적용됩니다. Chat 세션이 사용 한도에 도달하면 여유가 있는 다른 로그인 계정으로 이동하고 프롬프트를 다시 보냅니다. 여유가 있는 계정이 없으면 세션은 재설정을 기다립니다. 세션은 API 키로 이동하지 않습니다.",
+	"settings.agentAccounts.handoffCloudDescription": "Cloud의 Claude Code와 Codex에 적용됩니다. Chat 세션이 사용 한도에 도달하면 여유가 있는 다른 로그인 계정으로 이동하고 프롬프트를 다시 보냅니다. 여유가 있는 계정이 없으면 세션은 재설정을 기다립니다. 세션은 API 키로 이동하지 않습니다.",
 	"settings.agentAccounts.fallback.label": "사용 한도에 도달하면 에이전트 전환",
 	"settings.agentAccounts.fallback.cloudDescription": "Cloud Chat 세션이 사용 한도에 도달했고 해당 에이전트의 다른 로그인 계정에 여유가 없으면, 세션이 이 목록에서 현재 사용 중이 아니고 이어받을 수 있는 첫 번째 에이전트로 전환되고 프롬프트를 다시 보냅니다. 목록은 모든 에이전트에 공통으로 적용됩니다. API 키는 사용하지 않습니다.",
 	"settings.agentAccounts.fallback.add": "에이전트 추가",
