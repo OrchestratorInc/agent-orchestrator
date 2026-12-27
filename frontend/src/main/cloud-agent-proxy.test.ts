@@ -311,6 +311,37 @@ describe("cloud agent proxy", () => {
 		wss.close();
 	});
 
+
+	it("keeps a replacement inspector when its old client closes, but invalidates it on proxy shutdown", async () => {
+		const { baseUrl } = await startCp();
+		const wss = new WebSocketServer({ noServer: true });
+		cp?.on("upgrade", (req, socket, head) => wss.handleUpgrade(req, socket, head, () => undefined));
+		proxy = createCloudAgentProxy(() => dataDir);
+		const agent = new URL(await proxy.agentBrowserUrl(baseUrl, "org-1", "ses-1"));
+		const disconnected = vi.fn();
+		proxy.onPageDisconnected(disconnected);
+		const connectInspector = async () => {
+			const viewer = new WebSocket(`wss://127.0.0.1:${agent.port}/devtools/page/0123456789ABCDEF0123456789ABCDEF`, { ...trust(agent), origin: agent.origin, headers: { Host: agent.host } });
+			await new Promise<void>((resolve, reject) => viewer.once("open", resolve).once("error", reject));
+			return viewer;
+		};
+		const old = await connectInspector();
+		const replacement = await connectInspector();
+		const oldClosed = new Promise<void>((resolve) => old.once("close", () => resolve()));
+		old.close();
+		await oldClosed;
+		await vi.waitFor(() => expect(wss.clients.size).toBe(1));
+		expect(disconnected).not.toHaveBeenCalled();
+		expect(replacement.readyState).toBe(WebSocket.OPEN);
+		const replacementClosed = new Promise<void>((resolve) => replacement.once("close", () => resolve()));
+		await proxy.close();
+		await replacementClosed;
+		expect(disconnected).toHaveBeenCalledTimes(1);
+		expect(disconnected).toHaveBeenCalledWith(`${agent.origin}/v/cdp`, "0123456789ABCDEF0123456789ABCDEF");
+		await vi.waitFor(() => expect(wss.clients.size).toBe(0));
+		wss.close();
+	});
+
 	it.each([
 		["to the viewer", "drain"],
 		["to the control plane", "drain"],

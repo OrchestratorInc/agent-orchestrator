@@ -137,6 +137,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	const start = async (key: Buffer): Promise<Running> => {
 		const hosts = new Map<string, Target>();
 		const sockets = new Set<TLSSocket>();
+		const pageDisconnects = new Set<() => void>();
 		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 		const devtoolsWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: DEVTOOLS_MAX_CLIENT_MESSAGE });
 		let port = 0;
@@ -239,7 +240,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			const abandon = () => upstream.terminate();
 			socket.once("close", abandon);
 			upstream.once("close", () => {
-				pageDisconnected();
+				if (client?.readyState === WebSocket.OPEN) pageDisconnected();
 				if (client) client.close(); else socket.destroy();
 			});
 			upstream.once("open", () => {
@@ -247,11 +248,12 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 				if (socket.destroyed) return void upstream.terminate();
 				(devtools ? devtoolsWss : wss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
+					if (devtools) pageDisconnects.add(pageDisconnected);
 					accepted.on("error", () => undefined);
 					relay(accepted, upstream);
 					relay(upstream, accepted);
 					accepted.once("close", () => {
-						pageDisconnected();
+						pageDisconnects.delete(pageDisconnected);
 						upstream.close();
 					});
 				});
@@ -276,6 +278,8 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			hosts,
 			stop: () => new Promise<void>((resolve) => {
 				hosts.clear();
+				for (const disconnect of pageDisconnects) disconnect();
+				pageDisconnects.clear();
 				// close() alone waits on open sockets forever.
 				for (const socket of sockets) socket.destroy();
 				server.close(() => resolve());
