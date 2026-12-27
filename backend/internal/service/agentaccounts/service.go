@@ -157,11 +157,12 @@ type reading struct {
 	limitsChanged bool
 	limitsProblem domain.AgentAccountProblemKind
 	// failures counts checks in a row that failed on their own.
-	failures     int
-	at           time.Time
-	seq          uint64
-	confirmed    *domain.AgentAccountIdentityCheck
-	confirmedSeq uint64
+	failures          int
+	at                time.Time
+	seq               uint64
+	confirmed         *domain.AgentAccountIdentityCheck
+	confirmedSeq      uint64
+	limitsVerifiedSeq uint64
 	// renewalPending: the check was skipped for a login waiting on its token's
 	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
 	renewalPending     bool
@@ -826,11 +827,21 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	}
 	prev := s.readings[account.ID]
 	if prev != nil && (prev.confirmedSeq > r.seq || (err != nil && prev.seq > r.seq)) {
+		if r.limitsChanged && !prev.limitsChanged && prev.limitsVerifiedSeq < r.seq {
+			updated := *prev
+			updated.limits, updated.limitsChanged = nil, true
+			prev = &updated
+			s.readings[account.ID] = prev
+			s.bumpDefaultRevision()
+		}
 		s.mu.Unlock()
 		return prev
 	}
-	if prev != nil && prev.limitsChanged && (err != nil || probeErr != nil) {
-		r.limitsChanged = true
+	if err == nil && r.limitsErr == "" {
+		r.limitsVerifiedSeq = r.seq
+	} else if prev != nil {
+		r.limitsVerifiedSeq = prev.limitsVerifiedSeq
+		r.limitsChanged = r.limitsChanged || prev.limitsChanged
 	}
 	if err != nil {
 		if prev != nil {

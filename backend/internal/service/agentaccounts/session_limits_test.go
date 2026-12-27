@@ -255,12 +255,13 @@ func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, ports.ErrAgentAccountChanged) {
 			t.Fatalf("failed probe cleared login conflict: %v", err)
 		}
-		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+		partial := func(context.Context, string) ports.AgentAccountProbe {
 			return ports.AgentAccountProbe{
 				Identity:  domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: "a@example.com"},
 				LimitsErr: context.DeadlineExceeded,
 			}
 		}
+		provider.probe = partial
 		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, ports.ErrAgentAccountChanged) {
 			t.Fatalf("failed CLI check cleared login conflict: %v", err)
 		}
@@ -271,6 +272,48 @@ func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 		}
 		if _, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); err != nil || len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 7 {
 			t.Fatalf("verified login did not recover: %+v, %v", limits, err)
+		}
+		if signedIn {
+			provider.probe = func(ctx context.Context, home string) ports.AgentAccountProbe {
+				provider.probe = partial
+				svc.read(ctx, store.accounts[0])
+				conflict := partial(ctx, home)
+				conflict.LimitsErr = ports.ErrAgentAccountChanged
+				return conflict
+			}
+			if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, ports.ErrAgentAccountChanged) {
+				t.Fatalf("newer partial check masked the conflict: %v", err)
+			}
+			if cached := svc.cachedReading("a"); !cached.limitsChanged || cached.limits != nil {
+				t.Fatalf("cache retained conflicting limits: %+v", cached)
+			}
+		}
+	}
+}
+
+func TestSessionLimitsOrderLoginConflictsAcrossFailedChecks(t *testing.T) {
+	for _, newerSuccess := range []bool{false, true} {
+		svc, store, provider := sessionLimitsFixture(t)
+		account := store.accounts[1]
+		provider.read = func(ctx context.Context, home string) (domain.AgentAccountLimits, error) {
+			if newerSuccess {
+				provider.read = func(context.Context, string) (domain.AgentAccountLimits, error) {
+					return domain.AgentAccountLimits{FetchedAt: time.Unix(2, 0)}, nil
+				}
+				svc.read(ctx, account)
+			}
+			provider.read = func(context.Context, string) (domain.AgentAccountLimits, error) {
+				return domain.AgentAccountLimits{}, context.DeadlineExceeded
+			}
+			svc.read(ctx, account)
+			return domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
+		}
+		wantConflict := !newerSuccess
+		for _, refresh := range []bool{true, false, true} {
+			_, limits, err := svc.SessionLimits(t.Context(), "session", domain.HarnessClaudeCode, refresh)
+			if err == nil || errors.Is(err, ports.ErrAgentAccountChanged) != wantConflict || !limits.FetchedAt.IsZero() {
+				t.Errorf("newer success=%v refresh=%v: %v, %v", newerSuccess, refresh, limits, err)
+			}
 		}
 	}
 }
