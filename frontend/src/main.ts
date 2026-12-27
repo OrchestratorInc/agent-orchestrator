@@ -2722,7 +2722,7 @@ function establishSupervisorLink(): void {
 	if (addr) {
 		supervisorLink?.dispose();
 		supervisorLink = connectSupervisor(addr, {
-			canConnect,
+			appRunId, ownerKey: browserRuntimeToken, canConnect,
 			log: (msg) => console.log(`AO: ${msg}`),
 		});
 	} else {
@@ -4461,9 +4461,9 @@ async function flushDaemonUsage(): Promise<void> {
 	} catch (error) { console.warn("AO: usage telemetry flush failed", error); }
 }
 
-async function retireSideChatsOnQuit(): Promise<void> {
+async function retireSideChatsOnQuit(checked?: QuitCheck): Promise<void> {
 	// Retirement stops side-chat hosts, so match the daemon's preserve policy.
-	if (shouldPreserveAgentsOnQuit()) return;
+	if (shouldPreserveAgentsOnQuit() || checked?.incomplete || checked?.workIds) return;
 	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
 	try {
 		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
@@ -6360,7 +6360,7 @@ app.on("before-quit", (event) => {
 			const checkedGeneration = daemonAttachmentGeneration;
 			const approved = quitConfirm.takeCheckedWork();
 			if (!systemSessionEnding) supervisorLink?.preserveOnDisconnect();
-			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
+			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(approved), flushDaemonUsage()])
 				.then(() => shutdownDaemonForDesktopQuit(checkedGeneration, approved))
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);

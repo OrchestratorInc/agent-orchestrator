@@ -267,8 +267,8 @@ func TestDesktopQuitOnlyStopsApprovedWork(t *testing.T) {
 		t.Fatal("finishing the preview must not revoke approval for the checkout turn")
 	}
 	readings[0].Availability = "partial"
-	if srv.ConfirmAgentShutdown(ctx) {
-		t.Fatal("a partial reading is not proof the preview finished")
+	if srv.checkQuit(ctx).WorkIDs != nil || srv.ConfirmAgentShutdown(ctx) {
+		t.Fatal("partial readings cannot authorize stopping any agent")
 	}
 	readings[0].Availability = "ready"
 	readings[0].Tasks[0].State = "running"

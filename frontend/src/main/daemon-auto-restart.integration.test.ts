@@ -262,6 +262,7 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		h.quitConfirm.resolve(true, h.showQuit.mock.calls[2][0].requestId);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ workIds: ["checkout", "restarted"] }));
+		expect(h.fetch.mock.calls.some(([url]) => url.endsWith("/side-chats/launch/retire"))).toBe(false);
 	});
 
 	it("holds shutdown for the quit event and runs both daemon requests in parallel", async () => {

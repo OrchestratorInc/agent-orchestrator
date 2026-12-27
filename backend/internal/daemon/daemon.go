@@ -1995,7 +1995,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			return
 		}
 		srv.RequestShutdownAfterDesktopExit()
-	}, log)
+	}, log, cfg.AppRunID, browserRuntimeToken)
 	if ln, addr, err := supervisor.Listen(cfg.RunFilePath); err != nil {
 		// Non-fatal: without the link the daemon still works (e.g. headless "ao start"),
 		// it just will not auto-stop when a frontend dies. Do not block startup on it.
@@ -2322,6 +2322,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		if err := sessMgr.StopAgentsForQuit(chatStopCtx, recordStop); err != nil {
 			log.Error("desktop quit agent shutdown", "err", err)
 		}
+		sideCtx, sideCancel := context.WithTimeout(chatStopCtx, 3*time.Second)
+		if err := chatSvc.RetireSideChatLaunch(sideCtx, cfg.AppRunID); err != nil && !errors.Is(err, chatsvc.ErrSideLaunchUnclaimed) {
+			log.Error("desktop quit side chat cleanup", "err", err)
+		}
+		sideCancel()
 		if err := chatSvc.TerminateAll(chatStopCtx); err != nil {
 			log.Error("desktop quit chat shutdown", "err", err)
 		}

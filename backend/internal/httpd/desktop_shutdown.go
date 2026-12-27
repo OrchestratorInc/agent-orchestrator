@@ -61,15 +61,14 @@ func checkWork(sessions []domain.Session, readings []chatsvc.BackgroundTaskSnaps
 			if task.State != "running" && task.State != "paused" {
 				continue
 			}
-			work = append(work, fmt.Sprintf("task %q %q %q %q %v", s.ID, reading.Generation, task.ID, task.RunID, task.StartedAt))
-			tasks = append(tasks, cmp.Or(task.Description, task.ID))
+			work = append(work, fmt.Sprintf("task %q %q %q %q %q %v", s.ID, reading.Generation, task.Kind, task.ID, task.RunID, task.StartedAt))
+			if task.Kind != "side_chat" || !slices.Contains(tasks, task.Description) {
+				tasks = append(tasks, cmp.Or(task.Description, task.ID))
+			}
 		}
 		expectsTasks := s.Mode == domain.SessionModeChat && s.HibernatedAt == nil && !s.NeedsResume && s.Status != domain.StatusExited
 		uncertain := s.StatusReadiness != "ready" || (found && reading.Availability != "ready") || (!found && expectsTasks)
-		if uncertain {
-			check.Incomplete = true
-			work = append(work, fmt.Sprintf("unknown %q %q %q", s.ID, s.Metadata.RuntimeLaunchID, s.Metadata.ControllerGeneration))
-		}
+		check.Incomplete = check.Incomplete || uncertain
 		if s.Status == domain.StatusWorking || s.Status == domain.StatusNoSignal || s.Status == domain.StatusNeedsInput {
 			m := s.Metadata
 			work = append(work, fmt.Sprintf("turn %q %q %q %d %q", s.ID, m.RuntimeLaunchID, m.ControllerGeneration, m.LatestUserPromptAt.UnixMicro(), m.ConversationCheckpointTurnID))
@@ -85,11 +84,8 @@ func checkWork(sessions []domain.Session, readings []chatsvc.BackgroundTaskSnaps
 	for id := range byID {
 		add(domain.Session{SessionRecord: domain.SessionRecord{ID: id}, StatusReadiness: "ready"})
 	}
-	if incomplete {
-		return check
-	}
 	if check.Incomplete {
-		work = append(work, "incomplete")
+		return check
 	}
 	for i, id := range work {
 		work[i] = fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
@@ -112,11 +108,8 @@ func (s *Server) ConfirmAgentShutdown(ctx context.Context) bool {
 		return false
 	}
 	current := s.checkQuit(ctx)
-	if current.WorkIDs == nil {
+	if current.Incomplete || current.WorkIDs == nil {
 		return false
-	}
-	if current.Incomplete {
-		return slices.Equal(current.WorkIDs, *approved)
 	}
 	for _, id := range current.WorkIDs {
 		if _, found := slices.BinarySearch(*approved, id); !found {

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHmac } from "node:crypto";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +35,7 @@ function nextConnection(server: net.Server): Promise<net.Socket> {
 }
 
 describe("supervisor-link", () => {
+	const owner = { appRunId: "run", ownerKey: "fixture" };
 	const handles: SupervisorLinkHandle[] = [];
 	const servers: net.Server[] = [];
 
@@ -53,7 +55,7 @@ describe("supervisor-link", () => {
 		const addr = tmpSocketPath();
 
 		// Start the link BEFORE the server exists.
-		const link = connectSupervisor(addr, { log: () => undefined });
+		const link = connectSupervisor(addr, owner);
 		handles.push(link);
 
 		// Wait a bit so a few retry attempts have fired against a missing socket.
@@ -106,7 +108,7 @@ describe("supervisor-link", () => {
 		});
 
 		// Connect after server is up.
-		const link = connectSupervisor(addr, { log: () => undefined });
+		const link = connectSupervisor(addr, owner);
 		handles.push(link);
 
 		// Wait for both the initial connection and the reconnect.
@@ -126,13 +128,13 @@ describe("supervisor-link", () => {
 			server.once("error", reject);
 		});
 
-		const link = connectSupervisor(addr, { log: () => undefined });
+		const link = connectSupervisor(addr, owner);
 		handles.push(link);
 
 		link.preserveOnDisconnect();
 		const conn = await withTimeout(connectionPromise, 3_000, "connected-flag: server did not receive connection");
 		const signal = await withTimeout(new Promise<Buffer>((resolve) => conn.once("data", resolve)), 1_000, "lost preserve signal while connecting");
-		expect(signal.toString()).toBe("P");
+		expect(signal).toEqual(createHmac("sha256", owner.ownerKey).update("ao-desktop-quit/P/run").digest());
 
 		// Poll until connected is true (the "connect" event fires asynchronously).
 		await withTimeout(
@@ -178,7 +180,7 @@ describe("supervisor-link", () => {
 		const addr = tmpSocketPath();
 
 		// Start link against a missing socket (no server), then dispose quickly.
-		const link = connectSupervisor(addr, { log: () => undefined });
+		const link = connectSupervisor(addr, owner);
 
 		// Dispose before the server exists.
 		link.dispose();

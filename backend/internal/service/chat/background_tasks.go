@@ -1,7 +1,9 @@
 package chat
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -681,7 +683,35 @@ func (s *Service) ListBackgroundTasks(ctx context.Context, projectID domain.Proj
 
 // ListBackgroundTasksForQuit checks live work without reusing the panel's cached readings.
 func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundTaskSnapshot, error) {
-	return s.listBackgroundTasks(ctx, "", true)
+	readings, err := s.listBackgroundTasks(ctx, "", true)
+	if err != nil || s.sides == nil {
+		return readings, err
+	}
+	sides, err := s.sides.store.ListOpenSidesForRun(ctx, s.sides.launchID())
+	if err != nil {
+		return readings, err
+	}
+	for _, side := range sides {
+		turns, _, err := s.sides.store.SideTurns(ctx, side.ID, time.Time{}, 0)
+		if err != nil {
+			return readings, err
+		}
+		index := slices.IndexFunc(readings, func(r BackgroundTaskSnapshot) bool { return r.SessionID == side.SessionID })
+		for _, turn := range turns {
+			if turn.State != "running" && turn.State != "queued" {
+				continue
+			}
+			if index < 0 {
+				index = len(readings)
+				readings = append(readings, BackgroundTaskSnapshot{SessionID: side.SessionID, Availability: "unavailable"})
+			}
+			readings[index].Tasks = append(readings[index].Tasks, ports.ChatBackgroundTask{
+				Kind: "side_chat", ID: side.ID, RunID: turn.ID, State: "running",
+				Description: cmp.Or(side.Label, "/btw"),
+			})
+		}
+	}
+	return readings, nil
 }
 
 func (s *Service) listBackgroundTasks(ctx context.Context, projectID domain.ProjectID, fresh bool) ([]BackgroundTaskSnapshot, error) {

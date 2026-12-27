@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import net from "node:net";
 
 // ponytail: no heartbeat. The open socket IS the liveness signal. When the
@@ -26,15 +27,20 @@ export interface SupervisorLinkHandle {
  * we reconnect with bounded exponential backoff so the link re-establishes
  * automatically. dispose() cancels any pending retry and destroys the socket.
  */
-export function connectSupervisor(addr: string, opts?: { log?: (msg: string) => void; canConnect?: () => boolean }): SupervisorLinkHandle {
-	const log = opts?.log ?? (() => undefined);
+export function connectSupervisor(addr: string, opts: { appRunId: string; ownerKey: string; log?: (msg: string) => void; canConnect?: () => boolean }): SupervisorLinkHandle {
+	const log = opts.log ?? (() => undefined);
 
 	let disposed = false;
 	let connected = false;
-	let quitSignal: "P" | "S" | undefined;
+	let quitSignal: Buffer | undefined;
 	let socket: net.Socket | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let backoff = BACKOFF_INIT_MS;
+
+	function signalQuit(signal: "P" | "S") {
+		quitSignal = createHmac("sha256", opts.ownerKey).update(`ao-desktop-quit/${signal}/${opts.appRunId}`).digest();
+		if (connected && socket?.writable) socket.write(quitSignal);
+	}
 
 	function clearRetry() {
 		if (retryTimer !== null) {
@@ -64,7 +70,7 @@ export function connectSupervisor(addr: string, opts?: { log?: (msg: string) => 
 	}
 
 	function connect() {
-		if (disposed || opts?.canConnect?.() === false) return;
+		if (disposed || opts.canConnect?.() === false) return;
 
 		destroySocket();
 
@@ -107,12 +113,10 @@ export function connectSupervisor(addr: string, opts?: { log?: (msg: string) => 
 			return connected;
 		},
 		noteSystemShutdown() {
-			quitSignal = "S";
-			if (connected && socket?.writable) socket.write(quitSignal);
+			signalQuit("S");
 		},
 		preserveOnDisconnect() {
-			quitSignal = "P";
-			if (connected && socket?.writable) socket.write(quitSignal);
+			signalQuit("P");
 		},
 		dispose() {
 			disposed = true;

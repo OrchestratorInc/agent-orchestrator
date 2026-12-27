@@ -34,7 +34,7 @@ export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch
 	});
 	if (!response.ok) throw new AoError("QUIT_CHECK_FAILED", `HTTP ${response.status}`);
 	const check = await response.json() as QuitCheck;
-	const readable = Array.isArray(check.workIds) || (check.incomplete && check.workIds === null);
+	const readable = check.incomplete ? check.workIds === null : Array.isArray(check.workIds);
 	if (!readable || !Array.isArray(check.sessions) || typeof check.incomplete !== "boolean") {
 		throw new AoError("QUIT_CHECK_INVALID", "Missing desktop quit check");
 	}

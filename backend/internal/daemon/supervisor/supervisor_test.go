@@ -4,6 +4,8 @@ package supervisor_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"io"
 	"log/slog"
 	"net"
@@ -94,7 +96,7 @@ func TestNeverFiresPreConnect(t *testing.T) {
 	fired := make(chan struct{})
 	cb := func(bool) { close(fired) }
 
-	s := supervisor.New(testGrace, cb, noopLogger())
+	s := supervisor.New(testGrace, cb, noopLogger(), "run", "fixture")
 	ln := newFakeListener()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -138,7 +140,7 @@ func TestFiresOnceAfterGrace(t *testing.T) {
 		}
 	}
 
-	s := supervisor.New(testGrace, cb, noopLogger())
+	s := supervisor.New(testGrace, cb, noopLogger(), "run", "fixture")
 	ln := newFakeListener()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -150,9 +152,17 @@ func TestFiresOnceAfterGrace(t *testing.T) {
 	serverConn, clientConn := makePipe()
 	ln.enqueue(serverConn)
 
-	if _, err := clientConn.Write([]byte("P")); err != nil {
+	mac := hmac.New(sha256.New, []byte("fixture"))
+	_, _ = mac.Write([]byte("ao-desktop-quit/P/run"))
+	if _, err := clientConn.Write(mac.Sum(nil)); err != nil {
 		t.Fatal(err)
 	}
+	other, peer := makePipe()
+	ln.enqueue(other)
+	if _, err := peer.Write([]byte("SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS")); err != nil {
+		t.Fatal(err)
+	}
+	_ = peer.Close()
 	// close the client side to signal disconnect
 	_ = clientConn.Close()
 
@@ -197,7 +207,7 @@ func TestReconnectWithinGraceCancels(t *testing.T) {
 		}
 	}
 
-	s := supervisor.New(testGrace, cb, noopLogger())
+	s := supervisor.New(testGrace, cb, noopLogger(), "run", "fixture")
 	ln := newFakeListener()
 
 	ctx, cancel := context.WithCancel(context.Background())

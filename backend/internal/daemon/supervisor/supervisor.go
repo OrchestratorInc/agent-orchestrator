@@ -7,6 +7,9 @@ package supervisor
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"io"
 	"log/slog"
 	"net"
 	"sync"
@@ -44,16 +47,28 @@ type Supervisor struct {
 	armed        bool        // true once any connection has been accepted
 	pendingTimer *time.Timer // non-nil while grace countdown is running
 
-	fireOnce   sync.Once
-	quitSignal atomic.Uint32
+	fireOnce    sync.Once
+	quitSignal  atomic.Uint32
+	preserveTag []byte
+	shutdownTag []byte
 }
 
 // New creates a Supervisor. grace is the delay before the callback fires after
 // the last connection closes. onLastClientGone is called at most once for the
 // process lifetime, so it is safe to use it to trigger os.Exit or context
 // cancellation.
-func New(grace time.Duration, onLastClientGone func(preserveAgents bool), log *slog.Logger) *Supervisor {
+func New(grace time.Duration, onLastClientGone func(preserveAgents bool), log *slog.Logger, appRunID, ownerKey string) *Supervisor {
+	tag := func(signal string) []byte {
+		if ownerKey == "" || appRunID == "" {
+			return nil
+		}
+		mac := hmac.New(sha256.New, []byte(ownerKey))
+		_, _ = mac.Write([]byte("ao-desktop-quit/" + signal + "/" + appRunID))
+		return mac.Sum(nil)
+	}
 	return &Supervisor{
+		preserveTag:      tag("P"),
+		shutdownTag:      tag("S"),
 		grace:            grace,
 		onLastClientGone: onLastClientGone,
 		log:              log,
@@ -105,9 +120,6 @@ func (s *Supervisor) Serve(ctx context.Context, ln net.Listener) error {
 		}
 
 		s.mu.Lock()
-		if s.liveCount == 0 {
-			s.quitSignal.Store(0)
-		}
 		s.armed = true
 		s.liveCount++
 		// If a grace timer was pending (reconnect before grace elapsed), cancel it.
@@ -129,16 +141,16 @@ func (s *Supervisor) SystemShutdown() bool {
 }
 
 func (s *Supervisor) watchConn(conn net.Conn) {
-	var scratch [32]byte
+	var tag [sha256.Size]byte
 	for {
-		n, err := conn.Read(scratch[:])
-		for _, signal := range scratch[:n] {
-			if signal == 'S' || signal == 'P' {
-				s.quitSignal.Store(uint32(signal))
-			}
-		}
-		if err != nil {
+		if _, err := io.ReadFull(conn, tag[:]); err != nil {
 			break
+		}
+		switch {
+		case hmac.Equal(tag[:], s.preserveTag):
+			s.quitSignal.Store('P')
+		case hmac.Equal(tag[:], s.shutdownTag):
+			s.quitSignal.Store('S')
 		}
 	}
 	_ = conn.Close()
