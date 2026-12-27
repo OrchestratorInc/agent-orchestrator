@@ -8,9 +8,9 @@ import { agentLabel } from "../../lib/agent-options";
 import { type CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
 import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
-import { useCloudCp, type UseCloudCpResult } from "../../hooks/useCloudCp";
-import { cloudAgentAccountsQueryKey, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
-import { providerConnectionsQueryKey } from "../../hooks/useProviderConnections";
+import type { UseCloudCpResult } from "../../hooks/useCloudCp";
+import { useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { cloudLoginQueries, useCloudLoginClient } from "./cloudLoginQueries";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest, CloudCpAgentAccount, CloudCpProviderConnection } from "../../lib/cloud-cp";
 import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
@@ -99,14 +99,15 @@ type CloudLoginProps = {
 };
 
 export function CloudHarnessLoginPanel(props: CloudLoginProps) {
-	const { client, baseUrl, userId } = useCloudCp();
+	const { client, baseUrl, userId, ready } = useCloudLoginClient();
 	const identity = JSON.stringify([baseUrl, userId, props.agent, props.account?.id, props.account?.credentialType]);
-	return <CloudLoginForm key={identity} {...props} client={client} baseUrl={baseUrl} />;
+	return <CloudLoginForm key={identity} {...props} client={client} baseUrl={baseUrl} userId={userId} ready={ready} />;
 }
 
-function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, client, baseUrl }: CloudLoginProps & Pick<UseCloudCpResult, "client" | "baseUrl">) {
+function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, client, baseUrl, userId, ready }: CloudLoginProps & Omit<UseCloudCpResult, "loading">) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const queries = cloudLoginQueries(baseUrl, userId);
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
 	const methods = loginMethodsFor(agent, account?.id === "new" ? undefined : account?.credentialType);
@@ -148,7 +149,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		: method.kind === "apiKey" && method.provider === "OpenAI" ? t("settings.harness.loginUi.openaiKeyPlaceholder")
 		: t("cloudCredential.pasteApiKey", { provider: method.kind === "apiKey" ? method.provider : "" });
 	const browserHint = agent === "claude-code" ? t("cloudCredential.anthropicLoginDescription") : agent === "agy" ? t("cloudCredential.googleLoginDescription") : t("cloudCredential.chatgptLoginDescription");
-	const canSubmit = !busy && openMethod !== null && secret.trim() !== "";
+	const canSubmit = ready && !busy && openMethod !== null && secret.trim() !== "";
 
 	useEffect(() => {
 		const panel = panelRef.current;
@@ -220,7 +221,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	};
 
 	const confirmedAccount = () => {
-		const accounts = queryClient.getQueryState<CloudCpAgentAccount[]>(cloudAgentAccountsQueryKey);
+		const accounts = queryClient.getQueryState<CloudCpAgentAccount[]>(queries.list);
 		if (accounts?.status !== "success" || accounts.isInvalidated) return;
 		if (savedAccountId.current !== "new") {
 			return accounts.data?.find((row) => row.agent === agent && row.id === savedAccountId.current && row.validationState === "valid");
@@ -229,31 +230,28 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		// Do not guess if multiple matching accounts appeared during the login.
 		const added = accounts.data?.filter((row) => row.agent === agent && !priorAccountIds.current.has(row.id)
 			&& row.credentialType === CLOUD_BROWSER_SIGN_IN[agent]?.credentialType);
-		if (added?.length === 1 && added[0].validationState === "valid") return added[0];
+		return added?.length === 1 && added[0].validationState === "valid" ? added[0] : undefined;
 	};
 
 	const refresh = async () => {
-		const connections = queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
+		const connections = queries.refreshConnections(queryClient);
+		void queries.refreshRelated(queryClient);
+		const list = queryClient.invalidateQueries({ queryKey: queries.list, exact: true });
 		if (account) {
-			void queryClient.invalidateQueries({
-				queryKey: cloudAgentAccountsQueryKey,
-				predicate: (query) => query.queryKey.length > cloudAgentAccountsQueryKey.length,
-			});
-			await queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true });
+			await list;
 			const row = confirmedAccount();
 			if (!row) return false;
 			// Only the default account is represented in the provider list.
 			if (!row.isDefault) return true;
-		} else {
-			void queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey });
 		}
 		await connections;
 		if (account && !confirmedAccount()) return false;
-		const providers = queryClient.getQueryState<CloudCpProviderConnection[]>(providerConnectionsQueryKey);
+		const providers = queryClient.getQueryState<CloudCpProviderConnection[]>(queries.connections);
 		return providers?.status === "success" && !providers.isInvalidated && isCloudHarnessConnected(providers.data, agent);
 	};
 
 	const finish = async () => {
+		if (!mounted.current || !ready) return;
 		setError(null);
 		setPhase("refreshing");
 		const confirmed = await refresh();
@@ -292,7 +290,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	};
 
 	const loginWithBrowser = async () => {
-		if (busy || waitingForAccounts || browserAttempt.current || (agent === "agy" && availability !== "available")) return;
+		if (!ready || busy || waitingForAccounts || browserAttempt.current || (agent === "agy" && availability !== "available")) return;
 		if (needsBaseline) {
 			if (!accounts.data) return;
 			priorAccountIds.current = new Set(accounts.data.map((row) => row.id));
@@ -323,10 +321,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 			setPhase("idle");
 			return;
 		}
-		if (browserAttempt.current !== attempt) {
-			void refresh();
-			return;
-		}
+		if (browserAttempt.current !== attempt) return;
 		browserAttempt.current = null;
 		if (attempt.cancelling) {
 			setPhase("idle");
@@ -394,7 +389,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 						{group.items.map((method) => {
 							const open = openMethod === method.value;
 							return <div key={method.value}>
-								<LoginMethodRow disabled={method.kind === "browser" && waitingForAccounts} icon={method.kind === "browser" ? UserRound : KeyRound} label={methodLabel(method)} open={method.kind === "browser" ? undefined : open} hint={method.kind === "browser" ? browserHint : undefined} onClick={() => choose(method)} />
+								<LoginMethodRow disabled={method.kind === "browser" && (!ready || waitingForAccounts)} icon={method.kind === "browser" ? UserRound : KeyRound} label={methodLabel(method)} open={method.kind === "browser" ? undefined : open} hint={method.kind === "browser" ? browserHint : undefined} onClick={() => choose(method)} />
 								{open && method.kind !== "browser" ? <div className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => { if (!event.repeat && !event.nativeEvent.isComposing) closeLoginMethodOnEscape(event, () => choose(method)); }}>
 									<label htmlFor={titleId + "-secret"} className={fieldLabelClass}>{t(method.kind === "accessToken" ? "settings.harness.loginUi.accessToken" : method.kind === "setupToken" ? "settings.harness.loginUi.setupToken" : "settings.harness.loginUi.apiKey")}</label>
 									<div className="flex min-w-0 items-center gap-2">

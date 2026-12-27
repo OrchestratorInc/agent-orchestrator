@@ -3,8 +3,9 @@ import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-libr
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cloudAgentAccountsQueryKey, cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
-import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
+import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { useProviderConnections } from "../../hooks/useProviderConnections";
+import { cloudLoginQueries } from "./cloudLoginQueries";
 import { CloudHarnessContent } from "./harness/CloudHarnessContent";
 import { TooltipProvider } from "../ui/tooltip";
 import { appI18n } from "../../i18n";
@@ -40,11 +41,18 @@ vi.mock("../../lib/bridge", () => ({
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org" } }) }));
 vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agentAccounts: false, features: [] }) }));
 
+const identity = vi.hoisted(() => ({ userId: "user", ready: true, unboundWrite: vi.fn() }));
+
 vi.mock("../../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({
-		client: cloudMocks,
-		userId: "user",
-		ready: true,
+	useCloudCp: (_enabled?: boolean, options?: { bindAccount: boolean }) => ({
+		client: options?.bindAccount ? cloudMocks : {
+			...cloudMocks,
+			putUserAgentConnection: identity.unboundWrite,
+			addAgentAccount: identity.unboundWrite,
+			replaceAgentAccountCredential: identity.unboundWrite,
+		},
+		userId: identity.userId,
+		ready: identity.ready,
 		baseUrl: "https://cloud.example.test",
 	}),
 }));
@@ -64,6 +72,7 @@ function pendingLogin() {
 	});
 }
 
+const { list: cloudAgentAccountsQueryKey, connections: providerConnectionsQueryKey } = cloudLoginQueries("https://cloud.example.test", "user");
 const limitsKey = cloudAgentAccountLimitsQueryKey("https://cloud.example.test", "user");
 const saved = { id: "saved", agent: "codex", credentialType: "access_token", validationState: "valid", isDefault: true };
 const replacement = { id: saved.id, credentialType: saved.credentialType };
@@ -91,6 +100,9 @@ function renderPanel(agent: CloudHarness = "claude-code", account?: CloudHarness
 
 describe("CloudHarnessLoginPanel", () => {
 	beforeEach(async () => {
+		identity.userId = "user";
+		identity.ready = true;
+		identity.unboundWrite.mockReset();
 		await appI18n.changeLanguage("en");
 		bridgeMocks.providerAuthAvailable.mockReset().mockResolvedValue(false);
 		bridgeMocks.connectProviderAuth.mockReset();
@@ -431,6 +443,58 @@ describe("CloudHarnessLoginPanel", () => {
 		await userEvent.click(retry);
 		expect(onClose).toHaveBeenCalledTimes(1);
 		expect(pending.mock.calls).toEqual([[true], [false]]);
+	});
+
+	it.each(["login", "add", "replace", "retry", "browser"])("isolates %s across a same-URL user switch", async (step) => {
+		const pending = Promise.withResolvers<unknown>();
+		const onClose = vi.fn();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const account = step === "login" || step === "browser" ? undefined : step === "add" ? { id: "new" } : replacement;
+		const panel = () => <QueryClientProvider client={client}>
+			<ObservedLogin agent="codex" account={account} onClose={onClose} />
+		</QueryClientProvider>;
+		client.setQueryData(providerConnectionsQueryKey, []);
+		client.setQueryData(cloudAgentAccountsQueryKey, []);
+		const view = render(panel());
+		if (step === "browser") {
+			bridgeMocks.connectProviderAuth.mockReturnValueOnce(pending.promise);
+			await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		} else if (step === "login" || step === "add") {
+			const action = step === "login" ? cloudMocks.putUserAgentConnection : cloudMocks.addAgentAccount;
+			action.mockReturnValueOnce(pending.promise);
+			await userEvent.click(screen.getByRole("button", { name: "OpenAI API key" }));
+			await userEvent.type(screen.getByLabelText("API key"), "synthetic{Enter}");
+			expect(action).toHaveBeenCalledTimes(1);
+		} else {
+			if (step === "retry") {
+				cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [] }).mockReturnValueOnce(pending.promise);
+			} else {
+				cloudMocks.replaceAgentAccountCredential.mockReturnValueOnce(pending.promise);
+			}
+			await userEvent.type(screen.getByLabelText("Access token"), "synthetic{Enter}");
+			expect(cloudMocks.replaceAgentAccountCredential).toHaveBeenCalledTimes(1);
+			if (step === "retry") await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		}
+		identity.userId = "other";
+		view.rerender(panel());
+		if (step === "browser") expect(bridgeMocks.cancelProviderAuth).toHaveBeenCalledTimes(1);
+		const reads = cloudMocks.listUserProviderConnections.mock.calls.length;
+		await act(async () => pending.resolve({ agentAccount: saved, providerConnection: saved, agentAccounts: [saved] }));
+		expect(cloudMocks.listUserProviderConnections).toHaveBeenCalledTimes(reads);
+		expect(identity.unboundWrite).not.toHaveBeenCalled();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+		expect(screen.queryByDisplayValue("synthetic")).toBeNull();
+		expect(onClose).not.toHaveBeenCalled();
+	});
+
+	it("does not submit a credential while the Cloud client is unavailable", async () => {
+		identity.ready = false;
+		renderPanel("codex", replacement);
+		await userEvent.type(screen.getByLabelText("Access token"), "synthetic{Enter}");
+		expect(identity.unboundWrite).not.toHaveBeenCalled();
+		expect(cloudMocks.replaceAgentAccountCredential).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Save and verify" })).toBeDisabled();
 	});
 
 	it("leaves a new panel alone when an old Cloud refresh fails after switching views", async () => {
