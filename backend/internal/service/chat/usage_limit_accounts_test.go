@@ -352,3 +352,60 @@ func TestUsageLimitUnverifiedPreservesConsent(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageLimitLateProbeAfterConsentChange(t *testing.T) {
+	for _, result := range []string{"cancel", "unverified", "changed", "available", "postpone"} {
+		t.Run(result, func(t *testing.T) {
+			ctx := t.Context()
+			h := newHandoffHarness(t, domain.HarnessAgy)
+			h.enabled.Store(false)
+			reset := h.now().Add(time.Minute)
+			source := failUsageLimitedTurnAt(t, h.harness, "You have exhausted your quota on this model.", reset)
+			arm := func(enabled bool) {
+				t.Helper()
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, enabled); err != nil {
+					t.Error(err)
+				}
+			}
+			arm(true)
+			if result != "available" {
+				h.advance(time.Minute)
+			}
+			calls := 0
+			h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+				calls++
+				if calls > 1 {
+					return handoffSource, domain.AgentAccountLimits{}, context.DeadlineExceeded
+				}
+				arm(false)
+				if result != "cancel" {
+					arm(true)
+				}
+				switch result {
+				case "changed":
+					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
+				case "available":
+					return handoffSource, domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{{Scope: "Gemini", UsedPercent: 0}}}, nil
+				case "postpone":
+					future := reset.Add(time.Hour)
+					return handoffSource, domain.AgentAccountLimits{AutoResumeResetsAt: &future}, nil
+				default:
+					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
+				}
+			}))
+			_ = h.svc.ResumeUsageLimitedTurns(ctx)
+			got, err := h.st.TurnByID(ctx, source.ID)
+			if err != nil || got.UsageLimit == nil || got.UsageLimit.AutoResume != (result != "cancel") || got.UsageLimit.RequiresVerification || !got.UsageLimit.ResetsAt.Equal(reset) || got.UsageLimit.ResumeError != "" || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("late probe changed consent: %+v, %v", got.UsageLimit, err)
+			}
+			h.advance(time.Minute)
+			want := 2
+			if result == "cancel" {
+				want = 1
+			}
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || len(h.conv.sentMessages()) != want {
+				t.Fatalf("rearm inherited stale probe: sends=%d err=%v", len(h.conv.sentMessages()), err)
+			}
+		})
+	}
+}

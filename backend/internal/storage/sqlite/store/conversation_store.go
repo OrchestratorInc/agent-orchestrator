@@ -1409,13 +1409,13 @@ func (s *Store) AppendUserMessage(
 	turnID string,
 	now time.Time,
 ) (created bool, err error) {
-	return s.appendUserMessage(ctx, conversationID, session, "", generation, msg, turnID, "", false, now)
+	return s.appendUserMessage(ctx, conversationID, session, "", generation, msg, turnID, "", nil, now)
 }
 
 // AppendReviewUserMessage preserves the worker session needed for lifecycle
 // projection while recording the typed reviewer that owns the turn.
 func (s *Store) AppendReviewUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID string, now time.Time) (bool, error) {
-	return s.appendUserMessage(ctx, conversationID, session, reviewID, generation, msg, turnID, "", false, now)
+	return s.appendUserMessage(ctx, conversationID, session, reviewID, generation, msg, turnID, "", nil, now)
 }
 
 // AppendRetryUserMessage records a retry and its source as one transaction.
@@ -1431,18 +1431,18 @@ func (s *Store) AppendRetryUserMessage(
 	retryOfTurnID string,
 	now time.Time,
 ) (created bool, err error) {
-	return s.appendUserMessage(ctx, conversationID, session, "", generation, msg, turnID, retryOfTurnID, false, now)
+	return s.appendUserMessage(ctx, conversationID, session, "", generation, msg, turnID, retryOfTurnID, nil, now)
 }
 
 // AppendAutoResumeRetryUserMessage consumes due consent in the retry transaction.
 // Cancellation and account binding changes use the same writer boundary.
-func (s *Store) AppendAutoResumeRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error) {
-	return s.appendUserMessage(ctx, conversationID, session, "", generation, msg, turnID, retryOfTurnID, true, now)
+func (s *Store) AppendAutoResumeRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, armVersion int64, now time.Time) (bool, error) {
+	return s.appendUserMessage(ctx, conversationID, session, "", generation, msg, turnID, retryOfTurnID, &armVersion, now)
 }
 
 // AppendReviewRetryUserMessage atomically persists a retry for a reviewer chat.
 func (s *Store) AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error) {
-	return s.appendUserMessage(ctx, conversationID, session, reviewID, generation, msg, turnID, retryOfTurnID, false, now)
+	return s.appendUserMessage(ctx, conversationID, session, reviewID, generation, msg, turnID, retryOfTurnID, nil, now)
 }
 
 func (s *Store) appendUserMessage(
@@ -1454,7 +1454,7 @@ func (s *Store) appendUserMessage(
 	msg domain.ConversationMessage,
 	turnID string,
 	retryOfTurnID string,
-	autoResume bool,
+	armVersion *int64,
 	now time.Time,
 ) (created bool, err error) {
 	s.writeMu.Lock()
@@ -1544,7 +1544,7 @@ func (s *Store) appendUserMessage(
 		if err := normalizeSessionGuardTimes(ctx, db, session); err != nil {
 			return err
 		}
-		if autoResume {
+		if armVersion != nil {
 			source, err := q.SelectConversationTurnByID(ctx, retryOfTurnID)
 			if err != nil {
 				return errors.Errorf("read auto-resume source: %w", err)
@@ -1557,13 +1557,13 @@ func (s *Store) appendUserMessage(
 				return ports.ErrAgentAccountChanged
 			}
 			consumed, err := q.ConsumeConversationTurnAutoResume(ctx, gen.ConsumeConversationTurnAutoResumeParams{
-				ID: retryOfTurnID, ConversationID: conversationID, SessionID: session, Now: timeToNullTime(now),
+				ID: retryOfTurnID, ConversationID: conversationID, SessionID: session, Now: timeToNullTime(now), ArmVersion: *armVersion,
 			})
 			if err != nil {
 				return errors.Errorf("consume due auto-resume consent: %w", err)
 			}
 			if consumed == 0 {
-				if source.UsageLimitAutoResume != 0 && source.UsageLimitResetsAt.Valid && source.UsageLimitResetsAt.Time.After(now) {
+				if source.UsageLimitAutoResume != 0 && (source.UsageLimitArmVersion != *armVersion || source.UsageLimitRequiresVerification != 0 || (source.UsageLimitResetsAt.Valid && source.UsageLimitResetsAt.Time.After(now))) {
 					return domain.ErrConversationAutoResumeNotDue
 				}
 				return domain.ErrNoConversationTurn
@@ -1591,7 +1591,7 @@ func (s *Store) appendUserMessage(
 				return errors.Errorf("record turn provider switch: %w", err)
 			}
 		}
-		if retryOfTurnID != "" && !autoResume {
+		if retryOfTurnID != "" && armVersion == nil {
 			if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
 				ID: retryOfTurnID, ConversationID: conversationID,
 			}); err != nil {
@@ -2059,7 +2059,7 @@ func moveEventAutoResume(ctx context.Context, q *gen.Queries, turn gen.Conversat
 		newResetsAt = timeToNullTime(*limit.ResetsAt)
 	}
 	if _, err := q.SetConversationTurnAutoResume(ctx, gen.SetConversationTurnAutoResumeParams{
-		ID: turn.ID, ConversationID: turn.ConversationID, ResetsAt: newResetsAt, Enabled: 1,
+		ID: turn.ID, ConversationID: turn.ConversationID, ResetsAt: newResetsAt, Enabled: 1, RequiresVerification: armed.UsageLimitRequiresVerification,
 	}); err != nil {
 		return errors.Errorf("arm newer event %s: %w", turn.ID, err)
 	}
@@ -4617,15 +4617,20 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 	return nil
 }
 
-// PostponeTurnAutoResume moves an armed deadline without restoring consumed consent.
-func (s *Store) PostponeTurnAutoResume(ctx context.Context, conversationID, turnID string, resetAt time.Time) (bool, error) {
+// UpdateArmedTurn applies a probe only to the authorization it started with.
+func (s *Store) UpdateArmedTurn(ctx context.Context, conversationID, turnID string, limit domain.ConversationUsageLimit) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.PostponeConversationTurnAutoResume(ctx, gen.PostponeConversationTurnAutoResumeParams{
-		ID: turnID, ConversationID: conversationID, ResetsAt: timeToNullTime(resetAt),
+	var reset sql.NullTime
+	if limit.ResetsAt != nil {
+		reset = timeToNullTime(*limit.ResetsAt)
+	}
+	n, err := s.qw.UpdateArmedConversationTurn(ctx, gen.UpdateArmedConversationTurnParams{
+		ID: turnID, ConversationID: conversationID, ArmVersion: limit.ArmVersion,
+		ResetsAt: reset, Enabled: boolInt(limit.AutoResume), RequiresVerification: boolInt(limit.RequiresVerification), ResumeError: limit.ResumeError,
 	})
 	if err != nil {
-		return false, errors.Errorf("postpone turn auto-resume: %w", err)
+		return false, errors.Errorf("update armed turn: %w", err)
 	}
 	return n > 0, nil
 }
@@ -5812,6 +5817,8 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 			}
 			turn.UsageLimit.AutoResume = row.UsageLimitAutoResume != 0
 			turn.UsageLimit.ResumeError = row.UsageLimitResumeError
+			turn.UsageLimit.ArmVersion = row.UsageLimitArmVersion
+			turn.UsageLimit.RequiresVerification = row.UsageLimitRequiresVerification != 0
 		}
 	}
 	if row.DiffJson != "" {

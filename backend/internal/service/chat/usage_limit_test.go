@@ -370,47 +370,87 @@ func TestUsageLimitAutoResumeStopsAfterNewerCompletedTurn(t *testing.T) {
 }
 
 func TestUsageLimitAutoResumeDurableAcrossServiceRestart(t *testing.T) {
-	h := newHarness(t)
-	ctx := context.Background()
-	source := failUsageLimitedTurn(t, h, timedUsageLimit)
-	if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.svc.Stop(ctx, testSession); err != nil {
-		t.Fatal(err)
-	}
-	project, _, err := h.st.GetProject(ctx, string(testProject))
-	if err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := sqlite.OpenPreMigrated(project.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
-	provider := newFakeConversation()
-	provider.turnSeq = 1 // Native resume preserves the provider's existing turn IDs.
-	restarted := chatsvc.New(chatsvc.Options{
-		Store: reopened, Reader: fullSnapshotReader(reopened), Sessions: reopened,
-		Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}, NewID: uuid.NewString, Now: h.now,
-	})
-	if _, err := restarted.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject,
-		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1"}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = restarted.Stop(ctx, testSession) })
-	if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(provider.sentMessages()) != 0 {
-		t.Fatal("restart advanced the reset deadline")
-	}
-	h.advance(time.Minute)
-	if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(provider.sentMessages()) != 1 || provider.sentMessages()[0].Text != "finish this task" {
-		t.Fatalf("resumed sends = %+v", provider.sentMessages())
+	for _, scenario := range []string{"ordinary", "unverified", "rebind"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newHarnessForHarness(t, domain.HarnessAgy)
+			ctx := context.Background()
+			if err := h.st.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderAgy, handoffSource, h.now().Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			source := failUsageLimitedTurn(t, h, timedUsageLimit)
+			if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			if scenario != "ordinary" {
+				h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
+				}))
+				if err := h.svc.ResumeUsageLimitedTurns(ctx); !errors.Is(err, ports.ErrAgentAccountLimitsUnverified) {
+					t.Fatalf("probe: %v", err)
+				}
+			}
+			if err := h.svc.Stop(ctx, testSession); err != nil {
+				t.Fatal(err)
+			}
+			project, _, err := h.st.GetProject(ctx, string(testProject))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := sqlite.OpenPreMigrated(project.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = reopened.Close() })
+			provider := newFakeConversation()
+			provider.turnSeq = 1 // Native resume preserves the provider's existing turn IDs.
+			restarted := chatsvc.New(chatsvc.Options{
+				Store: reopened, Reader: fullSnapshotReader(reopened), Sessions: reopened,
+				Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}, NewID: uuid.NewString, Now: h.now,
+			})
+			if _, err := restarted.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject,
+				Harness: domain.HarnessAgy, WorkspacePath: t.TempDir(), ProviderConversationID: "thread-1"}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = restarted.Stop(ctx, testSession) })
+			if scenario != "ordinary" {
+				if scenario == "rebind" {
+					for _, account := range []string{handoffTarget, handoffSource} {
+						h.advance(time.Second)
+						if err := reopened.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderAgy, account, h.now()); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				h.advance(time.Minute)
+				restarted.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					return handoffSource, domain.AgentAccountLimits{}, context.DeadlineExceeded
+				}))
+				_ = restarted.ResumeUsageLimitedTurns(ctx)
+				current, err := reopened.TurnByID(ctx, source.ID)
+				if err != nil || current.UsageLimit == nil || current.UsageLimit.AutoResume != (scenario != "rebind") || current.UsageLimit.RequiresVerification != (scenario != "rebind") || len(provider.sentMessages()) != 0 {
+					t.Fatalf("restart lost consent state: %+v %v", current.UsageLimit, err)
+				}
+				if scenario == "rebind" {
+					return
+				}
+				restarted.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					return handoffSource, domain.AgentAccountLimits{}, nil
+				}))
+			}
+			if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(provider.sentMessages()) != 0 {
+				t.Fatal("restart advanced the reset deadline")
+			}
+			h.advance(time.Minute)
+			if err := restarted.ResumeUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(provider.sentMessages()) != 1 || provider.sentMessages()[0].Text != "finish this task" {
+				t.Fatalf("resumed sends = %+v", provider.sentMessages())
+			}
+		})
 	}
 }
 

@@ -33,10 +33,10 @@ const usageLimitAutoResumeWorkers = 4
 
 type usageLimitStore interface {
 	SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error
-	PostponeTurnAutoResume(context.Context, string, string, time.Time) (bool, error)
+	UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error)
 	AutoResumeTurns(context.Context) ([]domain.ConversationTurn, error)
 	LatestAutoResumeTurn(context.Context, string) (domain.ConversationTurn, error)
-	AppendAutoResumeRetryUserMessage(context.Context, string, domain.SessionID, string, domain.ConversationMessage, string, string, time.Time) (bool, error)
+	AppendAutoResumeRetryUserMessage(context.Context, string, domain.SessionID, string, domain.ConversationMessage, string, string, int64, time.Time) (bool, error)
 }
 
 type queueHoldStore interface {
@@ -193,19 +193,17 @@ func validateUsageLimitSession(record domain.SessionRecord) error {
 
 type usageLimitRetry struct {
 	at         time.Time
-	unverified bool
+	armVersion int64
 }
 
 // A timeout after an identity conflict cannot make the old deadline trustworthy.
-func (s *Service) autoResumeLimits(ctx context.Context, source *domain.ConversationTurn, harness domain.AgentHarness, timeout time.Duration) (*domain.AgentAccountLimits, error) {
-	s.autoResumeMu.Lock()
-	unverified := s.autoResumeRetry[source.ID].unverified
-	s.autoResumeMu.Unlock()
+func (s *Service) autoResumeLimits(ctx context.Context, store usageLimitStore, source *domain.ConversationTurn, harness domain.AgentHarness, timeout time.Duration) (*domain.AgentAccountLimits, error) {
 	s.mu.RLock()
 	accounts := s.usageLimitAccounts
 	s.mu.RUnlock()
+	pending := source.UsageLimit.RequiresVerification
 	if accounts == nil {
-		if unverified {
+		if pending {
 			return nil, ports.ErrAgentAccountLimitsUnverified
 		}
 		return nil, nil
@@ -213,10 +211,24 @@ func (s *Service) autoResumeLimits(ctx context.Context, source *domain.Conversat
 	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	_, limits, err := accounts.SessionLimits(readCtx, source.HandledBySessionID, harness, true)
+	conflict := errors.Is(err, ports.ErrAgentAccountLimitsUnverified)
+	if (conflict && !pending) || (err == nil && pending) {
+		next := *source.UsageLimit
+		next.RequiresVerification = conflict
+		next.ResetsAt = nil
+		updated, writeErr := store.UpdateArmedTurn(ctx, source.ConversationID, source.ID, next)
+		if writeErr != nil {
+			return nil, writeErr
+		}
+		if !updated {
+			return nil, domain.ErrConversationAutoResumeNotDue
+		}
+		source.UsageLimit.RequiresVerification = conflict
+	}
 	if err == nil {
 		return &limits, nil
 	}
-	if errors.Is(err, ports.ErrAgentAccountLimitsUnverified) || errors.Is(err, ports.ErrAgentAccountChanged) || unverified {
+	if errors.Is(err, ports.ErrAgentAccountChanged) || pending {
 		return nil, err
 	}
 	s.log.Debug("usage-limit account refresh unavailable; keeping turn reset", "session", source.HandledBySessionID, "error", err)
@@ -226,7 +238,7 @@ func (s *Service) autoResumeLimits(ctx context.Context, source *domain.Conversat
 // resetEarly moves a future deadline to now when a fresh account reading shows
 // every window below 100%, as after a provider-side reset. A failed read keeps the deadline.
 func (s *Service) resetEarly(ctx context.Context, store usageLimitStore, source *domain.ConversationTurn, harness domain.AgentHarness) (bool, error) {
-	limits, err := s.autoResumeLimits(ctx, source, harness, 10*time.Second)
+	limits, err := s.autoResumeLimits(ctx, store, source, harness, 10*time.Second)
 	if err != nil || limits == nil {
 		return false, err
 	}
@@ -249,7 +261,9 @@ func (s *Service) resetEarly(ctx context.Context, store usageLimitStore, source 
 		}
 	}
 	now := s.now()
-	moved, err := store.PostponeTurnAutoResume(ctx, source.ConversationID, source.ID, now)
+	next := *source.UsageLimit
+	next.ResetsAt = &now
+	moved, err := store.UpdateArmedTurn(ctx, source.ConversationID, source.ID, next)
 	if moved {
 		source.UsageLimit.ResetsAt = &now
 	}
@@ -258,7 +272,7 @@ func (s *Service) resetEarly(ctx context.Context, store usageLimitStore, source 
 
 // A fresh reading can extend a known deadline, never create consent.
 func (s *Service) postponeUsageLimit(ctx context.Context, store usageLimitStore, source *domain.ConversationTurn, harness domain.AgentHarness) (bool, error) {
-	limits, err := s.autoResumeLimits(ctx, source, harness, 2*time.Second)
+	limits, err := s.autoResumeLimits(ctx, store, source, harness, 2*time.Second)
 	if err != nil || limits == nil {
 		return false, err
 	}
@@ -276,8 +290,10 @@ func (s *Service) postponeUsageLimit(ctx context.Context, store usageLimitStore,
 	}
 	// A retry or account move may consume consent during the probe. A zero-row
 	// update leaves it consumed and ends this attempt without dispatching.
-	_, err = store.PostponeTurnAutoResume(ctx, source.ConversationID, source.ID, *reset)
-	if err == nil {
+	next := *source.UsageLimit
+	next.ResetsAt = reset
+	moved, err := store.UpdateArmedTurn(ctx, source.ConversationID, source.ID, next)
+	if moved {
 		source.UsageLimit.ResetsAt = reset
 	}
 	return err == nil, err
@@ -428,7 +444,7 @@ func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitS
 
 // retryUsageLimitTurn uses RetryTurn's durable idempotency and provider dispatch,
 // and rechecks intent and lineage under the same lock as sends and queue drains.
-func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string) (domain.ConversationTurn, error) {
+func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string, armVersion int64) (domain.ConversationTurn, error) {
 	if !c.sendMu.TryLock() {
 		return domain.ConversationTurn{}, ErrTurnRunning
 	}
@@ -447,10 +463,10 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string) (do
 	if err := validateUsageLimitSource(ctx, c.store, store, source, c.sessionID); err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	if source.UsageLimit.ResetsAt.After(c.now()) {
+	if source.UsageLimit.ArmVersion != armVersion || source.UsageLimit.RequiresVerification || source.UsageLimit.ResetsAt.After(c.now()) {
 		return domain.ConversationTurn{}, domain.ErrConversationAutoResumeNotDue
 	}
-	return c.retryTurnLocked(ctx, turnID, true, LimitResolvedAutoResumed)
+	return c.retryTurnLocked(ctx, turnID, &armVersion, LimitResolvedAutoResumed)
 }
 
 func (c *Controller) usageLimitEventContinuation(ctx context.Context, source domain.ConversationTurn) (domain.RetryPrompt, error) {
@@ -595,7 +611,8 @@ func (s *Service) ResumeUsageLimitedTurns(ctx context.Context) error {
 		if len(s.autoResumeInFlight) >= usageLimitAutoResumeWorkers {
 			break
 		}
-		if s.autoResumeInFlight[candidate.ID] || s.autoResumeRetry[candidate.ID].at.After(s.now()) {
+		retry := s.autoResumeRetry[candidate.ID]
+		if s.autoResumeInFlight[candidate.ID] || (candidate.UsageLimit != nil && retry.armVersion == candidate.UsageLimit.ArmVersion && retry.at.After(s.now())) {
 			continue
 		}
 		// Before the deadline, only an account reading can make a turn due.
@@ -638,11 +655,15 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 		return err
 	}
 	// A cancellation or manual retry can consume intent after the scan.
+	if candidate.UsageLimit == nil {
+		return ErrUsageLimitAutoResumeInvalid
+	}
+	armVersion := candidate.UsageLimit.ArmVersion
 	source, err := s.store.TurnByID(ctx, candidate.ID)
 	var record domain.SessionRecord
 	var early bool
 	if err == nil {
-		if source.UsageLimit != nil && !source.UsageLimit.AutoResume {
+		if source.UsageLimit != nil && (!source.UsageLimit.AutoResume || source.UsageLimit.ArmVersion != armVersion) {
 			return nil
 		}
 		record, err = s.requireChatSession(ctx, source.HandledBySessionID)
@@ -668,7 +689,7 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 	if err == nil {
 		// Hibernation recovery already permits a 60-second native wake.
 		attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		_, err = s.retryTurn(attemptCtx, source.HandledBySessionID, source.ID, true)
+		_, err = s.retryTurn(attemptCtx, source.HandledBySessionID, source.ID, &armVersion)
 		cancel()
 	}
 	if ctx.Err() != nil {
@@ -679,8 +700,9 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 	if notDue {
 		err = nil
 	} else if permanentUsageLimitResumeError(err) {
-		err = store.SetTurnAutoResume(ctx, candidate.ConversationID, candidate.ID, nil, false,
-			"Auto-resume stopped: "+err.Error())
+		_, err = store.UpdateArmedTurn(ctx, candidate.ConversationID, candidate.ID, domain.ConversationUsageLimit{
+			ArmVersion: armVersion, ResumeError: "Auto-resume stopped: " + err.Error(),
+		})
 	}
 	s.autoResumeMu.Lock()
 	defer s.autoResumeMu.Unlock()
@@ -699,7 +721,7 @@ func (s *Service) resumeUsageLimitedTurn(ctx context.Context, store usageLimitSt
 		}
 		s.autoResumeRetry[candidate.ID] = usageLimitRetry{
 			at:         retryAt,
-			unverified: errors.Is(err, ports.ErrAgentAccountLimitsUnverified) || err != nil && s.autoResumeRetry[candidate.ID].unverified,
+			armVersion: armVersion,
 		}
 	}
 	return err

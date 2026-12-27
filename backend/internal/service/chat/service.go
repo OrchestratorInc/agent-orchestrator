@@ -3772,18 +3772,18 @@ func (s *Service) RetryTurn(
 	id domain.SessionID,
 	turnID string,
 ) (domain.ConversationTurn, error) {
-	return s.retryTurn(ctx, id, turnID, false)
+	return s.retryTurn(ctx, id, turnID, nil)
 }
 
-func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID string, autoResume bool) (domain.ConversationTurn, error) {
+func (s *Service) retryTurn(ctx context.Context, id domain.SessionID, turnID string, armVersion *int64) (domain.ConversationTurn, error) {
 	controller, release, err := s.workingController(ctx, id)
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
 	defer release()
 	var result domain.ConversationTurn
-	if autoResume {
-		result, err = controller.retryUsageLimitTurn(ctx, turnID)
+	if armVersion != nil {
+		result, err = controller.retryUsageLimitTurn(ctx, turnID, *armVersion)
 	} else {
 		result, err = controller.RetryTurn(ctx, turnID)
 	}

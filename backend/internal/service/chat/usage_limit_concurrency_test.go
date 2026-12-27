@@ -312,13 +312,13 @@ type usageLimitAppendHookStore struct {
 	beforeAppend func()
 }
 
-func (s *usageLimitAppendHookStore) AppendAutoResumeRetryUserMessage(ctx context.Context, conversation string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, sourceID string, now time.Time) (bool, error) {
+func (s *usageLimitAppendHookStore) AppendAutoResumeRetryUserMessage(ctx context.Context, conversation string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, sourceID string, armVersion int64, now time.Time) (bool, error) {
 	s.beforeAppend()
-	return s.Store.AppendAutoResumeRetryUserMessage(ctx, conversation, session, generation, msg, turnID, sourceID, now)
+	return s.Store.AppendAutoResumeRetryUserMessage(ctx, conversation, session, generation, msg, turnID, sourceID, armVersion, now)
 }
 
 func TestUsageLimitAutoResumeRechecksConsentInRetryTransaction(t *testing.T) {
-	for _, action := range []string{"cancel", "change account", "postpone deadline"} {
+	for _, action := range []string{"cancel", "rearm", "change account", "postpone deadline"} {
 		t.Run(action, func(t *testing.T) {
 			var wrapped *usageLimitAppendHookStore
 			h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
@@ -337,12 +337,22 @@ func TestUsageLimitAutoResumeRechecksConsentInRetryTransaction(t *testing.T) {
 			wrapped.beforeAppend = func() {
 				var err error
 				switch action {
-				case "cancel":
+				case "cancel", "rearm":
 					err = h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false)
+					if err == nil && action == "rearm" {
+						err = h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true)
+					}
 				case "change account":
 					err = h.st.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderCodex, "account-b", h.now())
 				case "postpone deadline":
-					_, err = h.st.PostponeTurnAutoResume(ctx, source.ConversationID, source.ID, h.now().Add(time.Hour))
+					current, readErr := h.st.TurnByID(ctx, source.ID)
+					if readErr != nil {
+						t.Error(readErr)
+						return
+					}
+					reset := h.now().Add(time.Hour)
+					current.UsageLimit.ResetsAt = &reset
+					_, err = h.st.UpdateArmedTurn(ctx, source.ConversationID, source.ID, *current.UsageLimit)
 				}
 				if err != nil {
 					t.Error(err)
@@ -358,7 +368,7 @@ func TestUsageLimitAutoResumeRechecksConsentInRetryTransaction(t *testing.T) {
 				t.Fatal("revoked or postponed consent reached the provider")
 			}
 			stored, err := h.st.TurnByID(ctx, source.ID)
-			if err != nil || stored.UsageLimit.AutoResume != (action == "postpone deadline") || stored.UsageLimit.ResumeError != "" {
+			if err != nil || stored.UsageLimit.AutoResume != (action == "postpone deadline" || action == "rearm") || stored.UsageLimit.ResumeError != "" {
 				t.Fatalf("consent after pre-insert change = %+v, %v", stored.UsageLimit, err)
 			}
 		})

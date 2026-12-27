@@ -273,6 +273,8 @@ func TestPostponeTurnAutoResumeNeverRestoresConsumedIntent(t *testing.T) {
 			s := newTestStore(t)
 			session, conversation := seedAccountAutoResume(t, s, domain.HarnessClaudeCode)
 			turnID := "turn-" + string(session.ID)
+			armed, err := s.TurnByID(ctx, turnID)
+			mustNoError(t, err)
 			diagnostic := ""
 			switch state {
 			case "cancelled", "refused":
@@ -295,15 +297,16 @@ func TestPostponeTurnAutoResumeNeverRestoresConsumedIntent(t *testing.T) {
 				}
 			}
 			reset := testNow.Add(2 * time.Hour)
+			armed.UsageLimit.ResetsAt = &reset
 			before, err := s.LatestSeq(ctx)
 			mustNoError(t, err)
-			if moved, err := s.PostponeTurnAutoResume(ctx, "other-conversation", turnID, reset); err != nil || moved {
+			if moved, err := s.UpdateArmedTurn(ctx, "other-conversation", turnID, *armed.UsageLimit); err != nil || moved {
 				t.Fatalf("postpone wrong conversation = %v, %v", moved, err)
 			}
-			if moved, err := s.PostponeTurnAutoResume(ctx, conversation.ID, "missing", reset); err != nil || moved {
+			if moved, err := s.UpdateArmedTurn(ctx, conversation.ID, "missing", *armed.UsageLimit); err != nil || moved {
 				t.Fatalf("postpone missing turn = %v, %v", moved, err)
 			}
-			moved, err := s.PostponeTurnAutoResume(ctx, conversation.ID, turnID, reset)
+			moved, err := s.UpdateArmedTurn(ctx, conversation.ID, turnID, *armed.UsageLimit)
 			if err != nil || moved != (state == "armed") {
 				t.Fatalf("postpone %s = %v, %v", state, moved, err)
 			}
