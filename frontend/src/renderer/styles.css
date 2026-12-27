@@ -1127,11 +1127,15 @@ html:not([data-window-translucent="true"]) .sidebar-v2-projects [data-active-pro
 	flex-direction: column;
 }
 
+.sidebar-sections-split[data-extra-section] {
+	--sidebar-section-extra: 36px;
+}
+
 .sidebar-sections-split[data-split="custom"] > [data-orchestrators-section] {
 	flex: none;
 	height: max(
 		var(--sidebar-section-min),
-		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--space-2))
+		min(var(--sidebar-orchestrators-height), 100cqh - var(--sidebar-section-min) - var(--sidebar-section-extra, 0px) - var(--space-2))
 	);
 }
 
