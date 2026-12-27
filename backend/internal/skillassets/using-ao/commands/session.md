@@ -444,10 +444,11 @@ ao session switch --from <agent> [agent] [flags]
 After a switch attempt, check `outcome` separately from `messageSent`.
 If the switch reply is lost, `unknown` means you should check
 `ao session get <id>` before retrying. A confirmed switch keeps its outcome
-even when the follow-up message fails. If delivery is uncertain, check
-`ao session history <id>` before sending again. For `SESSION_DELIVERY_UNCONFIRMED`,
-check `ao session get <id>` and inspect the terminal in the app. The prompt may already
-be there. Keep the same `--host` on these reads. A switch with an uncertain
+even when the follow-up message fails. If delivery is uncertain, inspect
+the live chat or terminal on the selected host before sending again.
+A message missing from `ao session history <id>` may still be queued or
+running. For `SESSION_DELIVERY_UNCONFIRMED`, the prompt may already be in
+the terminal. Keep the same `--host` on recovery reads. A switch with an uncertain
 outcome exits `1`. This command has no wait timeout and is unavailable with
 `--host cloud`.
 

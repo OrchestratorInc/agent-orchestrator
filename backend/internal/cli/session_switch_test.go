@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -550,7 +551,48 @@ func TestSessionSwitchBatchKeepsOrderAndConfirmedUpdates(t *testing.T) {
 		t.Fatalf("out=%s err=%v", out, err)
 	}
 	first, last := batch.Sessions[0], batch.Sessions[1]
-	if first.SessionID != "demo-1" || first.Outcome != "unknown" || first.RequestID != "r1" || last.SessionID != "demo-2" || last.Outcome != "updated" || last.RequestID != "r2" || last.MessageSent || !strings.Contains(first.Error, "ao session get demo-1 --host office") || !strings.Contains(last.Error, "ao session history demo-2 --host office") {
+	if first.SessionID != "demo-1" || first.Outcome != "unknown" || first.RequestID != "r1" || last.SessionID != "demo-2" || last.Outcome != "updated" || last.RequestID != "r2" || last.MessageSent || !strings.Contains(first.Error, "ao session get demo-1 --host office") || !strings.Contains(last.Error, "ao session history demo-2 --host office") ||
+		!strings.Contains(last.Error, "live chat or terminal") || !strings.Contains(last.Error, "queued or running") {
 		t.Fatalf("out=%s", out)
+	}
+}
+
+func TestSessionSwitchHostOfflineBeforeWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name, outcome string
+	}{{"before switch", "failed"}, {"before message", "switched"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var offline atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/identity":
+					if offline.Load() {
+						w.WriteHeader(530)
+						return
+					}
+					_, _ = w.Write([]byte(`{"hostId":"h_b","apiVersion":1}`))
+				case "/api/v1/sessions/demo-1":
+					offline.Store(tc.outcome == "failed")
+					_, _ = w.Write([]byte(`{"session":{"id":"demo-1","harness":"claude-code"}}`))
+				case "/api/v1/sessions/demo-1/provider-switch":
+					if offline.Swap(true) {
+						t.Error("switched after going offline")
+					}
+					_, _ = w.Write([]byte(`{"status":"ok"}`))
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + srv.URL + `","token":"tok-b"}]`}
+			f.start(t)
+			f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: srv.URL, Token: "tok-b"})
+			out, err := f.exec(t, "session", "switch", "demo-1", "codex", "--host", "box", "--message", "continue", "--json")
+			var result sessionSwitchResult
+			if ExitCode(err) != 1 || json.Unmarshal([]byte(out), &result) != nil || result.Outcome != tc.outcome || result.MessageSent || !strings.Contains(result.Error, "offline") ||
+				tc.outcome == "switched" && !strings.Contains(result.Error, "message was not sent") {
+				t.Fatalf("out=%s err=%v", out, err)
+			}
+		})
 	}
 }

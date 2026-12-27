@@ -407,7 +407,7 @@ func (c *commandContext) finishSwitch(ctx context.Context, out io.Writer, result
 		}
 		if switchOutcomeUnknown(err) {
 			history := c.onHost(fmt.Sprintf("`ao session history %s`", result.SessionID))
-			return result, fmt.Errorf("%w: %w. Check %s before sending again", errMessageUnconfirmed, err, history)
+			return result, fmt.Errorf("%w: %w. Check the live chat or terminal before sending again. A missing message in %s may still be queued or running", errMessageUnconfirmed, err, history)
 		}
 		return result, fmt.Errorf("%w: %w", errMessageNotSent, err)
 	}
@@ -439,7 +439,7 @@ func knownAgentFlag(raw string) (string, error) {
 func switchOutcomeUnknown(err error) bool {
 	var responseErr apiResponseError
 	if !errors.As(err, &responseErr) {
-		return !errors.Is(err, errDaemonNotRunning)
+		return !errors.Is(err, errDaemonNotRunning) && !errors.Is(err, errNotDelivered)
 	}
 	if strings.HasPrefix(responseErr.ErrorBody.Code, "PROVIDER_SWITCH_") {
 		return false
