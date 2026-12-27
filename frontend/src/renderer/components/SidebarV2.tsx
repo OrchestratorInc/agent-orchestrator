@@ -880,7 +880,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		for (const [owner, workers] of workersByProject) workersByProject.set(owner, orderListEntries(workers, orchestratorSort, sessionOrders[owner]));
 		const sharedGroups = [...shared.values()].map(({ sharer, entries: sharedEntries }): SharedGroup => {
 			const group = sharedSessionsGroup(sharer.key);
-			return { sharer, group, entries: orderListEntries(sharedEntries, sessionSort, sessionOrders[group]) };
+			return { sharer, group, entries: orderListEntries(sharedEntries, sessionSort, sessionOrders[group] ?? sessionOrders[STANDALONE_SESSIONS_GROUP]) };
 		});
 		return { listEntries: orderListEntries(entries, sessionSort, sessionOrders[STANDALONE_SESSIONS_GROUP]), sharedGroups, nestedOwners, workersByProject };
 	}, [cloudUserId, listedBots, orchestratorSort, remoteHosts, remoteWorkspaces, sessionOrders, sessionSort, workerOwners, workspaces]);
@@ -918,10 +918,15 @@ export const SidebarV2 = memo(function SidebarV2({
 		return folder !== undefined;
 	});
 	const lastSelection = useRef(activeListKey);
+	const lastSharer = useRef<string | null>(null);
 	const pendingReveal = useRef<{ owner: string | null; key: string } | null>(null);
 	useEffect(() => {
 		const changed = lastSelection.current !== activeListKey;
 		if (changed) pendingReveal.current = null;
+		const sharedSection = activeListKey ? sharedSections.find((section) => section.entries.some((entry) => entry.key === activeListKey)) : undefined;
+		const sharerKey = sharedSection?.sharer.key ?? null;
+		const movedToShared = !changed && sharerKey !== null && sharerKey !== lastSharer.current;
+		lastSharer.current = sharerKey;
 		if (activeListKey) {
 			const owner = nestedOwners.get(activeListKey);
 			if (owner) {
@@ -931,8 +936,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				const ownerProject = changed && !pinnedKeys.has(owner) ? listedBots.find((project) => sessionUiKey(project.id, project.hostId) === owner) : undefined;
 				const ownerPlace = ownerProject ? orchestratorPlaceKey(ownerProject) : undefined;
 				if (ownerPlace && collapsedPlaces.includes(ownerPlace)) setPlaceCollapsed(ownerPlace, false);
-			} else if (changed) {
-				const sharedSection = sharedSections.find((section) => section.entries.some((entry) => entry.key === activeListKey));
+			} else if (changed || movedToShared) {
 				if (sharedSection) {
 					setSharedOpen(true);
 					setSharerCollapsed(sharedSection.sharer.key, false);
@@ -988,20 +992,25 @@ export const SidebarV2 = memo(function SidebarV2({
 		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
 		else selection.goSession(entry.routeProjectId, entry.session.id);
 	});
-	const changeSessionSort = useLatestCallback((sort: SidebarSessionSort) => {
+	const seedSessionOrders = (keepSaved: boolean) => {
 		const view = useSidebarViewStore.getState();
-		if (sort === "manual") {
-			const seeded: Record<string, GroupOrder> = {};
-			for (const { group, entries } of [{ group: STANDALONE_SESSIONS_GROUP, entries: listEntries }, ...sharedGroups]) {
-				if (!keepsGroupOrder(view.sessionOrders[group], entries)) seeded[group] = entryGroupOrder(entries.map((entry) => entry.key), entries);
-			}
-			if (Object.keys(seeded).length > 0) view.setSessionOrders(seeded);
+		const seeded: Record<string, GroupOrder> = {};
+		for (const { group, entries } of [{ group: STANDALONE_SESSIONS_GROUP, entries: listEntries }, ...sharedGroups]) {
+			if (!keepSaved || !keepsGroupOrder(view.sessionOrders[group], entries)) seeded[group] = entryGroupOrder(entries.map((entry) => entry.key), entries);
 		}
-		view.setSessionSort(sort);
+		if (Object.keys(seeded).length > 0) view.setSessionOrders(seeded);
+	};
+	const changeSessionSort = useLatestCallback((sort: SidebarSessionSort) => {
+		if (sort === "manual") seedSessionOrders(true);
+		useSidebarViewStore.getState().setSessionSort(sort);
 	});
 	const reorderSessionGroup = useLatestCallback((group: string, entries: readonly SidebarListEntry[], next: string[]) => {
-		if (useSidebarViewStore.getState().sessionSort !== "manual") changeSessionSort("manual");
-		useSidebarViewStore.getState().setSessionOrders({ [group]: entryGroupOrder(next, entries) });
+		const view = useSidebarViewStore.getState();
+		if (view.sessionSort !== "manual") {
+			seedSessionOrders(false);
+			view.setSessionSort("manual");
+		}
+		view.setSessionOrders({ [group]: entryGroupOrder(next, entries) });
 	});
 	const reorderListEntries = useLatestCallback((next: string[]) => reorderSessionGroup(STANDALONE_SESSIONS_GROUP, listEntries, next));
 	const pendingPinOf = (mutation: { state: { variables: unknown } }) => (mutation.state.variables as WorkspaceSession | undefined)?.id ?? "";
@@ -1329,6 +1338,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							onOpenExistingProject={openExistingProject}
 						/>
 						<SidebarSectionsSplit
+							extraSection={!workspaceError && !isIconRail && sharedSections.length > 0}
 							orchestrators={!workspaceError && !isIconRail ? (
 							<OrchestratorsSection
 								expandedBots={expandedBots}
