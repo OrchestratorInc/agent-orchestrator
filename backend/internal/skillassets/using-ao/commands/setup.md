@@ -10,7 +10,7 @@ If `ao` is not on `PATH` (check `command -v ao`, then `~/.local/bin/ao version`)
 curl -fsSL https://orchestrator.inc/cli/install.sh | sh
 ```
 
-It installs under `~/.ao/host` and writes `~/.local/bin/ao`. When `~/.local/bin` is not on `PATH`, use the full path it prints, such as `~/.local/bin/ao setup`. To upgrade later, run `ao update` or the installer again, then restart a running daemon with `ao stop` and `ao serve`. Install the desktop app instead only when the user wants its UI, or on Windows.
+It installs under `~/.ao/host` and writes `~/.local/bin/ao`. When `~/.local/bin` is not on `PATH`, use the full path it prints, such as `~/.local/bin/ao setup`. To upgrade later, run `ao update` or the installer again, then restart a running daemon with `ao stop` and `ao serve`, or with `ao service install` when it runs as a service. Install the desktop app instead only when the user wants its UI, or on Windows.
 
 ## One command: `ao setup`
 

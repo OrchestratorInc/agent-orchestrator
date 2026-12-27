@@ -83,7 +83,7 @@ These apply to an `ao` from the one-line installer on macOS or Linux.
 | Keep the daemon running across logins and reboots | `ao service install` (see [Installation](/installation#install-the-cli-only) for headless Linux) |
 | Stop the daemon | `ao stop`. Sessions keep their agent processes, so they survive a restart. |
 | End a session too | `ao session kill <session-id>` while the daemon is running |
-| Update | `ao update`, then `ao stop` and `ao serve` if a daemon was running |
+| Update | `ao update`, then `ao stop` and `ao serve` if a daemon was running. Under `ao service`, run `ao service install` again instead; it restarts the service. |
 | Remove it | `ao service uninstall` if you installed the service, `ao stop`, then delete `~/.ao/host` and `~/.local/bin/ao`. Projects and sessions stay in `~/.ao`. |
 
 If the person adds the desktop app later, it uses the same projects and sessions. See [Install the CLI only](/installation#install-the-cli-only) for keeping the two on the same version.

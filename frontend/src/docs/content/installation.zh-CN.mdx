@@ -31,7 +31,7 @@ irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/sc
 
 Windows 安装脚本会把它放置 `ao.cmd` 的文件夹加入你的用户 `PATH`，并提示你打开新的终端；加 `-NoPath` 则不修改 `PATH`。
 
-然后在仓库中运行 `ao setup`。之后用 `ao update` 更新；如果守护进程正在运行，更新后请用 `ao stop` 和 `ao serve` 重启它。选项请参阅[英文版](https://docs.orchestrator.inc/installation#install-the-cli-only)。
+然后在仓库中运行 `ao setup`。之后用 `ao update` 更新；如果守护进程正在运行，更新后请用 `ao stop` 和 `ao serve` 重启它；如果使用 `ao service`，则改为再次运行 `ao service install`。选项请参阅[英文版](https://docs.orchestrator.inc/installation#install-the-cli-only)。
 
 你可以之后再添加桌面应用：它使用同一个 `~/.ao`，因此项目和会话都会保留。终端仍会运行你在这里安装的 CLI，它不会随应用更新，而旧版 `ao` 无法打开已被新版应用升级的数据。在应用安装或更新后，请运行 `ao update`；或者当设置的 **通用** 提示终端运行的是另一个 `ao` 时，选择 **使用此应用的 ao**。
 
