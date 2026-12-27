@@ -1069,6 +1069,18 @@ func (c *conversation) SetApprovalMode(mode ports.PermissionMode, revision uint6
 	c.mu.Unlock()
 }
 
+// restorableModel drops a saved model the binding refuses, so the conversation still opens; a turn on that model is refused.
+func (c *conversation) restorableModel(ctx context.Context, model string) string {
+	if model == "" || c.validateModel == nil {
+		return model
+	}
+	if err := c.validateModel(ctx, model); err != nil {
+		c.log.Warn("acp resume: saved model refused; resuming without it", "model", model, "error", err)
+		return ""
+	}
+	return model
+}
+
 // applyRestoredSettings drops a saved effort the model no longer offers, so the conversation can still resume.
 func (c *conversation) applyRestoredSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	err := c.applyTurnSettings(ctx, settings)

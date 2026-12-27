@@ -145,9 +145,8 @@ func TestChatKeepsTheProviderItStartedWith(t *testing.T) {
 	start(resumed)
 	allowed(resumed, "openai")
 	resumed.Model = "anthropic:m"
-	if _, _, err := launch(t.Context(), resumed); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
-		t.Fatalf("resume on another provider's model = %v, want it refused", err)
-	}
+	start(resumed)
+	allowed(resumed, "openai")
 
 	start(cfg)
 	allowed(cfg, "anthropic")

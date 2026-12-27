@@ -458,6 +458,29 @@ func TestSwitchAndContinueCrossAgentPreservesQueueAndContinues(t *testing.T) {
 	}
 }
 
+func TestSetTurnSettingsDoesNotSaveARefusedModel(t *testing.T) {
+	conv := newSwitchContinueFakeConversation()
+	h := newHarnessWithConversation(t, conv)
+	ctx := context.Background()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "sonnet"}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	conv.cfgMu.Lock()
+	conv.validateSwitchErr = ports.ErrChatConfigOptionInvalid
+	conv.cfgMu.Unlock()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "opus"}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("refused model = %v, want ErrChatConfigOptionInvalid", err)
+	}
+	saved, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "sonnet", ReasoningEffort: "high"})
+	if err != nil || saved.Model != "sonnet" {
+		t.Fatalf("settings after the refusal = %+v, %v; want sonnet kept and other changes accepted", saved, err)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return s.Conversation.Settings.ReasoningEffort == "high" })
+	if snapshot.Conversation.Settings.Model != "sonnet" {
+		t.Fatalf("stored model = %q, want sonnet", snapshot.Conversation.Settings.Model)
+	}
+}
+
 func TestSwitchAndContinueValidationAndMixedSettings(t *testing.T) {
 	conv := newSwitchContinueFakeConversation()
 	conv.cfgMu.Lock()

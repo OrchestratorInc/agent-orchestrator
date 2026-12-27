@@ -4074,6 +4074,11 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 			return domain.ConversationSettings{}, err
 		}
 	}
+	if validator, ok := controller.conv.(ports.ChatModelSwitchValidator); ok && settings.Model != "" && settings.Model != previous.Model {
+		if err := validator.ValidateModelSwitch(ctx, settings.Model); err != nil {
+			return domain.ConversationSettings{}, err
+		}
+	}
 	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}
