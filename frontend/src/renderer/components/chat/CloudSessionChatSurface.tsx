@@ -2541,7 +2541,7 @@ export function CloudSessionChatSurface({
 	// Who this person is, as the server sees them: on the live stream, else
 	// GET /me (its user ids name message and comment authors; the sign-in's
 	// own id is the identity provider's), the sign-in's only until either says.
-	const accountSwitch = useCloudSessionAccountSwitch(session, { readLogin: true });
+	const accountSwitch = useCloudSessionAccountSwitch(session, { readLogin: true, liveUserId: live?.canConfigure ? live.you : undefined });
 	const me = live?.you || accountSwitch.meUserId || userId;
 	// The owner sets a shared session's model and settings; everyone else sees
 	// them read-only and their turns run with them.
@@ -2781,7 +2781,7 @@ export function CloudSessionChatSurface({
 		item.provider === session.provider && item.label === "default" && item.validationState === "valid");
 	const matchesDefault = !agentAccounts ||
 		(bound?.isDefault && bound.validationState === "valid" && bound.id === connection?.id && bound.updatedAt === connection.updatedAt);
-	const allowFallback = ready && ownLogin && !session.isTerminated && !accountMoving &&
+	const allowFallback = ready && Boolean(accountSwitch.meUserId) && ownLogin && !session.isTerminated && !accountMoving &&
 		!accountSwitch.moving && providerConnections.isSuccess && providerConnections.fetchStatus === "idle" &&
 		Boolean(connection?.id && connection.updatedAt && matchesDefault);
 	const catalogQuery = useQuery({

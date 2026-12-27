@@ -294,6 +294,29 @@ describe("CloudSessionChatSurface", () => {
 				expect(cloudMocks.listAgentAccounts).toHaveBeenCalledTimes(2);
 			});
 
+			it.each([true, false])("recognizes the private session's live creator during a failed identity lookup without enabling account changes (accounts %s)", async (managed) => {
+				cloudSetup.agentAccounts = managed;
+				cloudSetup.meUserId = "";
+				cloudLive.current = {
+					type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false,
+					you: "user-1", chatSettings: {}, canConfigure: true,
+				};
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				const login = { id: "a-1", provider: "codex", label: "default", validationState: "valid" };
+				queryClient.setQueryData(["cloud-provider-connections", cloudSetup.baseUrl, "user-1"], [login]);
+				cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [{ ...login, agent: "codex", validationState: "invalid" }] });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.listChatEvents).toHaveBeenCalled());
+				await waitFor(() => expect(queryClient.isFetching({ queryKey: ["cloud-chat-events"] })).toBe(0));
+				failTurn(queryClient);
+				await waitFor(() => expect(chat().snapshot.turns[0]?.failureCode).toBe("auth_required"));
+				expect(cloudMocks.listUserProviderConnections).toHaveBeenCalledOnce();
+				expect(chat().agentSwitch?.account).toBeUndefined();
+				expect(cloudMocks.switchSessionAgentAccount).not.toHaveBeenCalled();
+			});
+
 			it.each(["after an external switch", "when the owner becomes known"])("refreshes the failed turn's binding %s", async (scenario) => {
 				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 				const key = ["cloud-agent-accounts", "session", cloudSetup.baseUrl, "user-1", "org-1", session.id, "codex"];

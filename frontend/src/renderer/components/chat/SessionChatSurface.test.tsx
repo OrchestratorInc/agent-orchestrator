@@ -1946,21 +1946,24 @@ describe("SessionChatSurface link routing", () => {
 		expect(screen.getByTestId("config-option-mode")).toHaveTextContent("build,plan");
 	});
 
-	it("hides device choices while refreshing a stale local binding", async () => {
+	it.each(["binding", "list"])("hides device choices while refreshing a stale local %s", async (read) => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-		const key = ["agent-accounts", "session", session.id];
-		client.setQueryDefaults(key, { staleTime: 0 });
-		client.setQueryData(key, { claude: "a" });
-		client.setQueryData(["agent-accounts"], [{ provider: "claude", id: "a", device: true, default: true, signedIn: true }]);
+		const binding = ["agent-accounts", "session", session.id];
+		const key = read === "binding" ? binding : ["agent-accounts"];
+		client.setQueryData(binding, { claude: "a" });
+		const accounts = [{ provider: "claude", id: "a", device: true, default: true, signedIn: true }];
+		client.setQueryData(["agent-accounts"], accounts);
+		await client.invalidateQueries({ queryKey: key, exact: true });
 		client.setQueryData(["agent-models", "claude-code", ""], { models: [{ id: "device-only", label: "Device" }] });
 		conversationState.snapshot = { capabilities: [], harness: "claude-code" };
 		conversationState.models = [{ id: "live", displayName: "Live", default: true }];
 		const pending = Promise.withResolvers<unknown>();
-		getMock.mockImplementation(async (path: string) => path === "/api/v1/agents/accounts/sessions/{sessionId}" ? pending.promise : { data: {} });
+		const endpoint = read === "binding" ? "/api/v1/agents/accounts/sessions/{sessionId}" : "/api/v1/agents/accounts";
+		getMock.mockImplementation(async (path: string) => path === endpoint ? pending.promise : { data: {} });
 		render(<Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>);
-		await waitFor(() => expect(client.isFetching({ queryKey: key })).toBe(1));
+		await waitFor(() => expect(client.isFetching({ queryKey: key, exact: true })).toBe(1));
 		expect(screen.getByTestId("model-list")).toHaveTextContent(/^live$/);
-		await act(async () => pending.resolve({ data: { claude: "a" } }));
+		await act(async () => pending.resolve({ data: read === "binding" ? { claude: "a" } : { accounts } }));
 		await waitFor(() => expect(screen.getByTestId("model-list")).toHaveTextContent(/^device-only$/));
 	});
 

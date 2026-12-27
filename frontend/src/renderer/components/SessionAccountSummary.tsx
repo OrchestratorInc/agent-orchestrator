@@ -56,7 +56,7 @@ export function useSessionAccountSwitch(session: WorkspaceSession, sessionHostId
 
 	const loading = shown && (accounts.isLoading || current.isLoading);
 	const device = providerAccounts.length === 1 ? providerAccounts[0] : undefined;
-	const allowDeviceCatalog = !provider || Boolean(shown && !moving && accounts.isSuccess && current.isSuccess && current.fetchStatus === "idle" &&
+	const allowDeviceCatalog = !provider || Boolean(shown && !moving && accounts.isSuccess && accounts.fetchStatus === "idle" && current.isSuccess && current.fetchStatus === "idle" &&
 		device?.device && device.default && device.id === current.data[provider] && agentAccountUsable(device));
 	return { shown, loading, choice, account, allowDeviceCatalog, moving, status, dialog, error, clearError };
 }
@@ -262,16 +262,17 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
  * the same shape, so the composer's account chip and the inspector's row show
  * and move a Cloud session's account as they do a local one's. Only the
  * session's creator sees it: the accounts are theirs, and only they may move it. */
-export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLogin = false }: { readLogin?: boolean } = {}) {
+export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLogin = false, liveUserId }: { readLogin?: boolean; liveUserId?: string } = {}) {
 	const { t } = useTranslation();
 	const { agentAccounts } = useCloudOffering();
 	const meUserId = useCloudMeUserId(Boolean(session.cloud));
 	const orgId = session.cloud?.orgId;
 	const creator = session.cloud?.createdByUserId;
-	const ownLogin = Boolean(orgId && !session.cloud?.shared && meUserId && isCloudAgent(session.provider) &&
-		(creator === meUserId || (!agentAccounts && !creator)));
+	const loginUserId = meUserId || liveUserId;
+	const ownLogin = Boolean(orgId && !session.cloud?.shared && loginUserId && isCloudAgent(session.provider) &&
+		(creator === loginUserId || (meUserId && !agentAccounts && !creator)));
 	const ownsAccounts = ownLogin && agentAccounts && !session.isTerminated;
-	const shown = ownsAccounts && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
+	const shown = Boolean(meUserId) && ownsAccounts && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(session.provider);
 	const readBinding = ownsAccounts && (shown || readLogin);
 	const accounts = useCloudAgentAccounts(readBinding);
 	const current = useCloudSessionAgentAccount(readBinding ? orgId : undefined, readBinding ? session.id : undefined, session.provider);

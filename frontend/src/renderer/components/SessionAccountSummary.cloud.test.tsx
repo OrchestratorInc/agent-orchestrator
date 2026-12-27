@@ -500,6 +500,18 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
 	});
 
+	it("ignores an old live creator after the identity lookup identifies another member", () => {
+		setup.meUserId = "user-2";
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result } = renderHook(() => useCloudSessionAccountSwitch(session(), { readLogin: true, liveUserId: "user-1" }), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		expect(result.current.ownLogin).toBe(false);
+		expect(result.current.choice).toBeUndefined();
+		expect(cloud.listAgentAccounts).not.toHaveBeenCalled();
+		expect(cloud.getSessionAgentAccount).not.toHaveBeenCalled();
+	});
+
 	it("stays hidden for anyone but the creator, and without accounts", () => {
 		const { unmount } = renderSummary(session({ cloud: { orgId: "org-1", createdByUserId: "someone-else" } }));
 		expect(screen.queryByTestId("session-account-summary")).toBeNull();
