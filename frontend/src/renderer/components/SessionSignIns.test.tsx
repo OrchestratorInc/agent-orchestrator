@@ -73,6 +73,15 @@ describe("SessionSignIns", () => {
 		await waitFor(() => expect(steps()).toEqual([expect.objectContaining({ action })]));
 	});
 
+	it("drops the question about a kept password once another window has taken its place", async () => {
+		renderSignIns({ state: "checking", notSaved: "keeps_password" });
+		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+		expect(await screen.findByRole("dialog")).toHaveTextContent("where the agent could read it");
+		server = { ...server, windowId: "window-2" };
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 4_500 });
+		expect(steps()).toEqual([]);
+	});
+
 	it("takes no yes to the saved copy while the window shows nothing", async () => {
 		renderSignIns({ state: "checking" }, { check: { state: "loading" } });
 		await userEvent.click(await screen.findByRole("button", { name: "Continue" }));

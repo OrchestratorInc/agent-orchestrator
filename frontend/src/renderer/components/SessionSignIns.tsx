@@ -81,37 +81,39 @@ export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; s
 	if (version && version !== seen) setSeen(version);
 	const { client, baseUrl, ready } = useCloudCp(Boolean(seen));
 	const queryClient = useQueryClient();
-	const [openId, setOpenId] = useState<string>();
+	const [shown, setShown] = useState<{ id: string; windowId?: string }>();
 	const queryKey = ["cloud-session-sign-ins", baseUrl, orgId, sessionId, seen];
 	const list = useQuery({
 		queryKey,
 		enabled: ready && Boolean(seen),
 		placeholderData: keepPreviousData,
-		refetchInterval: openId ? POLL_MS : false,
+		refetchInterval: shown ? POLL_MS : false,
 		queryFn: ({ signal }) => client.listSessionSignIns(orgId, sessionId, { signal }),
 	});
 	const step = useMutation({
 		mutationFn: ({ id, step: body }: { id: string; step: CloudCpSignInStep }) => client.stepSessionSignIn(orgId, sessionId, id, body),
-		onSuccess: async (next) => {
+		onSuccess: async (next, { step: { action } }) => {
 			await queryClient.cancelQueries({ queryKey });
 			queryClient.setQueryData<CloudCpSessionSignInList>(queryKey, (current) => ({
 				signIns: (current?.signIns ?? list.data?.signIns ?? []).map((one) => one.id === next.id ? next : one),
 			}));
+			if (action === "open") setShown((current) => current?.id === next.id ? { id: next.id, windowId: next.windowId } : current);
 		},
 		onError: () => void queryClient.invalidateQueries({ queryKey }),
 	});
 
 	const signIns = list.data?.signIns ?? [];
-	const open = signIns.find((one) => one.id === openId);
+	const open = signIns.find((one) => one.id === shown?.id);
+	const replaced = Boolean(shown?.windowId && open?.windowId && shown.windowId !== open.windowId);
 	const starting = step.isPending && step.variables.step.action === "open";
 	const failure = step.error ? describeCloudError(step.error, t, t("signIns.failed")).summary : undefined;
-	const view: View = !open ? "closed" : starting ? "waiting" : failure ? "problem" : viewOf(open);
+	const view: View = !open ? "closed" : starting ? "waiting" : replaced ? "closed" : failure ? "problem" : viewOf(open);
 	useEffect(() => {
-		if (view === "closed") setOpenId(undefined);
+		if (view === "closed") setShown(undefined);
 	}, [view]);
 
 	const start = (id: string) => {
-		setOpenId(id);
+		setShown({ id });
 		step.mutate({ id, step: { action: "open" } });
 	};
 
@@ -122,8 +124,8 @@ export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; s
 					key={one.id}
 					signIn={one}
 					busy={step.isPending}
-					failure={!openId && step.variables?.id === one.id ? failure : undefined}
-					onContinue={() => setOpenId(one.id)}
+					failure={!shown && step.variables?.id === one.id ? failure : undefined}
+					onContinue={() => setShown({ id: one.id, windowId: one.windowId })}
 					onDecline={() => step.mutate({ id: one.id, step: { action: "decline" } })}
 					onOpen={() => start(one.id)}
 				/>
@@ -139,7 +141,7 @@ export function SessionSignIns({ orgId, sessionId, version }: { orgId: string; s
 					onAgain={() => start(open.id)}
 					onHide={() => {
 						step.reset();
-						setOpenId(undefined);
+						setShown(undefined);
 					}}
 					onStep={(body) => step.mutate({ id: open.id, step: body })}
 				/>

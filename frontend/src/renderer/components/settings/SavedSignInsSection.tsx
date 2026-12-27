@@ -40,7 +40,7 @@ export function SavedSignInsSection({ orgId, projectId }: { orgId: string; proje
 			queryClient.setQueryData(queryKey, left);
 			setRemoving(undefined);
 		},
-		onError: () => void queryClient.invalidateQueries({ queryKey }),
+		onSettled: () => void queryClient.invalidateQueries({ queryKey }),
 	});
 	const signIns = list.data?.signIns ?? [];
 	const now = new Date();
