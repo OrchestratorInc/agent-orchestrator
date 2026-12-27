@@ -1,10 +1,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { shouldPoll } from "../appStatePoll";
+import { CONTINUE_STOPPED_TURN_PROMPT } from "../chat/turnRetry";
 import type { ChatExcerpt, ConversationSnapshot, InputResponse } from "../chat/types";
 import { isCloudAgent } from "./agents";
+import { useShownCloudChat } from "./chatBranches";
 import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
 import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
@@ -96,6 +99,8 @@ export type CloudSendOptions = {
 	 * mode, approvals) don't go with it, as on the desktop.
 	 */
 	afterSwitch?: boolean;
+	/** Carries on with the turn the person stopped, under the one key its Continue sends with. */
+	continuation?: { idempotencyKey: string };
 };
 
 /**
@@ -228,6 +233,10 @@ export type CloudConversation = {
 	promoteQueuedTurn(turnId: string, options?: CloudSendOptions): Promise<void>;
 	/** Takes a queued message back before the agent starts on it. */
 	cancelQueuedTurn(turnId: string): Promise<void>;
+	/** Sends a failed turn's message again. */
+	retryTurn(turnId: string, options?: CloudSendOptions): Promise<void>;
+	/** Asks the agent to carry on with the turn the person stopped. */
+	continueTurn(turnId: string, options?: CloudSendOptions): Promise<void>;
 	decide(requestId: string, decisionId: string): Promise<void>;
 	resolveInput(requestId: string, action: InputResponse["action"], content?: Record<string, unknown>): Promise<void>;
 	chooseSettings(settings: CloudTurnSettings): Promise<void>;
@@ -674,17 +683,20 @@ export function useCloudConversation(input: {
 		return () => clearTimeout(timer);
 	}, [events, steerClock]);
 
+	const { shown, error: branchesError } = useShownCloudChat({ client, orgId, sessionId, chatKey, events, active });
+	const hiddenTurnIds = shown?.hiddenTurnIds;
 	const conversation = useMemo(() => {
-		if (!session || !eventsLoaded) return null;
+		if (!session || !eventsLoaded || !shown) return null;
 		const model = settings.model ?? cloudSessionModel(session);
 		const locked = session.harness === "agy" && models.some((item) => item.id === model && item.unavailableReason);
-		return cloudConversationSnapshot(session, events, {
+		return cloudConversationSnapshot(session, shown.events, {
 			settings: { ...(locked ? {} : { model, reasoningEffort: settings.reasoningEffort, fastMode: settings.fastMode }), approvalMode: settings.approvalMode ?? session.currentApprovalMode },
 			partial: Boolean(history?.hasOlder),
 			viewerUserId,
+			hiddenTurnIds: shown.hiddenTurnIds,
 			now: steerClock,
 		});
-	}, [events, eventsLoaded, history?.hasOlder, models, session, settings, steerClock, viewerUserId]);
+	}, [eventsLoaded, history?.hasOlder, models, session, settings, shown, steerClock, viewerUserId]);
 
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
@@ -698,9 +710,11 @@ export function useCloudConversation(input: {
 	chatKeyRef.current = chatKey;
 	const sessionRef = useRef(session);
 	sessionRef.current = session;
+	const hiddenRef = useRef(hiddenTurnIds);
+	hiddenRef.current = hiddenTurnIds;
 	const holdsConversation = useCallback((list: readonly CloudClientEvent[]) => {
 		const shown = sessionRef.current;
-		return !shown || showsConversation(cloudConversationSnapshot(shown, list, { partial: true }).items);
+		return !shown || showsConversation(cloudConversationSnapshot(shown, list, { partial: true, hiddenTurnIds: hiddenRef.current }).items);
 	}, []);
 	const [readBack, setReadBack] = useState<{ key: string; generation: number; running: boolean }>();
 	const readBackStarted = Boolean(chatKey) && readBack !== undefined && readBack.key === chatKey && readBack.generation === generation.current;
@@ -748,7 +762,8 @@ export function useCloudConversation(input: {
 				...(settings.plan && !sendOptions.afterSwitch ? { mode: "read-only" as const } : {}),
 				...(settings.approvalMode && !sendOptions.afterSwitch ? { approvalMode: settings.approvalMode } : {}),
 				...(sendOptions.composerEpoch !== undefined ? { composerEpoch: sendOptions.composerEpoch } : {}),
-			});
+				...(sendOptions.continuation ? { continuation: true } : {}),
+			}, ...(sendOptions.continuation ? [sendOptions.continuation.idempotencyKey] : []));
 			await loadEvents();
 		} catch (cause) {
 			// A message to a paused session wakes it, so it meets the same plan
@@ -759,6 +774,24 @@ export function useCloudConversation(input: {
 			setSending(false);
 		}
 	}, [client, loadEvents, models, orgId, session, sessionId, settings, snapshot]);
+
+	const retryTurn = useCallback(async (turnId: string, sendOptions: CloudSendOptions = {}) => {
+		if (!orgId) return;
+		await client.retryTurn(orgId, sessionId, turnId, sendOptions.composerEpoch);
+		await loadEvents();
+	}, [client, loadEvents, orgId, sessionId]);
+
+	// One key per stopped turn for as long as the chat offers to continue it, so no second tap continues it twice.
+	const continueIntent = useRef<{ turn: string; idempotencyKey: string }>(undefined);
+	const continuable = snapshot ? `${sessionId}:${snapshot.continueTurnId ?? ""}` : undefined;
+	useEffect(() => {
+		if (continuable && continueIntent.current?.turn !== continuable) continueIntent.current = undefined;
+	}, [continuable]);
+	const continueTurn = useCallback(async (turnId: string, sendOptions: CloudSendOptions = {}) => {
+		const turn = `${sessionId}:${turnId}`;
+		if (continueIntent.current?.turn !== turn) continueIntent.current = { turn, idempotencyKey: randomUUID() };
+		await send(CONTINUE_STOPPED_TURN_PROMPT, [], { ...sendOptions, continuation: continueIntent.current });
+	}, [send, sessionId]);
 
 	const steer = useCallback(async (text: string, sendOptions: CloudSendOptions = {}) => {
 		const body = text.trim();
@@ -964,8 +997,8 @@ export function useCloudConversation(input: {
 	return {
 		session,
 		snapshot,
-		loading: !snapshot && !error,
-		error,
+		loading: !snapshot && !error && !branchesError,
+		error: error ?? (snapshot ? null : branchesError ?? null),
 		wake,
 		retryWake,
 		models,
@@ -982,6 +1015,8 @@ export function useCloudConversation(input: {
 		stop,
 		promoteQueuedTurn,
 		cancelQueuedTurn,
+		retryTurn,
+		continueTurn,
 		decide,
 		resolveInput,
 		chooseSettings,
