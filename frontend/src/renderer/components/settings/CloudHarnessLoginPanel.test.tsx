@@ -12,6 +12,7 @@ import { appI18n } from "../../i18n";
 import { CloudHarnessLoginPanel, type CloudHarness, type CloudHarnessLoginAccount } from "./CloudHarnessLoginPanel";
 
 const bridgeMocks = vi.hoisted(() => ({
+	getSession: vi.fn(),
 	providerAuthAvailable: vi.fn(),
 	connectProviderAuth: vi.fn(),
 	cancelProviderAuth: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
 		app: { openExternal: bridgeMocks.openExternal },
 		cloud: {
+			getSession: bridgeMocks.getSession,
 			providerAuthAvailable: bridgeMocks.providerAuthAvailable,
 			connectProviderAuth: bridgeMocks.connectProviderAuth,
 			cancelProviderAuth: bridgeMocks.cancelProviderAuth,
@@ -106,6 +108,7 @@ describe("CloudHarnessLoginPanel", () => {
 		identity.accounts = false;
 		identity.unboundWrite.mockReset();
 		await appI18n.changeLanguage("en");
+		bridgeMocks.getSession.mockReset().mockImplementation(async () => ({ user: { id: identity.userId } }));
 		bridgeMocks.providerAuthAvailable.mockReset().mockResolvedValue(false);
 		bridgeMocks.connectProviderAuth.mockReset();
 		bridgeMocks.cancelProviderAuth.mockReset().mockResolvedValue(undefined);
@@ -195,7 +198,7 @@ describe("CloudHarnessLoginPanel", () => {
 		let finishOld!: () => void;
 		let finishRetry!: () => void;
 		bridgeMocks.connectProviderAuth
-			.mockImplementationOnce(() => new Promise<void>((resolve) => { finishOld = resolve; }))
+			.mockImplementationOnce(() => new Promise<void>((_, reject) => { finishOld = () => reject(new Error("Cancelled")); }))
 			.mockImplementationOnce(() => new Promise<void>((resolve) => { finishRetry = resolve; }));
 		bridgeMocks.cancelProviderAuth.mockResolvedValue(undefined);
 		const onClose = vi.fn();
@@ -217,6 +220,40 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Waiting for browser");
 		await act(async () => finishRetry());
 		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("confirms a browser credential saved before Cancel could stop it", async () => {
+		const save = Promise.withResolvers<void>();
+		bridgeMocks.connectProviderAuth.mockReturnValueOnce(save.promise);
+		const { onClose } = renderPanel("codex");
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		await userEvent.keyboard("{Escape}");
+		await act(async () => save.resolve());
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["key", "browser", "changed URL"])("refreshes the original user's waiting provider after leaving Settings (%s)", async (step) => {
+		const save = Promise.withResolvers<unknown>();
+		const { client, onClose, unmount } = renderPanel("codex");
+		client.setQueryData(["settings"], { cloudControlPlaneUrl: identity.baseUrl });
+		const waiting = renderHook(() => useProviderConnections(), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		if (step === "browser") {
+			bridgeMocks.connectProviderAuth.mockReturnValueOnce(save.promise);
+			await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		} else {
+			cloudMocks.putUserAgentConnection.mockReturnValueOnce(save.promise);
+			await userEvent.click(screen.getByRole("button", { name: "OpenAI API key" }));
+			await userEvent.type(screen.getByLabelText("API key"), "synthetic{Enter}");
+		}
+		unmount();
+		if (step === "changed URL") client.setQueryData(["settings"], { cloudControlPlaneUrl: "https://other.example.test" });
+		await act(async () => save.resolve({ providerConnection: saved }));
+		if (step === "changed URL") expect(cloudMocks.listUserProviderConnections).not.toHaveBeenCalled();
+		else await waitFor(() => expect(waiting.result.current.data?.some((row) => row.provider === "codex")).toBe(true));
+		expect(onClose).not.toHaveBeenCalled();
 	});
 
 	it("keeps a failed cancellation actionable and reports a later timeout", async () => {

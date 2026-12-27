@@ -8,6 +8,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { type CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
 import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
+import { settingsQueryKey, type Settings } from "../../hooks/useSettings";
 import type { UseCloudCpResult } from "../../hooks/useCloudCp";
 import { useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { cloudLoginQueries, useCloudLoginClient } from "./cloudLoginQueries";
@@ -251,7 +252,15 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	};
 
 	const finish = async () => {
-		if (!mounted.current || !ready) return;
+		if (!ready) return;
+		if (!mounted.current) {
+			// A save can outlive Settings. Refresh waiting consumers only when
+			// the initiating Cloud identity is still active, even on older hooks.
+			const session = await aoBridge.cloud.getSession().catch(() => null);
+			const settings = queryClient.getQueryData<Settings>(settingsQueryKey);
+			if (session?.user.id === userId && settings?.cloudControlPlaneUrl === baseUrl) await refresh();
+			return;
+		}
 		setError(null);
 		setPhase("refreshing");
 		const confirmed = await refresh();
@@ -321,13 +330,9 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 			setPhase("idle");
 			return;
 		}
-		if (browserAttempt.current !== attempt) return;
+		// A resolved operation saved the credential, even if Cancel arrived
+		// after authentication. Verify that save before offering another login.
 		browserAttempt.current = null;
-		if (attempt.cancelling) {
-			setPhase("idle");
-			void refresh();
-			return;
-		}
 		await finish();
 	};
 
