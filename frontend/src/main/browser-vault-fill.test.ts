@@ -450,6 +450,28 @@ describe("credential filler", () => {
     expect(filler.selectorProbeBlocked("s1", "tab1:0", { selector: "input[value]" })).toBeUndefined();
   });
 
+  it("starts a code's protection again when typing outlasts the first window", async () => {
+    let now = 1_000_000;
+    const frames: FakeFrame[] = [{ id: "top", url: `${ORIGIN}/2fa`, focused: { tag: "INPUT", type: "text" } }];
+    const filler = createCredentialFiller({ store, now: () => now });
+    const page = target(frames);
+    const duringTyping: unknown[] = [];
+    const cdp: CdpLike = {
+      async sendCommand(method, params) {
+        if (method === "Input.insertText") {
+          frames[0].revealedKind = "totp";
+          duringTyping.push(await filler.screenshotBlocked("s1", "tab1:0", page.cdp));
+          now += 91_000;
+          await filler.screenshotBlocked("s1", "tab1:0", page.cdp);
+        }
+        return page.cdp.sendCommand(method, params);
+      },
+    };
+    await filler.fillSecret({ ...page, cdp, documentKey: () => "tab1:0" }, { itemId, field: "totp" });
+    expect(duringTyping).toEqual([expect.stringMatching(/on screen/)]);
+    await expect(filler.screenshotBlocked("s1", "tab1:0", page.cdp)).resolves.toMatch(/on screen/);
+  });
+
   it("login refuses a 2FA page when the saved login has no 2FA key, before asking", async () => {
     const noSeed = (await store.save({ origins: [ORIGIN], username: "bob", password: "pw-bob-1234", allowedProjects: ["proj"] })).id;
     const filler = createCredentialFiller({ store });
