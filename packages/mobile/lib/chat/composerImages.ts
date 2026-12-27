@@ -85,15 +85,14 @@ let sequence = 0;
 // after native preparation, even if the same draft key has been reused.
 export function prepareComposerImages(key: string, assets: readonly ComposerImageAsset[], overflow?: PasteOverflow): boolean {
 	const current = readComposerAttachments(key);
-	const batch = assets.slice(0, Math.max(0, MAX_ATTACHMENTS - current.items.length));
-	const slots = batch.map((asset): ComposerAttachment => ({
-		id: `local-image-${++sequence}`, name: asset.fileName || "Image", kind: "preparing",
-		bytes: asset.fileSize ?? 0,
-		previewUri: localPreview(asset.uri, asset.mimeType, !!asset.prepare),
-	}));
-	const limit = overflow ?? (batch.length < assets.length ? "count" : undefined);
-	updateComposerAttachments(key, (state) => ({ items: [...state.items, ...slots], notice: limit && OVERFLOW_NOTICES[limit] }));
-	batch.forEach((asset, index) => {
+	const slots: ComposerAttachment[] = [];
+	function reserve(asset: ComposerImageAsset): ComposerAttachment {
+		const pending: ComposerAttachment = {
+			id: `local-image-${++sequence}`, name: asset.fileName || "Image", kind: "preparing",
+			bytes: asset.fileSize ?? 0,
+			previewUri: localPreview(asset.uri, asset.mimeType, !!asset.prepare),
+		};
+		const index = slots.push(pending) - 1;
 		void asset.preview?.then((previewUri) => {
 			const slot = slots[index];
 			updateComposerAttachments(key, (state) => {
@@ -106,11 +105,15 @@ export function prepareComposerImages(key: string, assets: readonly ComposerImag
 				return { ...state, items: state.items.map((item) => item === slot ? replacement : item) };
 			});
 		});
-	});
+		return pending;
+	}
+	assets.slice(0, Math.max(0, MAX_ATTACHMENTS - current.items.length)).forEach(reserve);
+	const limit = overflow ?? (!slots.length && assets.length ? "count" : undefined);
+	updateComposerAttachments(key, (state) => ({ items: [...state.items, ...slots], notice: limit && OVERFLOW_NOTICES[limit] }));
 	async function prepare() {
 		for (const [index, slot] of slots.entries()) {
 			if (!readComposerAttachments(key).items.includes(slot)) continue;
-			let asset = batch[index];
+			let asset = assets[index];
 			try {
 				if (asset.prepare) asset = await asset.prepare();
 			} catch {
@@ -124,8 +127,20 @@ export function prepareComposerImages(key: string, assets: readonly ComposerImag
 				const error = asset.overflow ? OVERFLOW_NOTICES[asset.overflow] : accepted.error;
 				const items = [...state.items];
 				if (added.length) items[at] = { ...added[0], id: slot.id, previewUri: localPreview(asset.uri, asset.mimeType) };
-				else items.splice(at, 1);
-				const notice = error && !state.notice?.includes(error) ? [state.notice, error].filter(Boolean).join(" ") : state.notice;
+				else {
+					items.splice(at, 1);
+					// Only a rejected live slot frees capacity for another candidate.
+					// Append to the queue so earlier selections are still admitted first.
+					if (slots.length < assets.length) {
+						const last = items.findLastIndex(item => slots.includes(item));
+						items.splice(Math.max(at, last + 1), 0, reserve(assets[slots.length]));
+					}
+				}
+				const skipped = index === slots.length - 1 && slots.length < assets.length;
+				let notice = state.notice;
+				for (const message of [error, skipped && OVERFLOW_NOTICES.count]) {
+					if (message && !notice?.includes(message)) notice = [notice, message].filter(Boolean).join(" ");
+				}
 				return { items, notice };
 			});
 		}

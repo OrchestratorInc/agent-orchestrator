@@ -79,7 +79,7 @@ it("pairs out-of-order local previews with one final paste and settles detached 
 	expect((await paste.mock.calls[1][0][0].prepare()).base64).toBeUndefined();
 });
 
-it("keeps a slow paste preview connected past 30 seconds and accepts the final bytes", async () => {
+it("keeps a slow paste preview connected past one minute and accepts the final bytes", async () => {
 	vi.useFakeTimers();
 	const paste = vi.fn();
 	let renderer!: ReturnType<typeof create>;
@@ -92,7 +92,7 @@ it("keeps a slow paste preview connected past 30 seconds and accepts the final b
 		const [slot] = paste.mock.calls[0][0];
 		const settled = vi.fn();
 		const result = slot.prepare().then(settled);
-		await vi.advanceTimersByTimeAsync(45000);
+		await vi.advanceTimersByTimeAsync(90000);
 		expect(settled).not.toHaveBeenCalled();
 		expect(await slot.preview).toBe("file:///tmp/slow.png");
 		emit({ images: [{ data: "YQ==" }] });

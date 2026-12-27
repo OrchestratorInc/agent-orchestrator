@@ -41,7 +41,10 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 				if (source) batches.get(batch)?.preview(event.index, source);
 				return;
 			}
-			if (!images?.length) return;
+			if (!images?.length) {
+				if (batch && !event.pending && images) batches.get(batch)?.finish([]);
+				return;
+			}
 			const assets = pastedImageAssets(tag, images);
 			if (!batch) return callback.current?.(assets, overflow);
 			if (!event.pending) {
@@ -52,10 +55,9 @@ export function useImagePaste(onPaste: ((assets: ComposerImageAsset[], overflow?
 			let complete!: (images: ComposerImageAsset[]) => void;
 			const result = new Promise<ComposerImageAsset[]>((resolve) => { complete = resolve; });
 			const previews: ((uri: string) => void)[] = [];
-			const timer = setTimeout(() => batches.get(batch)?.finish([]), 60000);
+			// The native terminal event or field detach owns settlement, even for slow providers.
 			batches.set(batch, {
 				finish(ready) {
-					clearTimeout(timer);
 					batches.delete(batch);
 					complete(ready);
 				},

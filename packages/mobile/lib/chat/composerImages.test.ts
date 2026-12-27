@@ -118,3 +118,36 @@ it.each(["remove", "account", "success", "failure"])("retains a slow iOS preview
 		forgetMachineComposerAttachments("slow");
 	}
 });
+
+it.each(["chat.almost-full", "reviewer.almost-full.review"])("fills the last slot with the next usable image in %s", async (key) => {
+	const existing = Array.from({ length: 7 }, (_, index) => png(String(index)));
+	attachComposerImages(key, existing);
+	const valid = Promise.withResolvers<ReturnType<typeof png>>();
+	attachComposerImages(key, [
+		{ uri: "", prepare: async () => ({ uri: "" }) },
+		{ uri: "", prepare: () => valid.promise },
+	]);
+	const items = () => readComposerAttachments(key).items;
+	const first = items()[7];
+	await Promise.resolve();
+	expect(items()).toHaveLength(8);
+	expect(items()[7]).toMatchObject({ kind: "preparing" });
+	expect(items()[7].id).not.toBe(first.id);
+	valid.resolve(png("second"));
+	await valid.promise;
+	expect(items().map(item => item.name)).toEqual([...existing.map(item => item.fileName), "second"]);
+	expect(readComposerAttachments(key).notice).toBe("Some images couldn't be read and were skipped.");
+});
+
+it("does not backfill a deliberately removed reservation", async () => {
+	const key = "chat.remove-last";
+	attachComposerImages(key, Array.from({ length: 7 }, (_, index) => png(String(index))));
+	const first = Promise.withResolvers<{ uri: string }>();
+	const next = vi.fn(async () => png("next"));
+	attachComposerImages(key, [{ uri: "", prepare: () => first.promise }, { uri: "", prepare: next }]);
+	removeComposerAttachment(key, readComposerAttachments(key).items[7].id);
+	first.resolve({ uri: "" });
+	await first.promise;
+	expect(next).not.toHaveBeenCalled();
+	expect(readComposerAttachments(key).items).toHaveLength(7);
+});
