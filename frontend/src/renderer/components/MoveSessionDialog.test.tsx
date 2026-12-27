@@ -1610,7 +1610,7 @@ describe("moving a Cloud session to this computer", () => {
 		renderHere();
 		await userEvent.setup().click(await screen.findByRole("button", { name: "Move to this computer" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("app", "local-9"));
-		expect(useUiStore.getState().globalToast?.body).toContain("Reset reasoning effort to the provider default here.");
+		expect(useUiStore.getState().globalToast?.body).toContain("This computer could not apply the provider’s default reasoning effort. The Cloud copy is still available with its agent stopped.");
 		expect(useUnsettledMoveHereStore.getState().moves).toEqual({});
 		expect(cloud.deleteSession).not.toHaveBeenCalled();
 		expect(cloud.restartSessionAgent).not.toHaveBeenCalled();

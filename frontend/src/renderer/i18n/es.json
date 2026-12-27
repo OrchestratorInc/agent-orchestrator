@@ -7577,7 +7577,7 @@
 	"moveHere.looseFiles_one": "{{count}} archivo o carpeta no está en ningún repositorio, así que no se mueve. Se elimina con la sesión de Cloud.",
 	"moveHere.looseFiles_many": "{{count}} archivos o carpetas no están en ningún repositorio, así que no se mueven. Se eliminan con la sesión de Cloud.",
 	"moveHere.looseFiles_other": "{{count}} archivos o carpetas no están en ningún repositorio, así que no se mueven. Se eliminan con la sesión de Cloud.",
-	"moveHere.effortResetRequired": "La copia de Cloud sigue detenida porque la sesión local se inició con un nivel de razonamiento definido. Restablece aquí el nivel de razonamiento predeterminado del proveedor.",
+	"moveHere.effortResetRequired": "Este equipo aplicó un nivel de razonamiento distinto del predeterminado del proveedor. La copia de Cloud sigue disponible con el agente detenido.",
 	"moveHere.looseFilesChanged": "Los archivos que se eliminarían con la sesión de Cloud han cambiado. Revisa la lista y vuelve a intentarlo.",
 	"moveHere.noRepository": "Esta sesión de Cloud no tiene un repositorio de GitHub que mover.",
 	"moveHere.agentNotSetUp": "{{agent}} no está configurado en este ordenador. Configúralo en Ajustes y luego mueve la sesión.",
