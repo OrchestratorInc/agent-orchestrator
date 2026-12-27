@@ -11,6 +11,7 @@ import { File } from "@pierre/diffs/react";
 import { getApiBaseUrl } from "../lib/api-client";
 import { useAskInChat } from "../lib/chat-context-bus";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { pierreFileLanguage } from "../hooks/usePierreFileHighlight";
 import { sessionUiKey } from "../lib/hosts";
 import type { WorkspaceDiffScope, WorkspaceFileDetail } from "../hooks/useSessionWorkspaceFiles";
 import { useUiStore } from "../stores/ui-store";
@@ -207,6 +208,7 @@ export function ReadOnlyFileView({
 	}
 	const file: FileContents = {
 		name: detail.path,
+		lang: pierreFileLanguage(detail.path),
 		contents: detail.content,
 		cacheKey: detail.fileFingerprint ?? detail.workspaceVersion ?? `${detail.path}:${detail.size}`,
 	};
