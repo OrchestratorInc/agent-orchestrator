@@ -321,7 +321,7 @@ describe("in-app nudges", () => {
 			expect(screen.queryByRole("button", { name: "Resume automatically" })).toBeNull();
 			// Nothing resumes it on its own (paused while idle): the person resumes it here.
 			fireEvent.click(await screen.findByRole("button", { name: "Resume now" }));
-			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledWith("org-1", "session-1"));
+			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledWith("org-1", "session-1", { reason: "restart" }));
 		});
 
 		it("keeps each session's answer to itself: switching chats never carries one session's Stop to another", async () => {
@@ -382,7 +382,7 @@ describe("in-app nudges", () => {
 			mocks.client.resumeSession.mockRejectedValueOnce(Object.assign(new Error("limit"), { code: "WINDOW_LIMIT_REACHED", status: 429 }));
 			renderWith(<CloudChatNudge shared={false} orgId="org-1" sessionId="session-1" planPause={{ scope: "window", resetsAt, autoResume: false }} />);
 			fireEvent.click(await screen.findByRole("button", { name: "Resume now" }));
-			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledWith("org-1", "session-1"));
+			await waitFor(() => expect(mocks.client.resumeSession).toHaveBeenCalledWith("org-1", "session-1", { reason: "restart" }));
 			expect(await screen.findByText("Still at the plan's limit. Try again once it resets.")).toBeInTheDocument();
 
 			mocks.client.resumeSession.mockResolvedValueOnce({});

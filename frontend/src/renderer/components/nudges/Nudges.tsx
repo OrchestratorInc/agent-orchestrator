@@ -302,7 +302,7 @@ function useResumeNow(orgId: string | undefined, sessionId: string | undefined, 
 			setPending(true);
 			setError(null);
 			try {
-				await client.resumeSession(orgId, sessionId);
+				await client.resumeSession(orgId, sessionId, { reason: "restart" });
 			} catch (caught) {
 				setError(planPauseFromRefusal(caught as { code?: string; retryAfterMs?: number })
 					? t("nudges.planPaused.stillAtLimit")
