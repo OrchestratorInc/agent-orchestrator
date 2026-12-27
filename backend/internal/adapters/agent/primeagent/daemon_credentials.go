@@ -80,6 +80,7 @@ func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record str
 		}
 		return writeDaemonKeys(record, credentialsDigest(rand.Text(), current))
 	}
+	settled := time.Now().Add(min(daemonStartGrace-time.Since(socket.ModTime()), daemonStartGrace))
 	for {
 		output, err := p.executePrimeCommand(ctx, dataDir, "list", "--json")
 		if err != nil {
@@ -93,7 +94,7 @@ func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record str
 			// This launch adds an agent with its own keys to the running daemon.
 			return writeDaemonKeys(record, "")
 		}
-		if time.Since(socket.ModTime()) >= daemonStartGrace {
+		if !time.Now().Before(settled) {
 			break
 		}
 		select {
