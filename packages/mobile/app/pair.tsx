@@ -25,7 +25,7 @@ import { registerForPush } from "../lib/push";
 import { isLegacyPairingCode, parsePairingCode } from "../lib/pairingCode";
 import { findHost, saveHost, setActiveHost, type Host } from "../lib/hosts";
 import { loadAccount } from "../lib/account";
-import { syncAccountHosts, unignoreAccountHost } from "../lib/accountHosts";
+import { shareHostName, unignoreAccountHost } from "../lib/accountHosts";
 import { probeEndpoint } from "../lib/connectRuntime";
 import { raceEndpoints } from "../lib/race";
 import { createScanGate } from "../lib/scanGate";
@@ -217,6 +217,7 @@ export default function PairScreen() {
 		setBusy(true);
 		setFailure(null);
 
+		const accountId = (await loadAccount().catch(() => null))?.id;
 		const localNetworkConfirmed = await loadLocalNetworkConfirmed();
 		promptAnsweredAt.current = null;
 		let awaitedLocalNetwork = false;
@@ -244,7 +245,7 @@ export default function PairScreen() {
 			findHost,
 			saveHost,
 			setActiveHost,
-		}, { repairHost: repairHost ?? undefined });
+		}, { repairHost: repairHost ?? undefined, accountId });
 
 		setAwaitingLocalNetwork(false);
 		if (!result.ok) {
@@ -303,7 +304,7 @@ export default function PairScreen() {
 		void loadAccount().then(async (account) => {
 			if (account) {
 				await unignoreAccountHost(account.id, result.host.id);
-				await syncAccountHosts(account);
+				await shareHostName();
 			}
 		}).catch(() => {});
 		mobileTelemetry()?.capture(MOBILE_EVENTS.paired, { method: "qr", from_onboarding: fromOnboarding });

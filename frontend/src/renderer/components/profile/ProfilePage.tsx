@@ -221,6 +221,7 @@ function ProfileAccountSection({
 			<div className="flex w-full flex-col">
 				<SettingsRow
 					className="rounded-none"
+					activatesControl={false}
 					leading={<AccountAvatar size="xl" user={{ displayName: profile.displayName, email: profile.email, avatarUrl: profile.avatarUrl ?? undefined }} />}
 					label={t("profile.picture")}
 					description={upload.enabled ? t("profile.pictureHint", { size: maxSize }) : t("profile.pictureUnavailable")}

@@ -91,6 +91,35 @@ export function PageTopbarTrailingAction({ children }: { children: ReactNode }) 
 	return host ? createPortal(children, host) : null;
 }
 
+/**
+ * Gives a view kept alive by KeepRecentAlive its own place in the trailing
+ * group, attached only while the view is shown: a hidden Activity hides the
+ * view's DOM but not what it portals.
+ */
+export function PageTopbarTrailingScope({ children }: { children: ReactNode }) {
+	const host = useContext(TopbarTrailingActionsContext);
+	const [container] = useState(() => {
+		const element = document.createElement("div");
+		element.style.display = "contents";
+		return element;
+	});
+	return (
+		<TopbarTrailingActionsContext.Provider value={host ? container : null}>
+			<AttachTrailingScope container={container} host={host} />
+			{children}
+		</TopbarTrailingActionsContext.Provider>
+	);
+}
+
+function AttachTrailingScope({ container, host }: { container: HTMLDivElement; host: HTMLDivElement | null }) {
+	useLayoutEffect(() => {
+		if (!host) return;
+		host.append(container);
+		return () => container.remove();
+	}, [container, host]);
+	return null;
+}
+
 // Linux's fixed navigation cluster extends beyond the collapsed sidebar.
 // macOS clearance comes from the center-panel-titlebar CSS; Windows has its
 // own titlebar above the panel.
