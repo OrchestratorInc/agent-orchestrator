@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -65,6 +67,28 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	return providerAuthStatus(out, dataDir), nil
 }
 
+// removeAPIKeyArgs removes the user's MiniMax key. The minimax_api argument is
+// not in the command's help; removeAPIKeyVersion is the first release to take it.
+var removeAPIKeyArgs = []string{"provider", "remove", "minimax_api", "--yes"}
+
+const removeAPIKeyVersion = "0.6.12"
+
+// CheckLogout reports an installed MiniMax Code too old for the logout command
+// argv, whose key would stay in use.
+func CheckLogout(ctx context.Context, argv []string) error {
+	if !slices.Equal(argv[1:], removeAPIKeyArgs) {
+		return nil
+	}
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	version, err := runVersionProbe(probe, argv[0])
+	installed := strings.TrimSpace(string(version))
+	if _, known := parseVersion(installed); err != nil || !known || versionAtLeast(installed, removeAPIKeyVersion) {
+		return nil //nolint:nilerr // The command itself reports a CLI that cannot run.
+	}
+	return errors.WithStack(&ports.AgentVersionUnsupportedError{Harness: domain.HarnessMiniMaxCode, Installed: installed, Minimum: removeAPIKeyVersion})
+}
+
 // LogoutArgs is the mcode subcommand that signs out of the credential the
 // user's profile is using. `mcode logout` only ends an account sign-in, so an
 // API key in use is removed with its own command. For an account it names the
@@ -77,8 +101,7 @@ func LogoutArgs() []string {
 		return logout
 	}
 	if usesSavedAPIKey(dataDir) {
-		// The minimax_api argument is not in the command's help; checked with 0.9.2.
-		return []string{"provider", "remove", "minimax_api", "--yes"}
+		return append([]string(nil), removeAPIKeyArgs...)
 	}
 	switch savedRegion(dataDir) {
 	case "en":
@@ -157,7 +180,8 @@ func localAuthStatus(dataDir string) ports.AgentAuthStatus {
 		return ports.AgentAuthStatusUnknown
 	}
 	for _, key := range []string{"minimax_api", "custom_provider", "provider"} {
-		if config[key] != nil {
+		// Removing the API key leaves an empty table behind.
+		if table, ok := config[key].(map[string]any); config[key] != nil && (!ok || len(table) > 0) {
 			return ports.AgentAuthStatusUnknown
 		}
 	}

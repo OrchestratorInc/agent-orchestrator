@@ -171,12 +171,14 @@ var runVersionProbe = func(ctx context.Context, binary string) ([]byte, error) {
 const minimumVersion = "0.6.5"
 
 // SupportsVersion reports whether a MiniMax Code release is minimumVersion or newer.
-func SupportsVersion(version string) bool {
+func SupportsVersion(version string) bool { return versionAtLeast(version, minimumVersion) }
+
+func versionAtLeast(version, minimum string) bool {
 	got, ok := parseVersion(version)
 	if !ok {
 		return false
 	}
-	want, _ := parseVersion(minimumVersion)
+	want, _ := parseVersion(minimum)
 	for i := range got {
 		if got[i] != want[i] {
 			return got[i] > want[i]

@@ -28,6 +28,7 @@ func TestLocalAuthStatus(t *testing.T) {
 		{name: "login in flight", state: `{"status":"authorizing"}`, want: ports.AgentAuthStatusUnknown},
 		{name: "corrupt state", state: "{", want: ports.AgentAuthStatusUnknown},
 		{name: "API key", config: "minimax_api:\n  apiKey: fixture-key\n", want: ports.AgentAuthStatusUnknown},
+		{name: "API key removed", config: "minimax_api: {}\nminimaxModelSource: token_plan\n", want: ports.AgentAuthStatusUnauthorized},
 		{name: "custom provider", config: "custom_provider:\n  local: {}\n", want: ports.AgentAuthStatusUnknown},
 		{name: "legacy provider", config: "provider:\n  other: {}\n", want: ports.AgentAuthStatusUnknown},
 		{name: "API model source", config: "minimaxModelSource: minimax_api_key\n", want: ports.AgentAuthStatusUnknown},
