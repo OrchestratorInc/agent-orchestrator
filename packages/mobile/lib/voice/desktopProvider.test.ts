@@ -61,7 +61,7 @@ function setup(target: ServerConfig | null = cfg) {
 		stop: vi.fn(),
 		abort: vi.fn(),
 	};
-	const cb = { onReady: vi.fn(), onPartial: vi.fn(), onFinal: vi.fn(), onError: vi.fn() };
+	const cb = { onReady: vi.fn(), onPartial: vi.fn(), onFinal: vi.fn(), onError: vi.fn(), onDenied: vi.fn() };
 	return { device, cb, provider: createDesktopVoiceProvider(device, () => target) };
 }
 
@@ -132,6 +132,9 @@ it.each([
 	["fails to load", { type: "error", message: "model failed" }],
 ])("uses the phone recognizer while the desktop model %s", async (_name, outcome) => {
 	const test = setup();
+	vi.mocked(test.device.checkPermission).mockResolvedValue(false);
+	const changed = vi.fn();
+	test.provider.onAvailabilityChange?.(changed);
 	void test.provider.start(test.cb);
 	await settle();
 	const socket = Socket.all[0];
@@ -146,7 +149,9 @@ it.each([
 	await test.provider.start(test.cb);
 	expect(Socket.all).toHaveLength(1);
 
+	expect(changed).not.toHaveBeenCalled();
 	socket.event(outcome);
+	expect(changed).toHaveBeenCalledOnce();
 	expect(socket.closed).toBe(true);
 	expect(test.cb.onError).not.toHaveBeenCalled();
 	void test.provider.start(test.cb);
@@ -189,7 +194,8 @@ it("reports a denied microphone, and a denied phone recognizer on fallback", asy
 	vi.mocked(test.device.requestPermission).mockResolvedValue(false);
 	void test.provider.start(test.cb);
 	await vi.advanceTimersByTimeAsync(1500);
-	expect(test.cb.onError).toHaveBeenCalledOnce();
+	expect(test.cb.onDenied).toHaveBeenCalledOnce();
+	expect(test.cb.onError).not.toHaveBeenCalled();
 	expect(test.device.start).not.toHaveBeenCalled();
 });
 

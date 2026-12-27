@@ -46,6 +46,8 @@ export type VoiceCallbacks = {
 	onFinal(text: string): void;
 	/** Human-readable failure. The provider is back to idle once this fires. */
 	onError(message: string): void;
+	/** Permission was refused after `start`. The provider is back to idle once this fires. */
+	onDenied(): void;
 	/**
 	 * How loud the input is right now, 0 (silence) to 1, a few times a second
 	 * while capturing. Drives the composer's waveform; a provider without a

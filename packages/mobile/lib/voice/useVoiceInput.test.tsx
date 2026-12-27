@@ -91,6 +91,18 @@ it("follows a paired desktop that appears or leaves, but not mid-recording", asy
 	expect(voice.current.state).toBe("unavailable");
 });
 
+it("opens Settings on the next tap when permission is refused after starting", async () => {
+	const { provider, started } = fakeProvider();
+	const voice = mount(provider);
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[0].callbacks.onDenied());
+	expect(voice.current.state).toBe("denied");
+	expect(voice.current.error).toBe(DENIED_MESSAGE);
+	await act(async () => voice.current.toggleLatched());
+	expect(fixtures.openSettings).toHaveBeenCalledOnce();
+	expect(started).toHaveLength(1);
+});
+
 // The key taps for every press, so the double tap that latches must not tap
 // again from here; the next buzz is the one that says the mic is listening.
 it("latches on a double tap without a second haptic of its own", async () => {

@@ -279,6 +279,14 @@ export function useVoiceInput({
 					// error, and nothing should reach the composer.
 					if (text) onTranscriptRef.current(text);
 				},
+				onDenied: () => {
+					modeRef.current = "push";
+					if (!mountedRef.current) return;
+					setMode("push");
+					setPartial("");
+					setPhase("denied");
+					showDeniedNotice();
+				},
 				onError: (message) => {
 					modeRef.current = "push";
 					if (!mountedRef.current) return;

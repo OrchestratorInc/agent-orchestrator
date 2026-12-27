@@ -51,6 +51,7 @@ export function createDesktopVoiceProvider(
 	let unreachable: { cfg: ServerConfig; until: number } | null = null;
 	let warming: ServerConfig | null = null;
 	let microphoneGranted = false;
+	const listeners = new Set<() => void>();
 
 	function usableTarget(): ServerConfig | null {
 		const cfg = target();
@@ -74,7 +75,7 @@ export function createDesktopVoiceProvider(
 		if (!device.available()) return cb.onError(reason ?? "Speech recognition is unavailable on this phone.");
 		const granted = await device.requestPermission();
 		if (started !== generation) return;
-		if (!granted) return cb.onError("Microphone or speech permission was denied. Enable it in Settings to dictate.");
+		if (!granted) return cb.onDenied();
 		return device.start(cb, opts);
 	}
 
@@ -161,16 +162,16 @@ export function createDesktopVoiceProvider(
 			if (warming === cfg) warming = null;
 			socket.onmessage = socket.onerror = socket.onclose = null;
 			socket.close();
+			for (const listener of [...listeners]) listener();
 		};
 		const timer = setTimeout(finish, MODEL_LOAD_TIMEOUT_MS);
 		socket.onmessage = socket.onerror = socket.onclose = finish;
 		run.rejectConnect?.(new AoError("DICTATION_DESKTOP_UNAVAILABLE", "The desktop is loading its model."));
 	}
 
-	async function awaitModel(run: Run, cfg: ServerConfig) {
-		const phoneReady = device.available() && (await device.checkPermission());
+	function awaitModel(run: Run, cfg: ServerConfig) {
 		if (active !== run || run.listening || run.lost) return;
-		if (phoneReady) warmUp(run, cfg);
+		if (device.available()) warmUp(run, cfg);
 		else run.timer = setTimeout(() => lose(run, "The desktop took too long to load its model."), MODEL_LOAD_TIMEOUT_MS);
 	}
 
@@ -185,7 +186,7 @@ export function createDesktopVoiceProvider(
 				if (active !== run) return;
 				run.opened = true;
 				clearTimeout(run.timer);
-				run.timer = setTimeout(() => void awaitModel(run, cfg), MODEL_WAIT_MS);
+				run.timer = setTimeout(() => awaitModel(run, cfg), MODEL_WAIT_MS);
 			};
 			socket.onmessage = ({ data }) => receive(run, data);
 			socket.onerror = () => lose(run, "The connection to the desktop was lost.");
@@ -227,7 +228,14 @@ export function createDesktopVoiceProvider(
 	return {
 		id: "desktop",
 		available: () => target() !== null || device.available(),
-		onAvailabilityChange: subscribe,
+		onAvailabilityChange(listener) {
+			const unsubscribe = subscribe(listener);
+			listeners.add(listener);
+			return () => {
+				unsubscribe();
+				listeners.delete(listener);
+			};
+		},
 		language: () => device.language(),
 		requestPermission: () => (usableTarget() ? microphonePermission(true) : device.requestPermission()),
 		checkPermission: () => (usableTarget() ? microphonePermission(false) : device.checkPermission()),
