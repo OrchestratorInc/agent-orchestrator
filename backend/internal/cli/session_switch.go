@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -396,7 +397,8 @@ func (c *commandContext) finishSwitch(ctx context.Context, out io.Writer, result
 	if strings.TrimSpace(message) == "" {
 		return result, nil
 	}
-	if err := c.sendAfterSwitch(ctx, result.SessionID, message); err != nil {
+	delivery, err := c.sendAfterSwitch(ctx, result.SessionID, message)
+	if err != nil {
 		var apiErr apiResponseError
 		terminal := errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "SESSION_DELIVERY_UNCONFIRMED"
 		if !terminal && !switchOutcomeUnknown(err) {
@@ -413,10 +415,9 @@ func (c *commandContext) finishSwitch(ctx context.Context, out io.Writer, result
 		}
 		return result, fmt.Errorf("switched, but message delivery is unconfirmed: %w. %s", err, hint)
 	}
-	result.MessageDelivery = "sent"
+	result.MessageDelivery = cmp.Or(delivery, "accepted")
 	result.MessageSent = true
-	_, err := fmt.Fprintf(out, "sent message to %s\n", result.SessionID)
-	return result, err
+	return result, writeSendDelivery(out, result.SessionID, result.MessageDelivery)
 }
 
 func knownAgentFlag(raw string) (string, error) {
@@ -454,11 +455,14 @@ func switchOutcomeUnknown(err error) bool {
 	return false
 }
 
-func (c *commandContext) sendAfterSwitch(ctx context.Context, id, message string) error {
-	return c.retryWhileCode(ctx, []string{"SESSION_COMPOSER_BUSY", "SESSION_STARTUP_PENDING", "CHAT_INTERFACE_TRANSITION"}, func() error {
-		_, err := c.sendMessage(ctx, sendOptions{session: id, message: message})
+func (c *commandContext) sendAfterSwitch(ctx context.Context, id, message string) (string, error) {
+	var delivery string
+	err := c.retryWhileCode(ctx, []string{"SESSION_COMPOSER_BUSY", "SESSION_STARTUP_PENDING", "CHAT_INTERFACE_TRANSITION"}, func() error {
+		var err error
+		delivery, err = c.sendMessage(ctx, sendOptions{session: id, message: message})
 		return err
 	})
+	return delivery, err
 }
 
 func (c *commandContext) retryWhileCode(ctx context.Context, codes []string, send func() error) error {
