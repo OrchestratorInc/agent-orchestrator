@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/sharepage"
@@ -135,7 +136,7 @@ func (g shareGrants) names() []string {
 }
 
 type shareScope struct {
-	desktopDir      string
+	desktopSignedIn bool
 	previousShareID string
 	session         string
 	recordSession   string
@@ -181,7 +182,7 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 	if err != nil {
 		return shareScope{}, "", err
 	}
-	scope := shareScope{session: session, recordSession: session, baseURL: account.root, cloud: c.onCloud(), desktopDir: account.desktopDir}
+	scope := shareScope{session: session, recordSession: session, baseURL: account.root, cloud: c.onCloud(), desktopSignedIn: account.desktopSignedIn}
 	if scope.cloud {
 		scope.recordSession = "cloud:" + account.orgID + "/" + session
 	}
@@ -397,8 +398,8 @@ func (c *commandContext) privateShare(ctx context.Context, file string, scope sh
 	}
 	link, live := activeShare(list, shareID)
 	if !live {
-		if scope.desktopDir != "" && !slices.ContainsFunc(list.Shares, func(s cloudShareLink) bool { return s.ID == shareID }) {
-			return "", exitError{code: exitRefused, err: fmt.Errorf("%s already has a link outside the desktop account. Switch to the account that published it", file)}
+		if scope.desktopSignedIn && !slices.ContainsFunc(list.Shares, func(s cloudShareLink) bool { return s.ID == shareID }) {
+			return "", exitError{code: exitRefused, err: fmt.Errorf("%s already has a link outside the selected account. Sign in as the account that published it", file)}
 		}
 		return "", nil
 	}
@@ -417,14 +418,18 @@ func (c *commandContext) privateShare(ctx context.Context, file string, scope sh
 	return "", exitError{code: exitRefused, err: fmt.Errorf("%s is shared at %s and opens for %s; only the user can change a link they made public or shared, from the Share menu in the Orchestrator app", file, link.url(), opensFor)}
 }
 
-// Desktop-backed commands for different accounts can overlap during an
-// account switch. Serialize only publication and recording, not file uploads.
+// A CLI login and a desktop sign-in can publish to the same record.
+// Serialize only publication and recording, not file uploads.
 // Recheck both keys because recording by artifact ID replaces the path key.
-func (c *commandContext) lockDesktopPublication(ctx context.Context, scope shareScope, file, id string) (func(), error) {
-	if scope.desktopDir == "" {
+func (c *commandContext) lockPublication(ctx context.Context, scope shareScope, file, id string) (func(), error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	lock, err := datadirlock.AcquireNamed(ctx, cfg.DataDir, "cli-share.lock", 30*time.Second)
+	if errors.Is(err, datadirlock.ErrUnsupported) && !scope.desktopSignedIn {
 		return func() {}, nil
 	}
-	lock, err := datadirlock.AcquireNamed(ctx, scope.desktopDir, "cli-share.lock", 30*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -556,7 +561,10 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 	finalized := false
 	defer func() {
 		if !finalized {
-			_ = c.cloudCall(context.WithoutCancel(ctx), http.MethodPost, "/me/artifact-shares/uploads/abort", map[string]string{"uploadToken": upload.UploadToken}, "", nil)
+			err := c.cloudCall(context.WithoutCancel(ctx), http.MethodPost, "/me/artifact-shares/uploads/abort", map[string]string{"uploadToken": upload.UploadToken}, "", nil)
+			if err != nil && scope.desktopSignedIn && c.deps.Err != nil {
+				_, _ = fmt.Fprintln(c.deps.Err, "Could not confirm cleanup of the unfinished upload in Cloud.")
+			}
 		}
 	}()
 	page := sharepage.IsPage(snap.Name)
@@ -612,7 +620,7 @@ func (c *commandContext) shareLocalArtifact(ctx context.Context, scope shareScop
 		finalize["files"] = tokens
 	}
 	id := artifactID(res.Session.ArtifactFiles, snap.Path)
-	unlock, err := c.lockDesktopPublication(ctx, scope, snap.Path, id)
+	unlock, err := c.lockPublication(ctx, scope, snap.Path, id)
 	if err != nil {
 		return shareResult{}, err
 	}
@@ -822,7 +830,7 @@ func (c *commandContext) shareCloudArtifact(ctx context.Context, scope shareScop
 			TooLargeVideos []string `json:"tooLargeVideos"`
 		} `json:"pageFiles"`
 	}
-	unlock, err := c.lockDesktopPublication(ctx, scope, file, target.ID)
+	unlock, err := c.lockPublication(ctx, scope, file, target.ID)
 	if err != nil {
 		return shareResult{}, err
 	}

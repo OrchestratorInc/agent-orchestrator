@@ -71,7 +71,7 @@ func desktopOnlyCloud(t *testing.T) (*cloudFake, *atomic.Pointer[desktopauth.Cre
 	return f, fakeDesktop(t, f.url)
 }
 
-func TestDesktopCannotIssueCloudKeys(t *testing.T) {
+func TestDesktopCannotChangeCloudKeys(t *testing.T) {
 	f, _ := desktopOnlyCloud(t)
 	if _, err := f.run(t, "token", "create", "deploy", "--expires", "never"); ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "ao login") {
 		t.Errorf("key creation: %v", err)
@@ -79,12 +79,79 @@ func TestDesktopCannotIssueCloudKeys(t *testing.T) {
 	if len(f.find(http.MethodPost, "/orgs/org_team/service-keys")) != 0 {
 		t.Error("desktop authorized a persistent credential")
 	}
+	f.keys = []map[string]any{{"id": "k1", "name": "deploy"}}
+	if _, err := f.run(t, "token", "revoke", "deploy"); ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "ao login") {
+		t.Errorf("key revocation: %v", err)
+	}
+	if len(f.find(http.MethodDelete, "/orgs/org_team/service-keys/k1")) != 0 {
+		t.Error("desktop revoked a persistent credential")
+	}
+}
+
+func TestShareDoesNotChangeSignInOnRetry(t *testing.T) {
+	for _, path := range []string{"/uploads", "/uploads/parts", "/finalize"} {
+		t.Run(strings.TrimPrefix(path, "/"), func(t *testing.T) {
+			f := newCloudFake(t)
+			t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", f.url)
+			t.Setenv("AO_SESSION_ID", "w1")
+			fakeDesktop(t, f.url)
+			serveShares(f)
+			newShareDaemon(t)
+			serve := f.extra
+			expired := false
+			f.extra = func(w http.ResponseWriter, r *http.Request, route string, body map[string]any) bool {
+				if !expired && route == "/me/artifact-shares"+path {
+					expired = true
+					f.refresh = "invalid"
+					w.WriteHeader(http.StatusUnauthorized)
+					return true
+				}
+				return serve(w, r, route, body)
+			}
+			_, err := runShare(t, "artifact", "share", "proof/index.html")
+			if err == nil || !strings.Contains(err.Error(), "run it again") || len(f.find(http.MethodPost, "/me/artifact-shares"+path)) != 1 {
+				t.Fatalf("changed sign-in on retry: %v", err)
+			}
+		})
+	}
+}
+
+func TestDesktopSignOutDuringShare(t *testing.T) {
+	f, current := desktopOnlyCloud(t)
+	cloud := serveShares(f)
+	daemon := newShareDaemon(t)
+	cloud.onStart = func() { current.Store(&desktopauth.Credential{}) }
+	_, stderr, err := executeCLI(t, (&fakeClock{}).deps(), "artifact", "share", "proof/index.html")
+	if err == nil || !strings.Contains(err.Error(), "desktop sign-in") || !strings.Contains(stderr, "unfinished upload") {
+		t.Fatalf("no cleanup warning: %s %v", stderr, err)
+	}
+	if len(daemon.find(http.MethodDelete, "sessions/w1/artifact-snapshots/snap1")) != 1 ||
+		len(f.find(http.MethodPost, "/me/artifact-shares/finalize")) != 0 ||
+		len(f.find(http.MethodPost, "/me/artifact-shares/uploads/abort")) != 0 {
+		t.Error("expected local cleanup without further account use")
+	}
 }
 
 func TestDesktopCannotReplaceAnotherAccountsShare(t *testing.T) {
-	for name, late := range map[string]bool{"already recorded": false, "recorded during upload": true} {
-		t.Run(name, func(t *testing.T) {
-			f, _ := desktopOnlyCloud(t)
+	for _, tc := range []struct {
+		name                   string
+		explicit, duringUpload bool
+	}{
+		{name: "already recorded"},
+		{name: "recorded during upload", duringUpload: true},
+		{name: "explicit login during upload", explicit: true, duringUpload: true},
+		{name: "different explicit login", explicit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var f *cloudFake
+			if tc.explicit {
+				f = newCloudFake(t)
+				t.Setenv("AO_SESSION_ID", "w1")
+				t.Setenv("AO_CLOUD_CONTROL_PLANE_URL", f.url)
+				fakeDesktop(t, f.url).Store(&desktopauth.Credential{UserID: "user_2"})
+			} else {
+				f, _ = desktopOnlyCloud(t)
+			}
 			cloud := serveShares(f)
 			daemon := newShareDaemon(t)
 			key := sessionartifacts.ArtifactRecordKey(f.url, "w1", "a1")
@@ -94,7 +161,7 @@ func TestDesktopCannotReplaceAnotherAccountsShare(t *testing.T) {
 				defer daemon.mu.Unlock()
 				daemon.records[key] = other
 			}
-			if late {
+			if tc.duringUpload {
 				cloud.onStart = record
 			} else {
 				record()

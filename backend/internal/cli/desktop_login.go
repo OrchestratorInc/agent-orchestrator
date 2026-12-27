@@ -56,9 +56,10 @@ func (c *commandContext) localCloudAccount(ctx context.Context) (*cloudAccount, 
 		}
 	}
 	if account != nil {
+		account.desktopSignedIn = true
 		return account, login, nil
 	}
-	return &cloudAccount{root: root, userID: desktop.UserID, desktopDir: cfg.DataDir}, nil, nil
+	return &cloudAccount{root: root, userID: desktop.UserID, desktopDir: cfg.DataDir, desktopSignedIn: true}, nil, nil
 }
 
 // Pin the identity, never the desktop bearer. A sign-out or switch stops even

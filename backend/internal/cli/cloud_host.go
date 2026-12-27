@@ -48,6 +48,7 @@ type cloudAccount struct {
 	root, token, orgID string
 	orgs               []cloudOrg
 	userID, desktopDir string
+	desktopSignedIn    bool // Also true when an explicit login takes precedence.
 }
 
 func (c *commandContext) onCloud() bool {
@@ -83,8 +84,8 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 		return nil, err
 	}
 	if c.cloud != nil {
-		if account.userID != c.cloud.userID || account.root != c.cloud.root {
-			return nil, errors.New("the Cloud account changed while the command ran; run it again")
+		if account.userID != c.cloud.userID || account.root != c.cloud.root || account.desktopDir != c.cloud.desktopDir {
+			return nil, errors.New("the Cloud sign-in changed while the command ran; run it again")
 		}
 		account.orgID, account.orgs = c.cloud.orgID, c.cloud.orgs
 		c.cloud = account
@@ -217,10 +218,9 @@ func (c *commandContext) cloudCall(ctx context.Context, method, rel string, body
 }
 
 func (c *commandContext) cloudDo(ctx context.Context, account *cloudAccount, method, rel string, body any, idempotencyKey string, out any) error {
-	// A new API key would outlive the desktop sign-in. Check on each
-	// attempt, including a retry after the explicit CLI login expires.
-	if account.desktopDir != "" && method == http.MethodPost && rel == cloudKeysPath {
-		return exitError{code: exitRefused, err: errors.New("creating a Cloud API key requires an explicit CLI sign-in. Run `ao login` first")}
+	// Both issuing and revoking a key have effects beyond this sign-in.
+	if account.desktopDir != "" && method != http.MethodGet && (rel == cloudKeysPath || strings.HasPrefix(rel, cloudKeysPath+"/")) {
+		return exitError{code: exitRefused, err: errors.New("creating or revoking a Cloud API key requires an explicit CLI sign-in. Run `ao login` first")}
 	}
 	target := account.root + "/api/cloud/v1"
 	if rel != "/me" && !strings.HasPrefix(rel, "/me/") {
