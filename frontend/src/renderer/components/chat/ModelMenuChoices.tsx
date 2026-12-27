@@ -117,26 +117,32 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 	if (loaded.list !== listKey) setLoaded({ list: listKey, count: 0 });
 	const visibleCount = loaded.list === listKey ? Math.max(initialLimit, loaded.count) : initialLimit;
 
+	const focusedResult = useRef<{ query: string; id: string } | null>(null);
+	const searchTarget = searching ? exactMatch ?? allMatches.find(canPick) : undefined;
 	const matches = useMemo(() => {
 		if (allMatches.length <= visibleCount) return allMatches;
 		const visible = allMatches.slice(0, visibleCount);
 		const keep = !searching && selectedId && selectedId !== openingId
 			? allMatches.find((model) => model.id === selectedId)
-			: exactMatch;
+			: searchTarget;
+		const focused = focusedResult.current;
+		if (searching && focused?.query === query && !searchFocused) {
+			const row = allMatches.find((model) => model.id === focused.id);
+			if (row && canPick(row) && !visible.includes(row)) visible.push(row);
+		}
 		if (keep && !visible.includes(keep)) {
 			if (searchFocused) visible.pop();
 			visible.push(keep);
 		}
 		return visible;
-	}, [allMatches, visibleCount, searching, selectedId, openingId, exactMatch, searchFocused]);
+	}, [allMatches, visibleCount, searching, selectedId, openingId, searchTarget, searchFocused, query, canPick]);
 	const hasMore = matches.length < allMatches.length;
 	// From the rendered length, so several scroll events before a commit add one batch, not several.
 	const loadMore = useCallback(() => {
 		if (hasMore) setLoaded({ list: listKey, count: matches.length + BATCH_SIZE });
 	}, [hasMore, matches.length, listKey]);
-	const searchActiveID = searching && searchFocused
-		? (exactMatch ?? matches.find(canPick))?.id
-		: undefined;
+	const searchActiveID = searchFocused ? searchTarget?.id : undefined;
+	const activeIndex = searchFocused && searchTarget ? matches.indexOf(searchTarget) : -1;
 	const optionIDPrefix = useId();
 	const optionID = useCallback(
 		(id: string) => `${optionIDPrefix}-option-${encodeURIComponent(id)}`,
@@ -218,9 +224,13 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 		}
 		return false;
 	};
+	const automaticScroll = useRef<number | null>(null);
 	const handleScroll = useCallback(() => {
 		const element = scrollRef.current;
 		if (!element) return;
+		const automatic = automaticScroll.current;
+		automaticScroll.current = null;
+		if (automatic === element.scrollTop) return;
 		if (element.scrollHeight - element.scrollTop - element.clientHeight < 150) loadMore();
 	}, [loadMore]);
 	// A new search or browsed list starts at the top; a refreshed (polled) list keeps its
@@ -234,6 +244,14 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 		shownList.current = listKey;
 		if (scrollRef.current) scrollRef.current.scrollTop = 0;
 	}, [listKey]);
+	useLayoutEffect(() => {
+		const list = scrollRef.current;
+		if (!list || searchActiveID === undefined) return;
+		const row = document.getElementById(optionID(searchActiveID));
+		if (!row || !list.contains(row)) return;
+		row.scrollIntoView?.({ block: "nearest" });
+		automaticScroll.current = list.scrollTop;
+	}, [activeIndex, listKey, optionID, searchActiveID]);
 	// When ArrowLeft/ArrowRight on the list switches to another agent, keep focus in the new list
 	// (or fall back to the header rail if the new agent has no selectable models). Also restore
 	// focus if an async catalog replaces the focused placeholder row and drops focus to <body>.
@@ -367,10 +385,15 @@ export function ModelMenuChoices<T extends { id: string; label: string; unavaila
 					id={optionIDPrefix}
 					className="model-menu-scroll min-h-0 overflow-y-auto overscroll-contain px-(--space-1)"
 					onScroll={handleScroll}
-					onFocus={() => { listFocusedRef.current = true; }}
+					onFocus={(event) => {
+						listFocusedRef.current = true;
+						const row = searching && matches.find((model) => optionID(model.id) === event.target.id);
+						focusedResult.current = row ? { query, id: row.id } : null;
+					}}
 					onBlur={(event) => {
 						if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) {
 							listFocusedRef.current = false;
+							focusedResult.current = null;
 						}
 					}}
 					onKeyDownCapture={(event) => {

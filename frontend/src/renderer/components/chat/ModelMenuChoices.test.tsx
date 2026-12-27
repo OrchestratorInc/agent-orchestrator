@@ -259,23 +259,55 @@ describe("ModelMenuChoices", () => {
 		expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
 	});
 
-	it("preserves the focused last result when a refresh adds an exact ID beyond the cap", async () => {
+	it.each(["before", "after"])("keeps a focused result when a refresh adds an exact ID %s the visible rows", async (order) => {
 		const user = userEvent.setup();
+		const picked = vi.fn();
 		const rows = generateModels(50);
-		const { rerender } = renderRows(rows);
+		const exact = { id: "Model", label: "Exact" };
+		const menu = (models: typeof rows) => (
+			<ModelMenuChoices models={models} searchable>
+				{(matches, _active, optionID) => matches.map((model) => (
+					<button key={model.id} id={optionID?.(model.id)} type="button" role="menuitemradio"
+						onClick={() => picked(model.id)}>{model.label}</button>
+				))}
+			</ModelMenuChoices>
+		);
+		const { rerender } = render(menu(rows));
 		await user.type(screen.getByRole("searchbox"), "Model");
 		await user.keyboard("{ArrowUp}");
 		const last = screen.getByText("Model 49");
 		expect(last).toHaveFocus();
-		rerender(
-			<ModelMenuChoices models={[...rows, { id: "Model", label: "Exact" }]} searchable>
-				{(matches) => matches.map((model) => (
-					<button key={model.id} type="button" role="menuitemradio">{model.label}</button>
+		rerender(menu(order === "before" ? [exact, ...rows] : [...rows, exact]));
+		expect(screen.getByText("Exact")).toBeInTheDocument();
+		expect(last).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledExactlyOnceWith("provider/model-49");
+	});
+
+	it("keeps the first enabled match reachable after a full window of disabled rows", async () => {
+		const user = userEvent.setup();
+		const picked = vi.fn();
+		const models = [
+			{ id: "model", label: "Exact", unavailableReason: "Unavailable" },
+			...generateModels(49).map((model) => ({ ...model, unavailableReason: "Unavailable" })),
+			{ id: "ready", label: "Model available", unavailableReason: undefined },
+		];
+		render(
+			<ModelMenuChoices models={models} searchable>
+				{(matches, _active, optionID) => matches.map((model) => (
+					<button key={model.id} id={optionID?.(model.id)} role="menuitemradio" type="button"
+						aria-disabled={Boolean(model.unavailableReason)} onClick={() => picked(model.id)}>{model.label}</button>
 				))}
 			</ModelMenuChoices>,
 		);
-		expect(screen.getByText("Exact")).toBeInTheDocument();
-		expect(last).toHaveFocus();
+		const input = screen.getByRole("searchbox");
+		await user.type(input, "model");
+		const available = screen.getByText("Model available");
+		expect(input).toHaveAttribute("aria-activedescendant", available.id);
+		await user.keyboard("{Enter}");
+		expect(picked).toHaveBeenCalledExactlyOnceWith("ready");
+		await user.keyboard("{ArrowDown}");
+		expect(available).toHaveFocus();
 	});
 
 	it("keeps an exact ID beyond the search cap reachable and ignores disabled matches", async () => {
