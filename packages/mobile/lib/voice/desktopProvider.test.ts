@@ -122,6 +122,20 @@ it.each([
 	expect(test.device.stop).toHaveBeenCalledOnce();
 });
 
+it("skips an unreachable desktop for a while, then tries it again", async () => {
+	const test = setup();
+	void test.provider.start(test.cb);
+	await vi.advanceTimersByTimeAsync(1500);
+	await test.provider.start(test.cb);
+	expect(test.device.start).toHaveBeenCalledTimes(2);
+	expect(Socket.all).toHaveLength(1);
+	await vi.advanceTimersByTimeAsync(30_000);
+	void test.provider.start(test.cb);
+	await settle();
+	expect(Socket.all).toHaveLength(2);
+	test.provider.abort();
+});
+
 it("uses the phone recognizer when there is no usable desktop or 16 kHz input", async () => {
 	const unpaired = setup(null);
 	await unpaired.provider.start(unpaired.cb);

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -151,7 +152,8 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	close(opened)
 	completed := false
-	defer func() { session.Close(completed) }()
+	release := sync.OnceFunc(func() { session.Close(completed) })
+	defer release()
 	for {
 		select {
 		case <-ctx.Done():
@@ -167,11 +169,14 @@ func (c *DictationController) stream(w http.ResponseWriter, r *http.Request) {
 			if event.Type == "ready" {
 				continue
 			}
+			if event.Type == "end" {
+				completed = true
+				release()
+			}
 			if err := write(event); err != nil {
 				return
 			}
 			if event.Type == "end" {
-				completed = true
 				_ = conn.Close(websocket.StatusNormalClosure, "")
 				return
 			}

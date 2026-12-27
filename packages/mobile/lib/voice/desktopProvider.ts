@@ -12,6 +12,7 @@ const CONNECT_TIMEOUT_MS = 1500;
 const ENGINE_REFUSAL_MS = 400;
 const LAST_BUFFER_MS = 250;
 const FINISH_TIMEOUT_MS = 60_000;
+const UNREACHABLE_RETRY_MS = 30_000;
 
 type Run = {
 	cb: VoiceCallbacks;
@@ -22,6 +23,7 @@ type Run = {
 	rejectConnect?: (error: Error) => void;
 	queue: ArrayBuffer[];
 	capturedBytes: number;
+	opened: boolean;
 	engineReady: boolean;
 	ready: boolean;
 	stopping: boolean;
@@ -44,6 +46,7 @@ export function createDesktopVoiceProvider(
 	let active: Run | null = null;
 	let generation = 0;
 	let microphoneStart: Promise<void> = Promise.resolve();
+	let unreachable: { cfg: ServerConfig; until: number } | null = null;
 
 	function closeMicrophone(run: Run) {
 		run.microphoneClosed = true;
@@ -127,6 +130,7 @@ export function createDesktopVoiceProvider(
 			run.socket = socket;
 			socket.onopen = () => {
 				if (active !== run) return;
+				run.opened = true;
 				clearTimeout(run.timer);
 				// Engine refusals follow the upgrade; model loading can take longer than this.
 				run.timer = setTimeout(resolve, ENGINE_REFUSAL_MS);
@@ -187,11 +191,13 @@ export function createDesktopVoiceProvider(
 			await microphoneStart;
 			if (started !== generation) return;
 			const cfg = target();
-			if (!cfg) return device.start(cb, opts);
+			if (!cfg || (unreachable?.cfg === cfg && Date.now() < unreachable.until)) return device.start(cb, opts);
+			unreachable = null;
 			const run: Run = {
 				cb,
 				queue: [],
 				capturedBytes: 0,
+				opened: false,
 				engineReady: false,
 				ready: false,
 				stopping: false,
@@ -206,6 +212,7 @@ export function createDesktopVoiceProvider(
 				await capturing;
 			} catch {
 				if (started !== generation) return;
+				if (!run.opened) unreachable = { cfg, until: Date.now() + UNREACHABLE_RETRY_MS };
 				release(run);
 				return device.start(cb, opts);
 			}
