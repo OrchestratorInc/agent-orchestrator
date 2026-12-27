@@ -350,13 +350,14 @@ func TestWindowsQwenUpdatesBesideTheUsersCopy(t *testing.T) {
 	s.managedRoot = root
 	s.releases = &releaseStoreStub{}
 	s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "qwen-1", Harness: domain.HarnessQwen}}}
+	userCopy := filepath.Join(t.TempDir(), "qwen-code", "bin", "qwen.cmd")
 	launcher := filepath.Join(root, "bin", "qwen.cmd")
 	current := filepath.Join(root, string(TargetQwen), "current")
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		if _, err := os.Stat(launcher); err == nil {
 			return VerifyResult{ResolvedPath: launcher, Output: strings.TrimSpace(readFile(filepath.Join(current, "bin", "qwen.cmd")))}, nil
 		}
-		return VerifyResult{ResolvedPath: `C:\Users\me\AppData\Local\qwen-code\bin\qwen.cmd`, Output: "0.31.1"}, nil
+		return VerifyResult{ResolvedPath: userCopy, Output: "0.31.1"}, nil
 	})
 	s.updateAdvisories = map[Target]UpdateAdvisory{TargetQwen: {
 		AgentID: string(TargetQwen), Status: UpdateStatusBehindLatest, CurrentVersion: "0.31.1", LatestVersion: "0.32.0",
