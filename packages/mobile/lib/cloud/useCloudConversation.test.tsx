@@ -524,7 +524,7 @@ describe("a shared session's owner-set settings", () => {
 	const live = (extra: Record<string, unknown>) => ({
 		type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "u", chatSettings: {}, canConfigure: false, ...extra,
 	});
-	const withSettings = () => Object.assign(cloud(), { setSessionChatSettings: vi.fn(async () => ({})) });
+	const withSettings = () => Object.assign(cloud(), { setSessionChatSettings: vi.fn(async (_org: string, _session: string, _settings: { model?: string }) => ({})) });
 
 	it("never shares an older model when its local save finishes after a newer pick", async () => {
 		const client = withSettings();
@@ -699,7 +699,8 @@ describe("a shared session's owner-set settings", () => {
 		const unavailableModels = [model, "gemini-4-neon-low"].map((id) => ({ id, displayName: "Gemini 4 Neon", default: false, description: reason }));
 		let answerWorker!: () => void;
 		const worker = new Promise<void>((resolve) => { answerWorker = resolve; });
-		const client = Object.assign(cloud(), {
+		storage.getItem = async (key) => key.endsWith(".agy") ? JSON.stringify({ model }) : null;
+		const client = Object.assign(withSettings(), {
 			getSession: async () => ({ session: { ...SESSION, harness: "agy", currentModel: model } }),
 			listChatModels: async () => { await worker; return { models, model, accountListed: true }; },
 			listAgentModels: vi.fn(async () => ({ models, unavailableModels }))
@@ -709,7 +710,8 @@ describe("a shared session's owner-set settings", () => {
 		});
 		await open(client);
 		await settle();
-		act(() => streams.onLive?.(live({ canConfigure: true })));
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: models[0].id } })));
+		expect(chat.settings.model).toBe(model);
 		const rows = () => turnSettingsRows(chat.snapshot!, chat.models, []);
 		for (const stage of ["waking", "ready"]) {
 			if (stage === "ready") {
@@ -724,6 +726,8 @@ describe("a shared session's owner-set settings", () => {
 			expect(effort?.value, stage).toBe("High");
 			expect(effort?.choices.map((choice) => choice.value).sort(), stage).toEqual(models.map((item) => item.id));
 			expect(chat.session?.currentModel).toBe(model);
+			await expect(chat.shareModelForResume()).rejects.toThrow(/choose another model/i);
+			expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 			await act(async () => { await chat.send(stage); });
 			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage });
 		}
@@ -734,6 +738,8 @@ describe("a shared session's owner-set settings", () => {
 		await expect(chat.chooseSettings({ model: "gemini-4-neon-low" })).rejects.toThrow(reason);
 		await act(async () => { await chat.chooseSettings({ model: models[1].id }); });
 		expect(rows().find((row) => row.id === "variant-effort")?.value).toBe("Low");
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", expect.objectContaining({ model: models[1].id }));
 	});
 
 	it("names no AGY model from the release list's default until the account's list answers", async () => {
@@ -1046,6 +1052,28 @@ describe("a shared session's owner-set settings", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+		expect(chat.settingsShareError).toBeUndefined();
+	});
+
+	it("cannot retry an old model after choosing another while live permissions reconnect", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockImplementation(async (_org, _session, { model }) => {
+			if (model === "early") throw new Error("offline");
+			return {};
+		});
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		const owner = live({ canConfigure: true, chatSettings: { model: "original" } });
+		act(() => streams.onLive?.(owner));
+		await act(async () => chat.chooseSettings({ model: "early" }));
+		expect(chat.settingsShareError).toBe("offline");
+		act(() => streams.onLive?.(undefined));
+		await act(async () => chat.chooseSettings({ model: "latest" }));
+		await act(async () => { streams.onLive?.(owner); });
+		await act(async () => chat.shareModelForResume());
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings.mock.calls.map(([, , settings]) => settings.model)).toEqual(["early", "latest"]);
 		expect(chat.settingsShareError).toBeUndefined();
 	});
 
