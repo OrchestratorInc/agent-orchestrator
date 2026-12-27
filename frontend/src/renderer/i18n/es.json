@@ -1,4 +1,9 @@
 {
+	"wrapped.title": "Wrapped 2026",
+	"wrapped.empty": "Aún no hay resumen",
+	"wrapped.start": "Inicia una sesión en la aplicación Orchestrator instalada en tu equipo y vuelve aquí.",
+	"wrapped.error": "No se pudieron leer tus sesiones",
+	"wrapped.check": "Comprueba que hayas abierto la aplicación Orchestrator instalada en este equipo.",
 	"issueArtifact.add": "Añadir a una incidencia de GitHub",
 	"issueArtifact.addLatest": "Añadir la última versión a una incidencia de GitHub",
 	"issueArtifact.unconfirmed": "Carga sin confirmar",
