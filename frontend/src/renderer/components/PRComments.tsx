@@ -129,7 +129,8 @@ const roomyTextClass = "text-sm leading-[1.6]";
 
 function useCommentFold(body: string) {
 	const [expanded, setExpanded] = useState<boolean>();
-	const open = expanded ?? /<details[\s>]/i.test(body);
+	// Sections and media start open: six lines would cut a picture in half.
+	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\//i.test(body);
 	const long = isLong(body);
 	const id = useId();
 	return {

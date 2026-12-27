@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { PRMarkdown } from "./PRMarkdown";
+import { GitHubMarkdown, PRMarkdown } from "./PRMarkdown";
 
 // The shape of a CodeRabbit summary comment: template comments, a badge link
 // around a <picture>, and a <details> walkthrough.
@@ -84,5 +84,32 @@ describe("PRMarkdown", () => {
 		expect(container.textContent).not.toContain("alert(1)");
 		// A content image still opens as one.
 		expect(screen.getByRole("button", { name: "Open image: Shot" })).toBeInTheDocument();
+	});
+
+	it.each([["descriptions", GitHubMarkdown], ["comments", PRMarkdown]])("removes anything that could run or send from %s", (_name, Markdown) => {
+		const asset = "https://github.com/user-attachments/assets/1a";
+		const { container } = render(<Markdown body={[
+			"<script>alert(1)</script><style>* { display: none }</style>",
+			"<iframe src=\"https://example.com\"></iframe><object data=\"https://example.com\"></object>",
+			"<form action=\"https://example.com\"><input name=\"password\"><button>Send</button></form>",
+			`<img src="${asset}" alt="Shot" onerror="alert(2)" style="position: fixed">`,
+			`<video src="${asset}" onloadstart="alert(3)" poster="https://example.com/p.png" autoplay></video>`,
+			"<video src=\"https://example.com/v.mp4\"></video>",
+			"<a href=\"javascript:alert(4)\" onclick=\"alert(5)\">Link</a>",
+		].join("\n\n")} />);
+		expect(container.querySelector("script, style, iframe, object, form, [poster], [autoplay], [href^='javascript']")).toBeNull();
+		expect([...container.querySelectorAll("*")].flatMap((element) => element.getAttributeNames()).filter((name) => name.startsWith("on"))).toEqual([]);
+		expect(container.querySelector("img")?.style.position).toBe("");
+		expect([...container.querySelectorAll("video")].map((video) => video.getAttribute("src"))).toEqual([asset]);
+		expect(screen.getByRole("link", { name: "https://example.com/v.mp4" })).toBeInTheDocument();
+	});
+
+	it("shows GitHub images in place and plays a bare video attachment, but not a named link to one", () => {
+		const asset = "https://github.com/user-attachments/assets/";
+		const { container } = render(<PRMarkdown body={`| Before | After |\n| --- | --- |\n| ![one](${asset}1) | <img src="${asset}2" alt="two" width="320"> |\n\n${asset}3\n\n[Recording](${asset}4)`} />);
+		expect(screen.getByRole("img", { name: "one" })).toHaveAttribute("src", `${asset}1`);
+		expect(screen.getByRole("img", { name: "two" })).toHaveAttribute("width", "320");
+		expect([...container.querySelectorAll("video")].map((video) => video.getAttribute("src"))).toEqual([`${asset}3`]);
+		expect(screen.getByRole("link", { name: "Recording" })).toHaveAttribute("href", `${asset}4`);
 	});
 });
