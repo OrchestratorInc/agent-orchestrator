@@ -2048,6 +2048,13 @@ a.docs-feature-card:hover .docs-art-card {
   }
 }
 
+@media (max-width: 19.99rem) {
+  .docs-annotated-pin {
+    --pin-size: 14px;
+    --pin-halo: 4px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .docs-annotated-pin {
     transition: none;
