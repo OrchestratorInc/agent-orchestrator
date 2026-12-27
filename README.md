@@ -226,9 +226,11 @@ For CLI setup, ask your coding agent to “set up Orchestrator” and give it [o
 
 The desktop app bundles the `ao` CLI and links it to your `PATH` on first launch when it can. On macOS, the bundled executable is at `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` if you installed the app in Applications. See [where to find `ao`](https://docs.orchestrator.inc/installation/#where-ao-is) for other installs.
 
-The `install.md` runbook uses `ao setup --path /absolute/path/to/repo --json` to check your tools and register the project. From inside the repository, `ao setup --json` does the same thing.
+Outside an Orchestrator session, run `ao setup --json` from the repository to check your tools and register the project.
 
 To start one worker, just like **New task** on the board, run `ao task start "<brief>" --worker --wait` from the repository. Replace `<brief>` with your task. `--wait` confirms startup. Omit `--worker` to send the task to the project’s orchestrator, which can split it among workers.
+
+If you switch repositories inside an Orchestrator session, `AO_PROJECT_ID` takes precedence over the current directory. To target the new repository, run `ao setup --path /absolute/path/to/repo --json` as shown in `install.md`. Then add `--project <project-id>` to `ao task start`, using the `project.id` from the setup output.
 
 ## Documentation
 
