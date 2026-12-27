@@ -118,9 +118,14 @@ function collect(db: DatabaseSync, year: number): WrappedStats | null {
 	const prState = new Map<string, "m" | "o">();
 	for (const pr of prs) if (pr.merged || !prState.has(String(pr.sid))) prState.set(String(pr.sid), pr.merged ? "m" : "o");
 
-	const perSession = (sql: string) => new Map(all(sql).filter((row) => known.has(String(row.sid))).map((row) => [String(row.sid), num(row.n)]));
-	const artifacts = perSession("select session_id sid, count(*) n from session_artifacts group by 1");
-	const asked = perSession("select session_id sid, waiting_input_count n from session_telemetry");
+	const artifactRows = columns("session_artifacts").has("created_at")
+		? all(
+				"select session_id sid, count(*) n from session_artifacts where created_at >= ? and created_at < ? and in_year(created_at) group by 1",
+				...range,
+			).filter((row) => eligible.has(String(row.sid)))
+		: all("select session_id sid, count(*) n from session_artifacts group by 1").filter((row) => known.has(String(row.sid)));
+	const artifacts = new Map(artifactRows.map((row) => [String(row.sid), num(row.n)]));
+	const asked = new Map(all("select session_id sid, waiting_input_count n from session_telemetry").filter((row) => known.has(String(row.sid))).map((row) => [String(row.sid), num(row.n)]));
 
 	const usage = all(
 		`select b.session_id sid, e.model_id model, sum(e.input_tokens) i, sum(e.cached_input_tokens) c, sum(e.output_tokens) o, sum(e.estimated_cost_nanos) cost
@@ -177,7 +182,7 @@ function collect(db: DatabaseSync, year: number): WrappedStats | null {
 		prs: prs.length,
 		prs_merged: prs.filter((pr) => pr.merged).length,
 		additions: sum(prs.filter((pr) => pr.merged), (pr) => num(pr.additions)),
-		artifacts: sum(artifacts.values(), (n) => n),
+		artifacts: sum(artifactRows, (row) => num(row.n)),
 		models: models.map(([id, total], k) => ({
 			id,
 			tokens: total.tokens,
