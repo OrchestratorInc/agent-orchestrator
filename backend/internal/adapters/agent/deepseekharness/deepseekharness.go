@@ -16,7 +16,7 @@
 //
 // Launch shape:
 //
-//	dsh --profile headless <task>
+//	dsh --profile headless --patch <saved-credentials overlay> <task>
 //
 // The task is a positional argument; DeepSeek Harness joins multiple words with
 // spaces. It falls back to reading the task from stdin both when no task is
