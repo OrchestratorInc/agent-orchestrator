@@ -3732,6 +3732,14 @@ describe("ChatWorkspace timeline", () => {
 			// The wait behind sizes.mjs is not run.sh's time.
 			view.rerender(<ChatWorkspace snapshot={snapshot("completed")} />);
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Running run\.sh·\ds$/);
+			const moved = snapshot("completed");
+			view.rerender(<ChatWorkspace snapshot={{ ...moved, latestSequence: 99, items: [...moved.items, {
+				kind: "activity", id: "loose", sequence: 99, revision: 0, activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: ago(0),
+				detail: { action: "session.spawned", operationId: "s-1", targetSessionId: "s-1" },
+			}] }} />);
+			const label = screen.getByTestId("live-working-label");
+			expect(label.closest("[data-chat-turn]")?.getAttribute("data-chat-turn")).toMatch(/:live-row$/);
+			expect(label).toHaveTextContent(/^Running run\.sh·\ds$/);
 			view.unmount();
 
 			// One update can carry both changes.

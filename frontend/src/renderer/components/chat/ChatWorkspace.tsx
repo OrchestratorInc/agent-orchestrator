@@ -46,6 +46,7 @@ import { useTabListTabStop } from "../../hooks/useTabListTabStop";
  */
 
 import {
+	createContext,
 	Fragment,
 	memo,
 	useContext,
@@ -5972,6 +5973,7 @@ export function Timeline({
 	// Whether the reader opened a step from the live row, kept for the step's own row
 	// (LiveStepChoices). Read once, when that row mounts, so nothing re-renders on it.
 	const [liveStepChoices] = useState(() => new Map<string, boolean>());
+	const [liveStepMemories] = useState(() => new Map<string, LiveStepMemory>());
 	// One slot carries the start-up row from the first frame: the opening turn's
 	// group, or before that turn exists, the brief's own live group. Drawing it
 	// anywhere else first would make it jump lines when the turn arrives.
@@ -7606,6 +7608,7 @@ export function Timeline({
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
+		<LiveStepMemories.Provider value={liveStepMemories}>
 		<FirstNewMessage.Provider value={firstNewMessageId}>
 		<TimeStampedMessages.Provider value={timeStamps}>
 		<div
@@ -7950,6 +7953,7 @@ export function Timeline({
 		</div>
 		</TimeStampedMessages.Provider>
 		</FirstNewMessage.Provider>
+		</LiveStepMemories.Provider>
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>
@@ -7965,6 +7969,11 @@ export function Timeline({
  * and it would only ever appear in the list above.
  */
 const LIVE_STEP_MIN_MS = 900;
+
+type LiveStepMemory = { shownAt: Map<string, number>; waited: Set<string>; startedAt: Map<string, string>; doneAtMount?: Set<string> };
+
+/** A working row drawn apart from its turn keeps the turn's step memory, by the turn's key. */
+const LiveStepMemories = createContext<Map<string, LiveStepMemory> | undefined>(undefined);
 
 /**
  * The step the live row names in place of its own row: the newest step that is
@@ -7987,11 +7996,11 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): {
 	waiting: Set<string>;
 } {
 	const [, setTick] = useState(0);
-	const memory = useRef<{ shownAt: Map<string, number>; waited: Set<string>; startedAt: Map<string, string>; doneAtMount?: Set<string> }>({
-		shownAt: new Map(),
-		waited: new Set(),
-		startedAt: new Map(),
-	});
+	const own = useRef<LiveStepMemory>({ shownAt: new Map(), waited: new Set(), startedAt: new Map() });
+	const shared = useContext(LiveStepMemories);
+	if (group.liveRowBelow && shared && !shared.has(group.key)) shared.set(group.key, own.current);
+	if (!group.liveRowBelow) shared?.delete(group.key);
+	const memory = (group.liveRowBelow ? shared?.get(group.key) : undefined) ?? own.current;
 	const parents = new Set<string>();
 	for (const item of group.items) {
 		if (item.kind === "activity" && item.detail?.parentProviderItemId) parents.add(item.detail.parentProviderItemId);
@@ -8005,7 +8014,7 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): {
 					!(item.providerItemId && parents.has(item.providerItemId)),
 			)
 		: [];
-	memory.current.doneAtMount ??= new Set(steps.filter((step) => !stepInProgress(step)).map((step) => step.id));
+	memory.doneAtMount ??= new Set(steps.filter((step) => !stepInProgress(step)).map((step) => step.id));
 
 	const now = Date.now();
 	const waiting = new Set<string>();
@@ -8014,9 +8023,9 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): {
 		const behind = index > 0 && stepInProgress(steps[index - 1]!);
 		if (behind && step.status === "pending") {
 			waiting.add(step.id);
-			memory.current.waited.add(step.id);
-		} else if (memory.current.waited.delete(step.id) && !behind) {
-			memory.current.startedAt.set(step.id, new Date(now).toISOString());
+			memory.waited.add(step.id);
+		} else if (memory.waited.delete(step.id) && !behind) {
+			memory.startedAt.set(step.id, new Date(now).toISOString());
 		}
 	}
 	let step = paused
@@ -8028,24 +8037,24 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): {
 						candidate.status === "running" || (candidate.status === "pending" && !group.blocked && !waiting.has(candidate.id)),
 				);
 	const latest = steps.at(-1);
-	if (!paused && !step && latest?.status === "completed" && !memory.current.doneAtMount.has(latest.id)) {
-		const shownAt = memory.current.shownAt.get(latest.id);
+	if (!paused && !step && latest?.status === "completed" && !memory.doneAtMount.has(latest.id)) {
+		const shownAt = memory.shownAt.get(latest.id);
 		if (shownAt === undefined || now - shownAt < LIVE_STEP_MIN_MS) step = latest;
 	}
-	if (step && !memory.current.shownAt.has(step.id)) memory.current.shownAt.set(step.id, now);
+	if (step && !memory.shownAt.has(step.id)) memory.shownAt.set(step.id, now);
 
 	// A finished step on the row moves up once its time is out.
 	const holding = step && !stepInProgress(step) ? step.id : undefined;
 	useEffect(() => {
 		if (!holding) return;
-		const shownAt = memory.current.shownAt.get(holding) ?? Date.now();
+		const shownAt = memory.shownAt.get(holding) ?? Date.now();
 		const timer = window.setTimeout(
 			() => setTick((tick) => tick + 1),
 			Math.max(0, shownAt + LIVE_STEP_MIN_MS - Date.now()) + 20,
 		);
 		return () => window.clearTimeout(timer);
-	}, [holding]);
-	return { step, stepStartedAt: step && (memory.current.startedAt.get(step.id) ?? step.createdAt), waiting };
+	}, [holding, memory]);
+	return { step, stepStartedAt: step && (memory.startedAt.get(step.id) ?? step.createdAt), waiting };
 }
 
 /**
@@ -8739,7 +8748,7 @@ const TurnGroup = memo(function TurnGroup({
 			    turn. */}
 			{/* popLayout lifts the leaving row out of the flow at once, so the action row
 			    that takes its place sits where it was instead of waiting for a collapse. */}
-			{!workingAboveReply && !replyReplacesStatus ? (
+			{!workingAboveReply && !replyReplacesStatus && (liveRowOnly || !group.liveRowBelow) ? (
 				<AnimatePresence initial={false} mode="popLayout">
 					{workingRow ? (
 						<LiveRowPresence
