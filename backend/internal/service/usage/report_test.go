@@ -203,6 +203,29 @@ func TestReportKeepsBothHoursWhenClocksFallBack(t *testing.T) {
 	}
 }
 
+func TestHourlyReportPagesMeetAcrossHalfHourDSTChange(t *testing.T) {
+	reader := NewReportReader(nil, nil)
+	reader.now = func() time.Time { return time.Date(2026, 10, 3, 15, 45, 0, 0, time.UTC) }
+	hours := []domain.CloudUsageHour{
+		{Hour: time.Date(2026, 10, 2, 16, 0, 0, 0, time.UTC), Harness: domain.HarnessCodex, Model: "test", OutputTokens: 7},
+	}
+
+	current, err := reader.CloudReport(1, 0, "Australia/Lord_Howe", hours)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := reader.CloudReport(1, 1, "Australia/Lord_Howe", hours)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !current.Since.Equal(previous.Until) {
+		t.Errorf("current window starts at %s, previous window ends at %s", current.Since, previous.Until)
+	}
+	if len(current.Rows) != 1 || current.Rows[0].OutputTokens != 7 || len(previous.Rows) != 0 {
+		t.Fatalf("want boundary usage counted only on the current page, got current=%+v previous=%+v", current.Rows, previous.Rows)
+	}
+}
+
 func TestReportCountsReportedTotalWithoutSplit(t *testing.T) {
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 	event := func(model string, cost int64) domain.UsageReportEvent {

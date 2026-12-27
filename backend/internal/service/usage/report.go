@@ -84,16 +84,11 @@ func (r *ReportReader) window(days, offset int, timeZone string) (domain.UsageRe
 	}
 	report := domain.UsageReport{Days: days, TimeZone: zone}
 	now := r.now().In(loc)
-	if days == 1 {
-		now = now.Add(-24 * time.Hour * time.Duration(offset))
-	} else {
-		now = now.AddDate(0, 0, -days*offset)
-	}
 	var periodOf func(time.Time) string
 	if days == 1 {
 		report.Resolution = "hour"
 		hourStart := now.Add(-time.Duration(now.Minute())*time.Minute - time.Duration(now.Second())*time.Second - time.Duration(now.Nanosecond()))
-		report.Until = hourStart.Add(time.Hour)
+		report.Until = hourStart.Add(time.Hour - 24*time.Hour*time.Duration(offset))
 		since := report.Until.Add(-24 * time.Hour)
 		report.Since = since
 		periodOf = func(t time.Time) string {
@@ -104,6 +99,7 @@ func (r *ReportReader) window(days, offset int, timeZone string) (domain.UsageRe
 		}
 	} else {
 		report.Resolution = "day"
+		now = now.AddDate(0, 0, -days*offset)
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 		report.Since = today.AddDate(0, 0, -(days - 1))
 		report.Until = today.AddDate(0, 0, 1)
