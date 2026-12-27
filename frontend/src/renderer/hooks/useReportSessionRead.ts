@@ -43,7 +43,7 @@ export function useReportSessionRead(session: WorkspaceSession | undefined, host
 				.POST("/api/v1/sessions/{sessionId}/read", { params: { path: { sessionId: id } }, body: { upTo: replyAt } })
 				.then((result) => { if (result.error) retryLater(); }, retryLater);
 		} catch {
-			// A remote machine that is not connected has nothing to tell.
+			retryLater();
 		}
 	}, [hostId, id, replyAt, seen]);
 }
