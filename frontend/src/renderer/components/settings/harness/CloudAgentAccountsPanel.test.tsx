@@ -14,6 +14,9 @@ const cloud = vi.hoisted(() => ({
 	updateAgentAccount: vi.fn(),
 	listUserProviderConnections: vi.fn(),
 	listAgentAccountLimits: vi.fn(),
+	me: vi.fn(),
+	getUsageLimitHandoff: vi.fn(),
+	putUsageLimitHandoff: vi.fn(),
 }));
 
 vi.mock("../../../lib/bridge", () => ({
@@ -44,6 +47,7 @@ describe("CloudAgentAccountsPanel", () => {
 		await appI18n.changeLanguage("en");
 		for (const mock of Object.values(cloud)) mock.mockReset();
 		cloud.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
+		cloud.me.mockResolvedValue({ user: { id: "user-1" }, orgs: [] });
 		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
 			accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",
 			windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent: 21, durationMinutes: 10080, resetsAt: "2099-12-03T09:00:00Z" }],
@@ -128,6 +132,45 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(within(row("a-4")).getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
 		expect(within(row("a-4")).queryByRole("button", { name: "Make default" })).toBeNull();
 		expect(screen.queryByText("claude@example.com")).toBeNull();
+	});
+
+	describe("what a Chat session does at a usage limit", () => {
+		const saved = { accountHandoff: false, fallbackAgents: ["claude-code", "cursor"], agents: [
+			{ agent: "claude-code" }, { agent: "codex" }, { agent: "cursor", unavailable: "signed_out" }, { agent: "opencode", unavailable: "api_key_only" },
+		] };
+		beforeEach(() => {
+			cloud.me.mockResolvedValue({ user: { id: "user-1" }, orgs: [], usageLimitHandoff: true });
+			cloud.getUsageLimitHandoff.mockResolvedValue(saved);
+			cloud.putUsageLimitHandoff.mockImplementation(async (change: object) => ({ ...saved, ...change }));
+		});
+
+		it("saves only what the person changed", async () => {
+			const user = userEvent.setup();
+			renderPanel();
+			const toggle = await screen.findByRole("switch", { name: "Move to another account at a usage limit" });
+			expect(toggle).not.toBeChecked();
+			await user.click(toggle);
+			expect(cloud.putUsageLimitHandoff).toHaveBeenLastCalledWith({ accountHandoff: true });
+			await waitFor(() => expect(toggle).toBeChecked());
+
+			expect(screen.getByText("Signed out, so it is passed over")).toBeInTheDocument();
+			await user.click(screen.getByRole("button", { name: "Move Cursor up" }));
+			expect(cloud.putUsageLimitHandoff).toHaveBeenLastCalledWith({ fallbackAgents: ["cursor", "claude-code"] });
+			await user.click(await screen.findByRole("button", { name: "Remove Claude Code" }));
+			expect(cloud.putUsageLimitHandoff).toHaveBeenLastCalledWith({ fallbackAgents: ["cursor"] });
+			await user.click(await screen.findByRole("button", { name: "Add agent" }));
+			await user.click(await screen.findByRole("menuitem", { name: "Codex" }));
+			expect(cloud.putUsageLimitHandoff).toHaveBeenLastCalledWith({ fallbackAgents: ["cursor", "codex"] });
+		});
+
+		it("offers no account move with one subscription, since a key never takes over", async () => {
+			cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+				account({ id: "a-1", email: "work@example.com" }), account({ id: "a-3", credentialType: "api_key" }),
+			] });
+			renderPanel();
+			expect(await screen.findByText("Switch agent at a usage limit")).toBeInTheDocument();
+			expect(screen.queryByText("Move to another account at a usage limit")).toBeNull();
+		});
 	});
 
 	it("makes an account the default and removes one after asking", async () => {
