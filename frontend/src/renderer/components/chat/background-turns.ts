@@ -63,8 +63,8 @@ function withoutTag(item: ConversationItem): ConversationItem {
 }
 
 /** Leaves out what a wake wrote after a question card the user had not answered. The daemon tells what is new in it. */
-function withoutRepeatedQuestion(items: readonly ConversationItem[]): readonly ConversationItem[] {
-	const joined = items.some((item) => (item.kind === "activity" && isSteer(item) && item.detail?.authoredByUser) || isHumanSteer(item));
+function withoutRepeatedQuestion(items: readonly ConversationItem[], answered: boolean): readonly ConversationItem[] {
+	const joined = answered || items.some((item) => (item.kind === "activity" && isSteer(item) && item.detail?.authoredByUser) || isHumanSteer(item));
 	const asked = joined ? undefined : openQuestionAt(items);
 	return asked === undefined ? items : items.filter((item) => item.sequence < asked || !isSpoken(item));
 }
@@ -218,14 +218,15 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
  * the user's account still shows whole, less what its tell repeats of its reply.
  * One the user's message joined shows what it says from that message on.
  * A reply tagged for the digest or as silent never shows, whoever opened its turn, nor does any tag.
+ * `answered`: the user answered a question while the turn ran, which the items may leave out.
  */
-export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>): readonly ConversationItem[] {
+export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false): readonly ConversationItem[] {
 	const visible = items.filter((item) => !isDigestReply(item)).map(withoutTag);
 	const said = visible.length === items.length && visible.every((item, index) => item === items[index]) ? items : visible;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
 	if (!said.some(isYours) && !(outcome && accountFailure(outcome))) return items.filter(isOrchestratorMessage);
-	const answer = fromUserSteer(withoutRepeatedQuestion(said), items, outcome);
+	const answer = fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome);
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;

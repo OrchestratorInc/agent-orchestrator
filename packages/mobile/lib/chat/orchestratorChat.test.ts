@@ -304,6 +304,10 @@ describe("a wake's reply tags", () => {
 		expect(shown([wake(), ask(open), asked, activity("system", { event: "steer", text: "Status?" }, "t"), said("All green.")])).toContain("All green.");
 		const shared = activity("system", { event: "steer", origin: "automation", authoredByUser: true, senderDisplayName: "QA", text: "Fix this" }, "t");
 		expect(shown([wake(), ask(open), asked, shared, said("Fixed.")])).toContain("Fixed.");
+		// The chat leaves the answer out of what it draws too.
+		const answer = activity("system", { event: "steer", origin: "human", text: "Yes", clientMessageId: "input-answer:q1" }, "t");
+		const all = [wake(), ask(open), asked, answer, said("Merging it.")];
+		expect(orchestratorV2Items(all.filter((item) => item !== answer && item !== all[1]), [turn("t")], true, all)).toContain(all[4]);
 	});
 });
 
