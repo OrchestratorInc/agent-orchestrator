@@ -393,6 +393,9 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 			return modelCommand(ctx, binary, args, dir, env).Output()
 		})
 	}
+	if request.AgentID == "strands" {
+		return discoverStrandsCatalog(ctx, request)
+	}
 	if request.AgentID == "claude-code" {
 		return discoverClaudeCatalog(ctx, request, d.ClaudeModels)
 	}
@@ -981,8 +984,8 @@ func hasDiscoverySource(agentID string) bool {
 	// Harnesses whose catalog comes from a daemon-injected surface rather than a
 	// command spec: Codex's app-server, Claude's provider probe, and the ACP
 	// configuration catalog for Cline, DeepSeek Harness, Devin, Docker Agent,
-	// and Muse.
-	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse":
+	// and Muse. Strands asks its providers through the installed CLI.
+	case "claude-code", "codex", "deepseek-harness", "devin", "docker-agent", "muse", "strands":
 		return true
 	}
 	if hasConfigDiscoverySource(agentID) {
@@ -1204,6 +1207,9 @@ func CatalogFingerprint(ctx context.Context, agentID, binary, workingDir string,
 func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env map[string]string) string {
 	if agentID == "tau" {
 		return "config=" + fingerprintConfigPaths(tauConfigPaths(env))
+	}
+	if agentID == "strands" {
+		return strandsDiscoveryFingerprint(env)
 	}
 	if agentID == "open-interpreter" {
 		// The native catalog follows the selected provider and account. Include

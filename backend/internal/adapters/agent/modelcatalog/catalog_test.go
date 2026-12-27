@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/strands"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -2267,5 +2268,32 @@ func TestDiscoverFXCatalogIgnoresStderrWarnings(t *testing.T) {
 	}
 	if len(catalog.Models) != 3 {
 		t.Fatalf("models = %#v, want 3 connection-qualified models", catalog.Models)
+	}
+}
+
+func TestStrandsCatalogKeepsListedProvidersAndNamesTheOthers(t *testing.T) {
+	list := strandsModels
+	t.Cleanup(func() { strandsModels = list })
+	openAI := strands.ModelProvider{ID: "openai", Name: "OpenAI", Models: []ports.AgentModelInfo{{ID: "openai/chat-1", Label: "Chat 1", Provider: "openai"}}}
+	bedrock := strands.ModelProvider{ID: "bedrock", Name: "Amazon Bedrock", Failure: "forbidden"}
+	google := strands.ModelProvider{ID: "google", Name: "Google Gemini", Failure: "signed-out"}
+	discover := func(providers ...strands.ModelProvider) (ports.AgentModelCatalog, error) {
+		strandsModels = func(context.Context, string, []string) ([]strands.ModelProvider, string, error) {
+			return providers, "openai/typed", nil
+		}
+		return Discoverer{}.Discover(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "strands", Binary: "strands"})
+	}
+	catalog, err := discover(openAI, bedrock)
+	if err != nil || len(catalog.Models) != 2 || catalog.Models[0].ID != "openai/chat-1" || !catalog.Models[1].IsDefault || catalog.Models[1].ID != "openai/typed" || !catalog.AllowCustom {
+		t.Fatalf("catalog=%+v err=%v", catalog, err)
+	}
+	if catalog.Warning != "Strands could not list models for Amazon Bedrock (no permission to list models)." {
+		t.Fatalf("warning=%q", catalog.Warning)
+	}
+	if _, err := discover(bedrock, google); err == nil || errors.Is(err, ports.ErrAgentModelDiscoverySignInRequired) || !strings.Contains(err.Error(), "Google Gemini (credentials or region not set up)") {
+		t.Fatalf("no provider listed: %v", err)
+	}
+	if _, err := discover(google); !errors.Is(err, ports.ErrAgentModelDiscoverySignInRequired) {
+		t.Fatalf("no credentials: %v", err)
 	}
 }

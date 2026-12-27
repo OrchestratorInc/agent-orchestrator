@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -69,6 +72,43 @@ func TestNativeAuthProbeUsesReadOnlyNativeDiscovery(t *testing.T) {
 				t.Fatalf("AuthStatus=%s error=%v want=%s", status, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestListModelsKeepsKeysWithTheirEndpointAndOffersOnlyChatModels(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	requests := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Path + " " + r.Header.Get("Authorization")
+		if r.URL.Path == "/moved/models" {
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`["chat-1","brand-new-9","text-embedding-3-small","gpt-realtime-2","gpt-image-2"]`))
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin", "strands.js")
+	mustWriteAuthFixture(t, bin, "")
+	mustWriteAuthFixture(t, filepath.Join(root, "package.json"), `{"name":"@strands-agents/cli","version":"0.2.0","type":"module"}`)
+	mustWriteAuthFixture(t, filepath.Join(root, "dist", "src", "tui", "config.js"), `export const PROVIDER_LABELS={openai:"OpenAI"}; export class CliConfigStore { static memory() { return {providerEnvironment: () => ({OPENAI_API_KEY:{value:process.env.OPENAI_API_KEY}})}; } }`)
+	mustWriteAuthFixture(t, filepath.Join(root, "dist", "src", "tui", "provider", "discovery.js"), `export async function discoverProviderModels(provider, environment) { const answer = await fetch("https://api.openai.com/v1/models", {headers:{authorization:environment.OPENAI_API_KEY.value}}); return {available:true, models:(await answer.json()).map(id => ({id, name:id}))}; }`)
+	_, _ = setup(t, `{"profile":{"model":"openai/chat-1"}}`)
+	t.Setenv("OPENAI_API_KEY", "fixture-key")
+	for path, want := range map[string]ModelProvider{
+		"/v1":    {ID: "openai", Name: "OpenAI", Models: []ports.AgentModelInfo{{ID: "openai/chat-1", Label: "chat-1", Provider: "openai"}, {ID: "openai/brand-new-9", Label: "brand-new-9", Provider: "openai"}}},
+		"/moved": {ID: "openai", Name: "OpenAI", Failure: "unavailable", Models: []ports.AgentModelInfo{}},
+	} {
+		t.Setenv("OPENAI_BASE_URL", server.URL+path+"/")
+		providers, configured, err := ListModels(context.Background(), bin, os.Environ())
+		if err != nil || configured != "openai/chat-1" || !reflect.DeepEqual(providers, []ModelProvider{want}) {
+			t.Fatalf("%s: providers=%+v configured=%q err=%v", path, providers, configured, err)
+		}
+		if got := <-requests; got != path+"/models fixture-key" || len(requests) != 0 {
+			t.Fatalf("%s: the key must go to its own endpoint once: %s", path, got)
+		}
 	}
 }
 

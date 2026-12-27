@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
@@ -38,6 +39,51 @@ func probeNativeAuthentication(ctx context.Context, binary string) (ports.AgentA
 		return ports.AgentAuthStatusUnknown, errors.New("strands: native authentication probe unavailable")
 	}
 	return nativeAuthenticationStatus(output)
+}
+
+// ModelProvider is one provider's answer to Strands' own model listing.
+type ModelProvider struct {
+	ID      string                 `json:"id"`
+	Name    string                 `json:"name"`
+	Failure string                 `json:"failure"`
+	Models  []ports.AgentModelInfo `json:"models"`
+}
+
+// ListModels asks the providers set up in Strands for their models through the
+// installed CLI's free catalog requests, and returns the configured model.
+func ListModels(ctx context.Context, binary string, env []string) ([]ModelProvider, string, error) {
+	cfg, _, err := readNativeConfig(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if cfg.AgentProject != "" || hasNativeEntries(cfg.Profile.ModelModule) {
+		return nil, "", errors.New("strands: a custom agent project or model module chooses its own model")
+	}
+	if cfg.Onboarding.Version < 1 {
+		return nil, "", ports.ErrAgentModelDiscoverySignInRequired
+	}
+	node, err := binaryutil.ResolveBinary(ctx, nodeSpec)
+	if err != nil {
+		return nil, "", err
+	}
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	command := aoprocess.CommandContext(probe, node, "--input-type=module", "--eval", nativeAuthenticationProbe, binary, "models")
+	command.Env = env
+	command.Stderr = io.Discard
+	output, err := command.Output()
+	if err != nil {
+		return nil, "", errors.New("strands: could not run the installed CLI's model listing")
+	}
+	var providers []ModelProvider
+	if err := json.Unmarshal(output, &providers); err != nil {
+		return nil, "", errors.New("strands: invalid model listing")
+	}
+	model := cfg.Profile.Model
+	if model != "" && !strings.Contains(model, "/") {
+		model = "bedrock/" + model
+	}
+	return providers, model, nil
 }
 
 func nativeAuthenticationStatus(output []byte) (ports.AgentAuthStatus, error) {

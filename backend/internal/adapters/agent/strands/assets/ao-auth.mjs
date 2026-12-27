@@ -17,18 +17,27 @@ async function installedRoot(binary) {
   throw new Error("unsupported native package");
 }
 
-async function probe(root) {
-  let config = {};
+const keys = {anthropic:"ANTHROPIC_API_KEY",openai:"OPENAI_API_KEY",google:"GEMINI_API_KEY",litellm:"LITELLM_API_KEY",bedrock:"AWS_BEARER_TOKEN_BEDROCK","bedrock-mantle":"AWS_BEARER_TOKEN_BEDROCK"};
+
+function providerOf(model) {
+  return typeof model === "string" && model.includes("/") ? model.split("/")[0] : "bedrock";
+}
+
+async function readConfig() {
   try {
-    config = JSON.parse(await readFile(join(homedir(), ".strands", "cli", "config.json"), "utf8"));
+    return JSON.parse(await readFile(join(homedir(), ".strands", "cli", "config.json"), "utf8"));
   } catch (error) {
-    if (error.code !== "ENOENT") return "unknown";
+    return error.code === "ENOENT" ? {} : undefined;
   }
+}
+
+async function probe(root) {
+  const config = await readConfig();
   if (!config || typeof config !== "object" || Array.isArray(config)) return "unknown";
   if (!(config.onboarding?.version >= 1)) return "unauthorized";
   if (config.agentProject || config.profile?.modelModule) return "unknown";
   const model = config.profile?.model;
-  const provider = typeof model === "string" && model.includes("/") ? model.split("/")[0] : "bedrock";
+  const provider = providerOf(model);
   let fallback = "unknown";
   try {
     const {CliConfigStore} = await import(pathToFileURL(join(root,"dist","src","tui","config.js")).href);
@@ -41,7 +50,7 @@ async function probe(root) {
       providerEnvironment: config.providers?.environment ?? {},
     });
     const environment = store.providerEnvironment();
-    const key = {anthropic:"ANTHROPIC_API_KEY",openai:"OPENAI_API_KEY",google:"GEMINI_API_KEY",litellm:"LITELLM_API_KEY",bedrock:"AWS_BEARER_TOKEN_BEDROCK","bedrock-mantle":"AWS_BEARER_TOKEN_BEDROCK"}[provider];
+    const key = keys[provider];
     const configured = key && environment[key]?.value?.trim()
       || provider.startsWith("bedrock") && environment.AWS_ACCESS_KEY_ID?.value && environment.AWS_SECRET_ACCESS_KEY?.value;
     fallback = configured ? "configured" : "unknown";
@@ -61,9 +70,51 @@ async function probe(root) {
   return fallback;
 }
 
+const hosts = {OPENAI_BASE_URL:"https://api.openai.com/v1",ANTHROPIC_BASE_URL:"https://api.anthropic.com",GOOGLE_GEMINI_BASE_URL:"https://generativelanguage.googleapis.com"};
+const notForAgents = /(^|[-_./:])(embed(ding)?s?|moderation|whisper|tts|transcribe|realtime|live|audio|image|nano-banana|lyria|sora|dall-e|search-api|search-preview)([-_./:]|$)/i;
+
+function failure(result) {
+  const error = String(result?.error ?? "");
+  if (result?.credentialRejected || /status 401\b|security token/i.test(error)) return "rejected";
+  if (/is not configured$|could not load credentials|region is missing/i.test(error)) return "signed-out";
+  return /status 403\b|not authorized/i.test(error) ? "forbidden" : "unavailable";
+}
+
+// Native discovery always asks the first-party hosts. Send each key where the
+// provider SDK sends it in a session, and never let it follow a redirect.
+function keepKeysWithTheirEndpoint() {
+  const send = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    for (const [name, host] of Object.entries(hosts)) {
+      const custom = process.env[name]?.trim().replace(/\/+$/, "");
+      if (custom && String(url).startsWith(host + "/")) url = custom + String(url).slice(host.length);
+    }
+    return send(url, {...init, redirect: "error"});
+  };
+}
+
+async function list(root) {
+  const config = await readConfig();
+  const load = path => import(pathToFileURL(join(root, "dist", "src", "tui", path)).href);
+  const {CliConfigStore, PROVIDER_LABELS} = await load("config.js");
+  const environment = CliConfigStore.memory({}, {}, {providerEnvironment: config.providers?.environment ?? {}}).providerEnvironment();
+  const keyed = ["anthropic", "openai", "google", "litellm", "bedrock"].filter(provider => environment[keys[provider]]?.value);
+  const providers = [...new Set([providerOf(config.profile?.model), ...(config.providers?.enabled ?? []), ...keyed])].filter(provider => PROVIDER_LABELS[provider]);
+  const {discoverProviderModels} = await load("provider/discovery.js");
+  keepKeysWithTheirEndpoint();
+  return Promise.all(providers.map(async provider => {
+    const result = await discoverProviderModels(provider, environment).catch(() => undefined);
+    return {
+      id: provider, name: PROVIDER_LABELS[provider],
+      failure: result?.available ? "" : failure(result),
+      models: (result?.models ?? []).filter(({id}) => !notForAgents.test(id)).map(({id, name}) => ({id: `${provider}/${id}`, label: name, provider})),
+    };
+  }));
+}
+
 try {
-  const status = await probe(await installedRoot(process.argv[1]));
-  process.stdout.write(JSON.stringify({status}));
+  const root = await installedRoot(process.argv[1]);
+  process.stdout.write(JSON.stringify(process.argv[2] === "models" ? await list(root) : {status: await probe(root)}));
 } catch {
   process.stdout.write(JSON.stringify({status:"unknown"}));
   process.exitCode = 1;
