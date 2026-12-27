@@ -559,14 +559,14 @@ it("does not offer steering for a message that must start a fresh session", () =
 });
 
 it("keeps local names for files without sender labels in the same queued turn", () => {
-	const local = ".ao/attachments/attachment-local.txt";
+	const local = ".ao/attachments/attachment-42.txt";
 	const sent = ".ao/attachments/attachment-sent.txt";
 	rememberAttachmentName(local, "local.txt");
 	rememberAttachmentName(sent, "stale.txt");
 	const heading = "Attached files (read these files in the workspace):";
 	render(<QueuedMessageDock messages={queuedMessages([`Check\n\n${heading}\n- ${local}\n\n${heading}\n- ${sent} (name "launch.txt")`])} canSteer onPromoteQueuedTurn={vi.fn()} />);
-	const row = screen.getByTestId("queued-message-queued-1");
-	expect(row).toHaveTextContent("local.txt");
-	expect(row).toHaveTextContent("launch.txt");
-	expect(row).not.toHaveTextContent("stale.txt");
+	const files = screen.getByTestId("queued-message-files");
+	expect(files).toHaveAttribute("title", "local.txt, launch.txt");
+	expect(files).toHaveTextContent("local.txt");
+	expect(files).toHaveTextContent("launch.txt");
 });
