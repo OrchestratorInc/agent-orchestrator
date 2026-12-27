@@ -82,7 +82,7 @@ func ReplaceStaleGateway(ctx context.Context, binary string, env map[string]stri
 	if runErr != nil {
 		reason = strings.TrimSpace(runErr.Error() + ": " + reason)
 	}
-	return errors.Errorf("hermes: the running Hermes gateway still uses the previous provider key and could not be stopped. "+
+	return errors.Errorf("hermes: the running Hermes gateway uses a different provider key than this session and could not be stopped. "+
 		"If Hermes turns are running, wait for them to finish, then try again (hermes gateway stop: %s)", reason)
 }
 
