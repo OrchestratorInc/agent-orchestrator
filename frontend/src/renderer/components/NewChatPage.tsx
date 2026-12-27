@@ -6,7 +6,7 @@ import { Cloud, Folder, FolderPlus, Monitor, Plus, Smartphone, StickyNote } from
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useRemoteHostWorkspacesQuery, useRemoteProjectQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { usePlaceLookup } from "../hooks/useLeaveMissingPlace";
@@ -333,7 +333,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	const listedWorkspaces = useWorkspaceQuery({ enabled: !hostId }).data;
 	// A remote host's projects live under its own cache key; the local list above
 	// says nothing about that machine's paths.
-	const { data: hostWorkspaces } = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId), subscribed: Boolean(hostId) });
+	const { data: hostWorkspaces, isPending: hostPending, isFetching: hostFetching } = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId), subscribed: Boolean(hostId) });
 	const workspaceRootPath = (hostId ? hostWorkspaces : listedWorkspaces)?.find((workspace) => workspace.id === projectId)?.path;
 	const caseInsensitiveFilePaths = !task.isCloudProject && (isWindowsWorkspacePath(workspaceRootPath) || (!hostId && isWindowsPlatform()));
 	const agentWorkspace = hostId ? undefined : listedWorkspaces?.find((workspace) => workspace.id === projectId && workspace.standaloneAgent);
@@ -345,12 +345,10 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			replace: true,
 		});
 	}, [agentWorkspace, navigate, pagePath, pendingLaunch, report]);
-	const restoredHost = hostId && onRestoredPlace(projectId) ? hostId : "";
-	const hostProject = useRemoteProjectQuery(restoredHost, projectId);
-	const projectMissing = projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID
-		&& (hostId ? hostProject.isFetched && !hostProject.isFetching && !hostProject.data
-			: listedWorkspaces !== undefined && !listedWorkspaces.some((workspace) => workspace.id === projectId));
-	const hostReading = restoredHost !== "" && (hostProject.isFetching || !hostProject.isFetched);
+	const projectUnlisted = projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID
+		&& !(hostId ? hostWorkspaces : listedWorkspaces)?.some((workspace) => workspace.id === projectId);
+	const hostReading = projectUnlisted && Boolean(hostId) && (hostPending || hostFetching);
+	const projectMissing = projectUnlisted && (hostId ? !hostReading : listedWorkspaces !== undefined);
 	const { pending: projectLookupPending, gaveUp: projectLookupGaveUp } = usePlaceLookup(projectMissing, projectId, hostId, hostReading);
 	useEffect(() => {
 		if (!(projectMissing || projectLookupGaveUp) || projectLookupPending || pendingLaunch || !onRestoredPlace(projectId)) return;
