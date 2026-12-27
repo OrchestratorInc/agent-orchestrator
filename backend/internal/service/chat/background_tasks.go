@@ -705,16 +705,23 @@ func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundT
 	s.mu.RUnlock()
 	for _, reviewer := range reviewers {
 		reviewer.mu.Lock()
-		turn, pending := reviewer.dispatchingTurnID, reviewer.pendingTurnID
+		turn, pending, sending := reviewer.dispatchingTurnID, reviewer.pendingTurnID, reviewer.sendingTurnID
 		providerActive := reviewer.providerCycle || reviewer.compactionPending
 		reviewer.mu.Unlock()
-		if turn == "" && pending == "" && !providerActive {
-			continue
-		}
 		if turn == "" && pending != "" {
 			if record, err := reviewer.store.TurnByProviderID(ctx, reviewer.conversation.ID, pending); err == nil {
 				turn = record.ID
 			}
+		} else if turn == "" && sending != "" {
+			record, err := reviewer.store.TurnByID(ctx, sending)
+			if err != nil {
+				providerActive = true
+			} else if !record.State.Terminal() {
+				turn = sending
+			}
+		}
+		if turn == "" && pending == "" && !providerActive {
+			continue
 		}
 		reading := readingFor(reviewer.sessionID)
 		if turn == "" {

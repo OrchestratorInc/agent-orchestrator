@@ -96,7 +96,7 @@ func checkWork(sessions []domain.Session, readings []chatsvc.BackgroundTaskSnaps
 }
 
 // ConfirmAgentShutdown rechecks the approved work after requests and background workers have drained.
-func (s *Server) ConfirmAgentShutdown(ctx context.Context) (stopAgents, retireSides bool) {
+func (s *Server) ConfirmAgentShutdown(ctx context.Context, requestsDrained bool) (stopAgents, retireSides bool) {
 	req := s.shutdown.Load()
 	if req == nil || !req.StopAgents {
 		return false, false
@@ -104,7 +104,7 @@ func (s *Server) ConfirmAgentShutdown(ctx context.Context) (stopAgents, retireSi
 	if req.ApprovedWork == nil {
 		return true, false
 	}
-	if s.checkQuit == nil {
+	if !requestsDrained || s.checkQuit == nil {
 		return false, false
 	}
 	current := s.checkQuit(ctx)

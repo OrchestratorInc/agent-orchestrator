@@ -40,7 +40,7 @@ func TestDesktopExitShutdownPolicy(t *testing.T) {
 			if tc.replacement && srv.reserveShutdown(shutdownRequest{StopAgents: true, AppRunID: "run-1"}) {
 				t.Fatal("late stop replaced a planned replacement")
 			}
-			if stop, retire := srv.ConfirmAgentShutdown(t.Context()); stop != tc.wantStop || retire {
+			if stop, retire := srv.ConfirmAgentShutdown(t.Context(), true); stop != tc.wantStop || retire {
 				t.Fatalf("stop agents = %v, retire sides = %v, want %v and false", stop, retire, tc.wantStop)
 			}
 			select {
@@ -260,30 +260,33 @@ func TestDesktopQuitOnlyStopsApprovedWork(t *testing.T) {
 	if !srv.reserveShutdown(shutdownRequest{StopAgents: true, AppRunID: "run", ApprovedWork: shown.WorkIDs}) {
 		t.Fatal("quit request rejected")
 	}
-	if stop, retire := srv.ConfirmAgentShutdown(ctx); !stop || !retire {
+	if stop, retire := srv.ConfirmAgentShutdown(ctx, true); !stop || !retire {
 		t.Fatal("approved work should stop")
 	}
+	if stop, retire := srv.ConfirmAgentShutdown(ctx, false); stop || retire {
+		t.Fatal("an unfinished request could still start work")
+	}
 	readings[0].Tasks[0].State = "completed"
-	if stop, retire := srv.ConfirmAgentShutdown(ctx); !stop || !retire {
+	if stop, retire := srv.ConfirmAgentShutdown(ctx, true); !stop || !retire {
 		t.Fatal("finishing the preview must not revoke approval for the checkout turn")
 	}
 	readings[0].Availability = "partial"
-	if stop, retire := srv.ConfirmAgentShutdown(ctx); srv.checkQuit(ctx).WorkIDs != nil || stop || retire {
+	if stop, retire := srv.ConfirmAgentShutdown(ctx, true); srv.checkQuit(ctx).WorkIDs != nil || stop || retire {
 		t.Fatal("partial readings cannot authorize stopping any agent")
 	}
 	readings[0].Availability = "ready"
 	readings[0].Tasks[0].State = "running"
 	sessions[0].Metadata.ConversationCheckpointTurnID = "second"
-	if stop, retire := srv.ConfirmAgentShutdown(ctx); stop || retire {
+	if stop, retire := srv.ConfirmAgentShutdown(ctx, true); stop || retire {
 		t.Fatal("the same session received a new coordination prompt")
 	}
 	sessions[0].Metadata.ConversationCheckpointTurnID = "first"
 	readings[0].Tasks[0].RunID = "2"
-	if stop, retire := srv.ConfirmAgentShutdown(ctx); stop || retire {
+	if stop, retire := srv.ConfirmAgentShutdown(ctx, true); stop || retire {
 		t.Fatal("the preview restarted after confirmation")
 	}
 	srv.reserveShutdown(shutdownRequest{StopAgents: true, AppRunID: "run"})
-	if stop, retire := srv.ConfirmAgentShutdown(ctx); stop || retire {
+	if stop, retire := srv.ConfirmAgentShutdown(ctx, true); stop || retire {
 		t.Fatal("late unchecked stop replaced the approved work list")
 	}
 }

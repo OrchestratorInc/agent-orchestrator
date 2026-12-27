@@ -2710,8 +2710,8 @@ function establishBrowserStreamLink(): void {
 }
 
 function establishSupervisorLink(): void {
-	const canConnect = () => !agentQuitCleanupPromise && !agentQuitCleanupComplete && !browserQuitRequested;
-	if (!canConnect()) return;
+	const canConnect = () => !agentQuitCleanupComplete && !browserQuitRequested;
+	if (agentQuitCleanupPromise || !canConnect()) return;
 	const rfp = runFilePath();
 	const addr =
 		process.platform === "win32"
