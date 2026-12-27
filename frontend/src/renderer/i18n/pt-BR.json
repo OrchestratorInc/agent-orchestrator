@@ -8165,6 +8165,7 @@
 	"settings.connectors.cloud.unsupported": "Este servidor não permite sincronizar conectores.",
 	"settings.connectors.cloud.otherDesktop": "Outro computador está sincronizando este espaço de trabalho.",
 	"settings.connectors.cloud.failed": "Não foi possível confirmar a sincronização. Confira a conexão e tente novamente.",
+	"settings.connectors.cloud.stopNotSaved": "O AO não conseguiu salvar o pedido de interrupção. Tente de novo antes de reiniciar o AO ou a sincronização poderá ser retomada.",
 	"settings.connectors.cloud.unavailable.local_address": "É preciso um endereço HTTPS público",
 	"settings.connectors.cloud.unavailable.project_scoped": "Fora da nuvem: limitado a um projeto local",
 	"settings.connectors.cloud.unavailable.signin_missing": "Fora da nuvem: faça login primeiro",

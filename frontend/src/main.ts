@@ -242,6 +242,7 @@ import { createCloudDesktopProxy, rendererOriginOf } from "./main/cloud-desktop-
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
+import { confirmCloudConnectorSync } from "./main/cloud-connector-confirm";
 import { registerCloudConnectorsIpc } from "./main/cloud-connectors";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
@@ -5474,6 +5475,23 @@ renewCloudConnectors = registerCloudConnectorsIpc(ipcMain, {
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getCredential: () => getCloudCredential(cloudDataDir()),
 	accountId: async () => (await readAuthStore(cloudDataDir())).session?.user.id,
+	confirmOptIn: async (scope) => {
+		const runFile = runFilePath();
+		const parent = BaseWindow.getAllWindows().find(win => win.isFocused());
+		if (!parent || !runFile) return false;
+		// The updater stores main's existing Developer mode mirror. It gates
+		// access to this prompt. Only native confirmation grants consent.
+		const enabled = async () => (await readUpdateSettings(path.dirname(runFile))).macDifferentialUpdates === true;
+		if (!await enabled()) return false;
+		const response = await cloudCpProxy.request({ baseUrl: scope.baseUrl, path: "/api/cloud/v1/me", method: "GET", account: scope.userId });
+		if (response.status !== 200) return false;
+		const me = JSON.parse(response.body) as { organizations?: Array<{ id: string; displayName: string }> };
+		const org = me.organizations?.find(item => item.id === scope.orgId);
+		const session = (await readAuthStore(cloudDataDir())).session;
+		if (!org || !session || session.user.id !== scope.userId || parent.isDestroyed() || !parent.isFocused()) return false;
+		const confirmed = await confirmCloudConnectorSync(parent, cachedUiLocale, scope, session.user.email, org.displayName);
+		return confirmed && await enabled();
+	},
 	stateFile: path.join(desktopDataDir, "cloud-chat-connectors.json"),
 	trustedSender: (sender) => {
 		const contents = sender as WebContents;

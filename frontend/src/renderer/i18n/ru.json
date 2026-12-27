@@ -8436,6 +8436,7 @@
 	"settings.connectors.cloud.unsupported": "Сервер не поддерживает синхронизацию коннекторов.",
 	"settings.connectors.cloud.otherDesktop": "Это рабочее пространство синхронизируется с другого компьютера.",
 	"settings.connectors.cloud.failed": "Не удалось подтвердить синхронизацию. Проверьте подключение и повторите попытку.",
+	"settings.connectors.cloud.stopNotSaved": "AO не удалось сохранить запрос на остановку. Повторите попытку до перезапуска AO, иначе синхронизация может возобновиться.",
 	"settings.connectors.cloud.unavailable.local_address": "Нужен публичный адрес HTTPS",
 	"settings.connectors.cloud.unavailable.project_scoped": "Не в облаке: ограничен одним локальным проектом",
 	"settings.connectors.cloud.unavailable.signin_missing": "Не в облаке: сначала войдите",

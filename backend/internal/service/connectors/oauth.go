@@ -419,6 +419,10 @@ func (s *Service) saveToken(started *record, cfg *oauth2.Config, token *oauth2.T
 func (s *Service) tokenSource(id string) *savingSource {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.tokenSourceLocked(id)
+}
+
+func (s *Service) tokenSourceLocked(id string) *savingSource {
 	if source, ok := s.sources[id]; ok {
 		return source
 	}

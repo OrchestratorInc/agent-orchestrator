@@ -143,6 +143,7 @@ export function useCloudConnectors() {
 		workspace: org?.displayName,
 		ready: enabled && query.data != null && !query.isError && sending.isSuccess,
 		unsupported: query.data === null,
+		stopNotSaved: sending.data?.stopNotSaved,
 		failed: query.isError || sending.isError || (change.isError && !recovered) || sending.data?.failed,
 		revoked: (!on || superseded) && query.data?.saved === false && !!query.data.updatedAt,
 		otherDesktop: !removalPending && (!on || superseded) && remoteLease,

@@ -7866,6 +7866,7 @@
 	"settings.connectors.cloud.unsupported": "Bu sunucu bağlayıcı eşitlemeyi desteklemiyor.",
 	"settings.connectors.cloud.otherDesktop": "Başka bir bilgisayar bu çalışma alanını eşitliyor.",
 	"settings.connectors.cloud.failed": "Eşitleme doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin.",
+	"settings.connectors.cloud.stopNotSaved": "AO durdurma isteğini kaydedemedi. AO’yu yeniden başlatmadan önce tekrar deneyin, aksi takdirde eşitleme devam edebilir.",
 	"settings.connectors.cloud.unavailable.local_address": "Herkese açık HTTPS adresi gerekir",
 	"settings.connectors.cloud.unavailable.project_scoped": "Bulutta yok: tek bir yerel projeyle sınırlı",
 	"settings.connectors.cloud.unavailable.signin_missing": "Bulutta yok: önce oturum aç",

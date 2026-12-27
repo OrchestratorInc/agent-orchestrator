@@ -7886,6 +7886,7 @@
 	"settings.connectors.cloud.unsupported": "Dieser Server unterstützt keine Konnektorsynchronisierung.",
 	"settings.connectors.cloud.otherDesktop": "Ein anderer Computer synchronisiert diesen Arbeitsbereich.",
 	"settings.connectors.cloud.failed": "Synchronisierung nicht bestätigt. Prüfe deine Verbindung und versuche es erneut.",
+	"settings.connectors.cloud.stopNotSaved": "AO konnte den Stopp nicht speichern. Versuche es vor dem Neustart von AO erneut, sonst kann die Synchronisierung wieder beginnen.",
 	"settings.connectors.cloud.unavailable.local_address": "Öffentliche HTTPS-Adresse erforderlich",
 	"settings.connectors.cloud.unavailable.project_scoped": "Nicht in der Cloud: auf ein lokales Projekt beschränkt",
 	"settings.connectors.cloud.unavailable.signin_missing": "Nicht in der Cloud: zuerst anmelden",

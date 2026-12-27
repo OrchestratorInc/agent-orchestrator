@@ -74,7 +74,7 @@ func (s *Service) CloudExport(ctx context.Context, renew bool) ([]CloudConnector
 			continue
 		}
 		if rec.Transport == TransportHTTP && rec.Auth == AuthOAuth {
-			token, source, err := s.cloudToken(renewCtx, rec.ID, renew)
+			token, source, err := s.cloudToken(renewCtx, *rec, renew)
 			if err != nil || token == nil || token.AccessToken == "" || !token.Valid() {
 				one.URL, one.Headers = "", nil
 				if rec.OAuth != nil && !rec.OAuth.Expiry.IsZero() && !rec.OAuth.Expiry.After(s.now()) {
@@ -164,8 +164,18 @@ func cloudAddress(addr netip.Addr) bool {
 		!netip.MustParsePrefix("198.18.0.0/15").Contains(addr)
 }
 
-func (s *Service) cloudToken(ctx context.Context, id string, renew bool) (*oauth2.Token, *savingSource, error) {
-	source := s.tokenSource(id)
+func (s *Service) cloudToken(ctx context.Context, rec record, renew bool) (*oauth2.Token, *savingSource, error) {
+	// DNS resolution can outlive an edit. Select the source under the same
+	// lock as the eligibility check, before any provider request.
+	s.mu.Lock()
+	i := s.index(rec.ID)
+	if i < 0 || !s.records[i].Enabled || !sameTarget(rec, s.records[i]) || s.records[i].OAuth != rec.OAuth ||
+		!s.records[i].UpdatedAt.Equal(rec.UpdatedAt) || s.records[i].ProjectID != "" || len(s.records[i].ProjectIDs)+len(s.records[i].ExcludedProjectIDs) != 0 {
+		s.mu.Unlock()
+		return nil, nil, nil
+	}
+	source := s.tokenSourceLocked(rec.ID)
+	s.mu.Unlock()
 	if source == nil {
 		return nil, nil, nil
 	}

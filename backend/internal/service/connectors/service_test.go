@@ -426,6 +426,31 @@ func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
 	}
 }
 
+func TestCloudExportDoesNotRenewAConnectorDisabledDuringLookup(t *testing.T) {
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	created, err := svc.Create(t.Context(), httpInput("docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer tokens.Close()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "fixture", RefreshToken: "r", Expiry: time.Now().Add(time.Minute)}
+	svc.lookupIP = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		svc.mu.Lock()
+		svc.records[svc.index(created.ID)].Enabled = false
+		svc.mu.Unlock()
+		return syntheticLookup(ctx, network, host)
+	}
+	got, err := svc.CloudExport(t.Context(), true)
+	if err != nil || len(got) != 1 || got[0].URL != "" || got[0].Headers != nil || requests.Load() != 0 {
+		t.Fatalf("disabled connector had %d refresh attempts, error %v", requests.Load(), err)
+	}
+}
+
 func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *testing.T) {
 	ctx := context.Background()
 	var refused atomic.Bool
@@ -454,7 +479,7 @@ func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *test
 	}
 	expired, cancel := context.WithCancel(ctx)
 	cancel()
-	fallback, _, err := svc.cloudToken(expired, created.ID, true)
+	fallback, _, err := svc.cloudToken(expired, svc.records[0], true)
 	if err != nil || fallback == nil || fallback.AccessToken != "old" {
 		t.Fatalf("refresh deadline lost the valid token: %v", err)
 	}

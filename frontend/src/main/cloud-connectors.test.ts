@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { createCipheriv, createHmac, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => "/tmp" }, ipcMain: {} }));
 
+import { connectorLeaseExpired } from "../shared/cloud-connector-lease";
 import { createCloudConnectors, registerCloudConnectorsIpc } from "./cloud-connectors";
 
 const ORG = "11111111-1111-4111-8111-111111111111";
@@ -49,6 +50,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 		accountId: async () => user,
 		stateFile,
 		trustedSender: () => true,
+		confirmOptIn: vi.fn(async () => true),
 		fetch: fetchImpl as unknown as typeof fetch,
 	};
 	const connectors = options.restart
@@ -60,6 +62,7 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 		calls,
 		stateFile,
 		getCredential: deps.getCredential,
+		confirmOptIn: deps.confirmOptIn,
 		change: (next: unknown[]) => { current = next; },
 		setDaemonReady: (ready: boolean) => { daemonReady = ready; },
 		signInAs: (next: string) => { user = next; },
@@ -72,6 +75,42 @@ function setup(options: { server?: Map<string, string>; stateFile?: string; expo
 }
 
 describe("cloud connectors", () => {
+	it("never infers expiry from a malformed upload timestamp", () => {
+		for (const time of [0, "0", "yesterday", null, ["2020-01-01"], "2022-02-31T12:00:00Z"]) {
+			expect(connectorLeaseExpired(time as string, new Date().toUTCString())).toBe(false);
+		}
+	});
+
+	it("requires an independent desktop confirmation for opt-in only", async () => {
+		const { connectors, confirmOptIn, calls } = setup();
+		confirmOptIn.mockResolvedValueOnce(false);
+		await connectors.sync(scope);
+		expect(confirmOptIn).toHaveBeenCalledWith(scope);
+		expect((await connectors.status(scope)).sending).toBe(false);
+		expect(await connectors.resync()).toBe(false);
+		expect(calls).toEqual([]);
+		await connectors.sync(scope);
+		await connectors.resync();
+		await connectors.stop(scope);
+		expect(confirmOptIn).toHaveBeenCalledTimes(2);
+		expect(calls.map(call => call.method)).toEqual(["PUT", "PUT", "DELETE"]);
+	});
+
+	it("blocks renewal after a stop cannot be saved and shows that it needs a retry", async () => {
+		const { stateFile, connectors, calls } = setup();
+		await connectors.sync(scope);
+		const temp = `${stateFile}.${process.pid}.tmp`;
+		mkdirSync(temp);
+		await expect(connectors.stop(scope)).rejects.toThrow();
+		rmdirSync(temp);
+		await connectors.resync();
+		expect(calls.map(call => call.method)).toEqual(["PUT"]);
+		expect(await connectors.status(scope)).toMatchObject({ stopNotSaved: true });
+		await connectors.stop(scope);
+		expect(await connectors.resync()).toBe(false);
+		expect(calls.map(call => call.method)).toEqual(["PUT", "DELETE"]);
+	});
+
 	it("sends the daemon's export to the org and renews the lease and clears disconnected connectors", async () => {
 		const { connectors, calls, change } = setup();
 		expect(await connectors.status(scope)).toMatchObject({ sending: false, removalPending: false });
@@ -314,7 +353,7 @@ describe("cloud connectors", () => {
 		const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 		registerCloudConnectorsIpc({ handle: (channel, handler) => handlers.set(channel, handler) }, {
 			desktopToken: "fixture", daemonUrl: () => null, controlPlaneUrl: async () => null, getCredential: async () => null, accountId: async () => undefined,
-			stateFile: path.join(tmpdir(), "unused.json"), trustedSender: () => false,
+			stateFile: path.join(tmpdir(), "unused.json"), trustedSender: () => false, confirmOptIn: async () => false,
 		}, { setInterval: (() => ({})) as unknown as typeof setInterval });
 		expect(() => handlers.get("cloudConnectors:sync")?.({ sender: {}, senderFrame: { parent: null } }, ORG)).toThrow(/app window/);
 	});

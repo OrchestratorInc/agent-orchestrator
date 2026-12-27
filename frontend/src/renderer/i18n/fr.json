@@ -8165,6 +8165,7 @@
 	"settings.connectors.cloud.unsupported": "Ce serveur ne prend pas en charge la synchronisation des connecteurs.",
 	"settings.connectors.cloud.otherDesktop": "Un autre ordinateur synchronise cet espace de travail.",
 	"settings.connectors.cloud.failed": "Synchronisation non confirmée. Vérifiez la connexion et réessayez.",
+	"settings.connectors.cloud.stopNotSaved": "AO n’a pas pu enregistrer votre demande d’arrêt. Réessayez avant de redémarrer AO, sinon la synchronisation risque de reprendre.",
 	"settings.connectors.cloud.unavailable.local_address": "Adresse HTTPS publique requise",
 	"settings.connectors.cloud.unavailable.project_scoped": "Pas dans le Cloud : limité à un projet local",
 	"settings.connectors.cloud.unavailable.signin_missing": "Pas dans le Cloud : connectez-vous d'abord",

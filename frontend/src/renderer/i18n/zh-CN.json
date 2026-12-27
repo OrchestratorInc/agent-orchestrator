@@ -7868,6 +7868,7 @@
 	"settings.connectors.cloud.unsupported": "此服务器不支持同步连接器。",
 	"settings.connectors.cloud.otherDesktop": "另一台电脑正在同步此工作区。",
 	"settings.connectors.cloud.failed": "无法确认同步。请检查连接并重试。",
+	"settings.connectors.cloud.stopNotSaved": "AO 无法保存停止请求。请在重启 AO 前重试，否则同步可能会恢复。",
 	"settings.connectors.cloud.unavailable.local_address": "需要公开的 HTTPS 地址",
 	"settings.connectors.cloud.unavailable.project_scoped": "云端不可用:仅限一个本地项目",
 	"settings.connectors.cloud.unavailable.signin_missing": "云端不可用:请先登录",

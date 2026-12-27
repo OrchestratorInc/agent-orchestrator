@@ -292,7 +292,7 @@ function CloudSyncSection({ cloud, stopOnly = false }: { cloud: ReturnType<typeo
 							onCheckedChange={(on) => cloud.change.mutate(on)}
 						/>
 					</SettingsRow>
-					{cloud.failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t("settings.connectors.cloud.failed")}</div> : null}
+					{cloud.failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t(cloud.stopNotSaved ? "settings.connectors.cloud.stopNotSaved" : "settings.connectors.cloud.failed")}</div> : null}
 					{cloud.otherDesktop || cloud.unsupported || cloud.revoked || (!cloud.ready && !cloud.failed) ? (
 						<div className="settings-row-bar text-caption text-settings-muted" role="status">
 							{t(cloud.otherDesktop ? "settings.connectors.cloud.otherDesktop" : cloud.unsupported ? "settings.connectors.cloud.unsupported" : cloud.revoked ? "settings.connectors.cloud.unavailable.revoked" : "common.loading")}
@@ -324,7 +324,7 @@ function CloudSyncSection({ cloud, stopOnly = false }: { cloud: ReturnType<typeo
 								onCheckedChange={() => cloud.stopOther.mutate(workspace.orgId)}
 							/>
 						</SettingsRow>
-						{failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t("settings.connectors.cloud.failed")}</div> : null}
+						{failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t(workspace.stopNotSaved ? "settings.connectors.cloud.stopNotSaved" : "settings.connectors.cloud.failed")}</div> : null}
 					</div>
 				);
 			})}
