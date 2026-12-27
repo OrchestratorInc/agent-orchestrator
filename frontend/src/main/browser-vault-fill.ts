@@ -334,7 +334,7 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       await target.cdp.sendCommand("Input.insertText", { text: secret });
     } finally {
       // Again: typing can replace the document, and a code's expiry starts once it is typed.
-      markFilled();
+      if (filledDocuments.has(target.sessionId)) markFilled();
     }
     if (!(await evaluate<boolean>(target.cdp, frame.id, afterInsert(token)))) {
       throw new FillRefused("Focus moved while the secret went in; that field was cleared", "focus moved");

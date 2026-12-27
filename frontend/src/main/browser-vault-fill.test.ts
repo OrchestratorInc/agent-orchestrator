@@ -437,6 +437,19 @@ describe("credential filler", () => {
     }
   });
 
+  it("does not protect a new browser because of a fill its closed one was still typing", async () => {
+    const filler = createCredentialFiller({ store });
+    const page = target([{ id: "top", url: `${ORIGIN}/login`, focused: { tag: "INPUT", type: "password" } }]);
+    const cdp: CdpLike = {
+      async sendCommand(method, params) {
+        if (method === "Input.insertText") filler.forget("s1");
+        return page.cdp.sendCommand(method, params);
+      },
+    };
+    await filler.fillSecret({ ...page, cdp, documentKey: () => "tab1:0" }, { itemId, field: "password" });
+    expect(filler.selectorProbeBlocked("s1", "tab1:0", { selector: "input[value]" })).toBeUndefined();
+  });
+
   it("login refuses a 2FA page when the saved login has no 2FA key, before asking", async () => {
     const noSeed = (await store.save({ origins: [ORIGIN], username: "bob", password: "pw-bob-1234", allowedProjects: ["proj"] })).id;
     const filler = createCredentialFiller({ store });
