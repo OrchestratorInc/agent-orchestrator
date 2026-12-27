@@ -1657,9 +1657,12 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	return cmd, true, nil
 }
 
+// markedSessions spares rereading every session's stored policy on each activity check.
+var markedSessions sync.Map
+
 const markedSessionQuery = `SELECT s.id FROM sessions s
 JOIN state_meta m ON m.key = 'gateway.local_policy.v1:' || s.id
-WHERE s.started_at >= ? AND json_extract(json_extract(m.value, '$.policy.client_env_json'), '$.` + launchMarkerEnv + `') = ?
+WHERE json_extract(json_extract(m.value, '$.policy.client_env_json'), '$.` + launchMarkerEnv + `') = ?
 ORDER BY s.started_at LIMIT 1`
 
 // titledSessionID reads the native conversation AO titled for a session.
@@ -1678,12 +1681,13 @@ func (*Plugin) titledSessionID(ctx context.Context, data, id, title string) (str
 	var nativeID string
 	err = db.QueryRowContext(ctx, "SELECT id FROM sessions WHERE title=? ORDER BY started_at LIMIT 1", title).Scan(&nativeID)
 	if errors.Is(err, sql.ErrNoRows) {
-		// The title is written right before launch, which spares reading older sessions' large policies.
-		if st, statErr := os.Stat(filepath.Join(sessionDir(data, id), "native-title")); statErr == nil {
-			launchedAt := float64(st.ModTime().UnixMilli()) / 1000
-			if db.QueryRowContext(ctx, markedSessionQuery, launchedAt, title).Scan(&nativeID) == nil {
-				return nativeID, nil
-			}
+		known, _ := markedSessions.Load(title)
+		if nativeID, _ = known.(string); nativeID != "" {
+			return nativeID, nil
+		}
+		if db.QueryRowContext(ctx, markedSessionQuery, title).Scan(&nativeID) == nil {
+			markedSessions.Store(title, nativeID)
+			return nativeID, nil
 		}
 		return "", errors.Errorf("hermes: native conversation %q not found; it may have been renamed or deleted in Hermes", title)
 	}

@@ -90,7 +90,7 @@ func TestGatewayHermesLaunchWithModelIsUntitledAndRestorable(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	if _, err := db.Exec(`CREATE TABLE sessions(id TEXT PRIMARY KEY, title TEXT, started_at REAL);
 CREATE TABLE state_meta(key TEXT PRIMARY KEY, value TEXT);
-INSERT INTO sessions VALUES('other', 'Same folder', 32503680000), ('mine', 'Auto title', 32503680001), ('later', NULL, 32503680002);
+INSERT INTO sessions VALUES('other', 'Same folder', 1), ('mine', 'Auto title', 2), ('later', NULL, 3);
 INSERT INTO state_meta VALUES
 ('gateway.local_policy.v1:other', json_object('policy', json_object('client_env_json', json_object('PATH', '/bin')))),
 ('gateway.local_policy.v1:mine', json_object('policy', json_object('client_env_json', json_object('NODE_AO_HERMES_LAUNCH', ?1)))),
