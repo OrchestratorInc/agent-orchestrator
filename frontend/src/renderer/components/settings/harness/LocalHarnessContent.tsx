@@ -157,6 +157,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const authChecksInFlight = useRef(new Map<AgentId, Promise<AgentAuthProbeResult | undefined>>());
 	const [pendingAgentIds, setPendingAgentIds] = useState<Set<AgentId>>(new Set());
 	const focusHandledRef = useRef(false);
+	const autoLoginHandledRef = useRef(false);
+	const dismissShortcut = () => {
+		if (!startLogin) return;
+		autoLoginHandledRef.current = true;
+		focusHandledRef.current = true;
+	};
 	const focusDiagnosticsRef = useRef(false);
 	// The failure a notice shortcut reported, kept for the update diagnostics until
 	// a later attempt supersedes it: one started here, or a new job in the shared query.
@@ -181,6 +187,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		modelsRefreshPending.current = agentId;
 	};
 	const closeDetail = () => {
+		dismissShortcut();
 		closeUILogin();
 		selectedAgentRef.current = null;
 		setSelectedAgentId(null);
@@ -406,7 +413,6 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// A "Log in" shortcut elsewhere (the task composer's model error) lands here
 	// and starts the same login flow the row's own button would, exactly once.
 	const startAuthRef = useRef<(agentId: AgentId) => Promise<boolean>>(async () => false);
-	const autoLoginHandledRef = useRef(false);
 	useEffect(() => {
 		if (!startLogin || autoLoginHandledRef.current || !targetAgentId) return;
 		if (agents.isPending || !authPlans.isSuccess) return;
@@ -650,9 +656,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const checks = authChecksInFlight.current;
 		const existing = checks.get(agentId);
 		setCheckingAuth((current) => current.includes(agentId) ? current : [...current, agentId]);
-		const current = () => checks.get(agentId) === probe && (purpose !== "login" || mountedRef.current);
+		const before = queryClient.getQueryState(readinessKey);
+		const current = () => checks.get(agentId) === probe;
 		const failed = (error: unknown) => {
-			if (!current()) return;
+			if (!current() || !mountedRef.current) return;
 			const reason = error instanceof AgentCheckError ? error.message : "Authentication verification request could not complete. Check the selected host connection and try again.";
 			setAuthCheckErrors((current) => ({ ...current, [agentId]: `${new Date().toISOString()} · ${reason}` }));
 			return undefined;
@@ -667,16 +674,18 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			void invalidateAgentModelCatalogs(queryClient, agentId, hostId);
 			const readiness = await ensureAgentReadiness([agentId], "display", hostId);
 			if (!current()) return undefined;
-			cacheAgentReadiness(queryClient, readiness, hostId);
-			setAuthCheckErrors((current) => ({ ...current, [agentId]: undefined }));
+			if (purpose !== "login" || before === queryClient.getQueryState(readinessKey)) {
+				cacheAgentReadiness(queryClient, readiness, hostId);
+			}
+			if (mountedRef.current) setAuthCheckErrors((current) => ({ ...current, [agentId]: undefined }));
 			return result;
 		}).catch(failed).finally(() => {
 			if (checks.get(agentId) !== probe) return;
 			checks.delete(agentId);
-			setCheckingAuth((current) => current.filter((id) => id !== agentId));
+			if (mountedRef.current) setCheckingAuth((current) => current.filter((id) => id !== agentId));
 		});
 		return purpose === "login" ? probe : display;
-	}, [hostId, queryClient]);
+	}, [hostId, queryClient, readinessKey]);
 
 	checkAuthRef.current = checkAuth;
 
@@ -1122,11 +1131,20 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 					};
 				}}
 				selectedAgentId={selectedAgentId}
-				onOpen={openDetail}
+				onOpen={(agentId) => {
+					if (agentId !== targetAgentId) dismissShortcut();
+					openDetail(agentId);
+				}}
 				onBack={closeDetail}
 				tabs={detailTabs}
 				tab={detailTab}
-				onTabChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value); }}
+				onTabChange={(value) => {
+					if (value !== "account") {
+						dismissShortcut();
+						closeUILogin();
+					}
+					setDetailTab(value);
+				}}
 			/>
 
 			<ConfirmDialog

@@ -1320,6 +1320,7 @@ describe("HarnessSettingsSection", () => {
 		const initial = catalogWithInstalled("codex");
 		const agent = initial.agents.find((item) => item.id === "codex")!;
 		agent.authentication.state = savedDefault ? "authorized" : "unauthorized";
+		agent.effectiveReadiness = savedDefault ? "ready" : "not_ready";
 		if (savedDefault) Object.assign(agent.authentication, { diagnostics: [{ code: "saved_default_account", method: "provider_validation" }] });
 		const display = Promise.withResolvers<void>();
 		const probe = Promise.withResolvers<void>();
@@ -1359,12 +1360,12 @@ describe("HarnessSettingsSection", () => {
 		});
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		client.setQueryDefaults(agentAccountsQueryKey, { staleTime: 10_000 });
-		renderSection("codex", undefined, undefined, client);
+		const { unmount } = renderSection("codex", undefined, undefined, client);
 		await userEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
 		await userEvent.click(await screen.findByRole("button", { name: "ChatGPT in browser" }));
 		await waitFor(() => expect([...reads].sort()).toEqual(["accounts", "probe"]));
 		const panel = () => screen.queryByRole("region", { name: "Sign in to Codex" });
-		return { client, panel, display, probe, accounts, fresh, manual, device };
+		return { client, panel, display, probe, accounts, fresh, manual, device, unmount };
 	}
 
 	it.each([
@@ -1382,6 +1383,21 @@ describe("HarnessSettingsSection", () => {
 		expect(screen.queryByText("Signed out")).toBeNull();
 		await act(async () => display.resolve());
 		await waitFor(() => expect(client.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.find((item) => item.id === "codex")?.authentication.state).toBe("authorized"));
+	});
+
+	it.each([false, true])("updates a waiting selector after Settings closes unless readiness was superseded (%s)", async (superseded) => {
+		const { client, panel, display, probe, accounts, unmount } = await beginCliLogin();
+		render(<QueryClientProvider client={client}><ReadinessSelector agentId="codex" /></QueryClientProvider>);
+		await act(async () => { probe.resolve(); accounts.resolve(); });
+		await waitFor(() => expect(panel()).toBeNull());
+		unmount();
+		if (superseded) {
+			client.setQueryData(agentReadinessQueryKey, { agents: [agentReadiness("codex", "Codex", { authentication: "unauthorized" })] });
+		}
+		await act(async () => display.resolve());
+		await waitFor(() => expect(screen.getByTestId("originating-selector")).toHaveTextContent(superseded ? "not_ready" : /^ready$/));
+		const row = client.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.find((item) => item.id === "codex");
+		expect(row?.authentication.state).toBe(superseded ? "unauthorized" : "authorized");
 	});
 
 	it("confirms the device row while the saved default's probe is delayed", async () => {
@@ -2599,6 +2615,20 @@ describe("HarnessSettingsSection", () => {
 		if (startLogin) expect(await screen.findByTestId("inline-terminal-body")).toBeVisible();
 		else expect(await screen.findByRole("button", { name: "Login" })).toBeEnabled();
 		expect(calls.auth).toBe(startLogin ? 1 : 0);
+	});
+
+	it("drops a pending shortcut when discovery is retried from another harness", async () => {
+		const calls = mockClaudeLogin({ beforePlans: vi.fn().mockRejectedValueOnce(new Error("Offline")) });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection focusAgentId="claude-code" startLogin />
+		</TooltipProvider></QueryClientProvider>);
+		await screen.findByRole("alert");
+		await screen.findByRole("button", { name: "All harnesses" });
+		await findAgentRow("codex");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+		expect(calls.auth).toBe(0);
 	});
 
 	it.each([
