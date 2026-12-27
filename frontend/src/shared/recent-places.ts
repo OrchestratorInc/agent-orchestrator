@@ -14,7 +14,7 @@ const ID = "[^/?#\\s]{1,200}";
 const PLACE_PATH = new RegExp(
 	`^/(?:|new|artifacts|automations|profile|sessions|threads|usage|sessions/${ID}|orchestrators/${ID}|projects/${ID}(?:/sessions/${ID})?|host/${ID}/(?:session/${ID}|project/${ID}(?:/session/${ID})?))$`,
 );
-const PLACE_PARAM = /^(?:project|host|panel|cloud|view|scope)=[\w.~:@%+"-]{1,200}$/;
+const PLACE_PARAM = /^(?:project|host|panel|cloud|view|scope|report)=[\w.~:@%+"-]{1,200}$/;
 
 function placeHref(value: unknown): string | null {
 	if (typeof value !== "string") return null;

@@ -639,7 +639,7 @@ function ShellLayout() {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const { status: accountStatus, session: cloudAccount } = useCloudSession();
 	useEffect(() => {
-		if ((!remoteHostsEnabled || accountStatus === "unauthenticated") && routeParams.hostId && !leaveMissingPlace(routeParams.hostId, true)) void navigate({ to: "/", replace: true, state: { scopeReset: true } });
+		if ((!remoteHostsEnabled || accountStatus === "unauthenticated") && routeParams.hostId && !leaveMissingPlace(routeParams.hostId)) void navigate({ to: "/", replace: true, state: { scopeReset: true } });
 	}, [accountStatus, navigate, remoteHostsEnabled, routeParams.hostId, routeParams.projectId, routeParams.sessionId]);
 	useCloudAccountSwitchReset({
 		userId: cloudAccount?.user.id ?? null,

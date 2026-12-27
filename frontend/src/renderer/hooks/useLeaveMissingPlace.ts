@@ -39,10 +39,9 @@ export function useLeaveMissingPlace(missing: boolean, id: string, hostId?: stri
 	const place = useSyncExternalStore(subscribeToPlace, () => placeOf(id));
 	const [left, setLeft] = useState<string>();
 	const leave = gaveUp || (missing && !pending);
-	const keep = gaveUp || Boolean(hostId);
 	useLayoutEffect(() => {
 		if (!leave || place === "elsewhere") return;
-		setLeft(leaveMissingPlace(id, keep) ? id : undefined);
-	}, [id, keep, leave, place, scope]);
+		setLeft(leaveMissingPlace(id) ? id : undefined);
+	}, [id, leave, place, scope]);
 	return missing && (place === "restored" || (place === "elsewhere" && left === id));
 }

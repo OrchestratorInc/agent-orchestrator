@@ -12,7 +12,7 @@ let current = 0;
 let restored = new Set<number>();
 let heading: -1 | 1 = -1;
 let cameFrom: number | undefined;
-let leaving: { id: string; keep: boolean } | undefined;
+let leaving: string | undefined;
 let skipped = new Set<number>();
 let lastSaved = "";
 let tracked: RouterHistory | undefined;
@@ -147,7 +147,7 @@ export function trackRecentPlaces(history: RouterHistory): () => void {
 		current = next;
 		save();
 		// The next place can be the same missing page under another address, which mounts nothing new to notice it.
-		if (left && onRestoredPlace(left.id) && subjectOf(from) === subjectOf(location.href)) queueMicrotask(() => leaveMissingPlace(left.id, left.keep));
+		if (left && onRestoredPlace(left) && subjectOf(from) === subjectOf(location.href)) queueMicrotask(() => leaveMissingPlace(left));
 		for (const listener of placeListeners) listener();
 	});
 	const stopPanel = useUiStore.subscribe((now, before) => {
@@ -190,9 +190,9 @@ export function placeOf(id: string): "restored" | "opened" | "elsewhere" {
 /**
  * Steps off a restored page that cannot be shown: on in the same direction, else back to where the person was,
  * else to the nearest page the other way, else Home. A page already stepped off on this trip is not tried again.
- * `keep` leaves it in the list, for a page that may only be out of reach for now.
+ * It stays in the list, since it may only be out of reach for now.
  */
-export function leaveMissingPlace(id: string, keep = false): boolean {
+export function leaveMissingPlace(id: string): boolean {
 	if (!tracked || !onRestoredPlace(id)) return false;
 	if (leaving) return true;
 	skipped.add(current);
@@ -201,12 +201,11 @@ export function leaveMissingPlace(id: string, keep = false): boolean {
 	const ahead = untried.find((place) => place.at > current)?.at;
 	const target = (heading < 0 ? behind : ahead) ?? untried.find((place) => place.at === cameFrom)?.at ?? behind ?? ahead;
 	if (target === undefined) {
-		if (keep) tracked.push("/");
-		else tracked.replace("/");
+		tracked.push("/");
 		return true;
 	}
 	heading = target < current ? -1 : 1;
-	leaving = { id, keep };
+	leaving = id;
 	tracked.go(target - current);
 	return true;
 }

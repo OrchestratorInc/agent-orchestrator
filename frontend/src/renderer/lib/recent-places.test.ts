@@ -86,7 +86,7 @@ it("saves a short list of ids, never other text, and ignores a damaged file", as
 	expect(readRecentPlaces(dir)?.places).toHaveLength(30);
 
 	await relaunch();
-	expect(history.location.href).toBe("/new?project=shop");
+	expect(history.location.href).toBe("/new?project=shop&report=true");
 	expect(onRestoredPlace("shop")).toBe(true);
 	history.replace("/new?project=other");
 	expect(onRestoredPlace("other")).toBe(false);
@@ -139,7 +139,7 @@ it("skips the same missing page under several addresses, and keeps an unreachabl
 
 	writeRecentPlaces(dir, { at: 0, places: [{ at: 0, href: REMOTE }] });
 	await relaunch();
-	expect(leaveMissingPlace("three", true)).toBe(true);
+	expect(leaveMissingPlace("three")).toBe(true);
 	expect(history.location.href).toBe("/");
 	expect(readRecentPlaces(dir)?.places.map((place) => place.href)).toEqual([REMOTE, "/"]);
 });
@@ -148,7 +148,7 @@ it("goes to the nearest page ahead before Home, keeping the list", async () => {
 	writeRecentPlaces(dir, { at: 1, places: [REMOTE, "/sessions/gone", "/projects/gone", TWO].map((href, at) => ({ at, href })) });
 	await relaunch();
 	expect(await travel(() => leaveMissingPlace("gone"))).toBe(REMOTE);
-	expect(await travel(() => leaveMissingPlace("three", true))).toBe("/projects/gone");
+	expect(await travel(() => leaveMissingPlace("three"))).toBe("/projects/gone");
 	expect(await travel(() => leaveMissingPlace("gone"))).toBe(TWO);
 	expect(readRecentPlaces(dir)?.places).toHaveLength(4);
 });

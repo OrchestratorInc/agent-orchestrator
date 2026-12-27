@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { usePlaceLookup } from "../hooks/useLeaveMissingPlace";
@@ -330,7 +331,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// lists know it, the page moves to where one starts, another agent beside the
 	// person's own and the Scratchpad beside one shared with them. A report page
 	// already goes back to Scratchpad by itself (below), keeping its report flag.
-	const listedWorkspaces = useWorkspaceQuery({ enabled: !hostId }).data;
+	const { data: listedWorkspaces, cloudError } = useWorkspaceQuery({ enabled: !hostId });
 	// A remote host's projects live under its own cache key; the local list above
 	// says nothing about that machine's paths.
 	const { data: hostWorkspaces, isSuccess: hostListed, isFetching: hostFetching } = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId), subscribed: Boolean(hostId) });
@@ -347,7 +348,9 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	}, [agentWorkspace, navigate, pagePath, pendingLaunch, report]);
 	const projectUnlisted = projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID
 		&& !(hostId ? hostWorkspaces : listedWorkspaces)?.some((workspace) => workspace.id === projectId);
-	const projectMissing = projectUnlisted && (hostId ? hostListed && !hostFetching : listedWorkspaces !== undefined);
+	const { org, ready: cloudReady } = useCloudOrg(!hostId);
+	const cloudUnread = cloudReady && (!org || Boolean(cloudError));
+	const projectMissing = projectUnlisted && (hostId ? hostListed && !hostFetching : listedWorkspaces !== undefined && !cloudUnread);
 	// Only a list that answered clears the choice: the draft belongs to this host and project.
 	const { pending: projectLookupPending, gaveUp: projectLookupGaveUp } = usePlaceLookup(projectMissing, projectId, hostId);
 	useEffect(() => {
