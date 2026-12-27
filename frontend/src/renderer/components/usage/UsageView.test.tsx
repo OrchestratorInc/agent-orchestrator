@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 	cloudUsage: vi.fn(),
 	cloudRefetch: vi.fn(),
 	cloudEnabled: [] as boolean[],
-	cloudAccounts: [] as unknown[],
+	cloudAccounts: [] as unknown[] | undefined,
 	baseUrl: "https://cloud.example.org",
 	userId: "first",
 	localRefresh: vi.fn(),
@@ -48,7 +48,7 @@ vi.mock("../../hooks/useCloudAgentAccounts", async (original) => ({
 	...await original<typeof import("../../hooks/useCloudAgentAccounts")>(),
 	useCloudAgentAccounts: (enabled: boolean) => {
 		mocks.cloudEnabled.push(enabled);
-		return { data: enabled ? mocks.cloudAccounts : undefined, isFetching: false, error: null };
+		return { data: enabled ? mocks.cloudAccounts : undefined, isFetching: enabled && mocks.cloudAccounts === undefined, error: null };
 	},
 	useCloudAgentAccountLimits: () => ({ data: mocks.cloudLimits, dataUpdatedAt: mocks.dataUpdatedAt, isFetching: mocks.cloudLimits === undefined && !mocks.cloudError, error: mocks.cloudError }),
 	useCloudAgentAccountActions: () => ({ refreshLimits: mocks.cloudRefreshLimits }),
@@ -295,6 +295,7 @@ describe("UsageView", () => {
 	it("distinguishes pending, failed, empty and cached readings as each scope resolves", async () => {
 		mocks.cloudAvailable = true;
 		mocks.cloudLimits = undefined;
+		mocks.cloudAccounts = undefined;
 		mocks.localAccounts = undefined;
 		const user = userEvent.setup();
 		renderView();
@@ -315,6 +316,7 @@ describe("UsageView", () => {
 		expect(screen.queryByText("No Cloud subscription logins")).not.toBeInTheDocument();
 
 		mocks.localAccounts = [];
+		mocks.cloudAccounts = [];
 		mocks.cloudLimits = [];
 		await switchTo("Local");
 		expect(screen.getByRole("alert")).toHaveTextContent("Local unavailable");
@@ -330,6 +332,23 @@ describe("UsageView", () => {
 		await switchTo("Cloud");
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
+	});
+
+	it("shows setup for an empty Cloud account list while limits load and alongside a quota error", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudLimits = undefined;
+		renderView({ initialScope: "cloud" });
+		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		expect(screen.getByText("No accounts report limits yet")).toBeInTheDocument();
+
+		mocks.cloudError = new Error("Limits unavailable");
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("Limits unavailable");
 	});
 
 	it("keeps loaded Cloud subscriptions visible while the first limits request is pending and after it fails", async () => {
@@ -431,13 +450,17 @@ describe("UsageView", () => {
 		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
 		action.mockReturnValueOnce(delayed.promise);
 		mocks.cloudAccounts = [
-			...["0", "1", "2"].map((id) => ({ id, agent: "codex", credentialType: "auth_json" })),
+			...["0", "1", "2"].map((id) => ({ id, agent: "codex", credentialType: "auth_json", validationState: "valid" })),
+			{ id: "invalid", agent: "codex", credentialType: "auth_json", validationState: "invalid", email: "signed-out@example.org" },
 			{ id: "key", agent: "codex", credentialType: "api_key" },
 		];
 		const poll = (first: string, second: string, third?: string) => {
 			mocks.localAccounts = [first, second, third].map((fetchedAt, id) => ({ id: String(id), provider: "codex", signedIn: true, limits: fetchedAt ? { fetchedAt } : undefined }));
 			mocks.localAccounts.push({ id: "cli", provider: "claude", device: true, signedIn: false, loggedIn: false, refreshing: false });
-			mocks.cloudLimits = (third ? [first, second, third] : [first, second]).map((observedAt, id) => ({ accountId: String(id), observedAt }));
+			mocks.cloudLimits = [
+				...(third ? [first, second, third] : [first, second]).map((observedAt, id) => ({ accountId: String(id), observedAt })),
+				{ accountId: "invalid", observedAt: old, windows: [{ id: "week", label: "Weekly", usedPercent: 45 }] },
+			];
 		};
 		const old = "2026-12-01T10:00:00Z";
 		const fresh = "2026-12-01T10:01:00Z";
@@ -465,6 +488,11 @@ describe("UsageView", () => {
 		await switchTo("Limits");
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(refresh).toBeEnabled();
+		if (initialScope === "cloud") {
+			const invalid = within(screen.getByRole("group", { name: "signed-out@example.org" }));
+			expect(invalid.getByText("Signed out")).toBeInTheDocument();
+			expect(invalid.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "45");
+		}
 		await switchTo("Spend");
 		mocks.localAccounts?.push({ id: "new", provider: "codex", signedIn: true });
 		mocks.cloudAccounts.push({ id: "new", agent: "codex", credentialType: "auth_json" });

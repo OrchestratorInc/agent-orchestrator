@@ -174,7 +174,14 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	});
 	const cloudRefresh = useLimitRefresh(cloudAgentAccountLimitsQueryKey(baseUrl, userId), cloudActions.refreshLimits, () => {
 		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
-		return new Map(groupCloudLimitAccounts(cloudAccounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, readings.get(account.id)] as const)));
+		const times: ReadingTimes = new Map();
+		for (const group of groupCloudLimitAccounts(cloudAccounts.data ?? [])) {
+			for (const account of group.accounts) {
+				if (account.validationState === "invalid") continue;
+				times.set(account.id, readings.get(account.id));
+			}
+		}
+		return times;
 	});
 	const billingFetching = useIsFetching({ queryKey: cloudBillingQueryKey });
 	const dailyFetching = useIsFetching({ queryKey: cloudDailyUsageQueryKey });
@@ -212,12 +219,11 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			);
 		}
 		// The account list can succeed independently of its first limits read.
-		const cloudReadings = cloudLimits.data ?? (cloudAccounts.data?.length ? [] : undefined);
 		const content = isCloud
-			? cloudAccounts.data && cloudReadings && (
+			? cloudAccounts.data && (
 				<CloudUsageLimits
 					accounts={cloudAccounts.data}
-					limits={cloudReadings}
+					limits={cloudLimits.data ?? []}
 					now={now}
 					loading={cloudLimits.data === undefined && cloudLimits.isFetching}
 					refreshFailed={Boolean(limitsError)}
