@@ -1941,9 +1941,10 @@ export function useIndependentSideChats(
 	const compact = useCallback((sideId: string) => runSideMutation(sideId, "compact", () => backend.compact(sessionId, sideId), () => updateDraft(sideId, "")), [sessionId, runSideMutation, updateDraft, backend]);
 	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => runSideMutation(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, runSideMutation, backend]);
 	const resolveInput = useCallback(async (sideId: string, requestId: string, action: InputAction, content: Record<string, unknown> = {}) => {
+		if (!operationCurrent(sideId)()) throw new Error("Side chat is no longer active.");
 		const { error } = await backend.resolveInput(sessionId, sideId, requestId, action, content);
 		if (error) throw apiErrorException(error);
-	}, [sessionId, backend]);
+	}, [sessionId, operationCurrent, backend]);
 	const updateSettings = useCallback((sideId: string, model: string, effort: string) => {
 		const available = operationCurrent(sideId);
 		if (!available()) return;
