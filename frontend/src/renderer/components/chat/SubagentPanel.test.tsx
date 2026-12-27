@@ -190,7 +190,7 @@ describe("SubagentPanel", () => {
 		panel({
 			subagents: [onSonnet],
 			openId: "s",
-			models: [{ id: "opus", displayName: "Opus", default: true }, { id: "sonnet", displayName: "Sonnet" }],
+			models: [{ id: "opus", displayName: "Opus", default: true }, { id: "sonnet", displayName: "Sonnet", default: false }],
 		});
 		const composer = within(screen.getByTestId("subagent-read-only-composer"));
 		expect(composer.getByTestId("subagent-read-only-model")).toHaveTextContent("Sonnet");
