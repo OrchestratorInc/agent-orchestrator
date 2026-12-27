@@ -198,7 +198,7 @@ function QueuedMessageRowContent({
 		? { body: message.text, attachments: [] as string[] }
 		: stagedAttachmentParts(withoutAnnotationPlaceholder(message.text, references.length));
 	const images = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	const originalNames = names ?? readAttachmentNames();
+	const originalNames = names ? { ...readAttachmentNames(), ...names } : readAttachmentNames();
 	const imageLabel = (index: number) => t("chat.image.numbered", { index });
 	const imageName = (path: string) => originalNames[path] ?? imageLabel(images.indexOf(path) + 1);
 	const fileNames = [

@@ -762,3 +762,13 @@ func TestAgentFileCancelWhileWaitingForLock(t *testing.T) {
 		}
 	})
 }
+
+func TestAppendReferencesOmitsOnlyUnsuitableLabels(t *testing.T) {
+	refs := []string{".ao/attachments/attachment-1.txt", ".ao/attachments/attachment-2.txt"}
+	for _, invalid := range []string{"has\ttab.txt", "../other", "x\\z", ".", "..", "  ", "\uFEFF"} {
+		got := AppendReferences("Read", refs, invalid, "launch.txt")
+		if !strings.HasSuffix(got, "\n- "+refs[0]+"\n- "+refs[1]+` (name "launch.txt")`) {
+			t.Fatalf("label %q: %q", invalid, got)
+		}
+	}
+}

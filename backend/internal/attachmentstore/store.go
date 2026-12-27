@@ -19,6 +19,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -909,6 +910,14 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
+// ValidDisplayName mirrors stagedReference in messageAttachments.ts.
+// An unsuitable label must not prevent the generated path from being used.
+func ValidDisplayName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\") &&
+		strings.IndexFunc(name, unicode.IsControl) < 0 &&
+		strings.TrimFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }) != ""
+}
+
 // AppendReferences adds the workspace paths used by chat and opening prompts.
 // An agent has no composer to remember original file names. Include only
 // the basename as a quoted label, separate from the path the agent opens.
@@ -925,7 +934,7 @@ func AppendReferences(prompt string, refs []string, names ...string) string {
 	for i, ref := range refs {
 		b.WriteString("\n- ")
 		b.WriteString(ref)
-		if i < len(names) && names[i] != "" {
+		if i < len(names) && ValidDisplayName(names[i]) {
 			label, _ := json.Marshal(names[i])
 			b.WriteString(" (name ")
 			b.Write(label)
