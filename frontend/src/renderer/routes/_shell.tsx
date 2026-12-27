@@ -491,12 +491,14 @@ function ShellLayout() {
 	}, [queryClient, refusedRemoteHostKey]);
 	const { data: remoteWorkspaces, failedHostIds: remoteFailedHostIds, loadedProjectHostIds: remoteLoadedProjectHostIds, loadedSessionHostIds: remoteLoadedSessionHostIds } = useRemoteWorkspaces({ cachedHostIds: remoteHostIds });
 	const sidebarLists = useSidebarLists({
-		workspaces: workspaceQuery.data, cloudSources: workspaceQuery.cloudSources, remoteWorkspaces, remoteHosts, remoteHostsSettled,
+		workspaces: workspaceQuery.data, localFailed: workspaceQuery.isError, cloudSources: workspaceQuery.cloudSources, remoteWorkspaces, remoteHosts, remoteHostsSettled,
 		remoteLoadedProjectHostIds, remoteLoadedSessionHostIds, remoteFailedHostIds,
 	});
 	useAutoSpawnPauseNotice([...(workspaceQuery.data ?? EMPTY_PAUSE_PROJECTS), ...(remoteWorkspaces ?? EMPTY_PAUSE_PROJECTS)]);
 	// Global shortcut listeners need the latest workspace list, but recreating
 	// those subscriptions for every streamed activity update is avoidable.
+	const sidebarListsRef = useRef(sidebarLists);
+	sidebarListsRef.current = sidebarLists;
 	const workspacesRef = useRef(workspaces);
 	workspacesRef.current = workspaces;
 	const remoteWorkspacesRef = useRef(remoteWorkspaces);
@@ -839,8 +841,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		const { projectOrder, pinnedProjectIds, sessionOrders } = useSidebarOrderStore.getState();
 		return buildSidebarSessionOrder({
 			includeCollapsed,
-			workspaces: workspacesRef.current,
-			remoteWorkspaces: remoteWorkspacesRef.current,
+			workspaces: sidebarListsRef.current.workspaces,
+			remoteWorkspaces: sidebarListsRef.current.remoteWorkspaces,
 			projectOrder,
 			pinnedProjectIds,
 			sessionOrders,
@@ -1232,7 +1234,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// Removal is optimistic: the project leaves every list on confirm and the
 	// daemon's teardown runs in the background (see useRemoveProject).
 	const findWorkspaceToRemove = useCallback((projectId: string, hostId?: string, cloud?: boolean) =>
-		(hostId ? remoteWorkspacesRef.current ?? [] : workspacesRef.current)
+		(hostId ? sidebarListsRef.current.remoteWorkspaces : sidebarListsRef.current.workspaces)
 			.find((workspace) => isRemoveTarget(workspace, projectId, hostId, cloud)), []);
 	const isViewingProject = useCallback((workspace: WorkspaceSummary) => {
 		const route = routeParamsRef.current;
@@ -1255,8 +1257,15 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		[removeProjectById],
 	);
 	const openRemoteProjectOrchestrator = useCallback(async (hostId: string, projectId: string) => {
-		const workspace = remoteWorkspaces.find((item) => item.hostId === hostId && item.id === projectId);
+		const isProject = (item: WorkspaceSummary) => item.hostId === hostId && item.id === projectId;
+		const listed = remoteWorkspaces.find(isProject);
+		const workspace = listed ?? sidebarListsRef.current.remoteWorkspaces.find(isProject);
 		if (!workspace) return;
+		const savedOrchestrator = listed ? undefined : newestActiveOrchestrator(workspace.sessions);
+		if (savedOrchestrator) {
+			void navigate(sessionNavigateTarget(projectId, savedOrchestrator.id, hostId));
+			return;
+		}
 		const projectKey = sessionUiKey(projectId, hostId);
 		const uiState = useUiStore.getState();
 		if (uiState.provisioningProjectIds.has(projectKey) || uiState.restartingProjectIds.has(projectKey)) return;
@@ -1473,9 +1482,9 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (index === undefined) return;
 		if (sidebarV2) {
 			const { projectOrder, pinnedProjectIds } = useSidebarOrderStore.getState();
-			const projects = orderedSidebarProjects(workspacesRef.current, projectOrder, pinnedProjectIds);
+			const projects = orderedSidebarProjects(sidebarListsRef.current.workspaces, projectOrder, pinnedProjectIds);
 			const view = useSidebarViewStore.getState();
-			const layout = orchestratorSidebarLayout(sidebarOrchestrators(projects, remoteWorkspacesRef.current ?? [], { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, remoteHosts, view.placeOrder);
+			const layout = orchestratorSidebarLayout(sidebarOrchestrators(projects, sidebarListsRef.current.remoteWorkspaces, { ...view, cloudUserId: cloudMeUserId }), view.pinnedOrchestratorIds, sidebarListsRef.current.remoteHosts, view.placeOrder);
 			const bots = useUiStore.getState().isSidebarOpen ? shownSidebarOrchestrators(layout, view) : [...layout.pinned, ...layout.places.flatMap((place) => place.projects)];
 			const bot = bots[index];
 			if (bot) void navigate(projectBotTarget(bot));

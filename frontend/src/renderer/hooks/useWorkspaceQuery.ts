@@ -1234,7 +1234,11 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 		retry: 1,
 		refetchInterval: 15_000,
 		queryFn: async (): Promise<WorkspaceSummary[]> => {
-			const { shared } = await client.listSharedProjects();
+			const { shared } = await client.listSharedProjects().catch((error: unknown) => {
+				// A control plane without a shared list has nothing to share; a 404 on one project's sessions says nothing of the others.
+				if (error instanceof CloudCpError && error.status === 404) return { shared: [] };
+				throw error;
+			});
 			const byProject = new Map<string, CloudCpSharedProject[]>();
 			for (const item of shared) {
 				const key = `${item.project.orgId}/${item.project.id}`;
@@ -1531,11 +1535,6 @@ export function useCloudWorkspacesLoading(enabled = true): boolean {
 
 export type CloudSources = { own: SourceState; shared: SourceState; error?: unknown };
 
-/** A control plane without a shared list answers 404: it has nothing to share. */
-function withoutSharedList(error: unknown): boolean {
-	return error instanceof CloudCpError && error.status === 404;
-}
-
 export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	const local = useQuery({ ...workspaceQueryOptions, subscribed: options.subscribed, enabled: options.enabled });
 	const includeCloud = options.includeCloud !== false;
@@ -1615,7 +1614,7 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	const data = useMemo(() => applyOptimisticSessionTitles(merged), [merged, renameVersion]);
 	// Local keeps the query's own error; a failed cloud list only counts while its items would merge in.
 	const cloudError = includeCloud && ready && orgId !== undefined ? (cloud.error ?? cloudSessions.error ?? sharedWorkspaces.error ?? null) : null;
-	const sharedError = withoutSharedList(sharedWorkspaces.error) ? null : sharedWorkspaces.error;
+	const sharedError = sharedWorkspaces.error;
 	const ownError = orgId === undefined ? orgError : (cloud.error ?? cloudSessions.error);
 	const sourceState = (answered: boolean, error: unknown): SourceState => {
 		if (!includeCloud || (!ready && !cloudGateLoading)) return "ready";
@@ -1623,7 +1622,7 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 		return error ? "failed" : "pending";
 	};
 	const own = sourceState(cloudData !== undefined && cloudSessionData !== undefined, ownError);
-	const shared = sourceState(sharedData !== undefined || withoutSharedList(sharedWorkspaces.error), orgId === undefined ? orgError : sharedError);
+	const shared = sourceState(sharedData !== undefined, orgId === undefined ? orgError : sharedError);
 	const cloudSources: CloudSources = { own, shared, error: ownError ?? sharedError ?? undefined };
 	return withQueryFields(local, { data, cloudError, cloudSources });
 }

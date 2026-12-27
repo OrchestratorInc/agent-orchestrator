@@ -811,11 +811,12 @@ export const SidebarV2 = memo(function SidebarV2({
 	);
 	const placeOrder = useSidebarViewStore((state) => state.placeOrder);
 	const orchestratorLayout = useMemo(() => orchestratorSidebarLayout(sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder), [sortedBots, pinnedOrchestratorIds, remoteHosts, placeOrder]);
-	// A machine's own heading already says it is away.
-	const unplacedNotices = useMemo(
-		() => sourceNotices.filter((notice) => !notice.hostId || !orchestratorLayout.places.some((place) => place.hostId === notice.hostId)),
-		[orchestratorLayout, sourceNotices],
-	);
+	// A machine's own heading says that it is away, not that its lists are missing.
+	const unshownNotices = useMemo(() => {
+		const headed = new Set(orchestratorPlacesLabelled(orchestratorLayout) ? orchestratorLayout.places.map((place) => place.hostId) : []);
+		return sourceNotices.filter((notice) => !notice.hostId || !headed.has(notice.hostId) || remoteHosts.some((host) => host.hostId === notice.hostId && host.status === "connected" && !host.missedCheck));
+	}, [orchestratorLayout, remoteHosts, sourceNotices]);
+	const rowsHidden = Boolean(workspaceError) && workspaces.length === 0 && remoteWorkspaces.length === 0;
 	const listedBots = useMemo(() => [...orchestratorLayout.pinned, ...orchestratorLayout.places.flatMap((place) => place.projects)], [orchestratorLayout]);
 	const localAvatars = useProjectAvatars(projectWorkspaces);
 	const remoteAvatars = useProjectAvatars(remoteWorkspaces);
@@ -1353,8 +1354,8 @@ export const SidebarV2 = memo(function SidebarV2({
 						/>
 						{loading && !workspaceError ? <SidebarListsSkeleton /> : (
 						<SidebarSectionsSplit
-							extraSection={!workspaceError && !isIconRail && sharedSections.length > 0}
-							orchestrators={!workspaceError && !isIconRail ? (
+							extraSection={!rowsHidden && !isIconRail && sharedSections.length > 0}
+							orchestrators={!rowsHidden && !isIconRail ? (
 							<OrchestratorsSection
 								expandedBots={expandedBots}
 								toggleWorkers={toggleWorkers}
@@ -1378,7 +1379,7 @@ export const SidebarV2 = memo(function SidebarV2({
 									<p className="mt-1 text-caption text-passive">{workspaceError}</p>
 								</div>
 							) : null}
-							{!workspaceError ? (
+							{!rowsHidden ? (
 								<SectionBody open={sessionsOpen} className="min-h-0 flex-initial">
 									<SidebarSectionScroller
 										className={SECTION_LIST_SCROLLER_CLASS}
@@ -1397,7 +1398,7 @@ export const SidebarV2 = memo(function SidebarV2({
 									</SidebarSectionScroller>
 								</SectionBody>
 							) : null}
-							{!workspaceError && !isIconRail && sharedSections.length > 0 ? (
+							{!rowsHidden && !isIconRail && sharedSections.length > 0 ? (
 								<>
 									<SidebarSectionHeader
 										data-shared-header=""
@@ -1426,7 +1427,7 @@ export const SidebarV2 = memo(function SidebarV2({
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
-			{isCollapsed || workspaceError ? null : <SidebarSourceNotices notices={unplacedNotices} />}
+			{isCollapsed ? null : <SidebarSourceNotices notices={unshownNotices} />}
 			</>
 			)}
 

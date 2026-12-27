@@ -22,6 +22,8 @@ export type SidebarSourceNotice = { hostId?: string; label?: string; error?: unk
 type SidebarInput = {
 	/** This computer's and the Cloud's projects; undefined until this computer's are read. */
 	workspaces: WorkspaceSummary[] | undefined;
+	/** This computer's list could not be read. */
+	localFailed?: boolean;
 	cloudSources: CloudSources | undefined;
 	remoteWorkspaces: WorkspaceSummary[] | undefined;
 	remoteHosts: RemoteHost[];
@@ -46,6 +48,8 @@ function localShape(workspaces: readonly WorkspaceSummary[]): string {
 export function useSidebarLists(input: SidebarInput) {
 	const { cloudSources, remoteHosts, remoteHostsSettled, remoteLoadedProjectHostIds, remoteLoadedSessionHostIds, remoteFailedHostIds } = input;
 	const localReady = input.workspaces !== undefined;
+	const localFailed = !localReady && input.localFailed === true;
+	const localSettled = localReady || localFailed;
 	const live = useMemo<SidebarLists>(
 		() => ({ workspaces: input.workspaces ?? NO_WORKSPACES, remoteWorkspaces: input.remoteWorkspaces ?? NO_WORKSPACES }),
 		[input.workspaces, input.remoteWorkspaces],
@@ -64,14 +68,14 @@ export function useSidebarLists(input: SidebarInput) {
 	}
 	const cloudState = status === "loading" ? "pending" : status === "unauthenticated" ? "ready" : cloudSources?.own ?? "ready";
 	const sharedState = status === "loading" ? "pending" : status === "unauthenticated" ? "ready" : cloudSources?.shared ?? "ready";
-	if (cloudState === "pending" && sharedState === "pending") switchedAccount.current = false;
+	if (cloudState === "pending") switchedAccount.current = false;
 	const otherAccount = switchedAccount.current;
 
 	const states = useMemo(() => {
 		const next = new Map<string, SourceState>([
-			["local", localReady ? "ready" : "pending"],
+			["local", localReady ? "ready" : localFailed ? "failed" : "pending"],
 			["cloud", otherAccount ? "pending" : cloudState],
-			["shared", otherAccount ? "pending" : sharedState],
+			["shared", sharedState],
 		]);
 		const listed = new Map(remoteHosts.map((host) => [host.hostId, host]));
 		for (const hostId of new Set([...listed.keys(), ...(saved?.hosts ?? []).map((host) => host.hostId)])) {
@@ -81,7 +85,7 @@ export function useSidebarLists(input: SidebarInput) {
 				: remoteLoadedProjectHostIds?.includes(hostId) && remoteLoadedSessionHostIds?.includes(hostId) ? "ready" : "pending");
 		}
 		return next;
-	}, [cloudState, localReady, otherAccount, remoteFailedHostIds, remoteHosts, remoteHostsSettled, remoteLoadedProjectHostIds, remoteLoadedSessionHostIds, saved, sharedState]);
+	}, [cloudState, localFailed, localReady, otherAccount, remoteFailedHostIds, remoteHosts, remoteHostsSettled, remoteLoadedProjectHostIds, remoteLoadedSessionHostIds, saved, sharedState]);
 
 	const answered = useRef<{ scope: string | undefined; sources: Set<string> }>({ scope, sources: new Set() });
 	if (answered.current.scope !== scope) answered.current = { scope, sources: new Set() };
@@ -89,19 +93,27 @@ export function useSidebarLists(input: SidebarInput) {
 
 	const [waited, setWaited] = useState(false);
 	useEffect(() => {
-		if (!localReady) return;
+		if (!localSettled) return;
 		const timer = setTimeout(() => setWaited(true), SIDEBAR_WAIT_MS);
 		return () => clearTimeout(timer);
-	}, [localReady]);
+	}, [localSettled]);
+	// An account's own and shared projects land together, also after a sign-in while the app runs.
+	const [cloudWaitedScope, setCloudWaitedScope] = useState<string>();
+	useEffect(() => {
+		if (scope === undefined) return;
+		const timer = setTimeout(() => setCloudWaitedScope(scope), SIDEBAR_WAIT_MS);
+		return () => clearTimeout(timer);
+	}, [scope]);
+	const cloudHeld = cloudWaitedScope !== scope && (states.get("cloud") === "pending" || states.get("shared") === "pending");
 	const settingsRead = usesPreviewWorkspaceData || settings !== undefined || settingsError !== undefined;
 	const allAnswered = settingsRead && remoteHostsSettled && [...states.values()].every((state) => state !== "pending");
 	const released = useRef(false);
 	const firstLocal = useRef<string | undefined>(undefined);
 	const shape = useMemo(() => (localReady && !released.current ? localShape(live.workspaces) : undefined), [live.workspaces, localReady]);
-	if (!released.current && shape !== undefined) {
+	if (!released.current && localSettled) {
 		firstLocal.current ??= shape;
 		// Something the person did here (a pin, an archive, a new session) shows at once.
-		const localChanged = saved !== undefined && firstLocal.current !== shape;
+		const localChanged = saved !== undefined && shape !== undefined && firstLocal.current !== shape;
 		if (waited || allAnswered || localChanged) released.current = true;
 	}
 	const shown = released.current;
@@ -110,7 +122,7 @@ export function useSidebarLists(input: SidebarInput) {
 	const kills = useSyncExternalStore(subscribeOptimisticSessionKills, optimisticSessionKillsVersion);
 	const renames = useOptimisticRenamesVersion();
 	const lists = useMemo<SidebarLists>(() => {
-		const stateOf = (source: string) => (answered.current.sources.has(source) ? "ready" : states.get(source) ?? "ready");
+		const stateOf = (source: string) => cloudHeld && (source === "cloud" || source === "shared") ? "pending" : (answered.current.sources.has(source) ? "ready" : states.get(source) ?? "ready");
 		const composed = shown ? composeSidebar(live, saved, stateOf)
 			: { workspaces: refreshInPlace(saved?.workspaces ?? NO_WORKSPACES, live.workspaces), remoteWorkspaces: refreshInPlace(saved?.remoteWorkspaces ?? NO_WORKSPACES, live.remoteWorkspaces) };
 		const withPendingChanges = (rows: WorkspaceSummary[]) => {
@@ -120,7 +132,7 @@ export function useSidebarLists(input: SidebarInput) {
 		return { workspaces: withPendingChanges(composed.workspaces), remoteWorkspaces: withPendingChanges(composed.remoteWorkspaces) };
 		// The versions stand for the pending removals, archives and renames read outside React.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [kills, live, removals, renames, saved, shown, states]);
+	}, [cloudHeld, kills, live, removals, renames, saved, shown, states]);
 
 	const hosts = useMemo(
 		() => remoteHosts.length > 0 || remoteHostsSettled || !saved ? remoteHosts : saved.hosts.map((host): RemoteHost => ({ ...host, status: "connecting" })),

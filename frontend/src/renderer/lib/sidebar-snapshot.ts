@@ -9,7 +9,8 @@ export type SourceState = "pending" | "failed" | "ready";
 export type SavedHost = Pick<RemoteHost, "hostId" | "label" | "url">;
 export type SidebarSnapshot = { workspaces: WorkspaceSummary[]; remoteWorkspaces: WorkspaceSummary[]; hosts: SavedHost[] };
 export type SidebarLists = Pick<SidebarSnapshot, "workspaces" | "remoteWorkspaces">;
-export type SavedRowState = "pending" | "unreachable" | "gone";
+/** "unread": this computer's own list could not be read; "unreachable": another source's. */
+export type SavedRowState = "pending" | "unread" | "unreachable" | "gone";
 
 const STORAGE_PREFIX = "ao.sidebar.saved:";
 const VERSION = 1;
@@ -40,7 +41,20 @@ function trimmed(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
 	}));
 }
 
+let signingOut = false;
+
+/** Deletes every saved sidebar before a sign-out, and saves none until it ended. */
+export function forgetSidebarSnapshots(): void {
+	signingOut = true;
+	keepOnlySidebarSnapshot(undefined);
+}
+
+export function resumeSidebarSnapshots(): void {
+	signingOut = false;
+}
+
 export function writeSidebarSnapshot(scope: string, snapshot: SidebarSnapshot): void {
+	if (signingOut) return;
 	try {
 		localStorage.setItem(STORAGE_PREFIX + scope, JSON.stringify({
 			version: VERSION,
@@ -54,10 +68,10 @@ export function writeSidebarSnapshot(scope: string, snapshot: SidebarSnapshot): 
 }
 
 /** Forgets every other account's saved sidebar. */
-export function keepOnlySidebarSnapshot(scope: string): void {
+export function keepOnlySidebarSnapshot(scope: string | undefined): void {
 	try {
 		for (const key of Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "")) {
-			if (key.startsWith(STORAGE_PREFIX) && key !== STORAGE_PREFIX + scope) localStorage.removeItem(key);
+			if (key.startsWith(STORAGE_PREFIX) && (scope === undefined || key !== STORAGE_PREFIX + scope)) localStorage.removeItem(key);
 		}
 	} catch {
 		// Without storage nothing was saved.
@@ -151,7 +165,7 @@ export function publishSavedRows(scope: string | undefined, saved: SidebarSnapsh
 		const state = stateOf(source);
 		const now = new Set(from(liveRows));
 		for (const row of from(savedRows)) {
-			if (state !== "ready") rowStates.set(row, state === "failed" ? "unreachable" : "pending");
+			if (state !== "ready") rowStates.set(row, state === "pending" ? "pending" : source === "local" ? "unread" : "unreachable");
 			else if (now.has(row)) rowStates.delete(row);
 			else rowStates.set(row, "gone");
 		}

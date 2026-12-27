@@ -137,6 +137,37 @@ describe("useSidebarLists", () => {
 		expect(stored()).not.toContain("growth");
 	});
 
+	it("shows an account again after switching away and back, though its shared list never left", () => {
+		const { rerender, result } = open(everything);
+		for (const userId of ["user-2", "user-1"]) {
+			account.userId = userId;
+			rerender({ ...everything });
+			expect(rows(result.current)).not.toContain("growth");
+			rerender({ ...everything, workspaces: local(), cloudSources: { own: "pending", shared: "ready" } });
+			rerender({ ...everything });
+			expect(rows(result.current)).toContain("growth");
+		}
+	});
+
+	it("keeps this computer's rows on sign-in and adds the account's own and shared projects in one step", () => {
+		account.status = "unauthenticated";
+		const { rerender, seen } = open({ ...localOnly, remoteHostsSettled: true });
+		account.status = "authenticated";
+		const shared = project("design", [session("design-1")], { kind: "cloud", shared: { role: "viewer" } } as unknown as Partial<WorkspaceSummary>);
+		rerender({ ...localOnly, remoteHostsSettled: true });
+		rerender({ ...localOnly, remoteHostsSettled: true, workspaces: [...local(), cloudProject("growth-1")], cloudSources: { own: "ready", shared: "pending" } });
+		rerender({ ...localOnly, remoteHostsSettled: true, workspaces: [...local(), cloudProject("growth-1"), shared], cloudSources: { own: "ready", shared: "ready" } });
+		expect(seen).toHaveLength(2);
+		expect(seen[1]).toContain("growth-1 design design-1");
+	});
+
+	it("keeps the saved rows, and does not leave a page waiting, when this computer's list cannot be read", () => {
+		savedBy(everything);
+		const { result } = open({ ...everything, workspaces: undefined, localFailed: true, cloudSources: { own: "ready", shared: "ready" } });
+		expect(rows(result.current)).toContain("web-1");
+		expect(renderHook(() => useSavedRowState("session", "web-1")).result.current).toBe("unread");
+	});
+
 	it("tells a page opened from a saved row whether its row is awaited, unreachable or gone", () => {
 		savedBy(everything);
 		const { rerender } = open(nothing);

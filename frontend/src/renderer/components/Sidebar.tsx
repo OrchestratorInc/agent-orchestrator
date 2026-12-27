@@ -763,8 +763,12 @@ export const Sidebar = memo(function Sidebar({
 	onRemoveProject,
 	resizeAuxiliaryTargetRef,
 }: SidebarProps) {
-	// Each machine's own section already says it is away.
-	const cloudNotices = useMemo(() => sourceNotices.filter((notice) => !notice.hostId), [sourceNotices]);
+	// A machine's own section already says it is away or could not be read.
+	const unshownNotices = useMemo(
+		() => sourceNotices.filter((notice) => !notice.hostId || (notice.state === "pending" && remoteHosts.some((host) => host.hostId === notice.hostId && host.status === "connected"))),
+		[remoteHosts, sourceNotices],
+	);
+	const rowsHidden = Boolean(workspaceError) && workspaces.length === 0;
 	const { t } = useTranslation();
 	const remoteNavigate = useNavigate();
 	const selection = useSelection();
@@ -1428,7 +1432,7 @@ export const Sidebar = memo(function Sidebar({
 						{loading && !workspaceError ? <SidebarListsSkeleton /> : <>
 						{/* Sessions (projectless agents) sit above Projects so standalone
 						    agents are easy to find and start. */}
-						{!workspaceError ? (
+						{!rowsHidden ? (
 							<ScratchpadSection
 								workspace={standaloneWorkspace}
 								selection={selection}
@@ -1472,7 +1476,7 @@ export const Sidebar = memo(function Sidebar({
 									wrapperClassName="flex flex-col flex-1"
 								>
 									<SidebarMenu ref={projectMenuRef} className="relative gap-0.5 rounded-lg group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:rounded-none">
-										{!workspaceError && visibleWorkspaces.map((workspace) => (
+										{!rowsHidden && visibleWorkspaces.map((workspace) => (
 											<ProjectItem
 												key={workspace.id}
 												workspace={workspace}
@@ -1516,7 +1520,7 @@ export const Sidebar = memo(function Sidebar({
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
-			{isCollapsed || workspaceError ? null : <SidebarSourceNotices notices={cloudNotices} />}
+			{isCollapsed ? null : <SidebarSourceNotices notices={unshownNotices} />}
 			</>
 			)}
 

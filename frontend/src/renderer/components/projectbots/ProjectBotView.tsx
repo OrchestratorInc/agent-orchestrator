@@ -155,15 +155,15 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	}, [guest, homeId, homeStillLive, refetchEnsure]);
 	const savedRow = useSavedRowState("project", projectId, hostId);
 	const awaitingRow = !workspace && savedRow === "pending";
-	const cloudUnreachable = !hostId && !workspace && savedRow === "unreachable";
-	const gone = hostUnsaved || (!loading && !workspace && !offline && !awaitingRow && !cloudUnreachable);
+	const rowError = hostId || workspace ? undefined : savedRow === "unreachable" ? t("cloudError.unreachable") : savedRow === "unread" ? t("shell.couldNotLoadOrchestrators") : undefined;
+	const gone = hostUnsaved || (!loading && !workspace && !offline && !awaitingRow && !rowError);
 	useEffect(() => {
 		if (gone) void navigate({ to: "/" });
 	}, [gone, navigate]);
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
 	if (hostUnsaved) return null;
-	if (!workspace) return offline ? reconnecting : cloudUnreachable ? <BotNotice alert>{t("cloudError.unreachable")}</BotNotice> : loading || awaitingRow ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
+	if (!workspace) return offline ? reconnecting : rowError ? <BotNotice alert>{rowError}</BotNotice> : loading || awaitingRow ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
 		// A control plane without orchestrators, or a host whose daemon predates
 		// V2, lists its projects without a bot.

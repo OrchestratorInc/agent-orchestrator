@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { aoBridge } from "./bridge";
 import { noteCloudSession } from "./cloud-telemetry";
+import { forgetSidebarSnapshots, resumeSidebarSnapshots } from "./sidebar-snapshot";
 import type { CloudAccount } from "../../shared/cloud-account";
 
 export type { CloudAccount };
@@ -163,9 +164,15 @@ export function watchSignedInAccount(accountId: string): { signal: AbortSignal; 
 
 async function signOutAccount(account?: string): Promise<boolean> {
   const startedAt = changes;
-  if ((await aoBridge.cloud.signOut(account)) === false) return false;
-  if (startedAt === changes) publishChange(null);
-  return true;
+  // A close right after main signed out would otherwise leave the account's sidebar on disk.
+  forgetSidebarSnapshots();
+  try {
+    if ((await aoBridge.cloud.signOut(account)) === false) return false;
+    if (startedAt === changes) publishChange(null);
+    return true;
+  } finally {
+    resumeSidebarSnapshots();
+  }
 }
 
 export function useCloudSession(): UseCloudSessionResult {

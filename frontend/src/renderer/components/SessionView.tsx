@@ -4267,7 +4267,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
 			: hostUnreachable
 				? "remote.hostOffline" : remoteSessionQuery.isError ? "remote.loadSessionFailed" : "session.notFound")
-			: savedRow === "unreachable" ? t("cloudError.unreachable") : undefined;
+			: savedRow === "unreachable" ? t("cloudError.unreachable") : savedRow === "unread" ? t("shell.couldNotLoadProjects") : undefined;
 		// A shared session's route names no organization, and once its sharing
 		// ends it is gone from the shared list too: it reads as shared because
 		// the list showed it earlier in this run.
@@ -4279,7 +4279,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				(routeError instanceof CloudCpError && routeError.status === 403)
 			))
 		);
-		if (savedRow === "gone") return <SavedRowGone message={t(noLongerShared ? "session.noLongerShared" : "session.notFound")} />;
+		if (savedRow === "gone") return <SavedRowGone sessionId={sessionId} message={t(noLongerShared ? "session.noLongerShared" : "session.notFound")} />;
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
 				<PageTopbar />

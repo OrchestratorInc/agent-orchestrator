@@ -130,6 +130,19 @@ describe("cloud sessions shared with this person", () => {
 		expect(listSessionArtifactsMock).toHaveBeenCalledWith("org-owner", "with-files", expect.anything());
 	});
 
+	it("reads a missing shared list as nothing shared, but one project's 404 as a failure", async () => {
+		const missing = new CloudCpError("Not found", { status: 404, code: "not_found" });
+		listSharedProjectsMock.mockRejectedValueOnce(missing);
+		const none = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(none.result.current.data).toEqual([]));
+		none.unmount();
+		listSharedProjectSessionsMock.mockRejectedValue(missing);
+		const { result } = renderHook(() => ({ query: useSharedCloudWorkspacesQuery(), client: useQueryClient() }), { wrapper });
+		await act(() => result.current.client.resetQueries({ queryKey: sharedCloudWorkspacesQueryKey }));
+		await waitFor(() => expect(result.current.query.isError).toBe(true), { timeout: 5_000 });
+		expect(result.current.query.data).toBeUndefined();
+	});
+
 	it("remembers each session it listed as shared, for this account only", async () => {
 		forgetSharedSessions();
 		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("listed")] });
