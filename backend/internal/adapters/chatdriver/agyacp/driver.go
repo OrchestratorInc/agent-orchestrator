@@ -5,8 +5,7 @@
 // whose `agy acp` does not hang on a second approval. Older CLIs have no ACP
 // mode, or that bug, so AO falls back to
 // Google's separate `agy_acp_server` from the ACP registry (`antigravity-acp`),
-// found beside the agy CLI or on PATH. Like Autohand's separately distributed
-// `autohand-acp`, AO never downloads or bundles either. Login, models, MCP
+// found beside the agy CLI or on PATH. AO never downloads or bundles either. Login, models, MCP
 // configuration, and conversations stay the user's own under GEMINI_HOME
 // (default ~/.gemini); both servers keep Chat conversations in the same
 // antigravity-acp folder.

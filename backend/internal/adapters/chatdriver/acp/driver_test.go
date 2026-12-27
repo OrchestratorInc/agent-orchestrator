@@ -5476,6 +5476,53 @@ func TestACPTurnSettingsPreferModelConfigOptionAlongsideLegacyModels(t *testing.
 	}
 }
 
+func TestAutohandModernModelAliasOnStartAndSwitch(t *testing.T) {
+	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
+		selectConfigOption("model", "Model", "model", "auto", "auto", "fantail", "glm-5.1", "anthropic/claude-sonnet-5"),
+	}}
+	driver := New(Config{
+		Harness: domain.HarnessAutohand,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model, Optional: true}}
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Model: "autohandai/fantail"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conv.Close()
+	if got := conv.(*conversation).configOptionCurrent("model"); got != "fantail" {
+		t.Fatalf("initial model = %q; want fantail", got)
+	}
+	controller := conv.(*conversation)
+	if err := controller.ValidateModelSwitch(context.Background(), "zai/glm-5.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Model: "zai/glm-5.1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.configOptionCurrent("model"); got != "glm-5.1" {
+		t.Fatalf("switched model = %q", got)
+	}
+	if _, err := controller.SetConfigOption(context.Background(), "model", ports.ChatConfigOptionValue{Select: "autohandai/fantail"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.configOptionCurrent("model"); got != "fantail" {
+		t.Fatalf("explicit alias setter model = %q", got)
+	}
+	if _, err := controller.SetConfigOption(context.Background(), "model", ports.ChatConfigOptionValue{Select: "anthropic/claude-sonnet-5"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.configOptionCurrent("model"); got != "anthropic/claude-sonnet-5" {
+		t.Fatalf("switched exact model = %q", got)
+	}
+	if err := controller.ValidateModelSwitch(context.Background(), "zai/missing"); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("missing model switch error: %v", err)
+	}
+}
+
 func TestACPDriverResolvesCLIModelToAdvertisedParameterizedLegacyChoice(t *testing.T) {
 	agent := &legacyKimiAgent{
 		currentModel: "auto",
@@ -9164,6 +9211,27 @@ func TestProviderPrefixedModelAliasesStayHermesOnly(t *testing.T) {
 		if got, ok := resolveModelChoice(harness, choices, "openrouter:model"); !ok || got != "openrouter:model" {
 			t.Fatalf("%s rejected exact model id: %q, %v", harness, got, ok)
 		}
+	}
+}
+
+func TestAutohandProviderPrefixedModelResolvesToTheListedId(t *testing.T) {
+	choices := []ports.ChatConfigOptionChoice{{Value: "fantail"}, {Value: "auto"}, {Value: "anthropic/claude-sonnet-5"}}
+	for requested, want := range map[string]string{
+		"autohandai/fantail":        "fantail",
+		"fantail":                   "fantail",
+		"anthropic/claude-sonnet-5": "anthropic/claude-sonnet-5",
+	} {
+		if got, ok := resolveModelChoice(domain.HarnessAutohand, choices, requested); !ok || got != want {
+			t.Fatalf("resolveModelChoice(%q) = %q, %v; want %q", requested, got, ok, want)
+		}
+	}
+	for _, requested := range []string{"autohandai/missing", "openrouter/fantail", "missing"} {
+		if got, ok := resolveModelChoice(domain.HarnessAutohand, choices, requested); ok {
+			t.Fatalf("resolveModelChoice(%q) = %q, want no match", requested, got)
+		}
+	}
+	if got, ok := resolveModelChoice(domain.HarnessCline, choices, "autohandai/fantail"); ok {
+		t.Fatalf("Cline resolved a provider-prefixed id to %q; the alias is Autohand-only", got)
 	}
 }
 
