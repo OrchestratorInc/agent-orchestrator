@@ -1,4 +1,4 @@
-package codexappserver
+package codexreader
 
 import (
 	"encoding/json"
@@ -15,7 +15,7 @@ import (
 // this package: a real frame revealed a numeric JSON-RPC id being decoded as a
 // string, which every invented fixture had spelled as a string and so never caught.
 
-// realTurnDiffFrame is the exact params of a turn/diff/updated notification, from a
+// realTurnDiffFrame is the exact params of a turn/diff/updated Notification, from a
 // turn that created one file and appended one line to another. Note what it is: one
 // aggregated unified diff STRING, not a structured file list. Everything the turn
 // view shows has to be read out of this text.
