@@ -3,6 +3,7 @@ package perplexity
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
@@ -27,6 +28,10 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, nil, err
 	}
+	usageCtx, cancelUsage := context.WithTimeout(ctx, 8*time.Second)
+	defer cancelUsage()
+	usage := make(chan string, 1)
+	go func() { usage <- accountUsage(usageCtx, binary) }()
 	var identity domain.AgentAccountIdentity
 	status, steps, err := authprobe.CLIStatusWithDiagnostics(ctx, binary, [][]string{accountStatusArgs}, 15*time.Second, func(output []byte) (ports.AgentAuthStatus, bool) {
 		status, account := parseAccountStatus(output)
@@ -45,7 +50,24 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	case "connected":
 		steps = append(steps, domain.NewAgentAuthDiagnostic("perplexity device status", "perplexity_connected"))
 	}
+	identity.Usage = <-usage
 	return status, identity, steps, nil
+}
+
+// accountUsage reads the text output because only it covers every kind of plan.
+func accountUsage(ctx context.Context, binary string) string {
+	output, err := process.CommandContext(ctx, binary, "computer", "usage", "--non-interactive").Output()
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for line := range strings.Lines(string(output)) {
+		line, ok := strings.CutPrefix(strings.TrimSpace(line), "- ")
+		if ok && !strings.Contains(line, "https://") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, " · ")
 }
 
 // deviceState is empty when the check fails, which proves neither state.

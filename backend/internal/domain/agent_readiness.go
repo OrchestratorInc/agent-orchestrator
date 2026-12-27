@@ -159,6 +159,8 @@ type AgentAccountIdentity struct {
 	Name         string `json:"name,omitempty"`
 	Organization string `json:"organization,omitempty"`
 	Plan         string `json:"plan,omitempty"`
+	// Usage is the harness's own one-line summary of the account's balance.
+	Usage string `json:"usage,omitempty"`
 	// Provider is the model provider an API key or login is for, when the
 	// harness supports several (e.g. "zai-coding-plan").
 	Provider string             `json:"provider,omitempty"`
@@ -205,6 +207,9 @@ func (a AgentAccountIdentity) Merge(other AgentAccountIdentity) AgentAccountIden
 	if a.Plan == "" {
 		a.Plan = other.Plan
 	}
+	if a.Usage == "" {
+		a.Usage = other.Usage
+	}
 	if a.Provider == "" {
 		a.Provider = other.Provider
 	}
@@ -229,6 +234,7 @@ func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
 		Name:         displayAccountField(a.Name),
 		Organization: displayAccountField(a.Organization),
 		Plan:         displayAccountField(a.Plan),
+		Usage:        displayAccountField(a.Usage),
 		Provider:     displayAccountField(a.Provider),
 	}
 	switch a.Method {

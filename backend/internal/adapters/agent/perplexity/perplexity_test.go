@@ -233,8 +233,14 @@ func TestLaunchEnvironmentKeepsUserSwitches(t *testing.T) {
 func TestAuthStatus(t *testing.T) {
 	p, dir := fakePlugin(t, "")
 	status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background())
-	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" {
+	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" || identity.Usage != "This seat: 1.00 credit used of 5.00 credits · Organization pool: 0.00 credits used" {
 		t.Fatalf("signed in: %v %+v %v", status, identity, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "usage-fails"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" {
+		t.Fatalf("a failed usage read changed the sign-in: %v %+v %v", status, identity, err)
 	}
 	for state, want := range map[string]string{`{"state":"offline"}`: "perplexity_not_connected", `{"state":"connected"}`: "perplexity_connected", `{"state":"connecting"}`: "", "broken": ""} {
 		if err := os.WriteFile(filepath.Join(dir, "device-state"), []byte(state), 0o600); err != nil {

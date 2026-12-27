@@ -2763,6 +2763,7 @@
 	"settings.harness.perplexityConnectDone": "Подключено. Этот терминал можно закрыть.",
 	"settings.harness.perplexityConnectUnconfirmed": "Не удалось подтвердить подключение. Проверьте вывод терминала ниже.",
 	"settings.harness.signedInAs": "Вход выполнен как {{account}}",
+	"settings.harness.usage": "Использование",
 	"settings.harness.usingApiKey": "Используется ключ API",
 	"settings.harness.signedInWithAccount": "Вход выполнен через аккаунт",
 	"settings.harness.usingToken": "Используется токен",

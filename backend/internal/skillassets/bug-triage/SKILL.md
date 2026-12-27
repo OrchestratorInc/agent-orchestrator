@@ -131,7 +131,7 @@ if [ -n "$port" ]; then
   api="http://127.0.0.1:$port/api/v1/agents"
   curl -fsS "$api/readiness" | jq --arg h "$h" '.agents[] | select(.id == $h)
     | del(.authentication.account.email, .authentication.account.name,
-          .authentication.account.organization)'
+          .authentication.account.organization, .authentication.account.usage)'
   curl -fsS "$api/install-jobs" | jq --arg h "$h" '.jobs[] | select(.target == $h)'
   curl -fsS "$api/installers" | jq --arg h "$h" '.agents[] | select(.agentId == $h)'
   curl -fsS "$api/$h/update-advisory"
@@ -209,7 +209,7 @@ stores. Running `--version` on the executable reported above is fine when the ad
 has no version. If a fresh check would help, ask the reporter to press **Check again**
 on the Health tab, and note when.
 
-`authentication.account` can hold the account email, name, and organization; the
+`authentication.account` can hold the account email, name, organization, and usage; the
 readiness filter above drops them so they never enter the evidence, matching the
 Health-tab copy, and keeps `method`, `sourceKind`, and `provider`. `source` paths and
 installer output can include usernames and home directories. Keep the source kind and

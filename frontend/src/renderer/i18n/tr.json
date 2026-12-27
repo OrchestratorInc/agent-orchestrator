@@ -2680,6 +2680,7 @@
 	"settings.harness.perplexityConnectDone": "Bağlandı. Bu terminali kapatabilirsiniz.",
 	"settings.harness.perplexityConnectUnconfirmed": "Bağlantı doğrulanamadı. Aşağıdaki terminal çıktısını kontrol edin.",
 	"settings.harness.signedInAs": "{{account}} olarak oturum açıldı",
+	"settings.harness.usage": "Kullanım",
 	"settings.harness.usingApiKey": "API anahtarı kullanılıyor",
 	"settings.harness.signedInWithAccount": "Bir hesapla oturum açıldı",
 	"settings.harness.usingToken": "Belirteç kullanılıyor",

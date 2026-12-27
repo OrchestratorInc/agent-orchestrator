@@ -53,6 +53,8 @@ type officialSource struct {
 
 var cursorDownloadVersion = regexp.MustCompile(`downloads\.cursor\.com/lab/(\d[0-9A-Za-z.-]*)/`)
 
+var perplexityDownloadVersion = regexp.MustCompile(`/devx/perplexity/(\d[0-9A-Za-z.+-]*)/`)
+
 // opencodeV1Release matches an OpenCode 1 release, the line AO asks
 // opencode.ai/install for with VERSION.
 var opencodeV1Release = regexp.MustCompile(`^1\.`)
@@ -91,6 +93,8 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 		return officialSource{kind: officialJSON, ref: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/" + goos + "_" + goarch + ".json", field: "version"}, true
 	case TargetCursor:
 		return officialSource{kind: officialPage, ref: "https://cursor.com/install", match: cursorDownloadVersion}, true
+	case TargetPerplexity:
+		return officialSource{kind: officialPage, ref: "https://releases.perplexity.ai/install.sh", match: perplexityDownloadVersion}, true
 	case TargetOpencode:
 		// GitHub's Latest release may be OpenCode 2; the opencode-ai npm
 		// package is OpenCode 1 only.

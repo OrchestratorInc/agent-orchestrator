@@ -3977,6 +3977,7 @@
 	"settings.harness.perplexityConnectDone": "Verbunden. Du kannst dieses Terminal schließen.",
 	"settings.harness.perplexityConnectUnconfirmed": "Die Verbindung konnte nicht bestätigt werden. Prüfe die Terminalausgabe unten.",
 	"settings.harness.signedInAs": "Angemeldet als {{account}}",
+	"settings.harness.usage": "Nutzung",
 	"settings.harness.usingApiKey": "Mit API-Schlüssel",
 	"settings.harness.signedInWithAccount": "Mit einem Konto angemeldet",
 	"settings.harness.usingToken": "Mit einem Token",
