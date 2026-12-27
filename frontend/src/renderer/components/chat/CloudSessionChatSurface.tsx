@@ -655,7 +655,8 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	const onEvent = useCallback((event: CloudCpClientEvent) => {
 		if (!orgId || event.sessionId !== sessionId || typeof event.sequence !== "number") return;
 		if (event.type === "session.models.catalog.changed") {
-			applyCloudSessionModelCatalogRevisionEvent(queryClient, sessionId, event.payload.modelCatalogRevision);
+			const revision = eventPayload(event).modelCatalogRevision;
+			if (typeof revision === "string") applyCloudSessionModelCatalogRevisionEvent(queryClient, sessionId, revision);
 		}
 		if (batch.current.key !== streamKey) batch.current = { key: streamKey, events: [] };
 		const pending = batch.current;
