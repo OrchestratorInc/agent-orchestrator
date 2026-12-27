@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
-import { fetchWithIdleTimeout, readLimitedBody } from "../../../shared/limited-body";
+import { DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
+import { readLimitedBody } from "../../../shared/limited-body";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { aoBridge } from "../../lib/bridge";
 import { mediaCrossOrigin } from "../../lib/file-media";
@@ -84,8 +84,10 @@ function rawTextUrl(src: string): string {
 	return src.startsWith("blob:") ? src : `${src}${src.includes("?") ? "&" : "?"}raw=true`;
 }
 
-async function wholeFile(src: string, signal?: AbortSignal) {
-	const response = await fetchWithIdleTimeout(fetch, rawTextUrl(src), { signal });
+async function wholeFile(src: string, signal: AbortSignal) {
+	const response = await fetch(rawTextUrl(src), {
+		signal: AbortSignal.any([signal, AbortSignal.timeout(DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS)]),
+	});
 	if (response.status !== 200 || response.headers.has("content-range")) {
 		await response.body?.cancel().catch(() => undefined);
 		throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
@@ -93,18 +95,22 @@ async function wholeFile(src: string, signal?: AbortSignal) {
 	return response;
 }
 
-async function saveFile(src: string, name: string) {
-	const response = await wholeFile(src);
+async function saveFile(src: string, name: string, signal: AbortSignal) {
+	const response = await wholeFile(src, signal);
 	const local = src.startsWith("blob:");
 	let url = src;
 	if (local && Number(response.headers.get("content-length")) > MAX_CLOUD_CP_BINARY_BYTES) {
 		await response.body?.cancel();
+		signal.throwIfAborted();
 	} else {
 		const blob = await response.blob();
 		if (blob.size <= MAX_CLOUD_CP_BINARY_BYTES) {
-			await aoBridge.chatImage.save({ name, bytes: new Uint8Array(await blob.arrayBuffer()) });
+			const bytes = new Uint8Array(await blob.arrayBuffer());
+			signal.throwIfAborted();
+			await aoBridge.chatImage.save({ name, bytes });
 			return;
 		}
+		signal.throwIfAborted();
 		if (!local) url = URL.createObjectURL(blob);
 	}
 	const link = document.createElement("a");
@@ -114,9 +120,14 @@ async function saveFile(src: string, name: string) {
 	if (!local) setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+type TextPreview = { text: string; more: boolean; version?: string; size?: number };
 type TextFailure = "read" | "unreadable" | "tooLarge";
 
-async function readAttachmentText(src: string, document: TextDocumentKind | undefined, signal: AbortSignal): Promise<{ text: string; more: boolean } | TextFailure> {
+function fileVersion(response: Response) {
+	return response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined;
+}
+
+async function readAttachmentText(src: string, document: TextDocumentKind | undefined, signal: AbortSignal): Promise<TextPreview | TextFailure> {
 	if (document) {
 		const { DocumentUnreadableError, fetchDocumentText } = await import("../../lib/document-text");
 		return fetchDocumentText(rawTextUrl(src), document, TEXT_VIEWER_BYTES, signal).catch((error: unknown) =>
@@ -127,19 +138,24 @@ async function readAttachmentText(src: string, document: TextDocumentKind | unde
 		headers: src.startsWith("blob:") ? undefined : { Range: `bytes=0-${TEXT_VIEWER_BYTES}` },
 	});
 	if (response.status !== 200 && response.status !== 206) throw new AoError("ATTACHMENT_TEXT_READ_FAILED", `Read failed: ${response.status}`);
-	return readTextUpTo(response, TEXT_VIEWER_BYTES, true);
+	const preview = await readTextUpTo(response, TEXT_VIEWER_BYTES, true);
+	const size = response.status === 206
+		? response.headers.get("content-range")?.match(/\/(\d+)$/)?.[1]
+		: response.headers.get("content-length");
+	return { ...preview, version: fileVersion(response), size: size && !response.headers.has("content-encoding") ? Number(size) : undefined };
 }
 
-function TextViewer({ src, name, document, start, onOpenChange }: {
+function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 	src: string;
 	name: string;
 	/** Set for a document shown as its text alone. */
 	document?: TextDocumentKind;
 	start?: string;
+	onError?: () => void;
 	onOpenChange: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const [preview, setPreview] = useState<{ text: string; more: boolean }>();
+	const [preview, setPreview] = useState<TextPreview>();
 	const [failed, setFailed] = useState<TextFailure>();
 	const [attempt, setAttempt] = useState(0);
 	const [saving, setSaving] = useState(false);
@@ -148,17 +164,21 @@ function TextViewer({ src, name, document, start, onOpenChange }: {
 	const { copied, confirm, reset } = useCopyFeedback();
 	const selection = useRef("");
 	const pre = useRef<HTMLPreElement>(null);
-	const pending = useRef<AbortController | null>(null);
-	useEffect(() => () => pending.current?.abort(), []);
+	const viewerSignal = useRef<AbortSignal | null>(null);
+	const onErrorRef = useRef(onError);
+	onErrorRef.current = onError;
 	const restoreFocusOnClose = useRestoreFocusOnClose(true);
 	useEffect(() => {
 		const controller = new AbortController();
+		viewerSignal.current = controller.signal;
 		void readAttachmentText(src, document, controller.signal)
 			.catch((): TextFailure => "read")
 			.then((result) => {
 				if (controller.signal.aborted) return;
-				if (typeof result === "string") setFailed(result);
-				else setPreview(result);
+				if (typeof result === "string") {
+					setFailed(result);
+					if (result === "read" && src.startsWith("blob:")) onErrorRef.current?.();
+				} else setPreview(result);
 			});
 		return () => controller.abort();
 	}, [src, document, attempt]);
@@ -176,19 +196,26 @@ function TextViewer({ src, name, document, start, onOpenChange }: {
 		}
 		const response = await wholeFile(src, signal);
 		const bytes = await readLimitedBody(response, MAX_CLOUD_CP_BINARY_BYTES);
-		return new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(bytes);
+		if (preview.version && preview.version !== fileVersion(response)) return undefined;
+		if (preview.size !== undefined && bytes.length !== preview.size) return undefined;
+		const text = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(bytes);
+		return text.startsWith(preview.text) ? text : undefined;
 	};
 
+	const canWriteText = () => Boolean(window.ao || navigator.clipboard?.writeText);
 	const copy = async (selected?: string) => {
-		if (copying) return;
+		const signal = viewerSignal.current;
+		if (copying || !signal) return;
 		setError(undefined);
 		reset();
 		setCopying(true);
-		const controller = new AbortController();
-		pending.current = controller;
 		try {
-			const text = selected || await wholeText(controller.signal).catch(() => undefined);
-			if (controller.signal.aborted) return;
+			if (!canWriteText()) {
+				setError(t("shell.copyFailed"));
+				return;
+			}
+			const text = selected || await wholeText(signal).catch(() => undefined);
+			if (signal.aborted) return;
 			if (text === undefined) {
 				setError(t("chat.attachment.readFailed"));
 				return;
@@ -203,11 +230,12 @@ function TextViewer({ src, name, document, start, onOpenChange }: {
 	};
 
 	const save = async () => {
-		if (saving) return;
+		const signal = viewerSignal.current;
+		if (saving || !signal) return;
 		setSaving(true);
 		setError(undefined);
 		try {
-			await saveFile(src, name.trim() || "pasted-text.txt");
+			await saveFile(src, name.trim() || "pasted-text.txt", signal);
 		} catch {
 			setError(t("chat.attachment.saveFailed"));
 		} finally {
@@ -222,7 +250,7 @@ function TextViewer({ src, name, document, start, onOpenChange }: {
 				onCloseAutoFocus={restoreFocusOnClose}
 				onCopy={(event) => {
 					const text = selectedText();
-					if (!text) return;
+					if (!text || !canWriteText()) return;
 					event.preventDefault();
 					event.stopPropagation();
 					void copy(text);
@@ -298,7 +326,7 @@ export function AttachmentReader({ kind, src, name, start, onOpenChange, onError
 }) {
 	if (kind === "video") return <AttachmentLightbox open onOpenChange={onOpenChange} kind="video" src={src} name={name} details={attachmentTypeLabel(name)} onError={onError} />;
 	if (kind === "text" || kind === "odt" || kind === "rtf" || kind === "epub") {
-		return <TextViewer key={src} src={src} name={name} document={kind === "text" ? undefined : kind} start={start} onOpenChange={onOpenChange} />;
+		return <TextViewer key={src} src={src} name={name} document={kind === "text" ? undefined : kind} start={start} onOpenChange={onOpenChange} onError={onError} />;
 	}
 	return <DocumentViewer kind={kind} src={src} name={name} onOpenChange={onOpenChange} onError={onError} />;
 }

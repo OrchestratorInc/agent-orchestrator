@@ -11,6 +11,7 @@ export function AttachmentLightbox({
 	kind,
 	src,
 	name,
+	saveName,
 	details,
 	onError,
 	autoPlay = true,
@@ -22,6 +23,7 @@ export function AttachmentLightbox({
 	kind: "image" | "video";
 	src: string;
 	name: string;
+	saveName?: string;
 	/** Type and size, shown under the name when known. */
 	details?: string;
 	/** Told when the picture fails to load or play, so the caller can fall back to another source. */
@@ -37,12 +39,13 @@ export function AttachmentLightbox({
 		kind,
 		src,
 		name,
+		saveName,
 		details,
 		onError,
 		autoPlay,
 		onSaveAsArtifact,
 		artifactBusy,
-	}], [kind, src, name, details, onError, autoPlay, onSaveAsArtifact, artifactBusy]);
+	}], [kind, src, name, saveName, details, onError, autoPlay, onSaveAsArtifact, artifactBusy]);
 
 	return (
 		<MediaViewer

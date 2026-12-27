@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { Pressable } from "../ui/pressable";
 import { AttachmentReader } from "./AttachmentFilePreview";
-import { ChatImageDialog } from "./ChatImage";
+import { AttachmentLightbox } from "./AttachmentLightbox";
 import { ATTACHMENT_TILE_CLASS, attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, STAGED_ATTACHMENT_PATH } from "./messageAttachments";
 
 export type CloudAttachmentSource = { baseUrl: string; orgId: string; sessionId: string };
@@ -79,8 +79,8 @@ export function AttachmentPreviewButton({ path, name, mimeType, source, children
 				{variant === "overlay" ? null : children ?? name}
 			</Pressable>
 			{open && src ? image
-				? <ChatImageDialog open onOpenChange={close} url={src} label={name} />
-				: <AttachmentReader kind="text" src={src} name={name} onOpenChange={close} />
+				? <AttachmentLightbox open kind="image" src={src} name={name} saveName={name} onError={local.onError} onOpenChange={close} />
+				: <AttachmentReader kind="text" src={src} name={name} onError={local.onError} onOpenChange={close} />
 			: null}
 		</>
 	);

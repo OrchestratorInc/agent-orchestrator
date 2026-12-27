@@ -34,7 +34,7 @@ export function CopySaveMenu({ children, disabled, kind, onCopy, onSave }: {
 	);
 }
 
-export function ChatImageMenu({ url, label, children }: { url: string; label: string; children: ReactElement }) {
+export function ChatImageMenu({ url, label, children }: { url: string; label: string | { fileName: string }; children: ReactElement }) {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const failed = (title: string) => (error: unknown) =>

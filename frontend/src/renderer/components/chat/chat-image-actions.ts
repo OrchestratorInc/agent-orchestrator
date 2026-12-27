@@ -168,7 +168,8 @@ export async function saveArtifactMedia(url: string, label: string, cors: boolea
 }
 
 /** Resolves false when the user cancels the save dialog. */
-export async function saveChatImage(url: string, label: string): Promise<boolean> {
+export async function saveChatImage(url: string, label: string | { fileName: string }): Promise<boolean> {
 	const image = await loadChatImage(url);
-	return aoBridge.chatImage.save({ name: chatImageSaveName(url, label, image.mimeType), bytes: image.bytes });
+	const name = typeof label === "string" ? chatImageSaveName(url, label, image.mimeType) : label.fileName;
+	return aoBridge.chatImage.save({ name, bytes: image.bytes });
 }

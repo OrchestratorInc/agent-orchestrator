@@ -39,6 +39,7 @@ export interface MediaViewerItem {
 	referrerPolicy?: HTMLAttributeReferrerPolicy;
 	openOriginalUrl?: string;
 	canSave?: boolean;
+	saveName?: string;
 	onSave?: () => void;
 	onSaveAsArtifact?: () => void;
 	artifactBusy?: boolean;
@@ -334,6 +335,7 @@ export function MediaViewer({
 	const open = index !== null;
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const pressStartedOutside = useRef(false);
+	const actionId = useRef(0);
 	const [actionError, setActionError] = useState<{ key: string; message: string }>();
 	const [last, setLast] = useState(0);
 	const [failedKeys, setFailedKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -349,6 +351,7 @@ export function MediaViewer({
 
 	useEffect(() => {
 		if (index !== null) setLast(index);
+		actionId.current++;
 		setActionError(undefined);
 	}, [index]);
 
@@ -399,9 +402,13 @@ export function MediaViewer({
 	const canSave = item.canSave ?? (item.kind === "image" && Boolean(item.src) && !item.openOriginalUrl);
 	const copySrc = item.kind === "image" && canSave && !broken ? item.src : undefined;
 	const copy = copySrc ? () => {
+		const id = ++actionId.current;
 		setActionError(undefined);
 		reset();
-		void copyChatImage(copySrc).then(confirm, () => setActionError({ key: itemKey, message: t("chat.image.copyFailed") }));
+		void copyChatImage(copySrc).then(
+			() => { if (id === actionId.current) confirm(); },
+			() => { if (id === actionId.current) setActionError({ key: itemKey, message: t("chat.image.copyFailed") }); },
+		);
 	} : undefined;
 	const copyIfNoSelection = (event: SyntheticEvent) => {
 		if (!copy || event.defaultPrevented || isEditableTarget(event.target) || window.getSelection()?.toString()) return;
@@ -415,8 +422,11 @@ export function MediaViewer({
 			return;
 		}
 		if (!item.src) return;
+		const id = ++actionId.current;
 		setActionError(undefined);
-		void saveChatImage(item.src, item.name).catch(() => setActionError({ key: itemKey, message: t("chat.image.saveFailed") }));
+		void saveChatImage(item.src, item.saveName ? { fileName: item.saveName } : item.name).catch(() => {
+			if (id === actionId.current) setActionError({ key: itemKey, message: t("chat.image.saveFailed") });
+		});
 	};
 
 	let bare: ReactNode;

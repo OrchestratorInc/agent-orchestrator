@@ -162,7 +162,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 
 	const save = () => {
 		setSaving(true);
-		void (media.kind === "image" ? saveChatImage(src, fileName) : downloadMedia(src, fileName))
+		void (media.kind === "image" ? saveChatImage(src, { fileName }) : downloadMedia(src, fileName))
 			.catch((error: unknown) => {
 				console.error("save inline media", error);
 				showGlobalToast(t("chat.media.saveError"), undefined, "error");
@@ -233,7 +233,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 		<figure className="my-1 min-w-0 max-w-full" data-inline-media={media.kind} aria-busy={media.kind === "image" && !loaded ? true : undefined}>
 			{media.kind === "image" ? (
 				<div className="group/media relative inline-block max-w-full align-top">
-					<ChatImageMenu url={src} label={fileName}>
+					<ChatImageMenu url={src} label={{ fileName }}>
 						<Pressable
 							onClick={() => setExpanded(true)}
 							aria-label={media.title ? t("chat.image.open", { name: media.title }) : t("chat.image.openUnnamed")}
@@ -302,6 +302,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 					kind={media.kind}
 					src={src}
 					name={media.title}
+					saveName={fileName}
 					details={details}
 					onSaveAsArtifact={!canSaveArtifact || media.kind !== "image" ? undefined : saveArtifact}
 					artifactBusy={savingArtifact}

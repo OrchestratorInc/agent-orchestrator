@@ -232,9 +232,12 @@ describe("StagedAttachmentItems opening a text file", () => {
 		await waitFor(() => expect(write).toHaveBeenCalledWith(whole));
 	});
 
-	it("leaves the clipboard untouched if the whole-file request also returns a partial response", async () => {
+	it.each(["partial", "changed"])("leaves the clipboard untouched if the whole-file response is %s", async (failure) => {
 		const write = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
-		vi.stubGlobal("fetch", vi.fn(async () => new Response("prefix", { status: 206, headers: { "Content-Range": "bytes 0-5/100" } })));
+		vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+			!init?.headers && failure === "changed"
+				? new Response("x".repeat(100))
+				: new Response("prefix", { status: 206, headers: { "Content-Range": "bytes 0-5/100" } })));
 		render(<StagedAttachmentItems paths={[NOTES]} sessionId="s1" apiBaseUrl={API} ariaLabel="Attachments" />);
 		fireEvent.click(await screen.findByRole("button", { name: "attachment-notes.txt" }));
 		fireEvent.click(await screen.findByRole("button", { name: "Copy text" }));
