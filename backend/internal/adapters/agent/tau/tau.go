@@ -196,17 +196,28 @@ func (p *Plugin) command(ctx context.Context, workspace string, cfg ports.AgentC
 		}
 		cmd = append(cmd, "--append-system-prompt", promptFile)
 	}
-	if model := strings.TrimSpace(cfg.Model); model != "" {
-		if provider, modelID, ok := strings.Cut(model, "/"); ok {
-			if provider == "" || modelID == "" {
-				return nil, errors.Errorf("tau: model must be provider/model")
-			}
-			cmd = append(cmd, "--provider", provider, "--model", modelID)
-		} else {
-			cmd = append(cmd, "--model", model)
-		}
+	modelArgs, err := ModelArgs(cfg.Model)
+	if err != nil {
+		return nil, err
 	}
-	return cmd, nil
+	return append(cmd, modelArgs...), nil
+}
+
+// ModelArgs splits a provider/model id into Tau's separate --provider and
+// --model flags. An empty model keeps Tau's own default.
+func ModelArgs(model string) ([]string, error) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return nil, nil
+	}
+	provider, modelID, ok := strings.Cut(model, "/")
+	if !ok {
+		return []string{"--model", model}, nil
+	}
+	if provider == "" || modelID == "" {
+		return nil, errors.Errorf("tau: model must be provider/model")
+	}
+	return []string{"--provider", provider, "--model", modelID}, nil
 }
 
 // SessionInfo reports AO-captured native identity and metadata.
