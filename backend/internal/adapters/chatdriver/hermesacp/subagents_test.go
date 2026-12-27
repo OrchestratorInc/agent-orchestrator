@@ -203,6 +203,19 @@ func TestAnEndedChildWaitsForItsSummary(t *testing.T) {
 	}
 }
 
+func TestAReplyKeepsItsCodeIndentation(t *testing.T) {
+	path, db := stateDB(t)
+	run(t, db, `INSERT INTO resumable_subagents VALUES ('sa-0-a', 'running', '{"session_id": "child-1"}')`)
+	run(t, db, `INSERT INTO messages (session_id, role, content) VALUES ('child-1', 'assistant', '    print(42)'), ('child-1', 'assistant', '  ')`)
+	updates, _ := newStateReader(path).Read(context.Background(), launch6)
+	if len(updates) != 1 {
+		t.Fatalf("updates = %+v; want only the nonblank reply", updates)
+	}
+	if reply := updates[0].Update.AgentMessageChunk; reply == nil || reply.Content.Text.Text != "    print(42)" {
+		t.Fatalf("reply = %+v; want the indented code line as written", updates[0].Update)
+	}
+}
+
 func TestWithNoSummaryTheLastReplyFromAnEarlierReadIsTheReport(t *testing.T) {
 	path, db := stateDB(t)
 	saved := summaryWait
