@@ -22,10 +22,9 @@ describe("conversationMenuGroups", () => {
 		expect(account({ canMove: false })).toMatchObject({ disabled: true });
 	});
 
-	// Only these seven, each in its group, on both platforms.
-	it("offers Terminal, Preview, Artifacts, Pin, PR Review, Compact and Archive in four groups", () => {
-		expect(layout({ ...base, artifactCount: 2, hasPullRequest: true })).toEqual([
-			["Open", ["Shell", "Preview", "Artifacts"]],
+	it("offers Terminal, Preview, Computer use, Artifacts, Pin, PR Review, Compact and Archive in four groups", () => {
+		expect(layout({ ...base, hasComputerUse: true, artifactCount: 2, hasPullRequest: true })).toEqual([
+			["Open", ["Shell", "Preview", "Computer use", "Artifacts"]],
 			["Worker", ["Pin", "PR Review"]],
 			["Context", ["Compact"]],
 			["Session", ["Archive"]],
@@ -39,8 +38,8 @@ describe("conversationMenuGroups", () => {
 		expect(items.filter((item) => item.glyph).map((item) => [item.label, item.glyph])).toEqual([["PR Review", "pullRequest"]]);
 	});
 
-	// On an empty session both led to an empty page.
-	it("offers Artifacts and PR Review only once there is something to open", () => {
+	// On an empty session each led to an empty page.
+	it("offers Computer use, Artifacts and PR Review only once there is something to open", () => {
 		expect(layout(base)).toEqual([
 			["Open", ["Shell", "Preview"]],
 			["Worker", ["Pin"]],
@@ -48,6 +47,7 @@ describe("conversationMenuGroups", () => {
 			["Session", ["Archive"]],
 		]);
 		expect(layout({ ...base, artifactCount: 0 })[0][1]).not.toContain("Artifacts");
+		expect(layout({ ...base, hasComputerUse: false })[0][1]).not.toContain("Computer use");
 	});
 
 	// Only where the agent can carry the conversation on in Terminal UI, and

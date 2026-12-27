@@ -267,7 +267,7 @@ func TestMuteRouteIsGone(t *testing.T) {
 	}
 }
 
-// TestRosterRoutesBlockedOnLANListener pins isLANControlBlockedPath's decision
+// TestRosterRoutesBlockedOnLANListener pins isLANControlBlockedRequest's decision
 // for these two literal paths, so it catches deletion of the "/api/v1/mobile"
 // entry from lanControlBlockedPrefixes. It is intentionally decoupled from
 // what mountMobileDevices actually mounts, so it CANNOT catch the roster
@@ -279,7 +279,7 @@ func TestMuteRouteIsGone(t *testing.T) {
 // lan_listener_test.go covers that end-to-end.
 func TestRosterRoutesBlockedOnLANListener(t *testing.T) {
 	for _, path := range []string{"/api/v1/mobile/devices", "/api/v1/mobile/devices/i1"} {
-		if !httpd.IsLANControlBlockedPathForTest(path) {
+		if !httpd.IsLANControlBlockedRequestForTest(http.MethodGet, path) {
 			t.Fatalf("%s must be blocked on the LAN listener — a phone must not read or change the roster", path)
 		}
 	}
@@ -287,7 +287,7 @@ func TestRosterRoutesBlockedOnLANListener(t *testing.T) {
 
 // TestRosterMountedRoutesAreLANBlocked walks the actual routes
 // mountMobileDevices registers on the real router and asserts every one of
-// them is reported blocked by isLANControlBlockedPath. Unlike
+// them is reported blocked by isLANControlBlockedRequest. Unlike
 // TestRosterRoutesBlockedOnLANListener (which restates two path literals),
 // this test fails if the roster routes are ever moved or aliased off the
 // /api/v1/mobile prefix, since it derives its path list from the router
@@ -304,7 +304,7 @@ func TestRosterMountedRoutesAreLANBlocked(t *testing.T) {
 		}
 		checked++
 		concrete := strings.ReplaceAll(route, "{installId}", "i1")
-		if !httpd.IsLANControlBlockedPathForTest(concrete) {
+		if !httpd.IsLANControlBlockedRequestForTest(method, concrete) {
 			t.Errorf("%s %s is mounted but not blocked on the LAN listener", method, concrete)
 		}
 		return nil

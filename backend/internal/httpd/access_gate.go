@@ -135,7 +135,7 @@ func (g *accessGate) check(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rctx := chi.NewRouteContext()
-	remoteBlocked := requestscope.IsLAN(r.Context()) && (isLANControlBlockedPath(probe.URL.Path) || isLANControlBlockedRequest(method, probe.URL.Path))
+	remoteBlocked := requestscope.IsLAN(r.Context()) && isLANControlBlockedRequest(method, probe.URL.Path)
 	if remoteBlocked || !g.routes.Match(rctx, method, routePath(probe)) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "CHECK_ROUTE_NOT_FOUND", method+" "+probe.URL.Path+" has no handler", nil)
 		return

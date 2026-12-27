@@ -11,7 +11,7 @@ const ROUTE_WORDS = new Set([
 	"account-token", "accounts", "agents", "approvals", "approve", "artifact-files", "artifact-snapshots", "artifact-versions", "artifacts",
 	"attachments", "auto-inject-ci", "auto-inject-review", "auto-resume", "auto-review", "blob", "branches",
 	"browser", "button", "cancel", "chat", "chat-view", "check", "cleanup", "clone", "close", "codex", "comments",
-	"compact", "composer-draft", "config-options", "connect", "connectors", "conversation", "decline", "delegate", "dequeue", "details",
+	"compact", "composer-draft", "computer-use", "config-options", "connect", "connectors", "conversation", "decline", "delegate", "dequeue", "details",
 	"device", "devices", "diffs", "dirs", "edit", "endpoints", "ensure-chat", "exit-agent", "file", "files", "finish",
 	"fork", "fork-options", "fs", "github-availability", "github-owners", "history", "identity", "imports", "initialize",
 	"inputs", "interface-transition", "interrupt", "kill", "live", "manifest", "mcp", "merge", "messages", "models",
@@ -20,15 +20,15 @@ const ROUTE_WORDS = new Set([
 	"projects", "proposals", "provider-switch", "prs", "push", "quality", "read", "read-all", "refresh", "released",
 	"reload", "remote-host", "renders", "repos", "rerequest", "resolve", "restore", "resume-agent", "retry", "reviews",
 	"revision", "rollback", "routines",
-	"screenshot", "search", "selection", "send", "sessions", "settings", "shell-terminals", "skills", "state", "steer",
-	"steer-or-send", "switch", "sync", "telemetry", "title", "tree", "trigger", "turns", "uploads", "validate",
+	"screenshot", "screenshots", "search", "selection", "send", "sessions", "settings", "shell-terminals", "skills", "state", "steer",
+	"steer-or-send", "switch", "sync", "telemetry", "timeline", "title", "tree", "trigger", "turns", "uploads", "validate",
 	"workspace",
 ]);
 
 // After these, the rest of the path is a file the user's workspace holds, even
 // when a file happens to share a name with a route word. (`renders` is not one:
 // a render id is followed by route words such as `artifact`.)
-const FILE_PARENTS = new Set(["files", "artifact-files"]);
+const FILE_PARENTS = new Set(["files", "artifact-files", "screenshots"]);
 
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 

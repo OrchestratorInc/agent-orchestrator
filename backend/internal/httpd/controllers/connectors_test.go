@@ -177,7 +177,7 @@ func TestConnectorSignInRoutesAndCallbackPage(t *testing.T) {
 	if status, body := connectorCall(t, srv, http.MethodPost, "/api/v1/connectors/linear/connect/finish", `{"callbackUrl":"http://evil.example.com/oauth/mcp/callback?code=c&state=s1"}`); status != http.StatusBadRequest || !strings.Contains(body, "CONNECTOR_SIGNIN_ADDRESS") {
 		t.Fatalf("finish with a wrong address = %d %s", status, body)
 	}
-	if !httpd.IsLANControlBlockedPathForTest("/oauth/mcp/callback") {
+	if !httpd.IsLANControlBlockedRequestForTest(http.MethodGet, "/oauth/mcp/callback") {
 		t.Fatal("the sign-in callback must not answer on the remote listener")
 	}
 }
@@ -194,7 +194,7 @@ func TestConnectorProxyRouteIsMountedAndLoopbackOnly(t *testing.T) {
 		t.Fatalf("launch details without a session token = %d %s", status, body)
 	}
 	for _, path := range []string{"/mcp/s/ao-1/connectors/linear", "/mcp/s/ao-1/connectors/paper/launch"} {
-		if !httpd.IsLANControlBlockedPathForTest(path) {
+		if !httpd.IsLANControlBlockedRequestForTest(http.MethodGet, path) {
 			t.Fatalf("%s must not answer on the remote listener", path)
 		}
 	}
@@ -222,7 +222,7 @@ func TestConnectorImportRoutesHideValuesAndKeepCommandsOnLoopback(t *testing.T) 
 		}
 		return map[string]string{out.Candidates[0].Key: out.Candidates[0].ID, out.Candidates[1].Key: out.Candidates[1].ID}
 	}
-	if !httpd.IsLANControlBlockedPathForTest("/api/v1/connectors/import") {
+	if !httpd.IsLANControlBlockedRequestForTest(http.MethodPost, "/api/v1/connectors/import") {
 		t.Fatal("the import list reads this computer's agent configuration and must not answer on the remote listener")
 	}
 	lan := newConnectorTestServer(t, true)
