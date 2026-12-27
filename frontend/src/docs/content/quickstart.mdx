@@ -1,26 +1,15 @@
 ---
 title: Quickstart
-description: Add a project, start one worker, and follow it from task to pull request.
+description: Ask a coding agent a question about a local repository and verify the answer in the desktop app.
 ---
 
-This guide walks through a first task in the desktop app: add a repository, start a worker, follow its work, and review the result.
+[Install the desktop app](/installation) and [sign in to a coding agent](/installation#install-and-sign-in-to-an-external-agent) first. You can do this exercise without the `ao` command or a pull request.
 
-<Callout type="info" title="From a terminal or a coding agent">
-	Run `ao setup --json` in the repository to start the daemon, check the agent and GitHub, and register the project in one command. It works with or without the desktop app; for a machine without it, see [Install the CLI only](/installation#install-the-cli-only). Then run `ao task start "<brief>" --wait` to hand over a task and confirm it started. With a Chat orchestrator, `ao task wait <task-id> --until done` waits for its result. A Terminal UI orchestrator's task can't be waited on that way: `ao task status <task-id>` checks it once, and its terminal shows the rest. See [Use Orchestrator from your coding agent](/agent-setup).
-</Callout>
-
-<Callout type="info" title="Before you start">
-	Install Orchestrator and sign in with `gh` if you use a GitHub project. If you choose an external coding agent, install it and sign in from **Settings → Agents** (**Install** and **Login**), or with the agent's own login command. Orchestrator calls these tools harnesses. Unreal Agent is built in for Chat on macOS and Linux. See [Installation](/installation).
-</Callout>
+Working from a terminal? Follow the [CLI walkthrough](/agent-setup#start-here). To have an existing agent handle setup, [give it these instructions](/guides/agent-setup).
 
 ## Pick a safe first task
 
-Choose a repository where you can create a branch and pull request. Good first tasks have a clear finish line:
-
-- Fix a small bug with a reproducible failure.
-- Add one focused test.
-- Update a short documentation page.
-- Make a narrow refactor with explicit acceptance criteria.
+Choose a Git repository you can share with your agent. Find a heading in a committed `README.md` on its default branch. You’ll ask the agent to quote the first heading so you can check its answer. If the file has a different name, change the prompt to match.
 
 ## Run the first session
 
@@ -29,60 +18,62 @@ Choose a repository where you can create a branch and pull request. Good first t
 
 ### Add the repository
 
-Open Orchestrator, choose **New project**, then **Open a local folder**, and select the local repository. To start from a remote repository, choose **Import a repo** and Orchestrator clones it first. The desktop app registers the project and keeps the original checkout intact.
+If your project is already open, [send the prompt](#send-the-first-prompt).
+
+Otherwise, use the dialog that opens after setup or click `+` in the sidebar. Follow the option you see.
+
+- **New project** — Choose **On this computer** if asked, then **Open a local folder** and select the repository root. **Import a repo** clones a remote repository first.
+- **New orchestrator** — Choose **Start from scratch**, continue through the name and objective screen, then choose **On this computer** and **Add a local folder**. Select the repository and a ready agent, then **Continue**.
+
+If a local project can’t resolve its default branch, open **Project settings** and set **Default branch** to an existing branch with at least one commit.
 
 <Annotated src="/docs/images/desktop/new-project.jpg" alt="The New project dialog: Import a repo, Open a local folder, Open a workspace, or Start a standalone agent" width={1280} height={800} />
 
 </Step>
 <Step>
 
-### Create a worker
+<span id="create-a-worker" />
+### Send the first prompt
 
-Click **New task** in the project to open a new chat, select an available coding agent, and send a specific prompt. The session starts when you send it. External agents appear after installation; Unreal Agent is built into Orchestrator for Chat on supported macOS and Linux. Orchestrator lists agents under **Agents** in Settings.
+If the project opens in its orchestrator chat, send the prompt there. The orchestrator can delegate work to workers. To ask one worker directly, choose **New task** from the project menu and check the project and agent below the message box. Send the prompt **once**, in the chat you chose.
+
+```text title="Prompt"
+Quote the first heading in README.md. Do not edit files, commit, push or open a PR.
+```
 
 <Annotated src="/docs/images/desktop/new-task.jpg" alt="A new task: a prompt typed into the composer, with the project chosen below it" width={1900} height={600} />
-
-New sessions open in the interface set by **Default session interface** under **Settings → General**; agents without Chat support start in their Terminal UI:
-
-- **Chat** for structured conversation, activities, approvals, plans, and durable history.
-- **Terminal UI** for the harness's native interactive terminal.
-
-Orchestrator creates an isolated git worktree and branch for the session before launching the selected controller.
 
 </Step>
 <Step>
 
 ### Follow the session
 
-Select the session in the sidebar or board. The main pane shows its Chat conversation or live terminal. The inspector shows session details, pull-request state, reviews, changed files, and browser preview.
+Open the session from the sidebar or board. Follow the conversation in **Chat** or the agent’s output in **Terminal UI**. If it asks for approval, review the action before responding. This task needs no file edits.
+
+Compare the reply with the first heading in the file on the same branch. The heading should match exactly. If a worker ran, open **Files → Changes** in its session and check for unexpected edits. If the agent never starts, [check agent readiness](/troubleshooting#agents-and-sessions).
 
 <Annotated src="/docs/images/desktop/session-chat.jpg" alt="A finished Chat turn: the prompt, a folded Worked for row and the agent's reply" width={2160} height={1350} />
-
-Orchestrator combines activity such as active, idle, waiting for input, blocked, or exited with pull-request facts to show the session's status.
 
 </Step>
 <Step>
 
 ### Give feedback
 
-Use the Chat composer or session message controls for follow-up instructions. Keep corrections concrete:
+If the answer differs, follow up in the same session.
 
 ```text title="Prompt"
-Keep this change limited to the API route. Do not refactor the shared client.
+Which file path and branch did you read? Please include the line number.
 ```
-
-For a TUI session, the terminal remains available when direct interaction is needed.
 
 </Step>
 <Step>
 
-### Review the pull request
+<span id="review-the-pull-request" />
+### Optional pull request review
 
-After the worker opens or claims a pull request, Orchestrator shows a concise summary of CI, reviewers, unresolved review comments, and mergeability. You can run a reviewer agent, send requested changes back to the worker, resolve comments, or merge when appropriate.
+For a later task that changes code, specify the scope and tests, and say whether to open a pull request. Once the worker opens or claims one, [review its checks and comments](/dashboard#pull-requests-and-reviews) before merging.
 
 <Annotated src="/docs/images/desktop/session-summary.jpg" alt="The inspector's Summary tab: the pull request with checks passing, changes requested and not mergeable yet" width={2160} height={1350} />
-
-Orchestrator never force-deletes a dirty worktree. Cleanup preserves user work when it cannot safely remove a session workspace.
 
 </Step>
 </Steps>
@@ -107,15 +98,14 @@ If offered, **Finish work, then switch** waits for accepted work. **Stop now and
 
 ## Optional CLI
 
-The CLI is a thin client for the local daemon, which the desktop app runs while it is open. It is useful for scripting and terminal-first workflows, but is not required for normal desktop use. The app bundles `ao` and links it onto your `PATH` on first launch when it can, and the Homebrew cask always does; [Installation](/installation#where-ao-is) shows where it is otherwise. Without the app, `ao serve` runs the daemon. See the [command reference](/cli/commands) for every command and flag. To let a coding agent set up and drive Orchestrator, see [Use Orchestrator from your coding agent](/agent-setup).
+[Find the bundled CLI](/installation#where-the-ao-command-is) or [install it without the desktop app](/installation#install-the-cli-only). With the daemon running, inspect its state and list sessions, including orchestrators.
 
 ```bash
-ao status
-ao session ls
-ao send --session <session-id> --message "Run the focused tests before you finish."
+ao status --json
+ao session ls --all --json
 ```
 
-Choose the default interface with **Default session interface** in **Settings → General**. Project agent settings choose the coding agent, model, reasoning effort, and permissions. They do not set the global Chat or Terminal UI default.
+For a new task, follow the [CLI walkthrough](/agent-setup#start-here). `ao task start --wait` confirms startup. For Chat, `ao task wait TASK_ID --until done --json` returns the result. For Terminal UI, check `ao task status TASK_ID --json` and the terminal. Replace `TASK_ID` with the returned `taskId`.
 
 <span id="next" />
 

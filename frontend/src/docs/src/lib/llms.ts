@@ -19,15 +19,13 @@ export const COMMANDS_SLUGS = ["cli", "commands"];
 
 /** The commands an agent needs before it reads anything else. */
 const AGENT_QUICKSTART = [
-  "```bash",
-  "curl -fsSL https://orchestrator.inc/cli/install.sh | sh      # macOS/Linux: installs ao under ~/.ao/host, writes ~/.local/bin/ao",
-  'export PATH="$HOME/.local/bin:$PATH"                         # when ~/.local/bin is not on PATH yet; the installer only prints this line',
-  "ao setup --path /absolute/path/to/repo --json                # daemon, agent, GitHub, project; keep project.id; exit 10 = a person must run next_actions",
-  'ao task start "<brief>" --project <project-id> --wait --json # hand the task to the project orchestrator; keep taskId',
-  "ao task wait <task-id> --until done --json                   # Chat orchestrator: wait for the result; reply holds the final answer (Terminal UI: poll ao task status)",
-  "```",
+  `Use the desktop app’s bundled CLI or follow [Installation](${COMPANY.DOCS_URL}/installation.md) for a CLI-only machine. Run each step separately from the intended Git repository.`,
   "",
-  "Exit codes shared by the commands: 0 done, 1 failed, 2 usage error, 3 a person must act, 4 still going when the wait ended (do not start it again), 5 refused by the token limit or an invalid token, 10 (ao setup) a person must act first, 65 a newer Orchestrator already migrated the database, 75 another Orchestrator process holds the data directory. With --json (refused by ao mcp, ao update, ao triage, ao completion and ao help, and by ao task, ao service and ao artifact without a subcommand), a failure prints {\"error\": {...}} on stderr; follow its hint before retrying. A worker's PR is in `ao session get <id> --json` under session.prs[].url. `ao <command> --help` is authoritative for the installed version.",
+  "1. Run `ao version`, then `ao setup --json`. On exit 10, inspect `steps` and `next_actions` and have the person complete any login before retrying setup. Continue only when `ready` is true and `project.path` matches.",
+  '2. Replace PROJECT_ID with `project.id`. For a repository with a committed README, try `ao task start "Quote the first heading in README.md. Do not edit files, commit, push or open a PR." --worker --project PROJECT_ID --wait --json`. Omit `--worker` to delegate through the orchestrator. This confirms startup. Save the full `taskId`.',
+  "3. Replace TASK_ID with `taskId`. For Chat, run `ao task wait TASK_ID --until done --json` and check `status` and `reply` against the file. For Terminal UI, check `ao task status TASK_ID --json` and the session terminal.",
+  "",
+  `On exit 3, check for a question or approval. On exit 4, the wait ended without confirmation. Do not resubmit. Follow the existing task ID. See [exit codes and errors](${COMPANY.DOCS_URL}/agent-setup.md#exit-codes-and-errors).`,
 ];
 
 /** The page coding agents follow to install and drive Orchestrator; linked near the top of llms.txt. */
