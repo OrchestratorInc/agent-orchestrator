@@ -812,7 +812,7 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	}
 	if s.setupTokenSupersededLocked(account, r) {
 		s.mu.Unlock()
-		return &reading{limitsChanged: true, limitsErr: ports.ErrAgentAccountChanged.Error()}
+		return &reading{limitsChanged: true, identityErr: ports.ErrAgentAccountChanged.Error()}
 	}
 	if err == nil && r.limits != nil && r.limitsErr == "" {
 		email, plan := identity.Email, identity.Plan
@@ -829,11 +829,13 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		s.mu.Unlock()
 		return prev
 	}
+	if prev != nil && prev.limitsChanged && (err != nil || probeErr != nil) {
+		r.limitsChanged = true
+	}
 	if err != nil {
 		if prev != nil {
 			r.identity, r.limits = prev.identity, prev.limits
 			r.confirmed, r.confirmedSeq = prev.confirmed, prev.confirmedSeq
-			r.limitsChanged = r.limitsChanged || prev.limitsChanged
 		}
 		switch {
 		case prev != nil && prev.mismatch:

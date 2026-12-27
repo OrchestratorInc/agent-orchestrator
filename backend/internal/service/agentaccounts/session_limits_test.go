@@ -256,6 +256,15 @@ func TestSessionLimitsPreserveUsageLoginConflict(t *testing.T) {
 			t.Fatalf("failed probe cleared login conflict: %v", err)
 		}
 		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
+			return ports.AgentAccountProbe{
+				Identity:  domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: "a@example.com"},
+				LimitsErr: context.DeadlineExceeded,
+			}
+		}
+		if _, _, err := svc.SessionLimits(t.Context(), "session", domain.HarnessAgy, true); !errors.Is(err, ports.ErrAgentAccountChanged) {
+			t.Fatalf("failed CLI check cleared login conflict: %v", err)
+		}
+		provider.probe = func(context.Context, string) ports.AgentAccountProbe {
 			result := refreshProbe(7)
 			result.Identity.Email = "a@example.com"
 			return result

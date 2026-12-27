@@ -229,7 +229,7 @@ func TestSetupTokenReplacement(t *testing.T) {
 		}
 		claude.limitsErr = nil
 	}
-	if late := svc.read(ctx, account); !late.limitsChanged || late.limits != nil {
+	if late := svc.read(ctx, account); !late.limitsChanged || late.limits != nil || late.knownUnusable() {
 		t.Fatalf("late usage after replacement = %+v", late)
 	}
 	if cached := svc.cachedReading(account.ID); cached == nil || cached.limits != nil {
@@ -266,7 +266,7 @@ func TestSetupTokenReplacement(t *testing.T) {
 	}
 	store.onLookup = nil
 	claude.onLimits = func() {
-		if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: replacementFixture}); err != nil {
+		if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: replacementFixture + "\n"}); err != nil {
 			t.Fatal(err)
 		}
 	}

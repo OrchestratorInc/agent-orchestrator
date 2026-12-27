@@ -205,7 +205,7 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 			}
 			return LoginStart{}, err
 		}
-		if previousErr != nil || previous != req.Secret {
+		if previousErr != nil || previous != strings.TrimSpace(req.Secret) {
 			s.mu.Lock()
 			s.cancelRefreshLocked(account.ID)
 			delete(s.readings, account.ID)
