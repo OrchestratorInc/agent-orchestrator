@@ -1193,14 +1193,18 @@ async function controlPlaneRefusal(response: Response): Promise<string | undefin
   }
 }
 
-// Whether the control plane saved an account login as its harness's default
-// account, from its answer ({ agentAccount: { isDefault } }).
-async function savedAsDefaultAccount(response: Response): Promise<boolean> {
+// Account saves return one row. Read it once for both the local fallback and
+// Settings verification. Only the saved UUID may cross IPC from this response.
+async function savedAgentAccount(response: Response) {
   try {
-    const answer = (await response.json()) as { agentAccount?: { isDefault?: unknown } };
-    return answer.agentAccount?.isDefault === true;
+    const { agentAccount } = (await response.json()) as { agentAccount?: { id?: unknown; isDefault?: unknown } };
+    const id = agentAccount?.id;
+    return {
+      id: typeof id === "string" && UUID_PATTERN.test(id) ? id : undefined,
+      isDefault: agentAccount?.isDefault === true,
+    };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -1374,6 +1378,7 @@ export function installCloudIPC(
       // A confirmed save wins a simultaneous Cancel. Finish reading the default
       // account and updating its fallback unless another login takes ownership.
       attempt.saved = true;
+      const saved = account === undefined ? undefined : await savedAgentAccount(response);
 
       // Persist the captured Claude setup-token locally as a fallback for local
       // sessions, only once the cloud copy is saved: a failed cloud save must not
@@ -1383,14 +1388,14 @@ export function installCloudIPC(
       // says which account the login became (an added one is the default when it
       // is the first, or when the default stopped working).
       if (persistLocalClaudeToken === true && credential.provider === "claude-code" && credential.credentialType === "oauth_token" &&
-        (account === undefined || await savedAsDefaultAccount(response))) {
+        (account === undefined || saved?.isDefault)) {
         await withAuthMutation(dataDir, async () => {
           checkOwner();
           await persistLocalClaudeOAuthToken(dataDir, credential.secret);
         });
       }
       checkOwner();
-      return undefined;
+      return saved?.id ? { accountId: saved.id } : undefined;
     } finally {
       if (activeProviderAuth === attempt) activeProviderAuth = undefined;
     }

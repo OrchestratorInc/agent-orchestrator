@@ -574,7 +574,7 @@ describe("native WorkOS authentication", () => {
     const connectAccount = async (account: string) => {
       const handler = mocks.ipcHandle.mock.calls.find(
         ([channel]) => channel === "cloud:connectProviderAuth",
-      )?.[1] as (event: unknown, input: unknown) => Promise<void>;
+      )?.[1] as (event: unknown, input: unknown) => Promise<{ accountId: string } | undefined>;
       return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", persistLocalClaudeToken: true, account });
     };
 
@@ -589,17 +589,18 @@ describe("native WorkOS authentication", () => {
       await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
     });
 
-    it("keeps the accepted account response readable through a late Cancel", async () => {
+    it("returns only the saved ID and keeps the default fallback through a late Cancel", async () => {
+      const accountId = "33333333-3333-4333-8333-333333333333";
       vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, init) => {
         const response = new Response("{}");
         vi.spyOn(response, "json").mockImplementationOnce(async () => {
           await cancelLogin();
           init?.signal?.throwIfAborted();
-          return { agentAccount: { isDefault: true } };
+          return { agentAccount: { id: accountId, isDefault: true, email: "private@example.test" } };
         });
         return response;
       });
-      await connectAccount("new");
+      await expect(connectAccount("new")).resolves.toStrictEqual({ accountId });
       await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
     });
 
@@ -615,7 +616,7 @@ describe("native WorkOS authentication", () => {
     const connect = (account: unknown) => {
       const handler = mocks.ipcHandle.mock.calls.find(
         ([channel]) => channel === "cloud:connectProviderAuth",
-      )?.[1] as (event: unknown, input: unknown) => Promise<void>;
+      )?.[1] as (event: unknown, input: unknown) => Promise<{ accountId: string } | undefined>;
       return handler({}, { baseUrl: "https://cloud.example", provider: "codex", account });
     };
     const accountId = "33333333-3333-4333-8333-333333333333";
@@ -627,14 +628,47 @@ describe("native WorkOS authentication", () => {
     });
 
     it("saves a login as another account, or signs an account in again", async () => {
-      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 201 }));
-      await connect("new");
-      await connect(accountId);
+      const saved = { agentAccount: { id: accountId, agent: "codex", name: "private", isDefault: false } };
+      const fetchMock = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(Response.json(saved, { status: 201 }))
+        .mockResolvedValueOnce(Response.json(saved));
+      await expect(connect("new")).resolves.toStrictEqual({ accountId });
+      await expect(connect(accountId)).resolves.toStrictEqual({ accountId });
       const requests = fetchMock.mock.calls.map(([url, init]) => ({ url: String(url), method: init?.method, body: JSON.parse(String(init?.body)) }));
       expect(requests).toEqual([
         { url: "https://cloud.example/api/cloud/v1/me/agent-accounts", method: "POST", body: { agent: "codex", credentialType: "auth_json", secret: "{\"tokens\":{}}" } },
         { url: `https://cloud.example/api/cloud/v1/me/agent-accounts/${accountId}/credential`, method: "PUT", body: { credentialType: "auth_json", secret: "{\"tokens\":{}}" } },
       ]);
+    });
+
+    it("returns only the newer account ID when two additions finish out of order", async () => {
+      const previousId = "11111111-1111-4111-8111-111111111111";
+      let reading!: () => void;
+      const started = new Promise<void>((resolve) => { reading = resolve; });
+      let finish!: () => void;
+      const response = new Response(null, { status: 201 });
+      vi.spyOn(response, "json").mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({ agentAccount: { id: previousId } });
+        reading();
+      }));
+      const save = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response)
+        .mockResolvedValueOnce(Response.json({ agentAccount: { id: accountId } }, { status: 201 }));
+      const first = connect("new");
+      await started;
+      await expect(connect("new")).resolves.toStrictEqual({ accountId });
+      finish();
+      await expect(first).rejects.toThrow("cancelled");
+      expect(save).toHaveBeenCalledTimes(2);
+    });
+
+    it("never substitutes a provider ID, request ID or malformed response for the saved account ID", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(Response.json({ providerConnection: { id: accountId } }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+        .mockResolvedValueOnce(Response.json({ agentAccount: { id: "invalid" } }));
+      await expect(connect(undefined)).resolves.toBeUndefined();
+      await expect(connect(accountId)).resolves.toBeUndefined();
+      await expect(connect("new")).resolves.toBeUndefined();
     });
 
     it("refuses an account that is not an id before the login starts", async () => {
