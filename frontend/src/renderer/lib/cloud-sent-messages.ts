@@ -1,5 +1,6 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { artifactMimeType } from "./artifact-attachment";
+import type { PendingAgentSwitch } from "../components/chat/AgentSwitchPicker";
 import type { CloudCpClientEvent } from "./cloud-cp";
 import { CHAT_EVENTS_CACHE_MS } from "./cloud-chat-history";
 import type { CloudAttachment } from "./cloud-attachments";
@@ -17,6 +18,14 @@ export interface CloudSentMessage {
 	turnId?: string;
 	steerInto?: string;
 	wakes?: boolean;
+	agentSwitch?: {
+		sourceHarness: string;
+		sourceModel?: string;
+		pick: PendingAgentSwitch;
+		transitionId?: string;
+		confirmed?: boolean;
+		awaitingProvider?: boolean;
+	};
 	/** Refused, or no answer came: not shown, but its event is still known if it arrives. */
 	unanswered?: boolean;
 }
