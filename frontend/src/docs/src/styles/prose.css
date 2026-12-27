@@ -40,8 +40,12 @@
 
 .docs-prose :is(h2, h3, h4):not(.not-prose, .not-prose *) {
   color: var(--foreground);
-  scroll-margin-top: calc(var(--header-height) + 24px);
   text-wrap: balance;
+}
+
+/* Translated headings and renamed sections keep their old links on empty spans. */
+.docs-prose :is(h2, h3, h4, span[id]:empty):not(.not-prose, .not-prose *) {
+  scroll-margin-top: calc(var(--header-height) + 24px);
 }
 
 .docs-prose h2:not(.not-prose, .not-prose *) {
