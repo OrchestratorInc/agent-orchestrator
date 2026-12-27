@@ -445,3 +445,166 @@ func TestBatchLeavesOutReviewFeedbackWhileAutoInjectIsOff(t *testing.T) {
 		t.Fatalf("want the CI failure alone, got %q", got)
 	}
 }
+
+type fakeSteerChatQueue struct {
+	fakeChatQueue
+	steered bool
+	err     error
+	calls   int
+}
+
+func (q *fakeSteerChatQueue) SteerQueuedCI(context.Context, domain.SessionID) (bool, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.calls++
+	return q.steered, q.err
+}
+
+func (q *fakeSteerChatQueue) steerCalls() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.calls
+}
+
+func TestChatCISteersActiveTurnAndFallsBackToQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		steered      bool
+		steerErr     error
+		wantSteers   int
+		wantReleases int
+	}{
+		{"steered active turn", true, nil, 1, 0},
+		{"refused falls back to queue", false, nil, 1, 1},
+		{"accepted steer with record error skips queue release", true, context.Canceled, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, _ := newManager()
+			queue := &fakeSteerChatQueue{steered: tc.steered, err: tc.steerErr}
+			m.SetChatQueue(queue)
+			rec := working("mer-1")
+			rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
+			st.sessions["mer-1"] = rec
+			o := ports.PRObservation{
+				Fetched: true, URL: "pr1", CI: domain.CIFailing,
+				Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
+			}
+			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+				t.Fatal(err)
+			}
+			if queue.steerCalls() != tc.wantSteers || queue.released() != tc.wantReleases {
+				t.Fatalf("steers=%d releases=%d, want %d/%d", queue.steerCalls(), queue.released(), tc.wantSteers, tc.wantReleases)
+			}
+		})
+	}
+}
+
+func TestCISteerCoalesceWindowSurvivesActiveToolSignals(t *testing.T) {
+	m, st, _ := newManager()
+	queue := &fakeSteerChatQueue{steered: true}
+	m.SetChatQueue(queue)
+	m.SetBatchWindow(10 * time.Millisecond)
+	m.SetCISteerWindow(time.Hour)
+
+	rec := working("mer-1")
+	rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
+	st.sessions["mer-1"] = rec
+
+	o := ports.PRObservation{
+		Fetched: true, URL: "pr1", CI: domain.CIFailing,
+		Checks: []ports.PRCheckObservation{{Name: "lint", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "unused"}},
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		t.Fatal(err)
+	}
+	_ = m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Timestamp: time.Now()})
+	time.Sleep(40 * time.Millisecond)
+	if queue.steerCalls() != 0 {
+		t.Fatalf("mid-turn active signal cut short the CI coalesce window: steers=%d", queue.steerCalls())
+	}
+
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions["mer-1"] = rec
+	_ = m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: domain.ActivityIdle, Timestamp: time.Now()})
+	deadline := time.Now().Add(2 * time.Second)
+	for queue.released() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if queue.released() != 1 {
+		t.Fatalf("turning idle should flush coalesced CI promptly; releases=%d", queue.released())
+	}
+}
+
+func TestVerifySteeredCISendsOneFollowUpWhenUnpushedAndSkipsWhenPushed(t *testing.T) {
+	setup := func(preSHA, postSHA string, postCI domain.CIState) ([]string, *Manager, *fakeMessenger, string) {
+		m, st, msg := newManager()
+		queue := &fakeSteerChatQueue{steered: true}
+		m.SetChatQueue(queue)
+		curSHA := preSHA
+		m.ciSteer.remoteSHA = func(context.Context, string, string) string { return curSHA }
+
+		rec := working("mer-1")
+		rec.Mode, rec.Activity.State = domain.SessionModeChat, domain.ActivityActive
+		rec.Metadata.WorkspacePath = "/tmp/wt"
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", CI: domain.CIFailing, SourceBranch: "feat/x"}}
+
+		o := ports.PRObservation{
+			Fetched: true, URL: "pr1", CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
+		}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		m.ciSteer.mu.Lock()
+		var clientID string
+		for id := range m.ciSteer.pending {
+			clientID = id
+		}
+		m.ciSteer.mu.Unlock()
+		if clientID == "" {
+			t.Fatal("expected pre-steer CI snapshot to be recorded")
+		}
+
+		curSHA = postSHA
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions["mer-1"] = rec
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", CI: postCI, SourceBranch: "feat/x"}}
+		before := len(msg.sent())
+		m.VerifySteeredCI(ctx, "mer-1", []string{clientID})
+		return msg.sent()[before:], m, msg, clientID
+	}
+
+	t.Run("unpushed failing CI triggers exactly one follow-up", func(t *testing.T) {
+		got, m, msg, clientID := setup("sha-1", "sha-1", domain.CIFailing)
+		if len(got) != 1 || !strings.Contains(got[0], "Follow-up:") || !strings.Contains(got[0], "boom") {
+			t.Fatalf("follow-up = %q, want one CI follow-up", got)
+		}
+		// Re-arming the same snapshot must not loop past the single fallback cap.
+		m.ciSteer.mu.Lock()
+		m.ciSteer.pending[clientID] = steeredCISnapshot{
+			prURL: "pr1", key: "ci:pr1", sig: m.react.seen["ci:pr1"], msg: "CI failed",
+			sourceBranch: "feat/x", preRemoteSHA: "sha-1", steeredAt: time.Now(),
+		}
+		m.ciSteer.mu.Unlock()
+		before := len(msg.sent())
+		m.VerifySteeredCI(ctx, "mer-1", []string{clientID})
+		if len(msg.sent()) != before {
+			t.Fatalf("duplicate follow-up sent: %d extra", len(msg.sent())-before)
+		}
+	})
+
+	t.Run("pushed commit skips follow-up", func(t *testing.T) {
+		got, _, _, _ := setup("sha-1", "sha-2", domain.CIFailing)
+		if len(got) != 0 {
+			t.Fatalf("pushed commit should skip follow-up, got %q", got)
+		}
+	})
+
+	t.Run("stale passing CI skips follow-up", func(t *testing.T) {
+		got, _, _, _ := setup("sha-1", "sha-1", domain.CIPassing)
+		if len(got) != 0 {
+			t.Fatalf("passing CI should skip follow-up, got %q", got)
+		}
+	})
+}

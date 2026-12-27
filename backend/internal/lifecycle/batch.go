@@ -60,7 +60,7 @@ type sessionBatch struct {
 	// parked is set while Chat items wait in the queue for a release: the
 	// user's draft or a question held it, or the release failed. conflict
 	// keeps a parked merge conflict's right to go to a waiting agent.
-	parked, conflict bool
+	parked, conflict, ciCoalesce bool
 }
 
 type prBatch struct {
@@ -83,6 +83,7 @@ func (m *Manager) SetBatchWindow(d time.Duration) {
 	m.batch.window = d
 }
 
+// SetCISteerWindow sets how long busy Chat sessions coalesce CI failures before steering.
 func (m *Manager) SetCISteerWindow(d time.Duration) {
 	m.batch.mu.Lock()
 	defer m.batch.mu.Unlock()
@@ -135,13 +136,20 @@ func (m *Manager) queueFeedback(ctx context.Context, id domain.SessionID, prURL,
 		return m.flushFeedback(ctx, id)
 	}
 	delay := window
+	coalesce := false
 	if ciWindow > window && hasCI && !hasUrgent {
 		if rec, ok, err := m.store.GetSession(ctx, id); err == nil && ok &&
 			rec.Activity.State == domain.ActivityActive &&
 			domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 			delay = ciWindow
+			coalesce = true
 		}
 	}
+	m.batch.mu.Lock()
+	if cur := m.batch.sessions[id]; cur != nil {
+		cur.ciCoalesce = coalesce
+	}
+	m.batch.mu.Unlock()
 	m.scheduleFlush(id, delay)
 	return nil
 }
@@ -185,11 +193,24 @@ func (m *Manager) KickFeedback(id domain.SessionID) {
 	m.batch.mu.Lock()
 	sb := m.batch.sessions[id]
 	waiting := sb != nil && (len(sb.prs) > 0 || sb.parked)
+	coalescing := sb != nil && sb.ciCoalesce && !sb.parked
 	window := m.batch.window
 	m.batch.mu.Unlock()
-	if waiting {
-		m.scheduleFlush(id, window)
+	if !waiting {
+		return
 	}
+	if coalescing {
+		if rec, ok, err := m.store.GetSession(context.Background(), id); err == nil && ok &&
+			rec.Activity.State == domain.ActivityActive {
+			return
+		}
+		m.batch.mu.Lock()
+		if cur := m.batch.sessions[id]; cur != nil {
+			cur.ciCoalesce = false
+		}
+		m.batch.mu.Unlock()
+	}
+	m.scheduleFlush(id, window)
 }
 
 // flushFeedback sends what id's batch still owes. Items that went out leave the
@@ -263,7 +284,7 @@ func (m *Manager) forget(id domain.SessionID, prs []prBatch, sent map[string]str
 		sb = &sessionBatch{}
 		m.batch.sessions[id] = sb
 	}
-	sb.parked, sb.conflict = parked, parked && conflict
+	sb.parked, sb.conflict, sb.ciCoalesce = parked, parked && conflict, false
 	for _, flushed := range prs {
 		i := slices.IndexFunc(sb.prs, func(p prBatch) bool { return p.url == flushed.url })
 		if i < 0 {
@@ -366,10 +387,14 @@ func (m *Manager) flushChat(ctx context.Context, rec domain.SessionRecord, prs [
 	if !conflict && rec.Activity.State == domain.ActivityActive {
 		if steerer, ok := chat.(chatCISteerer); ok {
 			steered, steerErr := steerer.SteerQueuedCI(ctx, id)
+			if steered {
+				if steerErr != nil {
+					slog.Default().WarnContext(ctx, "lifecycle: steered CI feedback recording failed", "session", id, "err", steerErr)
+				}
+				return nil
+			}
 			if steerErr != nil {
 				slog.Default().WarnContext(ctx, "lifecycle: steer queued CI feedback failed; falling back to queue", "session", id, "err", steerErr)
-			} else if steered {
-				return nil
 			}
 		}
 	}

@@ -34,6 +34,7 @@ func allQueuedCINudges(batch []domain.QueuedTurn) bool {
 	return true
 }
 
+// SteerQueuedCI steers queued CI failure nudges into an active Chat turn when supported, returning false to fall back to queued delivery.
 func (s *Service) SteerQueuedCI(ctx context.Context, id domain.SessionID) (bool, error) {
 	record, err := s.requireChatSession(ctx, id)
 	if err != nil {
@@ -43,12 +44,16 @@ func (s *Service) SteerQueuedCI(ctx context.Context, id domain.SessionID) (bool,
 		return false, nil
 	}
 	controller, err := s.Controller(id)
-	if err != nil {
+	if errors.Is(err, ErrNoController) {
 		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	return controller.SteerQueuedCI(ctx)
 }
 
+// SteerQueuedCI claims a pure-CI queued batch and steers it into the running turn, releasing it back to the queue on refusal.
 func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
@@ -64,9 +69,11 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if held, err := c.queueHeld(ctx); err != nil {
+	held, err := c.queueHeld(ctx)
+	if err != nil {
 		return false, err
-	} else if held || c.userWaits(ctx) {
+	}
+	if held || c.userWaits(ctx) {
 		return false, nil
 	}
 	target, ok := c.awaitAcknowledgedTurn(ctx)
@@ -77,7 +84,7 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 	c.dropStaleQueuedAutomation(ctx)
 
 	preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, 0)
-	if errors.Is(err, domain.ErrNoQueuedTurn) || len(preview) == 0 {
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		return false, nil
 	}
 	if err != nil {
@@ -88,11 +95,14 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 	}
 
 	batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
-	if errors.Is(err, domain.ErrNoQueuedTurn) || len(batch) == 0 {
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if len(batch) == 0 {
+		return false, nil
 	}
 	turnIDs := queuedBatchIDs(batch)
 	if !allQueuedCINudges(batch) {
@@ -119,7 +129,7 @@ func (c *Controller) SteerQueuedCI(ctx context.Context) (bool, error) {
 			if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, turnIDs); releaseErr != nil {
 				return false, errors.Errorf("%w: release refused CI steer batch: %w", ErrSteerDeliveryUncertain, releaseErr)
 			}
-			return false, nil
+			return false, nil //nolint:nilerr // definitive provider refusal falls back to queued delivery
 		}
 		wrapped := classify(errors.Errorf("steer queued CI turn %s: %w", target, err))
 		if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,

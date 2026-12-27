@@ -3,13 +3,13 @@ package lifecycle
 import (
 	"context"
 	"log/slog"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
 
@@ -38,9 +38,20 @@ type steeredCISnapshot struct {
 }
 
 type ciSteerState struct {
-	mu      sync.Mutex
-	pending map[string]steeredCISnapshot
-	retried map[string]string
+	mu        sync.Mutex
+	pending   map[string]steeredCISnapshot
+	retried   map[string]string
+	remoteSHA func(ctx context.Context, workspacePath, sourceBranch string) string
+}
+
+func (m *Manager) readRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) string {
+	m.ciSteer.mu.Lock()
+	fn := m.ciSteer.remoteSHA
+	m.ciSteer.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, workspacePath, sourceBranch)
+	}
+	return gitRemoteSHA(ctx, workspacePath, sourceBranch)
 }
 
 func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.SessionRecord, candidates []steeredCICandidate) {
@@ -58,14 +69,11 @@ func (m *Manager) recordPreSteerCISnapshots(ctx context.Context, rec domain.Sess
 		if c.clientID == "" || c.prURL == "" {
 			continue
 		}
-		var sourceBranch, preSHA string
+		var sourceBranch string
 		if pr, ok, err := m.store.GetPR(ctx, c.prURL); err == nil && ok {
 			sourceBranch = pr.SourceBranch
-			preSHA = gitRemoteSHA(ctx, workspace, sourceBranch)
-			if preSHA == "" {
-				preSHA = strings.TrimSpace(pr.HeadSHA)
-			}
 		}
+		preSHA := m.readRemoteSHA(ctx, workspace, sourceBranch)
 		if preSHA == "" {
 			continue
 		}
@@ -124,10 +132,10 @@ func (m *Manager) takeSteeredCISnapshots(clientMessageIDs []string) []struct {
 } {
 	m.ciSteer.mu.Lock()
 	defer m.ciSteer.mu.Unlock()
-	var out []struct {
+	out := make([]struct {
 		id   string
 		snap steeredCISnapshot
-	}
+	}, 0, len(clientMessageIDs))
 	for _, id := range clientMessageIDs {
 		snap, ok := m.ciSteer.pending[id]
 		if !ok {
@@ -158,6 +166,7 @@ func (m *Manager) claimCISteerFallback(key, sigTag string) bool {
 	return true
 }
 
+// VerifySteeredCI checks after a steered turn finishes whether a push landed; if CI is still failing and nothing was pushed, it sends one follow-up turn.
 func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clientMessageIDs []string) {
 	if m.guard == nil || len(clientMessageIDs) == 0 {
 		return
@@ -183,12 +192,7 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 		if err == nil && stale {
 			continue
 		}
-		currentSHA := gitRemoteSHA(ctx, workspace, snap.sourceBranch)
-		if currentSHA == "" {
-			if pr, found, prErr := m.store.GetPR(ctx, snap.prURL); prErr == nil && found {
-				currentSHA = strings.TrimSpace(pr.HeadSHA)
-			}
-		}
+		currentSHA := m.readRemoteSHA(ctx, workspace, snap.sourceBranch)
 		if currentSHA == "" || currentSHA != snap.preRemoteSHA {
 			continue
 		}
@@ -214,12 +218,24 @@ func (m *Manager) VerifySteeredCI(ctx context.Context, id domain.SessionID, clie
 	}
 }
 
+func validGitBranchName(branch string) bool {
+	if branch == "" || strings.HasPrefix(branch, "-") || strings.Contains(branch, "..") {
+		return false
+	}
+	for _, r := range branch {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func gitRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) string {
 	if strings.TrimSpace(workspacePath) == "" {
 		return ""
 	}
 	refs := make([]string, 0, 2)
-	if branch := strings.TrimSpace(sourceBranch); branch != "" {
+	if branch := strings.TrimSpace(sourceBranch); validGitBranchName(branch) {
 		refs = append(refs, "refs/remotes/origin/"+branch)
 	}
 	refs = append(refs, "@{u}")
@@ -227,7 +243,7 @@ func gitRemoteSHA(ctx context.Context, workspacePath, sourceBranch string) strin
 	gitCtx, cancel := context.WithTimeout(ctx, ciSteerGitReadTimeout)
 	defer cancel()
 	for _, ref := range refs {
-		out, err := exec.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", ref).Output()
+		out, err := aoprocess.CommandContext(gitCtx, "git", "-C", workspacePath, "rev-parse", "--verify", "-q", ref).Output()
 		if err == nil {
 			if sha := strings.TrimSpace(string(out)); sha != "" {
 				return sha
