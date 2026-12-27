@@ -483,6 +483,7 @@ describe("cancelling a move to Cloud", () => {
 		await user.click(await screen.findByRole("button", { name: "Move to cloud" }));
 		await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
 		expect(moveId(exportPath)).not.toBe(ended);
+		expect(useUiStore.getState().globalToasts.map((toast) => toast.title)).not.toContain("Move cancelled");
 	});
 
 	it.each([

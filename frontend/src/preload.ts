@@ -340,6 +340,8 @@ const api = {
 	},
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
+		/** Writes localStorage to disk now; Chromium does so only seconds later. */
+		flushStorage: () => ipcRenderer.send("app:flushStorage"),
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		chooseDirectories: (title: string) => ipcRenderer.invoke("app:chooseDirectories", title) as Promise<string[]>,
 		chooseZipFile: (title: string) => ipcRenderer.invoke("app:chooseZipFile", title) as Promise<string | null>,

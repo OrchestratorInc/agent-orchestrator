@@ -3822,6 +3822,7 @@ ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
+ipcMain.on("app:flushStorage", (event) => event.sender.session.flushStorageData());
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"

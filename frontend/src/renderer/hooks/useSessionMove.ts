@@ -14,7 +14,7 @@ import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, us
 import { apiErrorCode, apiErrorDetails } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
-import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore, wasCancelled } from "../lib/move-finish";
+import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
 import { gitRefusalText, ofRepository } from "../lib/cloud-move-state";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
@@ -355,6 +355,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			setSteps([...(projectId ? [] : ["project" as const]), ...MOVE_STEPS.flatMap((item) => (item === "import" && copying ? ["artifacts" as const, item] : [item]))]);
 		}
 		facts.turn ||= session.activity?.state === "active" || session.activity?.state === "blocked";
+		withdrawCancelReport({ kind: "cancel", host: session.hostId, sessionId: session.id });
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);

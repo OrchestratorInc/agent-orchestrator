@@ -14,7 +14,7 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
-import { pushedText, reportCancel, unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore, wasCancelled } from "../lib/move-finish";
+import { pushedText, reportCancel, unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
 import { MoveWarnings } from "./MoveWarnings";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -637,6 +637,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		agreed.input.expectTranscript ||= Boolean(preview.data?.transcript);
 		agreed.input.cloudKeepsArtifacts ||= offering.artifacts || Boolean(preview.data?.artifacts);
 		facts.turn ||= session.activity?.state === "active" || session.activity?.state === "blocked";
+		withdrawCancelReport({ kind: "cancel-here", orgId, cloudSessionId: session.id });
 		setArtifactsProgress(undefined);
 		setError(undefined);
 		setResult(undefined);

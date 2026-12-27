@@ -31,6 +31,7 @@ export const aoBridge: AoBridge =
 		},
 		app: {
 			getVersion: async () => "0.0.0-preview",
+			flushStorage: () => undefined,
 			chooseDirectory: async () => null,
 			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,

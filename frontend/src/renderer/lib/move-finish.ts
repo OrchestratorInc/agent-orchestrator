@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { appI18n } from "../i18n";
 import { useUiStore } from "../stores/ui-store";
 import { apiErrorCode, apiErrorMessage } from "./api-client";
+import { aoBridge } from "./bridge";
 import { CloudCpError, type CloudCpClient } from "./cloud-cp";
 import { PLAN_REFUSAL_CODES } from "./cloud-cp/client";
 import { clientForSessionHost } from "./host-clients";
@@ -85,7 +86,9 @@ const RETRY_MS = 30_000;
 export const MAX_FINISH_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_FINISH_ATTEMPTS = 200;
 
-function key(move: UnfinishedMove | CancelledMove): string {
+type MoveKey = { kind: "complete" | "cancel"; host?: string; sessionId: string } | { kind: "delete-cloud" | "cancel-here"; orgId: string; cloudSessionId: string };
+
+function key(move: MoveKey): string {
 	return move.kind === "complete" || move.kind === "cancel"
 		? `${move.kind}:${move.host ?? ""}:${move.sessionId}`
 		: `${move.kind}:${move.orgId}:${move.cloudSessionId}`;
@@ -103,6 +106,7 @@ function load<T>(storageKey: string, fallback: T): T {
 function save(storageKey: string, value: unknown) {
 	try {
 		window.localStorage.setItem(storageKey, JSON.stringify(value));
+		aoBridge.app.flushStorage();
 	} catch {}
 }
 
@@ -372,6 +376,12 @@ export function reportCancel(move: CancelledMove, outcome: CancelOutcome) {
 		dedupeKey: `move-${key(move)}`,
 		...(keep ? { durationMs: 0, dismissible: true } : {}),
 	});
+}
+
+/** Takes back what was said of a cancelled move, once its session moves again. */
+export function withdrawCancelReport(move: MoveKey) {
+	const { globalToasts, dismissGlobalToast } = useUiStore.getState();
+	for (const { dedupeKey, nonce } of globalToasts) if (dedupeKey === `move-${key(move)}`) dismissGlobalToast(nonce);
 }
 
 /** Whether a move has been retried long enough to stop. */
