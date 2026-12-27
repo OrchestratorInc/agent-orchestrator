@@ -229,6 +229,7 @@ export const aoBridge: AoBridge =
 			onFrameNavigated: () => () => undefined,
 		},
 		artifactSnapshot: {
+			paint: async () => null,
 			request: async () => false,
 		},
 		daemon: {
