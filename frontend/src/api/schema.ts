@@ -7102,6 +7102,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/move/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clone the repositories of a session that moves here, or wait for the clone that runs */
+        post: operations["cloneForSessionMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/move/import": {
         parameters: {
             query?: never;
@@ -7113,6 +7130,23 @@ export interface paths {
         put?: never;
         /** Start a session moved from AO Cloud */
         post: operations["importSessionMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/move/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report how far a move is with each repository on this computer */
+        get: operations["getSessionMoveProgress"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -12215,6 +12249,20 @@ export interface components {
             status: "added" | "modified" | "deleted";
             untracked?: boolean;
         };
+        MoveCloneRequest: {
+            /** @description The folder to clone into. */
+            destinationParent: string;
+            moveId: string;
+            /** @description The workspace project's name; required with workspaceRemoteUrls. */
+            name?: string;
+            remoteUrl: string;
+            /** @description The other repositories of a session of several, which become one workspace project. */
+            workspaceRemoteUrls?: string[];
+        };
+        MoveCloneResponse: {
+            /** @description Absent while the clone still runs: the same request asked again waits for that clone. It goes on when nobody asks. */
+            projectId?: string;
+        };
         MoveCompleteRequest: {
             moveId: string;
             orgId: string;
@@ -12299,6 +12347,10 @@ export interface components {
             /** @description Secret environment files (.env, .env.<name>, not .env.example) with changes the move leaves out. They stay on this computer and never reach origin or Orchestrator Cloud. */
             withheld?: string[];
         };
+        MoveProgressResponse: {
+            /** @description The repositories being cloned, fetched or pushed; empty when none is. */
+            repositories: components["schemas"]["MoveRepositoryProgress"][];
+        };
         MoveRepository: {
             directory: string;
             main?: boolean;
@@ -12306,6 +12358,24 @@ export interface components {
             tip?: string;
             url: string;
             wip?: boolean;
+        };
+        MoveRepositoryProgress: {
+            /** @description The try a clone is at. */
+            attempt?: number;
+            /**
+             * Format: int64
+             * @description What this step has moved so far, when git says.
+             */
+            bytes?: number;
+            done?: boolean;
+            percent?: null | number;
+            /**
+             * @description What git does now; absent until its remote answers.
+             * @enum {string}
+             */
+            phase?: "enumerating_objects" | "counting_objects" | "compressing_objects" | "receiving_objects" | "writing_objects" | "resolving_deltas" | "updating_files" | "filtering_content" | "retrying";
+            /** @description The repository as owner/name. */
+            repository: string;
         };
         MoveRequest: {
             /** Format: date-time */
@@ -43381,6 +43451,75 @@ export interface operations {
             };
         };
     };
+    cloneForSessionMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveCloneRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveCloneResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     importSessionMove: {
         parameters: {
             query?: never;
@@ -43432,6 +43571,37 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionMoveProgress: {
+        parameters: {
+            query: {
+                moveId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveProgressResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

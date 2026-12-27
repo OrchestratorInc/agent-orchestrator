@@ -4,6 +4,8 @@ package project_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
 
@@ -117,6 +120,62 @@ func TestCloneStopsAfterThreeNetworkFailures(t *testing.T) {
 	if entries, _ := os.ReadDir(parent); len(entries) != 0 {
 		t.Fatalf("failed clone left files: %v", entries)
 	}
+}
+
+func TestCloneForMoveRetriesThenFailsWhenTheRemoteGoesQuiet(t *testing.T) {
+	prev := gitrun.StallLimit
+	gitrun.StallLimit = 300 * time.Millisecond
+	t.Cleanup(func() { gitrun.StallLimit = prev })
+	m := newManager(t)
+	count := cloneTestGit(t, "sleep 60")
+	parent := t.TempDir()
+	var got []projectsvc.CloneProgress
+	_, err := m.(*projectsvc.Service).CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: "https://example.test/acme/app.git", DestinationParent: parent}, func(_ int, progress projectsvc.CloneProgress) {
+		got = append(got, progress)
+	})
+	wantCode(t, err, "GIT_CLONE_STALLED")
+	if data, _ := os.ReadFile(count); strings.TrimSpace(string(data)) != "3" {
+		t.Fatalf("attempts = %s, want 3", data)
+	}
+	if want := []projectsvc.CloneProgress{{Phase: projectsvc.ClonePhaseRetrying, Attempt: 2}, {Phase: projectsvc.ClonePhaseRetrying, Attempt: 3}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("progress = %+v, want %+v", got, want)
+	}
+	if entries, _ := os.ReadDir(parent); len(entries) != 0 {
+		t.Fatalf("failed clone left files: %v", entries)
+	}
+}
+
+func TestCloneForMoveReturnsTheProjectAnEarlierRequestMade(t *testing.T) {
+	configureCommitter(t)
+	origins := t.TempDir()
+	server := httptest.NewServer(http.FileServer(http.Dir(origins)))
+	t.Cleanup(server.Close)
+	remote := func(path string) string {
+		bare := filepath.Join(origins, path+".git")
+		for _, args := range [][]string{{"clone", "-q", "--bare", gitRepo(t), bare}, {"-C", bare, "update-server-info"}} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v (%s)", args, err, out)
+			}
+		}
+		return server.URL + "/" + path + ".git"
+	}
+	m, _ := newManager(t).(*projectsvc.Service)
+	parent := t.TempDir()
+	for name, in := range map[string]projectsvc.CloneInput{
+		"one repository":       {RemoteURL: remote("acme/app"), DestinationParent: parent},
+		"several repositories": {RemoteURL: remote("acme/api"), WorkspaceRemoteURLs: []string{remote("acme/web")}, DestinationParent: parent, Name: ptr("shop")},
+	} {
+		first, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		again, err := m.CloneForMove(t.Context(), in, func(int, projectsvc.CloneProgress) {})
+		if err != nil || again.ID != first.ID {
+			t.Fatalf("%s: asked again = %q, %v; want %q", name, again.ID, err, first.ID)
+		}
+	}
+	_, err := m.CloneForMove(t.Context(), projectsvc.CloneInput{RemoteURL: remote("other/app"), DestinationParent: parent}, func(int, projectsvc.CloneProgress) {})
+	wantCode(t, err, "CLONE_DESTINATION_EXISTS")
 }
 
 func TestCloneCancellationStopsRetryAndRemovesStaging(t *testing.T) {

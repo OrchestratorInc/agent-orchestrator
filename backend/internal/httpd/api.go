@@ -537,9 +537,11 @@ func (a *API) Register(root chi.Router) {
 						// over a minute for a large imported Codex thread. A move from
 						// AO Cloud fetches its branch from origin before the spawn.
 						if attachmentUploadRoute(req) ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" ||
-							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
+							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
 							budget = max(timeout, 10*time.Minute)
+						}
+						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
+							budget = max(timeout, 30*time.Minute)
 						}
 						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
 							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
@@ -547,9 +549,14 @@ func (a *API) Register(root chi.Router) {
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
+					// Git ends itself when origin goes quiet; this only bounds a slow connection.
+					if moveCaptureRoute(req) {
+						clone.ServeHTTP(w, req)
+						return
+					}
 					// An import scan reads every local history. Preparing an artifact
 					// snapshot copies and hashes a file of up to 2 GiB within the request.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || moveCaptureRoute(req) || artifactSnapshotWorkRoute(req) {
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) {
 						upload.ServeHTTP(w, req)
 						return
 					}

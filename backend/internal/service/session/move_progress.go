@@ -1,0 +1,183 @@
+package session
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
+)
+
+// MoveRepositoryProgress is how far a move is with one repository here.
+type MoveRepositoryProgress struct {
+	Repository string
+	Done       bool
+	Phase      gitrun.Phase
+	Percent    *int
+	Bytes      int64
+	Attempt    int
+}
+
+type cloudMoves struct {
+	runs   sync.Map // move id -> *moveRun
+	cloner MoveCloner
+
+	mu     sync.Mutex
+	clones map[string]*moveClone // by folder and repositories
+}
+
+type moveRun struct {
+	mu           sync.Mutex
+	repositories []MoveRepositoryProgress
+}
+
+func newMoveRun(repositories []string) *moveRun {
+	run := &moveRun{repositories: make([]MoveRepositoryProgress, len(repositories))}
+	for i, repository := range repositories {
+		run.repositories[i].Repository = repository
+	}
+	return run
+}
+
+func (r *moveRun) set(i int, change func(*MoveRepositoryProgress)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	change(&r.repositories[i])
+}
+
+func (r *moveRun) done(i int) {
+	r.set(i, func(repo *MoveRepositoryProgress) { repo.Done = true })
+}
+
+func (r *moveRun) following(ctx context.Context, i int) context.Context {
+	return sessionmove.WithProgress(ctx, func(p gitrun.Progress) {
+		r.set(i, func(repo *MoveRepositoryProgress) { repo.Phase, repo.Percent, repo.Bytes = p.Phase, p.Percent, p.Bytes })
+	})
+}
+
+// showMove has MoveProgress report the move until hide; a preview, without a move id, shows nothing.
+func (s *Service) showMove(moveID string, repositories ...string) (run *moveRun, hide func()) {
+	run = newMoveRun(repositories)
+	if moveID != "" {
+		s.cloudMoves.runs.Store(moveID, run)
+	}
+	return run, func() { s.cloudMoves.runs.CompareAndDelete(moveID, run) }
+}
+
+// MoveProgress reports the repositories a move clones, fetches or pushes here now.
+func (s *Service) MoveProgress(moveID string) []MoveRepositoryProgress {
+	value, ok := s.cloudMoves.runs.Load(moveID)
+	if !ok {
+		return nil
+	}
+	run, _ := value.(*moveRun)
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	return append([]MoveRepositoryProgress(nil), run.repositories...)
+}
+
+func repositoryLabel(url string) string {
+	id, err := domain.ParseRepositoryIdentity(strings.TrimSpace(url))
+	if err != nil {
+		return ""
+	}
+	return id.Namespace + "/" + id.Name
+}
+
+// MoveCloner clones repositories and adds them as a project.
+type MoveCloner interface {
+	CloneForMove(ctx context.Context, in projectsvc.CloneInput, onProgress func(repository int, progress projectsvc.CloneProgress)) (projectsvc.Project, error)
+}
+
+// SetMoveCloner lets a move here clone a repository no project here has.
+func (s *Service) SetMoveCloner(c MoveCloner) { s.cloudMoves.cloner = c }
+
+// moveCloneAnswer is how long a request waits for a running clone. Tests shorten it.
+var moveCloneAnswer = 25 * time.Second
+
+// moveCloneLimit ends a clone that never goes quiet but gets nowhere.
+const moveCloneLimit = 6 * time.Hour
+
+type moveClone struct {
+	run     *moveRun
+	ended   chan struct{}
+	project projectsvc.Project
+	err     error
+}
+
+// CloneForMove starts or joins a clone that outlives the request; ended is false while it runs.
+func (s *Service) CloneForMove(ctx context.Context, moveID string, in projectsvc.CloneInput) (project projectsvc.Project, ended bool, err error) {
+	if moveID == "" {
+		return projectsvc.Project{}, false, apierr.Invalid("MOVE_ID_REQUIRED", "moveId is required", nil)
+	}
+	if s.cloudMoves.cloner == nil {
+		return projectsvc.Project{}, false, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot clone for a move")
+	}
+	clone := s.moveCloneOf(moveID, in)
+	answer := time.NewTimer(moveCloneAnswer)
+	defer answer.Stop()
+	select {
+	case <-clone.ended:
+		return clone.project, true, clone.err
+	case <-answer.C:
+		return projectsvc.Project{}, false, nil
+	case <-ctx.Done():
+		return projectsvc.Project{}, false, ctx.Err()
+	}
+}
+
+func (s *Service) moveCloneOf(moveID string, in projectsvc.CloneInput) *moveClone {
+	remoteURLs := append([]string{in.RemoteURL}, in.WorkspaceRemoteURLs...)
+	key := in.DestinationParent + "\x00" + strings.Join(remoteURLs, "\x00")
+	if in.Name != nil {
+		key += "\x00\x00" + *in.Name
+	}
+	s.cloudMoves.mu.Lock()
+	defer s.cloudMoves.mu.Unlock()
+	clone, running := s.cloudMoves.clones[key]
+	if !running {
+		labels := make([]string, len(remoteURLs))
+		for i, remoteURL := range remoteURLs {
+			labels[i] = repositoryLabel(remoteURL)
+		}
+		clone = &moveClone{run: newMoveRun(labels), ended: make(chan struct{})}
+		if s.cloudMoves.clones == nil {
+			s.cloudMoves.clones = map[string]*moveClone{}
+		}
+		s.cloudMoves.clones[key] = clone
+		go s.runMoveClone(key, clone, in)
+	}
+	s.cloudMoves.runs.Store(moveID, clone.run)
+	return clone
+}
+
+func (s *Service) runMoveClone(key string, clone *moveClone, in projectsvc.CloneInput) {
+	ctx, cancel := context.WithTimeout(s.backgroundContext, moveCloneLimit)
+	defer cancel()
+	clone.project, clone.err = s.cloudMoves.cloner.CloneForMove(ctx, in, func(repository int, progress projectsvc.CloneProgress) {
+		for i := range repository {
+			clone.run.done(i)
+		}
+		clone.run.set(repository, func(repo *MoveRepositoryProgress) {
+			repo.Phase, repo.Percent, repo.Bytes, repo.Attempt = progress.Phase, progress.Percent, progress.Bytes, progress.Attempt
+		})
+	})
+	if clone.err != nil {
+		s.moveLog().WarnContext(ctx, "move: clone failed", "err", clone.err)
+	}
+	s.cloudMoves.mu.Lock()
+	defer s.cloudMoves.mu.Unlock()
+	delete(s.cloudMoves.clones, key)
+	s.cloudMoves.runs.Range(func(moveID, run any) bool {
+		if run == clone.run {
+			s.cloudMoves.runs.CompareAndDelete(moveID, run)
+		}
+		return true
+	})
+	close(clone.ended)
+}
