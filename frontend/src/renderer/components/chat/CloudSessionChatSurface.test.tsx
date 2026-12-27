@@ -626,6 +626,14 @@ describe("CloudSessionChatSurface", () => {
 				expect(await sent("switched again")).not.toHaveProperty("approvalMode");
 			});
 
+			it("leaves out a mode picked for a switch the control plane doesn't name", async () => {
+				localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`,
+					JSON.stringify({ approvalMode: "bypass-permissions", approvalModeChosen: true, agentSwitchId: "a-failed-switch" }));
+				render(surfaceFor()("codex", { currentApprovalMode: "accept-edits" }));
+				await waitFor(() => expect(chat().snapshot.settings.approvalMode).toBe("accept-edits"));
+				expect(await sent("after it failed")).not.toHaveProperty("approvalMode");
+			});
+
 			it.each([
 				// Codex's default is full access; Claude Code's asks before each change.
 				{ source: "codex", mode: "default", target: "claude-code", starts: "bypass-permissions" },

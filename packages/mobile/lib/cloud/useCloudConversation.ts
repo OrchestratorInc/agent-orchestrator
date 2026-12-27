@@ -68,10 +68,6 @@ export type CloudTurnSettings = {
 	agentSwitchId?: string;
 };
 
-function settingsSinceSwitch(settings: CloudTurnSettings, agentSwitchId: string | undefined): CloudTurnSettings {
-	return agentSwitchId && settings.agentSwitchId !== agentSwitchId ? { ...settings, approvalMode: undefined } : settings;
-}
-
 /**
  * A shared session's owner-set settings, as the composer's turn settings (the
  * desktop's fromSessionChatSettings). A session's effort may be "default",
@@ -389,13 +385,12 @@ export function useCloudConversation(input: {
 	const choices = useRef(0);
 	const harnessNow = session?.harness;
 	const agentSwitchNow = session?.agentSwitchId;
-	const agentSwitchRef = useRef(agentSwitchNow);
-	agentSwitchRef.current = agentSwitchNow;
 	// The agent whose choice `ownSettings` holds: another one (a switch) drops it at once.
 	const settingsHarness = useRef<string | undefined>(undefined);
+	const settingsSwitch = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (!orgId || !harnessNow) return;
-		if (settingsHarness.current !== undefined && settingsHarness.current !== harnessNow) {
+		if (settingsHarness.current !== undefined && (settingsHarness.current !== harnessNow || settingsSwitch.current !== agentSwitchNow)) {
 			choices.current++;
 			setSettings({});
 			// The old agent's choice still waiting to be shared would put its model on the switched session.
@@ -403,11 +398,12 @@ export function useCloudConversation(input: {
 			setSettingsShareError(undefined);
 		}
 		settingsHarness.current = harnessNow;
+		settingsSwitch.current = agentSwitchNow;
 		let cancelled = false;
 		const choicesAtRead = choices.current;
 		void readSettings(orgId, sessionId, harnessNow).then((value) => {
 			if (cancelled) return;
-			if (choices.current === choicesAtRead) setSettings(settingsSinceSwitch(value, agentSwitchNow));
+			if (choices.current === choicesAtRead) setSettings(agentSwitchNow && value.agentSwitchId !== agentSwitchNow ? { ...value, approvalMode: undefined } : value);
 			setSettingsRead(`${orgId}/${sessionId}`);
 		});
 		return () => { cancelled = true; };
@@ -956,7 +952,7 @@ export function useCloudConversation(input: {
 		const pending = unshared;
 		let cancelled = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		const shared = shareableRef.current(settingsSinceSwitch(pending.settings, agentSwitchRef.current));
+		const shared = shareableRef.current(pending.settings);
 		setFastLeftOut(pending.settings.fastMode && !shared.fastMode ? sessionKey : undefined);
 		void client.setSessionChatSettings(orgId, sessionId, shared).then(() => {
 			if (cancelled) return;

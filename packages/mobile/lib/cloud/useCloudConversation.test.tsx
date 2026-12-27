@@ -963,13 +963,14 @@ describe("a shared session's owner-set settings", () => {
 		await open(client);
 		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
 		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
-		await act(async () => { await chat.chooseSettings({ model: "sonnet", approvalMode: "bypass-permissions" }); });
+		await act(async () => { await chat.chooseSettings({ approvalMode: "bypass-permissions" }); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet", approvalMode: "bypass-permissions" });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { approvalMode: "bypass-permissions" });
 		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, agentSwitchId: "switched-back" } } as never);
 		await act(async () => { await chat.refresh(); });
-		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
-		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS * 2); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+		expect(chat.settingsShareError).toBeUndefined();
 	});
 
 	it("makes the owner's choice the session's", async () => {
