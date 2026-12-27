@@ -31,13 +31,16 @@ var DaemonCredentialEnvVars = append(slices.Clone(primeAPIKeyEnvVars),
 	"GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
 )
 
-// daemonStartGrace is how long a new daemon may look idle because the launch
-// that started it has not attached yet.
+// daemonStartGrace is how long a launch may take to attach. Until it does, the
+// daemon it is about to use looks idle.
 const daemonStartGrace = 5 * time.Second
 
 // daemonGate is a lock that a canceled launch can stop waiting for. It is
 // package-wide because Chat and terminal launches use separate Plugins.
 var daemonGate = make(chan struct{}, 1)
+
+// lastDaemonLaunch is when a launch was last let through; daemonGate guards it.
+var lastDaemonLaunch time.Time
 
 // RetireStaleDaemon stops AO's idle Prime daemon when it started with other
 // provider keys than this launch has. Prime fills variables missing from a
@@ -50,63 +53,76 @@ func (p *Plugin) RetireStaleDaemon(ctx context.Context, dataDir string, env map[
 	if err != nil {
 		return
 	}
+	credentials, began := launchCredentials(env), time.Now()
+	for p.launchMustWait(ctx, dataDir, dir, credentials, began) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// launchMustWait holds the gate for one check only, so that the launch being
+// waited for can pass its own.
+func (p *Plugin) launchMustWait(ctx context.Context, dataDir, dir string, credentials []byte, began time.Time) bool {
 	select {
 	case daemonGate <- struct{}{}:
 		defer func() { <-daemonGate }()
 	case <-ctx.Done():
-		return
+		return false
 	}
 	record := filepath.Join(dir, daemonKeysFileName)
-	if err := p.retireStaleDaemon(ctx, dataDir, dir, record, launchCredentials(env)); err != nil {
+	wait, err := p.retireStaleDaemon(ctx, dataDir, dir, record, credentials, began)
+	if wait {
+		return true
+	}
+	if err != nil {
 		// Without the record the next launch checks the daemon again.
 		_ = os.Remove(record)
 		slog.Warn("prime-agent: could not retire the background service", "error", err)
 	}
+	lastDaemonLaunch = time.Now()
+	return false
 }
 
-func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record string, current []byte) error {
+func (p *Plugin) retireStaleDaemon(ctx context.Context, dataDir, dir, record string, current []byte, began time.Time) (wait bool, err error) {
 	started, readErr := os.ReadFile(record) //nolint:gosec // stable AO-owned path under DataDir
 	if salt, _, ok := strings.Cut(string(started), ":"); ok && string(started) == credentialsDigest(salt, current) {
-		return nil
+		return false, nil
 	}
 	socket, err := os.Stat(primeDaemonSocket(dir))
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			return err
+			return false, err
 		}
 		if readErr == nil {
 			// Another launch may be starting the daemon with its own keys right now.
-			return writeDaemonKeys(record, "")
+			return false, writeDaemonKeys(record, "")
 		}
-		return writeDaemonKeys(record, credentialsDigest(rand.Text(), current))
+		return false, writeDaemonKeys(record, credentialsDigest(rand.Text(), current))
 	}
-	settled := time.Now().Add(min(daemonStartGrace-time.Since(socket.ModTime()), daemonStartGrace))
-	for {
-		output, err := p.executePrimeCommand(ctx, dataDir, "list", "--json")
-		if err != nil {
-			return errors.Errorf("list live sessions: %w: %s", err, boundedPrimeOutput(output))
-		}
-		var live primeListResponse
-		if err := json.Unmarshal(output, &live); err != nil {
-			return errors.Errorf("decode session list: %w", err)
-		}
-		if slices.ContainsFunc(live.Sessions, primeSessionSummary.inUse) {
-			// This launch adds an agent with its own keys to the running daemon.
-			return writeDaemonKeys(record, "")
-		}
-		if !time.Now().Before(settled) {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(250 * time.Millisecond):
-		}
+	output, err := p.executePrimeCommand(ctx, dataDir, "list", "--json")
+	if err != nil {
+		return false, errors.Errorf("list live sessions: %w: %s", err, boundedPrimeOutput(output))
+	}
+	var live primeListResponse
+	if err := json.Unmarshal(output, &live); err != nil {
+		return false, errors.Errorf("decode session list: %w", err)
+	}
+	if slices.ContainsFunc(live.Sessions, primeSessionSummary.inUse) {
+		// This launch adds an agent with its own keys to the running daemon.
+		return false, writeDaemonKeys(record, "")
+	}
+	// The socket's time is wall-clock, so began bounds the wait if the clock moved back.
+	newDaemon := time.Since(socket.ModTime()) < daemonStartGrace && time.Since(began) < daemonStartGrace
+	if newDaemon || time.Since(lastDaemonLaunch) < daemonStartGrace {
+		return true, nil
 	}
 	if output, err := p.executePrimeCommand(ctx, dataDir, "shutdown", "--force", "--json"); err != nil {
-		return errors.Errorf("stop idle daemon: %w: %s", err, boundedPrimeOutput(output))
+		return false, errors.Errorf("stop idle daemon: %w: %s", err, boundedPrimeOutput(output))
 	}
-	return writeDaemonKeys(record, credentialsDigest(rand.Text(), current))
+	return false, writeDaemonKeys(record, credentialsDigest(rand.Text(), current))
 }
 
 func writeDaemonKeys(record, digest string) error {

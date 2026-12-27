@@ -16,6 +16,7 @@ import (
 
 const (
 	primeCommandTimeout   = 10 * time.Second
+	primeShutdownTimeout  = 30 * time.Second
 	maxPrimeCommandOutput = 4 << 10
 )
 
@@ -83,7 +84,11 @@ func (p *Plugin) executePrimeCommandOn(ctx context.Context, dataDir string, priv
 	if runner == nil {
 		runner = runPrimeCommand
 	}
-	runCtx, cancel := context.WithTimeout(ctx, primeCommandTimeout)
+	timeout := primeCommandTimeout
+	if args[0] == "shutdown" {
+		timeout = primeShutdownTimeout
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return runner(runCtx, binary, dir, env, args...)
 }

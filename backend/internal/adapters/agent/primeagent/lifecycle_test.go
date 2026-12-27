@@ -256,8 +256,12 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
 			return nil, fmt.Errorf("unexpected args: %q", args)
 		},
 	}
+	attaching := false
 	launch := func(key string, wantShutdowns int) {
 		t.Helper()
+		if !attaching {
+			lastDaemonLaunch = time.Time{}
+		}
 		if err := p.PreLaunch(t.Context(), ports.LaunchConfig{DataDir: dataDir, Env: map[string]string{"ANTHROPIC_API_KEY": key}}); err != nil {
 			t.Fatal(err)
 		}
@@ -312,16 +316,24 @@ func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
 	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
 	launch("", 6)
 
-	// The launch that just started the daemon has not attached to it yet.
+	// A launch that has passed its check has not attached yet, whether it is
+	// starting the daemon or reusing one.
+	attached := `{"sessions":[{"activity":"idle","attachedClients":1}]}`
 	if err := os.Remove(socket); err != nil {
 		t.Fatal(err)
 	}
 	started = time.Now()
 	launch("key-one", 6)
-	starting = []string{live, `{"sessions":[]}`, `{"sessions":[{"activity":"idle","attachedClients":1}]}`}
-	started = started.Add(300*time.Millisecond - daemonStartGrace)
+	starting = []string{live, attached}
+	started = started.Add(-time.Minute)
 	launch("key-one", 6)
+	launch("key-one", 7)
+	attaching = true
+	launch("key-one", 7)
+	starting = []string{live, attached}
+	launch("replaced-key", 7)
 
-	// A chat opened and closed right after the daemon started is not a pending launch.
-	launch("", 7)
+	// If it never attaches, the daemon is stopped once its time is up.
+	lastDaemonLaunch = time.Now().Add(300*time.Millisecond - daemonStartGrace)
+	launch("replaced-key", 8)
 }
