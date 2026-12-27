@@ -1142,9 +1142,19 @@ func TestReadinessCoordinatorNormalWaitsForPresenceOnlyCheck(t *testing.T) {
 
 func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclusive(t *testing.T) {
 	t.Parallel()
-	for _, inFlight := range []bool{false, true} {
-		t.Run(fmt.Sprintf("in flight %t", inFlight), func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		inFlight bool
+		before   ports.AgentAuthStatus
+		want     domain.AgentAuthenticationState
+	}{
+		{"signed in", false, ports.AgentAuthStatusAuthorized, domain.AgentAuthenticationUnknown},
+		{"signed in, check in flight", true, ports.AgentAuthStatusAuthorized, domain.AgentAuthenticationUnknown},
+		{"signed out", false, ports.AgentAuthStatusUnauthorized, domain.AgentAuthenticationUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			inFlight := tc.inFlight
 			var removed, hold atomic.Bool
 			started, release := make(chan struct{}), make(chan struct{})
 			agent := &readinessTestAgent{
@@ -1157,7 +1167,7 @@ func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclu
 						close(started)
 						<-release
 					}
-					return ports.AgentAuthStatusAuthorized, nil
+					return tc.before, nil
 				},
 			}
 			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
@@ -1191,8 +1201,8 @@ func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclu
 				}
 			}
 			for range 2 {
-				if got := ensure(); got.Authentication.State != domain.AgentAuthenticationUnknown || got.EffectiveReadiness != domain.AgentReadinessUnknown {
-					t.Fatalf("after key removal: %s / %s, want unknown", got.EffectiveReadiness, got.Authentication.State)
+				if got := ensure(); got.Authentication.State != tc.want || got.EffectiveReadiness == domain.AgentReadinessReady {
+					t.Fatalf("after key removal: %s / %s, want %s and not ready", got.EffectiveReadiness, got.Authentication.State, tc.want)
 				}
 			}
 		})

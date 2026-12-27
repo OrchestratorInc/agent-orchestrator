@@ -839,9 +839,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	}, [agentAuthPlans, checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, readinessKey, refreshCliLogin, shellKey, t]);
 	const refreshAfterKeyChange = () => {
 		void invalidateProviderKeys();
+		// Checking every agent is slow, so its answer may fail or predate a newer sign-in.
 		void ensureAgentReadiness([], "display", hostId)
-			.then((readiness) => cacheAgentReadiness(queryClient, readiness, hostId))
-			.catch(() => undefined);
+			.catch(() => undefined)
+			.then(() => queryClient.invalidateQueries({ queryKey: readinessKey }));
 	};
 	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;

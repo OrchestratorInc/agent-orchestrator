@@ -681,7 +681,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			if openCodeV2 {
 				entry.invalidated |= readinessInvalidateAuthentication
 			}
-			if !entry.credentialRemoved && (!openCodeV2 || call.inputs.matches(entry.observedInputs)) {
+			// Removing a key cannot sign an agent in, so a known sign-out still holds.
+			signInRemoved := entry.credentialRemoved && entry.snapshot.Authentication.State != domain.AgentAuthenticationUnauthorized
+			if !signInRemoved && (!openCodeV2 || call.inputs.matches(entry.observedInputs)) {
 				preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
 			} else {
 				entry.snapshot.Authentication = auth

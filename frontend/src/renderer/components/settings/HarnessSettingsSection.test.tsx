@@ -420,16 +420,23 @@ describe("HarnessSettingsSection", () => {
 	it("removes a key saved for a harness that is not installed", async () => {
 		const readiness = { agents: [agentReadiness("codex", "Codex", { installation: "not_installed", authentication: "unknown" })] };
 		let removed = false;
-		let checkedAfterRemoval = false;
+		let recheckFailed = false;
+		let rereadAfterFailure = false;
 		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
-			if (path === "/api/v1/agents/readiness") return { data: readiness } as never;
+			if (path === "/api/v1/agents/readiness") {
+				if (recheckFailed) rereadAfterFailure = true;
+				return { data: readiness } as never;
+			}
 			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
 			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
 			if (path === "/api/v1/agents/provider-keys") return { data: { keys: [{ name: "OPENAI_API_KEY", label: "OpenAI API key", agents: ["codex", "goose"], configured: !removed, hint: removed ? undefined : "abcd", checkable: true, device: !removed, deviceAvailable: true }] } } as never;
 			return { data: undefined } as never;
 		});
 		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
-			if (path === "/api/v1/agents/readiness/ensure" && removed) checkedAfterRemoval = true;
+			if (path === "/api/v1/agents/readiness/ensure" && removed) {
+				recheckFailed = true;
+				return { error: { message: "timed out" } } as never;
+			}
 			if (path === "/api/v1/agents/readiness/ensure" || path === "/api/v1/agents/refresh") return { data: readiness } as never;
 			return { data: undefined } as never;
 		});
@@ -446,7 +453,7 @@ describe("HarnessSettingsSection", () => {
 		expect(remove).toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", { params: { path: { name: "OPENAI_API_KEY" } } });
 		expect(await within(page).findByText("Removed. Copies an agent saved in its own settings stay there.")).toBeVisible();
 		await waitFor(() => expect(within(page).queryByRole("button", { name: "Remove" })).toBeNull());
-		await waitFor(() => expect(checkedAfterRemoval).toBe(true));
+		await waitFor(() => expect(rereadAfterFailure).toBe(true));
 	});
 
 	it("blocks updates during inline sign-in and releases the guard after cancellation", async () => {
