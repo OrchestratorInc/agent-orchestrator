@@ -171,6 +171,7 @@ type Deps struct {
 // SessionUsageLookup provides durable session facts used to rank agent choices.
 // The SQLite store satisfies this narrow read boundary.
 type SessionUsageLookup interface {
+	ListHarnessSessionUsage(ctx context.Context, harnesses []domain.AgentHarness) (map[domain.AgentHarness]domain.HarnessSessionUsage, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
@@ -376,6 +377,7 @@ func (s *Service) monitorModelCatalogFreshness(ctx context.Context) {
 // attempt. Discovery failures degrade to the last cached catalog or a custom
 // model input.
 func (s *Service) Models(ctx context.Context, agentID, scope string, refresh bool) (ports.AgentModelCatalog, error) {
+	agentID = s.installedAgentID(agentID)
 	catalog, err := s.modelCatalog(ctx, agentID, scope, refresh)
 	if err != nil {
 		return catalog, err
@@ -449,6 +451,7 @@ func (s *Service) ProbeModelEfforts(ctx context.Context, agentID, model string) 
 // checks, which run in the background. A scope with no persisted catalog still
 // needs its first discovery.
 func (s *Service) ModelCatalog(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error) {
+	agentID = s.installedAgentID(agentID)
 	catalog, err := s.modelCatalog(ctx, agentID, projectID, refresh)
 	if err != nil {
 		return catalog, err
@@ -462,6 +465,7 @@ func (s *Service) ModelCatalog(ctx context.Context, agentID, projectID string, r
 // completion. Models and ModelCatalog retain their synchronous refresh contract
 // for internal callers that need the completed discovery.
 func (s *Service) RefreshModels(ctx context.Context, agentID, scope string, catalogOnly, revalidate bool) (ports.AgentModelCatalog, error) {
+	agentID = s.installedAgentID(agentID)
 	if agentID != string(domain.HarnessOpenCodeV2) {
 		if catalogOnly {
 			return s.ModelCatalog(ctx, agentID, scope, true)

@@ -29,6 +29,7 @@ const MOVE_STATE_TEXT = {
  */
 const MOVE_REFUSAL_TEXT = {
 	INTERFACE_TRANSITION_IN_PROGRESS: "move.switchInProgress",
+	MOVE_LOOSE_FILES: "moveHere.looseFilesChanged",
 	// Connecting the repository to Cloud found neither the GitHub App nor a saved GitHub token.
 	token_missing: "move.githubAccessNeeded",
 	// Cloud would not start the session under the organization's plan.

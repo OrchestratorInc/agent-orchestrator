@@ -6,16 +6,15 @@ package prwatch
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	rules "github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 const (
@@ -27,12 +26,8 @@ const (
 	Backoff = 15 * time.Minute
 	// retryAfterError is how long watching stops after any other failed request.
 	retryAfterError = 5 * time.Minute
-	// noChecksGrace is how long a head must stay without any check before a CI watch counts its CI as finished.
-	noChecksGrace = 10 * time.Minute
 	// passTimeout ends a pass well before the next worker poll starts.
 	passTimeout = 15 * time.Second
-	// maxMisses is how often in a row a PR may be unreadable before the orchestrator is told.
-	maxMisses = 6
 	// budgetShare is the part of the account's hourly allowance watching may use, as 1/n.
 	budgetShare = 10
 )
@@ -83,25 +78,7 @@ type Watcher struct {
 	spentSince time.Time
 }
 
-// seen is what one watch last saw of its PR.
-type seen struct {
-	Head          string `json:"head,omitempty"`
-	ReviewRequest string `json:"reviewRequest,omitempty"`
-	// ThreadsFor is the PR's updatedAt when its threads were last read, at ThreadsAt.
-	ThreadsFor string    `json:"threadsFor,omitempty"`
-	ThreadsAt  time.Time `json:"threadsAt,omitzero"`
-	Misses     int       `json:"misses,omitempty"`
-	// Looked is set once the PR was read, so the rest is something to compare with.
-	Looked bool `json:"looked,omitempty"`
-	// SawOpen is set once one of the user's threads was seen unanswered after the watch was set. Until then threads
-	// answered before it cannot end an addressed watch.
-	SawOpen bool `json:"sawOpen,omitempty"`
-	// NoChecks is the head that GitHub reported without any check since NoChecksAt.
-	NoChecks   string    `json:"noChecks,omitempty"`
-	NoChecksAt time.Time `json:"noChecksAt,omitzero"`
-	// ReportedCI is the head, CI result and run a ci_finished watch last reported.
-	ReportedCI string `json:"reportedCI,omitempty"`
-}
+type seen = rules.Seen
 
 type target struct {
 	ref     domain.PRWatchRef
@@ -375,9 +352,6 @@ func (w *Watcher) confirmThreads(ctx context.Context, ref domain.PRWatchRef, t p
 	return t, nil
 }
 
-// threadsPerPage is how many review threads one read returns.
-const threadsPerPage = 100
-
 // spender counts each response of a read and allows another request only while watching may spend more.
 func (w *Watcher) spender(ctx context.Context, now time.Time) func(ports.WatchAllowance) bool {
 	return func(allowance ports.WatchAllowance) bool {
@@ -416,73 +390,18 @@ func (w *Watcher) pause(err error, now time.Time) {
 	}
 }
 
-// judge compares one watch with its PR: it makes the watch due, ends it, or stores what it saw.
 func (w *Watcher) judge(ctx context.Context, f watch, pr ports.WatchedPR, threads ports.WatchedThreads, threadsRead bool, now time.Time) (bool, error) {
 	before := f.seen
-	if pr.Read != ports.WatchedPRFound {
-		f.seen.Misses++
-		if (pr.Read == ports.WatchedPRNotFound && !before.Looked) || f.seen.Misses >= maxMisses {
-			return w.match(ctx, f, "GitHub does not show this PR to the user's account, so it is no longer watched.", now)
-		}
-		return false, w.save(ctx, f, before)
+	verdict := rules.Judge(string(f.MatchEvent), before, pr, threads, threadsRead, now)
+	f.seen = verdict.Seen
+	if verdict.Satisfied {
+		_, err := w.d.Store.CloseOrchestratorFollowUp(ctx, f.ID, domain.FollowUpSatisfied, now)
+		return false, err
 	}
-	f.seen.Misses = 0
-	if pr.Merged || pr.Closed {
-		if f.MatchEvent != domain.PRWatchClosed {
-			_, err := w.d.Store.CloseOrchestratorFollowUp(ctx, f.ID, domain.FollowUpSatisfied, now)
-			return false, err
-		}
-		outcome := "It was closed without merging."
-		if pr.Merged {
-			outcome = "It was merged."
-		}
-		return w.match(ctx, f, outcome, now)
-	}
-	// A head with no checks may get its first one in a moment, so CI counts as finished only once it stayed without any.
-	f.seen.NoChecks, f.seen.NoChecksAt = "", time.Time{}
-	if pr.CI == ports.WatchedCINone && pr.HeadSHA != "" {
-		f.seen.NoChecks, f.seen.NoChecksAt = pr.HeadSHA, now
-		if before.NoChecks == pr.HeadSHA {
-			f.seen.NoChecksAt = before.NoChecksAt
-		}
-		if f.MatchEvent == domain.PRWatchCIFinished && before.NoChecks == pr.HeadSHA && now.Sub(before.NoChecksAt) >= noChecksGrace {
-			if ciReported(before, pr) {
-				return false, w.save(ctx, f, before)
-			}
-			f.seen.ReportedCI = ciResult(pr)
-			return w.match(ctx, f, "No CI checks ran on the latest commit, so there is no CI to wait for.", now)
-		}
-	}
-	if outcome := happened(f.MatchEvent, before, pr, threads, threadsRead); outcome != "" {
-		if f.MatchEvent == domain.PRWatchCIFinished {
-			f.seen.ReportedCI = ciResult(pr)
-		}
-		return w.match(ctx, f, outcome, now)
-	}
-	if !before.Looked {
-		f.seen.Head = pr.HeadSHA
-	}
-	// A request that was withdrawn and made again counts as new, so its absence is stored too.
-	f.seen.Looked, f.seen.ReviewRequest = true, pr.ReviewRequestID
-	if threadsRead && threads.Open() > 0 {
-		f.seen.SawOpen = true
-	}
-	if threadsRead && !threads.Partial {
-		f.seen.ThreadsFor, f.seen.ThreadsAt = pr.UpdatedAt, now
+	if verdict.Outcome != "" {
+		return w.match(ctx, f, verdict.Outcome, now)
 	}
 	return false, w.save(ctx, f, before)
-}
-
-func ciResult(pr ports.WatchedPR) string {
-	return pr.HeadSHA + ":" + pr.CI + ":" + pr.CIRun
-}
-
-// ciReported leaves a rerun unreported while its checks still run.
-func ciReported(before seen, pr ports.WatchedPR) bool {
-	if pr.CIRun == "" {
-		return strings.HasPrefix(before.ReportedCI, ciResult(pr))
-	}
-	return before.ReportedCI == ciResult(pr)
 }
 
 func (w *Watcher) match(ctx context.Context, f watch, outcome string, now time.Time) (bool, error) {
@@ -491,56 +410,6 @@ func (w *Watcher) match(ctx context.Context, f watch, outcome string, now time.T
 		return false, errors.Errorf("encode PR watch %s: %w", f.ID, err)
 	}
 	return w.d.Store.MatchPRWatch(ctx, f.ID, outcome, string(text), now)
-}
-
-// happened says in one sentence that what a watch waits for happened, or returns "". Merged and closed PRs are handled before it.
-func happened(event domain.FollowUpEvent, before seen, pr ports.WatchedPR, threads ports.WatchedThreads, threadsRead bool) string {
-	switch event {
-	case domain.PRWatchReviewRequested:
-		// A request already open when the watch was made is not news; a new one, or one made again after it was
-		// withdrawn, is.
-		if before.Looked && pr.ReviewRequestID != "" && pr.ReviewRequestID != before.ReviewRequest {
-			return "The user's review is requested."
-		}
-	case domain.PRWatchNewCommits:
-		if before.Looked && pr.HeadSHA != "" && pr.HeadSHA != before.Head {
-			return fmt.Sprintf("New commits were pushed; the latest is %s.", pr.HeadSHA[:min(len(pr.HeadSHA), 10)])
-		}
-	case domain.PRWatchCIFinished:
-		if ciReported(before, pr) {
-			return ""
-		}
-		switch pr.CI {
-		case ports.WatchedCIPassed:
-			return "CI finished and passed."
-		case ports.WatchedCIFailed:
-			return "CI finished and failed."
-		}
-	case domain.PRWatchAddressed:
-		if before.Looked && pr.ReviewRequestID != "" && pr.ReviewRequestID != before.ReviewRequest {
-			return "The user's review was requested again."
-		}
-		// Only threads seen open since the watch was set can be answered for it: a review without new line comments on
-		// a PR whose earlier threads are answered waits for the next request.
-		if before.SawOpen && threadsRead && !threads.Partial && threads.Mine > 0 && threads.Open() == 0 {
-			var how []string
-			for _, part := range []struct {
-				count int
-				text  string
-			}{{threads.Resolved, "resolved"}, {threads.Replied, "replied to"}, {threads.Outdated, "outdated"}} {
-				if part.count > 0 {
-					how = append(how, fmt.Sprintf("%d %s", part.count, part.text))
-				}
-			}
-			outcome := fmt.Sprintf("Every review comment of the user is answered (%s).", strings.Join(how, ", "))
-			// GitHub gives no snapshot across pages, so two agreeing reads make a mistake unlikely, not impossible.
-			if threads.Total > threadsPerPage {
-				outcome += fmt.Sprintf(" The PR has %d review threads, read in several requests: check that each of the user's comments is still answered before acting.", threads.Total)
-			}
-			return outcome
-		}
-	}
-	return ""
 }
 
 func (w *Watcher) save(ctx context.Context, f watch, before seen) error {

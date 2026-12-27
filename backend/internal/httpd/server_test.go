@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -70,6 +71,7 @@ func TestHealthProbesIncludeDaemonIdentity(t *testing.T) {
 			ExecutablePath          string `json:"executablePath"`
 			WorkingDirectory        string `json:"workingDirectory"`
 			StartupWorkingDirectory string `json:"startupWorkingDirectory"`
+			Platform                string `json:"platform"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			t.Fatalf("decode %s: %v", path, err)
@@ -82,6 +84,9 @@ func TestHealthProbesIncludeDaemonIdentity(t *testing.T) {
 		}
 		if body.StartupWorkingDirectory != "/startup" {
 			t.Errorf("GET %s startupWorkingDirectory = %q, want /startup", path, body.StartupWorkingDirectory)
+		}
+		if body.Platform != runtime.GOOS {
+			t.Errorf("GET %s platform = %q, want %q", path, body.Platform, runtime.GOOS)
 		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -67,6 +68,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 
 	r.Use(middleware.RequestID)
 	r.Use(caller.Middleware)
+	r.Use(caller.RefuseHost)
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
 	gate := newAccessGate(deps.Access, r, deps.Sessions)
@@ -619,6 +621,7 @@ func daemonProbePayload(status string, cfg config.Config, ipv6Loopback bool) map
 		"status":       status,
 		"service":      daemonmeta.ServiceName,
 		"pid":          os.Getpid(),
+		"platform":     runtime.GOOS,
 		"ipv6Loopback": ipv6Loopback,
 	}
 	if exe, err := os.Executable(); err == nil && exe != "" {

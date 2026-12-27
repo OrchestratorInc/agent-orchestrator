@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
 import { useSettings } from "../../hooks/useSettings";
+import { otherOpenCode } from "../../lib/agent-options";
 import { chatSwitchTargets } from "../../lib/agent-switch-targets";
 
 /**
@@ -16,6 +17,7 @@ export function UsageLimitSwitchHint({ currentHarness, hostId }: { currentHarnes
 	const targets = chatSwitchTargets(settings?.chatHarnesses);
 	const another = readiness?.some((agent) =>
 		agent.id !== currentHarness &&
+		agent.id !== otherOpenCode(currentHarness) &&
 		targets.includes(agent.id) &&
 		agent.installation.state === "installed" &&
 		agent.authentication.state !== "unauthorized");

@@ -15,6 +15,9 @@ async function desktopIssueArtifactRequired(): Promise<never> {
 export const aoBridge: AoBridge =
 	window.ao ??
 	({
+		wrapped: {
+			stats: async () => null,
+		},
 		triage: {
 			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
 		},
@@ -229,6 +232,7 @@ export const aoBridge: AoBridge =
 			onFrameNavigated: () => () => undefined,
 		},
 		artifactSnapshot: {
+			paint: async () => null,
 			request: async () => false,
 		},
 		daemon: {
@@ -492,7 +496,7 @@ export const aoBridge: AoBridge =
 		},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		appState: {
 			firstRunLaunch: () => false,
@@ -557,6 +561,7 @@ export const aoBridge: AoBridge =
 		remotes: {
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
+			rename: async () => { throw new Error("remote hosts need the desktop app"); },
 			linkAccountHost: async () => { throw new Error("remote hosts need the desktop app"); },
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,

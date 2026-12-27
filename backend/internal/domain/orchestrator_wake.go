@@ -72,6 +72,7 @@ type WakeTriggerKind string
 // Wake trigger kinds.
 const (
 	WakeTriggerWorkerReport  WakeTriggerKind = "worker_report"
+	WakeTriggerSubagent      WakeTriggerKind = "subagent"
 	WakeTriggerFollowUp      WakeTriggerKind = "follow_up"
 	WakeTriggerRoutine       WakeTriggerKind = "routine"
 	WakeTriggerHealth        WakeTriggerKind = "health"

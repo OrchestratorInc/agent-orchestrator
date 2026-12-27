@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 
 describe("side delivery draft ownership", () => {
-	let accept: (value: { error?: object }) => void;
+	let accept: (value: { error?: object; response?: { status: number } }) => void;
 	let reject: (error: Error) => void;
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -209,6 +209,29 @@ describe("side delivery draft ownership", () => {
 		expect(delivery?.[1].params.path.sideId).toBe("new-side");
 		expect(delivery?.[1].body.text).toBe("first");
 	});
+	it("keeps an identical follow-up when the first question is accepted", async () => {
+		const hook = await beginSend("again");
+		act(() => hook.result.current.setQuestionDraft("side", "again"));
+		await act(async () => { accept({}); await hook.sending; });
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson).text).toBe("again");
+	});
+
+	it.each([false, true])("retains a rejected question separately from the next draft (retry %s)", async (retry) => {
+		const hook = await beginSend("original");
+		act(() => hook.result.current.setQuestionDraft("side", "next"));
+		let sending = hook.sending;
+		if (retry) {
+			await act(async () => { reject(new Error("response lost")); await sending; });
+			act(() => { sending = hook.result.current.send("side", ""); });
+			await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+		}
+		await act(async () => {
+			accept({ error: {}, response: { status: 400 } });
+			await sending;
+		});
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson)).toMatchObject({ text: "next", failedQuestions: ["original"] });
+	});
+
 	it("reuses an uncertain receipt and preserves a newer draft", async () => {
 		const hook = await beginSend("original");
 		const original = post.mock.calls[0][1].body;
@@ -1075,8 +1098,12 @@ describe("side panel navigation and recovery", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 		await waitFor(() => expect(post).toHaveBeenCalledOnce());
 		expect(screen.queryByText(/Delivery is unconfirmed/)).not.toBeInTheDocument();
+		expect(field).toHaveFocus();
+		expect(lexicalEditorText(field)).toBe("");
+		expect(field).toHaveAttribute("aria-description", "Next message you send will be queued");
 		await act(async () => fail(new Error("Connection lost")));
 		expect(await screen.findByText(/Delivery is unconfirmed/)).toBeInTheDocument();
+		await waitFor(() => expect(lexicalEditorText(field)).toBe("First draft"));
 	});
 
 	it("explicit New requests a separate side chat", async () => {

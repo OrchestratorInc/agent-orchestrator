@@ -233,6 +233,7 @@ func (h *host) run(ctx context.Context) error {
 	// runAcceptLoop accepts connections until the listener closes. A listener
 	// close is normal (shutdown or external) and is treated as success.
 	h.runAcceptLoop()
+	h.shutdown()
 	return nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/timestamps"
 )
 
 // ---- sessions ----
@@ -1334,6 +1335,23 @@ func (s *Store) ListSessions(ctx context.Context, project domain.ProjectID) ([]d
 	return mapListSessionsByProjectRows(rows), nil
 }
 
+// ListHarnessSessionUsage includes terminated sessions, as long as they are retained.
+func (s *Store) ListHarnessSessionUsage(ctx context.Context, harnesses []domain.AgentHarness) (map[domain.AgentHarness]domain.HarnessSessionUsage, error) {
+	rows, err := s.qr.ListHarnessSessionUsage(ctx, harnesses)
+	if err != nil {
+		return nil, errors.Errorf("list harness session usage: %w", err)
+	}
+	out := make(map[domain.AgentHarness]domain.HarnessSessionUsage, len(rows))
+	for _, row := range rows {
+		at, ok := timestamps.ParseLegacy(row.LastUsedAt)
+		if !ok {
+			return nil, errors.Errorf("invalid session creation time for %s", row.Harness)
+		}
+		out[row.Harness] = domain.HarnessSessionUsage{Count: int(row.SessionCount), LastUsedAt: at}
+	}
+	return out, nil
+}
+
 // ListAllSessions returns every session across all projects.
 func (s *Store) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
 	rows, err := s.qr.ListAllSessions(ctx)
@@ -1504,6 +1522,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ParentSessionID:           idValue(row.ParentSessionID),
 		StartedByUser:             row.StartedByUser != 0,
 		CloudOrigin:               cloudOriginValue(row.CloudOrigin),
+		BrowserTemporary:          row.BrowserTemporary != 0,
 		OwnerID:                   row.OwnerID,
 		OwnerName:                 row.OwnerName,
 		WorkspaceLayout:           domain.SessionWorkspaceLayout(row.WorkspaceLayout),
@@ -1716,6 +1735,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ParentSessionID:                  optionalID(rec.ParentSessionID),
 		StartedByUser:                    boolInt(rec.StartedByUser),
 		CloudOrigin:                      cloudOriginText(rec.CloudOrigin),
+		BrowserTemporary:                 boolInt(rec.BrowserTemporary),
 		WorkspaceLayout:                  string(rec.WorkspaceLayout),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
