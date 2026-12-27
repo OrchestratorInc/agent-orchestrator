@@ -94,7 +94,7 @@ type CloudLoginProps = {
 	 * does; initiallyOpen opens it at once (its Edit button). */
 	endpoint?: { initiallyOpen?: boolean };
 	onClose: () => void;
-	/** Whether a browser login is waiting, so the page keeps this harness open until it ends. */
+	/** Keep the harness visible through sign-in and any confirmation retries. */
 	onPendingChange?: (pending: boolean) => void;
 };
 
@@ -125,6 +125,7 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	const waitingForAccounts = needsBaseline && (!accounts.isSuccess || accounts.isFetching);
 	const busy = phase !== "idle" && phase !== "refreshFailed";
 	const browserPending = phase === "browser" || phase === "cancelling" || phase === "refreshing";
+	const pinned = phase !== "idle";
 	const browserAttempt = useRef<{ cancelling: boolean } | null>(null);
 	const [availability, setAvailability] = useState<"checking" | "available" | "unavailable" | "failed">("checking");
 	const [error, setError] = useState<string | null>(null);
@@ -179,13 +180,12 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 	const mounted = useRef(false);
 	const onPendingChangeRef = useRef(onPendingChange);
 	onPendingChangeRef.current = onPendingChange;
-	// Reports a waiting browser login, and its end however it ends (done,
-	// failed, cancelled, or the panel leaving).
+	// Filtering the harness list must not discard the only way to retry a read.
 	useEffect(() => {
-		if (!browserPending) return;
+		if (!pinned) return;
 		onPendingChangeRef.current?.(true);
 		return () => onPendingChangeRef.current?.(false);
-	}, [browserPending]);
+	}, [pinned]);
 
 	useEffect(() => {
 		mounted.current = true;
@@ -208,10 +208,9 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		setPhase("cancelling");
 		setError(null);
 		try {
+			// Cancellation acknowledges the abort before the login finishes cleanup.
+			// Only the original connect call can release this attempt for a retry.
 			await aoBridge.cloud.cancelProviderAuth();
-			if (browserAttempt.current !== attempt) return;
-			browserAttempt.current = null;
-			setPhase("idle");
 		} catch (err) {
 			if (browserAttempt.current !== attempt) return;
 			attempt.cancelling = false;
@@ -220,40 +219,44 @@ function CloudLoginForm({ agent, account, endpoint, onClose, onPendingChange, cl
 		}
 	};
 
-	const refresh = () => {
-		const connections = queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
-		if (!account) {
-			void queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey });
-			return connections;
-		}
-		void queryClient.invalidateQueries({
-			queryKey: cloudAgentAccountsQueryKey,
-			predicate: (query) => query.queryKey.length > cloudAgentAccountsQueryKey.length,
-		});
-		return Promise.all([connections, queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true })]);
-	};
-
-	const confirmed = () => {
-		const connections = queryClient.getQueryState<CloudCpProviderConnection[]>(providerConnectionsQueryKey);
-		if (connections?.status !== "success" || connections.isInvalidated) return false;
-		const connected = isCloudHarnessConnected(connections.data, agent);
-		if (!account) return connected;
+	const confirmedAccount = () => {
 		const accounts = queryClient.getQueryState<CloudCpAgentAccount[]>(cloudAgentAccountsQueryKey);
-		if (accounts?.status !== "success" || accounts.isInvalidated) return false;
-		return accounts.data?.some((row) => {
-			if (row.agent !== agent || row.validationState !== "valid" || (row.isDefault && !connected)) return false;
+		if (accounts?.status !== "success" || accounts.isInvalidated) return;
+		return accounts.data?.find((row) => {
+			if (row.agent !== agent || row.validationState !== "valid") return false;
 			if (savedAccountId.current !== "new") return row.id === savedAccountId.current;
 			return row.credentialType === CLOUD_BROWSER_SIGN_IN[agent]?.credentialType
 				&& !priorAccounts.current.some((old) => old.id === row.id && old.updatedAt === row.updatedAt);
 		});
 	};
 
+	const refresh = async () => {
+		const connections = queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
+		if (account) {
+			void queryClient.invalidateQueries({
+				queryKey: cloudAgentAccountsQueryKey,
+				predicate: (query) => query.queryKey.length > cloudAgentAccountsQueryKey.length,
+			});
+			await queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true });
+			const row = confirmedAccount();
+			if (!row) return false;
+			// Only the default account is represented in the provider list.
+			if (!row.isDefault) return true;
+		} else {
+			void queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey });
+		}
+		await connections;
+		if (account && !confirmedAccount()) return false;
+		const providers = queryClient.getQueryState<CloudCpProviderConnection[]>(providerConnectionsQueryKey);
+		return providers?.status === "success" && !providers.isInvalidated && isCloudHarnessConnected(providers.data, agent);
+	};
+
 	const finish = async () => {
 		setError(null);
 		setPhase("refreshing");
-		await refresh();
+		const confirmed = await refresh();
 		if (!mounted.current) return;
-		if (!confirmed()) {
+		if (!confirmed) {
 			setPhase("refreshFailed");
 			return;
 		}

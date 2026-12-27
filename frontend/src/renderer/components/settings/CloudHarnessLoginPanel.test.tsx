@@ -177,7 +177,7 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(onClose).not.toHaveBeenCalled();
 	});
 
-	it("ignores a cancelled attempt that finishes during a retry and closes only after the current login refreshes", async () => {
+	it("waits for the cancelled browser operation to settle before admitting a keyboard retry", async () => {
 		let finishOld!: () => void;
 		let finishRetry!: () => void;
 		bridgeMocks.connectProviderAuth
@@ -192,10 +192,14 @@ describe("CloudHarnessLoginPanel", () => {
 		await user.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
 		expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
 		await user.keyboard("{Escape}");
-		expect(screen.getByRole("button", { name: "Log in with ChatGPT" })).toHaveFocus();
+		expect(screen.queryByRole("button", { name: "Log in with ChatGPT" })).toBeNull();
 		await user.keyboard("{Enter}");
+		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(1);
 		await act(async () => finishOld());
 		expect(onClose).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Log in with ChatGPT" })).toHaveFocus();
+		await user.keyboard("{Enter}");
+		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledTimes(2);
 		expect(screen.getByRole("status")).toHaveTextContent("Waiting for browser");
 		await act(async () => finishRetry());
 		expect(onClose).toHaveBeenCalledTimes(1);
@@ -397,6 +401,36 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(screen.getByRole("alert")).toBeVisible();
 		await userEvent.keyboard("{Enter}");
 		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["pending", "failed"])("confirms a non-default row while the default provider read is %s", async (state) => {
+		const provider = Promise.withResolvers<unknown>();
+		cloudMocks.listUserProviderConnections.mockReturnValueOnce(provider.promise);
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [{ ...saved, isDefault: false }] });
+		const { onClose } = renderPanel("codex", replacement);
+		await userEvent.type(screen.getByLabelText("Access token"), "synthetic{Enter}");
+		if (state === "failed") await act(async () => provider.reject(new Error("Offline")));
+		expect(onClose).toHaveBeenCalledTimes(1);
+		if (state === "pending") await act(async () => provider.resolve({ providerConnections: [] }));
+		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps the harness pinned through a failed account confirmation and retry", async () => {
+		const pending = vi.fn();
+		const onClose = vi.fn();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(cloudAgentAccountsQueryKey, []);
+		cloudMocks.listAgentAccounts.mockResolvedValueOnce({ agentAccounts: [] })
+			.mockResolvedValueOnce({ agentAccounts: [{ ...saved, credentialType: "auth_json", isDefault: false }] });
+		render(<QueryClientProvider client={client}>
+			<CloudHarnessLoginPanel agent="codex" account={{ id: "new" }} onClose={onClose} onPendingChange={pending} />
+		</QueryClientProvider>);
+		await userEvent.click(screen.getByRole("button", { name: "Log in with ChatGPT" }));
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(pending.mock.calls).toEqual([[true]]);
+		await userEvent.click(retry);
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(pending.mock.calls).toEqual([[true], [false]]);
 	});
 
 	it("leaves a new panel alone when an old Cloud refresh fails after switching views", async () => {
