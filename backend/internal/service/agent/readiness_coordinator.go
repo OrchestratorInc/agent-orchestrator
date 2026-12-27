@@ -106,6 +106,8 @@ type readinessEntry struct {
 	installAssumed bool
 	// versionRejected marks a full check that found the binary too old, which a presence pass cannot disprove.
 	versionRejected bool
+	// credentialRemoved stops a failed check from keeping a sign-in that the removed key may have provided.
+	credentialRemoved bool
 }
 
 type readinessCall struct {
@@ -679,7 +681,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			if openCodeV2 {
 				entry.invalidated |= readinessInvalidateAuthentication
 			}
-			if !openCodeV2 || call.inputs.matches(entry.observedInputs) {
+			if !entry.credentialRemoved && (!openCodeV2 || call.inputs.matches(entry.observedInputs)) {
 				preserveAuthenticationFailure(&entry.snapshot.Authentication, auth)
 			} else {
 				entry.snapshot.Authentication = auth
@@ -692,6 +694,9 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 			if entry.authVersion == call.authVersion {
 				entry.invalidated &^= readinessInvalidateAuthentication
 			}
+		}
+		if entry.authVersion == call.authVersion {
+			entry.credentialRemoved = false
 		}
 	}
 	if openCodeV2 && call.checks&readinessInvalidateAuthentication != 0 && call.authVersion == entry.authVersion {
@@ -961,6 +966,17 @@ func (c *readinessCoordinator) invalidate(ctx context.Context, agentID string, i
 	}
 	entry.invalidate(invalidation)
 	c.mu.Unlock()
+}
+
+// CredentialRemoved makes every agent prove its sign-in again: any adapter may
+// read any provider variable, not only the ones its sign-in panel offers.
+func (c *readinessCoordinator) CredentialRemoved() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, entry := range c.entries {
+		entry.invalidate(readinessInvalidateAuthentication)
+		entry.credentialRemoved = true
+	}
 }
 
 func recordAuthFingerprint(previous *string, sample string) bool {

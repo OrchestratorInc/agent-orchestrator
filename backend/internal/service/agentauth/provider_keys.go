@@ -407,6 +407,12 @@ func (s *Service) withdrawProviderKey(ctx context.Context, name, value string) (
 	return failed, nil
 }
 
+// providerKeyRemovalObserver drops cached readiness that may have relied on a
+// removed key. AO's agent service provides it.
+type providerKeyRemovalObserver interface {
+	ProviderKeyRemoved()
+}
+
 // RemoveProviderKey deletes name and its companions from AO's store, this
 // daemon's environment, and the OS user environment when AO published it.
 // Copies a harness wrote into its own configuration are left in place.
@@ -417,6 +423,9 @@ func (s *Service) RemoveProviderKey(ctx context.Context, name, expectedRevision 
 	withdrawFailed, err := s.removeProviderKey(ctx, name, expectedRevision)
 	if err != nil {
 		return ProviderKey{}, err
+	}
+	if observer, ok := s.agents.(providerKeyRemovalObserver); ok {
+		observer.ProviderKeyRemoved()
 	}
 	key, err := s.providerKey(ctx, name)
 	if err != nil {

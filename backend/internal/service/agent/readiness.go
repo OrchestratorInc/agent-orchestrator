@@ -164,6 +164,16 @@ func (s *Service) InvalidateAgentAuthentication(agentID string) {
 	s.invalidateAgentAuthentication(s.readiness.ctx, agentID, readinessInvalidateAuthentication)
 }
 
+// ProviderKeyRemoved drops cached sign-ins that may have relied on a removed key.
+func (s *Service) ProviderKeyRemoved() {
+	for _, item := range s.agents {
+		if cache, ok := item.Agent.(ports.AgentAuthCacheInvalidator); ok {
+			cache.InvalidateAuthCache()
+		}
+	}
+	s.readiness.CredentialRemoved()
+}
+
 func (s *Service) invalidateAgentAuthentication(ctx context.Context, agentID string, mode readinessInvalidation) {
 	if item, ok := s.agent(agentID); ok {
 		if cache, ok := item.Agent.(ports.AgentAuthCacheInvalidator); ok {

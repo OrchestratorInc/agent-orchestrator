@@ -1140,6 +1140,65 @@ func TestReadinessCoordinatorNormalWaitsForPresenceOnlyCheck(t *testing.T) {
 	}
 }
 
+func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclusive(t *testing.T) {
+	t.Parallel()
+	for _, inFlight := range []bool{false, true} {
+		t.Run(fmt.Sprintf("in flight %t", inFlight), func(t *testing.T) {
+			t.Parallel()
+			var removed, hold atomic.Bool
+			started, release := make(chan struct{}), make(chan struct{})
+			agent := &readinessTestAgent{
+				resolve: func(context.Context) (string, error) { return "/bin/autohand", nil },
+				auth: func(context.Context) (ports.AgentAuthStatus, error) {
+					if removed.Load() {
+						return ports.AgentAuthStatusUnknown, nil
+					}
+					if hold.Load() {
+						close(started)
+						<-release
+					}
+					return ports.AgentAuthStatusAuthorized, nil
+				},
+			}
+			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+				Agents: []agentregistry.HarnessAgent{readinessHarness("autohand", "Autohand", agent)},
+			})
+			ensure := func() domain.AgentReadinessSnapshot {
+				t.Helper()
+				items, err := coordinator.Ensure(t.Context(), []string{"autohand"}, domain.AgentReadinessPurposeLaunch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return items[0]
+			}
+			hold.Store(inFlight)
+			first := make(chan error, 1)
+			go func() {
+				_, err := coordinator.Ensure(t.Context(), []string{"autohand"}, domain.AgentReadinessPurposeLaunch)
+				first <- err
+			}()
+			if inFlight {
+				<-started
+			} else if err := <-first; err != nil {
+				t.Fatal(err)
+			}
+			removed.Store(true)
+			coordinator.CredentialRemoved()
+			if inFlight {
+				close(release)
+				if err := <-first; err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if got := ensure(); got.Authentication.State != domain.AgentAuthenticationUnknown || got.EffectiveReadiness != domain.AgentReadinessUnknown {
+					t.Fatalf("after key removal: %s / %s, want unknown", got.EffectiveReadiness, got.Authentication.State)
+				}
+			}
+		})
+	}
+}
+
 func TestReadinessCoordinatorInvalidationDuringCheckRemainsStale(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})
