@@ -2,10 +2,10 @@
 // interactive sessions, resuming hook-tracked sessions, installing
 // workspace-local lifecycle hooks, and reading hook-derived session info.
 //
-// Goose (binary "goose") is launched as `goose run -t "" --interactive`, and
-// AO injects prompted tasks after startup. Its non-interactive
-// `goose run -t "<text>"` mode exits after the prompt completes, which is not a
-// usable lifecycle for AO worker terminals. Goose has a native
+// Goose (binary "goose") is launched as `goose session`, and AO injects
+// prompted tasks after startup. `goose run -t "<text>"` exits after the prompt
+// completes, and with --interactive it sends the text, even empty, to the model
+// first. Goose has a native
 // Claude-Code-style lifecycle hook system (released 2026-05): a plugin directory
 // under <workspace>/.agents/plugins/<name>/hooks/hooks.json is auto-discovered
 // at startup and its commands run on SessionStart / UserPromptSubmit / Stop /
@@ -111,7 +111,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 			{
 				Key:         "model",
 				Type:        ports.ConfigFieldString,
-				Description: "Model override passed to `goose run --model`.",
+				Description: "Model override passed to `goose session --model`.",
 			},
 		},
 	}, nil
@@ -119,23 +119,20 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 
 // GetLaunchCommand builds the argv to start a new interactive Goose session:
 //
-//	[env GOOSE_MODE=<mode>] goose run [--system <text>] -t "" --interactive
+//	[env GOOSE_MODE=<mode>] goose session [--system <text>] [--model <model>]
 //
 // Prompted tasks are delivered after startup by the session manager rather than
 // via `-t <prompt>`, because that mode exits when the prompt completes. A
 // non-default permission mode is rendered as an `env GOOSE_MODE=<mode>` prefix
 // because Goose reads its approval mode from the environment, not from a flag.
-// System instructions, when present, are passed via `--system`. Goose requires
-// one of --instructions, --text, or --recipe, so AO supplies empty text plus
-// --interactive to land in an input-ready terminal without inventing an initial
-// task.
+// System instructions, when present, are passed via `--system`.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
 	binary, err := p.gooseBinary(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary, "run")
+	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary, "session")
 
 	systemPrompt, err := systemPromptText(cfg)
 	if err != nil {
@@ -145,8 +142,6 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		cmd = append(cmd, "--system", systemPrompt)
 	}
 	appendModelFlag(&cmd, cfg.Config)
-
-	cmd = append(cmd, "-t", "", "--interactive")
 
 	return cmd, nil
 }
@@ -159,6 +154,20 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchCo
 		return "", err
 	}
 	return ports.PromptDeliveryAfterStart, nil
+}
+
+// PromptReadinessHints waits for Goose's composer: until it opens, the Enter
+// after a typed task becomes a new line and the task is never sent.
+func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (ports.PromptReadinessHints, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.PromptReadinessHints{}, err
+	}
+	return ports.PromptReadinessHints{
+		Patterns:     []string{"Enter to send"},
+		PollInterval: 200 * time.Millisecond,
+		Timeout:      20 * time.Second,
+		Lines:        80,
+	}, nil
 }
 
 // GetRestoreCommand resumes the exact saved conversation in Goose's

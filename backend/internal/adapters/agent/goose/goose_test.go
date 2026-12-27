@@ -49,15 +49,26 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 
 	want := []string{
 		"env", "GOOSE_MODE=auto",
-		"goose", "run",
+		"goose", "session",
 		"--system", "be terse",
-		"-t", "", "--interactive",
 	}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
 	}
 	if contains(cmd, "-fix this") {
 		t.Fatalf("command %#v unexpectedly contains prompt text", cmd)
+	}
+}
+
+func TestFirstTaskWaitsForGooseComposer(t *testing.T) {
+	var provider ports.AgentPromptReadinessProvider = &Plugin{}
+	hints, err := provider.PromptReadinessHints(context.Background(), ports.LaunchConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const composer = "> Enter to send · Ctrl+J newline"
+	if hints.Timeout <= 0 || len(hints.Patterns) != 1 || !strings.Contains(composer, hints.Patterns[0]) {
+		t.Fatalf("hints = %+v do not wait for %q", hints, composer)
 	}
 }
 
@@ -78,7 +89,7 @@ func TestGetLaunchCommandPrefersInlineSystemPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"goose", "run", "--system", "inline wins", "-t", "", "--interactive"}
+	want := []string{"goose", "session", "--system", "inline wins"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -94,7 +105,7 @@ func TestGetLaunchCommandAlwaysLaunchesInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"goose", "run", "--system", "coordinate this project", "-t", "", "--interactive"}
+	want := []string{"goose", "session", "--system", "coordinate this project"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -176,7 +187,7 @@ func TestGetConfigSpecReportsModelField(t *testing.T) {
 		{
 			Key:         "model",
 			Type:        ports.ConfigFieldString,
-			Description: "Model override passed to `goose run --model`.",
+			Description: "Model override passed to `goose session --model`.",
 		},
 	}
 	if !reflect.DeepEqual(spec.Fields, want) {
