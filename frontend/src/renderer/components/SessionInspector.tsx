@@ -1565,7 +1565,7 @@ const SummaryView = memo(function SummaryView({
 			// activityTitle={t("inspector.activity")}
 			footer={
 				<>
-					<SessionAccountSummary session={session} hostId={hostId} />
+					{lead === undefined ? <SessionAccountSummary session={session} hostId={hostId} /> : null}
 					<ResumeAgentControl
 						className="w-full"
 						containerClassName="mt-3 border-t border-(--color-border-settings-input) pt-3"
