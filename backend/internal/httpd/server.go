@@ -72,6 +72,7 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		checkQuit:         desktopQuitCheck(deps),
 	}
 	srv.router = NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
+		quitCheckToken:  deps.QuitCheckToken,
 		RequestShutdown: srv.finishShutdown,
 		reserveShutdown: srv.reserveShutdown,
 		checkQuit:       srv.checkQuit,

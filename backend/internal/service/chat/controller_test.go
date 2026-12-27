@@ -961,12 +961,20 @@ func TestReviewerChatUsesItsOwnProviderHost(t *testing.T) {
 	if readings, err := svc.ListBackgroundTasksForQuit(t.Context()); err != nil || len(readings) != 0 {
 		t.Fatalf("idle reviewer at quit: %+v, %v", readings, err)
 	}
+	var dispatchID string
+	provider.onSend = func(string) {
+		readings, err := svc.ListBackgroundTasksForQuit(t.Context())
+		if err != nil || len(readings) != 1 || len(readings[0].Tasks) != 1 {
+			t.Fatalf("dispatching reviewer at quit: %+v, %v", readings, err)
+		}
+		dispatchID = readings[0].Tasks[0].RunID
+	}
 	if _, err := svc.SendForOwner(t.Context(), owner, ports.ChatUserMessage{Text: "running"}); err != nil {
 		t.Fatal(err)
 	}
 	readings, err := svc.ListBackgroundTasksForQuit(t.Context())
 	if err != nil || len(readings) != 1 || readings[0].SessionID != testSession || len(readings[0].Tasks) != 1 ||
-		readings[0].Tasks[0].ID != owner.ID || readings[0].Tasks[0].RunID == "" {
+		readings[0].Tasks[0].ID != owner.ID || dispatchID == "" || readings[0].Tasks[0].RunID != dispatchID {
 		t.Fatalf("running reviewer at quit: %+v, %v", readings, err)
 	}
 	svc.StopAll(context.Background())

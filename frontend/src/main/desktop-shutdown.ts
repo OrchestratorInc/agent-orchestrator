@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import type { QuitRisk } from "../shared/quit-risk";
 import type { RunFileInfo } from "../shared/daemon-discovery";
@@ -25,11 +26,12 @@ async function ownedPort(options: DesktopDaemon): Promise<number | null> {
 
 export type QuitCheck = QuitRisk & { workIds: string[] | null };
 
-export async function readQuitRisk(options: DesktopDaemon, request: typeof fetch): Promise<QuitCheck> {
+export async function readQuitRisk(options: DesktopDaemon & { ownerKey: string }, request: typeof fetch): Promise<QuitCheck> {
 	const port = await ownedPort(options);
 	if (!port) return { sessions: [], incomplete: false, workIds: null };
 	const response = await request(`http://127.0.0.1:${port}/shutdown`, {
-		headers: { "X-AO-Quit-Check": "1" },
+		headers: { "X-AO-Quit-Check": createHmac("sha256", options.ownerKey).update(`ao-desktop-quit/inventory/${options.appRunId}`).digest("hex") },
+		redirect: "error",
 		signal: AbortSignal.timeout(1500),
 	});
 	if (!response.ok) throw new AoError("QUIT_CHECK_FAILED", `HTTP ${response.status}`);

@@ -3676,6 +3676,7 @@ function shouldPreserveAgentsOnQuit(): boolean {
 
 function desktopDaemonForQuit() {
 	return {
+		ownerKey: browserRuntimeToken,
 		keepAlive: keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,

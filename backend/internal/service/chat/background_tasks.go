@@ -687,13 +687,13 @@ func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundT
 	if err != nil {
 		return readings, err
 	}
-	add := func(id domain.SessionID, task ports.ChatBackgroundTask) {
+	readingFor := func(id domain.SessionID) *BackgroundTaskSnapshot {
 		index := slices.IndexFunc(readings, func(r BackgroundTaskSnapshot) bool { return r.SessionID == id })
 		if index < 0 {
 			index = len(readings)
 			readings = append(readings, BackgroundTaskSnapshot{SessionID: id, Availability: "unavailable"})
 		}
-		readings[index].Tasks = append(readings[index].Tasks, task)
+		return &readings[index]
 	}
 	s.mu.RLock()
 	var reviewers []*Controller
@@ -705,14 +705,25 @@ func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundT
 	s.mu.RUnlock()
 	for _, reviewer := range reviewers {
 		reviewer.mu.Lock()
-		turn := cmp.Or(reviewer.pendingTurnID, reviewer.dispatchingTurnID)
+		turn, pending := reviewer.dispatchingTurnID, reviewer.pendingTurnID
+		providerActive := reviewer.providerCycle || reviewer.compactionPending
 		reviewer.mu.Unlock()
-		if turn != "" {
-			add(reviewer.sessionID, ports.ChatBackgroundTask{
-				Kind: "review", ID: reviewer.reviewID, RunID: reviewer.generation + ":" + turn,
-				State: "running", Description: "Review (" + string(reviewer.harness) + ")",
-			})
+		if turn == "" && pending == "" && !providerActive {
+			continue
 		}
+		if turn == "" && pending != "" {
+			if record, err := reviewer.store.TurnByProviderID(ctx, reviewer.conversation.ID, pending); err == nil {
+				turn = record.ID
+			}
+		}
+		reading := readingFor(reviewer.sessionID)
+		if turn == "" {
+			reading.Availability = "partial"
+		}
+		reading.Tasks = append(reading.Tasks, ports.ChatBackgroundTask{
+			Kind: "review", ID: reviewer.reviewID, RunID: reviewer.generation + ":" + turn,
+			State: "running", Description: "Review (" + string(reviewer.harness) + ")",
+		})
 	}
 	if s.sides == nil {
 		return readings, nil
@@ -730,7 +741,8 @@ func (s *Service) ListBackgroundTasksForQuit(ctx context.Context) ([]BackgroundT
 			if turn.State != "running" && turn.State != "queued" {
 				continue
 			}
-			add(side.SessionID, ports.ChatBackgroundTask{
+			reading := readingFor(side.SessionID)
+			reading.Tasks = append(reading.Tasks, ports.ChatBackgroundTask{
 				Kind: "side_chat", ID: side.ID, RunID: turn.ID, State: "running",
 				Description: cmp.Or(side.Label, "/btw"),
 			})

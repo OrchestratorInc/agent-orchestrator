@@ -53,22 +53,24 @@ type Supervisor struct {
 	shutdownTag []byte
 }
 
+// QuitTag authenticates one desktop quit action for this launch.
+func QuitTag(appRunID, ownerKey, action string) []byte {
+	if ownerKey == "" || appRunID == "" {
+		return nil
+	}
+	mac := hmac.New(sha256.New, []byte(ownerKey))
+	_, _ = mac.Write([]byte("ao-desktop-quit/" + action + "/" + appRunID))
+	return mac.Sum(nil)
+}
+
 // New creates a Supervisor. grace is the delay before the callback fires after
 // the last connection closes. onLastClientGone is called at most once for the
 // process lifetime, so it is safe to use it to trigger os.Exit or context
 // cancellation.
 func New(grace time.Duration, onLastClientGone func(preserveAgents bool), log *slog.Logger, appRunID, ownerKey string) *Supervisor {
-	tag := func(signal string) []byte {
-		if ownerKey == "" || appRunID == "" {
-			return nil
-		}
-		mac := hmac.New(sha256.New, []byte(ownerKey))
-		_, _ = mac.Write([]byte("ao-desktop-quit/" + signal + "/" + appRunID))
-		return mac.Sum(nil)
-	}
 	return &Supervisor{
-		preserveTag:      tag("P"),
-		shutdownTag:      tag("S"),
+		preserveTag:      QuitTag(appRunID, ownerKey, "P"),
+		shutdownTag:      QuitTag(appRunID, ownerKey, "S"),
 		grace:            grace,
 		onLastClientGone: onLastClientGone,
 		log:              log,
