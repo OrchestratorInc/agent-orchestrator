@@ -694,7 +694,7 @@ func TestImportedRestoreSkipsProjectInitializationWithoutLosingSelectedSession(t
 		t.Fatal(err)
 	}
 	p := &Plugin{resolvedBinary: "crush"}
-	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace, ChatMode: true}
 	const nativeID = "96cd75c5-4544-4df3-9959-38c7921dc3ff"
 	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
 		t.Fatal(err)
@@ -710,12 +710,17 @@ func TestImportedRestoreSkipsProjectInitializationWithoutLosingSelectedSession(t
 	if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("pending import without hook context remains behind init gate: %v", err)
 	}
-	fresh := t.TempDir()
-	if err := p.GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: fresh}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(fresh, ".crush", "init")); !os.IsNotExist(err) {
-		t.Fatalf("fresh launch unexpectedly marked initialized: %v", err)
+}
+
+func TestTerminalLaunchSkipsProjectInitializationQuestion(t *testing.T) {
+	for _, chat := range []bool{false, true} {
+		workspace := t.TempDir()
+		if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{WorkspacePath: workspace, ChatMode: chat}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(workspace, ".crush", "init")); os.IsNotExist(err) != chat {
+			t.Fatalf("chat = %v: init marker stat err = %v", chat, err)
+		}
 	}
 }
 
