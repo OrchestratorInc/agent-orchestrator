@@ -50,7 +50,7 @@ export interface MediaViewerItem {
 	extraActions?: ReactNode;
 }
 
-function ViewerAction({ label, children, ...props }: ButtonProps & { label: string }) {
+export function ViewerAction({ label, children, ...props }: ButtonProps & { label: string }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>

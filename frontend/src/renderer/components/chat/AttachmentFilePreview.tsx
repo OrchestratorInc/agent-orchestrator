@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Download } from "@/components/app-icons";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { readLimitedBody } from "../../../shared/limited-body";
@@ -9,11 +10,12 @@ import { mediaCrossOrigin } from "../../lib/file-media";
 import { OfficeTooLargeError } from "../../lib/office-zip";
 import { cn } from "../../lib/utils";
 import { CopySaveMenu } from "../MediaContextMenu";
-import { useMediaGalleryItem } from "../MediaViewer";
+import { useMediaGalleryItem, ViewerAction } from "../MediaViewer";
 import { Button } from "../ui/button";
 import { LazyChunkBoundary } from "../LazyChunkBoundary";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Pressable } from "../ui/pressable";
+import { TooltipProvider } from "../ui/tooltip";
 import { AttachmentLightbox } from "./AttachmentLightbox";
 import { CopyAction, useCopyFeedback } from "./CopyButton";
 import { useChatImageSrc } from "./chat-image-source";
@@ -271,6 +273,10 @@ function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 			<DialogContent
 				aria-describedby={undefined}
 				onCloseAutoFocus={restoreFocusOnClose}
+				onOpenAutoFocus={(event) => {
+					event.preventDefault();
+					(event.target as HTMLElement).focus({ preventScroll: true });
+				}}
 				onCopy={(event) => {
 					const text = selectedText();
 					if (!text || !canWriteText()) return;
@@ -287,13 +293,12 @@ function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 					{preview ? (
 						<>
 							<CopyAction
-								label={t("chat.attachment.copyText")}
-								copyLabel={t("chat.bubbleMenu.copy")}
+								compact
+								label={t(copying ? "chat.attachment.copying" : "chat.attachment.copyText")}
 								copiedLabel={t("chat.attachment.copied")}
 								copied={copied}
 								copy={() => void copy()}
 								loading={copying}
-								loadingLabel={t("chat.attachment.copying")}
 							/>
 							<span role="status" className="sr-only">{copied ? t("chat.attachment.copied") : null}</span>
 						</>
@@ -320,9 +325,15 @@ function TextViewer({ src, name, document, start, onOpenChange, onError }: {
 					) : (
 						<span className="text-xs text-muted-foreground">{t("common.loading")}</span>
 					)}
-					<Button type="button" variant="secondary" size="xs" loading={saving} loadingLabel={t("settings.project.saving")} onClick={() => void save()}>
-						{t("chat.attachment.saveWhole")}
-					</Button>
+					<ViewerAction
+						type="button"
+						variant="quiet"
+						label={t(saving ? "settings.project.saving" : "chat.attachment.saveWhole")}
+						loading={saving}
+						onClick={() => void save()}
+					>
+						<Download aria-hidden="true" className="size-icon-sm" />
+					</ViewerAction>
 				</div>
 				{error ? <span role="alert" className="text-xs text-destructive">{error}</span> : null}
 				{!preview && failed && failed !== "read" ? (
@@ -354,7 +365,11 @@ export function AttachmentReader({ kind, src, name, start, onOpenChange, onError
 }) {
 	if (kind === "video") return <AttachmentLightbox open onOpenChange={onOpenChange} kind="video" src={src} name={name} details={attachmentTypeLabel(name)} onError={onError} />;
 	if (kind === "text" || kind === "odt" || kind === "rtf" || kind === "epub") {
-		return <TextViewer key={src} src={src} name={name} document={kind === "text" ? undefined : kind} start={start} onOpenChange={onOpenChange} onError={onError} />;
+		return (
+			<TooltipProvider>
+				<TextViewer key={src} src={src} name={name} document={kind === "text" ? undefined : kind} start={start} onOpenChange={onOpenChange} onError={onError} />
+			</TooltipProvider>
+		);
 	}
 	return <DocumentViewer kind={kind} src={src} name={name} onOpenChange={onOpenChange} onError={onError} />;
 }

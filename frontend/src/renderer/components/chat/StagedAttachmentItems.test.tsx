@@ -258,7 +258,7 @@ describe("StagedAttachmentItems opening a text file", () => {
 
 		fireEvent.click(await screen.findByRole("button", { name: "attachment-notes.txt" }));
 		const viewer = await screen.findByRole("dialog", { name: "attachment-notes.txt" });
-		fireEvent.click(await within(viewer).findByRole("button", { name: "Save the whole file" }));
+		fireEvent.click(await within(viewer).findByRole("button", { name: "Save file" }));
 
 		await waitFor(() => expect(save).toHaveBeenCalledOnce());
 		const saved = save.mock.calls[0]![0];

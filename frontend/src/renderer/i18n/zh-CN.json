@@ -299,7 +299,7 @@
 	"chat.attachment.saveFailed": "无法保存文件",
 	"chat.attachment.readFailed": "无法加载完整文件",
 	"chat.attachment.viewerTruncated": "仅显示前 {{size}}",
-	"chat.attachment.saveWhole": "保存完整文件",
+	"chat.attachment.saveWhole": "保存文件",
 	"chat.attachment.unreadable": "无法显示此文件。文件可能已损坏或受密码保护。",
 	"chat.attachment.textOnly": "仅显示文本，不显示格式。",
 	"chat.annotationReferences": "Referenced chat annotations",

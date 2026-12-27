@@ -305,7 +305,7 @@
 	"chat.attachment.saveFailed": "No se pudo guardar el archivo",
 	"chat.attachment.readFailed": "No se pudo cargar el archivo completo",
 	"chat.attachment.viewerTruncated": "Se muestran los primeros {{size}}",
-	"chat.attachment.saveWhole": "Guardar el archivo completo",
+	"chat.attachment.saveWhole": "Guardar archivo",
 	"chat.attachment.unreadable": "No se puede mostrar este archivo. Puede estar dañado o protegido con contraseña.",
 	"chat.attachment.textOnly": "Solo texto. No se muestra el formato.",
 	"chat.annotationReferences": "Referenced chat annotations",

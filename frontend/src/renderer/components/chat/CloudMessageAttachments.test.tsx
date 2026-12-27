@@ -85,7 +85,7 @@ describe("CloudMessageAttachments", () => {
 		const viewer = await screen.findByRole("dialog", { name: "notes.txt" });
 		await within(viewer).findByRole("button", { name: "Copy text" });
 		expect(viewer.querySelector("pre")?.textContent).toBe(original);
-		fireEvent.click(within(viewer).getByRole("button", { name: "Save the whole file" }));
+		fireEvent.click(within(viewer).getByRole("button", { name: "Save file" }));
 		await waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
 		const saved = mocks.save.mock.calls[0]![0] as { name: string; bytes: Uint8Array };
 		expect(saved.name).toBe(file.fileName);

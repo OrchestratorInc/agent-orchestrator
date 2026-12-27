@@ -39,9 +39,7 @@ interface CopyActionProps {
 	size?: ButtonProps["size"];
 	className?: string;
 	copiedLabel?: string;
-	copyLabel?: string;
 	loading?: boolean;
-	loadingLabel?: string;
 }
 
 export function CopyButton({ text, ...props }: CopyActionProps & { text: string | (() => string) }) {
@@ -53,7 +51,7 @@ export function CopyButton({ text, ...props }: CopyActionProps & { text: string 
 }
 
 export function CopyAction({
-	label, compact, size, className, copiedLabel = "Copied", copied, copy, copyLabel = "Copy", loading, loadingLabel,
+	label, compact, size, className, copiedLabel = "Copied", copied, copy, loading,
 }: CopyActionProps & { copied: boolean; copy: () => void }) {
 	const button = (
 		<Button
@@ -62,7 +60,6 @@ export function CopyAction({
 			size={size ?? (compact ? "icon-sm" : "sm")}
 			onClick={copy}
 			loading={loading}
-			loadingLabel={loadingLabel}
 			aria-label={copied ? copiedLabel : label}
 			className={className}
 		>
@@ -71,7 +68,7 @@ export function CopyAction({
 			) : (
 				<Copy aria-hidden="true" className={compact ? "size-icon-sm" : "size-icon-xs"} />
 			)}
-			{compact ? null : copied ? copiedLabel : copyLabel}
+			{compact ? null : copied ? copiedLabel : "Copy"}
 		</Button>
 	);
 
