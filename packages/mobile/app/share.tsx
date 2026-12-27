@@ -43,6 +43,8 @@ export default function ShareScreen() {
 	const left = useRef(false);
 	const owner = useRef<string | null | undefined>(undefined);
 	const discarded = useRef(false);
+	// New arrivals during the close animation belong to the next sheet.
+	const closing = useRef<IncomingShare[] | null>(null);
 	// Reads still copying a share's files, and what waits for them all to end.
 	const reading = useRef(0);
 	const readsSettled = useRef<(() => void)[]>([]);
@@ -65,14 +67,24 @@ export default function ShareScreen() {
 		// Only once every read is done does "nothing" mean nothing was shared.
 		const take = () => {
 			reading.current += 1;
-			void takeIncomingShare((images) => { if (!shareRef.current && !left.current) setPreviews(images); }).then((incoming) => {
+			// A newer share may start reading before this promise settles.
+			let previewed = false;
+			void takeIncomingShare((images) => {
+				if (shareRef.current || left.current || closing.current) return;
+				previewed = true;
+				setPreviews(images);
+			}).then((incoming) => {
 				if (!incoming) return;
-				if (discarded.current) {
+				if (discarded.current || (previewed && closing.current)) {
 					forgetSharedFiles(incoming.files);
 					return;
 				}
 				if (left.current) {
 					reopenWith(incoming);
+					return;
+				}
+				if (closing.current) {
+					closing.current.push(incoming);
 					return;
 				}
 				const held = shareRef.current;
@@ -81,7 +93,7 @@ export default function ShareScreen() {
 				setShare(next);
 			}, () => undefined).finally(() => {
 				reading.current -= 1;
-				if (reading.current > 0) return;
+				if (reading.current > 0 || closing.current) return;
 				setPreviews([]);
 				setTried(true);
 				for (const settled of readsSettled.current.splice(0)) settled();
@@ -121,6 +133,8 @@ export default function ShareScreen() {
 		if (owner.current === undefined) owner.current = accountId;
 		if (owner.current === accountId || left.current) return;
 		discarded.current = true;
+		for (const late of closing.current ?? []) forgetSharedFiles(late.files);
+		closing.current = null;
 		readsSettled.current = [];
 		forgetSharedFiles(shareRef.current?.files ?? []);
 		setShare(null);
@@ -240,9 +254,11 @@ export default function ShareScreen() {
 			onSend={onSend}
 			onSent={onSent}
 			onNewTask={toNewTask}
+			onDismissStart={() => { closing.current = []; }}
 			onClosed={() => {
 				forgetSharedFiles(shareRef.current?.files ?? []);
 				leave();
+				for (const late of closing.current ?? []) reopenWith(late);
 			}}
 		/>
 	);

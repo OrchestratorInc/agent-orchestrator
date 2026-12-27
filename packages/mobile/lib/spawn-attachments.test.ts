@@ -144,6 +144,15 @@ describe("photoPickerAttachment", () => {
 });
 
 describe("pastedSpawnAttachments", () => {
+	it("drops a removed paste error without renumbering the remaining tiles", () => {
+		const sources = [{ uri: "a" }, { uri: "b" }, { uri: "c" }];
+		const ready = [{ uri: "a" }, { uri: "b", base64: "YQ==" }, { uri: "c" }];
+		const result = pastedSpawnAttachments(ready, 0, sources, (source) => source !== sources[0]);
+		expect(result.error).toBe("Could not read pasted-image-3.png.");
+		expect(result.picks).toHaveLength(1);
+		expect(trayFileKey(result.picks[0])).toBe(trayFileKey(sources[1]));
+	});
+
 	// 1x1 PNG.
 	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 

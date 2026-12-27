@@ -21,21 +21,21 @@ function holdCopy(key: string) {
 			return new Promise((resolve, reject) => { finish = resolve; fail = reject; });
 		},
 	} } });
-	const done = attachUploadFiles(key, 1024);
+	const done = attachUploadFiles(key, 1024 * 1024);
 	return {
 		done, remove, fail,
-		finish: () => finish({ canceled: false, assets: files.map((file) => ({ ...file, uri: "file:///cache/" + file.name })) }),
+		finish: (firstSize = 12) => finish({ canceled: false, assets: files.map((file, index) => ({ ...file, size: index ? file.size : firstSize, uri: "file:///cache/" + file.name })) }),
 	};
 }
 
-it("shows both provider previews while staging but sends only the retained cache file", async () => {
+it("skips the removed oversized selection and keeps the second file in its own slot", async () => {
 	const key = "test.documents";
 	const copy = holdCopy(key);
 	const [a, b] = composerTrayItems(readComposerAttachments(key).items);
 	expect(a).toMatchObject({ previewUri: "content://photos/a", pending: true });
 	expect(b).toMatchObject({ previewUri: "content://photos/b", pending: true });
 	removeComposerAttachment(key, a.key);
-	copy.finish();
+	copy.finish(2 * 1024 * 1024);
 	await copy.done;
 	expect(copy.remove).toHaveBeenCalledOnce();
 	expect(readComposerAttachments(key).items).toMatchObject([{ id: b.key, kind: "resource", resource: { uri: "file:///cache/b" } }]);
@@ -53,4 +53,11 @@ it("rolls back a failed copy and ignores a copy completed after logout", async (
 	stale.finish();
 	await stale.done;
 	expect(readComposerAttachments(key).items).toEqual([]);
+});
+
+it("still rejects a selected oversized document", async () => {
+	const copy = holdCopy("large.documents");
+	copy.finish(2 * 1024 * 1024);
+	await expect(copy.done).rejects.toThrow("a is larger");
+	expect(readComposerAttachments("large.documents").items).toEqual([]);
 });

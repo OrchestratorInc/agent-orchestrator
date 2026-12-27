@@ -154,24 +154,34 @@ export function photoPickerAttachment(
  * both are dropped here and named in `error` instead of reaching the size
  * checks. `start` numbers the names after what is already attached.
  */
-export function pastedSpawnAttachments(assets: readonly ComposerImageAsset[], start = 0): { picks: PickedSpawnAttachment[]; error?: string } {
+export function pastedSpawnAttachments(
+	assets: readonly ComposerImageAsset[],
+	start = 0,
+	sources: readonly ComposerImageAsset[] = assets,
+	keep: (source: ComposerImageAsset) => boolean = () => true,
+): { picks: PickedSpawnAttachment[]; error?: string } {
 	const picks: PickedSpawnAttachment[] = [];
 	const errors: string[] = [];
 	assets.forEach((asset, index) => {
+		const source = sources[index];
+		if (!keep(source)) return;
 		const data = asset.base64 ?? "";
 		const mimeType = (data && sniffImageMimeType(data)) || asset.mimeType || "image/png";
 		const name = `pasted-image-${start + index + 1}.${mimeType.split("/")[1] || "png"}`;
 		if (!data) {
+			if (asset.overflow) return;
 			errors.push(asset.fileSize ? `${name} must be under 10 MB.` : `Could not read ${name}.`);
 			return;
 		}
-		picks.push({
+		const file = {
 			name,
 			mimeType,
 			bytes: asset.fileSize ?? Math.floor(data.length * 0.75),
 			previewUri: `data:${mimeType};base64,${data}`,
 			readData: async () => data,
-		});
+		};
+		trayFileKey(file, trayFileKey(source));
+		picks.push(file);
 	});
 	return { picks, error: errors.length ? errors.join(" ") : undefined };
 }

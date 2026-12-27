@@ -78,3 +78,28 @@ it("pairs out-of-order local previews with one final paste and settles detached 
 	act(() => renderer.unmount());
 	expect((await paste.mock.calls[1][0][0].prepare()).base64).toBeUndefined();
 });
+
+it("keeps a slow paste preview connected past 30 seconds and accepts the final bytes", async () => {
+	vi.useFakeTimers();
+	const paste = vi.fn();
+	let renderer!: ReturnType<typeof create>;
+	try {
+		act(() => { renderer = create(<Composer onPaste={paste} />); });
+		act(() => renderer.root.findByType(NativeInput).props.onLayout({ currentTarget: { tag: 44 } }));
+		const emit = (event: Partial<PasteEvent>) => listeners.forEach((listener) => listener({ tag: 44, batch: "slow", ...event }));
+		emit({ pending: true, images: [{ mimeType: "image/png" }] });
+		emit({ index: 0, uri: "file:///tmp/slow.png" });
+		const [slot] = paste.mock.calls[0][0];
+		const settled = vi.fn();
+		const result = slot.prepare().then(settled);
+		await vi.advanceTimersByTimeAsync(45000);
+		expect(settled).not.toHaveBeenCalled();
+		expect(await slot.preview).toBe("file:///tmp/slow.png");
+		emit({ images: [{ data: "YQ==" }] });
+		await result;
+		expect(settled).toHaveBeenCalledWith(expect.objectContaining({ base64: "YQ==" }));
+	} finally {
+		act(() => renderer.unmount());
+		vi.useRealTimers();
+	}
+});

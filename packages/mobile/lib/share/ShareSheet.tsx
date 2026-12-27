@@ -73,6 +73,7 @@ type Props = {
 	onSent: (target: ShareTarget, seen: IncomingShare) => void;
 	/** `seen` is the share the sheet had taken in at the tap. */
 	onNewTask: (share: IncomingShare, seen: IncomingShare) => void;
+	onDismissStart?: () => void;
 	onClosed: () => void;
 };
 
@@ -97,7 +98,7 @@ const THUMB = 64;
  * the sheet into that chat's composer: the row rises into the header, the
  * shared files grow into the preview and the keyboard comes up.
  */
-export function ShareSheet({ share, previews, workers, orchestrators, projectNameFor, showMachines, reachable, loadContext, onSend, onSent, onNewTask, onClosed }: Props) {
+export function ShareSheet({ share, previews, workers, orchestrators, projectNameFor, showMachines, reachable, loadContext, onSend, onSent, onNewTask, onDismissStart, onClosed }: Props) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
@@ -182,11 +183,12 @@ export function ShareSheet({ share, previews, workers, orchestrators, projectNam
 		if (closing.current) return;
 		closing.current = true;
 		Keyboard.dismiss();
+		if (!then) onDismissStart?.();
 		const done = then ?? onClosed;
 		enter.value = withTiming(0, { duration: duration.base, easing: Easing.in(Easing.quad) }, (finished) => {
 			if (finished) scheduleOnRN(done);
 		});
-	}, [enter, onClosed]);
+	}, [enter, onClosed, onDismissStart]);
 
 	// ---- the list, its order held while the sheet is open ----
 	const heldWorkers = useRef<string[] | null>(null);

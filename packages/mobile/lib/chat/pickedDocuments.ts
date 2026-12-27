@@ -2,7 +2,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { Platform } from "react-native";
 import { localPreview } from "./localPreview";
 
-import { attachmentScope, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
+import { attachmentScope, readComposerAttachments, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
 import { MAX_ATTACHMENTS, type ComposerImageAsset } from "./composerImages";
 
 type Selection = { token: string; files: { uri?: string; mimeType?: string }[] };
@@ -40,7 +40,7 @@ export async function pickDocuments(preview: (assets: ComposerImageAsset[]) => v
 export async function attachUploadFiles(key: string, maxBytes: number) {
 	const current = attachmentScope(key);
 	let slots: ComposerAttachment[] | undefined;
-	let ready: ComposerAttachment[] = [];
+	let ready: (ComposerAttachment | undefined)[] = [];
 	try {
 		const result = await pickDocuments((assets) => {
 			if (!current() || slots) return;
@@ -52,10 +52,13 @@ export async function attachUploadFiles(key: string, maxBytes: number) {
 			});
 		});
 		if (result.canceled || !current()) return;
+		const live = readComposerAttachments(key).items;
 		ready = result.assets.map((asset, index) => {
+			const slot = slots?.[index];
+			if (slot && !live.includes(slot)) return undefined;
 			const bytes = asset.size ?? 0;
 			if (bytes > maxBytes) throw new Error(`${asset.name} is larger than ${Math.round(maxBytes / (1 << 20))} MB, the most this session takes.`);
-			return { id: slots?.[index]?.id ?? `document-${++sequence}`, kind: "resource", name: asset.name, bytes, resource: { uri: asset.uri, name: asset.name, mimeType: asset.mimeType || "application/octet-stream" } };
+			return { id: slot?.id ?? `document-${++sequence}`, kind: "resource", name: asset.name, bytes, resource: { uri: asset.uri, name: asset.name, mimeType: asset.mimeType || "application/octet-stream" } };
 		});
 	} finally {
 		if (current()) updateComposerAttachments(key, (state) => {
@@ -64,11 +67,11 @@ export async function attachUploadFiles(key: string, maxBytes: number) {
 				return { items: remaining, notice: `You can attach up to ${MAX_ATTACHMENTS} items.` };
 			}
 			const pending = slots;
-			const items = pending ? state.items.flatMap((item) => {
+			const items = pending ? state.items.map((item) => {
 				const index = pending.indexOf(item);
-				return index < 0 ? [item] : ready.slice(index, index + 1);
+				return index < 0 ? item : ready[index];
 			}) : [...remaining, ...ready];
-			return { ...state, items };
+			return { ...state, items: items.filter((item) => item !== undefined) };
 		});
 	}
 }

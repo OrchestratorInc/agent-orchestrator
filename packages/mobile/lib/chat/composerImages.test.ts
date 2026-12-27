@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { attachmentScope, composerTrayItems, forgetMachineComposerAttachments, removeComposerAttachment, readComposerAttachments } from "./composerAttachments";
 import { acceptImageAssets, attachComposerImages, MAX_IMAGE_BYTES } from "./composerImages";
 
@@ -88,4 +88,33 @@ it("revokes picks still in the system dialog for only the forgotten machine, inc
 	forgetMachineComposerAttachments("host.one");
 	expect([chat(), reviewer(), other()]).toEqual([false, false, true]);
 	expect(attachmentScope("host.one.thread")()).toBe(true);
+});
+
+it.each(["remove", "account", "success", "failure"])("retains a slow iOS preview until %s", async (outcome) => {
+	vi.useFakeTimers();
+	const discard = vi.fn();
+	vi.doMock("react-native", () => ({ NativeModules: { AOImagePaste: { discardPreview: discard } } }));
+	const key = "slow." + outcome;
+	const id = "315AC423-AFE6-4D8A-A42A-E3E079BB822A";
+	const uri = "file:///tmp/ao-input-preview-" + id;
+	const ready = Promise.withResolvers<ReturnType<typeof png>>();
+	try {
+		attachComposerImages(key, [{ uri: "", preview: Promise.resolve(uri), prepare: () => ready.promise }]);
+		await vi.advanceTimersByTimeAsync(45000);
+		const [slot] = readComposerAttachments(key).items;
+		expect(slot).toMatchObject({ kind: "preparing", previewUri: uri });
+		expect(discard).not.toHaveBeenCalled();
+		if (outcome === "remove") removeComposerAttachment(key, slot.id);
+		if (outcome === "account") forgetMachineComposerAttachments("slow");
+		await vi.dynamicImportSettled();
+		expect(discard.mock.calls).toEqual(outcome === "remove" || outcome === "account" ? [[id]] : []);
+		if (outcome === "failure") ready.reject(Error("offline"));
+		else ready.resolve(png("file:///ready.png"));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(readComposerAttachments(key).items).toMatchObject(outcome === "success" ? [{ id: slot.id, previewUri: "file:///ready.png" }] : []);
+	} finally {
+		vi.doUnmock("react-native");
+		vi.useRealTimers();
+		forgetMachineComposerAttachments("slow");
+	}
 });

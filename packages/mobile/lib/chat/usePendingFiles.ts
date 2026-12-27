@@ -2,14 +2,14 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { pendingSpawnItems, trayFileKey, type PickedSpawnAttachment } from "../spawn-attachments";
 import type { ComposerTrayItem } from "./ComposerAttachmentTray";
 import type { ComposerImageAsset } from "./composerImages";
-import { localPreview } from "./localPreview";
+import { discardPreview, localPreview } from "./localPreview";
 
 export function usePendingFiles(scope?: string | null) {
 	const [items, setItems] = useState<ComposerTrayItem[]>([]);
 	const active = useRef<ReturnType<typeof begin> | null>(null);
 	useLayoutEffect(() => {
 		setItems([]);
-		return () => { active.current = null; };
+		return () => { active.current?.end(); };
 	}, [scope]);
 	const begin = useCallback(() => {
 		const removed = new Set<string>();
@@ -26,7 +26,7 @@ export function usePendingFiles(scope?: string | null) {
 					const slot: ComposerTrayItem = { key: trayFileKey(asset), name: asset.fileName || "Image", previewUri: localPreview(asset.uri, asset.mimeType, true), pending: true };
 					slots.push(slot);
 					void asset.preview?.then((previewUri) => {
-						if (!current() || !slots.includes(slot)) return;
+						if (!current() || removed.has(slot.key) || !slots.includes(slot)) return discardPreview(previewUri);
 						slots[slots.indexOf(slot)] = { ...slot, previewUri };
 						publish();
 					});
@@ -45,13 +45,16 @@ export function usePendingFiles(scope?: string | null) {
 			},
 			keep(file: object) { return current() && !removed.has(trayFileKey(file)); },
 			remove(key: string) {
-				if (!slots.some((slot) => slot.key === key)) return false;
+				const slot = slots.find((item) => item.key === key);
+				if (!slot) return false;
+				discardPreview(slot.previewUri);
 				removed.add(key);
 				publish();
 				return true;
 			},
 			end() {
 				if (!current()) return;
+				for (const slot of slots) if (!removed.has(slot.key)) discardPreview(slot.previewUri);
 				active.current = null;
 				setItems([]);
 			},

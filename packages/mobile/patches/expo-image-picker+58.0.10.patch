@@ -56,11 +56,13 @@ diff --git a/node_modules/expo-image-picker/ios/ImagePickerModule.swift b/node_m
 
      OnCreate {
        self.appContext?.permissions?.register([
-@@ -203,6 +205,29 @@
+@@ -203,11 +205,40 @@
 
      let mediaHandler = MediaHandler(fileSystem: fileSystem,
                                      options: options)
 +
++    let preparation = DispatchGroup()
++    preparation.enter()
 +    if let token = options.localSelectionToken, (1...8).contains(selection.count) {
 +      sendEvent("onLocalSelection", ["token": token, "count": selection.count, "index": 0])
 +      for (index, item) in selection.enumerated() {
@@ -74,8 +76,11 @@ diff --git a/node_modules/expo-image-picker/ios/ImagePickerModule.swift b/node_m
 +          do {
 +            try Data(contentsOf: url, options: .mappedIfSafe).write(to: copy, options: [.atomic, .completeFileProtection])
 +          } catch { return }
-+          DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
-+            try? FileManager.default.removeItem(at: copy)
++          // A slow provider can keep the whole selection pending. Start the grace period after settlement.
++          preparation.notify(queue: .global(qos: .utility)) {
++            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 30) {
++              try? FileManager.default.removeItem(at: copy)
++            }
 +          }
 +          DispatchQueue.main.async {
 +            self?.sendEvent("onLocalSelection", ["token": token, "index": index, "count": selection.count, "uri": copy.absoluteString, "mimeType": mime])
@@ -86,6 +91,12 @@ diff --git a/node_modules/expo-image-picker/ios/ImagePickerModule.swift b/node_m
 
      // Clean up the currently stored picking context
      self.currentPickingContext = nil
+
+     Task {
++      defer { preparation.leave() }
+       do {
+         let assets = try await mediaHandler.handleMultipleMedia(selection)
+         promise.resolve(ImagePickerResponse(assets: assets, canceled: false))
 diff --git a/node_modules/expo-image-picker/ios/ImagePickerOptions.swift b/node_modules/expo-image-picker/ios/ImagePickerOptions.swift
 --- a/node_modules/expo-image-picker/ios/ImagePickerOptions.swift
 +++ b/node_modules/expo-image-picker/ios/ImagePickerOptions.swift

@@ -68,7 +68,7 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 						</Pressable>
 					);
 					const preview = item.previewUri;
-					const progress = item.pending ? <ActivityIndicator pointerEvents="none" accessibilityLabel={`Preparing ${item.name}`} size="small" color={onImage.mark} style={styles.progress} /> : null;
+					const progress = item.pending ? <ActivityIndicator pointerEvents="none" accessibilityLabel={`Preparing ${item.name}`} size="small" color={preview ? onImage.mark : t.textSecondary} style={preview ? styles.progress : styles.fileProgress} /> : null;
 					return preview ? (
 						<View key={item.key} style={styles.thumb}>
 							<Pressable
@@ -85,9 +85,8 @@ export function ComposerAttachmentTray({ items, onRemove }: { items: readonly Co
 						</View>
 					) : (
 						<View key={item.key} style={styles.fileTile}>
-							<AppSymbol name="fileText" size={iconSize.lg} color={t.textSecondary} />
+							{progress ?? <AppSymbol name="fileText" size={iconSize.lg} color={t.textSecondary} />}
 							<Text numberOfLines={2} maxFontSizeMultiplier={fontScaleCap.chrome} ellipsizeMode="tail" style={styles.fileName}>{item.name}</Text>
-							{progress}
 							{remove}
 						</View>
 					);
@@ -106,6 +105,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	thumbImage: { width: TRAY_TILE_SIZE, height: TRAY_TILE_SIZE, borderRadius: TILE_RADIUS, borderCurve: "continuous", backgroundColor: t.bgSubtle, borderWidth: rowDividerWidth, borderColor: t.borderSubtle },
 	// As tall as a photo; wider when the name needs it, so short names keep a square.
 	fileTile: { minHeight: TRAY_TILE_SIZE, minWidth: TRAY_TILE_SIZE, maxWidth: FILE_TILE_MAX_WIDTH, justifyContent: "space-between", padding: space.sm, paddingRight: REMOVE_INSET + REMOVE_DISC_SIZE, borderRadius: TILE_RADIUS, borderCurve: "continuous", backgroundColor: t.accentTint },
+	fileProgress: { width: iconSize.lg, height: iconSize.lg },
 	fileName: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	// Over a photo of any colour, so a fixed dark disc and a white mark rather
 	// than theme colours.

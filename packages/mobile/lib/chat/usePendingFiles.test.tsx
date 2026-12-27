@@ -1,6 +1,7 @@
 import { act, create } from "react-test-renderer";
 import { expect, it } from "vitest";
 import { usePendingFiles } from "./usePendingFiles";
+import { pastedSpawnAttachments } from "../spawn-attachments";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 
@@ -26,5 +27,25 @@ it("keeps a removed selection out of the final batch and drops late previews aft
 	act(() => renderer.update(<Tray account="b" />));
 	expect(batch.keep(files[1])).toBe(false);
 	expect(state.items).toEqual([]);
+	act(() => renderer.unmount());
+});
+
+it("keeps the surviving paste key through conversion, even if an earlier image fails", () => {
+	let state!: ReturnType<typeof usePendingFiles>;
+	function Tray() {
+		state = usePendingFiles();
+		return null;
+	}
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Tray />); });
+	const batch = state.begin();
+	const assets = [{ uri: "paste-a" }, { uri: "paste-b" }];
+	act(() => batch.preview(assets));
+	const [a, b] = state.items;
+	act(() => { batch.remove(a.key); });
+	const result = pastedSpawnAttachments([{ uri: "a" }, { uri: "b", base64: "YQ==" }], 0, assets, batch.keep);
+	expect(result.error).toBeUndefined();
+	act(() => { batch.files(result.picks); });
+	expect(state.items).toMatchObject([{ key: b.key, previewUri: "data:image/png;base64,YQ==" }]);
 	act(() => renderer.unmount());
 });

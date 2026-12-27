@@ -20,6 +20,7 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) =>
 		React.createElement(name, props, children);
 	return {
+		ActivityIndicator: host("ActivityIndicator"),
 		Image: host("Image"),
 		Platform: { OS: "ios" },
 		Pressable: host("Pressable"),
@@ -126,4 +127,10 @@ describe("ComposerAttachmentTray", () => {
 		await act(async () => { renderer = create(<ComposerAttachmentTray items={[]} onRemove={vi.fn()} />); });
 		expect(renderer!.toJSON()).toBeNull();
 	});
+});
+
+it("keeps file progress in the icon row and photo progress over the image", async () => {
+	await act(async () => { renderer = create(<ComposerAttachmentTray items={[notes, photo].map(item => ({ ...item, pending: true }))} onRemove={vi.fn()} />); });
+	const indicators = renderer!.root.findAll((node) => String(node.type) === "ActivityIndicator");
+	expect(indicators.map(node => node.props.style?.position)).toEqual([undefined, "absolute"]);
 });

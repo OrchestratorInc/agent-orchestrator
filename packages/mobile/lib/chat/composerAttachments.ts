@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useSyncExternalStore } from "react";
 import type { ComposerTrayItem } from "./ComposerAttachmentTray";
-import { localPreview } from "./localPreview";
+import { discardPreview, localPreview } from "./localPreview";
 import { afterDraftWrites, attachmentFingerprint } from "./pendingSend";
 import type { ChatImage, ChatResource } from "./types";
 
@@ -127,6 +127,9 @@ export function forgetMachineComposerAttachments(machine: string): void {
 	forgotten.set(machine, ++generation);
 	for (const key of [...states.keys()]) {
 		if (!belongsTo(key, machine)) continue;
+		for (const item of readComposerAttachments(key).items) {
+			if (item.kind === "preparing") discardPreview(item.previewUri);
+		}
 		states.delete(key);
 		listeners.get(key)?.forEach((listener) => listener());
 	}
@@ -134,6 +137,8 @@ export function forgetMachineComposerAttachments(machine: string): void {
 
 /** Drops one attachment the user removed, keeping what the last pick had to say. */
 export function removeComposerAttachment(key: string, id: string): void {
+	const removed = readComposerAttachments(key).items.find((item) => item.id === id);
+	if (removed?.kind === "preparing") discardPreview(removed.previewUri);
 	updateComposerAttachments(key, (current) => ({ items: current.items.filter((item) => item.id !== id), notice: current.notice }));
 }
 

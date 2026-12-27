@@ -195,6 +195,19 @@ RCT_EXPORT_MODULE(AOImagePaste)
   return self;
 }
 
+// A removed tile may outlive its account while a provider is still copying.
+// Only accept an ID, never a path supplied by the caller.
+RCT_EXPORT_METHOD(discardPreview:(NSString *)identifier)
+{
+  NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:identifier];
+  if (!uuid) return;
+  NSString *name = [@"ao-input-preview-" stringByAppendingString:uuid.UUIDString];
+  NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+  });
+}
+
 RCT_EXPORT_METHOD(attach:(nonnull NSNumber *)tag)
 {
   AOInstallPasteHooks();
@@ -250,6 +263,9 @@ RCT_EXPORT_METHOD(detach:(nonnull NSNumber *)tag)
   [self sendEventWithName:@"AOImagePaste" body:@{@"tag":tag, @"batch":batch, @"pending":@YES, @"images":previews, @"overflow":overflow ?: @""}];
   // Decoding, re-encoding and base64 can take a moment on a large photo; keep them off the UI.
   __weak AOImagePaste *weakSelf = self;
+  // Keep the preview files through encoding, including slow multi-image pastes.
+  dispatch_group_t preparation = dispatch_group_create();
+  dispatch_group_enter(preparation);
   dispatch_group_t previewsReady = dispatch_group_create();
   [items enumerateObjectsUsingBlock:^(NSDictionary *item, NSUInteger index, BOOL *stop) {
     NSData *data = item[@"data"];
@@ -257,8 +273,10 @@ RCT_EXPORT_METHOD(detach:(nonnull NSNumber *)tag)
     dispatch_group_async(previewsReady, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"ao-input-preview-" stringByAppendingString:NSUUID.UUID.UUIDString]]];
       if (![data writeToURL:url options:NSDataWritingFileProtectionComplete error:nil]) return;
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+      dispatch_group_notify(preparation, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+          [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        });
       });
       dispatch_async(dispatch_get_main_queue(), ^{
         [weakSelf sendEventWithName:@"AOImagePaste" body:@{@"tag":tag, @"batch":batch, @"index":@(index), @"uri":url.absoluteString}];
@@ -279,6 +297,7 @@ RCT_EXPORT_METHOD(detach:(nonnull NSNumber *)tag)
     if (overflow) body[@"overflow"] = overflow;
     dispatch_async(dispatch_get_main_queue(), ^{
       [weakSelf sendEventWithName:@"AOImagePaste" body:body];
+      dispatch_group_leave(preparation);
     });
   });
 }

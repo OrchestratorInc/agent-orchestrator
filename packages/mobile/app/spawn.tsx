@@ -1028,7 +1028,7 @@ function SpawnPage() {
 		}));
 	};
 	/** Adds picks to the task; resolves to how many were added. `notice` says what a paste left out. */
-	const addAttachments = async (pick: (preview: (assets: ComposerImageAsset[]) => void) => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string | (() => string | undefined), { anywhere = false }: { anywhere?: boolean } = {}): Promise<number> => {
+	const addAttachments = async (pick: (preview: (assets: ComposerImageAsset[]) => void, keep: (source: object) => boolean) => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string | (() => string | undefined), { anywhere = false }: { anywhere?: boolean } = {}): Promise<number> => {
 		if (pickingAttachments.current) return 0;
 		// The attach button is off where these files can't go; a paste lands nowhere.
 		// Shared files are attached anyway: the tray shows them, and the notice
@@ -1048,7 +1048,7 @@ function SpawnPage() {
 		const pickedFor = draftAccountRef.current;
 		const batch = pendingFiles.begin();
 		try {
-			const picked = await pick(batch.preview);
+			const picked = await pick(batch.preview, batch.keep);
 			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
 			if (!picked) { setAttachmentError(missed()); return 0; }
 			const before = attachmentsRef.current;
@@ -1114,19 +1114,14 @@ function SpawnPage() {
 			return;
 		}
 		let notice: string | undefined;
-		void addAttachments(async (preview) => {
+		void addAttachments(async (preview, keep) => {
 			if (assets.some((asset) => asset.prepare)) preview(assets);
 			const ready = await Promise.all(assets.map((asset) => asset.prepare?.() ?? asset));
 			const limit = ready[0]?.overflow ?? overflow;
 			const skipped = limit === "count" ? `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.` : limit === "size" ? "Pasted images must total under 25 MB." : undefined;
-			const picks = ready.flatMap((asset, index) => {
-				const result = pastedSpawnAttachments([asset], attachmentsRef.current.length + index);
-				if (!asset.overflow || asset.base64) notice = joinAttachmentErrors(notice, result.error);
-				for (const file of result.picks) trayFileKey(file, trayFileKey(assets[index]));
-				return result.picks;
-			});
-			notice = joinAttachmentErrors(notice, skipped);
-			return picks;
+			const result = pastedSpawnAttachments(ready, attachmentsRef.current.length, assets, keep);
+			notice = joinAttachmentErrors(result.error, skipped);
+			return result.picks;
 		}, "Couldn't read the pasted image.", () => notice).then((added) => { if (added) haptics.tap(); });
 	};
 

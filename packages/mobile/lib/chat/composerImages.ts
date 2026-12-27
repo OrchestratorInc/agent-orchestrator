@@ -1,5 +1,5 @@
 import { sniffImageMimeType } from "../imageMime";
-import { localPreview } from "./localPreview";
+import { discardPreview, localPreview } from "./localPreview";
 import { readComposerAttachments, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
 import type { ChatImage } from "./types";
 
@@ -97,7 +97,10 @@ export function prepareComposerImages(key: string, assets: readonly ComposerImag
 		void asset.preview?.then((previewUri) => {
 			const slot = slots[index];
 			updateComposerAttachments(key, (state) => {
-				if (!state.items.includes(slot)) return state;
+				if (!state.items.includes(slot)) {
+					discardPreview(previewUri);
+					return state;
+				}
 				const replacement = { ...slot, previewUri };
 				slots[index] = replacement;
 				return { ...state, items: state.items.map((item) => item === slot ? replacement : item) };
