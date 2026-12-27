@@ -406,6 +406,7 @@ describe("UsageView", () => {
 		];
 		const poll = (first: string, second: string, third?: string) => {
 			mocks.localAccounts = [first, second, third].map((fetchedAt, id) => ({ id: String(id), provider: "codex", signedIn: true, limits: fetchedAt ? { fetchedAt } : undefined }));
+			mocks.localAccounts.push({ id: "cli", provider: "claude", device: true, signedIn: false, loggedIn: false, refreshing: false });
 			mocks.cloudLimits = (third ? [first, second, third] : [first, second]).map((observedAt, id) => ({ accountId: String(id), observedAt }));
 		};
 		const old = "2026-12-01T10:00:00Z";
@@ -434,6 +435,11 @@ describe("UsageView", () => {
 		await switchTo("Limits");
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(refresh).toBeEnabled();
+		await switchTo("Spend");
+		mocks.localAccounts?.push({ id: "new", provider: "codex", signedIn: true });
+		mocks.cloudAccounts.push({ id: "new", agent: "codex", credentialType: "auth_json" });
+		await switchTo("Limits");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
 	it.each(["local", "cloud"] as const)("clears a failed %s refresh after the last subscription is removed", async (initialScope) => {
@@ -449,6 +455,11 @@ describe("UsageView", () => {
 		await user.click(screen.getByRole("button", { name: "Spend" }));
 		mocks.localAccounts = [];
 		mocks.cloudAccounts = [];
+		await user.click(screen.getByRole("button", { name: "Limits" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Spend" }));
+		mocks.localAccounts = [{ id: "home", provider: "codex", signedIn: true }];
+		mocks.cloudAccounts = [{ id: "home", agent: "codex", credentialType: "auth_json" }];
 		await user.click(screen.getByRole("button", { name: "Limits" }));
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});

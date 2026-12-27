@@ -58,10 +58,12 @@ type ReadingTimes = Map<string, string | undefined>;
 type LimitSnapshot = { owner: string; times: ReadingTimes };
 const localRefreshKey = ["usage-refresh", ...agentAccountsQueryKey] as const;
 
-// Cache polls advance dataUpdatedAt even when nothing changed. Every displayed
-// subscription needs a newer reading, including those still waiting for a first.
+// Cache polls advance dataUpdatedAt even when nothing changed. Subscriptions
+// covered by the request need a newer reading or their first one.
 function readingsSuperseded(before: ReadingTimes, current: ReadingTimes) {
 	for (const [id, at] of current) {
+		// A new subscription must not inherit another account's failure.
+		if (before.size > 0 && !before.has(id)) continue;
 		const observed = Date.parse(at ?? "");
 		const previous = before.get(id);
 		if (!Number.isFinite(observed) || (previous && observed <= Date.parse(previous))) return false;
@@ -150,10 +152,17 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const latestLocal = useMutationState<MutationState<void, Error, LimitSnapshot>>({
 		filters: { mutationKey: localRefreshKey, exact: true },
 	}).at(-1);
-	const localRefresh = useLimitRefresh(localRefreshKey, accountActions.refresh, () =>
-		new Map(groupAccounts(accounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, account.limits?.fetchedAt] as const))),
-		latestLocal,
-	);
+	const localRefresh = useLimitRefresh(localRefreshKey, accountActions.refresh, () => {
+		const times: ReadingTimes = new Map();
+		for (const group of groupAccounts(accounts.data ?? [])) {
+			for (const account of group.accounts) {
+				// Signed-out CLI rows stay visible but the daemon skips their limits.
+				if (account.device && account.signedIn === false && !account.refreshing) continue;
+				times.set(account.id, account.limits?.fetchedAt);
+			}
+		}
+		return times;
+	}, latestLocal);
 	const cloudRefresh = useLimitRefresh(cloudAgentAccountLimitsQueryKey(baseUrl, userId), cloudActions.refreshLimits, () => {
 		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
 		return new Map(groupCloudLimitAccounts(cloudAccounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, readings.get(account.id)] as const)));
