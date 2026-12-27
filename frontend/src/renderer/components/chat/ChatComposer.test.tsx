@@ -4542,6 +4542,12 @@ describe("unsent message strip", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Message delivery wasn’t confirmed");
 		await waitFor(() => expect(field.textContent).toBe("second message"));
 		expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(2);
+		expect(
+			within(screen.getByRole("group", { name: "Send message controls" })).getByRole("button", { name: "Retry" }),
+		).toBeEnabled();
+		expect(
+			within(screen.getByTestId("unsent-message-strip")).getByRole("button", { name: "Retry" }),
+		).toBeDisabled();
 		expect(screen.getByTestId("unsent-message-strip")).toHaveTextContent("the long paste that never arrived");
 		expect(readChatSessionDraft("unsent-second-loss").unsent?.clientMessageId).toBe("unsent-second-loss-old");
 	});
