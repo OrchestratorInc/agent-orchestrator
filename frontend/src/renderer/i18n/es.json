@@ -8006,6 +8006,7 @@
 	"bots.setup.clone.hostCredentialsHint": "Los repositorios privados usan las credenciales de Git ya configuradas en {{host}}.",
 	"followUps.pr.ciFinished": "hasta que termine la CI",
 	"followUps.pr.closed": "hasta que se fusione o se cierre",
+	"followUps.pr.needsUser": "hasta que te necesite",
 	"followUps.pr.newCommits": "por si hay commits nuevos",
 	"followUps.pr.reviewRequested": "hasta que se pida tu revisión",
 	"followUps.pr.addressed": "hasta que se atiendan tus comentarios",

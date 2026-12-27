@@ -1,0 +1,50 @@
+package prwatch
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAttend(t *testing.T) {
+	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+	long := now.Add(-time.Hour)
+	fixing := Worker{Fixing: true}
+	red := WatchedPR{HeadSHA: "one", CI: WatchedCIFailed, Needs: Facts{Worker: fixing}}
+	seenRed := Attention{Worked: true, Problem: "ci:one", ProblemSince: long}
+	with := func(pr WatchedPR, edit func(*WatchedPR)) WatchedPR { edit(&pr); return pr }
+	for name, tc := range map[string]struct {
+		before Attention
+		pr     WatchedPR
+		want   string
+		told   string
+	}{
+		"unknown checks say nothing":            {pr: WatchedPR{Needs: Facts{Merge: MergeMergeable, Review: ReviewApproved}}},
+		"a draft says nothing":                  {pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Draft: true, Merge: MergeMergeable}}},
+		"a queued PR says nothing":              {pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Queued: true, Merge: MergeMergeable}}},
+		"no checks and mergeable":               {pr: WatchedPR{CI: WatchedCINone, Needs: Facts{Merge: MergeMergeable}}, want: "it has no checks and nothing blocks it", told: toldMerge},
+		"changes answered by commits":           {pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Review: ReviewChangesRequested, Rereview: true, Merge: MergeBlocked}}, want: "ready for another review", told: toldReview},
+		"review told once across a CI round":    {before: Attention{Told: toldReview}, pr: red, told: toldReview},
+		"merge told again after a problem":      {before: Attention{Told: toldMerge}, pr: red},
+		"red just now":                          {before: Attention{Worked: true}, pr: red},
+		"red for long and idle":                 {before: seenRed, pr: red, want: "looks stuck: its checks fail", told: toldStuck + "ci:one"},
+		"a busy worker is not stuck":            {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.Busy = true })},
+		"a reported wait is not stuck":          {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.WaitingUntil = now.Add(time.Hour) })},
+		"an expired wait is stuck":              {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.WaitingUntil = now.Add(-time.Minute) }), want: "looks stuck", told: toldStuck + "ci:one"},
+		"a blocked report already said it":      {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker.BlockedAt = now.Add(-time.Minute) })},
+		"a new head starts the clock again":     {before: seenRed, pr: with(red, func(pr *WatchedPR) { pr.HeadSHA = "two" })},
+		"a problem no worker ever had":          {pr: with(red, func(pr *WatchedPR) { pr.Needs.Worker = Worker{} })},
+		"left with conflicts and nobody on it":  {before: Attention{Worked: true, Left: long}, pr: WatchedPR{Needs: Facts{Merge: MergeConflicting}}, want: "no worker is on it any more", told: toldStuck + "conflict:"},
+		"blocked although green and unreviewed": {before: Attention{Worked: true, Problem: "blocked:", ProblemSince: long}, pr: WatchedPR{CI: WatchedCIPassed, Needs: Facts{Merge: MergeBlocked, Worker: fixing}}, want: "GitHub still blocks the merge", told: toldStuck + "blocked:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, after := attend(tc.before, tc.pr, now)
+			if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || after.Told != tc.told {
+				t.Fatalf("attend = %q, told %q; want %q, told %q", got, after.Told, tc.want, tc.told)
+			}
+			if again, _ := attend(after, tc.pr, now.Add(time.Second)); got != "" && again != "" {
+				t.Fatalf("said again: %q", again)
+			}
+		})
+	}
+}

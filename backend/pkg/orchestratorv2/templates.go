@@ -24,11 +24,11 @@ var templateRules = map[string]string{
 - Stay quiet about PRs that wait on their author.`,
 	"qa-engineer": ownPRQueueRules("tested", "testing", `- One worker tests one PR: it checks out the latest commit, runs the app, exercises the change end to end, and records the run as a file: video or screenshots for anything visible, the commands and output otherwise. It never edits, pushes or posts.
 - Report each PR as passed, failed or not tested, with what failed or blocked it and links to the PR and the recording.`,
-		watchRule("each PR you tested", `"new_commits"`, "retest")),
+		watchRule("each PR you tested that none of your workers is fixing", `"new_commits"`, "retest")),
 	"security-engineer": ownPRQueueRules("scanned", "scanning", `- One worker scans one PR's changes for real security risks: what an attacker could do, file and line, and a proposed fix. It reads the code and never edits, pushes or posts.
 - Report each PR's risks, worst first, with the fix and a link, or that you found none. Leave out style and theoretical points.
 - Start a worker to apply a fix only after the user agrees to it.`,
-		watchRule("each PR where you found a risk", `"new_commits"`, "scan again")),
+		watchRule("each PR where you found a risk that none of your workers is fixing", `"new_commits"`, "scan again")),
 	"latency-optimizer": ownWorkRules(
 		"Each morning, and whenever the user asks, time the app's main paths the same way each time and rank the slowest. If you cannot measure them, ask the user how.",
 		"A PR to act on is a fix for a slow path you have not opened yet, or your open speed PR with failing checks, review comments or conflicts.",
@@ -69,7 +69,7 @@ func ownWorkRules(morning, toActOn, work string) string {
 - When 5 or fewer PRs wait to be acted on, start on each right away, without asking. ` + prCapAsk + `
 ` + work + `
 - Merge or release only after the user agrees.
-` + watchRule("each PR your morning check picked out or your workers opened", `"new_commits" or "addressed", or with "ci_finished" only while its checks are still running (on finished checks it fires at once, every time)`, "check what changed and act on it within these rules") + `
+- Set no watch on a PR your workers are fixing: you are woken when it is ready for review, ready to merge, or stuck. Then tell the user what they need to do. Watch any other PR only when the user asks, with "needs_user" or the event they name.
 - Stay quiet if nothing changed and nothing needs the user.`
 }
 
@@ -116,7 +116,7 @@ func checkBrief(check string) string {
 }
 
 // PRWatchGreeting is what a ready objective with PR watch says word for word in its first message.
-const PRWatchGreeting = "I will keep a watch on your PRs and let you know of any updates."
+const PRWatchGreeting = "I will keep a watch on your PRs and let you know when one needs you."
 
 // TemplateRules is the rules a ready objective starts with; ok is false for an unknown template.
 func TemplateRules(template string) (rules string, ok bool) {

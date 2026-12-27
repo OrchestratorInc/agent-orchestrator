@@ -7855,7 +7855,7 @@ export interface components {
              * @description The worker it is about.
              */
             workerSessionId?: string;
-            /** @description The event a watch waits for: a worker report state, a user event (user_replied, question_answered, user_returned) or a PR event (addressed, review_requested, new_commits, ci_finished, closed). For a timer on the user, the event that makes it not fire. */
+            /** @description The event a watch waits for: a worker report state, a user event (user_replied, question_answered, user_returned) or a PR event (addressed, review_requested, new_commits, ci_finished, closed, needs_user). For a timer on the user, the event that makes it not fire. */
             match?: string;
             /** @description The pull request of a PR watch, as owner/repo#12. */
             pr?: string;

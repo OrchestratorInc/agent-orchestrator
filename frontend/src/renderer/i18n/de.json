@@ -7731,6 +7731,7 @@
 	"bots.setup.clone.hostCredentialsHint": "Private Repositorys verwenden die Git-Zugangsdaten, die bereits auf {{host}} eingerichtet sind.",
 	"followUps.pr.ciFinished": "bis CI fertig ist",
 	"followUps.pr.closed": "bis er gemergt oder geschlossen wird",
+	"followUps.pr.needsUser": "bis du gebraucht wirst",
 	"followUps.pr.newCommits": "auf neue Commits",
 	"followUps.pr.reviewRequested": "bis dein Review angefragt wird",
 	"followUps.pr.addressed": "bis deine Kommentare bearbeitet sind",

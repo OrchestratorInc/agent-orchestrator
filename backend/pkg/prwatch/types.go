@@ -14,6 +14,8 @@ const (
 	PRWatchCIFinished = "ci_finished"
 	// PRWatchClosed fires when the PR is merged or closed.
 	PRWatchClosed = "closed"
+	// PRWatchNeedsUser fires only when a person has to act: the PR is ready for review, ready to merge, or stuck.
+	PRWatchNeedsUser = "needs_user"
 )
 
 // Watch decision thresholds.
@@ -41,6 +43,8 @@ type Seen struct {
 	NoChecksAt time.Time `json:"noChecksAt,omitzero"`
 	// ReportedCI is the head, CI result and run a ci_finished watch last reported.
 	ReportedCI string `json:"reportedCI,omitempty"`
+	// Needs is what a needs_user watch told already.
+	Needs Attention `json:"needs,omitzero"`
 }
 
 // WatchedPRRead is how reading one watched PR went.
@@ -76,6 +80,8 @@ type WatchedPR struct {
 	UpdatedAt string
 	// ReviewRequestID is the open request for the account's own review, empty without one.
 	ReviewRequestID string
+	// Needs is what only a needs_user watch looks at.
+	Needs Facts
 }
 
 // WatchedThreads counts the review threads the account itself started on a PR.

@@ -7522,6 +7522,7 @@
 	"bots.repoSetup.secretsConfirm": "Push these files anyway",
 	"followUps.pr.ciFinished": "until CI finishes",
 	"followUps.pr.closed": "until it merges or closes",
+	"followUps.pr.needsUser": "until it needs you",
 	"followUps.pr.newCommits": "for new commits",
 	"followUps.pr.reviewRequested": "until your review is requested",
 	"followUps.pr.addressed": "until your comments are addressed",

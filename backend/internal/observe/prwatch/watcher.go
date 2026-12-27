@@ -1,6 +1,7 @@
 // Package prwatch looks at the pull requests orchestrators watch and makes a watch due when what it waits for happened.
 // It always gives way to the SCM observer, which serves workers: it looks only right after a worker poll has finished, one
-// small request at a time, with its own limits, and a refusal it gets holds back only itself.
+// small request at a time, with its own limits, and a refusal it gets holds back only itself. A PR a live worker tracks is
+// judged on what the SCM observer stored of it, without a request.
 package prwatch
 
 import (
@@ -41,6 +42,10 @@ type Provider interface {
 
 // Store keeps PR watches.
 type Store interface {
+	ListTrackedPRs(ctx context.Context) (map[string]ports.TrackedPR, error)
+	// SetWorkerPRWatches gives each open PR an orchestrator's worker is fixing its needs_user watch.
+	SetWorkerPRWatches(ctx context.Context, now time.Time) error
+	AttachNeedsUserWatch(ctx context.Context, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error)
 	ListOpenPRWatches(ctx context.Context) ([]domain.OrchestratorFollowUp, error)
 	SetPRWatchSeen(ctx context.Context, id, seen string) error
 	MatchPRWatch(ctx context.Context, id, outcome, seen string, at time.Time) (bool, error)
@@ -90,6 +95,14 @@ type watch struct {
 	seen seen
 }
 
+func newWatch(f domain.OrchestratorFollowUp) watch {
+	item := watch{OrchestratorFollowUp: f}
+	if f.PRSeen != "" && json.Unmarshal([]byte(f.PRSeen), &item.seen) != nil {
+		item.seen = seen{}
+	}
+	return item
+}
+
 // New constructs a Watcher.
 func New(d Deps) *Watcher {
 	if d.Now == nil {
@@ -132,6 +145,16 @@ func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
 // page of review threads, so comments the user just left count even if the author answers them before the first look.
 func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event domain.FollowUpEvent) (string, error) {
 	now := w.d.Now().UTC()
+	if event != domain.PRWatchAddressed && event != domain.PRWatchReviewRequested {
+		tracked, err := w.d.Store.ListTrackedPRs(ctx)
+		if err != nil {
+			return "", err
+		}
+		if t, ok := tracked[ref.Key()]; ok && t.PR.HeadSHA != "" {
+			data, err := json.Marshal(seen{Looked: true, Head: t.PR.HeadSHA})
+			return string(data), err
+		}
+	}
 	if !w.allowed(ctx, now, 1) {
 		return "", errors.New("PR watching is temporarily paused")
 	}
@@ -173,17 +196,71 @@ func (w *Watcher) allowed(ctx context.Context, now time.Time, cost int) bool {
 	return ctx.Err() == nil && inBudget && (w.d.Enabled == nil || w.d.Enabled(ctx)) && (w.d.WorkersLimited == nil || !w.d.WorkersLimited())
 }
 
-// Pass looks at the PRs whose turn it is, at most one batch of them.
+// Pass judges every watch on a PR a worker tracks, then asks GitHub about the other PRs whose turn it is, at most one
+// batch of them.
 func (w *Watcher) Pass(ctx context.Context) error {
 	w.passMu.Lock()
 	defer w.passMu.Unlock()
-	now := w.d.Now().UTC()
-	if !w.allowed(ctx, now, 1) {
+	if ctx.Err() != nil || (w.d.Enabled != nil && !w.d.Enabled(ctx)) {
 		return nil
+	}
+	now := w.d.Now().UTC()
+	rest, read, err := w.passTracked(ctx, now)
+	if !read {
+		return err
+	}
+	return errors.Join(err, w.passPolled(ctx, rest, now))
+}
+
+// passTracked judges the watches that need no request and returns the rest. read is false when the watches could not be
+// listed.
+func (w *Watcher) passTracked(ctx context.Context, now time.Time) (rest []domain.OrchestratorFollowUp, read bool, err error) {
+	errs := []error{w.d.Store.SetWorkerPRWatches(ctx, now)}
+	tracked, err := w.d.Store.ListTrackedPRs(ctx)
+	if err != nil {
+		return nil, false, errors.Join(append(errs, err)...)
 	}
 	open, err := w.d.Store.ListOpenPRWatches(ctx)
 	if err != nil {
+		return nil, false, errors.Join(append(errs, err)...)
+	}
+	matched := false
+	for _, f := range open {
+		ref, _ := domain.ParsePRWatchRef(f.RelatedRef)
+		t, ok := tracked[ref.Key()]
+		if ok && t.Handled && f.RequestedBy == domain.FollowUpRequestedByOrchestrator && f.MatchEvent != domain.PRWatchNeedsUser &&
+			rules.NeedsUserCovers(string(f.MatchEvent)) && !t.PR.Merged && !t.PR.Closed {
+			errs = append(errs, w.fold(ctx, f, now))
+			continue
+		}
+		if !ok || !rules.StoredDecides(string(f.MatchEvent), t.PR) {
+			rest = append(rest, f)
+			continue
+		}
+		fired, err := w.judge(ctx, newWatch(f), t.PR, ports.WatchedThreads{}, false, now)
+		matched = matched || fired
+		errs = append(errs, err)
+	}
+	if matched && w.d.Matched != nil {
+		w.d.Matched()
+	}
+	return rest, true, errors.Join(errs...)
+}
+
+// fold ends an orchestrator's own watch for a step a worker handles and passes its instruction to the PR's needs_user watch.
+func (w *Watcher) fold(ctx context.Context, f domain.OrchestratorFollowUp, now time.Time) error {
+	into := f
+	into.ID, into.MatchEvent, into.PRSeen, into.CreatedAt = domain.NewFollowUpID(), domain.PRWatchNeedsUser, "", now
+	if _, err := w.d.Store.AttachNeedsUserWatch(ctx, into); err != nil {
 		return err
+	}
+	_, err := w.d.Store.CloseOrchestratorFollowUp(ctx, f.ID, domain.FollowUpSatisfied, now)
+	return err
+}
+
+func (w *Watcher) passPolled(ctx context.Context, open []domain.OrchestratorFollowUp, now time.Time) error {
+	if !w.allowed(ctx, now, 1) {
+		return nil
 	}
 	batch := w.nextBatch(open, now)
 	if len(batch) == 0 {
@@ -246,11 +323,7 @@ func (w *Watcher) nextBatch(open []domain.OrchestratorFollowUp, now time.Time) [
 				due = append(due, t)
 			}
 		}
-		item := watch{OrchestratorFollowUp: f}
-		if f.PRSeen != "" && json.Unmarshal([]byte(f.PRSeen), &item.seen) != nil {
-			item.seen = seen{}
-		}
-		t.watches = append(t.watches, item)
+		t.watches = append(t.watches, newWatch(f))
 	}
 	for key := range w.lookedAt {
 		if byKey[key] == nil {

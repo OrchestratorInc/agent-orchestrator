@@ -11,10 +11,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 const (
-	watchedPRFields      = `state headRefOid updatedAt viewerLatestReviewRequest{ id } commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ ` + watchedContextFields + ` } } } } }`
+	watchedPRFields      = `state isDraft reviewDecision mergeable mergeStateStatus headRefOid updatedAt viewerLatestReviewRequest{ id } commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ ` + watchedContextFields + ` } } } } }`
 	watchedContextFields = `nodes{ __typename ... on CheckRun { ` + checkRunFields + ` } ... on StatusContext { id context state } } pageInfo{ hasNextPage endCursor }`
 	// A thread's last comment says who answered last, and its replyTo is the comment that started the thread. Reading
 	// only that keeps the cost at one point per PR.
@@ -167,6 +168,16 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 	out.UpdatedAt, _ = pr["updatedAt"].(string)
 	if request, ok := pr["viewerLatestReviewRequest"].(map[string]any); ok {
 		out.ReviewRequestID, _ = request["id"].(string)
+	}
+	out.Needs.Draft, _ = pr["isDraft"].(bool)
+	out.Needs.Review = string(reviewDecisionFromGraphQL(pr))
+	switch {
+	case str(pr["mergeable"]) == "CONFLICTING":
+		out.Needs.Merge = prwatch.MergeConflicting
+	case str(pr["mergeStateStatus"]) == "BLOCKED":
+		out.Needs.Merge = prwatch.MergeBlocked
+	case str(pr["mergeable"]) == "MERGEABLE" && (str(pr["mergeStateStatus"]) == "CLEAN" || str(pr["mergeStateStatus"]) == "HAS_HOOKS"):
+		out.Needs.Merge = prwatch.MergeMergeable
 	}
 	roll := statusRollup(pr)
 	if roll == nil {

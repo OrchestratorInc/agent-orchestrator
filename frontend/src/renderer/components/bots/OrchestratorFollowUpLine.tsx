@@ -17,6 +17,7 @@ const WATCH_EVENT_KEYS: Record<string, MessageKey> = {
 	new_commits: "followUps.pr.newCommits",
 	review_requested: "followUps.pr.reviewRequested",
 	addressed: "followUps.pr.addressed",
+	needs_user: "followUps.pr.needsUser",
 	done: "followUps.worker.done",
 	needs_input: "followUps.worker.needsYou",
 	blocked: "followUps.worker.needsYou",

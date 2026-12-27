@@ -8273,6 +8273,7 @@
 	"bots.setup.clone.hostCredentialsHint": "Для приватных репозиториев используются учётные данные Git, уже настроенные на {{host}}.",
 	"followUps.pr.ciFinished": "пока не завершится CI",
 	"followUps.pr.closed": "пока его не сольют или не закроют",
+	"followUps.pr.needsUser": "пока не понадобитесь вы",
 	"followUps.pr.newCommits": "на новые коммиты",
 	"followUps.pr.reviewRequested": "пока не запросят ваше ревью",
 	"followUps.pr.addressed": "пока не ответят на ваши комментарии",

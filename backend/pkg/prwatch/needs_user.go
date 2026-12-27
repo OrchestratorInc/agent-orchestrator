@@ -1,0 +1,203 @@
+package prwatch
+
+import (
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// NeedsUserInstruction is the follow-up of a needs_user watch Orchestrator sets itself on a worker's PR.
+const NeedsUserInstruction = "If it is ready, tell the user what to do next, with the link. If it is stuck, get its worker moving or start one, and tell the user only if you can't."
+
+const (
+	// StuckAfter is how long a worker must sit idle on the same problem before its PR counts as stuck.
+	StuckAfter = 30 * time.Minute
+	// ReleaseGrace is how long another worker has to take over a PR its worker left with a problem.
+	ReleaseGrace = 10 * time.Minute
+)
+
+// Review decisions and merge states of Facts. Any other value means unknown.
+const (
+	ReviewApproved         = "approved"
+	ReviewRequired         = "review_required"
+	ReviewChangesRequested = "changes_requested"
+
+	MergeMergeable   = "mergeable"
+	MergeConflicting = "conflicting"
+	MergeBlocked     = "blocked"
+)
+
+const (
+	toldReview = "ready_for_review"
+	toldMerge  = "ready_to_merge"
+	toldStuck  = "stuck:"
+)
+
+// Facts are what a needs_user watch needs to know of an open PR besides its head and CI.
+type Facts struct {
+	Draft  bool
+	Review string
+	Merge  string
+	// OpenComments is set while review comments wait for an answer.
+	OpenComments bool
+	// Rereview is set when every change request is about an older commit.
+	Rereview bool
+	// Queued is set while the PR is in a merge queue.
+	Queued bool
+	Worker Worker
+}
+
+// Worker is the live worker that fixes the PR's CI failures, review comments and conflicts.
+type Worker struct {
+	Fixing bool
+	Busy   bool
+	// BlockedAt is when it last reported blocked, if that is its latest report: its orchestrator already knows.
+	BlockedAt time.Time
+	// WaitingUntil is the end of a wait it reported.
+	WaitingUntil time.Time
+}
+
+// Attention is what a needs_user watch remembers between looks, so each moment is said once.
+type Attention struct {
+	Told         string    `json:"told,omitempty"`
+	Problem      string    `json:"problem,omitempty"`
+	ProblemSince time.Time `json:"problemSince,omitzero"`
+	// Worked is set once a worker was seen fixing the PR; Left is when it stopped.
+	Worked bool      `json:"worked,omitempty"`
+	Left   time.Time `json:"left,omitzero"`
+}
+
+// Waiting reports whether time alone, without a change of the PR, can still make the watch say that it is stuck.
+func (a Attention) Waiting() bool {
+	return a.Worked && a.Problem != "" && a.Told != toldStuck+a.Problem
+}
+
+// NeedsUserSteps are the PR events that are only a step on the way while a worker fixes the PR.
+func NeedsUserSteps() []string {
+	return []string{PRWatchAddressed, PRWatchReviewRequested, PRWatchNewCommits, PRWatchCIFinished}
+}
+
+// NeedsUserCovers reports an event that an orchestrator's own watch on a PR its worker fixes does not wait for
+// separately: it joins the PR's needs_user watch.
+func NeedsUserCovers(event string) bool {
+	return event == PRWatchNeedsUser || slices.Contains(NeedsUserSteps(), event)
+}
+
+// StoredDecides reports whether a PR as stored for its worker decides event without reading GitHub. The user's own
+// review threads and requests are not stored, nor which run failed, which a CI watch set again after a reported failure
+// needs.
+func StoredDecides(event string, pr WatchedPR) bool {
+	if pr.Merged || pr.Closed {
+		return true
+	}
+	switch event {
+	case PRWatchAddressed, PRWatchReviewRequested:
+		return false
+	case PRWatchCIFinished:
+		return pr.CI != "" && pr.CI != WatchedCIFailed
+	}
+	return true
+}
+
+// JoinInstruction adds an instruction to a needs_user watch's, or keeps only the newer one when both exceed limit.
+func JoinInstruction(old, added string, limit int) string {
+	if added == NeedsUserInstruction || strings.Contains(old, added) {
+		return old
+	}
+	joined := old + "\n" + added
+	if old == NeedsUserInstruction || utf8.RuneCountInString(joined) > limit {
+		return added
+	}
+	return joined
+}
+
+// attend says in one sentence what a person has to do about the PR, or returns "" when nothing new needs them.
+func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
+	f, after := pr.Needs, before
+	switch {
+	case f.Worker.Fixing:
+		after.Worked, after.Left = true, time.Time{}
+	case after.Worked && after.Left.IsZero():
+		after.Left = now
+	}
+	if kind, text := problem(pr); kind != "" {
+		return attendProblem(after, pr, kind, text, now)
+	}
+	after.Problem, after.ProblemSince = "", time.Time{}
+	if f.Draft && !strings.HasPrefix(after.Told, toldStuck) {
+		after.Told = ""
+	}
+	if f.Draft || f.Queued || (pr.CI != WatchedCIPassed && pr.CI != WatchedCINone) {
+		return "", after
+	}
+	checks := "its checks passed"
+	if pr.CI == WatchedCINone {
+		checks = "it has no checks"
+	}
+	switch {
+	case f.Review == ReviewRequired || f.Review == ReviewChangesRequested:
+		if f.Worker.Busy || after.Told == toldReview {
+			return "", after
+		}
+		after.Told = toldReview
+		if f.Review == ReviewChangesRequested {
+			return "It is ready for another review: " + checks + " and the requested changes were answered with new commits.", after
+		}
+		return "It is ready for review: " + checks + " and it needs a person's approval.", after
+	case f.Merge == MergeMergeable:
+		if after.Told == toldMerge {
+			return "", after
+		}
+		after.Told = toldMerge
+		if f.Review == ReviewApproved {
+			checks += ", it is approved"
+		}
+		return "It is ready to merge: " + checks + " and nothing blocks it.", after
+	}
+	return "", after
+}
+
+func attendProblem(after Attention, pr WatchedPR, kind, text string, now time.Time) (string, Attention) {
+	f := pr.Needs
+	if after.Told == toldMerge || (after.Told == toldReview && kind == "changes") {
+		after.Told = ""
+	}
+	key := kind + ":" + pr.HeadSHA
+	if after.Problem != key || f.Worker.Busy {
+		after.Problem, after.ProblemSince = key, now
+	}
+	if !after.Worked || after.Told == toldStuck+key {
+		return "", after
+	}
+	if !f.Worker.Fixing {
+		if now.Sub(after.Left) < ReleaseGrace {
+			return "", after
+		}
+		after.Told = toldStuck + key
+		return "It is stuck: " + text + ", and no worker is on it any more.", after
+	}
+	if f.Worker.Busy || now.Sub(after.ProblemSince) < StuckAfter || f.Worker.BlockedAt.After(after.ProblemSince) || now.Before(f.Worker.WaitingUntil) {
+		return "", after
+	}
+	after.Told = toldStuck + key
+	return "It looks stuck: " + text + ", and its worker has done nothing about it for 30 minutes.", after
+}
+
+// problem is what keeps the PR from being ready that a worker would fix, if anything.
+func problem(pr WatchedPR) (kind, text string) {
+	f := pr.Needs
+	switch {
+	case f.Merge == MergeConflicting:
+		return "conflict", "it has merge conflicts"
+	case pr.CI == WatchedCIFailed:
+		return "ci", "its checks fail"
+	case f.Review == ReviewChangesRequested && !f.Rereview:
+		return "changes", "a reviewer asked for changes"
+	case f.OpenComments:
+		return "comments", "review comments are still open"
+	case f.Merge == MergeBlocked && pr.CI == WatchedCIPassed && f.Review != ReviewRequired && f.Review != ReviewChangesRequested && !f.Draft && !f.Queued:
+		return "blocked", "GitHub still blocks the merge although its checks passed"
+	}
+	return "", ""
+}

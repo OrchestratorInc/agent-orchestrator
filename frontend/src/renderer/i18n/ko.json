@@ -7731,6 +7731,7 @@
 	"bots.setup.clone.hostCredentialsHint": "비공개 저장소는 {{host}}의 Git에 이미 구성된 인증 정보를 사용합니다.",
 	"followUps.pr.ciFinished": "CI가 끝날 때까지",
 	"followUps.pr.closed": "병합되거나 닫힐 때까지",
+	"followUps.pr.needsUser": "사용자가 필요할 때까지",
 	"followUps.pr.newCommits": "새 커밋을",
 	"followUps.pr.reviewRequested": "리뷰가 요청될 때까지",
 	"followUps.pr.addressed": "댓글이 처리될 때까지",

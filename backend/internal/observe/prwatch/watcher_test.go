@@ -18,6 +18,16 @@ import (
 
 type fakeStore struct{ watches []domain.OrchestratorFollowUp }
 
+func (s *fakeStore) ListTrackedPRs(context.Context) (map[string]ports.TrackedPR, error) {
+	return nil, nil
+}
+
+func (s *fakeStore) SetWorkerPRWatches(context.Context, time.Time) error { return nil }
+
+func (s *fakeStore) AttachNeedsUserWatch(_ context.Context, f domain.OrchestratorFollowUp) (domain.OrchestratorFollowUp, error) {
+	return f, nil
+}
+
 func (s *fakeStore) find(id string) *domain.OrchestratorFollowUp {
 	for i := range s.watches {
 		if s.watches[i].ID == id {
@@ -443,7 +453,7 @@ func TestAddressedFiresOnlyForThreadsOpenSinceTheWatch(t *testing.T) {
 }
 
 func TestSharedPRWatchCases(t *testing.T) {
-	for _, c := range prwatchtest.Cases() {
+	for _, c := range append(prwatchtest.Cases(), prwatchtest.NeedsUserCases()...) {
 		t.Run(c.Name, func(t *testing.T) {
 			f := newFixture(t)
 			f.watch("watch", "owner/repo#1", domain.FollowUpEvent(c.Event))

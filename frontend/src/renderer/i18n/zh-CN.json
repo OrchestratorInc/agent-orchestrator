@@ -7713,6 +7713,7 @@
 	"bots.setup.clone.hostCredentialsHint": "私有仓库会使用 {{host}} 上已为 Git 配置的凭据。",
 	"followUps.pr.ciFinished": "直到 CI 完成",
 	"followUps.pr.closed": "直到合并或关闭",
+	"followUps.pr.needsUser": "直到需要你处理",
 	"followUps.pr.newCommits": "等待新的提交",
 	"followUps.pr.reviewRequested": "直到请求你审查",
 	"followUps.pr.addressed": "直到你的评论被处理",
