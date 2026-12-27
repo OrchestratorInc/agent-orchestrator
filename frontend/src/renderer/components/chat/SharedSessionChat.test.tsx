@@ -203,6 +203,7 @@ describe("shared session chat", () => {
 
 	const lockProps = () => mocks.chatProps.mock.lastCall?.[0] as {
 		settingsLocked?: boolean; settingsLockedReason?: string; snapshot: { settings?: { model?: string } };
+		onSend: (text: string, attachments: unknown[], clientMessageId: string) => Promise<unknown>;
 		onChooseSettings: (next: object, picked?: string) => void;
 	};
 	const checking = "Checking what this session lets you do…";
@@ -226,6 +227,8 @@ describe("shared session chat", () => {
 		expect(lockProps().snapshot.settings?.model).toBe(locked ? undefined : "own-pick");
 		act(() => lockProps().onChooseSettings({ model: "haiku" }, "model"));
 		expect(JSON.parse(localStorage.getItem(key) ?? "{}")).toMatchObject({ model: locked ? "own-pick" : "haiku" });
+		await act(async () => { await lockProps().onSend("go", [], "m-lock"); });
+		expect((mocks.sendSessionMessage.mock.lastCall?.[2] as { model?: string }).model).toBe(locked ? undefined : "haiku");
 	});
 
 	it.each([

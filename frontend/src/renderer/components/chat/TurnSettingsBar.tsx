@@ -642,6 +642,7 @@ export function TurnSettingsBar({
 							option={standaloneExecutionMode}
 							planReturn={planReturn}
 							disabled={optionDisabled}
+							lockedReason={lockedReason}
 							onChange={applyOption}
 						/>
 					) : null}
@@ -1153,11 +1154,13 @@ function ExecutionModePicker({
 	option,
 	planReturn,
 	disabled,
+	lockedReason,
 	onChange,
 }: {
 	option: ChatConfigOption;
 	planReturn?: string;
 	disabled?: boolean;
+	lockedReason?: string;
 	onChange: (optionId: string, value: ChatConfigOptionValue) => void;
 }) {
 	return (
@@ -1168,6 +1171,7 @@ function ExecutionModePicker({
 				aria-label="Model mode for the next turn"
 				aria-description={executionModeLabel(option)}
 				title="Model mode for the next turn"
+				lockedReason={lockedReason}
 				className={TRIGGER_CLASS}
 			>
 				<span className="min-w-0 max-w-[16ch] truncate">{executionModeLabel(option)}</span>

@@ -5904,6 +5904,8 @@ describe("ChatWorkspace timeline", () => {
 				session={chatSession}
 				models={[{ id: "gpt-5.4", displayName: "GPT-5.4", default: true }, { id: "gpt-5.5", displayName: "GPT-5.5", default: false, efforts: ["low", "high"] }]}
 				agentSwitch={{ projectId: "project-1", agents: [{ id: "codex", label: "Codex" }], onPendingChange: vi.fn(), disabled: true }}
+				configOptions={[{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "plan", choices: [{ value: "plan", name: "Plan" }] }]}
+				onChooseConfigOption={vi.fn()}
 				onChooseSettings={onChooseSettings}
 				onStageAttachments={vi.fn(async () => [])}
 				settingsLocked
@@ -5912,7 +5914,7 @@ describe("ChatWorkspace timeline", () => {
 		);
 		const model = screen.getByRole("button", { name: appI18n.t("agentSwitch.pickerLabel") });
 		expect(model).toHaveTextContent("GPT-5.5");
-		const controls = [model, screen.getByRole("button", { name: "Approval policy for the next turn" })];
+		const controls = [model, screen.getByRole("button", { name: "Approval policy for the next turn" }), screen.getByRole("button", { name: "Model mode for the next turn" })];
 		for (const control of controls) {
 			expect(control).toBeDisabled();
 			expect(control).toHaveAttribute("title", reason);
@@ -5931,6 +5933,7 @@ describe("ChatWorkspace timeline", () => {
 		const reason = "You can view this session but not write to the agent";
 		render(<ChatWorkspace snapshot={chatFixture} session={chatSession} composerLockedPlaceholder={reason} />);
 		const approval = screen.getByTitle(reason);
+		expect(approval).toHaveAccessibleDescription(expect.stringContaining(reason));
 		const answers = within(approval).getAllByRole("button").filter((button) => button.getAttribute("aria-label") !== "Copy command");
 		expect(answers.length).toBeGreaterThan(1);
 		for (const answer of answers) expect(answer).toBeDisabled();
