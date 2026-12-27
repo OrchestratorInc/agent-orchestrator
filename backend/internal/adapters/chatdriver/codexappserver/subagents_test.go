@@ -438,7 +438,8 @@ func TestChildPlanStaysOnItsTurnUnderItsLaunch(t *testing.T) {
 
 // A launch that reached AO before the daemon detached is not sent again when it
 // reattaches to the surviving provider. The driver reads it back, so the child's
-// reply and report after the reattach still land under it.
+// reply and report after the reattach still land under it. Only the parent's turns
+// back to the launch are read, so a long history behind it cannot use up the wait.
 func TestReconnectFilesASurvivingChildUnderItsEarlierLaunch(t *testing.T) {
 	d, srv := newTestDriver(t)
 	srv.replyError("initialize", -32600, "Already initialized")
@@ -451,9 +452,8 @@ func TestReconnectFilesASurvivingChildUnderItsEarlierLaunch(t *testing.T) {
 		return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41}, nil
 	}
 	spawned := `{"type":"collabAgentToolCall","id":"call-spawn","tool":"spawnAgent","status":"completed","senderThreadId":"thread-1","receiverThreadIds":["child-1"],"prompt":"Check the build","agentsStates":{}}`
-	srv.respondSequence("thread/read",
-		`{"thread":{"id":"child-1","parentThreadId":"thread-1"}}`,
-		`{"thread":{"id":"thread-1","turns":[{"id":"root-turn","status":"inProgress","items":[`+spawned+`]}]}}`)
+	srv.respondSequence("thread/read", `{"thread":{"id":"child-1","parentThreadId":"thread-1"}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"root-turn","status":"inProgress","items":[`+spawned+`]}],"nextCursor":"older"}`)
 
 	conv, err := d.Reconnect(context.Background(), ports.ChatResumeConfig{
 		SessionID: "subagent-reconnect", ProviderConversationID: "thread-1", DataDir: t.TempDir(), WorkspacePath: "/tmp/ws",
@@ -485,6 +485,31 @@ func TestReconnectFilesASurvivingChildUnderItsEarlierLaunch(t *testing.T) {
 		decodeDetail(t, *handback).Input["message"] != "Build passes." {
 		t.Fatalf("hand-back after reattach = %+v", handback)
 	}
+
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	var pages []frame
+	for _, f := range srv.seen {
+		switch {
+		case f.Method == "thread/turns/list":
+			pages = append(pages, f)
+		case f.Method == "thread/read" && strings.Contains(string(f.Params), "includeTurns"):
+			t.Fatalf("the root's whole history was read: %s", f.Params)
+		}
+	}
+	if len(pages) != 1 {
+		t.Fatalf("read %d pages of the root's turns; want only the newest", len(pages))
+	}
+	var params struct {
+		ThreadID, ItemsView, SortDirection string
+		Limit                              int
+	}
+	if err := json.Unmarshal(pages[0].Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if params.ThreadID != "thread-1" || params.ItemsView != "full" || params.SortDirection != "desc" || params.Limit != subagentLaunchPage {
+		t.Fatalf("page read = %s; want the root's newest turns with their items", pages[0].Params)
+	}
 }
 
 func reconnectedTestDriver(t *testing.T) (*Driver, *scriptedServer, ports.ChatConversation) {
@@ -511,8 +536,21 @@ func reconnectedTestDriver(t *testing.T) (*Driver, *scriptedServer, ports.ChatCo
 
 // The first thread to speak after a reattach can be a grandchild whose chain
 // started after many other launches. Recovery follows that thread's own ancestry,
-// so older launches ahead of the active one cannot use up the reads.
+// so older launches ahead of the active one cannot use up the reads. A provider
+// that refuses paged turns has each parent's history read whole.
 func TestReconnectRecoversTheActiveChainBehindOlderLaunches(t *testing.T) {
+	for name, refusal := range map[string]string{
+		"paged":          "",
+		"unknown method": "Invalid request: unknown variant `thread/turns/list`",
+		"refused page":   "thread not loaded: thread-1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			recoverChainBehindOlderLaunches(t, refusal)
+		})
+	}
+}
+
+func recoverChainBehindOlderLaunches(t *testing.T, refusal string) {
 	_, srv, conv := reconnectedTestDriver(t)
 	var older []string
 	for i := range 31 {
@@ -520,11 +558,22 @@ func TestReconnectRecoversTheActiveChainBehindOlderLaunches(t *testing.T) {
 	}
 	active := `{"type":"collabAgentToolCall","id":"call-spawn","tool":"spawnAgent","status":"completed","receiverThreadIds":["child-1"],"agentsStates":{}}`
 	inner := `{"type":"collabAgentToolCall","id":"call-inner","tool":"spawnAgent","status":"completed","receiverThreadIds":["grandchild-1"],"agentsStates":{}}`
-	srv.respondSequence("thread/read",
+	rootTurn := `{"id":"root-turn","status":"inProgress","items":[` + active + `]}`
+	oldTurn := `{"id":"old-turn","status":"completed","items":[` + strings.Join(older, ",") + `]}`
+	childTurns := `[{"id":"child-turn","status":"inProgress","items":[` + inner + `]}]`
+	parents := []string{
 		`{"thread":{"id":"grandchild-1","parentThreadId":"child-1"}}`,
 		`{"thread":{"id":"child-1","parentThreadId":"thread-1"}}`,
-		`{"thread":{"id":"thread-1","turns":[{"id":"old-turn","status":"completed","items":[`+strings.Join(older, ",")+`]},{"id":"root-turn","status":"inProgress","items":[`+active+`]}]}}`,
-		`{"thread":{"id":"child-1","turns":[{"id":"child-turn","status":"inProgress","items":[`+inner+`]}]}}`)
+	}
+	if refusal == "" {
+		srv.respondSequence("thread/read", parents...)
+		srv.respondSequence("thread/turns/list", `{"data":[`+rootTurn+`,`+oldTurn+`]}`, `{"data":`+childTurns+`}`)
+	} else {
+		srv.replyError("thread/turns/list", -32600, refusal)
+		srv.respondSequence("thread/read", append(parents,
+			`{"thread":{"id":"thread-1","turns":[`+oldTurn+`,`+rootTurn+`]}}`,
+			`{"thread":{"id":"child-1","turns":`+childTurns+`}}`)...)
+	}
 
 	srv.push(`{"method":"item/completed","params":{"threadId":"grandchild-1","turnId":"gc-turn","item":{"type":"agentMessage","id":"gc-msg","text":"Tests pass."}}}`)
 	srv.push(`{"method":"turn/completed","params":{"threadId":"grandchild-1","turn":{"id":"gc-turn","status":"completed","items":[]}}}`)
@@ -566,7 +615,7 @@ func TestReconnectRecoveryDoesNotHoldTheParent(t *testing.T) {
 	}
 
 	spawned := `{"type":"collabAgentToolCall","id":"call-spawn","tool":"spawnAgent","status":"completed","receiverThreadIds":["child-1"],"agentsStates":{}}`
-	srv.reply("thread/read", `{"thread":{"id":"thread-1","turns":[{"id":"root-turn","status":"inProgress","items":[`+spawned+`]}]}}`)
+	srv.reply("thread/turns/list", `{"data":[{"id":"root-turn","status":"inProgress","items":[`+spawned+`]}]}`)
 	srv.push(`{"id":` + string(*read.ID) + `,"result":{"thread":{"id":"child-1","parentThreadId":"thread-1"}}}`)
 	after := collectUntil(t, conv.Events(), func(ev ports.ChatEvent) bool { return ev.ProviderItemID == "child-msg" })
 	if reply := after[len(after)-1]; reply.Kind != ports.ChatEventActivityCompleted || decodeDetail(t, reply).ParentProviderItemID != "call-spawn" {
@@ -658,20 +707,23 @@ func TestChildReplyChunkDoesNotWaitOnAStalledReader(t *testing.T) {
 }
 
 // Several children can recover their chains at once after a reattach, each under
-// the root. They share one read of the root's history instead of each reading it.
+// the root. They share one newest-first walk of the root's turns instead of each
+// reading it, and each takes the newest launch that named it.
 func TestReconnectRecoveriesShareOneReadOfAParent(t *testing.T) {
 	_, srv, opened := reconnectedTestDriver(t)
 	conv := opened.(*conversation)
-	first := `{"type":"collabAgentToolCall","id":"call-a","tool":"spawnAgent","status":"completed","receiverThreadIds":["child-a"],"agentsStates":{}}`
-	again := `{"type":"collabAgentToolCall","id":"call-a2","tool":"spawnAgent","status":"completed","receiverThreadIds":["child-a"],"agentsStates":{}}`
-	second := `{"type":"collabAgentToolCall","id":"call-b","tool":"spawnAgent","status":"completed","receiverThreadIds":["child-b"],"agentsStates":{}}`
-	srv.reply("thread/read", `{"thread":{"id":"thread-1","turns":[{"id":"t1","status":"completed","items":[`+first+`]},{"id":"t2","status":"inProgress","items":[`+second+`,`+again+`]}]}}`)
+	launch := func(id, child string) string {
+		return `{"type":"collabAgentToolCall","id":"` + id + `","tool":"spawnAgent","status":"completed","receiverThreadIds":["` + child + `"],"agentsStates":{}}`
+	}
+	srv.respondSequence("thread/turns/list",
+		`{"data":[{"id":"t2","status":"inProgress","items":[`+launch("call-b", "child-b")+`,`+launch("call-a2", "child-a")+`,`+launch("call-a3", "child-a")+`]}],"nextCursor":"older"}`,
+		`{"data":[{"id":"t1","status":"completed","items":[`+launch("call-a", "child-a")+`,`+launch("call-c", "child-c")+`]}],"nextCursor":null}`)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	launches := make([]string, 3)
+	launches := make([]string, 4)
 	var wg sync.WaitGroup
-	for i, child := range []string{"child-a", "child-b", "child-c"} {
+	for i, child := range []string{"child-a", "child-b", "child-c", "child-d"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -683,18 +735,22 @@ func TestReconnectRecoveriesShareOneReadOfAParent(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if launches[0] != "call-a2" || launches[1] != "call-b" || launches[2] != "" {
+	if launches[0] != "call-a3" || launches[1] != "call-b" || launches[2] != "call-c" || launches[3] != "" {
 		t.Fatalf("launches = %v; want the newest launch naming each child, none for an unnamed one", launches)
 	}
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	reads := 0
+	var cursors []string
 	for _, f := range srv.seen {
-		if f.Method == "thread/read" {
-			reads++
+		if f.Method == "thread/turns/list" {
+			var params struct{ Cursor string }
+			if err := json.Unmarshal(f.Params, &params); err != nil {
+				t.Fatal(err)
+			}
+			cursors = append(cursors, params.Cursor)
 		}
 	}
-	if reads != 1 {
-		t.Fatalf("the root's history was read %d times; want once, shared", reads)
+	if len(cursors) != 2 || cursors[0] != "" || cursors[1] != "older" {
+		t.Fatalf("page cursors = %q; want each page of the root's turns read once, shared", cursors)
 	}
 }
