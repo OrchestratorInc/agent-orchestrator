@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
-import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSelection, isLegacyManifest, workspaceSelectionKey } from "../lib/files-review-selection";
@@ -251,6 +251,18 @@ export const sessionWorkspaceFilesQueryKey = (sessionId: string, hostId?: string
 	hostId ? ["session-workspace-files", hostId, sessionId] as const : ["session-workspace-files", sessionId] as const;
 const WORKSPACE_FILES_DEGRADED_REFETCH_MS = 30_000;
 const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
+const ARTIFACT_TEXT_RANGE = `bytes=0-${MAX_ARTIFACT_TEXT_BYTES - 1}`;
+
+function isLocalArtifactPreview(url: string, cloud: boolean): boolean {
+	const base = getApiBaseUrl();
+	if (cloud || !base) return false;
+	try {
+		const content = new URL(url);
+		return content.origin === new URL(base).origin && /^\/api\/v1\/sessions\/[^/]+\/preview\/files\//.test(content.pathname) && content.searchParams.get("source") === "artifact" && content.searchParams.get("raw") === "true";
+	} catch {
+		return false;
+	}
+}
 
 async function fetchSessionWorkspaceFiles(sessionId: string, errorMessage: string, hostId?: string, signal?: AbortSignal): Promise<WorkspaceFilesResponse> {
 	const missing = knownMissingWorkspace(sessionId, hostId);
@@ -405,18 +417,22 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	if (!contentUrl) throw new Error(errorMessage);
 	const media = fileMediaKind(path);
 	const headOnly = cloud && (media !== undefined || !CLOUD_TEXT_ARTIFACT.test(path));
+	const rangedLocalArtifact = !media && isLocalArtifactPreview(contentUrl, cloud);
 	const response = cloud
 		? await cloudCpFetch(contentUrl, { method: headOnly ? "HEAD" : "GET" })
-		: media ? await probeLocalMedia(contentUrl) : await fetch(contentUrl);
+		: media ? await probeLocalMedia(contentUrl) : await fetch(contentUrl, rangedLocalArtifact ? { headers: { Range: ARTIFACT_TEXT_RANGE } } : undefined);
 	if (cloud && (response.status === 401 || response.status === 403)) throw new CloudArtifactAccessError(appI18n.t("artifacts.accessError"));
 	if (cloud && response.status === 404) throw new Error(appI18n.t("artifacts.unavailable"));
-	if (!response.ok) throw new Error(errorMessage);
+	const emptyRange = rangedLocalArtifact && response.status === 416 && response.headers.get("content-range") === "bytes */0";
+	if (!response.ok && !emptyRange) throw new Error(errorMessage);
 	const headSize = Number(response.headers.get("content-length")) || 0;
 	const sniffed = headOnly && !media ? await cloudArtifactText(contentUrl, headSize) : undefined;
-	const { binary, bytes, content, size, truncated } = sniffed
-		?? (media || headOnly
-			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
-			: await readArtifactTextResponse(response));
+	const { binary, bytes, content, size, truncated } = emptyRange
+		? { binary: false, bytes: new Uint8Array(), content: "", size: 0, truncated: false }
+		: sniffed
+			?? (media || headOnly
+				? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
+				: await readArtifactTextResponse(response));
 	// Only a complete text file can be edited: the save sends it back whole.
 	const editable = !binary && !truncated;
 	return {
@@ -471,8 +487,15 @@ async function readArtifactTextResponse(response: Response): Promise<{ binary: b
 		return { binary: false, bytes: new Uint8Array(), content: "", size: headerSize, truncated: true };
 	}
 	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
-	const decoded = decodeArtifactText(bytes, truncated);
-	return { ...decoded, bytes, size, truncated };
+	const range = response.status === 206 ? /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "") : undefined;
+	if (response.status === 206 && !range) return { ...decodeArtifactText(bytes, true), bytes, size, truncated: true };
+	const rangeEnd = range ? Number(range[1]) : undefined;
+	const rangeTotal = range ? Number(range[2]) : undefined;
+	if (rangeEnd !== undefined && rangeTotal !== undefined && (!Number.isSafeInteger(rangeEnd) || !Number.isSafeInteger(rangeTotal) || rangeEnd + 1 !== bytes.byteLength || rangeTotal < bytes.byteLength)) {
+		return { ...decodeArtifactText(bytes, true), bytes, size: Number.isSafeInteger(rangeTotal) && rangeTotal > 0 ? rangeTotal : size, truncated: true };
+	}
+	const isTruncated = truncated || (rangeTotal !== undefined && rangeTotal > bytes.byteLength);
+	return { ...decodeArtifactText(bytes, isTruncated), bytes, size: rangeTotal ?? size, truncated: isTruncated };
 }
 
 /** The hex SHA-256 of an artifact's bytes, the fingerprint its write endpoint checks. */
