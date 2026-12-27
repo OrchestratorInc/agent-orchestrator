@@ -1,28 +1,100 @@
 ---
 title: Multi-project
-description: Manage repositories, multi-repository workspaces, and Scratch sessions from one desktop.
+description: Run one Codex task across a frontend and an API repository, then review each change separately.
 ---
 
-The desktop sidebar shows every registered project and its sessions. Add a repository as a separate project, or group a root and its child repositories in a workspace.
+- **Use one workspace** when a single task changes both sides of an API. One worker can edit and test both repositories in the same session.
+- **Use [two projects](#add-projects)** when the tasks are independent, like fixing a header and tuning a database query. Each project can have its own agents and setup scripts.
+
+## One Codex task across two repositories
+
+The profile page currently shows an email address. Add a display name to `GET /me` and show it on the page. Keep the email as a fallback so the frontend still works with the old API.
+
+### 1. Register the parent folder
+
+Start with two standalone Git clones directly inside a dedicated folder. Each needs a commit and an `origin` remote.
+
+```text title="Local folders"
+product/
+├── web/    frontend
+└── api/    API
+```
+
+Orchestrator turns a plain `product/` folder into a Git repository and commits any files Git doesn't ignore. For an existing root repository, it may commit a `.gitignore` update. The root ignores both children.
+
+**Desktop.** Click `+` next to **Projects** or **Orchestrators** in the sidebar, choose **Open a workspace** and select `product/`.
+
+**[Local CLI](/cli#run-the-cli).** To register it from a terminal instead, start the daemon with the desktop app or `ao serve`. Run these commands from the directory containing `product/`.
+
+```bash
+ao project add --path ./product \
+  --as-workspace --id product
+ao project repo ls product
+```
+
+Check that **both** `web` and `api` show `ready` under `STATUS`. Registration can succeed with just one ready repository. Workers skip children marked `needs_init`. In scripts, check `repos[].gitStatus` with `ao project repo ls product --json`.
+
+### 2. Give Codex one prompt
+
+With Codex installed and signed in, start a new task in the workspace and select **Codex**. Or start one worker using the project ID from the CLI example.
+
+```bash
+ao spawn --project product \
+  --agent codex --name profile
+```
+
+Send this prompt in that session. For a scripted launch, pass the same text to `ao spawn` with `--prompt`.
+
+```text title="Prompt"
+Read the instructions in api/ and web/. Stop if either repo is missing.
+
+In api/, add the user's displayName to GET /me when available. Keep email in the response.
+In web/, show displayName on the profile page. Fall back to email if the name is missing or blank.
+
+Add and run focused tests in each repo. Report changed files, commands and results by repo. Leave the changes uncommitted for review.
+```
+
+### 3. Review each repository
+
+Orchestrator creates a root worktree and a separate worktree for each ready child. The root diff omits changes inside `api/` and `web/`. Open a terminal at the **session root** and inspect each child directly.
+
+```bash
+git -C api status --short
+git -C api diff HEAD
+git -C web status --short
+git -C web diff HEAD
+```
+
+Open any new files marked `??` separately. They don't appear in `git diff HEAD`.
+
+- **API review.** Check the handler and response tests. For a user named Sam, `GET /me` should include `"displayName": "Sam"` alongside `"email": "sam@example.com"`.
+- **Frontend review.** Check the profile component and its tests. The page should show **Sam** with that response and `sam@example.com` when the name is blank or the old API omits it.
+
+When you're ready to publish, commit and open a pull request in each repository. Link the two PRs and check tests and approvals separately for each.
 
 ## Add projects
 
-In the desktop app, click **+** next to **Projects** and choose **Import a repo** to clone one, **Open a local folder** for a repository already on disk, or **Open a workspace** for a folder of repositories. From the CLI, register an existing local repository:
+The desktop sidebar lists projects and their sessions. When adding a project, choose **Import a repo** to clone one, **Open a local folder** for a repository already on disk, or **Open a workspace** for a folder of repositories.
+
+For two independent projects, register each local repository separately.
 
 ```bash
-ao project add --path /absolute/path/to/web --id web
-ao project add --path /absolute/path/to/api --id api
+ao project add --id web \
+  --path /absolute/path/to/web
+ao project add --id api \
+  --path /absolute/path/to/api
 ao project ls
 ```
 
-`ao project add` requires a local path. It does not clone remote URLs; use **Import a repo** in the app for that. `ao start` only resolves and opens the desktop app; it does not register the current directory.
+`ao project add` requires a local path. For a repository without a remote, specify its [base branch](/configuration/projects#choose-a-base-branch) with `--default-branch`. `ao start` opens the desktop app without registering the current directory.
 
 ## Workspace and Scratch projects
 
-Register a parent directory containing direct child repositories as one workspace project:
+To register a parent directory and its direct child repositories as one workspace project, use `--as-workspace`.
 
 ```bash
-ao project add --path /absolute/path/to/product --as-workspace
+ao project add --as-workspace \
+  --path /absolute/path/to/product
 ```
 
 Scratch projects use plain directories managed by Orchestrator. For work without a project, run `ao spawn --standalone --agent codex --name notes`. Standalone sessions need an explicit agent and cannot use project, branch, issue, PR, or orchestrator options. Scratch projects do not support Git branches or PRs either.
@@ -34,8 +106,12 @@ Open each project's settings (its row menu → **Project settings**). **Agents**
 ## Spawn in the right project
 
 ```bash
-ao spawn --project api --name api-issue --issue 42 --mode chat
-ao spawn --project web --name web-fix --prompt "Fix the header" --mode tui
+ao spawn --project api \
+  --name api-issue --issue 42 \
+  --mode chat
+ao spawn --project web \
+  --name web-fix --mode tui \
+  --prompt "Fix the header"
 ```
 
 When `--project` is omitted, Orchestrator resolves `AO_PROJECT_ID`, the project of `AO_SESSION_ID`, then the closest registered project containing the current directory. It does not fall back to a sole Scratch project. Supplying the project explicitly is clearest in scripts.
