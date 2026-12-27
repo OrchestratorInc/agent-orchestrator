@@ -8,6 +8,7 @@ import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } fr
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudMemberOrgIds } from "../hooks/useCloudMeUserId";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { isNewChatLocation, openNewTask } from "../lib/open-new-task";
@@ -459,14 +460,18 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		placeholderData: keepPreviousData,
 	});
 	// Cloud chats are searched in the control plane, one organization at a time.
+	// One that only shared a project refuses the search, so only the person's own are asked.
+	const memberOrgIds = useCloudMemberOrgIds(isOpen && workspaces.some((workspace) => workspace.shared));
 	const cloudChatOrgIds = useMemo(
-		() => [...new Set(workspaces.flatMap((workspace) => workspace.kind === "cloud" && workspace.cloudOrgId ? [workspace.cloudOrgId] : []))],
-		[workspaces],
+		() => [...new Set(workspaces.flatMap((workspace) => workspace.kind === "cloud" && workspace.cloudOrgId && (!workspace.shared || memberOrgIds.has(workspace.cloudOrgId)) ? [workspace.cloudOrgId] : []))],
+		[memberOrgIds, workspaces],
 	);
+	const cloudChatSearch = commandPaletteCloudChatSearchQueryOptions(cloud, cloudChatOrgIds, normalizedFileQuery);
 	const cloudChatSearchQuery = useQuery({
-		...commandPaletteCloudChatSearchQueryOptions(cloud, cloudChatOrgIds, normalizedFileQuery),
+		...cloudChatSearch,
 		enabled: chatSearchEnabled && cloudReady && cloudChatOrgIds.length > 0,
-		placeholderData: keepPreviousData,
+		// Kept while typing, never across accounts or once an organization is gone.
+		placeholderData: (previous, previousQuery) => ([2, 3].every((part) => previousQuery?.queryKey[part] === cloudChatSearch.queryKey[part]) ? previous : undefined),
 	});
 
 	// Session-text search shares the debounced query with file search: one timer

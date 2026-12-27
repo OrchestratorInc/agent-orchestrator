@@ -22,6 +22,8 @@ const restoreMock = vi.hoisted(() => vi.fn());
 const workspaceSubscriptionMock = vi.hoisted(() => vi.fn());
 const sessionHostMock = vi.hoisted(() => vi.fn());
 const cloudChatSearchMock = vi.hoisted(() => vi.fn());
+const cloudMeMock = vi.hoisted(() => vi.fn());
+const cloudUser = vi.hoisted(() => ({ id: "user-1" }));
 const createProjectFlowMock = vi.hoisted(() => ({
 	props: null as null | {
 		existingProjectPaths?: readonly string[];
@@ -135,10 +137,10 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
-		client: { searchChats: cloudChatSearchMock },
+		client: { searchChats: cloudChatSearchMock, me: cloudMeMock },
 		ready: true,
 		baseUrl: "https://cloud.example.test",
-		userId: "user-1",
+		userId: cloudUser.id,
 	}),
 }));
 
@@ -239,8 +241,7 @@ import { CommandPalette } from "./CommandPalette";
 import { onDedicatedShortcut } from "../hooks/useAppShortcut";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 
-function renderPalette() {
-	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderPalette(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	const wrap = () => (
 		<QueryClientProvider client={queryClient}>
 			<CommandPalette />
@@ -333,6 +334,8 @@ beforeEach(() => {
 	workspaceSubscriptionMock.mockReset();
 	sessionHostMock.mockReset();
 	cloudChatSearchMock.mockReset().mockResolvedValue({ results: [] });
+	cloudMeMock.mockReset().mockResolvedValue({ user: { id: "cp-user" }, organizations: [{ id: "org-member" }] });
+	cloudUser.id = "user-1";
 	createProjectFlowMock.props = null;
 	createProjectFlowMock.lastOpenSignal = 0;
 	restoreMock.mockResolvedValue({ status: "success" });
@@ -1525,20 +1528,96 @@ describe("CommandPalette PR and review actions", () => {
 		}
 	});
 
-	it("stays quiet about an organization that only shared a project, whose chats this person may not search", async () => {
-		const { CloudCpError } = await import("../lib/cloud-cp/errors");
-		ctx.workspaces[1].kind = "cloud";
-		ctx.workspaces[1].cloudOrgId = "org-shared";
-		getMock.mockImplementation(async (path: string) => path === "/api/v1/conversations/search" ? { data: { results: [] } } : { data: { results: [], total: 0, coverage: { state: "ready" } } });
-		cloudChatSearchMock.mockRejectedValue(new CloudCpError("You do not have access to this organization.", { status: 403, code: "forbidden" }));
-		try {
+	describe("chats of Cloud organizations", () => {
+		const cloudWorkspace = (id: string, orgId: string, shared: boolean): WorkspaceSummary => ({
+			id, name: id, path: "", kind: "cloud", cloudOrgId: orgId,
+			...(shared ? { shared: { byName: "Sam", sessions: {} } } : {}),
+			sessions: [{ ...ctx.workspaces[0].sessions[1]!, id: `${id}-worker`, workspaceId: id, workspaceName: id, title: `${id} chat`, cloud: { orgId, ...(shared ? { shared: true } : {}) }, prs: [] }],
+		});
+		const cloudHit = (workspaceId: string) => ({ sessionId: `${workspaceId}-worker`, sessionTitle: `${workspaceId} chat`, projectId: workspaceId, sequence: 3, role: "user", snippet: "the needle here", createdAt: "2026-06-10T00:00:00Z" });
+		const searchedOrgs = () => [...new Set(cloudChatSearchMock.mock.calls.map(([orgId]) => orgId))].sort();
+		const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+		let kept: WorkspaceSummary[];
+		beforeEach(() => {
+			kept = ctx.workspaces;
+			getMock.mockImplementation(async (path: string) => path === "/api/v1/conversations/search"
+				? { data: { results: [chatHit("w-fix", "Local chat")] } }
+				: { data: { results: [], total: 0, coverage: { state: "ready" } } });
+		});
+		afterEach(() => { ctx.workspaces = kept; });
+
+		it("never asks an organization that only shared a project, and still opens local and shared results from the keyboard", async () => {
+			ctx.workspaces = [...kept, cloudWorkspace("guest", "org-guest", true)];
+			const input = await openPaletteWithQuery("needle");
+			await screen.findByText(rowTitle("Local chat"), {}, { timeout: 2_000 });
+			await settle();
+			expect(cloudChatSearchMock).not.toHaveBeenCalled();
+			expect(screen.queryByRole("alert")).toBeNull();
+			fireEvent.change(input, { target: { value: "guest chat" } });
+			await waitFor(() => expect(selectedTitle()).toBe("guest chat"));
+			fireEvent.keyDown(input, { key: "Enter" });
+			expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "guest", sessionId: "guest-worker" } });
+		});
+
+		it("searches the organizations this person belongs to, shared project or not, beside one that only shared", async () => {
+			ctx.workspaces = [...kept, cloudWorkspace("own", "org-own", false), cloudWorkspace("joined", "org-member", true), cloudWorkspace("guest", "org-guest", true)];
+			cloudChatSearchMock.mockImplementation(async (orgId: string) => ({ results: [cloudHit(orgId === "org-own" ? "own" : "joined")] }));
+			await openPaletteWithQuery("needle");
+			expect(await screen.findByText(rowTitle("own chat"), {}, { timeout: 2_000 })).toBeInTheDocument();
+			expect(await screen.findByText(rowTitle("joined chat"), {}, { timeout: 2_000 })).toBeInTheDocument();
+			expect(searchedOrgs()).toEqual(["org-member", "org-own"]);
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
+
+		it("still says so when a member organization's search fails beside one that only shared", async () => {
+			ctx.workspaces = [...kept, cloudWorkspace("own", "org-own", false), cloudWorkspace("guest", "org-guest", true)];
+			cloudChatSearchMock.mockRejectedValue(new Error("offline"));
+			await openPaletteWithQuery("needle");
+			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Unable to search chats."), { timeout: 3_000 });
+			expect(searchedOrgs()).toEqual(["org-own"]);
+			expect(screen.getByText(rowTitle("Local chat"))).toBeInTheDocument();
+		});
+
+		it("stays quiet when access ends before the membership list says so", async () => {
+			const { CloudCpError } = await import("../lib/cloud-cp/errors");
+			ctx.workspaces = [...kept, cloudWorkspace("own", "org-own", false)];
+			cloudChatSearchMock.mockRejectedValue(new CloudCpError("You do not have access to this organization.", { status: 403, code: "forbidden" }));
 			await openPaletteWithQuery("needle");
 			await waitFor(() => expect(cloudChatSearchMock).toHaveBeenCalled(), { timeout: 2_000 });
-			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+			await settle();
 			expect(screen.queryByRole("alert")).toBeNull();
-		} finally {
-			delete ctx.workspaces[1].cloudOrgId;
-		}
+		});
+
+		it("drops an organization's matches once this person no longer belongs to it", async () => {
+			const { cloudMeQueryKey } = await import("../lib/cloud-offering");
+			ctx.workspaces = [...kept, cloudWorkspace("joined", "org-member", true)];
+			cloudChatSearchMock.mockResolvedValue({ results: [cloudHit("joined")] });
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			renderPalette(queryClient);
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "needle" } });
+			await screen.findByText(rowTitle("joined chat"), {}, { timeout: 2_000 });
+			act(() => queryClient.setQueryData([...cloudMeQueryKey, "https://cloud.example.test", "user-1"], { user: { id: "cp-user" }, organizations: [] }));
+			await waitFor(() => expect(screen.queryByText(rowTitle("joined chat"))).toBeNull());
+			expect(screen.getByText(rowTitle("Local chat"))).toBeInTheDocument();
+		});
+
+		it("asks again for the next account, with its own memberships and without the last account's matches", async () => {
+			ctx.workspaces = [...kept, cloudWorkspace("joined", "org-member", true), cloudWorkspace("other", "org-other", true)];
+			cloudChatSearchMock.mockImplementation(async (orgId: string) => ({ results: [cloudHit(orgId === "org-member" ? "joined" : "other")] }));
+			const { rerenderPalette } = renderPalette();
+			act(() => useUiStore.getState().setCommandPaletteOpen(true));
+			fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "needle" } });
+			await screen.findByText(rowTitle("joined chat"), {}, { timeout: 2_000 });
+			expect(searchedOrgs()).toEqual(["org-member"]);
+			cloudChatSearchMock.mockClear();
+			cloudMeMock.mockResolvedValue({ user: { id: "cp-user" }, organizations: [{ id: "org-other" }] });
+			cloudUser.id = "user-2";
+			rerenderPalette();
+			await waitFor(() => expect(screen.queryByText(rowTitle("joined chat"))).toBeNull());
+			expect(await screen.findByText(rowTitle("other chat"), {}, { timeout: 2_000 })).toBeInTheDocument();
+			expect(searchedOrgs()).toEqual(["org-other"]);
+		});
 	});
 
 	it("shows an open session's PR commands once", async () => {
