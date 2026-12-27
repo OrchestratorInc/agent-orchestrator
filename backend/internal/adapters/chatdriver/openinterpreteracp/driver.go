@@ -4,11 +4,15 @@ package openinterpreteracp
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
@@ -24,7 +28,8 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:          domain.HarnessOpenInterpreter,
 		Configure:        launch,
-		SessionOptions:   acpdriver.ModelOption,
+		SessionOptions:   sessionOptions,
+		ValidateModel:    validateModel,
 		SessionPreamble:  acpdriver.StandingPreamble,
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 		RewriteUpdates:   dropRepeatedReply,
@@ -33,6 +38,34 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 
 func configure(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	return []string{"acp", "-c", "check_for_update_on_startup=false"}, nil, nil
+}
+
+func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
+	_, settings.Model, _ = openinterpreter.SplitProviderModel(strings.TrimSpace(settings.Model))
+	return acpdriver.ModelOption(settings)
+}
+
+// validateModel refuses a model of another provider: `interpreter acp` 0.0.56 ignores -c model_provider
+// and would send it to the provider the user's configuration selects.
+func validateModel(_ context.Context, cfg acpdriver.LaunchConfig, model string) error {
+	provider, _, ok := openinterpreter.SplitProviderModel(strings.TrimSpace(model))
+	if !ok {
+		return nil
+	}
+	home, err := nativeconfig.Resolve(cfg.Env, "INTERPRETER_HOME", ".openinterpreter")
+	if err != nil {
+		return err
+	}
+	configured, known := openinterpreter.ConfiguredProvider(home)
+	if known && configured == provider {
+		return nil
+	}
+	if !known {
+		configured = "a provider Orchestrator can't determine"
+	}
+	return errors.Errorf("Open Interpreter Chat always uses the provider in its own configuration (%s), so it can't run %q. "+
+		"Use a terminal session for this model, or set model_provider = %q in %s and start a new chat",
+		configured, model, provider, filepath.Join(home, "config.toml"))
 }
 
 // dropRepeatedReply drops the final agent_message_chunk Open Interpreter 0.0.56 sends after streaming a reply,
