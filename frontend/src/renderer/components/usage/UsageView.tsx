@@ -1,17 +1,18 @@
 import { ChevronLeft, ChevronRight, Filter, Gauge, RefreshCw } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
-import { isCancelledError, useIsFetching, useMutation, useQueryClient } from "@tanstack/react-query";
+import { hashKey, isCancelledError, useIsFetching, useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type AgentAccount, useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
-import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { useNow } from "../../hooks/useNow";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks/useCloudDailyUsage";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
 import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
-import type { CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
+import { groupAccounts } from "../../lib/usage-limits";
 import { formatRange } from "../../lib/usage-format";
 import type { UsageUnit } from "../../lib/usage-report";
 import { cn } from "../../lib/utils";
@@ -32,7 +33,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
-import { CloudUsageLimits } from "./CloudUsageLimits";
+import { CloudUsageLimits, groupCloudLimitAccounts } from "./CloudUsageLimits";
 import { UsageLimits } from "./UsageLimits";
 import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
@@ -53,24 +54,34 @@ const PERIODS = [
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
 
-type LimitReadings = readonly (AgentAccount | CloudCpAgentAccountLimits)[] | null | undefined;
+type ReadingTimes = Map<string, string | undefined>;
 
-// A cache poll advances dataUpdatedAt even when it returns identical readings.
-// Compare each account with its own observation at the start of the refresh.
-function readingTimes(readings: LimitReadings) {
-	const times = new Map<string, number>();
-	for (const reading of readings ?? []) {
-		const cloud = "accountId" in reading;
-		const time = Date.parse(cloud ? reading.observedAt : reading.limits?.fetchedAt ?? "");
-		if (Number.isFinite(time)) times.set(cloud ? reading.accountId : reading.id, time);
+// Cache polls advance dataUpdatedAt even when nothing changed. Every displayed
+// subscription needs a newer reading, including those still waiting for a first.
+function readingsSuperseded(before: ReadingTimes, current: ReadingTimes) {
+	for (const [id, at] of current) {
+		const observed = Date.parse(at ?? "");
+		const previous = before.get(id);
+		if (!Number.isFinite(observed) || (previous && observed <= Date.parse(previous))) return false;
 	}
-	return times;
+	return current.size > 0;
 }
 
-function readingsSuperseded(before: Map<string, number> | undefined, readings: LimitReadings) {
-	if (!before) return false;
-	const current = readingTimes(readings);
-	return current.size > 0 && [...before].every(([id, time]) => (current.get(id) ?? -Infinity) > time);
+function useLimitRefresh(key: QueryKey, refresh: () => Promise<unknown>, readingTimes: () => ReadingTimes) {
+	const owner = hashKey(key);
+	const mutation = useMutation({
+		mutationKey: key,
+		mutationFn: async (_snapshot: { owner: string; times: ReadingTimes }) => { await refresh(); },
+	});
+	// The observer resets on a key change after render. Guard that first frame too.
+	const snapshot = mutation.variables;
+	const active = snapshot?.owner === owner;
+	return {
+		start: () => mutation.mutate({ owner, times: readingTimes() }),
+		pending: active && mutation.isPending,
+		error: active && mutation.error && !isCancelledError(mutation.error) && !readingsSuperseded(snapshot.times, readingTimes())
+			? mutation.error : null,
+	};
 }
 
 export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
@@ -123,13 +134,12 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudLimits = useCloudAgentAccountLimits(cloudLimitsView);
 	const cloudActions = useCloudAgentAccountActions();
 
-	const localRefresh = useMutation({
-		onMutate: () => readingTimes(accounts.data),
-		mutationFn: async () => { await accountActions.refresh(); },
-	});
-	const cloudRefresh = useMutation({
-		onMutate: () => readingTimes(cloudLimits.data),
-		mutationFn: cloudActions.refreshLimits,
+	const { baseUrl, userId } = useCloudCp(false);
+	const localRefresh = useLimitRefresh(agentAccountsQueryKey, accountActions.refresh, () =>
+		new Map(groupAccounts(accounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, account.limits?.fetchedAt] as const))));
+	const cloudRefresh = useLimitRefresh(cloudAgentAccountLimitsQueryKey(baseUrl, userId), cloudActions.refreshLimits, () => {
+		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
+		return new Map(groupCloudLimitAccounts(cloudAccounts.data ?? []).flatMap((group) => group.accounts.map((account) => [account.id, readings.get(account.id)] as const)));
 	});
 	const billingFetching = useIsFetching({ queryKey: cloudBillingQueryKey });
 	const dailyFetching = useIsFetching({ queryKey: cloudDailyUsageQueryKey });
@@ -142,20 +152,18 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 		} else if (showPeriod) {
 			void spend.refetch({ cancelRefetch: false });
 		} else {
-			limitRefresh.mutate();
+			limitRefresh.start();
 		}
 	};
 	const limitsFetching = isCloud ? cloudLimits.isFetching || cloudAccounts.isFetching : accounts.isFetching;
-	const refreshing = cloudPlan ? billingFetching + dailyFetching > 0 : showPeriod ? spend.isFetching : limitRefresh.isPending || limitsFetching;
+	const refreshing = cloudPlan ? billingFetching + dailyFetching > 0 : showPeriod ? spend.isFetching : limitRefresh.pending || limitsFetching;
 	const loading = <UsageSkeleton view={view === "limits" ? "limits" : "spend"} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive wrap-anywhere">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
 	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
 	const readings = isCloud ? cloudLimits : accounts;
-	const refreshError = limitRefresh.error && !isCancelledError(limitRefresh.error) && !readingsSuperseded(limitRefresh.context, readings.data)
-		? limitRefresh.error : null;
-	const limitsError = (isCloud ? cloudAccounts.error : null) ?? readings.error ?? refreshError;
+	const limitsError = (isCloud ? cloudAccounts.error : null) ?? readings.error ?? limitRefresh.error;
 	const limitsBody = () => {
 		if (isCloud && cloudLimits.data === null) {
 			return (

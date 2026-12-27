@@ -24,6 +24,12 @@ export function isCloudLimitAgent(agent: string): boolean {
 	return (CLOUD_LIMIT_AGENTS as readonly string[]).includes(agent);
 }
 
+export function groupCloudLimitAccounts(accounts: readonly CloudCpAgentAccount[]) {
+	return CLOUD_LIMIT_AGENTS
+		.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && hasCloudPlanLimits(account)) }))
+		.filter((group) => group.accounts.length > 0);
+}
+
 export const CLOUD_LIMIT_GRID = "@container flex flex-col";
 
 /**
@@ -41,12 +47,7 @@ export function CloudUsageLimits({ accounts, limits, now, className, refreshFail
 }) {
 	const { t } = useTranslation();
 	const readings = useMemo(() => new Map(limits.map((reading) => [reading.accountId, reading])), [limits]);
-	const groups = useMemo(
-		() => CLOUD_LIMIT_AGENTS
-			.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && hasCloudPlanLimits(account)) }))
-			.filter((group) => group.accounts.length > 0),
-		[accounts],
-	);
+	const groups = useMemo(() => groupCloudLimitAccounts(accounts), [accounts]);
 	// Only subscription logins have plan limits: API keys don't.
 	if (groups.length === 0) {
 		return (

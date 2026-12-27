@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
 	cloudUsage: vi.fn(),
 	cloudRefetch: vi.fn(),
 	cloudEnabled: [] as boolean[],
+	cloudAccounts: [] as unknown[],
+	baseUrl: "https://cloud.example.org",
+	userId: "first",
 	localRefresh: vi.fn(),
 	cloudRefreshLimits: vi.fn(),
 	cloudLimits: [] as unknown[] | null | undefined,
@@ -34,14 +37,17 @@ vi.mock("../../hooks/useUsageReport", () => ({
 		return { data: undefined, isLoading: false, isFetching: false, error: null, isPlaceholderData: false, refetch: mocks.reportRefetch };
 	},
 }));
-vi.mock("../../hooks/useAgentAccounts", () => ({
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ baseUrl: mocks.baseUrl, userId: mocks.userId }) }));
+vi.mock("../../hooks/useAgentAccounts", async (original) => ({
+	...await original<typeof import("../../hooks/useAgentAccounts")>(),
 	useAgentAccounts: () => ({ data: mocks.localAccounts, dataUpdatedAt: mocks.dataUpdatedAt, isFetching: !mocks.localAccounts && !mocks.localError, error: mocks.localError }),
 	useAgentAccountActions: () => ({ refresh: mocks.localRefresh }),
 }));
-vi.mock("../../hooks/useCloudAgentAccounts", () => ({
+vi.mock("../../hooks/useCloudAgentAccounts", async (original) => ({
+	...await original<typeof import("../../hooks/useCloudAgentAccounts")>(),
 	useCloudAgentAccounts: (enabled: boolean) => {
 		mocks.cloudEnabled.push(enabled);
-		return { data: enabled ? [] : undefined, isFetching: false, error: null };
+		return { data: enabled ? mocks.cloudAccounts : undefined, isFetching: false, error: null };
 	},
 	useCloudAgentAccountLimits: () => ({ data: mocks.cloudLimits, dataUpdatedAt: mocks.dataUpdatedAt, isFetching: mocks.cloudLimits === undefined && !mocks.cloudError, error: mocks.cloudError }),
 	useCloudAgentAccountActions: () => ({ refreshLimits: mocks.cloudRefreshLimits }),
@@ -67,7 +73,10 @@ vi.mock("../../hooks/useCloudDailyUsage", () => ({
 vi.mock("../../hooks/useCloudBilling", () => ({ cloudBillingQueryKey: ["cloud-billing"] }));
 vi.mock("./CloudPlanUsage", () => ({ CloudPlanUsage: () => <p>Plan usage content</p> }));
 vi.mock("./CloudTokenUsage", () => ({ CloudTokenUsage: () => <p>Cloud usage content</p> }));
-vi.mock("./CloudUsageLimits", () => ({ CloudUsageLimits: () => <p>Cloud limits content</p> }));
+vi.mock("./CloudUsageLimits", async (original) => ({
+	...await original<typeof import("./CloudUsageLimits")>(),
+	CloudUsageLimits: () => <p>Cloud limits content</p>,
+}));
 
 function renderView(props: Parameters<typeof UsageView>[0] = {}) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -83,6 +92,9 @@ describe("UsageView", () => {
 		mocks.cloudUsage.mockReset();
 		mocks.cloudRefetch.mockReset().mockResolvedValue(undefined);
 		mocks.cloudEnabled = [];
+		mocks.cloudAccounts = [];
+		mocks.userId = "first";
+		mocks.baseUrl = "https://cloud.example.org";
 		mocks.cloudLimits = [];
 		mocks.cloudError = null;
 		mocks.dataUpdatedAt = 0;
@@ -389,9 +401,13 @@ describe("UsageView", () => {
 		const delayed = Promise.withResolvers<void>();
 		const action = initialScope === "local" ? mocks.localRefresh : mocks.cloudRefreshLimits;
 		action.mockReturnValueOnce(delayed.promise);
-		const poll = (first: string, second: string) => {
-			mocks.localAccounts = [first, second].map((fetchedAt, id) => ({ id: String(id), limits: { fetchedAt } }));
-			mocks.cloudLimits = [first, second].map((observedAt, id) => ({ accountId: String(id), observedAt }));
+		mocks.cloudAccounts = [
+			...["0", "1", "2"].map((id) => ({ id, agent: "codex", credentialType: "auth_json" })),
+			{ id: "key", agent: "codex", credentialType: "api_key" },
+		];
+		const poll = (first: string, second: string, third?: string) => {
+			mocks.localAccounts = [first, second, third].map((fetchedAt, id) => ({ id: String(id), provider: "codex", signedIn: true, limits: fetchedAt ? { fetchedAt } : undefined }));
+			mocks.cloudLimits = (third ? [first, second, third] : [first, second]).map((observedAt, id) => ({ accountId: String(id), observedAt }));
 		};
 		const old = "2026-12-01T10:00:00Z";
 		const fresh = "2026-12-01T10:01:00Z";
@@ -413,8 +429,58 @@ describe("UsageView", () => {
 		await switchTo("Spend");
 		poll(fresh, fresh);
 		await switchTo("Limits");
+		expect(screen.getByRole("alert")).toHaveTextContent("Refresh timed out");
+		await switchTo("Spend");
+		poll(fresh, fresh, fresh);
+		await switchTo("Limits");
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		expect(refresh).toBeEnabled();
+	});
+
+	it("distinguishes a missing Cloud reading from an account removed since the failed refresh", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudAccounts = ["work", "home"].map((id) => ({ id, agent: "codex", credentialType: "auth_json" }));
+		mocks.cloudRefreshLimits.mockRejectedValueOnce(new Error("No response"));
+		renderView({ initialScope: "cloud" });
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("No response");
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		mocks.cloudLimits = [{ accountId: "work", observedAt: "2026-12-01T10:00:00Z" }];
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(screen.getByRole("alert")).toHaveTextContent("No response");
+		await user.click(screen.getByRole("button", { name: "Local" }));
+		mocks.cloudAccounts = mocks.cloudAccounts.slice(0, 1);
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it.each(["userId", "baseUrl"] as const)("discards Cloud errors and pending state when %s changes without unmounting", async (field) => {
+		mocks.cloudAvailable = true;
+		const user = userEvent.setup();
+		const previous = Promise.withResolvers<void>();
+		mocks.cloudRefreshLimits.mockRejectedValueOnce(new Error("First identity failed")).mockReturnValueOnce(previous.promise);
+		renderView({ initialScope: "cloud" });
+		const refresh = screen.getByRole("button", { name: "Refresh" });
+		const changeIdentity = async (value: string) => {
+			await user.click(screen.getByRole("button", { name: "Spend" }));
+			mocks[field] = value;
+			await user.click(screen.getByRole("button", { name: "Limits" }));
+		};
+		const first = mocks[field];
+		const second = field === "userId" ? "second" : "https://other.example.org";
+		await user.click(refresh);
+		expect(await screen.findByRole("alert")).toHaveTextContent("First identity failed");
+		await changeIdentity(second);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await user.click(refresh);
+		expect(refresh).toBeDisabled();
+		await changeIdentity(first);
+		expect(refresh).toBeEnabled();
+		await act(async () => previous.reject(new Error("Second identity failed")));
+		await changeIdentity(second);
+		expect(refresh).toBeEnabled();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
 	it.each(["local", "cloud"] as const)("releases a cancelled %s refresh without reporting an error", async (initialScope) => {
