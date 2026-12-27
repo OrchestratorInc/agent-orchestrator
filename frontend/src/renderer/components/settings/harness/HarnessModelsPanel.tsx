@@ -208,7 +208,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const currentPage = Math.min(page, pageCount - 1);
 	const pageStart = currentPage * MODELS_PAGE_SIZE;
 	const visibleModels = models.slice(pageStart, pageStart + MODELS_PAGE_SIZE);
-	const error = (catalog.error instanceof Error ? catalog.error.message : undefined) ?? data?.refreshError;
+	const error = (catalog.error instanceof Error ? catalog.error.message : undefined) ?? data?.refreshError ?? data?.warning;
 	const showConfiguredGroups = !data?.stale && providers.some((provider) => provider.configured);
 	const renderProviderOption = (id: string, label: string, inMenu: boolean) => {
 		const provider = providers.find((candidate) => candidate.id === id);

@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
 		allowCustom?: boolean;
 		customModelEntry?: "direct" | "configured" | "none";
 		source?: string;
+		warning?: string;
 	} | undefined,
 	fail: undefined as string | undefined,
 }));
@@ -87,7 +88,7 @@ describe("HarnessModelsPanel", () => {
 				<HarnessModelsPanel agentId={agentId} installed needsLogin={false} onOpenAccount={() => {}} />
 			</QueryClientProvider>,
 		);
-		expect(await screen.findByText(/Enter a model ID in New Task/)).toBeInTheDocument();
+		expect(await screen.findByText(/enter a model ID as the default model above/)).toBeInTheDocument();
 		expect(screen.queryByText("This harness reported no models.")).not.toBeInTheDocument();
 	});
 
@@ -101,7 +102,18 @@ describe("HarnessModelsPanel", () => {
 			</QueryClientProvider>,
 		);
 		expect(await screen.findByText("This harness reported no models.")).toBeInTheDocument();
-		expect(screen.queryByText(/Enter a model ID in New Task/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/enter a model ID as the default model above/)).not.toBeInTheDocument();
+	});
+
+	it("names a provider that could not be listed beside the models of the others", async () => {
+		h.catalog = { models: [{ id: "openai/gpt-5.5", label: "GPT-5.5" }], warning: "Strands could not list models for Amazon Bedrock." };
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<HarnessModelsPanel agentId="strands" installed needsLogin={false} onOpenAccount={() => {}} />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByText("GPT-5.5")).toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("Strands could not list models for Amazon Bedrock.");
 	});
 
 	it("switches a Cursor model's variants together", async () => {
