@@ -2,7 +2,9 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -641,7 +643,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	// Only provider dispatch can give an unrecorded steer ownership of
 	// staged files. A failed look-up or reservation must leave them releasable.
 	keepFiles := false
-	if strings.Contains(msg.Text, ".ao/attachments/") {
+	if msg.UploadedFiles {
 		settle, holdErr := holdMessageAttachments(ctx, c.store, c.log, c.sessionID, []string{msg.Text})
 		if holdErr != nil {
 			return SteerResult{}, holdErr
@@ -938,6 +940,12 @@ func encodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
 	})
 	if err != nil {
 		return "", errors.Errorf("encode steer delivery request: %w", err)
+	}
+	if msg.UploadedFiles {
+		// Reservation is not acceptance. Store only the replay identity so
+		// the draft trigger doesn't commit files before provider dispatch.
+		// The steer activity itself retains the message and its previews.
+		return fmt.Sprintf(`{"uploadSHA256":"%x"}`, sha256.Sum256(encoded)), nil
 	}
 	return string(encoded), nil
 }

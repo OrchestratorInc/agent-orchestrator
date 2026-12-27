@@ -352,3 +352,40 @@ func TestFileSendInterruptedChatNeverFallsThroughToTerminal(t *testing.T) {
 		t.Fatalf("terminal retry: %v, writes: %q", err, msg.msgs)
 	}
 }
+
+func TestFileSendRefusedHandoffAllowsRetryOnlyForFreshReservation(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		st := newFakeStore()
+		rec := pastStartupGate(domain.SessionRecord{ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat})
+		st.sessions[rec.ID] = rec
+		msg := &fakeMessenger{}
+		chat := &recordingLauncher{}
+		deps := Deps{Store: st, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{fakeAgent{}}, Chat: chat}
+		send := func() error {
+			_, err := New(deps).SendWithDeliveryState(t.Context(), rec.ID, "file", nil, ports.MessageDeliveryOptions{ClientMessageID: "handoff"})
+			return err
+		}
+		if pending {
+			chat.turnErr = errors.New("reply lost")
+			if err := send(); !errors.Is(err, chat.turnErr) {
+				t.Fatalf("Chat: %v", err)
+			}
+		}
+		chat.turnErr = ports.ErrChatControllerHandoff
+		want := ErrInterfaceTransitionInProgress
+		if pending {
+			want = ErrDeliveryUnconfirmed
+		}
+		if err := send(); !errors.Is(err, want) {
+			t.Fatalf("Chat handoff: %v, want %v", err, want)
+		}
+		rec.Mode = domain.SessionModeTUI
+		st.sessions[rec.ID] = rec
+		for range 2 {
+			err := send()
+			if pending && (!errors.Is(err, ErrDeliveryUnconfirmed) || len(msg.msgs) != 0) || !pending && (err != nil || len(msg.msgs) != 1) {
+				t.Fatalf("pending %v, terminal: %v, writes: %q", pending, err, msg.msgs)
+			}
+		}
+	}
+}

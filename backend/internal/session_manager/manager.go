@@ -7531,22 +7531,11 @@ func (m *Manager) sendWithConfirmationStop(
 		}
 	}
 
-	if receipt == nil || receipt.Chat {
-		_, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options)
-		if receipt != nil {
-			if !handled {
-				// The interface changed after we reserved this Chat delivery.
-				// Never fall through to a pane with a pending Chat handle.
-				return "", ErrDeliveryUnconfirmed
-			}
-			if err == nil {
-				receipt.Done = true
-				if saveErr := receipt.Save(context.WithoutCancel(ctx), false); saveErr != nil {
-					return "", errors.Errorf("record accepted Chat file delivery: %w", saveErr)
-				}
-			}
-		}
-		if handled || err != nil {
+	if receipt != nil && receipt.Chat {
+		return m.sendChatFile(ctx, id, message, options, receipt)
+	}
+	if receipt == nil {
+		if _, handled, state, err := m.sendChatState(ctx, id, message, clientMessageID, options); handled || err != nil {
 			return state, err
 		}
 	}

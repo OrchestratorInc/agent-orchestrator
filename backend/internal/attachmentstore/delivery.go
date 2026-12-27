@@ -162,12 +162,27 @@ func (s *Store) DiscardUpload(ctx context.Context, upload string) {
 // LockDelivery serializes staging through lease settlement for retries of the
 // same request. The separate projection lock is held only during a file write.
 func (s *Store) LockDelivery(ctx context.Context, id domain.SessionID, handle string) (func(), error) {
-	key := sha256.Sum256([]byte(string(id) + "\x00" + handle))
-	lock := s.deliveryLocks[int(key[0])%len(s.deliveryLocks)]
-	select {
-	case lock <- struct{}{}:
-		return func() { <-lock }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	key := [2]string{string(id), handle}
+	done := make(chan struct{})
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		active, busy := s.deliveryLocks.LoadOrStore(key, done)
+		if !busy {
+			return func() {
+				s.deliveryLocks.Delete(key)
+				close(done)
+			}, nil
+		}
+		wait, ok := active.(chan struct{})
+		if !ok {
+			return nil, errors.New("invalid attachment delivery lock")
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 }

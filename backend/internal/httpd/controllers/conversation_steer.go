@@ -53,7 +53,8 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 			attachmentErr.code, attachmentErr.message, nil)
 		return
 	}
-	if _, hasFiles := r.Context().Value(messageFilesKey{}).(*messagefiles.Bundle); hasFiles {
+	_, hasFiles := r.Context().Value(messageFilesKey{}).(*messagefiles.Bundle)
+	if hasFiles {
 		if c.Sessions == nil || c.Sessions.Svc == nil {
 			apispec.NotImplemented(w, r, "POST", steerOrSendPath)
 			return
@@ -69,7 +70,7 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 		r.Context(),
 		domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
-			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
+			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID, UploadedFiles: hasFiles,
 			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
 			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
 			SenderHost:        senderHost(r, req.SenderHost, req.SenderSessionID),

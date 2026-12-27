@@ -1739,7 +1739,7 @@ func TestSteerOrSendRetainsFilesOnlyAfterDispatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{
-			Text: "Read .ao/attachments/" + name, ClientMessageID: "file-steer", Origin: domain.MessageOriginHuman,
+			Text: "Read .ao/attachments/" + name, ClientMessageID: "file-steer", UploadedFiles: true, Origin: domain.MessageOriginHuman,
 		}, false)
 		if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 			t.Fatalf("steer: %v", err)
@@ -1751,5 +1751,35 @@ func TestSteerOrSendRetainsFilesOnlyAfterDispatch(t *testing.T) {
 		if err != nil || reclaim != failRead || (len(provider.steers()) == 0) != failRead {
 			t.Fatalf("read failed %v, provider calls %d, reclaim %v, err %v", failRead, len(provider.steers()), reclaim, err)
 		}
+	}
+}
+
+func TestSteerOrSendRejectedUploadCanBeReclaimed(t *testing.T) {
+	h, provider := steerHarness(t)
+	provider.failWith(refusedError{msg: "steer refused"})
+	const name = "attachment-rejected.txt"
+	ctx := t.Context()
+	if err := h.st.LeaseChatAttachment(ctx, testSession, name, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	msg := ports.ChatUserMessage{
+		Text: "Read .ao/attachments/" + name, ClientMessageID: "rejected-upload",
+		UploadedFiles: true, Origin: domain.MessageOriginHuman,
+	}
+	for range 2 {
+		if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrProviderRefused) {
+			t.Fatalf("steer: %v", err)
+		}
+	}
+	msg.Text += " different"
+	if _, err := h.svc.SteerOrSend(ctx, testSession, msg, false); !errors.Is(err, chatsvc.ErrSteerIdempotencyConflict) {
+		t.Fatalf("changed request: %v", err)
+	}
+	if err := h.st.ReleaseChatAttachmentLeases(ctx, testSession, []string{name}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	reclaim, err := h.st.ClaimChatAttachmentLease(ctx, testSession, name, time.Now())
+	if err != nil || !reclaim || len(provider.steers()) != 1 {
+		t.Fatalf("provider calls %d, reclaim %v, err %v", len(provider.steers()), reclaim, err)
 	}
 }

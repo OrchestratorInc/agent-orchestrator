@@ -39,11 +39,7 @@ func (m *Manager) fileDelivery(ctx context.Context, id domain.SessionID, message
 	if receipt.InteractionAt.IsZero() {
 		if rec.Mode == domain.SessionModeChat {
 			receipt.Chat = true
-			receipt.InteractionAt = options.InteractionAt
 			receipt.DeliveryID = key
-			if err := receipt.Save(ctx, true); err != nil {
-				return nil, false, errors.Errorf("reserve Chat file delivery: %w", err)
-			}
 			return receipt, false, nil
 		}
 		// The caller can reuse a handle from a different kind of delivery.
@@ -73,4 +69,37 @@ func (m *Manager) fileDelivery(ctx context.Context, id domain.SessionID, message
 	}
 	receipt.Done = true
 	return nil, true, receipt.Save(ctx, false)
+}
+
+// sendChatFile fences a new send before dispatch. Only the attempt that
+// reserved it can prove that a handoff refused it before any dispatch.
+func (m *Manager) sendChatFile(ctx context.Context, id domain.SessionID, message string, options ports.MessageDeliveryOptions, receipt *attachmentstore.FileReceipt) (ports.MessageDeliveryState, error) {
+	fresh := receipt.InteractionAt.IsZero()
+	if fresh {
+		receipt.InteractionAt = options.InteractionAt
+		if err := receipt.Save(ctx, true); err != nil {
+			return "", errors.Errorf("reserve Chat file delivery: %w", err)
+		}
+	}
+	_, handled, state, err := m.sendChatState(ctx, id, message, receipt.DeliveryID, options)
+	if !handled || errors.Is(err, ports.ErrChatControllerHandoff) || errors.Is(err, ports.ErrNotChatMode) || errors.Is(err, ErrInterfaceTransitionInProgress) {
+		if !fresh {
+			return "", ErrDeliveryUnconfirmed
+		}
+		if cancelErr := receipt.Cancel(context.WithoutCancel(ctx)); cancelErr != nil {
+			return "", errors.Errorf("release Chat file delivery: %w", cancelErr)
+		}
+		if !handled && err != nil {
+			return "", err
+		}
+		return "", ErrInterfaceTransitionInProgress
+	}
+	if err != nil {
+		return "", err
+	}
+	receipt.Done = true
+	if err := receipt.Save(context.WithoutCancel(ctx), false); err != nil {
+		return "", errors.Errorf("record accepted Chat file delivery: %w", err)
+	}
+	return state, nil
 }

@@ -30,7 +30,7 @@ var ErrNoController = errors.New("no live chat controller for session")
 // ErrNotChatMode reports a Chat command against a session whose committed
 // controller is currently TUI. An explicit interface transition may change that
 // fact later, but callers must route from the persisted mode they read now.
-var ErrNotChatMode = errors.New("session is not in chat mode")
+var ErrNotChatMode = ports.ErrNotChatMode
 
 var (
 	// ErrExcerptInvalid reports malformed or unauthorized excerpt references.

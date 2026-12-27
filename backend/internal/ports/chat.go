@@ -28,6 +28,10 @@ import (
 // Errors a Chat driver returns. They map to stable API error codes, so a client
 // can tell "this harness cannot do Chat" from "Codex is not logged in".
 var (
+	// ErrChatControllerHandoff and ErrNotChatMode refuse new Chat input
+	// before acceptance, so the sender can retry after an interface switch.
+	ErrChatControllerHandoff = errors.New("chat controller is switching interfaces")
+	ErrNotChatMode           = errors.New("session is not in chat mode")
 	// ErrChatUnsupported means the harness has no Chat driver at all.
 	ErrChatUnsupported = errors.New("chat mode unsupported for harness")
 	// ErrChatDriverUnavailable means the driver exists but its binary or
@@ -563,6 +567,9 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	// UploadedFiles marks a multipart request whose temporary file leases
+	// are settled separately from its steer idempotency record.
+	UploadedFiles   bool   `json:"-"`
 	ExpectedOwnerID string `json:"-"`
 	// InteractionAt preserves initial acceptance across transition outbox replay.
 	InteractionAt time.Time

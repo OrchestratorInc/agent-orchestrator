@@ -68,7 +68,7 @@ type Store struct {
 	dataDir string
 	// ponytail: fixed stripes bound memory; use keyed locks if unrelated uploads contend.
 	projectionLocks [64]sync.Mutex
-	deliveryLocks   [64]chan struct{}
+	deliveryLocks   sync.Map // [session, delivery handle] -> completion channel
 	spaceMu         sync.Mutex
 	reserved        int64
 }
@@ -84,11 +84,7 @@ func New(dataDir string) *Store {
 	if strings.TrimSpace(dataDir) == "" {
 		dataDir = ""
 	}
-	s := &Store{dataDir: dataDir}
-	for i := range s.deliveryLocks {
-		s.deliveryLocks[i] = make(chan struct{}, 1)
-	}
-	return s
+	return &Store{dataDir: dataDir}
 }
 
 // Put writes the canonical copy before projecting it into the live worktree.

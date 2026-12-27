@@ -722,8 +722,16 @@ func TestAgentFileCancelledLockWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
+	second, err := s.LockDelivery(t.Context(), "s2", "same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
+	if _, err := s.LockDelivery(ctx, "s2", "same"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("already cancelled: %v", err)
+	}
 	if _, err := s.LockDelivery(ctx, "s1", "same"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("waiting for another delivery: %v", err)
 	}
