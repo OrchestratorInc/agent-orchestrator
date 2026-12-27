@@ -58,6 +58,7 @@ type providerClient interface {
 type activeTurnState struct {
 	ProviderTurnID string `json:"providerTurnId"`
 	MessageID      string `json:"messageId"`
+	Failed         bool   `json:"failed,omitempty"`
 }
 
 type providerRuntime struct {
@@ -75,16 +76,23 @@ type providerRuntime struct {
 	cancel       context.CancelFunc
 	pendingTools map[string]domain.ActivityKind
 	seenInputs   map[string]struct{}
-	failedTurnID string
 	failed       chan struct{}
 
 	usage ports.ChatUsage
 }
 
-// failedResponseClient turns a request error, which would end the coordinator, into a failed turn.
-type failedResponseClient struct{ providerClient }
+// turnClient turns a request error, which would end the coordinator, into a failed turn. A reopened
+// session also asks the model about its stopped tools; that waits here until the next message replaces it.
+type turnClient struct {
+	providerClient
+	runtime *providerRuntime
+}
 
-func (client failedResponseClient) Respond(ctx context.Context, request llm.Request, options llm.RequestOptions) (llm.Response, error) {
+func (client turnClient) Respond(ctx context.Context, request llm.Request, options llm.RequestOptions) (llm.Response, error) {
+	if !client.runtime.turnRunning() {
+		<-ctx.Done()
+		return llm.Response{}, ctx.Err()
+	}
 	response, err := client.providerClient.Respond(ctx, request, options)
 	if err == nil || ctx.Err() != nil {
 		return response, err
@@ -117,9 +125,10 @@ func runProvider(ctx context.Context, cfg providerConfig, input io.Reader, outpu
 		return err
 	}
 	runtime := &providerRuntime{
-		ctx: ctx, cfg: cfg, store: store, client: failedResponseClient{client}, model: model, journal: journal,
+		ctx: ctx, cfg: cfg, store: store, model: model, journal: journal,
 		pendingTools: make(map[string]domain.ActivityKind), failed: make(chan struct{}, 1),
 	}
+	runtime.client = turnClient{client, runtime}
 	if runtime.active, err = runtime.readActiveTurn(); err != nil {
 		return err
 	}
@@ -135,6 +144,9 @@ func runProvider(ctx context.Context, cfg providerConfig, input io.Reader, outpu
 	defer store.RemoveObserver(observerID)
 	if err := runtime.startCoordinator(); err != nil {
 		return err
+	}
+	if runtime.failedTurn() != "" {
+		runtime.signalFailure()
 	}
 	defer func() {
 		if turnID := runtime.failedTurn(); turnID != "" {
@@ -318,6 +330,7 @@ func (runtime *providerRuntime) stopTurn(active string, state domain.TurnState, 
 	if err := runtime.journal.emitAfterPersist(completion, runtime.clearActiveTurn); err != nil {
 		return err
 	}
+	runtime.stopCoordinator()
 	return runtime.startCoordinator()
 }
 
@@ -500,8 +513,17 @@ func (runtime *providerRuntime) observeModelResponse(turnID string, stored sessi
 func (runtime *providerRuntime) failTurn(turnID string, err error) {
 	_ = runtime.emit(wireEvent{Kind: ports.ChatEventError, ProviderTurnID: turnID, Error: err.Error()})
 	runtime.mu.Lock()
-	runtime.failedTurnID = turnID
+	current := runtime.active.ProviderTurnID == turnID
+	runtime.active.Failed = runtime.active.Failed || current
 	runtime.mu.Unlock()
+	if !current {
+		return
+	}
+	_ = runtime.writeActiveTurn()
+	runtime.signalFailure()
+}
+
+func (runtime *providerRuntime) signalFailure() {
 	select {
 	case runtime.failed <- struct{}{}:
 	default:
@@ -511,10 +533,16 @@ func (runtime *providerRuntime) failTurn(turnID string, err error) {
 func (runtime *providerRuntime) failedTurn() string {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	if runtime.failedTurnID != runtime.active.ProviderTurnID {
+	if !runtime.active.Failed {
 		return ""
 	}
-	return runtime.failedTurnID
+	return runtime.active.ProviderTurnID
+}
+
+func (runtime *providerRuntime) turnRunning() bool {
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	return runtime.active.ProviderTurnID != "" && !runtime.active.Failed
 }
 
 func (runtime *providerRuntime) observeToolStatus(turnID string, status sessionstore.ToolCallStatus) {

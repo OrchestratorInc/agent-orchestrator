@@ -294,12 +294,59 @@ func testProviderSettlesFailedModelRequest(t *testing.T, tools []llm.Item) {
 			t.Fatal("the command still runs after its turn failed")
 		}
 	}
+	select {
+	case <-client.request:
+		t.Fatal("the model was called with no active turn")
+	case <-time.After(100 * time.Millisecond):
+	}
 	if state, failure = runTurn("turn-2"); state != domain.TurnStateCompleted || failure != "" {
 		t.Fatalf("second turn = (%q, %q), want a completed turn", state, failure)
+	}
+	if request := <-client.request; !requestContainsUserText(request, "turn-2") {
+		t.Fatal("the second turn's request misses its message")
 	}
 	_ = inputWriter.Close()
 	if err := <-done; err != nil {
 		t.Fatalf("provider exit = %v", err)
+	}
+}
+
+func TestProviderSettlesFailedTurnAfterRestart(t *testing.T) {
+	cfg := providerConfig{
+		AOSessionID: "ao-session", ProviderConversationID: "provider-session",
+		DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+	}
+	stopped := &providerRuntime{cfg: cfg, active: activeTurnState{ProviderTurnID: "turn-1", MessageID: "message-1", Failed: true}}
+	if err := stopped.writeActiveTurn(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	stop := context.AfterFunc(ctx, func() { _ = outputReader.Close(); _ = inputWriter.Close() })
+	defer stop()
+	client := &fakeProviderClient{request: make(chan llm.Request, 1)}
+	done := make(chan error, 1)
+	go func() { done <- runProvider(ctx, cfg, inputReader, outputWriter, client, "test-model") }()
+	decoder := json.NewDecoder(outputReader)
+	var state domain.TurnState
+	for ready := false; !ready; {
+		var incoming frame
+		if err := decoder.Decode(&incoming); err != nil {
+			t.Fatal(err)
+		}
+		if incoming.Event != nil && incoming.Event.Kind == ports.ChatEventTurnCompleted {
+			state = incoming.Event.TurnState
+		}
+		ready = incoming.Event != nil && incoming.Event.ControllerState == ports.ChatControllerReady
+	}
+	if state != domain.TurnStateFailed || len(client.request) != 0 {
+		t.Fatalf("turn after restart = %q with %d model calls, want failed with none", state, len(client.request))
+	}
+	_ = inputWriter.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
