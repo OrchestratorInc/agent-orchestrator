@@ -2,6 +2,7 @@ import { Activity, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -7706,6 +7707,7 @@ describe("SessionInspector Cloud reviews", () => {
     cloudCpMock.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
   });
   afterEach(() => {
+    cleanup();
     cloudCpMockState.enabled = false;
   });
   it("keeps the latest Setup and Cleanup runs in collapsed Summary sections", async () => {
@@ -7930,6 +7932,31 @@ describe("SessionInspector Cloud reviews", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "Review now" })).toBeEnabled(), { timeout: 5000 });
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
+
+    it("offers Retry with the reason when the click itself fails", async () => {
+      cloudCpMock.getSessionReviewState
+        .mockResolvedValueOnce(state("needs_review"))
+        .mockResolvedValue(state("needs_review", { status: "failed", failureCode: "session_busy", failureMessage: "server" }));
+      cloudCpMock.triggerSessionReviews.mockRejectedValueOnce(new CloudCpError("Busy.", { status: 502, code: "REVIEW_FAILED" }));
+      await open();
+      await userEvent.click(await screen.findByRole("button", { name: "Review now" }));
+      expect(await screen.findByRole("button", { name: "Retry review" })).toBeEnabled();
+      expect(screen.getByText("Too many open terminals")).toBeInTheDocument();
+    });
+
+    it.each([
+      ["the worker answers again", 3, 1_000, state("needs_review")],
+      ["the review stops waiting", 1, 60_000, state("needs_review", { status: "failed", failureCode: "review_start_failed" })],
+    ])("offers Install once %s", async (_name, refusals, retryAfterMs, later) => {
+      cloudCpMock.getSessionReviewState
+        .mockResolvedValueOnce(retryAfterMs > 1_000 ? state("running", { status: "running", startState: "starting" }) : later)
+        .mockResolvedValue(later);
+      cloudCpMock.inspectSessionReviewerHarnesses.mockResolvedValue({ harnesses: [{ harness: "codex", status: "not_installed" }] });
+      for (let i = 0; i < refusals; i++) cloudCpMock.inspectSessionReviewerHarnesses
+        .mockRejectedValueOnce(new CloudCpError("The worker is starting.", { status: 503, code: "WORKER_STARTING", retryAfterMs }));
+      await open(true);
+      expect(await screen.findByRole("button", { name: "Install" }, { timeout: 8_000 })).toBeEnabled();
+    }, 15_000);
 
     it.each([
       ["a state this version does not know", state("running", { status: "running", startState: "new-state" }), "Starting review..."],

@@ -10736,7 +10736,7 @@ export interface components {
             instructions?: string;
             /** @description What a running review that has not started yet waits for: waking (the VM is paused and is being started), starting (the VM is starting), waiting_capacity, waiting_provider, or queued (the VM is on and the review is about to start). Absent once the reviewer is working, and from an older control plane. A client treats a value it does not know as queued. */
             startState?: string;
-            /** @description Why a failed review never started, such as vm_paused, start_timeout or a VM startup error code. Absent for any other failure. */
+            /** @description Why a failed review never started, such as vm_paused, start_timeout or a VM startup error code, or vm_lost when the VM stopped during the review. Absent for any other failure. */
             failureCode?: string;
             /** @description A sentence for failureCode that can be shown to a person. */
             failureMessage?: string;

@@ -1762,6 +1762,7 @@
 	"inspector.review.wait.waking": "Reativando a VM, depois revisão",
 	"inspector.review.wait.starting": "Iniciando a VM, depois revisão",
 	"inspector.review.wait.vm": "Aguardando uma VM",
+	"inspector.review.failure.vmLost": "A VM parou durante a revisão",
 	"inspector.review.failure.vmPaused": "A VM foi pausada",
 	"inspector.review.failure.vmStopped": "A VM está parada",
 	"inspector.review.failure.startTimeout": "A VM demorou demais para iniciar",

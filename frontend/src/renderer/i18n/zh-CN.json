@@ -1725,6 +1725,7 @@
 	"inspector.review.wait.waking": "正在唤醒虚拟机，随后审查",
 	"inspector.review.wait.starting": "正在启动虚拟机，随后审查",
 	"inspector.review.wait.vm": "正在等待虚拟机",
+	"inspector.review.failure.vmLost": "虚拟机在审查期间停止",
 	"inspector.review.failure.vmPaused": "虚拟机已被暂停",
 	"inspector.review.failure.vmStopped": "虚拟机已停止",
 	"inspector.review.failure.startTimeout": "虚拟机启动时间过长",

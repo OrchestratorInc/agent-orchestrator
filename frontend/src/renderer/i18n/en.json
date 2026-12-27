@@ -1755,6 +1755,7 @@
 	"inspector.review.wait.waking": "Waking VM, then reviewing",
 	"inspector.review.wait.starting": "Starting VM, then reviewing",
 	"inspector.review.wait.vm": "Waiting for a VM",
+	"inspector.review.failure.vmLost": "VM stopped during the review",
 	"inspector.review.failure.vmPaused": "VM was paused",
 	"inspector.review.failure.vmStopped": "VM is stopped",
 	"inspector.review.failure.startTimeout": "VM took too long to start",

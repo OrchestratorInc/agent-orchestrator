@@ -47,6 +47,11 @@ export function isCloudWorkerStarting(error: unknown): error is CloudCpError {
 	return startingAnswer(error) !== undefined;
 }
 
+/** Whether the control plane says the worker cannot answer yet; a timeout, which a ready worker can also cause, does not count. */
+export function isCloudWorkerNotReady(error: unknown): boolean {
+	return startingAnswer(error) === "starting";
+}
+
 const FIRST_WAIT_MS = 5_000;
 const MAX_WAIT_MS = 60_000;
 const MIN_RETRY_AFTER_MS = 1_000;

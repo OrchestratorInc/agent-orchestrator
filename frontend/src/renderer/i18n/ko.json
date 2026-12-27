@@ -1725,6 +1725,7 @@
 	"inspector.review.wait.waking": "VM을 깨운 후 리뷰",
 	"inspector.review.wait.starting": "VM 시작 후 리뷰",
 	"inspector.review.wait.vm": "VM 대기 중",
+	"inspector.review.failure.vmLost": "리뷰 중 VM이 중지됨",
 	"inspector.review.failure.vmPaused": "VM이 일시 중지됨",
 	"inspector.review.failure.vmStopped": "VM이 중지됨",
 	"inspector.review.failure.startTimeout": "VM 시작이 너무 오래 걸림",

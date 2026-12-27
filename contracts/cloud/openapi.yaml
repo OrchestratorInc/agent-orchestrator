@@ -22785,7 +22785,7 @@ components:
           type: string
           description: >-
             Why a failed review never started, such as vm_paused, start_timeout or a VM startup error
-            code. Absent for any other failure.
+            code, or vm_lost when the VM stopped during the review. Absent for any other failure.
         failureMessage:
           type: string
           description: A sentence for failureCode that can be shown to a person.
