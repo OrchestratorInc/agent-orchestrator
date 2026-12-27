@@ -2,10 +2,11 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { isRefreshingCatalog } from "./useAgentModelsQuery";
+import { useCloudAgentAccountActions } from "./useCloudAgentAccounts";
 import { useCloudAgentCatalogOptions, useCloudModelCatalog } from "./useCloudModelCatalog";
 import { invalidateProviderConnections, providerConnectionsKey, providerConnectionsQueryKey, useProviderConnections } from "./useProviderConnections";
 
-const cp = vi.hoisted(() => ({ userId: "a", baseUrl: "https://one.test", ready: true, client: { listUserProviderConnections: vi.fn(), listUserAgentModels: vi.fn() } }));
+const cp = vi.hoisted(() => ({ userId: "a", baseUrl: "https://one.test", ready: true, client: { makeAgentAccountDefault: vi.fn(), listUserProviderConnections: vi.fn(), listUserAgentModels: vi.fn() } }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => cp }));
 
 const connections = (id: string) => ({ providerConnections: [{ id, provider: "codex" }] });
@@ -102,16 +103,24 @@ it("withholds the previous list when resolving the new default fails and retries
 	const models = cp.client.listUserAgentModels;
 	for (const id of ["A", "B"]) models.mockResolvedValueOnce({ source: "worker", models: [{ id }] });
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const page = renderHook(() => useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }), {
+	const page = renderHook(() => ({
+		actions: useCloudAgentAccountActions(),
+		...useCloudModelCatalog({ agent: "codex", orgId: "org", enabled: true }),
+		picker: useQuery(useCloudAgentCatalogOptions("org")("codex")!),
+	}), {
 		wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
 	});
 	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("A"));
-	await act(() => invalidateProviderConnections(client, cp.baseUrl, cp.userId));
+	expect(page.result.current.picker.data?.models[0]?.id).toBe("A");
+	await act(() => page.result.current.actions.makeDefault("B"));
 	await waitFor(() => expect(page.result.current.gap).toBe("failed"));
 	expect(page.result.current.catalog).toBeUndefined();
+	expect(page.result.current.picker.data?.models).toEqual([]);
+	expect(page.result.current.picker.data?.refreshError).toBeTruthy();
 	expect(models).toHaveBeenCalledTimes(1);
 	await act(async () => { await page.result.current.query.refetch(); });
 	await waitFor(() => expect(page.result.current.catalog?.models[0]?.id).toBe("B"));
+	expect(page.result.current.picker.data?.models[0]?.id).toBe("B");
 	expect(list).toHaveBeenCalledTimes(3);
 	expect(models).toHaveBeenCalledTimes(2);
 	page.unmount();

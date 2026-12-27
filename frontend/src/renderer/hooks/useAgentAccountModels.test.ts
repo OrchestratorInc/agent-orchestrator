@@ -1,14 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { readCachedAgentModels } from "../lib/agent-model-cache";
-import { useAgentAccountActions } from "./useAgentAccounts";
+import { useAgentAccountActions, useAgentAccounts } from "./useAgentAccounts";
 import { agentModelsQueryKey, refreshAgentModels } from "./useAgentModelsQuery";
 
+const GET = vi.hoisted(() => vi.fn());
 const POST = vi.hoisted(() => vi.fn());
 const PUT = vi.hoisted(() => vi.fn());
-vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ POST, PUT }), clientForHost: () => ({ POST }) }));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => ({ GET, POST, PUT }), clientForHost: () => ({ POST }) }));
+vi.mock("../lib/api-client", () => ({ apiClient: { POST } }));
+
+const catalog = (id: string) => ({ data: { agentId: "codex", models: [{ id, label: id }], selectionMode: "catalog", source: "cli", stale: false, fetchedAt: "", allowCustom: false, customModelEntry: "none" } });
 
 it.each(["makeDefault", "replaceApiKey", "startLogin", "signInAgain", "verifyLogin"] as const)("retires a delayed model refresh after %s", async (action) => {
 	const client = new QueryClient();
@@ -18,7 +22,6 @@ it.each(["makeDefault", "replaceApiKey", "startLogin", "signInAgain", "verifyLog
 	const old = Promise.withResolvers<unknown>();
 	const saved = { id: "b", provider: "codex", default: true };
 	const account = { data: { accounts: [saved] } };
-	const catalog = (id: string) => ({ data: { agentId: "codex", models: [{ id, label: id }], selectionMode: "catalog", source: "cli", stale: false, fetchedAt: "", allowCustom: false, customModelEntry: "none" } });
 	POST.mockReset().mockReturnValueOnce(old.promise);
 	if (action === "makeDefault") POST.mockResolvedValueOnce(account);
 	else if (action === "replaceApiKey") PUT.mockResolvedValueOnce(account);
@@ -39,6 +42,40 @@ it.each(["makeDefault", "replaceApiKey", "startLogin", "signInAgain", "verifyLog
 	expect((await first)[0]).toMatchObject({ status: "rejected", reason: { name: "AbortError" } });
 	expect(client.getQueryData(key)).toMatchObject(catalog("B").data);
 	expect(readCachedAgentModels("codex", "", host)).toMatchObject(catalog("B").data);
+	view.unmount();
+	client.clear();
+	window.localStorage.clear();
+});
+
+it("retires the old default before a concurrent account poll finishes reloading", async () => {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const old = Promise.withResolvers<unknown>();
+	const mutation = Promise.withResolvers<unknown>();
+	const reload = Promise.withResolvers<unknown>();
+	const accounts = (id: string) => ({ data: { accounts: [{ id, provider: "codex", default: true }] } });
+	GET.mockReset().mockResolvedValueOnce(accounts("a")).mockReturnValueOnce(reload.promise);
+	POST.mockReset().mockReturnValueOnce(old.promise).mockReturnValueOnce(mutation.promise).mockResolvedValueOnce(catalog("B"));
+	const view = renderHook(() => ({ accounts: useAgentAccounts(), actions: useAgentAccountActions() }), {
+		wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children),
+	});
+	const key = agentModelsQueryKey("codex", "");
+	const load = async () => client.setQueryData(key, await refreshAgentModels("codex", ""));
+	const first = Promise.allSettled([load()]);
+	const change = view.result.current.actions.makeDefault("b");
+	await waitFor(() => expect(view.result.current.accounts.data?.[0]?.id).toBe("a"));
+	mutation.resolve(accounts("b"));
+	await waitFor(() => expect(GET).toHaveBeenCalledTimes(2));
+	const next = load();
+	expect(POST).toHaveBeenCalledTimes(3);
+	await next;
+	old.resolve(catalog("A"));
+	await act(async () => {
+		reload.resolve(accounts("b"));
+		await change;
+	});
+	expect((await first)[0]).toMatchObject({ status: "rejected", reason: { name: "AbortError" } });
+	expect(client.getQueryData(key)).toMatchObject(catalog("B").data);
+	expect(readCachedAgentModels("codex", "")).toMatchObject(catalog("B").data);
 	view.unmount();
 	client.clear();
 	window.localStorage.clear();
