@@ -2939,7 +2939,7 @@ paths:
         an issue, a webhook, an automation or a service key starts, and forks.
         Only the caller's own are listed, and nothing of a sign-in itself is
         ever returned. Offered with saved-sign-ins in the organization's
-        features (OrgEntitlements.features), like every sign-in operation;
+        features (Offering.features), like every sign-in operation;
         without it they answer 404 SAVED_SIGN_INS_DISABLED.
       responses:
         "200":
@@ -7557,16 +7557,37 @@ paths:
         Whether the person is signed in in the copy AO saved, which the window
         shows opened fresh (state checking). With signedIn false the copy is
         deleted, notSaved says it cannot be saved, and the sign-in lasts for
-        this session only. When notSaved is keeps_password already, there is no
-        copy to look at: signedIn true lets the agent have the sign-in for this
-        session although the typed password is in it, and false gives it up,
-        back to state asked.
+        this session only. A conflict when notSaved is keeps_password: there is
+        no copy to look at then (allowSessionSignIn).
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/CheckSessionSignInInput"
+      responses:
+        "202":
+          description: The sign-in, on its way to the agent's desktop.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionSignIn"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/allow:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: allowSessionSignIn
+      tags: [Sessions]
+      description: >-
+        Let the agent have a sign-in for this session although the password or
+        code the person typed is in its files, where the agent can read it
+        (state checking with notSaved keeps_password). Only for a person who
+        was told so and agreed. It is never saved. closeSessionSignIn is the
+        no. A conflict for any other sign-in.
       responses:
         "202":
           description: The sign-in, on its way to the agent's desktop.
@@ -7585,10 +7606,9 @@ paths:
       operationId: closeSessionSignIn
       tags: [Sessions]
       description: >-
-        Close the private window and keep nothing from it. The request goes
-        back to state asked, so the person can still sign in later. While the
-        person looks at the saved copy (state checking), it keeps the sign-in
-        for this session and does not save it.
+        Close the private window and keep nothing from it, in state checking
+        too: the agent does not get the sign-in. The request goes back to state
+        asked, so the person can still sign in later.
       responses:
         "200":
           description: The sign-in.
@@ -15805,9 +15825,10 @@ components:
             starting. open: the person signs in there. saving: the person is
             done and AO takes the sign-in over. checking: the window shows the
             saved copy opened fresh, and the person says whether it is signed
-            in; or notSaved is keeps_password, and the person says whether the
-            agent may have it all the same. loading: it is being put on the agent's desktop. signed_in:
-            the agent's desktop has it. declined: the person said no. ended:
+            in (checkSessionSignIn); or notSaved is keeps_password, and the
+            person says whether the agent may have it all the same
+            (allowSessionSignIn). loading: it is being put on the agent's
+            desktop. signed_in: the agent's desktop has it. declined: the person said no. ended:
             it is not on the agent's desktop any more (endedReason).
         warnings:
           type: array
@@ -15836,7 +15857,7 @@ components:
             when it was opened fresh, as for a tool that ties its sign-in to
             one computer. keeps_password: the program wrote the typed password
             or code into its files, where the agent could read it, so AO asks
-            the person first (state checking). too_big: it is over 10 MB. failed: AO
+            the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO
             could not store it.
         problem:
           type: string

@@ -422,6 +422,11 @@ export class CloudClient {
     return this.signInAction(orgId, sessionId, signInId, "check", { signedIn }, options);
   }
 
+  /** The person agreed that the agent gets a sign-in with their typed password in it. */
+  allowSessionSignIn(orgId: string, sessionId: string, signInId: string, options: RequestOptions = {}): Promise<SessionSignIn> {
+    return this.signInAction(orgId, sessionId, signInId, "allow", undefined, options);
+  }
+
   closeSessionSignIn(orgId: string, sessionId: string, signInId: string, options: RequestOptions = {}): Promise<SessionSignIn> {
     return this.signInAction(orgId, sessionId, signInId, "close", undefined, options);
   }
@@ -431,7 +436,7 @@ export class CloudClient {
   }
 
   private signInAction(
-    orgId: string, sessionId: string, signInId: string, action: "open" | "finish" | "check" | "close" | "decline",
+    orgId: string, sessionId: string, signInId: string, action: "open" | "finish" | "check" | "allow" | "close" | "decline",
     body: { save: boolean } | { signedIn: boolean } | undefined, options: RequestOptions,
   ): Promise<SessionSignIn> {
     return this.request(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/sign-ins/${encodeURIComponent(signInId)}/${action}`), {

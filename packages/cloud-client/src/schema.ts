@@ -1210,7 +1210,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The sign-ins the caller saved in the project, by name: websites, apps and command-line tools they signed in to in a session's private window (openSessionSignIn) and chose to save. Every session the caller starts in the project begins with them on its Cloud Desktop, except sessions an issue, a webhook, an automation or a service key starts, and forks. Only the caller's own are listed, and nothing of a sign-in itself is ever returned. Offered with saved-sign-ins in the organization's features (OrgEntitlements.features), like every sign-in operation; without it they answer 404 SAVED_SIGN_INS_DISABLED. */
+        /** @description The sign-ins the caller saved in the project, by name: websites, apps and command-line tools they signed in to in a session's private window (openSessionSignIn) and chose to save. Every session the caller starts in the project begins with them on its Cloud Desktop, except sessions an issue, a webhook, an automation or a service key starts, and forks. Only the caller's own are listed, and nothing of a sign-in itself is ever returned. Offered with saved-sign-ins in the organization's features (Offering.features), like every sign-in operation; without it they answer 404 SAVED_SIGN_INS_DISABLED. */
         get: operations["listSavedSignIns"];
         put?: never;
         post?: never;
@@ -3657,8 +3657,30 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Whether the person is signed in in the copy AO saved, which the window shows opened fresh (state checking). With signedIn false the copy is deleted, notSaved says it cannot be saved, and the sign-in lasts for this session only. When notSaved is keeps_password already, there is no copy to look at: signedIn true lets the agent have the sign-in for this session although the typed password is in it, and false gives it up, back to state asked. */
+        /** @description Whether the person is signed in in the copy AO saved, which the window shows opened fresh (state checking). With signedIn false the copy is deleted, notSaved says it cannot be saved, and the sign-in lasts for this session only. A conflict when notSaved is keeps_password: there is no copy to look at then (allowSessionSignIn). */
         post: operations["checkSessionSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/allow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Let the agent have a sign-in for this session although the password or code the person typed is in its files, where the agent can read it (state checking with notSaved keeps_password). Only for a person who was told so and agreed. It is never saved. closeSessionSignIn is the no. A conflict for any other sign-in. */
+        post: operations["allowSessionSignIn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3679,7 +3701,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Close the private window and keep nothing from it. The request goes back to state asked, so the person can still sign in later. While the person looks at the saved copy (state checking), it keeps the sign-in for this session and does not save it. */
+        /** @description Close the private window and keep nothing from it, in state checking too: the agent does not get the sign-in. The request goes back to state asked, so the person can still sign in later. */
         post: operations["closeSessionSignIn"];
         delete?: never;
         options?: never;
@@ -7570,7 +7592,7 @@ export interface components {
             /** @description Why the agent asks, in its own words on one line. Show it as a quote of the agent. Absent for a sign-in saved earlier. */
             reason?: string;
             /**
-             * @description asked: it waits for the person. opening: the private window is starting. open: the person signs in there. saving: the person is done and AO takes the sign-in over. checking: the window shows the saved copy opened fresh, and the person says whether it is signed in; or notSaved is keeps_password, and the person says whether the agent may have it all the same. loading: it is being put on the agent's desktop. signed_in: the agent's desktop has it. declined: the person said no. ended: it is not on the agent's desktop any more (endedReason).
+             * @description asked: it waits for the person. opening: the private window is starting. open: the person signs in there. saving: the person is done and AO takes the sign-in over. checking: the window shows the saved copy opened fresh, and the person says whether it is signed in (checkSessionSignIn); or notSaved is keeps_password, and the person says whether the agent may have it all the same (allowSessionSignIn). loading: it is being put on the agent's desktop. signed_in: the agent's desktop has it. declined: the person said no. ended: it is not on the agent's desktop any more (endedReason).
              * @enum {string}
              */
             state: "asked" | "opening" | "open" | "saving" | "checking" | "loading" | "signed_in" | "declined" | "ended";
@@ -7583,7 +7605,7 @@ export interface components {
              * @description When the saved copy is deleted. Absent when saved is false.
              */
             savedUntil?: string;
-            /** @description Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files, where the agent could read it, so AO asks the person first (state checking). too_big: it is over 10 MB. failed: AO could not store it. */
+            /** @description Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files, where the agent could read it, so AO asks the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO could not store it. */
             notSaved?: string;
             /** @description Why the last window did not end in a sign-in; the state is asked again. window_failed: it could not open. not_private: the agent could look into it on this machine, so AO does not offer it. timed_out: nobody used it. nothing_found: nothing was signed in. own_orchestrator_account: the person signed in with their own Orchestrator account, which the agent must not hold. load_failed: it could not be put on the agent's desktop. */
             problem?: string;
@@ -19941,6 +19963,32 @@ export interface operations {
                 "application/json": components["schemas"]["CheckSessionSignInInput"];
             };
         };
+        responses: {
+            /** @description The sign-in, on its way to the agent's desktop. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSignIn"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    allowSessionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description The sign-in, on its way to the agent's desktop. */
             202: {

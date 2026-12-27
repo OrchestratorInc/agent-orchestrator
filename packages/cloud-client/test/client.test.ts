@@ -78,6 +78,7 @@ describe("CloudClient", () => {
     await client.openSessionSignIn("org/1", "s/1", "in/1");
     await client.finishSessionSignIn("org/1", "s/1", "in/1", false);
     await client.checkSessionSignIn("org/1", "s/1", "in/1", true);
+    await client.allowSessionSignIn("org/1", "s/1", "in/1");
     await client.closeSessionSignIn("org/1", "s/1", "in/1");
     await client.declineSessionSignIn("org/1", "s/1", "in/1");
     await client.listSavedSignIns("org/1", "project/1");
@@ -90,6 +91,7 @@ describe("CloudClient", () => {
       ["POST", `${session}/in%2F1/open`, null],
       ["POST", `${session}/in%2F1/finish`, '{"save":false}'],
       ["POST", `${session}/in%2F1/check`, '{"signedIn":true}'],
+      ["POST", `${session}/in%2F1/allow`, null],
       ["POST", `${session}/in%2F1/close`, null],
       ["POST", `${session}/in%2F1/decline`, null],
       ["GET", project, null],
