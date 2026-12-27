@@ -153,17 +153,18 @@ export function SharedDraftReader({ person, draft, onBack }: { person: SharedPer
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const color = person.color ?? t.textTertiary;
+	const keptPrivate = draft?.hidden || person.draft === "hidden";
 	const at = draft ? Math.min(Math.max(draft.cursor, 0), draft.text.length) : 0;
 	return (
 		<View style={styles.card} testID="shared-draft">
 			<ScrollView accessibilityLabel={`${person.name}'s draft`} style={styles.draftScroll} contentContainerStyle={styles.draft}>
-				{draft?.text ? (
+				{draft?.text && !keptPrivate ? (
 					<Text style={styles.draftText}>
 						<WithPastes text={draft.text.slice(0, at)} />
 						<Text style={{ color }}>|</Text>
 						<WithPastes text={draft.text.slice(at)} />
 					</Text>
-				) : <Text style={[styles.draftText, styles.quiet]}>{!draft ? "" : draft.hidden || person.draft === "hidden" ? `${person.name} keeps this draft to themselves` : `${person.name} isn't writing right now`}</Text>}
+				) : <Text style={[styles.draftText, styles.quiet]}>{!draft ? "" : keptPrivate ? `${person.name} keeps this draft to themselves` : `${person.name} isn't writing right now`}</Text>}
 			</ScrollView>
 			<View style={styles.row}>
 				<Text numberOfLines={1} style={[styles.text, styles.quiet, styles.grow]}>{`${person.name}'s draft, read only`}</Text>

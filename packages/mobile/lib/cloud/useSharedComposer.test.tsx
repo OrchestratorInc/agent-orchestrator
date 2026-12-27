@@ -67,9 +67,12 @@ it("removes a draft whose chat closed while an update was on its way", async () 
 it("removes the shared draft when its chat closes", async () => {
 	await open("closed");
 	await type("n", "no");
+	publishSessionDraft.mockRejectedValueOnce(new Error("offline"));
 	act(() => renderer.unmount());
-	await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_PUBLISH_MS); });
 	expect(shared()).toEqual(["no", ""]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+	expect(shared()).toEqual(["no", "", ""]);
 });
 
 it("removes a deleted draft again after the server could not be reached", async () => {
