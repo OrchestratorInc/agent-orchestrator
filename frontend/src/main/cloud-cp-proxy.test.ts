@@ -14,8 +14,14 @@ it("keeps connector mutations in the desktop consent flow while allowing metadat
 	const fetchImpl = vi.fn(async () => Response.json({ connectors: [] }));
 	const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 	const path = "/api/cloud/v1/orgs/o/me/connectors";
-	await expect(proxy.request({ ...base, path, method: "PUT" })).rejects.toThrow(/connector/i);
-	await expect(proxy.requestBinary({ ...base, path: path.replace("me/", "%6de/"), method: "DELETE" })).rejects.toThrow(/connector/i);
+	const sender = { id: 1, isDestroyed: () => false, send: vi.fn(), once: vi.fn() };
+	for (const route of [path, path.replace("me/", "%6de/"), path + "%3Fmetadata", path + "%23fragment", path + "%3Bv=1", path + "%252F", path + "/?detail=true"]) {
+		await expect(proxy.request({ ...base, path: route, method: "PUT" })).rejects.toThrow(/connector/i);
+		await expect(proxy.requestBinary({ ...base, path: route, method: "DELETE" })).rejects.toThrow(/connector/i);
+		await expect(proxy.openStream(sender, { ...base, path: route, method: "POST" })).rejects.toThrow(/connector/i);
+	}
+	expect(tokenMock).not.toHaveBeenCalled();
+	expect(credentialMock).not.toHaveBeenCalled();
 	expect(fetchImpl).not.toHaveBeenCalled();
 	expect((await proxy.request({ ...base, path, method: "GET" })).status).toBe(200);
 });
