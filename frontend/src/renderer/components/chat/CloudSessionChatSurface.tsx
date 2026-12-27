@@ -4,7 +4,7 @@ export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } 
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
 import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { SessionOpenOptions } from "../../lib/session-panel";
-import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useChatModelChoices } from "../../hooks/useChatModelChoices";
@@ -75,7 +75,6 @@ import { cloudCatalogModel, cloudCatalogOffers, sameCloudModel } from "../../lib
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
-import { cloudSessionAgentAccountQueryKey } from "../../hooks/useCloudAgentAccounts";
 import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
@@ -615,17 +614,6 @@ export function appendCloudEvents(existing: CloudCpClientEvent[], incoming: Clou
 // How long the stream gathers events before the chat redraws: one frame's
 // worth, so a burst of deltas is one snapshot rebuild, not one per token.
 const STREAM_FLUSH_MS = 32;
-export function applyCloudSessionModelCatalogRevisionEvent(queryClient: QueryClient, sessionId: string, revision: string): void {
-	const accountKey = cloudSessionAgentAccountQueryKey(sessionId);
-	void queryClient.cancelQueries({ queryKey: accountKey }).then(() => {
-		const account = queryClient.getQueryData<CloudCpSessionAgentAccount>(accountKey);
-		if (account) {
-			queryClient.setQueryData(accountKey, { ...account, modelCatalogRevision: revision });
-		} else {
-			void queryClient.invalidateQueries({ queryKey: accountKey });
-		}
-	});
-}
 /** How often the chat's events are read while its stream is up: a safety net. */
 export const CHAT_EVENTS_SAFETY_POLL_MS = 10_000;
 /** How often they are read while the stream is down or still opening. */
@@ -654,10 +642,6 @@ function useCloudChatEventStream(orgId: string | undefined, sessionId: string, e
 	}, [streamKey]);
 	const onEvent = useCallback((event: CloudCpClientEvent) => {
 		if (!orgId || event.sessionId !== sessionId || typeof event.sequence !== "number") return;
-		if (event.type === "session.models.catalog.changed") {
-			const revision = eventPayload(event).modelCatalogRevision;
-			if (typeof revision === "string") applyCloudSessionModelCatalogRevisionEvent(queryClient, sessionId, revision);
-		}
 		if (batch.current.key !== streamKey) batch.current = { key: streamKey, events: [] };
 		const pending = batch.current;
 		pending.events.push(event);
@@ -1533,7 +1517,7 @@ export function CloudSessionChatSurface({
 	// Who this person is, as the server sees them: on the live stream, else
 	// GET /me (its user ids name message and comment authors; the sign-in's
 	// own id is the identity provider's), the sign-in's only until either says.
-	const accountSwitch = useCloudSessionAccountSwitch(session, { readLogin: true, liveUserId: live?.canConfigure ? live.you : undefined });
+	const accountSwitch = useCloudSessionAccountSwitch(session, { readLogin: true, readCatalog: true, liveUserId: live?.canConfigure ? live.you : undefined });
 	const me = live?.you || accountSwitch.meUserId || userId;
 	const offering = useCloudOffering(Boolean(cloud), cloud?.orgId);
 	const myRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
@@ -1758,16 +1742,15 @@ export function CloudSessionChatSurface({
 	const workspaceReady = useCloudWorkspaceReady(session);
 	const liveRef = useRef({ connected: workerConnected, terminated: session.isTerminated === true });
 	liveRef.current = { connected: workerConnected, terminated: session.isTerminated === true };
-	const accountSwitch = useCloudSessionAccountSwitch(session, true);
 	const modelAccountScope = JSON.stringify([
-		cloud?.orgId ?? "", session.id, accountSwitch.catalogAccountId,
+		baseUrl, userId, cloud?.orgId ?? "", session.id, session.provider, accountSwitch.catalogAccountId,
 		accountSwitch.accountRevision, accountSwitch.bindingRevision, accountSwitch.modelCatalogRevision ?? "",
 	]);
 	const modelAccountScopeRef = useRef(modelAccountScope);
-	modelAccountScopeRef.current = modelAccountScope;
+	useLayoutEffect(() => { modelAccountScopeRef.current = modelAccountScope; }, [modelAccountScope]);
 	const modelQueryScope = ["cloud-chat-models", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""] as const;
 	const modelQueryKey = [
-		...modelQueryScope, accountSwitch.catalogAccountId, accountSwitch.accountRevision, accountSwitch.bindingRevision,
+		...modelQueryScope, baseUrl, userId, accountSwitch.catalogAccountId, accountSwitch.accountRevision, accountSwitch.bindingRevision,
 		accountSwitch.modelCatalogRevision ?? "",
 	] as const;
 	const modelsQuery = useQuery({
@@ -1783,7 +1766,7 @@ export function CloudSessionChatSurface({
 		refetchOnMount: "always",
 		// Older control planes do not expose a session-scoped catalog revision.
 		// Keep those shared views current with a fallback poll until they upgrade.
-		refetchInterval: session.cloud?.shared && !accountSwitch.modelCatalogRevision
+		refetchInterval: accountSwitch.legacySharedCatalog
 			? () => liveRef.current.connected ? LEGACY_SHARED_CHAT_MODELS_REFRESH_MS : false
 			: false,
 		// The session list can still call a worker connected for a few seconds
@@ -1819,10 +1802,10 @@ export function CloudSessionChatSurface({
 			return { ...catalog, selectionVersionAtFetch, sequenceAtFetch };
 		},
 	});
-	const previousAccountCatalogExists = queryClient.getQueryCache().findAll({ queryKey: modelQueryScope }).some((query) =>
-		query.state.data !== undefined && JSON.stringify(query.queryKey) !== JSON.stringify(modelQueryKey));
-	const modelsRefreshing = accountSwitch.bindingLoading || (accountSwitch.accountBindingReady && modelsQuery.isFetching && modelsQuery.data === undefined && previousAccountCatalogExists);
-	const modelChoicesUnavailable = modelsRefreshing || (accountSwitch.accountBindingReady && modelsQuery.isError && previousAccountCatalogExists);
+	const scope = accountSwitch.accountBindingReady ? modelAccountScope : undefined;
+	const [baseline, setBaseline] = useState({ settingsKey, scope });
+	if (baseline.settingsKey !== settingsKey || (!baseline.scope && scope)) setBaseline({ settingsKey, scope });
+	const replacingCatalog = baseline.settingsKey === settingsKey && !!baseline.scope && baseline.scope !== scope;
 	const skillsEnabled = Boolean(cloud && ready && workspaceReady && session.isTerminated !== true);
 	const skillsQuery = useQuery({
 		queryKey: ["cloud-chat-skills", cloud?.orgId ?? "", session.id, session.provider, session.terminalGeneration ?? ""],
@@ -1862,6 +1845,16 @@ export function CloudSessionChatSurface({
 		// The newest page first, then only what came after the newest event held.
 		queryFn: async () => cloud ? loadCloudChatHistory(queryClient, client, cloud.orgId, session.id) : [] as CloudCpClientEvent[],
 	});
+	const catalogSequence = useMemo(() => eventsQuery.data?.findLast((event) =>
+		event.sessionId === session.id && event.type === "session.models.catalog.changed" &&
+		typeof eventPayload(event).modelCatalogRevision === "string",
+	)?.sequence, [eventsQuery.data, session.id]);
+	useEffect(() => {
+		if (!cloud?.orgId || catalogSequence === undefined) return;
+		void refreshAccountQueries(queryClient, {
+			queryKey: cloudSessionAccountKey(baseUrl, userId, cloud.orgId, session.id, session.provider), exact: true,
+		});
+	}, [baseUrl, userId, cloud?.orgId, queryClient, session.id, session.provider, catalogSequence]);
 	// An orchestrator still starting in place for the first time (no worker has
 	// ever connected, so it is not waking) has no history: it starts with no
 	// message. Decided as the session opens, so a worker that connects before
@@ -1910,6 +1903,9 @@ export function CloudSessionChatSurface({
 		refetchOnWindowFocus: false,
 	});
 	const fallbackCatalog = allowFallback ? catalogQuery.data : undefined;
+	const verifiedFallback = !workerConnected && !modelsQuery.data && fallbackCatalog !== undefined;
+	const modelChoicesUnavailable = !scope || (replacingCatalog && !verifiedFallback && (!modelsQuery.isFetchedAfterMount || modelsQuery.isError));
+	const modelsRefreshing = !scope || (modelChoicesUnavailable && !modelsQuery.isError);
 	// A turn sent without a pick runs the session's own model: the last one its
 	// messages were sent with, else the agent's default (lastChosenChatSettings).
 	// While the catalog stands in for the worker's list, the composer names that
@@ -2091,13 +2087,11 @@ export function CloudSessionChatSurface({
 	}, [planPauseResetsAt]);
 	const oldestSequence = eventsQuery.data?.[0]?.sequence;
 	const historyReadsRef = useRef({ key: settingsKey, count: 0 });
-	const nativeModelScopeRef = useRef(modelAccountScope);
 	useEffect(() => {
 		const native = modelsQuery.data;
-		if (!modelsQuery.isFetchedAfterMount || !native || awaitingAgyCatalog) return;
-		const accountScopeChanged = nativeModelScopeRef.current !== modelAccountScope;
-		if (accountScopeChanged) {
-			nativeModelScopeRef.current = modelAccountScope;
+		if (!scope || !modelsQuery.isFetchedAfterMount || modelsQuery.isError || !native || awaitingAgyCatalog) return;
+		if (replacingCatalog) {
+			setBaseline({ settingsKey, scope });
 			const catalog = native.models ?? [];
 			const seen = readSeenNativeSettings(nativeKey);
 			writeSeenNativeSettings(nativeKey, {
@@ -2161,7 +2155,7 @@ export function CloudSessionChatSurface({
 		// The native model and effort are saved; the approval mode stays the one
 		// the user picked in this session, if any.
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode, unsavedApproval: next.unsavedApproval }); } catch { /* keep the mounted choice */ }
-	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, history?.hasOlder, history?.loadingOlder, history?.recentPending, modelAccountScope, modelsQuery.dataUpdatedAt, oldestSequence, settingsKey]);
+	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, eventsSettled, history?.hasOlder, history?.loadingOlder, history?.recentPending, scope, modelsQuery.dataUpdatedAt, modelsQuery.isError, oldestSequence, settingsKey]);
 	// A waking session's worker connects in these events, polled every second,
 	// before the sessions list's slower poll says so: refresh the session then,
 	// so Chat stops waiting for a worker that is already back.
@@ -2305,15 +2299,13 @@ export function CloudSessionChatSurface({
 			// Without the user's pick the turn carries no approval mode: the
 			// worker derives it from the session's mode. A pick the turn's model
 			// cannot run is sent as the mode the composer shows in its place.
-			const picked = !modelChoicesUnavailable && selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
+			const picked = selectedSettings.approvalMode && sessionApprovalModes.includes(selectedSettings.approvalMode)
 				? selectedSettings.approvalMode : undefined;
 			// The list may have been read again while the message waited.
 			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
 			const turnModel = modelChoicesUnavailable ? undefined : cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
-			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" &&
-				(modelsQuery.data?.modes?.includes("plan") || modelsRefreshing || modelsQuery.isError)
-				? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
+			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" ? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
 			const composerEpoch = !shown ? undefined : settingsRef.current.key === settingsKey ? leaseRef.current.epoch : ownEpoch;
 			const request = {
 				text,
@@ -3136,9 +3128,12 @@ export function CloudSessionChatSurface({
 			? [{ id: unavailablePick, displayName: unavailablePick, default: false, unavailableReason: unavailablePickReason }] : []),
 		...(unnamedPick && !(fallbackCatalog?.unavailableModels ?? []).some((model) => model.id === unnamedPick)
 			? [{ id: unnamedPick, displayName: unnamedPick, default: false }] : []),
-	], [fallbackCatalog, listedModels, session.provider, unavailablePick, unavailablePickReason, unnamedPick]);
+	], [fallbackCatalog, listedModels, modelChoicesUnavailable, session.provider, unavailablePick, unavailablePickReason, unnamedPick]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
-	const { models, configOptions } = useChatModelChoices(session.provider, pickerModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
+	const { models: choiceModels, configOptions: choiceOptions } = useChatModelChoices(session.provider, pickerModels,
+		providerOptions.length ? providerOptions : undefined, modelChoicesUnavailable ? undefined : shownSettings.model, undefined, true, false);
+	const models = useMemo(() => modelChoicesUnavailable ? [] : choiceModels, [modelChoicesUnavailable, choiceModels]);
+	const configOptions = modelChoicesUnavailable ? undefined : choiceOptions;
 	const reportSubagents = useCallback(
 		(available: boolean) => useUiStore.getState().setSubagentsAvailable(sessionUiKey(session.id), available),
 		[session.id],

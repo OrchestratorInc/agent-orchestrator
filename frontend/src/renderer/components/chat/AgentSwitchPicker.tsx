@@ -397,7 +397,7 @@ export function AgentModelPicker({
 	// No saved model means the agent's own default, which Claude Code leaves unset.
 	const savedCatalog = useQuery({ ...catalogOptions(currentHarness), enabled: Boolean(loadingModels) }).data;
 	// Until the agent reports its own models, its list fills the menu; picks wait for the agent.
-	const starting = loadingModels && savedCatalog && !current.models.some((model) => model.id)
+	const starting = !agentSwitch.modelsRefreshing && loadingModels && savedCatalog && !current.models.some((model) => model.id)
 		? otherAgentSource(
 			currentHarness,
 			offeredCatalogModels(savedCatalog, hostSettings?.harnessDefaults?.[currentHarness]?.disabledModels, [savedModel]),
@@ -787,8 +787,8 @@ export function AgentModelPicker({
 
 	return (
 		<>
-			<span className="sr-only" role="status" aria-live="polite">
-				{agentSwitch.modelsRefreshing ? t("settings.models.refreshing") : ""}
+			<span className="sr-only" role={open ? undefined : "status"} aria-live="polite">
+				{refreshing && !open ? t("settings.models.refreshing") : ""}
 			</span>
 			{/* Not modal, so one click on the composer both closes the menu and focuses it. */}
 			<OptionMenu open={open} onOpenChange={setOpen} modal={false}>
@@ -796,7 +796,7 @@ export function AgentModelPicker({
 				ref={management.triggerRef}
 				disabled={disabled && agentSwitch.disabled}
 				lockedReason={lockedReason}
-				aria-busy={agentSwitch.modelsRefreshing || undefined}
+				aria-busy={refreshing || undefined}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
 				aria-label={terminal
@@ -833,10 +833,10 @@ export function AgentModelPicker({
 					<>
 						{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
 							: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
-						{loadingModels && !savedLabel && !pending && !terminal ? (
+						{(agentSwitch.modelsRefreshing || (loadingModels && !savedLabel)) && !pending && !terminal ? (
 							<span className="flex items-center gap-1.5 text-muted-foreground">
 								<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
-								{t("settings.models.loading")}
+								{agentSwitch.modelsRefreshing ? t("settings.models.refreshing") : t("settings.models.loading")}
 							</span>
 						) : <>
 						<span data-composer-model="" className={cn("min-w-0 max-w-[28ch] truncate", shownUltra && !terminal ? "ultra-text" : undefined)}>

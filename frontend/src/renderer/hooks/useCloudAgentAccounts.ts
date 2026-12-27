@@ -69,10 +69,11 @@ export function useCloudAgentAccountLimits(enabled = true) {
 }
 
 /** The account a Cloud session's agent runs on. */
-export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string) {
+export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string, watchBinding = false) {
 	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId), { bindAccount: true });
 	return useQuery({
 		queryKey: cloudSessionAccountKey(baseUrl, userId, orgId ?? "", sessionId ?? "", agent),
+		refetchInterval: watchBinding ? 60_000 : false,
 		refetchOnReconnect: "always",
 		enabled: ready && Boolean(orgId && sessionId),
 		queryFn: ({ signal }) => client.getSessionAgentAccount(orgId ?? "", sessionId ?? "", { signal }),

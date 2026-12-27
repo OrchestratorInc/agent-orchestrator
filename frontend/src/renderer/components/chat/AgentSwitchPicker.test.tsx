@@ -104,9 +104,11 @@ describe("AgentModelPicker", () => {
 		open(undefined, false, "codex", { models: [], modelId: "gpt-6-luna", modelLabel: "GPT-6 Luna" }, false, false, undefined, undefined, true);
 		const trigger = screen.getByRole("button", { name: /Agent, model and reasoning effort/ });
 		expect(trigger).toHaveAttribute("aria-busy", "true");
+		expect(trigger).toHaveTextContent("Refreshing...");
 		expect(screen.getByRole("status")).toHaveTextContent("Refreshing...");
 		await user.click(trigger);
 		expect(await screen.findByRole("menuitem", { name: "Refreshing..." })).toBeVisible();
+		expect(screen.getByRole("status")).toHaveTextContent("Refreshing...");
 	});
 
 	it("lists the running agent's models under the agent rail, with its effort", async () => {
