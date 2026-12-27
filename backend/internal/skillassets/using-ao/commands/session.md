@@ -288,11 +288,13 @@ When the user asks you to archive sessions:
   unless they clearly included it.
 - On the user's computer, `ao session restore <id>` brings it back, unless it
   never finished starting.
-- In Orchestrator Cloud, the user restores it from Archive in the app. Unpushed
-  work is usually kept but not guaranteed, so if a worker may have some, ask it
-  to push and wait for its answer first. If it can't answer, or the user's limits
-  on publishing rule that out, tell them the risk and archive it only once they
-  agree.
+- In Orchestrator Cloud, the user restores it from Archive in the app.
+
+In Orchestrator Cloud, every kill deletes the sandbox, whether the user asked for
+it or the worker is stuck. Unpushed work is usually kept but not guaranteed, so
+if a worker may have some, ask it to push first, within the user's limits on
+publishing. Unless it confirms the push, tell the user the risk and kill it only
+once they agree.
 
 **Syntax:**
 ```
