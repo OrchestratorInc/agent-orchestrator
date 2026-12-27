@@ -71,7 +71,7 @@ func followKimiCredentials(existing, source []byte, copied map[string]bool) ([]b
 			}
 		}
 		for name, original := range originals {
-			if entries[name] == nil && kimiEntryHasCredential(original) {
+			if entries[name] == nil && kimiCredentialID(section, name, original) != "" {
 				stale[name] = true
 			}
 		}
@@ -109,7 +109,7 @@ func followKimiModels(target, user map[string]any, provider string, exists bool)
 	maps.DeleteFunc(models, belongs)
 	if exists {
 		for name, model := range kimiTable(user, "models") {
-			if belongs(name, model) {
+			if belongs(name, model) && models[name] == nil {
 				models[name] = model
 			}
 		}
@@ -137,20 +137,18 @@ func kimiTable(config map[string]any, name string) map[string]any {
 	return map[string]any{}
 }
 
-func kimiEntryHasCredential(entry any) bool {
-	fields, _ := entry.(map[string]any)
-	return fields["oauth"] != nil || fields["api_key_env"] != nil || kimiCredentialID("", "", entry) != ""
-}
-
-// kimiCredentialID identifies an entry together with the keys written in it,
-// without revealing them. It is empty for an entry that holds none.
+// kimiCredentialID identifies an entry together with the keys written in it, or
+// the variable or login it takes one from, without revealing them. It is empty
+// for an entry with no credential.
 func kimiCredentialID(section, name string, entry any) string {
 	fields, _ := entry.(map[string]any)
 	held := map[string]any{}
-	if key, _ := fields["api_key"].(string); strings.TrimSpace(key) != "" {
-		held["api_key"] = key
+	for _, field := range []string{"api_key", "api_key_env"} {
+		if value, _ := fields[field].(string); strings.TrimSpace(value) != "" {
+			held[field] = value
+		}
 	}
-	for _, field := range []string{"env", "custom_headers"} {
+	for _, field := range []string{"env", "custom_headers", "oauth"} {
 		if values, _ := fields[field].(map[string]any); len(values) > 0 {
 			held[field] = values
 		}

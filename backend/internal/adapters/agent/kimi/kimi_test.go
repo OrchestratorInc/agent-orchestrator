@@ -905,6 +905,9 @@ func TestGetAgentHooksFollowsCredentialsInUserConfig(t *testing.T) {
 		{"key and address replaced", own, []string{moved}, map[string]string{"own": "ao-only-key", "moonshot": "second-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
 		{"keys swapped", own, []string{strings.NewReplacer("first-key", "other-key", "other-key", "first-key").Replace(before)}, map[string]string{"own": "ao-only-key", "moonshot": "other-key", "other": "first-key", "moonshot_search": "search-key"}, "m"},
 		{"removed and added back", own, []string{"", before}, map[string]string{"own": "ao-only-key", "moonshot": "first-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
+		{"key variable added and removed", own, []string{before + "[providers.v]\napi_key_env = \"V\"\n", other}, map[string]string{"own": "ao-only-key", "other": "other-key"}, nil},
+		{"own sign-in kept", "\n[providers.account.oauth]\nkey = \"own\"\n[[hooks]]\ncommand = \"my-hook\"\n", []string{"[providers.account]\napi_key = \"user-key\"\n"}, map[string]string{"account": ""}, nil},
+		{"own model kept", own + "[models.x]\nprovider = \"own\"\n", []string{"[providers.q]\napi_key = \"q-key\"\n[models.x]\nprovider = \"q\"\n", ""}, kept, nil},
 		{"replaced by an account", own, []string{"default_model = \"a\"\n" + account}, map[string]string{"own": "ao-only-key", "account": ""}, "a"},
 		{"same key under another name", "\n[providers]\nown = { api_key = \"ao-only-key\" }\n[[hooks]]\ncommand = \"my-hook\"\n", []string{strings.ReplaceAll(other, "other-key", "ao-only-key"), ""}, kept, nil},
 	} {
@@ -948,6 +951,7 @@ func TestGetAgentHooksFollowsCredentialsInUserConfig(t *testing.T) {
 				Services map[string]struct {
 					APIKey string `toml:"api_key"`
 				}
+				Models map[string]struct{ Provider string }
 			}
 			if err := toml.Unmarshal([]byte(got), &config); err != nil {
 				t.Fatal(err)
@@ -958,6 +962,9 @@ func TestGetAgentHooksFollowsCredentialsInUserConfig(t *testing.T) {
 				if provider.APIKey == "second-key" && provider.BaseURL != "https://new.invalid" {
 					t.Fatalf("new key kept the old address %q", provider.BaseURL)
 				}
+			}
+			if strings.Contains(tt.addToCopy, "[models.x]") && config.Models["x"].Provider != "own" {
+				t.Fatalf("own model was lost:\n%s", got)
 			}
 			for name, service := range config.Services {
 				keys[name] = service.APIKey
