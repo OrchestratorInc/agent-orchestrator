@@ -1,3 +1,4 @@
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import type { components } from "../api/schema";
 
 type AwakeState = components["schemas"]["AwakeState"];
@@ -99,7 +100,7 @@ export function createAwakeTrayMonitor(options: {
 		const base = options.baseURL();
 		if (disposed || !base) return;
 		const current = () => {
-			if (disposed || options.baseURL() !== base) throw new Error("Stay Awake daemon changed");
+			if (disposed || options.baseURL() !== base) throw new AoError("STAY_AWAKE_DAEMON_CHANGED", "Stay Awake daemon changed");
 		};
 		const post = async (route: string, body?: unknown) => {
 			current();
@@ -108,7 +109,7 @@ export function createAwakeTrayMonitor(options: {
 				...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
 				signal: AbortSignal.timeout(10_000),
 			});
-			if (!response.ok) throw new Error(`Stay Awake ${route} failed`);
+			if (!response.ok) throw new AoError("STAY_AWAKE_UPDATE_FAILED", `Stay Awake ${route} failed`);
 			return response.json();
 		};
 		try {

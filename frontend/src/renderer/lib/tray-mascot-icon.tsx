@@ -1,4 +1,5 @@
 import { flushSync } from "react-dom";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { createRoot } from "react-dom/client";
 import { Check, Coffee, type AppIcon } from "../components/app-icons";
 import { BotMascot } from "../components/bots/BotMascot";
@@ -50,7 +51,7 @@ function glyphMarkup(Icon: AppIcon, color: string): string | undefined {
 
 async function drawGlyph(Icon: AppIcon, color: string): Promise<TrayOrchestratorIcon> {
 	const markup = glyphMarkup(Icon, color);
-	if (!markup) throw new Error("Icon did not render");
+	if (!markup) throw new AoError("TRAY_ICON_RENDER_FAILED", "Icon did not render");
 	const [x1, x2] = await Promise.all([rasterize(markup, 1, 1), rasterize(markup, 2, 1)]);
 	return { x1, x2 };
 }
