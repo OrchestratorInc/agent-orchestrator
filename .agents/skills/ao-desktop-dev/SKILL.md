@@ -85,6 +85,8 @@ $env:AO_DEV_SKIP_INTRO = "1"
 npm run dev
 ```
 
+PowerShell keeps the variable for later launches in the same window. To see onboarding and tips again, run `Remove-Item Env:AO_DEV_SKIP_INTRO -ErrorAction SilentlyContinue` before relaunching.
+
 ### Real-data mode
 
 First resolve and report the actual data directory. In an AO worker session, `AO_DATA_DIR` normally already identifies it. Otherwise the repository default is the absolute path corresponding to `~/.ao/data`.
@@ -101,7 +103,7 @@ PowerShell equivalent:
 ```powershell
 Set-Location frontend
 $realAoData = if ($env:AO_DATA_DIR) { $env:AO_DATA_DIR } else { Join-Path $HOME ".ao/data" }
-Remove-Item Env:AO_RUN_FILE, Env:AO_PORT -ErrorAction SilentlyContinue
+Remove-Item Env:AO_RUN_FILE, Env:AO_PORT, Env:AO_DEV_SKIP_INTRO -ErrorAction SilentlyContinue
 $env:AO_DATA_DIR = $realAoData
 npm run dev
 ```
