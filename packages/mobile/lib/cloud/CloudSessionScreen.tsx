@@ -991,9 +991,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [sessions, sharedProject]);
 
 	if (status === "signed-out") return <CloudSignIn />;
-	// Cloud failed before it chose an organization: no session can load, so its
-	// own error, with Retry, rather than a session that never arrives.
-	if (status === "error" && !org) {
+	if (status === "error" && (!org || (!snapshot && current === "chat"))) {
 		return (
 			<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>
 				<EmptyState icon="warning" iconColor={t.red} title="Can't reach Orchestrator Cloud" message={cloud.error ?? "Try again in a moment."} action={<Button title="Retry" icon="refresh" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />} />
@@ -1158,7 +1156,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		);
 	}
 
-	if (orchestratorFace && settingUp && !snapshot) {
+	if (orchestratorFace && settingUp && !snapshot && !conversation.error) {
 		return <SettingUpPage name={orchestratorFace.name} look={orchestratorFace.look} character={orchestratorFace.character} headerOverlap={headerOverlap}>{headerItems}</SettingUpPage>;
 	}
 
@@ -1167,7 +1165,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			<View style={[styles.screen, { paddingTop: headerOverlap }]}>
 				{headerItems}
 				{banners}
-				{startup ? (
+				{conversation.error && !startup?.failed ? (
+					<View accessibilityRole="alert" style={styles.center}>
+						<EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} />
+					</View>
+				) : startup ? (
 					<View style={styles.startupLoading}><SessionStartupStatus startup={startup} onRetry={retryStart} retrying={busyAction === "retry"} /></View>
 				) : (
 					<View style={styles.center}><LoadingState label="Loading conversation" /></View>
