@@ -613,23 +613,24 @@ func TestConnectRunsOnlyTheReviewedCommandFromHome(t *testing.T) {
 
 // MiniMax's bare logout targets the China account, so a saved Global login
 // must reach the CLI as --region global.
-func TestMiniMaxLogoutTargetsSavedRegion(t *testing.T) {
+func TestMiniMaxLogoutTargetsCredentialInUse(t *testing.T) {
 	for _, tc := range []struct {
-		name, preference string
-		args             []string
+		name, file, content string
+		args                []string
 	}{
-		{"global", `{"version":1,"regions":{"prod":"en"}}`, []string{"logout", "--region", "global"}},
-		{"no preference", "", []string{"logout"}},
+		{"global account", "preferences/mcode-region.json", `{"version":1,"regions":{"prod":"en"}}`, []string{"logout", "--region", "global"}},
+		{"no preference", "", "", []string{"logout"}},
+		{"API key", "config.yaml", "minimaxModelSource: minimax_api_key\nminimax_api:\n  apiKey: test-key\n", []string{"provider", "remove", "minimax_api", "--yes"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := t.TempDir()
 			t.Setenv("MINIMAX_DATA_DIR", profile)
-			if tc.preference != "" {
-				path := filepath.Join(profile, "preferences", "mcode-region.json")
+			if tc.file != "" {
+				path := filepath.Join(profile, tc.file)
 				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(path, []byte(tc.preference), 0o600); err != nil {
+				if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

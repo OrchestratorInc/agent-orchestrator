@@ -77,6 +77,7 @@ func LogoutArgs() []string {
 		return logout
 	}
 	if usesSavedAPIKey(dataDir) {
+		// The minimax_api argument is not in the command's help; checked with 0.9.2.
 		return []string{"provider", "remove", "minimax_api", "--yes"}
 	}
 	switch savedRegion(dataDir) {
