@@ -729,6 +729,51 @@ describe("cloud control-plane session lifecycle", () => {
 		expect(stillPreparing).toHaveBeenCalledTimes(4);
 	});
 
+	// The control plane serves the review summary it kept while the worker
+	// reads a fresh one, saying how old it is in X-AO-Result-Age.
+	it("reads a kept review summary's age and leaves a fresh one without it", async () => {
+		const review = { workspaceVersion: "v1", files: [], truncated: false, sections: { unstaged: [], staged: [], untracked: [], committed: [] }, commits: [], summary: { files: 1, additions: 2, deletions: 0 } };
+		const answer = (headers: Record<string, string>) => new Response(JSON.stringify(review), { status: 200, headers: { "Content-Type": "application/json", ...headers } });
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(answer({ "X-AO-Result-Age": "95" }))
+			.mockResolvedValueOnce(answer({}))
+			.mockResolvedValueOnce(answer({ "X-AO-Result-Age": "soon" }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+		await expect(client.getWorkspaceReview("org", "s")).resolves.toEqual({ ...review, resultAgeSeconds: 95 });
+		const fresh = await client.getWorkspaceReview("org", "s");
+		expect(fresh).toEqual(review);
+		expect(fresh).not.toHaveProperty("resultAgeSeconds");
+		await expect(client.getWorkspaceReview("org", "s")).resolves.not.toHaveProperty("resultAgeSeconds");
+	});
+
+	// With no summary kept, the control plane answers WORKSPACE_REVIEW_PREPARING
+	// while the worker still reads one; asking again joins that read.
+	it("asks again for a review summary the control plane is still preparing, as for a view", async () => {
+		const preparing = () => new Response(JSON.stringify({ code: "WORKSPACE_REVIEW_PREPARING", message: "preparing" }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "0" } });
+		const review = { workspaceVersion: "v1", files: [], truncated: false, sections: { unstaged: [], staged: [], untracked: [], committed: [] }, commits: [], summary: { files: 0, additions: 0, deletions: 0 } };
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(preparing())
+			.mockResolvedValueOnce(new Response(JSON.stringify(review), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
+		await expect(client.getWorkspaceReview("org", "s", { repository: "docs" })).resolves.toEqual(review);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+			"https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/workspace/review?repository=docs",
+			"https://cloud.example.test/api/cloud/v1/orgs/org/sessions/s/workspace/review?repository=docs",
+		]);
+
+		const stillPreparing = vi.fn(async () => preparing());
+		const giveUp = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: stillPreparing as typeof fetch });
+		await expect(giveUp.getWorkspaceReview("org", "s")).rejects.toMatchObject({ status: 429, code: "WORKSPACE_REVIEW_PREPARING" });
+		expect(stillPreparing).toHaveBeenCalledTimes(4);
+
+		// A view's preparing code is not the summary's: it fails at once.
+		const viewCode = vi.fn(async () => new Response(JSON.stringify({ code: "WORKSPACE_VIEW_PREPARING", message: "preparing" }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "0" } }));
+		const other = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: viewCode as typeof fetch });
+		await expect(other.getWorkspaceReview("org", "s")).rejects.toMatchObject({ status: 429, code: "WORKSPACE_VIEW_PREPARING" });
+		expect(viewCode).toHaveBeenCalledTimes(1);
+	});
+
 	it("posts restore intent for one deleted, encoded session", async () => {
 		const fetchMock = vi.fn(async () =>
 			new Response(
@@ -879,15 +924,20 @@ describe("mentions and the personal inbox", () => {
 		return { client, calls };
 	}
 
-	it("reads and marks the caller's notifications across organizations", async () => {
-		const { client, calls } = recording({ items: [], page: { hasMore: false }, unreadCount: 0, latestSequence: 0, updated: 1 });
+	it("reads and marks the caller's notifications across organizations, and reads their events as JSON", async () => {
+		const { client, calls } = recording({ items: [], page: { hasMore: false }, unreadCount: 0, latestSequence: 0, updated: 1, hasMore: false });
 		await client.listMyNotifications({ status: "unread", limit: 20 });
 		await client.changeMyNotificationState({ ids: ["n-1"], read: true });
 		await client.changeMyNotificationState({ orgId: "org", sessionId: "session", read: true });
+		await client.listMyNotificationEvents(7);
 		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications?status=unread&limit=20");
 		expect(calls()[1][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notifications/state");
 		expect(JSON.parse(calls()[1][1].body as string)).toEqual({ ids: ["n-1"], read: true });
 		expect(JSON.parse(calls()[2][1].body as string)).toEqual({ orgId: "org", sessionId: "session", read: true });
+		// The stream's route, read as JSON: what a refused stream reads meanwhile.
+		expect(calls()[3][0]).toBe("https://cloud.example.test/api/cloud/v1/me/notification-events?after=7");
+		expect(calls()[3][1].method).toBe("GET");
+		expect(new Headers(calls()[3][1].headers).get("accept")).not.toBe("text/event-stream");
 	});
 
 	it("reads and changes the mention and reply switches", async () => {
@@ -1036,6 +1086,45 @@ describe("Cloud control-plane artifact share comments", () => {
 		const { client, onForbidden } = commentsClient(() => json({ code: "artifact_access_denied", message: "Not shared with you" }, 403));
 		await expect(client.viewArtifactShare("link")).rejects.toMatchObject({ status: 403, code: "artifact_access_denied" });
 		expect(onForbidden).not.toHaveBeenCalled();
+	});
+});
+
+describe("Cloud control-plane conditional session list", () => {
+	const page = { items: [{ id: "s-1" }], page: { hasMore: false } };
+	function listClient(headers: Record<string, string>) {
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify(page), { status: 200, headers: { "Content-Type": "application/json", ...headers } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl: fetchImpl as unknown as typeof fetch });
+		return { client, calls: () => fetchImpl.mock.calls as unknown as Array<[string, RequestInit]> };
+	}
+
+	it("returns the page with its ETag and poll hint, asking unconditionally without an ETag", async () => {
+		const { client, calls } = listClient({ ETag: 'W/"v7"', "X-AO-Poll-Interval": "90" });
+		await expect(client.listSessionsIfChanged("o", { limit: 100 })).resolves.toEqual({ notModified: false, etag: 'W/"v7"', pollIntervalSeconds: 90, page });
+		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/o/sessions?limit=100");
+		expect(new Headers(calls()[0][1].headers).has("If-None-Match")).toBe(false);
+	});
+
+	it("treats a control plane without conditional reads as a changed page with no hint", async () => {
+		const { client } = listClient({});
+		await expect(client.listSessionsIfChanged("o", {}, { etag: 'W/"v7"' })).resolves.toEqual({ notModified: false, etag: null, page });
+	});
+
+	it("ignores a poll hint that is not a positive whole number of seconds", async () => {
+		for (const hint of ["0", "-5", "1.5", "soon", ""]) {
+			const { client } = listClient({ "X-AO-Poll-Interval": hint });
+			expect(await client.listSessionsIfChanged("o")).not.toHaveProperty("pollIntervalSeconds");
+		}
+	});
+
+	it("returns when the list changes by time alone, zero included, and ignores anything else", async () => {
+		const changed = listClient({ ETag: 'W/"v7"', "X-AO-List-Changes-In": "42" });
+		await expect(changed.client.listSessionsIfChanged("o")).resolves.toEqual({ notModified: false, etag: 'W/"v7"', listChangesInSeconds: 42, page });
+		const now = listClient({ "X-AO-List-Changes-In": "0" });
+		expect(await now.client.listSessionsIfChanged("o")).toHaveProperty("listChangesInSeconds", 0);
+		for (const value of ["-5", "1.5", "soon", ""]) {
+			const { client } = listClient({ "X-AO-List-Changes-In": value });
+			expect(await client.listSessionsIfChanged("o")).not.toHaveProperty("listChangesInSeconds");
+		}
 	});
 });
 

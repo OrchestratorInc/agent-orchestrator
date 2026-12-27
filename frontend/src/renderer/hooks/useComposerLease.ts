@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CloudCpClient, CloudCpComposerAnswer, CloudCpComposerParticipant, CloudCpSessionLive } from "../lib/cloud-cp";
+import { cloudReadsPaused } from "../lib/cloud-poll";
 
 /** How often a holder renews while the composer is in use. */
 export const COMPOSER_RENEW_MS = 3_000;
@@ -181,6 +182,9 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	useEffect(() => {
 		if (!shared || !holding || epoch === undefined || !orgId) return;
 		const timer = window.setInterval(() => {
+			// Nobody can see the app: stop renewing, so the lease lapses and someone
+			// else in the session can write.
+			if (cloudReadsPaused()) return;
 			const typing = typedRef.current;
 			typedRef.current = false;
 			void run(() => client.renewComposer(orgId, sessionId, epoch, typing), true);

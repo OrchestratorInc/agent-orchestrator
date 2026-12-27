@@ -50,10 +50,11 @@ export function formatPeriod(period: string, locale: string, style: "short" | "l
 		: new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(at);
 }
 
-export function formatRelativeTime(iso: string, now: Date, locale: string): string {
+/** `style` "short" abbreviates the unit ("2 min. ago") for a tight row. */
+export function formatRelativeTime(iso: string, now: Date, locale: string, style: Intl.RelativeTimeFormatStyle = "long"): string {
 	const seconds = Math.min(0, (new Date(iso).getTime() - now.getTime()) / 1000);
 	if (!Number.isFinite(seconds)) return "";
-	const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+	const format = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style });
 	const abs = Math.abs(seconds);
 	if (abs < 60) return format.format(Math.round(seconds), "second");
 	if (abs < 3600) return format.format(Math.round(seconds / 60), "minute");

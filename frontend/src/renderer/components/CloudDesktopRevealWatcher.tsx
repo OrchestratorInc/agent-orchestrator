@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { aoBridge } from "../lib/bridge";
+import { cloudPoll } from "../lib/cloud-poll";
 
 // Every Cloud session on screen polls, through IPC, the control plane and the
-// worker relay, so keep it slow: an agent starting the desktop shows within
-// 15 s, a running one is checked every 30 s, and a sandbox without one rarely.
-const POLL_MS = 15_000;
-const RUNNING_POLL_MS = 30_000;
+// worker relay, so keep it slow: an agent starting the desktop, and a running
+// one, are looked for about every 30 s, and a sandbox without one rarely.
+const POLL_MS = 30_000;
 const UNAVAILABLE_POLL_MS = 60_000;
 
 export type CloudDesktopStatsProbe = {
@@ -43,9 +43,7 @@ export function useCloudDesktopStats(
 		enabled: Boolean(enabled && target?.baseUrl && target?.orgId && target?.sessionId),
 		refetchInterval: (query) => {
 			const data = query.state.data;
-			if (!data) return POLL_MS;
-			if (!data.available) return UNAVAILABLE_POLL_MS;
-			return data.running ? RUNNING_POLL_MS : POLL_MS;
+			return cloudPoll(query, data && !data.available ? UNAVAILABLE_POLL_MS : POLL_MS);
 		},
 	});
 }

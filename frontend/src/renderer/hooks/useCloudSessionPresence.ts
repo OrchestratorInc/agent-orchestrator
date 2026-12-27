@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useCloudCp } from "./useCloudCp";
+import { cloudReadsPaused } from "../lib/cloud-poll";
 
 /** How often a visible session reports that someone is looking at it. The
  * control plane holds a 2-minute interaction lease, so one missed beat is safe. */
@@ -17,7 +18,8 @@ export function useCloudSessionPresence(orgId: string | undefined, sessionId: st
 		if (!enabled || !ready || !orgId || !sessionId) return;
 		let controller: AbortController | null = null;
 		const beat = () => {
-			if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+			// Not while nobody can see the app (a locked screen or a sleeping machine too).
+			if (document.visibilityState !== "visible" || !document.hasFocus() || cloudReadsPaused()) return;
 			controller?.abort();
 			controller = new AbortController();
 			client.touchSessionPresence(orgId, sessionId, { signal: controller.signal }).catch(() => {

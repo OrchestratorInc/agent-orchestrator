@@ -13,9 +13,9 @@
  * id, prefer it here.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CloudCpOrganization, CloudCpUser } from "../lib/cloud-cp";
-import { selectActiveOrganization } from "../lib/cloud-offering";
+import { cloudMeQueryKey, selectActiveOrganization } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 
 export const cloudOrgQueryKey = ["cloud-org"] as const;
@@ -51,6 +51,7 @@ export interface UseCloudOrgResult {
 
 export function useCloudOrg(enabled = true): UseCloudOrgResult {
 	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
+	const queryClient = useQueryClient();
 	const query = useQuery({
 		// Per signed-in user: after switching accounts on the same control plane
 		// the previous account's org must never scope a request.
@@ -67,7 +68,13 @@ export function useCloudOrg(enabled = true): UseCloudOrgResult {
 		refetchOnReconnect: true,
 		retry: 1,
 		queryFn: async (): Promise<CloudCpOrganization> => {
-			const me = await client.me();
+			// Always a fresh /me, read through the entry useCloudOffering keeps: when
+			// both refresh together (a window focus), they share one request.
+			const me = await queryClient.fetchQuery({
+				queryKey: [...cloudMeQueryKey, baseUrl, userId],
+				queryFn: ({ signal }) => client.me({ signal }),
+				staleTime: 0,
+			});
 			const active = selectActiveOrganization(me.organizations, me.activeOrganizationId);
 			if (active !== undefined) return active;
 			const created = await client.createOrganization({

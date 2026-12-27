@@ -44,6 +44,70 @@ describe("a Cloud V2 orchestrator's last message", () => {
 		expect((await read())?.text).toBe("A long answer.");
 		expect(list.mock.calls[1]![2]).toMatchObject({ before: 5, types: ["chat.user_message", "chat.turn_interrupted"] });
 	});
+
+	it("reads the chat again when the session list says it moved, and not otherwise", async () => {
+		const reply = (text: string) => ({ events: [event(1, "chat.user_message", { turnId: "a", text: "Ship it" }), event(2, "chat.assistant_delta", { turnId: "a", itemId: "i", text }), event(3, "chat.turn_completed", { turnId: "a" })], hasOlder: false });
+		list.mockResolvedValueOnce(reply("On it.")).mockResolvedValue(reply("Shipped."));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, rerender } = renderHook(({ updatedAt }) => useBotLastMessage("s", undefined, "org", true, updatedAt), {
+			initialProps: { updatedAt: "2026-12-20T10:00:03Z" },
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.data?.text).toBe("On it."));
+		rerender({ updatedAt: "2026-12-20T10:00:03Z" });
+		expect(list).toHaveBeenCalledTimes(1);
+		rerender({ updatedAt: "2026-12-20T10:00:09Z" });
+		await waitFor(() => expect(result.current.data?.text).toBe("Shipped."));
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps a move heard while nobody can see the app for the return", async () => {
+		const reply = (text: string) => ({ events: [event(1, "chat.user_message", { turnId: "a", text: "Ship it" }), event(2, "chat.assistant_delta", { turnId: "a", itemId: "i", text }), event(3, "chat.turn_completed", { turnId: "a" })], hasOlder: false });
+		list.mockResolvedValueOnce(reply("On it.")).mockResolvedValue(reply("Shipped."));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, rerender } = renderHook(({ updatedAt }) => useBotLastMessage("s", undefined, "org", true, updatedAt), {
+			initialProps: { updatedAt: "2026-12-20T10:00:03Z" },
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await waitFor(() => expect(result.current.data?.text).toBe("On it."));
+		Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+		try {
+			document.dispatchEvent(new Event("visibilitychange"));
+			rerender({ updatedAt: "2026-12-20T10:00:09Z" });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(list).toHaveBeenCalledTimes(1);
+		} finally {
+			Reflect.deleteProperty(document, "visibilityState");
+		}
+		document.dispatchEvent(new Event("visibilitychange"));
+		await waitFor(() => expect(result.current.data?.text).toBe("Shipped."));
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		["the first read", 0],
+		["a later read", 1],
+	])("reads the chat once more, for both its views, when it moves while %s runs", async (_which, settled) => {
+		const reply = (text: string) => ({ events: [event(1, "chat.user_message", { turnId: "a", text: "Ship it" }), event(2, "chat.assistant_delta", { turnId: "a", itemId: "i", text }), event(3, "chat.turn_completed", { turnId: "a" })], hasOlder: false });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		for (let i = 0; i < settled; i++) list.mockResolvedValueOnce(reply("Hello."));
+		let answer!: (value: unknown) => void;
+		list.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })).mockResolvedValue(reply("Shipped."));
+		const { result, rerender } = renderHook(({ updatedAt }) => [useBotLastMessage("s", undefined, "org", true, updatedAt), useBotLastMessage("s", undefined, "org", true, updatedAt)] as const, {
+			initialProps: { updatedAt: "2026-12-20T10:00:03Z" },
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		if (settled) {
+			await waitFor(() => expect(result.current[0].data?.text).toBe("Hello."));
+			void result.current[0].refetch();
+		}
+		await waitFor(() => expect(list).toHaveBeenCalledTimes(settled + 1));
+		// The read under way was answered before the chat moved.
+		rerender({ updatedAt: "2026-12-20T10:00:09Z" });
+		answer(reply("On it."));
+		await waitFor(() => expect(result.current[1].data?.text).toBe("Shipped."));
+		expect(list).toHaveBeenCalledTimes(settled + 2);
+	});
 });
 
 describe("a local V2 orchestrator's last message", () => {

@@ -115,12 +115,12 @@ describe("useCloudOrchestratorModel", () => {
 
 	function renderWith(sessions: CloudCpSession[] | undefined, enabled = true) {
 		const queryClient = new QueryClient();
-		if (sessions) queryClient.setQueryData([...cloudSessionsQueryKey, BASE_URL, "org-1"], sessions);
+		if (sessions) queryClient.setQueryData([...cloudSessionsQueryKey, BASE_URL, "org-1", "user-1"], sessions);
 		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 		const renders = { count: 0 };
 		const rendered = renderHook(() => {
 			renders.count += 1;
-			return useCloudOrchestratorModel({ baseUrl: BASE_URL, orgId: "org-1", projectId: "project-1", enabled });
+			return useCloudOrchestratorModel({ baseUrl: BASE_URL, orgId: "org-1", userId: "user-1", projectId: "project-1", enabled });
 		}, { wrapper });
 		return { ...rendered, queryClient, renders };
 	}
@@ -134,7 +134,7 @@ describe("useCloudOrchestratorModel", () => {
 	it("follows the session list as it changes", () => {
 		const { result, queryClient } = renderWith([session({ currentModel: "sonnet" })]);
 		expect(result.current?.model).toBe("sonnet");
-		act(() => queryClient.setQueryData([...cloudSessionsQueryKey, BASE_URL, "org-1"], [session({ currentModel: "haiku" })]));
+		act(() => queryClient.setQueryData([...cloudSessionsQueryKey, BASE_URL, "org-1", "user-1"], [session({ currentModel: "haiku" })]));
 		expect(result.current?.model).toBe("haiku");
 	});
 
@@ -181,7 +181,7 @@ describe("useCloudOrchestratorModel", () => {
 		expect(result.current).toBe(answer);
 
 		// A poll that changes nothing it reports keeps the same answer.
-		act(() => queryClient.setQueryData([...cloudSessionsQueryKey, BASE_URL, "org-1"], [session({ currentModel: "sonnet", currentReasoningEffort: "high", status: "idle" })]));
+		act(() => queryClient.setQueryData([...cloudSessionsQueryKey, BASE_URL, "org-1", "user-1"], [session({ currentModel: "sonnet", currentReasoningEffort: "high", status: "idle" })]));
 		expect(result.current).toBe(answer);
 	});
 

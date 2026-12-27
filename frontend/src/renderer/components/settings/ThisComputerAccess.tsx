@@ -6,6 +6,7 @@ import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useSettings } from "../../hooks/useSettings";
 import { deleteAccountRemoteHost, listAccountRemoteHosts, setAccountHostCloudAccess, type CloudAccessLevel } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
+import { cloudPoll } from "../../lib/cloud-poll";
 import { useCloudSession, watchSignedInAccount } from "../../lib/cloud-session";
 import { linkThisComputer, rememberComputerLabel } from "../../lib/link-this-computer";
 import { Badge } from "../ui/badge";
@@ -74,7 +75,7 @@ export function ThisComputerAccess() {
 		queryFn: async () => (await listAccountRemoteHosts(cloudBaseUrl)).map(({ hostId, label, cloudAccess }) => ({ hostId, label, cloudAccess })),
 		enabled: usable,
 		refetchOnMount: "always",
-		refetchInterval: 30_000,
+		refetchInterval: (query) => cloudPoll(query, 30_000),
 	});
 
 	if (!usable) return null;

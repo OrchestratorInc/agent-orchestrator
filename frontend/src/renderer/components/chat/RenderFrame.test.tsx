@@ -36,6 +36,18 @@ const cloudCp = vi.hoisted(() => {
 		},
 	};
 });
+// Whether someone can see the app, as the main process says it.
+const presence = vi.hoisted(() => {
+	const listeners = new Set<() => void>();
+	const state = { level: "active" as "active" | "away" };
+	return {
+		listeners,
+		source: { level: () => state.level, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
+		set: (level: "active" | "away") => { state.level = level; for (const listener of [...listeners]) listener(); },
+	};
+});
+vi.mock("../../lib/app-presence", () => ({ appPresence: presence.source }));
+
 vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudCp")>();
 	const { useSyncExternalStore } = await import("react");
@@ -746,6 +758,25 @@ describe("cloud render activity", () => {
 		await waitFor(() => expect(access).toHaveBeenCalledTimes(2));
 		expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1");
 		expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+	});
+
+	it("renews once the main process says someone is back, which can come after the window's focus", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const { access } = renderCloud(grants(600_000));
+		await waitFor(() => expect(srcOf(frame())).toBe("https://cloud.example/api/cloud/v1/render-pages/token-1"));
+		act(() => presence.set("away"));
+		vi.setSystemTime(Date.now() + 11 * 60_000);
+		act(() => { window.dispatchEvent(new Event("focus")); });
+		await act(() => vi.advanceTimersByTimeAsync(50));
+		expect(access).toHaveBeenCalledTimes(1);
+		act(() => presence.set("active"));
+		await act(() => vi.advanceTimersByTimeAsync(50));
+		expect(access).toHaveBeenCalledTimes(2);
+		// A path that is still good is not asked for again.
+		act(() => presence.set("away"));
+		act(() => presence.set("active"));
+		await act(() => vi.advanceTimersByTimeAsync(50));
+		expect(access).toHaveBeenCalledTimes(2);
 	});
 
 	it("frames a path whose expiry this computer's clock, running ahead, already reads as past", async () => {

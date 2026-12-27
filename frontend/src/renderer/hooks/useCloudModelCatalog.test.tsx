@@ -38,7 +38,8 @@ describe("useCloudModelCatalog", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
 		expect(seen.at(-1)).toBe("release");
 		expect(listUserAgentModels).toHaveBeenCalledTimes(1);
-		await act(async () => { await vi.advanceTimersByTimeAsync(UNVERIFIED_CATALOG_REFRESH_MS + 10); });
+		// The wait is the interval +20% at most (lib/cloud-poll).
+		await act(async () => { await vi.advanceTimersByTimeAsync(UNVERIFIED_CATALOG_REFRESH_MS * 1.2 + 10); });
 		expect(seen.at(-1)).toBe("worker");
 		expect(listUserAgentModels).toHaveBeenCalledTimes(2);
 		// The account's own list is not polled.
@@ -49,38 +50,41 @@ describe("useCloudModelCatalog", () => {
 	const release = { source: "release", cliVersion: "0.165.0", models: [{ id: "gpt-6-luna", displayName: "Luna", default: true }] };
 	const after = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
-	it("reads the release list less often the longer it stays the release list: 15s, 30s, 60s, 120s, up to 5 minutes", async () => {
-		listUserAgentModels.mockResolvedValue(release);
+	it("reads the release list less often the longer it stays the release list: 30s, 60s, 120s, 240s, up to 5 minutes", async () => {
+		const readAt: number[] = [];
+		listUserAgentModels.mockImplementation(async () => {
+			readAt.push(Date.now());
+			return release;
+		});
 		render(<QueryClientProvider client={new QueryClient()}><Probe onState={() => undefined} /></QueryClientProvider>);
-		let now = 0;
-		const to = async (at: number) => { await after(at - now); now = at; };
-		await to(10);
+		await after(10);
 		expect(listUserAgentModels).toHaveBeenCalledTimes(1);
-		// Each gap doubles from 15s, and stops growing at 5 minutes.
-		const gaps = [15_000, 30_000, 60_000, 120_000, 240_000, MAX_UNVERIFIED_CATALOG_REFRESH_MS, MAX_UNVERIFIED_CATALOG_REFRESH_MS];
-		let readAt = 0;
+		// Each gap doubles from 30s, and stops growing at 5 minutes; each wait is
+		// its gap +-20%, never under 30s (lib/cloud-poll).
+		const gaps = [30_000, 60_000, 120_000, 240_000, MAX_UNVERIFIED_CATALOG_REFRESH_MS, MAX_UNVERIFIED_CATALOG_REFRESH_MS, MAX_UNVERIFIED_CATALOG_REFRESH_MS];
+		await after(gaps.reduce((sum, gap) => sum + gap * 1.2, 0) + 1_000);
+		const waits = readAt.slice(1).map((at, index) => at - readAt[index]!).slice(0, gaps.length);
+		expect(waits).toHaveLength(gaps.length);
 		for (const [index, gap] of gaps.entries()) {
-			readAt += gap;
-			await to(readAt - 50);
-			expect(listUserAgentModels).toHaveBeenCalledTimes(index + 1);
-			await to(readAt + 50);
-			expect(listUserAgentModels).toHaveBeenCalledTimes(index + 2);
+			expect(waits[index]).toBeGreaterThanOrEqual(Math.max(gap * 0.8, 30_000) - 100);
+			expect(waits[index]).toBeLessThanOrEqual(gap * 1.2 + 100);
 		}
 		expect(MAX_UNVERIFIED_CATALOG_REFRESH_MS).toBe(5 * 60_000);
 	});
 
-	it("starts again at 15s when the window regains focus", async () => {
+	it("starts again at 30s when the window regains focus", async () => {
 		listUserAgentModels.mockResolvedValue(release);
 		render(<QueryClientProvider client={new QueryClient()}><Probe onState={() => undefined} /></QueryClientProvider>);
 		await after(10);
-		await after(15_000 + 30_000 + 60_000 + 50); // three more reads: the next is 120s away
+		// Three more reads (30s, 60s and 120s, each +20% at most): the next is 240s -20% away.
+		await after((30_000 + 60_000 + 120_000) * 1.2 + 50);
 		expect(listUserAgentModels).toHaveBeenCalledTimes(4);
 		await act(async () => { focusManager.setFocused(false); });
 		await act(async () => { focusManager.setFocused(true); });
 		await after(10);
-		// Focus reads it at once, and the next read is 15s later, not 120s.
+		// Focus reads it at once, and the next read is 30s later (+20% at most), not 240s.
 		expect(listUserAgentModels).toHaveBeenCalledTimes(5);
-		await after(UNVERIFIED_CATALOG_REFRESH_MS + 50);
+		await after(UNVERIFIED_CATALOG_REFRESH_MS * 1.2 + 50);
 		expect(listUserAgentModels).toHaveBeenCalledTimes(6);
 		await act(async () => { focusManager.setFocused(undefined); });
 	});
@@ -93,8 +97,9 @@ describe("useCloudModelCatalog", () => {
 		view.rerender(<QueryClientProvider client={client}><Probe onState={() => undefined} /><Probe onState={() => undefined} /></QueryClientProvider>);
 		await after(5_000);
 		view.rerender(<QueryClientProvider client={client}><Probe onState={() => undefined} /><Probe onState={() => undefined} /><Probe onState={() => undefined} /></QueryClientProvider>);
-		// Reads at 0, 15s, 45s and 105s: one per interval, not one per picker.
-		await after(105_000 - 10_000 + 50);
+		// Reads at 0, about 30s, 90s and 210s (252s at the latest, the next not
+		// before 366s): one per interval, not one per picker.
+		await after(252_000 - 10_000 + 50);
 		expect(listUserAgentModels).toHaveBeenCalledTimes(4);
 	});
 

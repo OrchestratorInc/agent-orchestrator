@@ -14,6 +14,8 @@ import { AUTOMATION_CALLS_FEATURE, AUTOMATIONS_FEATURE } from "../lib/cloud-offe
 import { useCloudCp } from "./useCloudCp";
 import { useCloudMeUserId } from "./useCloudMeUserId";
 import { useCloudOffering } from "./useCloudOffering";
+import { cloudPoll } from "../lib/cloud-poll";
+import { useRefetchOnWindowFocus } from "./useRefetchOnWindowFocus";
 
 export type CloudAutomationRun = CloudCpAutomationRun;
 /**
@@ -43,9 +45,10 @@ export function cloudAutomationActiveRun(item: Pick<CloudAutomation, "latestRun"
 }
 
 // The control plane's automation loop ticks every 30s (and at once for Run now),
-// so a run in flight is followed every 15s; otherwise the list only changes at a
-// scheduled time or by someone's edit, and once a minute is enough.
-const IN_FLIGHT_POLL_MS = 15_000;
+// so a run in flight is followed every 30s, once per tick; otherwise the list
+// only changes at a scheduled time or by someone's edit, and once a minute is
+// enough.
+const IN_FLIGHT_POLL_MS = 30_000;
 const IDLE_POLL_MS = 60_000;
 
 /** How often the automation list refreshes: closely while any automation has a run in flight. */
@@ -130,8 +133,10 @@ export function useCloudAutomations() {
 				}
 			}));
 		},
-		refetchInterval: (current) => cloudAutomationPollInterval(current.state.data),
+		refetchInterval: (current) => cloudPoll(current, cloudAutomationPollInterval(current.state.data)),
 	});
+	// A run in flight is also read when someone comes back to the window.
+	useRefetchOnWindowFocus(queryKey, available && cloudAutomationPollInterval(query.data) === IN_FLIGHT_POLL_MS);
 	/** The signed-in Cloud user's control-plane id, undefined until known: an edit by anyone else makes the automation run as the editor. */
 	return withQueryFields(query, { available, calls, orgId, userId, accountId });
 }
@@ -228,12 +233,15 @@ export function useSubscribeCloudAutomation() {
 
 export function useCloudAutomationRuns(id: string | null) {
 	const { client, orgId, available, queryKey } = useCloudAutomationsScope();
-	return useQuery({
+	const runs = useQuery({
 		queryKey: [...queryKey, id, "runs"],
 		enabled: available && Boolean(id),
 		queryFn: async ({ signal }) => (id ? (await client.listAutomationRuns(orgId, id, { limit: 100 }, { signal })).items : []),
-		refetchInterval: (current) => cloudRunsPollInterval(current.state.data),
+		refetchInterval: (current) => cloudPoll(current, cloudRunsPollInterval(current.state.data)),
 	});
+	// A run in flight is also read when someone comes back to the window.
+	useRefetchOnWindowFocus([...queryKey, id, "runs"], available && Boolean(id) && cloudRunsPollInterval(runs.data) === IN_FLIGHT_POLL_MS);
+	return runs;
 }
 
 const ERROR_CODES = [

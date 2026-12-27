@@ -5,12 +5,14 @@ import { appI18n } from "../i18n";
 import type { CloudCpClient } from "../lib/cloud-cp/client";
 import type { CloudCpClientEvent, CloudCpSubagent } from "../lib/cloud-cp/types";
 import { describeCloudError } from "../lib/cloud-error-copy";
+import { cloudPoll } from "../lib/cloud-poll";
 import type { ConversationSnapshot } from "../types/conversation";
 import type { WorkspaceSession } from "../types/workspace";
 import type { SubagentSource } from "./subagent-source";
 
 const LIST_WORKING_POLL_MS = 2_000;
-const LIST_IDLE_POLL_MS = 10_000;
+/** Nothing works: a start, a message or a stop reads the list at once, so this only catches what another view did. */
+const LIST_IDLE_POLL_MS = 30_000;
 const CONVERSATION_POLL_MS = 1_000;
 const EVENT_PAGE = 500;
 const NONE: ReadonlyMap<string, SubagentSession> = new Map();
@@ -42,14 +44,14 @@ function subagentChatEvent(event: CloudCpClientEvent): CloudCpClientEvent {
 
 const isUnfinished = ({ state }: CloudCpSubagent) => state === "working" || state === "needs_input";
 
-const listKey = (orgId: string | undefined, sessionId: string) => ["cloud-subagents", orgId ?? "", sessionId];
+const cloudSubagentsQueryKey = (orgId: string | undefined, sessionId: string) => ["cloud-subagents", orgId ?? "", sessionId];
 
 export function useCloudSubagentStarts(session: WorkspaceSession, items: ConversationSnapshot["items"] | undefined) {
 	const queryClient = useQueryClient();
 	const orgId = session.cloud?.orgId;
 	const starts = useMemo(() => items?.filter(isSubagentSpawn).length ?? 0, [items]);
 	useEffect(() => {
-		if (starts > 0) void queryClient.invalidateQueries({ queryKey: listKey(orgId, session.id) });
+		if (starts > 0) void queryClient.invalidateQueries({ queryKey: cloudSubagentsQueryKey(orgId, session.id) });
 	}, [orgId, queryClient, session.id, starts]);
 }
 
@@ -63,12 +65,15 @@ export function useCloudSubagents(
 	return useMemo((): SubagentSource => {
 		const orgId = session.cloud?.orgId ?? "";
 		const useList = (wanted: boolean) => useQuery({
-			queryKey: listKey(orgId, session.id),
+			queryKey: cloudSubagentsQueryKey(orgId, session.id),
 			queryFn: async ({ signal }) => (await client.listSubagents(orgId, session.id, { signal })).subagents,
 			enabled: enabled && wanted,
-			refetchInterval: ({ state }) => state.data?.some(isUnfinished) ? LIST_WORKING_POLL_MS : LIST_IDLE_POLL_MS,
+			// In a chat someone has open, in place of a push it does not have yet.
+			refetchInterval: (query) => query.state.data?.some(isUnfinished)
+				? cloudPoll(query, LIST_WORKING_POLL_MS, { userDriven: true })
+				: cloudPoll(query, LIST_IDLE_POLL_MS),
 		}).data;
-		const eventsKey = (id: string | undefined) => [...listKey(orgId, session.id), "events", id];
+		const eventsKey = (id: string | undefined) => [...cloudSubagentsQueryKey(orgId, session.id), "events", id];
 		return {
 			viewOnly,
 			useSessions: (parentId) => {
@@ -100,7 +105,9 @@ export function useCloudSubagents(
 						}
 					},
 					enabled: enabled && Boolean(id),
-					refetchInterval: !subagent || isUnfinished(subagent) ? CONVERSATION_POLL_MS : LIST_IDLE_POLL_MS,
+					refetchInterval: (query) => !subagent || isUnfinished(subagent)
+						? cloudPoll(query, CONVERSATION_POLL_MS, { userDriven: true })
+						: cloudPoll(query, LIST_IDLE_POLL_MS),
 					structuralSharing: false,
 				});
 				const snapshot = useMemo(
@@ -119,7 +126,7 @@ export function useCloudSubagents(
 			useCommands: (id, _hostId, activeTurnId) => {
 				const queryClient = useQueryClient();
 				const [stoppedTurnId, setStoppedTurnId] = useState<string>();
-				const refresh = () => void queryClient.invalidateQueries({ queryKey: listKey(orgId, session.id) });
+				const refresh = () => void queryClient.invalidateQueries({ queryKey: cloudSubagentsQueryKey(orgId, session.id) });
 				const command = useMutation({ mutationFn: (run: () => Promise<unknown>) => run(), onSettled: refresh });
 				const { mutate, mutateAsync } = command;
 				return {

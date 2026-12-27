@@ -5,6 +5,7 @@ import { CloudCpError } from "../lib/cloud-cp/errors";
 import type { CloudCpCommentThread, CloudCpCommentThreadPage } from "../lib/cloud-cp/types";
 import { useCloudCp } from "./useCloudCp";
 import { useMentionsOffered } from "./useMentionsOffered";
+import { cloudPoll } from "../lib/cloud-poll";
 
 // The threads view: the comment threads this person is in, across every
 // organization and session they can open (GET /me/comment-threads), and the
@@ -32,11 +33,11 @@ export function useUnreadCommentThreads(): { count: number; supported: boolean }
 		queryKey: cloudUnreadThreadsKey(baseUrl, userId),
 		enabled: ready && userId !== "" && offered,
 		staleTime: 30_000,
-		refetchInterval: UNREAD_COUNT_REFRESH_MS,
 		refetchOnWindowFocus: true,
 		// A control plane without the view says so once; asking again changes nothing.
 		retry: (failures, error) => !viewMissing(error) && failures < 1,
 		queryFn: ({ signal }) => client.countMyUnreadCommentThreads({ signal }),
+		refetchInterval: (query) => cloudPoll(query, UNREAD_COUNT_REFRESH_MS),
 	});
 	// Once it answered, a passing failure (offline, a 500) keeps the item; only viewMissing says there is no view.
 	const missing = viewMissing(query.error);

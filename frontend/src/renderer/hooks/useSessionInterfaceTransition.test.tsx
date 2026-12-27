@@ -1176,7 +1176,8 @@ describe("interface transition polling through react-query", () => {
 		await elapse(0);
 		expect(result.current.transition?.phase).toBe("draining");
 		reads[refusingRead].mockRejectedValue(new CloudCpAuthError("Sign in again", { status: 401 }));
-		await elapse(251);
+		// The live poll's 250 ms, +20% at most (lib/cloud-poll).
+		await elapse(301);
 		expect(result.current.statusError).toBe("request failed");
 		expect(result.current.transition?.phase).toBe("draining");
 		expect(getSession).toHaveBeenCalledTimes(2);

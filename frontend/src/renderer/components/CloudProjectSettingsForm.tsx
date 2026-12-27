@@ -32,6 +32,7 @@ import { SettingsInlineInput, SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
 import { useUiStore } from "../stores/ui-store";
+import { cloudPoll } from "../lib/cloud-poll";
 
 export const cloudProjectSettingsQueryKey = (baseUrl: string, orgId: string, projectId: string) => ["cloud-project-settings", baseUrl, orgId, projectId] as const;
 
@@ -564,9 +565,9 @@ function CloudIntakeStatus({ project }: { project: CloudCpProject }) {
 	const status = useQuery({
 		queryKey: ["cloud-project-intake", baseUrl, project.orgId, project.id],
 		enabled: ready && project.config.trackerIntake?.enabled === true,
-		refetchInterval: 60_000,
 		retry: false,
 		queryFn: ({ signal }) => client.getProjectIntakeStatus(project.orgId, project.id, { signal }),
+		refetchInterval: (query) => cloudPoll(query, 60_000),
 	});
 	if (!status.data?.enabled || !status.data.lastError) return null;
 	return <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.cloudProject.intakeLastError", { error: status.data.lastError })}</p>;
