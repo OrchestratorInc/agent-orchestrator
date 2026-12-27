@@ -1442,6 +1442,19 @@ describe("HarnessSettingsSection", () => {
 		}
 	});
 
+	it("accepts matching device evidence without overwriting newer manual limits", async () => {
+		const { client, panel, display, probe, accounts, fresh } = await beginCliLogin();
+		const refreshed = { ...fresh, limits: { fetchedAt: "2026-10-10T00:00:00Z", windows: [] } };
+		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: { accounts: [refreshed] } } as never);
+		const actions = renderHook(() => useAgentAccountActions(), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await act(async () => { await actions.result.current.refresh(); });
+		await act(async () => { accounts.resolve(); probe.resolve(); display.resolve(); });
+		expect(panel()).toBeNull();
+		expect(client.getQueryData(agentAccountsQueryKey)).toEqual([refreshed]);
+	});
+
 	it.each(["signed out", "manual refresh", "account change"])("rechecks CLI sign-in after a conflicting %s", async (reason) => {
 		const { client, panel, display, probe, accounts, fresh, manual } = await beginCliLogin();
 		if (reason === "signed out") Object.assign(fresh, manual);

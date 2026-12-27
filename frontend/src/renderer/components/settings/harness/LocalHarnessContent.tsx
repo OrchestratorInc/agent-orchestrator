@@ -80,6 +80,14 @@ function authWorkflowSucceeded(workflow: AuthTerminalWorkflow, status: string | 
 	return status === "authorized" || (status === "configured" && (workflow.action === "setup" || LOCALLY_CONFIRMED_AUTH_AGENTS.has(workflow.agentId) || workflow.agentId === "claude-code"));
 }
 
+// A manual refresh owns its newer usage numbers. A matching login can
+// still be confirmed without writing the older Settings response.
+function sameDeviceLogin(a: AgentAccount, b: AgentAccount): boolean {
+	const { limits: _first, ...first } = a;
+	const { limits: _second, ...second } = b;
+	return replaceEqualDeep(first, second) === first;
+}
+
 type AgentAuthStates = Partial<Record<AgentId, AgentAuthState>>;
 type AgentAuthProbeResult = Awaited<ReturnType<typeof probeAgentAuth>>;
 const AUTH_STATE_RANK = {
@@ -716,9 +724,15 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				});
 				return status;
 			}
-			if (!unchanged()) return undefined;
 			const row = accounts?.find(device);
-			if (accounts && (ownRow || !row?.loggedIn || confirmed(status))) queryClient.setQueryData(key, accounts);
+			if (unchanged()) {
+				if (accounts && (ownRow || !row?.loggedIn || confirmed(status))) queryClient.setQueryData(key, accounts);
+			} else {
+				const latest = queryClient.getQueryState<AgentAccount[]>(key);
+				const deviceRow = latest?.data?.find(device);
+				if (!row || !deviceRow || latest?.status !== "success" || latest.isInvalidated || latest.fetchStatus !== "idle"
+					|| !sameDeviceLogin(row, deviceRow)) return undefined;
+			}
 			if (deviceId && row?.id !== deviceId) return undefined;
 			if (ownRow) return row ? (row.loggedIn ? "authorized" : "unauthorized") : undefined;
 			if (signingIn && confirmed(status) && row?.loggedIn === false) return undefined;
