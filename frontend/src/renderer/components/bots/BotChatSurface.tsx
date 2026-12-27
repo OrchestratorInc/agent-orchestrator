@@ -1,6 +1,8 @@
 import { PanelRight } from "@/components/app-icons";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSessionMenuAvailable } from "../../hooks/useAppMenuCommand";
+import { useSessionShortcut } from "../../hooks/useAppShortcut";
 import { useBotLastMessage } from "../../hooks/useBotLastMessage";
 import { useCloudSessionPresence } from "../../hooks/useCloudSessionPresence";
 import { SESSION_HOLD_LIMIT_MS } from "../../hooks/useHeldSession";
@@ -8,16 +10,21 @@ import { readsSessionChatHistory, useHistoryReadHold } from "../../hooks/useSwit
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { OpenSessionInPanel } from "../../lib/bot-navigation";
 import { useBotSetupRecord } from "../../lib/bot-setup";
+import { aoBridge } from "../../lib/bridge";
 import { cloudStartupProblem } from "../../lib/cloud-lifecycle";
-import { useBotChatStyle } from "../../stores/ui-store";
+import { openComposerModelPicker, toggleComposerDictation } from "../../lib/composer-shortcuts";
+import { useBotChatStyle, useUiStore } from "../../stores/ui-store";
+import type { WorkspaceSession } from "../../types/workspace";
 import { inspectorMaxWidthCss } from "../../lib/inspector-width";
 import { noDragStyle, PageTopbar, PageTopbarTrailingAction } from "../PageTopbar";
 import { INSPECTOR_SPRING_EASING, INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "../SessionInspectorRail";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { STALLED_SETUP_MS } from "../chat/ChatTimelineItems";
 import { TimelineStartTime } from "../chat/chatTimeStamps";
 import { BotChatReader } from "./BotChatReader";
 import { TurnFollowUpsProvider } from "./OrchestratorFollowUpLine";
+import { MainViewVisibleContext, useMainViewVisible } from "../../lib/main-view-visibility";
 import { useBotInspector } from "./BotInspector";
 import { BotMascot } from "./BotMascot";
 import { BotPanel } from "./BotPanel";
@@ -160,9 +167,12 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 	useLayoutEffect(() => {
 		if (panelOpen) setSettledClosed(false);
 	}, [panelOpen]);
+	const mainViewVisible = useMainViewVisible();
 	const inspector = useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChange, setupActive, settledClosed, splitRef });
+	useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, splitRef, toggleFiles: inspector.enabled ? inspector.toggleFiles : undefined });
 
 	return (
+		<MainViewVisibleContext.Provider value={mainViewVisible && !(inspector.enabled && inspector.fullscreenArtifact)}>
 		<OpenSessionInPanel.Provider value={inspector.enabled ? inspector.openSessionInPanel : undefined}>
 		<div className="flex h-full min-h-0 flex-col" data-bot-id={bot.id}>
 			<div
@@ -247,24 +257,61 @@ export function BotChatSurface({ bot, hostId, headerBadge, noHome, noHomeFailed,
 						</aside>
 					)}
 				</SessionInspectorRail>
+				{inspector.enabled ? inspector.fullscreenArtifact : null}
 			</div>
 			<PageTopbarTrailingAction>
 				{inspector.enabled ? inspector.trigger : null}
 				{/* Hidden, with the composer, while the setup questions are open. */}
 				{setupActive ? null : (
-					<Button
-						variant="quiet"
-						size="icon-sm"
-						aria-label={t("orchestratorView.details")}
-						title={t("orchestratorView.details")}
-						aria-pressed={panelOpen}
-						onClick={() => onPanelOpenChange(!panelOpen)}
-					>
-						<PanelRight aria-hidden="true" />
-					</Button>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								variant="quiet"
+								size="icon-sm"
+								aria-label={t("orchestratorView.details")}
+								aria-pressed={panelOpen}
+								onClick={() => onPanelOpenChange(!panelOpen)}
+							>
+								<PanelRight aria-hidden="true" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent side="bottom">{t("orchestratorView.details")}</TooltipContent>
+					</Tooltip>
 				)}
 			</PageTopbarTrailingAction>
 		</div>
 		</OpenSessionInPanel.Provider>
+		</MainViewVisibleContext.Provider>
 	);
+}
+
+function useBotChatShortcuts({ home, covered, hostId, panelOpen, onPanelOpenChange, setupActive, splitRef, toggleFiles }: {
+	home?: WorkspaceSession;
+	covered: boolean;
+	hostId?: string;
+	panelOpen: boolean;
+	onPanelOpenChange: (open: boolean) => void;
+	setupActive: boolean;
+	splitRef: RefObject<HTMLDivElement | null>;
+	toggleFiles?: () => void;
+}) {
+	const { t } = useTranslation();
+	const hasHome = Boolean(home);
+	const composerShown = hasHome && !covered && !setupActive;
+	useSessionShortcut("dictate", toggleComposerDictation, composerShown);
+	useSessionShortcut("model-picker", () => {
+		const form = document.activeElement?.closest("form");
+		if (!form || !openComposerModelPicker(form)) openComposerModelPicker(splitRef.current ?? document);
+	}, composerShown);
+	useSessionShortcut("toggle-inspector", () => onPanelOpenChange(!panelOpen), !setupActive);
+	useSessionMenuAvailable("toggle-inspector", !setupActive);
+	useSessionShortcut("toggle-diff", () => toggleFiles?.(), Boolean(toggleFiles) && !setupActive);
+	useSessionShortcut("copy-session-path", () => {
+		if (!home) return;
+		const showGlobalToast = useUiStore.getState().showGlobalToast;
+		aoBridge.editorHandoff.copyWorkspacePath(home.id).then(
+			() => showGlobalToast(t("shortcut.sessionPathCopied")),
+			(error: unknown) => showGlobalToast(t("shortcut.sessionPathCopyFailed"), error instanceof Error ? error.message : undefined, "error"),
+		);
+	}, hasHome && !home?.cloud && !hostId);
 }

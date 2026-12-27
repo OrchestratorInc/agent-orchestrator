@@ -615,6 +615,170 @@ func TestReadinessCoordinatorAllowsSlowVersionProbeBudget(t *testing.T) {
 	}
 }
 
+type unsupportedVersionAgent struct{ readinessTestAgent }
+
+func (a *unsupportedVersionAgent) ResolveBinaryPresence(context.Context) (string, error) {
+	return "/usr/local/bin/gemini", nil
+}
+
+func TestReadinessCoordinatorReportsUnsupportedVersionWithoutRetrying(t *testing.T) {
+	t.Parallel()
+	unsupported := &ports.AgentVersionUnsupportedError{Harness: domain.HarnessGemini, Installed: "0.59.0", Minimum: "0.60.0"}
+	for _, warm := range []bool{false, true} {
+		t.Run(fmt.Sprintf("warm=%v", warm), func(t *testing.T) {
+			t.Parallel()
+			testAgent := &unsupportedVersionAgent{readinessTestAgent{
+				resolve: func(context.Context) (string, error) { return "", unsupported },
+				auth: func(context.Context) (ports.AgentAuthStatus, error) {
+					return ports.AgentAuthStatusUnknown, unsupported
+				},
+			}}
+			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+				Agents: []agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini CLI", testAgent)},
+			})
+			if warm {
+				<-coordinator.Warm()
+			}
+			items, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			install := items[0].Installation
+			if install.State != domain.AgentInstallationNotInstalled || install.Freshness != domain.AgentReadinessFresh ||
+				install.Reason != "Gemini CLI 0.59.0 is too old. Orchestrator needs version 0.60.0 or newer." {
+				t.Fatalf("installation = %#v, want a fresh result naming the version", install)
+			}
+			if items[0].Authentication.ReasonCode != domain.AgentReadinessReasonAuthSkippedNotInstalled {
+				t.Fatalf("authentication = %#v, want skipped", items[0].Authentication)
+			}
+			coordinator.mu.Lock()
+			retry := coordinator.entries["gemini"].nextRetryAt
+			coordinator.mu.Unlock()
+			if !retry.IsZero() {
+				t.Fatalf("retry scheduled at %v, want none", retry)
+			}
+		})
+	}
+}
+
+func TestReadinessCoordinatorVerifiesAnAssumedInstallOnce(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	testAgent := &unsupportedVersionAgent{readinessTestAgent{
+		resolve: func(context.Context) (string, error) { return "/usr/local/bin/gemini", nil },
+		auth: func(context.Context) (ports.AgentAuthStatus, error) {
+			return ports.AgentAuthStatusUnknown, errors.New("network unavailable")
+		},
+	}}
+	coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+		Agents: []agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini CLI", testAgent)},
+		Now:    func() time.Time { return now },
+	})
+	<-coordinator.Warm()
+	now = now.Add(16 * time.Second)
+	items, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := testAgent.authCalls.Load(); got != 2 {
+		t.Fatalf("authentication checks = %d, want 2", got)
+	}
+	if got := testAgent.resolveCalls.Load(); got != 1 {
+		t.Fatalf("full installation checks = %d, want 1", got)
+	}
+	if got := items[0].Installation.State; got != domain.AgentInstallationInstalled {
+		t.Fatalf("installation = %#v, want installed", items[0].Installation)
+	}
+}
+
+func TestReadinessCoordinatorReportsAFailedCheckOfAnAssumedInstall(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	var repaired atomic.Bool
+	testAgent := &unsupportedVersionAgent{readinessTestAgent{
+		resolve: func(context.Context) (string, error) {
+			if repaired.Load() {
+				return "/usr/local/bin/gemini", nil
+			}
+			return "", errors.New("launcher crashed")
+		},
+		auth: func(context.Context) (ports.AgentAuthStatus, error) {
+			if repaired.Load() {
+				return ports.AgentAuthStatusAuthorized, nil
+			}
+			return ports.AgentAuthStatusUnknown, errors.New("launcher crashed")
+		},
+	}}
+	coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+		Agents: []agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini CLI", testAgent)},
+		Now:    func() time.Time { return now },
+	})
+	<-coordinator.Warm()
+	install := coordinator.Snapshot()[0].Installation
+	if install.ReasonCode != domain.AgentReadinessReasonInstallCheckFailed || install.Freshness != domain.AgentReadinessStale {
+		t.Fatalf("installation = %#v, want a stale failed check", install)
+	}
+
+	repaired.Store(true)
+	now = now.Add(16 * time.Second)
+	items, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := items[0].Installation; got.ReasonCode != domain.AgentReadinessReasonInstalled || got.Freshness != domain.AgentReadinessFresh {
+		t.Fatalf("installation after a repair = %#v, want a fresh installed result", got)
+	}
+}
+
+func TestReadinessCoordinatorPresencePassKeepsAnUnsupportedVersion(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	var updated atomic.Bool
+	testAgent := &unsupportedVersionAgent{readinessTestAgent{
+		resolve: func(context.Context) (string, error) {
+			if updated.Load() {
+				return "/usr/local/bin/gemini", nil
+			}
+			return "", &ports.AgentVersionUnsupportedError{Harness: domain.HarnessGemini, Installed: "0.59.0", Minimum: "0.60.0"}
+		},
+		auth: func(context.Context) (ports.AgentAuthStatus, error) { return ports.AgentAuthStatusAuthorized, nil },
+	}}
+	coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+		Agents: []agentregistry.HarnessAgent{readinessHarness("gemini", "Gemini CLI", testAgent)},
+		Now:    func() time.Time { return now },
+	})
+	if _, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		now = now.Add(31 * time.Second)
+		if found, search := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch); search != PresenceUnconfirmed {
+			t.Fatalf("FindInstalled() = (%#v, %v), want an outdated CLI left unconfirmed", found, search)
+		}
+		install := coordinator.Snapshot()[0].Installation
+		if install.State != domain.AgentInstallationNotInstalled ||
+			install.Reason != "Gemini CLI 0.59.0 is too old. Orchestrator needs version 0.60.0 or newer." {
+			t.Fatalf("installation after a presence pass = %#v, want the verified result kept", install)
+		}
+	}
+	if got := testAgent.resolveCalls.Load(); got != 1 {
+		t.Fatalf("full installation checks = %d, want 1", got)
+	}
+
+	updated.Store(true)
+	items, err := coordinator.Ensure(context.Background(), nil, domain.AgentReadinessPurposeDisplay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := items[0].Installation.State; got != domain.AgentInstallationInstalled {
+		t.Fatalf("installation after an update = %#v, want installed", items[0].Installation)
+	}
+	now = now.Add(31 * time.Second)
+	if _, search := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch); search != PresenceFound {
+		t.Fatalf("FindInstalled() after an update = %v, want found", search)
+	}
+}
+
 func TestReadinessCoordinatorDoesNotSurfaceSeparateOpenCodeVersionAsMismatch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1629,16 +1793,16 @@ func TestOpenCodeV2DisplayAuth(t *testing.T) {
 	write(filepath.Join(dir, "opencode"), `#!/bin/sh
 if [ "$1" = --version ]; then echo 2.0.0; exit; fi
 [ "$*" = 'auth list --standalone --format json' ] || exit 99
-[ "$OPENCODE_DB" = opencode.db ] || exit 97
+[ "$OPENCODE_DB" = "$XDG_DATA_HOME/opencode-v2-home/opencode/opencode.db" ] || exit 97
 echo auth >> "$HOME/count"
 case "$XDG_DATA_HOME" in
-  "$HOME/data/opencode-v2-home")
+  "$HOME/data")
     /bin/cat "$HOME/response"
     if [ -f "$HOME/login" ]; then
       /bin/mv "$HOME/login" "$HOME/response"
-      /bin/mv "$HOME/login.db" "$XDG_DATA_HOME/opencode/opencode.db"
+      /bin/mv "$HOME/login.db" "$OPENCODE_DB"
     fi ;;
-  "$HOME/other/opencode-v2-home") echo '[]' ;;
+  "$HOME/other") echo '[]' ;;
   *) exit 98 ;;
 esac
 `)

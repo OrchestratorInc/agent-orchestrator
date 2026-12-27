@@ -1532,6 +1532,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	controller.telemetry = &s.telemetry
 	controller.onUsageLimitResetMissing = s.backfillUsageLimitReset
 	controller.onTurnFinished = s.notifyTurnFinished
+	if owner.Kind != domain.ConversationOwnerReview {
+		controller.userFirst = s.userFirstCheck(ctx, cfg)
+		controller.userHold = userHoldLimit
+	}
 	// A live host kept the options it was launched with.
 	controller.nativeSuggestions = nativeSuggestions && !liveReconnect
 	if owner.Kind != domain.ConversationOwnerReview {
@@ -1972,7 +1976,7 @@ func (s *Service) Send(
 	}
 	orchestratorNote, heard := s.heardUser(ctx, record, msg)
 	var reports reportsvc.PreparedBatch
-	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation {
+	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation && !s.steersIntoRunningTurn(ctx, id) {
 		var err error
 		reports, err = s.reports.PreparePiggyback(ctx, id)
 		if err != nil {
@@ -2327,6 +2331,9 @@ func (s *Service) ResolveInput(
 		return err
 	}
 	turn, err := s.Send(ctx, id, asMessage.UserMessage(requestID))
+	if err == nil {
+		turn = controller.steerQueuedAnswer(ctx, turn)
+	}
 	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
@@ -2342,6 +2349,9 @@ func (s *Service) ResolveInputForOwner(ctx context.Context, owner domain.Convers
 		return err
 	}
 	turn, err := s.SendForOwner(ctx, owner, asMessage.UserMessage(requestID))
+	if err == nil {
+		turn = controller.steerQueuedAnswer(ctx, turn)
+	}
 	return controller.finishInputSend(ctx, requestID, response, asMessage, turn, err)
 }
 
@@ -4119,6 +4129,7 @@ func (s *Service) relayChatTurn(
 		Text: text, ClientMessageID: clientMessageID, ExpectedOwnerID: options.ExpectedOwnerID,
 		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		SenderDisplayName: options.SenderName,
+		SenderHost:        options.SenderHost,
 		Origin:            domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
 		Parked: ports.ParkedFromContext(ctx),
 	})

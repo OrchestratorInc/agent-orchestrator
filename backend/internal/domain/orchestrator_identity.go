@@ -149,6 +149,42 @@ func ProjectObjectivePath(dataDir string, id ProjectID) string {
 	return filepath.Join(dataDir, "project-files", string(id), ProjectObjectiveFileName)
 }
 
+// NewOrchestratorDefaultColors picks a default color for each project with neither a chosen nor a saved one, in
+// registration order: the palette color fewest projects use, earliest in the palette on a tie. A chosen color counts
+// once however many chose it, so with nothing saved yet this is the order the colors were always shown in.
+func NewOrchestratorDefaultColors(projects []ProjectRecord) map[string]string {
+	ordered := slices.Clone(projects)
+	slices.SortStableFunc(ordered, func(a, b ProjectRecord) int { return a.RegisteredAt.Compare(b.RegisteredAt) })
+	uses := map[string]int{}
+	chosen := map[string]bool{}
+	for _, project := range ordered {
+		if identity := project.Config.Identity; identity != nil && identity.Color != "" {
+			base, _, _ := strings.Cut(identity.Color, ".")
+			chosen[base] = true
+		} else if project.DefaultColor != "" {
+			uses[project.DefaultColor]++
+		}
+	}
+	for base := range chosen {
+		uses[base]++
+	}
+	out := map[string]string{}
+	for _, project := range ordered {
+		if identity := project.Config.Identity; (identity != nil && identity.Color != "") || project.DefaultColor != "" {
+			continue
+		}
+		pick := OrchestratorDefaultColors[0]
+		for _, color := range OrchestratorDefaultColors[1:] {
+			if uses[color] < uses[pick] {
+				pick = color
+			}
+		}
+		out[project.ID] = pick
+		uses[pick]++
+	}
+	return out
+}
+
 // OrchestratorNames is the name each project's orchestrator goes by, never the same for two, ignoring case.
 func OrchestratorNames(projects []ProjectRecord) map[string]string {
 	ordered := slices.Clone(projects)

@@ -126,7 +126,12 @@ func (m *Manager) runBackgroundTask(ctx context.Context, id domain.SessionID, sy
 	return m.runRecordBackgroundTask(ctx, rec, systemPrompt, prompt, content, run)
 }
 
-func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.SessionRecord, systemPrompt, prompt string, content []ports.ChatContent, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)) (string, error) {
+// BackgroundTaskRoot holds only disposable workspaces, including private agent profiles.
+func BackgroundTaskRoot(dataDir string) string {
+	return filepath.Join(dataDir, "background-tasks")
+}
+
+func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.SessionRecord, systemPrompt, prompt string, content []ports.ChatContent, run func(context.Context, domain.AgentHarness, ports.ChatStartConfig, string, ...ports.ChatContent) (string, error)) (_ string, err error) {
 	releaseHarness, err := m.beginHarnessUse(rec.Harness)
 	if err != nil {
 		return "", err
@@ -138,7 +143,7 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 	}
 	defer releaseCodex()
 
-	root := filepath.Join(m.dataDir, "background-tasks")
+	root := BackgroundTaskRoot(m.dataDir)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", errors.Errorf("create background task root: %w", err)
 	}
@@ -146,7 +151,11 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 	if err != nil {
 		return "", errors.Errorf("create background task workspace: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(workspace) }()
+	defer func() {
+		if removeErr := os.RemoveAll(workspace); removeErr != nil {
+			err = errors.Join(err, errors.Errorf("remove background task workspace: %w", removeErr))
+		}
+	}()
 
 	config := ports.AgentConfig{
 		Model: rec.Metadata.Model, Effort: rec.Metadata.Effort, Permissions: backgroundTaskPermissions(rec.Harness),

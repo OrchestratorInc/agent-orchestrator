@@ -61,6 +61,7 @@ func (s *Store) CreateOrchestratorFollowUp(ctx context.Context, f domain.Orchest
 		CreatedBySessionID: string(f.CreatedBySessionID), CreatedAt: f.CreatedAt.UTC(),
 		TargetKind: string(f.TargetKind), MatchEvent: string(f.MatchEvent), FireMode: string(f.FireMode),
 		PRSeen: f.PRSeen, RelatedRef: f.RelatedRef, MaxAttempts: int64(f.MaxAttempts),
+		RequestedBy: string(f.RequestedBy),
 	})
 	if err != nil {
 		return domain.OrchestratorFollowUp{}, errors.Errorf("create follow-up %s: %w", f.ID, err)
@@ -203,7 +204,7 @@ func followUpFromGen(r gen.OrchestratorFollowUp) domain.OrchestratorFollowUp {
 		TargetKind: domain.FollowUpTargetKind(r.TargetKind), MatchEvent: domain.FollowUpEvent(r.MatchEvent),
 		FireMode: domain.FollowUpFireMode(r.FireMode), RelatedRef: r.RelatedRef,
 		Attempts: int(r.Attempts), MaxAttempts: int(r.MaxAttempts), PRSeen: r.PRSeen, Outcome: r.Outcome,
-		CreatedTurnID: r.CreatedTurnID, FiredTurnID: r.FiredTurnID,
+		CreatedTurnID: r.CreatedTurnID, FiredTurnID: r.FiredTurnID, RequestedBy: domain.FollowUpRequester(r.RequestedBy),
 	}
 }
 

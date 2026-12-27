@@ -6,9 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
 // subagentServer answers for the subagents of mer-1, whose results are the JSON given for each.
@@ -153,6 +158,46 @@ func TestSessionAnswer(t *testing.T) {
 				t.Fatalf("posted %s %s, exit %d (%v), want %s %s, %d", path, body, ExitCode(err), err, tc.path, tc.body, tc.code)
 			}
 		})
+	}
+}
+
+func TestSessionAnswerLeavesApprovalsInCloudToTheServer(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "mer-1")
+	var posted []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"activities":[{"activityKind":"approval","status":"pending","requestId":"a","summary":"make deploy","detail":{"decisions":[{"id":"yes","label":"Allow"},{"id":"no","label":"Reject"}]}}]}`)
+			return
+		}
+		if raw, _ := io.ReadAll(r.Body); strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") {
+			posted = append(posted, r.URL.Path+" "+string(raw))
+		}
+		if strings.Contains(r.URL.Path, "/theirs/") {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":"forbidden","code":"FORBIDDEN","message":"the user answers this one"}`)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"yes", "reject"} {
+		if _, _, err := executeCLI(t, Deps{}, "session", "answer", "mine", "--request", "a", answer); err != nil {
+			t.Fatalf("answer %s: %v", answer, err)
+		}
+	}
+	if _, _, err := executeCLI(t, Deps{}, "session", "answer", "mine", "--request", "a", "always"); ExitCode(err) != 2 {
+		t.Fatalf("a choice the request does not offer: %v", err)
+	}
+	if _, _, err := executeCLI(t, Deps{}, "session", "answer", "theirs", "--request", "a", "yes"); err == nil || !strings.Contains(err.Error(), "the user answers this one") {
+		t.Fatalf("the server's refusal: %v", err)
+	}
+	const path = "/conversation/approvals/a/resolve "
+	if want := []string{"/api/v1/sessions/mine" + path + `{"decisionId":"yes"}`, "/api/v1/sessions/mine" + path + `{"decisionId":"no"}`, "/api/v1/sessions/theirs" + path + `{"decisionId":"yes"}`}; !slices.Equal(posted, want) {
+		t.Fatalf("posted %q, want %q", posted, want)
 	}
 }
 

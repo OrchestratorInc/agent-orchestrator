@@ -59,6 +59,7 @@ import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { isHostLocalWebLink } from "../../lib/loopback";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
@@ -240,7 +241,7 @@ const OpenChatLink = createContext<{
 	openSession?: (url: string, options?: SessionOpenOptions) => void;
 	openPullRequest?: (url: string) => boolean;
 	workspacePaths: string[];
-	findFile: (reference: string) => string | undefined;
+	findFile: ReturnType<typeof createWorkspaceFileLookup>;
 	findDir: (reference: string) => boolean;
 	otherWorkspace?: boolean;
 }>({ workspacePaths: [], findFile: () => undefined, findDir: () => false });
@@ -272,6 +273,29 @@ export function ChatSubagentLinks({ open, children }: { open: (sessionId: string
 		}),
 		[parent, open],
 	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+}
+/** Opens the links to one session through `open`: a sender on another host, which this chat's links can't reach. */
+export function ChatSessionLinkOpener({ projectId, sessionId, open, children }: { projectId: string; sessionId: string; open: () => void; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(
+		() => ({
+			...parent,
+			openSession: (url: string, options?: SessionOpenOptions) => {
+				const target = parseSessionLink(url);
+				if (target?.projectId === projectId && target.sessionId === sessionId) open();
+				else if (options) parent.openSession?.(url, options);
+				else parent.openSession?.(url);
+			},
+		}),
+		[parent, projectId, sessionId, open],
+	);
+	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
+}
+/** Session links inside preview their session from another host's list. */
+export function ChatLinkHost({ hostId, children }: { hostId: string; children: ReactNode }) {
+	const parent = useContext(OpenChatLink);
+	const value = useMemo(() => ({ ...parent, sessionLinkHostId: hostId, sessionLinkSourceKind: undefined }), [parent, hostId]);
 	return <OpenChatLink.Provider value={value}>{children}</OpenChatLink.Provider>;
 }
 const EMPTY_WORKSPACE_PATHS: string[] = [];
@@ -312,6 +336,7 @@ export function ChatLinkProvider({
 	onSessionLinkOpen,
 	onPullRequestOpen,
 	workspacePaths = EMPTY_WORKSPACE_PATHS,
+	filePathsCaseInsensitive = false,
 	children,
 }: {
 	sessionId?: string;
@@ -326,6 +351,12 @@ export function ChatLinkProvider({
 	onSessionLinkOpen?: (url: string, options?: SessionOpenOptions) => void;
 	onPullRequestOpen?: (url: string) => boolean;
 	workspacePaths?: string[];
+	/**
+	 * The workspace lives on a case-insensitive host, so a link that differs from
+	 * a catalog path only in case still opens it. Off unless the surface knows its
+	 * workspace host: a Windows local host, or a remote host whose root says so.
+	 */
+	filePathsCaseInsensitive?: boolean;
 	children: ReactNode;
 }) {
 	// Already manually memoized; keep React Compiler from skipping ChatLinkWorkspacesSource refreshes.
@@ -335,7 +366,7 @@ export function ChatLinkProvider({
 	const openFileDefault = useLatestCallback((path: string) => onFileOpenDefault?.(path));
 	const openSession = useLatestCallback((url: string, options?: SessionOpenOptions) => options ? onSessionLinkOpen?.(url, options) : onSessionLinkOpen?.(url));
 	const openPullRequest = useLatestCallback((url: string) => onPullRequestOpen?.(url) ?? false);
-	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths), [workspacePaths]);
+	const findFile = useMemo(() => createWorkspaceFileLookup(workspacePaths, { caseInsensitive: filePathsCaseInsensitive }), [workspacePaths, filePathsCaseInsensitive]);
 	const findDir = useMemo(() => createWorkspaceDirLookup(workspacePaths), [workspacePaths]);
 	const canOpenLink = Boolean(onLinkOpen);
 	const canOpenFile = Boolean(onFileOpen);
@@ -510,21 +541,25 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				extra={
 					// Always shown, like every box's copy.
 					<div className="flex items-center gap-0.5">
-						<Button
-							type="button"
-							variant="quiet"
-							size="icon-xs"
-							onClick={() => {
-								preferredWrap = !wrap;
-								setWrap(!wrap);
-							}}
-							aria-pressed={wrap}
-							aria-label="Wrap long lines"
-							title="Wrap long lines"
-							className="[&_svg]:size-icon-sm"
-						>
-							<WrapText aria-hidden="true" />
-						</Button>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Button
+									type="button"
+									variant="quiet"
+									size="icon-xs"
+									onClick={() => {
+										preferredWrap = !wrap;
+										setWrap(!wrap);
+									}}
+									aria-pressed={wrap}
+									aria-label="Wrap long lines"
+									className="[&_svg]:size-icon-sm"
+								>
+									<WrapText aria-hidden="true" />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent side="bottom">Wrap long lines</TooltipContent>
+						</Tooltip>
 						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-icon-sm" />
 					</div>
 				}
@@ -889,7 +924,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			data-chat-chip={fileChip ? "" : undefined}
 			data-message-token={sessionChip ? "session" : undefined}
 			data-pr-chip={!sessionChip && chip ? "" : undefined}
-			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? cn(PULL_REQUEST_CHIP_CLASS, userMessage && "mx-0.5") : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
+			className={sessionChip ? cn(composerChipClass("session"), COMPOSER_CHIP_LINK_CLASS) : chip ? PULL_REQUEST_CHIP_CLASS : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{sessionChip && route ? (
 				canReadSessions
@@ -989,9 +1024,9 @@ function MermaidFence({ code }: { code: string }) {
 }
 
 /** A path this chat can open in Files, and how to open it (at a line when given); undefined when it cannot. */
-export function useWorkspaceFile(path: string | undefined) {
+export function useWorkspaceFile(path: string | undefined, inlineCode = false) {
 	const { openFile, openFileDefault, findFile } = useContext(OpenChatLink);
-	const filePath = path && openFile ? findFile(path) : undefined;
+	const filePath = path && openFile ? findFile(path, inlineCode) : undefined;
 	if (!path || !filePath || !openFile) return undefined;
 	const target = workspaceFileOpenTarget(path, filePath);
 	return {
@@ -1113,7 +1148,7 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const text = typeof children === "string" ? children : undefined;
 	// An escaped amount (`~\$235/mo`) is text: its backslash is no path separator.
 	const pathText = text && !escapesCurrency(text) ? text : undefined;
-	const file = useWorkspaceFile(pathText);
+	const file = useWorkspaceFile(pathText, true);
 	if (isInlineMath(className)) return <span {...positions} data-excerpt-block=""><MathFormula tex={text ?? ""} /></span>;
 	// An artifact's name is not code: it reads in the UI font, like its rows and
 	// headers. It is still inline code in the source, so excerpts map it as one.
@@ -1431,7 +1466,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 								>
 									<span className="relative block aspect-[5/4] w-full overflow-hidden border-b border-border bg-[var(--solid-muted,var(--muted))]">
-										<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+										<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 									</span>
 									<span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5">
 										<FileText aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
