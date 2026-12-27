@@ -24,11 +24,11 @@ const HIDDEN_KEY = "cloud.sharedDraft.hidden";
 const keptDrafts = new Map<string, SharedDraft>();
 
 /** What this app has shared in a session. `shared` stays set until the server confirms the draft is gone. */
-type Publication = { shared: boolean; busy: boolean; again?: () => void };
+type Publication = { shared: boolean; busy: boolean; again?: () => void; /** How many fields have the session open. */ open: number };
 const publications = new Map<string, Publication>();
 
 function publicationOf(sessionId: string): Publication {
-	const known = publications.get(sessionId) ?? { shared: false, busy: false };
+	const known = publications.get(sessionId) ?? { shared: false, busy: false, open: 0 };
 	publications.set(sessionId, known);
 	return known;
 }
@@ -51,6 +51,16 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 	const publishTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const [writing, setWriting] = useState(false);
+	const opened = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		const publication = publicationOf(sessionId);
+		publication.open += 1;
+		opened.current = sessionId;
+		return () => {
+			publication.open -= 1;
+			opened.current = undefined;
+		};
+	}, [sessionId]);
 	// Hidden until the stored choice is read, so nothing shows that shouldn't.
 	const [choice, setChoice] = useState<boolean>();
 	const hidden = choice ?? true;
@@ -71,8 +81,11 @@ export function useSharedDraft({ client, orgId, sessionId, active }: Where & { a
 			publication.again = () => void publish();
 			return;
 		}
+		// Once this field is closed only a removal is right, or nothing while another one has the session open.
+		const left = opened.current !== sessionId;
+		if (left && publication.open > 0) return;
 		const { text, cursor } = readableDraft(draft.current, caret.current);
-		const has = text.trim() !== "" && now.current.active;
+		const has = !left && text.trim() !== "" && now.current.active;
 		if (!has && !publication.shared) return;
 		publication.busy = true;
 		if (has) publication.shared = true;
@@ -143,12 +156,18 @@ export function useSentEarlier({ client, orgId, sessionId, me, turnId, before }:
 	useEffect(() => {
 		if (!orgId || !me || !turnId) return;
 		const stop = new AbortController();
-		void client.listChatEvents(orgId, sessionId, { before: from.current, limit: 100, types: "chat.user_message", signal: stop.signal }).then(({ events }) => {
-			if (!stop.signal.aborted) setSent({ turnId, mine: events.some((event) => {
-				const payload = event.payload as { turnId?: unknown; authorUserId?: unknown } | null;
-				return event.type === "chat.user_message" && payload?.turnId === turnId && payload?.authorUserId === me;
-			}) });
-		}).catch(() => undefined);
+		void (async () => {
+			let before = from.current;
+			for (;;) {
+				const page = await client.listChatEvents(orgId, sessionId, { before, limit: 100, types: "chat.user_message", signal: stop.signal });
+				if (stop.signal.aborted) return;
+				const prompts = page.events.flatMap((event) => event.type === "chat.user_message" ? [event.payload as { turnId?: unknown; authorUserId?: unknown } | null] : []);
+				const prompt = prompts.find((payload) => payload?.turnId === turnId);
+				const older = page.hasOlder ? page.nextBefore ?? page.events[0]?.sequence : undefined;
+				if (prompt || older === undefined || (before !== undefined && older >= before)) return setSent({ turnId, mine: prompt?.authorUserId === me });
+				before = older;
+			}
+		})().catch(() => undefined);
 		return () => stop.abort();
 	}, [client, me, orgId, sessionId, turnId]);
 	return sent?.turnId === turnId && Boolean(sent?.mine);

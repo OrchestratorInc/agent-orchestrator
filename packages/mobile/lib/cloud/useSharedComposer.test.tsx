@@ -51,6 +51,17 @@ it("shares no text once the writer keeps the draft to themselves", async () => {
 	expect(publishSessionDraft.mock.calls.map(([, , sent]) => [sent.text, sent.hidden])).toEqual([["…", true]]);
 });
 
+it("removes a draft whose chat closed while an update was on its way", async () => {
+	let finish = () => {};
+	publishSessionDraft.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve(undefined); }));
+	await open("closing");
+	await type("o", "on");
+	await type("one");
+	act(() => renderer.unmount());
+	await act(async () => { finish(); await vi.advanceTimersByTimeAsync(DRAFT_KEEP_MS); });
+	expect(shared()).toEqual(["on", ""]);
+});
+
 it("removes a deleted draft again after the server could not be reached", async () => {
 	await open("removal");
 	await type("n", "no");

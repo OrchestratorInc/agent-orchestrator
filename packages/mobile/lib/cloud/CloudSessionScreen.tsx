@@ -736,7 +736,14 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 
 	// The blocking request takes the composer's place until it is answered.
 	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace));
-	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
+	const askedByOthers = (turnId: string | undefined) => Boolean(snapshot?.items.some((item) => item.kind === "message" && item.role === "user" && item.turnId === turnId));
+	const requestAmong = (answerable: (turnId: string | undefined) => boolean) => requestDockModel(snapshot ? {
+		...snapshot,
+		items: snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending" || answerable(item.turnId ?? item.detail?.askedInTurnId)),
+	} : undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
+	const isOwn = (turnId: string | undefined) => Boolean(turnId && ownTurns.has(turnId));
+	// Someone else's request never hides one this person may answer, or may turn out to.
+	const request = (directsEveryTurn ? null : requestAmong(isOwn) ?? requestAmong((turnId) => isOwn(turnId) || !askedByOthers(turnId))) ?? requestAmong(() => true);
 	requestSequence.current = request?.sequence;
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
 	// Only whoever sent a turn's message, and the owner, answer what it asks for.
