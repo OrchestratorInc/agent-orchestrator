@@ -21,6 +21,8 @@ const (
 	StorageEmulator  StorageKind = "emulator"
 	// StorageSession is the packages and builds in a session's folder.
 	StorageSession StorageKind = "session"
+	// StorageBuild is an app saved for a project's sessions.
+	StorageBuild StorageKind = "build"
 )
 
 var storagePlatforms = map[StorageKind]ports.DevicePlatform{
@@ -45,7 +47,7 @@ type StorageItem struct {
 	Kind StorageKind
 	ID   string
 	Name string
-	// Detail is a device's OS version, or the project of a session.
+	// Detail is a device's OS version, or the project of a session or build.
 	Detail string
 	// Bytes is -1 until measured.
 	Bytes  int64
@@ -73,7 +75,7 @@ type Storage struct {
 	Errors map[StorageKind]string
 }
 
-// Storage lists the simulators, emulators and session files on this machine,
+// Storage lists the simulators, emulators, session files and saved app builds,
 // the biggest first. It works with device support off.
 func (s *Service) Storage(ctx context.Context) Storage {
 	out := Storage{Errors: map[StorageKind]string{}}
@@ -97,6 +99,7 @@ func (s *Service) Storage(ctx context.Context) Storage {
 			UsedAt: f.LastActive, State: state, Session: f.Session, SessionTitle: f.Title, Ended: f.Ended,
 		})
 	}
+	out.Items = append(out.Items, s.buildItems()...)
 	if store, ok := s.cfg.Provider.(ports.DeviceStore); ok {
 		stored, failed := store.StoredDevices(ctx)
 		for kind, platform := range storagePlatforms {
@@ -174,13 +177,16 @@ func storedKey(platform ports.DevicePlatform, id string) string {
 // DeleteStorage deletes one item its user picked, whoever made it. It checks
 // again that nothing uses it, and one that is already gone counts as deleted.
 func (s *Service) DeleteStorage(ctx context.Context, kind StorageKind, id string) error {
-	if kind == StorageSession {
+	switch kind {
+	case StorageSession:
 		return s.deleteSessionFiles(ctx, domain.SessionID(id))
+	case StorageBuild:
+		return s.deleteBuild(id)
 	}
 	platform, known := storagePlatforms[kind]
 	store, ok := s.cfg.Provider.(ports.DeviceStore)
 	if !known || !ok {
-		return apierr.Invalid("STORAGE_KIND_INVALID", "kind must be simulator, emulator or session", nil)
+		return apierr.Invalid("STORAGE_KIND_INVALID", "kind must be simulator, emulator, session or build", nil)
 	}
 	s.makeMu.Lock()
 	defer s.makeMu.Unlock()

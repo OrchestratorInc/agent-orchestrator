@@ -9,6 +9,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudCpError, isCoderGatewayRefusal, type CloudCpOrgCoderConfig, type CloudCpPutOrgCoderConfigRequest } from "../../lib/cloud-cp";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
@@ -307,18 +308,22 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 					<div className="settings-row-bar">
 						<p className="min-w-0 text-pretty text-control leading-4 text-settings-muted">{t("settings.coder.templatesListHint")}</p>
 						<div className="flex shrink-0 items-center gap-1">
-							<Button
-								type="button"
-								variant="quiet"
-								size="icon-sm"
-								className="shrink-0"
-								aria-label={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
-								title={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
-								loading={templatesLoading}
-								onClick={() => void refreshTemplates()}
-							>
-								<RefreshCw className="size-icon-sm" aria-hidden="true" />
-							</Button>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<Button
+										type="button"
+										variant="quiet"
+										size="icon-sm"
+										className="shrink-0"
+										aria-label={t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}
+										loading={templatesLoading}
+										onClick={() => void refreshTemplates()}
+									>
+										<RefreshCw className="size-icon-sm" aria-hidden="true" />
+									</Button>
+								</TooltipTrigger>
+								<TooltipContent>{t("settings.coder.templatesRefresh", { defaultValue: "Refresh templates" })}</TooltipContent>
+							</Tooltip>
 							<Button
 								type="button"
 								variant="quiet"
@@ -349,18 +354,22 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 								label={tpl.displayName || tpl.name}
 								description={tpl.description || undefined}
 							>
-								<Button
-									type="button"
-									variant="quiet"
-									size="icon-sm"
-									className="shrink-0"
-									aria-label={t("settings.coder.templateDocs", { defaultValue: "Open template docs in Coder" })}
-									title={t("settings.coder.templateDocs", { defaultValue: "Open template docs in Coder" })}
-									disabled={baseUrl.trim() === ""}
-									onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/${encodeURIComponent(tpl.name)}/docs`)}
-								>
-									<ExternalLink className="size-icon-sm" aria-hidden="true" />
-								</Button>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button
+											type="button"
+											variant="quiet"
+											size="icon-sm"
+											className="shrink-0"
+											aria-label={t("settings.coder.templateDocs", { defaultValue: "Open template docs in Coder" })}
+											disabled={baseUrl.trim() === ""}
+											onClick={() => void aoBridge.app.openExternal(`${baseUrl.trim().replace(/\/+$/, "")}/templates/${encodeURIComponent(tpl.name)}/docs`)}
+										>
+											<ExternalLink className="size-icon-sm" aria-hidden="true" />
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent>{t("settings.coder.templateDocs", { defaultValue: "Open template docs in Coder" })}</TooltipContent>
+								</Tooltip>
 							</SettingsRow>
 						))
 					)}

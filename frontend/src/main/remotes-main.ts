@@ -580,7 +580,7 @@ export function registerRemotesIpc(
 		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration, account: issued.account });
 	});
 	ipcMain.handle("remotes:setLend", (_event, hostId: string, kind: LendKind, on: boolean) => ordered(() => setLend(hostId, kind, on === true)));
-	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown }) => {
+	ipcMain.handle("remotes:startMove", async (_event, hostId: string, sessionId: string, input: { projectId?: unknown; transferId?: unknown; stopTurn?: unknown; afterTurn?: unknown }) => {
 		const entry = (await owned()).find((saved) => saved.hostId === hostId);
 		if (!entry?.hostId) throw new ExpectedIpcError("That computer is not one of your remote hosts.");
 		if (!entry.password) throw new ExpectedIpcError(`Connect to ${entry.label} again before moving a session to it.`);
@@ -596,6 +596,7 @@ export function registerRemotesIpc(
 				projectId: typeof input?.projectId === "string" ? input.projectId : "",
 				...(typeof input?.transferId === "string" && input.transferId ? { transferId: input.transferId } : {}),
 				...(input?.stopTurn === true ? { stopTurn: true } : {}),
+				...(input?.afterTurn === true ? { afterTurn: true } : {}),
 			}),
 			signal: AbortSignal.timeout(15_000),
 		});

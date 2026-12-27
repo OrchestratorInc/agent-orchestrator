@@ -4,6 +4,7 @@ import type { PullRequestAutomation } from "../../../shared/chat/pull-request-au
 import type { SessionMode } from "../api";
 
 export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
+export type SenderHost = { hostId: string; sessionId: string; projectId?: string };
 /**
  * `recovered` is a turn replayed from a provider's stored history whose outcome
  * the provider did not report; the daemon swaps it for the known result when it
@@ -108,8 +109,11 @@ export type ConversationUsageLimit = {
 };
 
 export type DeliveryState ="queued" | "sending" | "accepted" | "uncertain" | "failed";
-export type ChatExcerpt = { conversationId: string; messageId: string; revision: number; text: string };
-export type ConversationContentSummary = { type: string; text?: string; sourceMessageId?: string; sourceRevision?: number };
+/** The quoted text as it was when quoted, and where in its message it sits. */
+export type ExcerptSnapshot = { version: 1; referenceFormat?: "numbered-v1"; captureMode: "exact" | "block" | "legacy"; rawText: string; sourceTurnId?: string; sourceRange?: { start: number; end: number; offsetUnit: "utf-16" } };
+/** `id` and `order` are set on a reaction or a reply (messageReactions.ts). */
+export type ChatExcerpt = { id?: string; order?: number; conversationId: string; messageId: string; revision: number; text: string; snapshot?: ExcerptSnapshot };
+export type ConversationContentSummary = { type: string; text?: string; name?: string; comment?: string; annotationId?: string; annotationOrder?: number; sourceConversationId?: string; sourceMessageId?: string; sourceRevision?: number; snapshot?: ExcerptSnapshot };
 /** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */
 export type MessageFile = { id: string; name: string; mimeType: string; size: number };
 export type ConversationMessage = {
@@ -133,6 +137,8 @@ export type ConversationMessage = {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** A sender on another machine: that machine's host id, and its session and project there. */
+	senderHost?: SenderHost;
 	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
 	pullRequestEvent?: PullRequestAutomation;
 	/** The daemon can branch before this human prompt and resend it edited. */
@@ -246,6 +252,7 @@ export type ActivityDetail = {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	senderHost?: SenderHost;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	providerInputSourceTurnIds?: string[];
@@ -253,6 +260,10 @@ export type ActivityDetail = {
 	attachedFiles?: MessageFile[];
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
+	/** compaction: an AO Cloud agent starts afresh from a summary. */
+	restartsFromSummary?: boolean;
+	/** steer: an answer to a question, edited in the queue before it went in. */
+	answerEdited?: boolean;
 	fromModel?: string;
 	toModel?: string;
 	origin?: string;
@@ -360,6 +371,8 @@ export type ConversationSnapshot = {
 	capabilities?: string[];
 	/** The branch these rows belong to; an edit or branch switch changes it. Absent on older hosts. */
 	activeBranchId?: string;
+	/** The stopped turn a continue would pick up; "" or absent when there is none. */
+	continueTurnId?: string;
 	/** Human prompts after this sequence can fork natively; 0 or absent means none. */
 	nativeForkAvailableAfterSequence?: number;
 };
@@ -453,8 +466,4 @@ export function pendingInput(snapshot: ConversationSnapshot): ConversationActivi
 		(item): item is ConversationActivity =>
 			item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending",
 	);
-}
-
-export function brokenMcpServers(snapshot: ConversationSnapshot): McpServer[] {
-	return (snapshot.mcpServers ?? []).filter((server) => server.status === "failed" || server.status === "cancelled");
 }
