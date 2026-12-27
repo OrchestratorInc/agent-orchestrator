@@ -2735,7 +2735,7 @@ function ChatWorkspaceContent({
 			} : {}),
 		}]));
 	}, [canSteerQueuedMessage, maySteerQueuedMessage, promoteQueuedTurn, promoteQueuedTurnPendingTurnId, queuedInChat, queuedSteerFailures, steerHint, steeringQueuedTurnIds, beginQueuedEdit, canCancelQueuedMessage, canEditQueuedMessage, cancelQueuedTurnPendingTurnId, draftPersistenceAvailable, handleCancelQueuedTurn, newWorkDisabled, onCancelQueuedTurn, onEditQueuedTurn, queueEdit?.clientMessageId, pendingQueuedMessages, queuedInline, queuedMessages]);
-	const focusComposer = useCallback(() => composerFocusRef.current?.focus(), []);
+	const focusComposer = useCallback(() => composerFocusRef.current?.focus(), [composerFocusRef]);
 	const composerQueuedDock = useMemo(
 		() =>
 			visibleQueuedMessages.length > 0 ? (
