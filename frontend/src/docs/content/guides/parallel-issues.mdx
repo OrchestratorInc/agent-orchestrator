@@ -31,12 +31,12 @@ Run `ao spawn` once per issue. Replace `web` with your project ID, use your issu
 ao spawn -p web --issue 42 \
   --name "Login loop" \
   --branch fix/login-loop \
-  --prompt "Fix login loop"
+  --prompt "#42 Fix login loop"
 
 ao spawn -p web --issue 43 \
   --name "Cart total" \
   --branch feat/cart-total \
-  --prompt "Show cart total"
+  --prompt "#43 Add cart total"
 ```
 
 `--name` sets the sidebar label. `--issue` links the session to an issue without requiring [automatic issue intake](/plugins/trackers).
@@ -47,7 +47,7 @@ The example uses `--branch` to match the diagram. Without an explicit branch, Or
 
 - **Each worker** has its own files, branch, and Chat conversation or Terminal UI.
 - **Both workers** share Git history. Pushes, pull requests, CI runs, and reviews are visible on the repository host.
-- **Browser sign-ins** are shared by default in the built-in browser. For separate logins, pass `--temporary-browser` to each `ao spawn` command.
+- **Browser sign-ins** are shared by default in the built-in browser. For separate logins, pass `--temporary-browser` to each `ao spawn` command. If the desktop app can't read that setting, it falls back to the default profile. Before signing in, have each worker run `ao browser status` and confirm the profile is `not persistent`.
 
 [Scratch and standalone sessions](/configuration/projects#choose-a-workspace-or-standalone-directory) use plain directories without Git branches.
 
