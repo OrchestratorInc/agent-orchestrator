@@ -13814,8 +13814,9 @@ components:
             repositories=true on move/preview and move/export),
             session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
-            from its prompt, session.browserPreferences only when both session
-            and standalone-agent creates accept browserPreferences,
+            from its prompt, session.browserPreferences only when session and
+            standalone-agent creates and ensureChatOrchestrator all accept
+            browserPreferences,
             turn-continue when a message can continue the
             turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this
             control plane offers @mentions of people and teams and comment
@@ -16769,6 +16770,13 @@ components:
           type: string
         model:
           type: string
+        browserPreferences:
+          $ref: "#/components/schemas/BrowserPreferences"
+          description: >-
+            The caller's language, time zone and color scheme for the cloud
+            browser of an orchestrator this starts; one already running keeps
+            its own. Send it only when the target organization's
+            offering.features in /me lists session.browserPreferences.
     EnsureChatOrchestratorResult:
       type: object
       additionalProperties: false

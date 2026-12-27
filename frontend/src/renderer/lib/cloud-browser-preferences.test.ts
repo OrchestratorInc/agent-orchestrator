@@ -14,7 +14,11 @@ const prefs = { language: "de-DE", timeZone: "Europe/Berlin", colorScheme: "dark
 function fakeClient() {
 	const createSession = vi.fn(async () => ({ session: { id: "s1" } }));
 	const createStandaloneAgent = vi.fn(async () => ({ project: { id: "p1" }, session: { id: "s1" } }));
-	return { client: { createSession, createStandaloneAgent } as unknown as CloudCpClient, createSession, createStandaloneAgent };
+	const ensureChatOrchestrator = vi.fn(async () => ({ state: "ready" }));
+	return {
+		client: { createSession, createStandaloneAgent, ensureChatOrchestrator } as unknown as CloudCpClient,
+		createSession, createStandaloneAgent, ensureChatOrchestrator,
+	};
 }
 
 describe("withBrowserPreferences", () => {
@@ -26,6 +30,16 @@ describe("withBrowserPreferences", () => {
 		const { projectId: _p, kind: _k, ...agent } = base;
 		await wrapped.createStandaloneAgent("org", agent);
 		expect(createStandaloneAgent).toHaveBeenCalledWith("org", { ...agent, browserPreferences: prefs }, undefined);
+	});
+
+	it("adds them to an ensure-chat, which may start the orchestrator", async () => {
+		const { client, ensureChatOrchestrator } = fakeClient();
+		await withBrowserPreferences(client, () => true, () => prefs).ensureChatOrchestrator("org", "p1", { harness: "codex" });
+		expect(ensureChatOrchestrator).toHaveBeenLastCalledWith("org", "p1", { harness: "codex", browserPreferences: prefs }, undefined);
+		await withBrowserPreferences(client, () => true, () => prefs).ensureChatOrchestrator("org", "p1");
+		expect(ensureChatOrchestrator).toHaveBeenLastCalledWith("org", "p1", { browserPreferences: prefs }, undefined);
+		await withBrowserPreferences(client, () => false, () => prefs).ensureChatOrchestrator("org", "p1", { harness: "codex" });
+		expect(ensureChatOrchestrator).toHaveBeenLastCalledWith("org", "p1", { harness: "codex" }, undefined);
 	});
 
 	it("gates both create endpoints on the request's organization", async () => {

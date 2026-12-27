@@ -1,6 +1,6 @@
 import type { CloudCpBrowserPreferences, CloudCpClient } from "./cloud-cp";
 
-/** The /me offering feature meaning both create endpoints take browserPreferences. */
+/** The /me offering feature meaning both create endpoints and ensure-chat take browserPreferences. */
 export const BROWSER_PREFERENCES_FEATURE = "session.browserPreferences";
 
 /**
@@ -26,10 +26,11 @@ export function localBrowserPreferences(): CloudCpBrowserPreferences {
 }
 
 /**
- * Wraps a client so every session and standalone-agent create carries the
- * person's browser preferences, unless the caller set its own, when offered()
- * says this organization on the control plane takes them: an older one rejects
- * a create with a field it does not know.
+ * Wraps a client so every session and standalone-agent create, and the
+ * ensure-chat that may start an orchestrator, carries the person's browser
+ * preferences, unless the caller set its own, when offered() says this
+ * organization on the control plane takes them: an older one rejects a request
+ * with a field it does not know.
  */
 export function withBrowserPreferences(
 	client: CloudCpClient,
@@ -42,5 +43,7 @@ export function withBrowserPreferences(
 		...client,
 		createSession: (orgId, body, options) => client.createSession(orgId, add(orgId, body), options),
 		createStandaloneAgent: (orgId, body, options) => client.createStandaloneAgent(orgId, add(orgId, body), options),
+		ensureChatOrchestrator: (orgId, projectId, body, options) =>
+			client.ensureChatOrchestrator(orgId, projectId, add(orgId, body ?? {}), options),
 	};
 }
