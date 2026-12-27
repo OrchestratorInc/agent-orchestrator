@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { Suspense, startTransition, useState, type ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
@@ -17,7 +17,7 @@ const cloud = vi.hoisted(() => ({
 	getInterfaceTransition: vi.fn(),
 	listAgentAccountLimits: vi.fn(),
 }));
-const setup = vi.hoisted(() => ({ agentAccounts: true, meUserId: "user-1" }));
+const setup = vi.hoisted(() => ({ agentAccounts: true, meUserId: "user-1", offeringError: false }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	...await importOriginal<typeof import("@tanstack/react-router")>(),
@@ -28,7 +28,7 @@ vi.mock("../hooks/useCloudCp", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useCloudCp")>(),
 	useCloudCp: () => ({ client: cloud, ready: true, baseUrl: "https://cloud.example.test", userId: setup.meUserId }),
 }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agentAccounts: setup.agentAccounts }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ agentAccounts: setup.agentAccounts, isError: setup.offeringError }) }));
 vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => setup.meUserId }));
 
 const account = (id: string, email: string, validationState = "valid") => ({
@@ -51,6 +51,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		await appI18n.changeLanguage("en");
 		for (const mock of Object.values(cloud)) mock.mockReset();
 		setup.agentAccounts = true;
+		setup.offeringError = false;
 		setup.meUserId = "user-1";
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
 			account("a-1", "work@example.com"), account("a-2", "me@example.com"), account("a-3", "old@example.com", "invalid"),
@@ -320,7 +321,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		}
 	});
 
-	it.each(["cancelled", "unavailable"])("does not claim the move succeeded when Cloud omits it and the binding is %s", async (outcome) => {
+	it.each(["cancelled", "unavailable", "offline"])("does not claim the move succeeded when Cloud omits it and the binding is %s", async (outcome) => {
 		const next = Promise.withResolvers<unknown>();
 		cloud.switchSessionAgentAccount.mockResolvedValue({ transition: {
 			id: "ended", phase: "requested", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
@@ -339,20 +340,47 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		await waitFor(() => expect(cloud.getInterfaceTransition).toHaveBeenCalledTimes(3));
 		expect(result.current.choice?.disabled).toBe(true);
 		expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(2);
-		await act(async () => {
-			if (outcome === "cancelled") next.resolve({ agent: "codex", accountId: "a-1" });
-			else next.reject(new Error("offline"));
-		});
-		await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-		await waitFor(() => expect(result.current.choice?.disabled).toBe(false));
-		expect(result.current.choice?.value).toBe("a-1");
-		expect(result.current.status).toBe("");
-		expect(queryClient.getQueriesData<{ endedAccountMove?: unknown }>({ queryKey: ["session-interface-transition"] })[0]?.[1]?.endedAccountMove).toBeUndefined();
-		if (outcome === "unavailable") {
-			cloud.getSessionAgentAccount.mockResolvedValue({ agent: "codex", accountId: "a-2" });
-			await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-agent-accounts", "session"] }); });
-			await waitFor(() => expect(result.current.choice?.value).toBe("a-2"));
+		const ended = () => queryClient.getQueriesData<{ endedAccountMove?: { id: string } }>({ queryKey: ["session-interface-transition"] })[0]?.[1]?.endedAccountMove;
+		if (outcome === "cancelled") {
+			await act(async () => next.resolve({ agent: "codex", accountId: "a-1" }));
+			await waitFor(() => expect(result.current.choice?.disabled).toBe(false));
+			expect(result.current.choice?.value).toBe("a-1");
+			expect(result.current.status).toBe("");
+		} else {
+			vi.useFakeTimers();
+			try {
+				await act(async () => {
+					next.reject(new Error("offline"));
+					await vi.advanceTimersByTimeAsync(1);
+				});
+				expect(result.current.status).toBe("Account unavailable");
+				expect(ended()?.id).toBe("ended");
+				expect(result.current.choice?.value).toBeUndefined();
+				expect(result.current.choice?.disabled).toBe(true);
+				if (outcome === "offline") cloud.getSessionAgentAccount.mockRejectedValueOnce(new Error("still offline"));
+				cloud.getSessionAgentAccount.mockResolvedValue({ agent: "codex", accountId: "a-2" });
+				await act(() => vi.advanceTimersByTimeAsync(1500));
+				expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(3);
+				if (outcome === "offline") {
+					await act(() => vi.advanceTimersByTimeAsync(10000));
+					expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(3);
+					expect(result.current.choice?.disabled).toBe(true);
+					await act(async () => {
+						onlineManager.setOnline(false);
+						onlineManager.setOnline(true);
+						await vi.advanceTimersByTimeAsync(10);
+					});
+					expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(4);
+				}
+				expect(result.current.choice?.value).toBe("a-2");
+				expect(result.current.status).toContain("Moved");
+			} finally {
+				onlineManager.setOnline(true);
+				vi.useRealTimers();
+			}
 		}
+		expect(result.current.choice?.disabled).toBe(false);
+		expect(ended()).toBeUndefined();
 	});
 
 	it("abandons a terminal preflight if its Cloud login changes and returns before the read completes", async () => {
@@ -371,6 +399,54 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		rerender();
 		await act(async () => pending.resolve({ session: { activityState: "idle", status: "idle" } }));
 		expect(cloud.switchSessionAgentAccount).not.toHaveBeenCalled();
+	});
+
+	it.each(["codex", "agy"] as const)("distinguishes unresolved ownership, binding refresh and unavailable %s bindings", async (provider) => {
+		const initial = Promise.withResolvers<unknown>();
+		const refresh = Promise.withResolvers<unknown>();
+		cloud.getSessionAgentAccount.mockReturnValueOnce(initial.promise).mockReturnValueOnce(refresh.promise);
+		setup.meUserId = "";
+		setup.agentAccounts = false;
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { result, rerender } = renderHook((shared: boolean) => useCloudSessionAccountSwitch(session({
+			provider, cloud: { orgId: "org-1", createdByUserId: "user-1", shared },
+		}), { readLogin: true }), {
+			initialProps: false,
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		expect(result.current.bindingPending).toBe(true);
+		rerender(true);
+		expect(result.current.bindingPending).toBe(false);
+		setup.offeringError = true;
+		rerender(false);
+		expect(result.current.bindingPending).toBe(false);
+		setup.offeringError = false;
+		setup.meUserId = "user-1";
+		rerender(false);
+		expect(result.current.bindingPending).toBe(false);
+		expect(cloud.getSessionAgentAccount).not.toHaveBeenCalled();
+		setup.agentAccounts = true;
+		rerender(false);
+		expect(result.current.bindingPending).toBe(true);
+		await act(async () => initial.resolve({ agent: provider, accountId: "first" }));
+		await waitFor(() => expect(result.current.bindingId).toBe("first"));
+		expect(result.current.bindingPending).toBe(false);
+		if (provider === "agy") expect(result.current.choice).toBeUndefined();
+		const read = queryClient.invalidateQueries({ queryKey: ["cloud-agent-accounts", "session"] });
+		await waitFor(() => expect(result.current.bindingPending).toBe(true));
+		expect(result.current.bindingId).toBeUndefined();
+		await act(async () => {
+			refresh.reject(new Error("not available"));
+			await read;
+		});
+		await waitFor(() => expect(result.current.bindingPending).toBe(false));
+		expect(result.current.bindingId).toBeUndefined();
+		cloud.getSessionAgentAccount.mockResolvedValue({ agent: provider, accountId: "next" });
+		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["cloud-agent-accounts", "session"] }); });
+		await waitFor(() => expect(result.current.bindingId).toBe("next"));
+		rerender(true);
+		expect(result.current.bindingId).toBeUndefined();
+		expect(result.current.bindingPending).toBe(false);
 	});
 
 	it("reads the new harness binding and ignores the old answer after switching agents", async () => {
