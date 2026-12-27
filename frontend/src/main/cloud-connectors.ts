@@ -58,6 +58,7 @@ function savedScope(id: string): Scope | undefined {
 	} catch {
 		// One malformed key must not hide another workspace's stop control.
 	}
+	return undefined;
 }
 
 function checkedBase(raw: unknown) {
