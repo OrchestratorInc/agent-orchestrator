@@ -165,7 +165,7 @@ describe("ShareArtifactButton on a team workspace", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Removing access failed");
 	});
 
-	it("keeps a pending invite visible after removing a team from a delayed lookup", async () => {
+	it("removes a team immediately while a verified invitation is in flight", async () => {
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
 		const peopleAfter = [{ id: "editor", email: "editor@example.test", createdAt: "" }];
@@ -179,6 +179,7 @@ describe("ShareArtifactButton on a team workspace", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
 		await userEvent.type(await screen.findByRole("combobox"), "editor@example.test{Enter}");
 		await act(async () => read.resolve({ ...none, teams: [design] }));
+		await userEvent.keyboard("{Enter}");
 		await userEvent.click(await screen.findByRole("button", { name: "Remove access for Design" }));
 		expect(remove).toHaveBeenCalledWith("https://cp.test", SHARE_ID, design.id);
 		expect(screen.getByRole("button", { name: "Remove access for Design" })).toBeDisabled();
@@ -192,47 +193,79 @@ describe("ShareArtifactButton on a team workspace", () => {
 		expect(screen.queryByText("Only you")).toBeNull();
 	});
 
-	it.each([true, false])("requires a fresh owner action for a cross-window regrant (invite succeeds: %s)", async (success) => {
+	it("never sends a duplicate picked before verification, even after removal and close", async () => {
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
-		const read = Promise.withResolvers<CloudShareGrants>();
-		const invite = Promise.withResolvers<CloudShareGrants>();
-		const verify = Promise.withResolvers<CloudShareGrants>();
-		const lookup = vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValueOnce(read.promise).mockReturnValueOnce(verify.promise);
-		const send = vi.spyOn(aoBridge.cloudShare, "invite").mockReturnValue(invite.promise);
+		const lookup = Promise.withResolvers<CloudShareGrants>();
+		const late = Promise.withResolvers<CloudShareGrants>();
+		const editor = { id: "original", email: "editor@example.test", createdAt: "" };
+		const restored = { ...none, people: [{ ...editor, id: "other-window" }] };
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValueOnce(lookup.promise).mockResolvedValue(restored);
+		const send = vi.spyOn(aoBridge.cloudShare, "invite").mockReturnValue(late.promise);
 		const remove = vi.spyOn(aoBridge.cloudShare, "removeGrant").mockResolvedValue();
 		renderButton(cloudFile);
-		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
-		const editor = { id: "original", email: "editor@example.test", createdAt: "" };
+		const open = await screen.findByRole("button", { name: "Published: report.html" });
+		await userEvent.click(open);
 		await userEvent.type(await screen.findByRole("combobox"), editor.email + "{Enter}");
-		await userEvent.keyboard("{Enter}");
-		await act(async () => read.resolve({ ...none, people: [editor] }));
+		expect(screen.getByText("Invitations not sent")).toHaveAttribute("role", "status");
+		await act(async () => lookup.resolve({ ...none, people: [editor] }));
 		await userEvent.click(screen.getByRole("button", { name: "Remove access for editor@example.test" }));
-		expect(remove).toHaveBeenCalledWith("https://cp.test", SHARE_ID, "original");
-		const restored = { ...none, people: [{ ...editor, id: "restored" }] };
-		lookup.mockResolvedValue(restored);
-		await act(async () => success ? invite.resolve(restored) : invite.reject(new Error("offline")));
-		expect(send).toHaveBeenCalledTimes(1);
+		expect(remove).toHaveBeenCalledExactlyOnceWith("https://cp.test", SHARE_ID, editor.id);
+		await userEvent.click(document.body);
+		await act(async () => late.resolve(restored));
+		await userEvent.click(open);
+		expect(await screen.findByRole("button", { name: "Remove access for editor@example.test" })).toBeEnabled();
 		expect(remove).toHaveBeenCalledTimes(1);
-		expect(screen.queryByText("Only you")).toBeNull();
-		if (success) {
-			await act(async () => verify.resolve(restored));
-		} else {
-			await act(async () => verify.reject(new Error("offline")));
-			expect(screen.queryByText("Only you")).toBeNull();
-			await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-		}
-		expect(await screen.findByText(/editor@example.test still has access/)).toHaveAttribute("role", "alert");
+		expect(send).not.toHaveBeenCalled();
+	});
+
+	it("discards unsent picks on close and ignores the earlier lookup on reopen", async () => {
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const old = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValueOnce(old.promise).mockResolvedValue({ ...none, teams: [design] });
+		const send = vi.spyOn(aoBridge.cloudShare, "invite").mockResolvedValue(none);
+		renderButton(cloudFile);
+		const open = await screen.findByRole("button", { name: "Published: report.html" });
+		await userEvent.click(open);
+		await userEvent.type(await screen.findByRole("combobox"), "editor@example.test{Enter}");
+		await userEvent.click(document.body);
+		await userEvent.click(open);
+		await screen.findByText("Design");
+		await act(async () => old.resolve(none));
 		await userEvent.type(screen.getByRole("combobox"), "{Enter}");
-		expect(send).toHaveBeenCalledTimes(1);
-		expect(remove).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole("button", { name: "Remove access for Design" })).toBeTruthy();
+		expect(screen.queryByText("editor@example.test")).toBeNull();
+		expect(send).not.toHaveBeenCalled();
+	});
+
+	it("holds queued picks when removal forces a recheck and ignores an outdated read after another removal", async () => {
+		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
+		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
+		const editor = { email: "editor@example.test", id: "original", createdAt: "" };
+		const writer = { email: "writer@example.test", id: "writer", createdAt: "" };
+		const stale = Promise.withResolvers<CloudShareGrants>();
+		const first = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants")
+			.mockResolvedValueOnce({ ...none, people: [editor], teams: [design] })
+			.mockReturnValueOnce(stale.promise)
+			.mockResolvedValue({ ...none, people: [writer] });
+		const invite = vi.spyOn(aoBridge.cloudShare, "invite").mockReturnValueOnce(first.promise).mockResolvedValue({ ...none, people: [writer] });
+		vi.spyOn(aoBridge.cloudShare, "removeGrant").mockResolvedValue();
+		renderButton(cloudFile);
+		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
+		const field = await screen.findByRole("combobox");
+		await userEvent.type(field, "writer@example.test{Enter}guest@example.test{Enter}");
+		await userEvent.click(screen.getByRole("button", { name: "Remove access for Design" }));
+		await act(async () => first.resolve({ ...none, people: [writer, editor] }));
+		expect(screen.getByRole("button", { name: "Send invitations" })).toBeDisabled();
 		await userEvent.click(screen.getByRole("button", { name: "Remove access for editor@example.test" }));
-		expect(remove).toHaveBeenLastCalledWith("https://cp.test", SHARE_ID, "restored");
-		expect(screen.queryByText(/still has access/)).toBeNull();
-		expect(screen.getByRole("combobox")).toHaveFocus();
+		await act(async () => stale.resolve({ ...none, people: [writer, editor] }));
+		expect(screen.queryByText(editor.email)).toBeNull();
+		expect(screen.getByText(writer.email)).toBeTruthy();
+		expect(invite).toHaveBeenCalledTimes(1);
 		await userEvent.keyboard("{Enter}");
-		expect(send).toHaveBeenCalledTimes(1);
-		expect(screen.getByText("Only you")).toBeTruthy();
+		expect(invite).toHaveBeenLastCalledWith("https://cp.test", SHARE_ID, { emails: ["guest@example.test"] });
 	});
 
 	it("finishes checking the new link when an invitation on the unpublished link returns", async () => {
@@ -266,30 +299,26 @@ describe("ShareArtifactButton on a team workspace", () => {
 		expect(button).toBeEnabled();
 	});
 
-	it.each([true, false])("rechecks a late invite after retry, workspace already visible: %s", async (visible) => {
+	it("keeps picks editable through a failed lookup and requires Enter after retry", async () => {
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
-		const refreshed = Promise.withResolvers<CloudShareGrants>();
 		const retry = Promise.withResolvers<CloudShareGrants>();
-		const invite = Promise.withResolvers<CloudShareGrants>();
-		vi.spyOn(aoBridge.cloudShare, "grants").mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(retry.promise).mockReturnValueOnce(refreshed.promise).mockResolvedValue({ ...none, workspaces: [everyone] });
-		vi.spyOn(aoBridge.cloudShare, "removeGrant").mockResolvedValue();
-		vi.spyOn(aoBridge.cloudShare, "invite").mockReturnValue(invite.promise);
+		vi.spyOn(aoBridge.cloudShare, "grants").mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(retry.promise);
+		const send = vi.spyOn(aoBridge.cloudShare, "invite").mockResolvedValue({ ...none, workspaces: [everyone] });
 		renderButton(cloudFile);
 		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
-		await userEvent.type(await screen.findByRole("combobox"), "editor@example.test{Enter}");
-		await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-		const people = [{ id: "editor", email: "editor@example.test", createdAt: "" }];
-		await act(async () => retry.resolve(visible ? { ...none, people, workspaces: [everyone] } : none));
-		await act(async () => invite.resolve({ ...none, people }));
-		expect(screen.queryByText("Only you")).toBeNull();
-		if (visible) {
-			expect(screen.getByRole("button", { name: "Everyone at Acme" })).toBeTruthy();
-			await userEvent.click(screen.getByRole("button", { name: "Remove access for editor@example.test" }));
-		}
-		await act(async () => refreshed.resolve({ ...none, people, workspaces: [everyone] }));
+		const field = await screen.findByRole("combobox");
+		await userEvent.type(field, "drop@example.test{Enter}{Backspace}keep@example.test{Enter}");
+		expect(screen.queryByText("drop@example.test")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+		expect(field).toHaveFocus();
+		await userEvent.keyboard("{Enter}");
+		await act(async () => retry.resolve({ ...none, workspaces: [everyone] }));
+		expect(screen.getByText("keep@example.test")).toBeTruthy();
+		expect(send).not.toHaveBeenCalled();
+		await userEvent.keyboard("{Enter}");
+		expect(send).toHaveBeenCalledExactlyOnceWith("https://cp.test", SHARE_ID, { emails: ["keep@example.test"] });
 		expect(screen.getByRole("button", { name: "Everyone at Acme" })).toBeTruthy();
-		expect(Boolean(screen.queryByText("editor@example.test"))).toBe(!visible);
 	});
 
 	it("preserves the recipient lookup that finished during a failed unpublish", async () => {
@@ -378,8 +407,9 @@ describe("ShareArtifactButton on a team workspace", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
 		const field = await screen.findByRole("combobox", { name: "Add people by email or team" });
 		await userEvent.type(field, "maya@acme.co{Enter}");
-		await screen.findByText(/Inviting failed/);
 		await act(async () => read.resolve({ ...none, teams: [design] }));
+		await userEvent.keyboard("{Enter}");
+		await screen.findByText(/Inviting failed/);
 		expect(await screen.findByText("Design")).toBeTruthy();
 		const kept = await screen.findByText("maya@acme.co");
 		expect(kept.closest("[data-artifact-recipient-field]")).not.toBeNull();
@@ -389,56 +419,32 @@ describe("ShareArtifactButton on a team workspace", () => {
 		await waitFor(() => expect(screen.getByText("maya@acme.co").closest("[data-artifact-recipient-field]")).toBeNull());
 	});
 
-	it.each(["single", "batch", "reinvite"])("cancels a queued recipient on removal before the first invite finishes (%s)", async (mode) => {
-		mocks.candidates = [];
+	it("filters a mixed retry against the preceding invite response at dispatch and permits an explicit re-invite", async () => {
 		vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ ...inspection, shareId: SHARE_ID });
 		vi.spyOn(aoBridge.cloudShare, "list").mockResolvedValue({ ...links, shares: [share] });
-		const lookup = Promise.withResolvers<CloudShareGrants>();
+		vi.spyOn(aoBridge.cloudShare, "grants").mockResolvedValue(none);
 		const first = Promise.withResolvers<CloudShareGrants>();
-		const editor = { email: "editor@example.test", id: "original", createdAt: "" };
-		const writer = { email: "writer@example.test", id: "writer", createdAt: "" };
-		vi.spyOn(aoBridge.cloudShare, "grants").mockReturnValueOnce(lookup.promise).mockResolvedValue({ ...none, people: [writer] });
+		const editor = { email: "Editor@example.test", id: "original", createdAt: "" };
+		const grants = { ...none, people: [editor], teams: [design] };
+		const invite = vi.spyOn(aoBridge.cloudShare, "invite").mockRejectedValue(new Error("offline"));
 		const remove = vi.spyOn(aoBridge.cloudShare, "removeGrant").mockResolvedValue();
-		const invite = vi.spyOn(aoBridge.cloudShare, "invite");
 		renderButton(cloudFile);
 		await userEvent.click(await screen.findByRole("button", { name: "Published: report.html" }));
 		const field = await screen.findByRole("combobox");
-		if (mode === "batch") {
-			// Enter retries all refused picks as one batch.
-			invite.mockRejectedValue(new Error("offline"));
-			await userEvent.type(field, editor.email + "{Enter}guest@example.test{Enter}");
-			expect(invite).toHaveBeenCalledTimes(2);
-			invite.mockClear();
-		}
-		invite.mockReturnValueOnce(first.promise).mockResolvedValue({ ...none, people: [writer] });
-		await userEvent.type(field, writer.email + "{Enter}");
-		await userEvent.type(field, mode === "batch" ? "{Enter}" : editor.email + "{Enter}");
+		await pickDesign();
+		await userEvent.type(field, "editor@example.test{Enter}guest@example.test{Enter}");
+		expect(invite).toHaveBeenCalledTimes(3);
+		invite.mockClear().mockReturnValueOnce(first.promise).mockResolvedValue(grants);
+		await userEvent.type(field, "writer@example.test{Enter}{Enter}");
 		expect(invite).toHaveBeenCalledTimes(1);
-		await act(async () => lookup.resolve({ ...none, people: [editor] }));
-		await userEvent.click(screen.getByRole("button", { name: "Remove access for editor@example.test" }));
+		await act(async () => first.resolve(grants));
+		expect(invite).toHaveBeenCalledTimes(2);
+		expect(invite).toHaveBeenLastCalledWith("https://cp.test", SHARE_ID, { emails: ["guest@example.test"] });
+		await userEvent.click(screen.getByRole("button", { name: "Remove access for Editor@example.test" }));
 		expect(remove).toHaveBeenCalledExactlyOnceWith("https://cp.test", SHARE_ID, editor.id);
-		if (mode === "reinvite") {
-			// A new pick can queue immediately. Its own failure must stay retryable.
-			invite.mockRejectedValueOnce(new Error("offline"));
-			await userEvent.type(field, editor.email + "{Enter}");
-			expect(invite).toHaveBeenCalledTimes(1);
-		} else {
-			await userEvent.click(document.body);
-			expect(screen.queryByRole("combobox")).toBeNull();
-		}
-		await act(async () => first.resolve({ ...none, people: [writer, editor] }));
-		const expected = [[writer.email]];
-		if (mode === "batch") expected.push(["guest@example.test"]);
-		if (mode === "reinvite") expected.push([editor.email]);
-		expect(invite.mock.calls.map((call) => call[2].emails)).toEqual(expected);
-		if (mode === "reinvite") {
-			expect(screen.getByText(/Inviting failed/)).toBeTruthy();
-			invite.mockResolvedValue({ ...none, people: [writer, { ...editor, id: "new" }] });
-			await userEvent.type(field, "{Enter}");
-			expect(invite).toHaveBeenCalledTimes(3);
-			expect(invite).toHaveBeenLastCalledWith("https://cp.test", SHARE_ID, { emails: [editor.email] });
-			expect(await screen.findByRole("button", { name: "Remove access for editor@example.test" })).toBeEnabled();
-		}
+		await userEvent.type(field, "editor@example.test{Enter}");
+		expect(invite).toHaveBeenCalledTimes(3);
+		expect(invite).toHaveBeenLastCalledWith("https://cp.test", SHARE_ID, { emails: ["editor@example.test"] });
 	});
 
 	it("sends quick picks one after another, so the last answer lists them all", async () => {

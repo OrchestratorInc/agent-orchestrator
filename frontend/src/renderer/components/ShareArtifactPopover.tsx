@@ -436,6 +436,20 @@ export const MAX_INVITES_PER_REQUEST = 50;
 /** One batch shared by its picks. Only dispatched requests need reconciliation. */
 type PendingInvite = { dispatched?: Promise<boolean> };
 
+function grantState(shareId: string) {
+	return { shareId, revision: 0, tail: Promise.resolve(true), pending: new Map<string, PendingInvite>(), verified: undefined as Map<string, string> | undefined };
+}
+
+// The next queued batch may start before React renders the preceding response.
+function recipientIds(grants: CloudShareGrants) {
+	const ids = new Map<string, string>();
+	for (const person of grants.people) ids.set(person.email.trim().toLowerCase(), person.id);
+	for (const team of grants.teams) {
+		if (team.teamId) ids.set(teamRemovingKey({ teamId: team.teamId }), team.id);
+	}
+	return ids;
+}
+
 /** What a failed change of who the link is shared with says. */
 type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.people.removeFailed" | "artifacts.share.people.teamsFailed" | "artifacts.share.access.changeFailed";
 
@@ -767,7 +781,7 @@ function SharePanel({
 		void aoBridge.cloud.signIn();
 	};
 
-	const grantChanges = useRef({ shareId: "", revision: 0, tail: Promise.resolve(true), pending: new Map<string, PendingInvite>() });
+	const grantChanges = useRef(grantState(""));
 	// Every action taken in the panel (publish, unpublish, access, people)
 	// takes the next number. The refresh behind an opening from a cached list
 	// only applies while none started since: it never overwrites what an
@@ -780,27 +794,31 @@ function SharePanel({
 		const changes = grantChanges.current;
 		if (changes.shareId !== shareId) return;
 		const revision = ++changes.revision;
+		changes.verified = undefined;
 		setPhase((current) => current.kind === "published" && current.share.id === shareId ? { ...current, checkingGrants: true, grantsError: undefined } : current);
 		void aoBridge.cloudShare.grants(baseUrl, shareId)
-			.then((grants) => setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
-				? {
-					...current, grants, checkingGrants: false, grantsError: undefined,
-					verifyRemoved: new Set([...current.verifyRemoved ?? []].filter((key) =>
-						grants.people.some((person) => person.email.toLowerCase() === key)
-						|| grants.teams.some((team) => team.teamId && teamRemovingKey({ teamId: team.teamId }) === key))),
-				} : current))
+			.then((grants) => {
+				if (changes !== grantChanges.current || revision !== changes.revision) return;
+				const verified = recipientIds(grants);
+				changes.verified = verified;
+				setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
+					? {
+						...current, grants, checkingGrants: false, grantsError: undefined,
+						verifyRemoved: new Set([...current.verifyRemoved ?? []].filter((key) => verified.has(key))),
+					} : current);
+			})
 			.catch(() => setPhase((current) => current.kind === "published" && current.share.id === shareId && revision === changes.revision
 				? { ...current, checkingGrants: false, grantsError: true } : current));
 	};
-	const showPublished = (share: CloudShareLink, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
+	const showPublished = (share: CloudShareLink, canInvite: boolean, extra: Partial<Extract<Phase, { kind: "published" }>> = {}) => {
 		if (grantChanges.current.shareId !== share.id) {
 			setRemoving(new Set());
-			grantChanges.current = { shareId: share.id, revision: 0, tail: Promise.resolve(true), pending: new Map<string, PendingInvite>() };
+			grantChanges.current = grantState(share.id);
 		}
 		setPhase({ kind: "published", share, ...extra });
 		// Who it is shared with; listed when it answers.
 		// A team workspace's link can be shared with its teams even when public.
-		if (isPrivateShare(share) || share.grantCount || teamWorkspace) loadGrants(share.id);
+		if (canInvite || isPrivateShare(share) || share.grantCount || teamWorkspace) loadGrants(share.id);
 	};
 
 	// Shows how a publish ended. Its own refusal is shown as it came, not
@@ -811,7 +829,7 @@ function SharePanel({
 			case "published":
 				setStaged([]);
 				setStagedTeams([]);
-				showPublished(result.share, result.pageFiles ? { pageFiles: result.pageFiles } : {});
+				showPublished(result.share, links.privateLinks, result.pageFiles ? { pageFiles: result.pageFiles } : {});
 				onChanged?.();
 				refreshArtifacts();
 				return;
@@ -821,7 +839,7 @@ function SharePanel({
 			case "limit":
 				return setPhase({ kind: "limit", limit: links.limit });
 			case "changed":
-				if (share) return showPublished(share, { republish: { inspection: result.inspection, links }, changed: true });
+				if (share) return showPublished(share, links.privateLinks, { republish: { inspection: result.inspection, links }, changed: true });
 				return setPhase({ kind: "setup", inspection: result.inspection, links, changed: true });
 			case "unsupported":
 				return setPhase({ kind: "unsupported" });
@@ -878,13 +896,13 @@ function SharePanel({
 				return setPhase({ kind: "unsupported" });
 			}
 			if (current) {
-				if (unpublishOnOpen) return showPublished(current, { unpublishing: "confirm" });
+				if (unpublishOnOpen) return showPublished(current, links.privateLinks, { unpublishing: "confirm" });
 				// The link may still have the old content or the old filename.
 				const outdated = linkOutdated(current, inspection);
 				// The Republish click, like Publish, needs no second one.
 				if (publishNow && republishOnOpen && outdated) return void publish(inspection, links, current);
 				// Changed since: Republish is offered on the link, wherever the panel was opened.
-				return showPublished(current, outdated ? { republish: { inspection, links } } : {});
+				return showPublished(current, links.privateLinks, outdated ? { republish: { inspection, links } } : {});
 			}
 			// It was published from here, but its link is unpublished now,
 			// usually from somewhere else. Publishing gives it a new link.
@@ -984,7 +1002,7 @@ function SharePanel({
 			// Sent here, not in settle: this runs once per publish even if the panel closed meanwhile.
 			void captureRendererEvent(...publishResultEvent(result, Boolean(share)));
 			settle(result, links, share);
-			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed");
+			if (result.status === "published" && subjects) void addSubjects(result.share.id, subjects, "artifacts.share.people.teamsFailed", true);
 			if (result.status !== "published" || !viewsReadThreads(result.share)) return;
 			const { sha256, slug } = result.share;
 			const servesIt = async () => (await aoBridge.cloudShare.list(baseUrl)).shares.some((item) => item.slug === slug && !item.revokedAt && item.sha256 === sha256);
@@ -1017,6 +1035,7 @@ function SharePanel({
 		setPhase({ ...shown, unpublishing: "busy" });
 		try {
 			await aoBridge.cloudShare.unpublish(baseUrl, shown.share.id);
+			if (grantChanges.current.shareId === shown.share.id) grantChanges.current = grantState("");
 			// Its link's threads went with it: so do their notes in the chat box.
 			useArtifactCommentsStore.getState().dropSharedNotes(threadsKey, heldArtifactNoteIds(file.sessionId, file.hostId));
 			void captureRendererEvent("ao.artifacts.unpublished");
@@ -1079,17 +1098,21 @@ function SharePanel({
 		if (next !== access) await changeAccess(shown, next);
 	};
 
-	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure): Promise<boolean> => {
+	const addSubjects = (shareId: string, input: CloudShareInvite, failed: GrantFailure, stagedAtPublish = false): Promise<boolean> => {
 		const changes = grantChanges.current;
-		const keys = [...(input.emails ?? []).map((email) => email.toLowerCase()), ...(input.teamIds ?? []).map((teamId) => teamRemovingKey({ teamId }))];
+		const keys = [...(input.emails ?? []).map((email) => email.trim().toLowerCase()), ...(input.teamIds ?? []).map((teamId) => teamRemovingKey({ teamId }))];
 		const batch: PendingInvite = {};
 		for (const key of keys) changes.pending.set(key, batch);
 		changes.tail = changes.tail.then(() => {
 			if (changes !== grantChanges.current || changes.shareId !== shareId) return false;
 			// A removal retires just its pick, even after the popover closes.
 			// A later explicit invite for that key belongs to a different batch.
-			const emails = input.emails?.filter((email) => changes.pending.get(email.toLowerCase()) === batch);
-			const teamIds = input.teamIds?.filter((teamId) => changes.pending.get(teamRemovingKey({ teamId })) === batch);
+			const verified = changes.verified;
+			// Pre-publish choices and General access have their own explicit actions.
+			if (!stagedAtPublish && !input.workspace && !verified) return false;
+			const selected = (key: string) => changes.pending.get(key) === batch && !verified?.has(key);
+			const emails = input.emails?.filter((email) => selected(email.trim().toLowerCase()));
+			const teamIds = input.teamIds?.filter((teamId) => selected(teamRemovingKey({ teamId })));
 			if (!emails?.length && !teamIds?.length && !input.workspace) return true;
 			batch.dispatched = sendSubjects(shareId, {
 				...(emails?.length ? { emails } : {}),
@@ -1117,6 +1140,7 @@ function SharePanel({
 				return true;
 			}
 			++changes.revision;
+			changes.verified = recipientIds(grants);
 			setPhase((current) => current.kind === "published" && current.share.id === shareId
 				? { ...current, grants, share: { ...current.share, grantCount: grants.people.length }, checkingGrants: false, grantsError: undefined, error: undefined }
 				: current);
@@ -1149,6 +1173,7 @@ function SharePanel({
 			// restored in another window. Only the owner can select it for removal.
 			if (pending) await pending;
 			if (changes !== grantChanges.current) return true;
+			if (changes.verified?.get(removingKey) === grantId) changes.verified.delete(removingKey);
 			const superseded = revision !== changes.revision;
 			if (pending || superseded || shown.checkingGrants) loadGrants(shareId);
 			else ++changes.revision;
@@ -1184,7 +1209,7 @@ function SharePanel({
 	const removePerson = (shown: Extract<Phase, { kind: "published" }>, person: ArtifactPerson) => {
 		if (!person.id) return;
 		recipientInput.current?.focus();
-		void removeGrant(shown, person.id, person.email.toLowerCase());
+		void removeGrant(shown, person.id, person.email.trim().toLowerCase());
 	};
 	const removeTeam = (shown: Extract<Phase, { kind: "published" }>, team: ArtifactTeam) => {
 		if (!team.id) return;
@@ -1391,7 +1416,7 @@ function SharePanel({
 			const link = artifactShareUrl(share);
 			const access: CloudShareAccess = isPrivateShare(share) ? "restricted" : "anyone";
 			const invited = grants ? grants.people.length + grants.teams.length : share.grantCount ?? 0;
-			const checkingRecipients = access === "restricted" && phase.checkingGrants;
+			const checkingRecipients = phase.checkingGrants;
 			const sharedWithWorkspace = Boolean(teamWorkspace && grants?.workspaces.some((workspace) => workspace.orgId === teamWorkspace.id));
 			const audience: ArtifactAudience = access === "restricted" && sharedWithWorkspace ? "workspace" : access;
 			if (phase.unpublishing === "confirm" || phase.unpublishing === "busy") {
@@ -1420,7 +1445,7 @@ function SharePanel({
 			const teams: ArtifactTeam[] = (grants?.teams ?? []).flatMap((grant) => grant.teamId
 				? [{ teamId: grant.teamId, name: grant.name, memberCount: grant.memberCount, id: grant.id }] : []);
 			const stillShared = phase.checkingGrants || phase.grantsError ? [] : [
-				...people.filter((person) => phase.verifyRemoved?.has(person.email.toLowerCase())).map((person) => person.email),
+				...people.filter((person) => phase.verifyRemoved?.has(person.email.trim().toLowerCase())).map((person) => person.email),
 				...teams.filter((team) => phase.verifyRemoved?.has(teamRemovingKey(team))).map((team) => team.name),
 			];
 			return (
@@ -1433,10 +1458,12 @@ function SharePanel({
 							<>
 								<ArtifactRecipientField
 									inputRef={recipientInput}
+									key={share.id}
+									verified={Boolean(grants && !phase.grantsError && !phase.checkingGrants)}
 									onSubmit={(recipients) => invite(phase, recipients)}
 									orgId={org?.id ?? ""}
 									teams={Boolean(teamWorkspace)}
-									unavailable={new Set([...people.map((person) => `email:${person.email.toLowerCase()}`), ...teams.map(teamRemovingKey)])}
+									unavailable={new Set([...people.map((person) => `email:${person.email.trim().toLowerCase()}`), ...teams.map(teamRemovingKey)])}
 								/>
 								{phase.grantsError ? (
 									<div className="-mt-1 flex items-center justify-between gap-2" role="alert" data-share-grants-error="">

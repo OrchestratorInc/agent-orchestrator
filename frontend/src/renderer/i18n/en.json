@@ -4679,6 +4679,8 @@
 	"artifacts.share.people.tooManyBeforePublish": "Add up to {{count}} people before publishing. You can add more once it's published.",
 	"artifacts.share.people.loadFailed": "Couldn't load who this link is shared with.",
 	"artifacts.share.people.pending": "Gets access when you publish",
+	"artifacts.share.people.unsent": "Invitations not sent",
+	"artifacts.share.people.send": "Send invitations",
 	"artifacts.share.people.inviteFailed": "Inviting failed: {{message}}",
 	"artifacts.share.people.stillShared": "{{name}} still has access. Select Remove access again to revoke it.",
 	"artifacts.share.people.removeFailed": "Removing access failed: {{message}}",
