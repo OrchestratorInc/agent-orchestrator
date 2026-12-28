@@ -103,6 +103,13 @@ export function pierreCalmCSS(t: TFunction): string {
 	height: ${CALM_SEPARATOR_HEIGHT_PX}px;
 	font-size: 11px;
 }
+[data-unified] [data-separator="line-info"] [data-separator-wrapper] {
+	padding-inline-end: 0;
+}
+[data-unified] [data-separator="line-info"] [data-separator-content] {
+	border-start-end-radius: 0;
+	border-end-end-radius: 0;
+}
 [data-indicators="bars"] [data-gutter-utility-slot][data-gutter-utility-slot] {
 	left: 6px;
 }
