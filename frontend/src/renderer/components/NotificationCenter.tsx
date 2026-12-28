@@ -418,8 +418,8 @@ export function NotificationRuntime() {
 		{ unreadCount: cloudAll.unreadCount, items: cloudItems },
 	) : 0;
 	const params = useParams({ strict: false }) as ShellRoute;
-	const search = useSearch({ strict: false }) as { host?: string };
-	const route: ShellRoute = { ...params, orchestratorHost: search.host };
+	const orchestratorHost: unknown = useSearch({ strict: false, select: (search) => (search as { host?: unknown }).host });
+	const route: ShellRoute = { ...params, orchestratorHost: typeof orchestratorHost === "string" ? orchestratorHost : undefined };
 	const routeRef = useRef(route);
 	routeRef.current = route;
 	const seenRemoteIds = useRef(new Map<HostId, Set<string>>());
