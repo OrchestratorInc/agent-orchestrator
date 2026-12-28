@@ -102,7 +102,7 @@ func (c *Capturer) DeleteSession(ctx context.Context, id domain.SessionID) error
 // half deleted. Whenever it puts files back, after a failed check, move or
 // database write or after the delete, it never puts one over a file written at
 // its path since; a file it cannot put back stays in pendingDir.
-func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]string) error {
+func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]domain.CountedArtifact) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if sessionartifacts.Dir(c.dataDir, sess.ID) == "" {
@@ -132,7 +132,7 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 	if err != nil {
 		return errors.Join(errors.Errorf("delete artifacts %s: %w", sess.ID, err), putBack(dir, staged, movedEntries))
 	}
-	sums, err := c.forgetEntries(ctx, sess.ID, rows, entries)
+	sums, err := c.forgetEntries(ctx, sess.ID, dir, rows, entries, identities)
 	if err != nil {
 		return errors.Join(err, unclaim(staged, held, claimed), putBack(dir, staged, movedEntries))
 	}
@@ -148,20 +148,22 @@ func (c *Capturer) DeleteFiles(ctx context.Context, sess domain.SessionRecord, i
 // countedEntries returns the entries, files and bundle directories, that hold
 // the counted files ids names and no other of the listed files, with the
 // identity each counted file's artifact row saw, or why it cannot.
-func countedEntries(files []domain.SessionArtifactFile, rows []domain.SessionArtifactRecord, ids map[string]string) ([]string, map[string]domain.FileIdentity, error) {
+func countedEntries(files []domain.SessionArtifactFile, rows []domain.SessionArtifactRecord, ids map[string]domain.CountedArtifact) ([]string, map[string]domain.FileIdentity, error) {
 	entryOf := func(path string) string { return cmp.Or(sessionartifacts.BundleOf(path), path) }
 	entries := make(map[string]bool, len(ids))
 	for path := range ids {
 		entries[entryOf(path)] = true
 	}
+	listed := make(map[string]bool, len(files))
 	for _, file := range files {
+		listed[file.Path] = true
 		if _, counted := ids[file.Path]; !counted && entries[entryOf(file.Path)] {
 			return nil, nil, errors.Errorf("%q was not counted", file.Path)
 		}
 	}
 	identities := make(map[string]domain.FileIdentity, len(ids))
 	for _, row := range rows {
-		if id, counted := ids[row.Path]; counted && id == row.ID && row.File.SameFile(row.File) {
+		if ref, counted := ids[row.Path]; counted && listed[row.Path] && ref.DeleteToken != "" && ref == sessionartifacts.Counted(row) {
 			identities[row.Path] = row.File
 		}
 	}
@@ -254,11 +256,46 @@ func removeClaimed(dir, trash, held string, moved, claimed []string) error {
 // moveTo moves the entry at rel inside from to the same path inside to, never
 // over an entry there.
 func moveTo(from, to, rel string) error {
-	target := filepath.Join(to, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+	path := filepath.FromSlash(rel)
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	source, err := moveParent(from, parent, false)
+	if err != nil {
 		return err
 	}
-	return fspath.RenameNoReplace(filepath.Join(from, filepath.FromSlash(rel)), target)
+	defer func() { _ = source.Close() }()
+	target, err := moveParent(to, parent, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = target.Close() }()
+	return fspath.RenameNoReplaceAt(source, target, name)
+}
+
+func moveParent(dir, parent string, create bool) (*os.File, error) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, errors.Errorf("artifact directory %q changed", dir)
+	}
+	if create {
+		if err := root.MkdirAll(parent, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	folder, err := root.OpenRoot(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = folder.Close() }()
+	return folder.Open(".")
 }
 
 // removeEmptyDirs removes each directory under root, root included, that is
@@ -280,14 +317,15 @@ func removeEmptyDirs(root string) {
 // trash, and returns those it moved. If a move fails, for an entry gone since
 // it was listed too, the moved ones go back.
 func moveEntries(dir, trash string, entries []string) ([]string, error) {
+	if err := os.MkdirAll(filepath.Dir(trash), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(trash, 0o700); err != nil {
+		return nil, err
+	}
 	var moved []string
 	for _, entry := range entries {
-		to := filepath.Join(trash, filepath.FromSlash(entry))
-		err := os.MkdirAll(filepath.Dir(to), 0o700)
-		if err == nil {
-			err = os.Rename(filepath.Join(dir, filepath.FromSlash(entry)), to)
-		}
-		if err != nil {
+		if err := moveTo(dir, trash, entry); err != nil {
 			return nil, errors.Join(err, putBack(dir, trash, moved))
 		}
 		moved = append(moved, entry)
@@ -305,7 +343,7 @@ func putBack(dir, trash string, moved []string) error {
 		if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err := fspath.RenameNoReplace(from, filepath.Join(dir, filepath.FromSlash(entry))); err != nil {
+		if err := moveTo(trash, dir, entry); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -320,9 +358,12 @@ func putBack(dir, trash string, moved []string) error {
 // its versions, in one transaction, and returns the hashes of the deleted
 // versions. rows is the listing from before the entries were moved, so a row
 // registered since stays.
-func (c *Capturer) forgetEntries(ctx context.Context, id domain.SessionID, rows []domain.SessionArtifactRecord, entries []string) ([]string, error) {
+func (c *Capturer) forgetEntries(ctx context.Context, id domain.SessionID, dir string, rows []domain.SessionArtifactRecord, entries []string, files map[string]domain.FileIdentity) ([]string, error) {
 	inEntries := func(path string) bool {
-		return slices.ContainsFunc(entries, func(entry string) bool { return path == entry || strings.HasPrefix(path, entry+"/") })
+		return slices.ContainsFunc(entries, func(entry string) bool {
+			_, regular := files[entry]
+			return path == entry || (!regular && strings.HasPrefix(path, entry+"/"))
+		})
 	}
 	expected := make(map[string]domain.SessionArtifactRecord)
 	for _, row := range rows {
@@ -330,7 +371,11 @@ func (c *Capturer) forgetEntries(ctx context.Context, id domain.SessionID, rows 
 			expected[row.Path] = row
 		}
 	}
-	sums, err := c.store.DeleteSessionArtifactsWithVersions(ctx, id, expected)
+	replaced := func(row domain.SessionArtifactRecord) bool {
+		registration, err := sessionartifacts.Registrable(dir, row.Path)
+		return err == nil && registration.File.SameFile(row.File)
+	}
+	sums, err := c.store.DeleteSessionArtifactsWithVersions(ctx, id, expected, replaced)
 	if err != nil {
 		return nil, err
 	}

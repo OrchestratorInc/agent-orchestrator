@@ -80,6 +80,7 @@ export type ArtifactKind = "html" | "markdown" | "file";
 export type SessionArtifact = {
 	/** The artifact's identity, kept when its file is renamed. */
 	id?: string;
+	deleteToken?: string;
 	kind: ArtifactKind;
 	name: string;
 	path: string;

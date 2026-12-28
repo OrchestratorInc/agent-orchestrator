@@ -105,11 +105,20 @@ func (h *harness) exists(rel string) bool {
 }
 
 // counted maps each path to its artifact ID, as the archive dialog sends them.
-func (h *harness) counted(paths ...string) map[string]string {
+func (h *harness) counted(paths ...string) map[string]domain.CountedArtifact {
 	h.t.Helper()
-	ids := make(map[string]string, len(paths))
-	for _, path := range paths {
-		ids[path] = h.row(path).ID
+	files, err := h.cap.scanAll(h.ctx, h.sess)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	ids := make(map[string]domain.CountedArtifact, len(paths))
+	for _, file := range files {
+		if slices.Contains(paths, file.Path) {
+			ids[file.Path] = domain.CountedArtifact{ID: file.ID, DeleteToken: file.DeleteToken}
+		}
+	}
+	if len(ids) != len(paths) {
+		h.t.Fatalf("listed artifacts %v, want %v", ids, paths)
 	}
 	return ids
 }
@@ -266,11 +275,105 @@ func TestDeleteFilesDeletesNothingWhenACountedFileChanged(t *testing.T) {
 				t.Fatalf("files after a refused delete = %v, want %v", got, before)
 			}
 			for _, rel := range []string{"report.html", "Brand.icon/icon.json"} {
-				if h.row(rel).ID != counted[rel] || len(h.versions(rel)) != 1 {
+				if h.row(rel).ID != counted[rel].ID || len(h.versions(rel)) != 1 {
 					t.Errorf("%s lost its artifact or its version, want both kept", rel)
 				}
 			}
 		})
+	}
+}
+
+func TestDeleteFilesRefusesAnOverwriteWithTheSameArtifactID(t *testing.T) {
+	for _, refresh := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refresh=%t", refresh), func(t *testing.T) {
+			h := newHarness(t)
+			h.needsFileIdentity()
+			h.write("report.md", "counted")
+			h.write("notes.md", "keep")
+			h.tick()
+			h.tick()
+			h.register("report.md")
+			counted := h.counted("report.md")
+			h.rename("notes.md", "report.md")
+			if refresh {
+				h.tick()
+			}
+			if err := h.cap.DeleteFiles(h.ctx, h.sess, counted); err == nil || h.files()["report.md"] != "keep" || len(h.versions("report.md")) == 0 {
+				t.Fatal("overwrite lost its file or history, or delete reported success")
+			}
+		})
+	}
+}
+
+func TestDeleteFilesRefusesRedirectedParent(t *testing.T) {
+	for _, stage := range []string{"before scan", "after scan", "rollback"} {
+		t.Run(stage, func(t *testing.T) {
+			h := newHarness(t)
+			h.needsFileIdentity()
+			const path = "docs/report.md"
+			h.write(path, "counted")
+			h.tick()
+			h.tick()
+			h.register(path)
+			counted := h.counted(path)
+			outside := filepath.Join(t.TempDir(), "outside")
+			redirect := func() {
+				parent := filepath.Join(h.dir, "docs")
+				if err := os.Rename(parent, outside); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, parent); err != nil {
+					t.Skip(err)
+				}
+			}
+			c := h.cap
+			switch stage {
+			case "before scan":
+				redirect()
+			case "after scan":
+				reads := 0
+				c.now = func() time.Time {
+					reads++
+					if reads == 2 {
+						redirect()
+					}
+					return time.Now()
+				}
+			case "rollback":
+				c = New(hookedArtifactDeletes{Store: h.store, before: redirect, err: errDatabaseLocked}, h.dataDir(), nil)
+			}
+			if err := c.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+				t.Error("delete succeeded with a redirected parent")
+			}
+			got := readFiles(t, outside)
+			if stage == "rollback" {
+				if len(got) != 0 || h.pendingFiles()[path] != "counted" {
+					t.Fatal("rollback should leave the file staged and the outside directory untouched")
+				}
+			} else if got["report.md"] != "counted" {
+				t.Fatal("file outside the artifact directory was removed")
+			}
+		})
+	}
+}
+
+func TestDeleteFilesKeepsHistoryUnderAFormerDirectory(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("report/draft.md", "draft")
+	h.tick()
+	h.tick()
+	if err := os.RemoveAll(filepath.Join(h.dir, "report")); err != nil {
+		t.Fatal(err)
+	}
+	h.write("report", "counted")
+	h.tick()
+	h.tick()
+	if err := h.cap.DeleteFiles(h.ctx, h.sess, h.counted("report")); err != nil {
+		t.Fatal(err)
+	}
+	if h.exists("report") || !slices.Equal(h.bodies("report/draft.md"), []string{"draft"}) {
+		t.Fatal("ordinary file delete should keep the former directory's history")
 	}
 }
 
@@ -285,10 +388,10 @@ func TestDeleteFilesDeletesNothingWhenABundleHoldsFilesPastTheListing(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	counted := make(map[string]string)
+	counted := make(map[string]domain.CountedArtifact)
 	for _, row := range rows {
 		if strings.HasPrefix(row.Path, "App.app/") {
-			counted[row.Path] = row.ID
+			counted[row.Path] = sessionartifacts.Counted(row)
 		}
 	}
 	if len(counted) != sessionartifacts.MaxFiles {
@@ -358,7 +461,7 @@ func TestDeleteFilesDeletesNothingWhenAFileIsReplacedDuringTheDelete(t *testing.
 				t.Fatal(err)
 			}
 			if !slices.ContainsFunc(rows, func(row domain.SessionArtifactRecord) bool {
-				return row.ID == counted["a.md"] && len(h.versions(row.Path)) == 1
+				return row.ID == counted["a.md"].ID && len(h.versions(row.Path)) == 1
 			}) {
 				t.Fatal("the counted artifact lost its ID or its version, want both kept")
 			}
@@ -418,7 +521,7 @@ func TestDeleteFilesPutsEverythingBackWhenAMoveFails(t *testing.T) {
 			}
 
 			for rel, id := range counted {
-				if !h.exists(rel) || h.row(rel).ID != id || len(h.versions(rel)) != 1 {
+				if !h.exists(rel) || h.row(rel).ID != id.ID || len(h.versions(rel)) != 1 {
 					t.Errorf("%s, its artifact or its version is gone after a failed delete", rel)
 				}
 			}
@@ -441,14 +544,14 @@ func (s hookedArtifactDeletes) ListSessionArtifacts(ctx context.Context, id doma
 	return s.Store.ListSessionArtifacts(ctx, id)
 }
 
-func (s hookedArtifactDeletes) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord) ([]string, error) {
+func (s hookedArtifactDeletes) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord, replaced func(domain.SessionArtifactRecord) bool) ([]string, error) {
 	if s.before != nil {
 		s.before()
 	}
 	if s.err != nil {
 		return nil, s.err
 	}
-	return s.Store.DeleteSessionArtifactsWithVersions(ctx, id, expected)
+	return s.Store.DeleteSessionArtifactsWithVersions(ctx, id, expected, replaced)
 }
 
 func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
@@ -514,7 +617,7 @@ func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
 			if err := h.cap.DeleteSession(h.ctx, "other-1"); err != nil {
 				t.Fatal(err)
 			}
-			if kept := h.row(app).ID == counted[app] && len(h.versions(app)) == 1; kept != (tc.err != nil) {
+			if kept := h.row(app).ID == counted[app].ID && len(h.versions(app)) == 1; kept != (tc.err != nil) {
 				t.Errorf("counted artifact and its version kept = %v, want %v", kept, tc.err != nil)
 			}
 
@@ -563,6 +666,34 @@ func TestDeleteFilesKeepsARegistrationMadeDuringTheDelete(t *testing.T) {
 	}
 	if !registered || !h.exists(added) || h.row(added).RegisteredAt == nil {
 		t.Errorf("registered during the delete = %v, %s kept = %v with row %+v; want the file and its registration kept", registered, added, h.exists(added), h.row(added))
+	}
+}
+
+func TestDeleteFilesRestoresFilesAfterADelayedRegistration(t *testing.T) {
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write("report.md", "old")
+	stale, err := sessionartifacts.Registrable(h.dir, "report.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.rename("report.md", "old.md")
+	h.write("report.md", "counted")
+	h.write("a.md", "sibling")
+	h.tick()
+	h.tick()
+	counted := h.counted("a.md", "report.md")
+	register := func() {
+		if _, _, err := h.store.AddSessionArtifacts(h.ctx, h.sess.ID, []domain.SessionArtifactRegistration{stale}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := New(hookedArtifactDeletes{Store: h.store, before: register}, h.dataDir(), nil)
+	if err := c.DeleteFiles(h.ctx, h.sess, counted); err == nil {
+		t.Error("delete succeeded after a stale registration")
+	}
+	if h.files()["report.md"] != "counted" || h.files()["a.md"] != "sibling" || len(h.versions("report.md")) != 1 || len(h.versions("a.md")) != 1 {
+		t.Fatal("stale registration lost files or history")
 	}
 }
 

@@ -108,7 +108,7 @@ type SessionService interface {
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
-	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]string) error
+	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) error
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error)
@@ -2685,17 +2685,18 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 	// The session is already archived here, so a failed delete must not fail
 	// the request: the caller would roll back an archive that happened. The
 	// response reports it instead and the files stay on disk.
-	ids := make(map[string]string, len(in.DeleteArtifactFiles))
+	ids := make(map[string]domain.CountedArtifact, len(in.DeleteArtifactFiles))
 	conflictingIDs := false
 	for _, file := range in.DeleteArtifactFiles {
-		if id, seen := ids[file.Path]; seen && id != file.ID {
+		ref := domain.CountedArtifact{ID: file.ID, DeleteToken: file.DeleteToken}
+		if id, seen := ids[file.Path]; seen && id != ref {
 			conflictingIDs = true
 		}
-		ids[file.Path] = file.ID
+		ids[file.Path] = ref
 	}
 	artifactsDeleted := false
 	if conflictingIDs {
-		slog.WarnContext(r.Context(), "skip deleting session artifacts after archive: a file is named with two ids", "session", sessionID(r))
+		slog.WarnContext(r.Context(), "skip deleting session artifacts after archive: a file has conflicting references", "session", sessionID(r))
 	} else if in.DeleteArtifacts || len(ids) > 0 {
 		if err := c.Svc.DeleteArtifacts(r.Context(), sessionID(r), ids); err != nil {
 			slog.WarnContext(r.Context(), "delete session artifacts after archive", "session", sessionID(r), "err", err)
@@ -3872,6 +3873,7 @@ func sessionArtifactFiles(r *http.Request, s domain.Session) []SessionArtifactVi
 	for _, artifact := range s.ArtifactFiles {
 		view := SessionArtifactView{
 			ID:            artifact.ID,
+			DeleteToken:   artifact.DeleteToken,
 			Path:          artifact.Path,
 			Name:          artifact.Name,
 			Kind:          artifact.Kind,

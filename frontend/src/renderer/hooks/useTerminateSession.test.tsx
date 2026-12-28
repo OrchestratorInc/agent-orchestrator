@@ -171,7 +171,7 @@ describe("useTerminateSession", () => {
 				...published,
 				artifactDeleteKeepsOtherFiles: true,
 				artifactFiles: [
-					{ ...published.artifactFiles[0], registered: true },
+					{ ...published.artifactFiles[0], registered: true, deleteToken: "listed" },
 					{ id: "art-2", kind: "markdown", name: "notes.md", path: "notes.md", size: 1, updatedAt: "2026-09-01T00:00:00Z", shareUrl: "https://l/notes" },
 				],
 				deleteArtifacts: true,
@@ -181,7 +181,7 @@ describe("useTerminateSession", () => {
 			expect(aoBridge.cloudShare.unpublish).not.toHaveBeenCalled();
 			expect(pruneArtifact).not.toHaveBeenCalled();
 			await archiveCounted();
-			expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "session-1" } }, body: { deleteArtifactFiles: [{ path: "a.md", id: "art-1" }] } });
+			expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/kill", { params: { path: { sessionId: "session-1" } }, body: { deleteArtifactFiles: [{ path: "a.md", id: "art-1", deleteToken: "listed" }] } });
 			expect(aoBridge.cloudShare.unpublish).toHaveBeenCalledExactlyOnceWith("https://cp.example.com", "share-a.md");
 			expect(pruneSession).not.toHaveBeenCalled();
 			expect(pruneArtifact).toHaveBeenCalledExactlyOnceWith("session-1", "a.md", undefined, "art-1", false);

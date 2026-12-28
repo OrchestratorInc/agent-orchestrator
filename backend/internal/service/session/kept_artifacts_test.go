@@ -50,7 +50,7 @@ func (d dirEmptier) DeleteSession(_ context.Context, id domain.SessionID) error 
 	return nil
 }
 
-func (dirEmptier) DeleteFiles(context.Context, domain.SessionRecord, map[string]string) error {
+func (dirEmptier) DeleteFiles(context.Context, domain.SessionRecord, map[string]domain.CountedArtifact) error {
 	return errors.New("dirEmptier only empties whole directories")
 }
 

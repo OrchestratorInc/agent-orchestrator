@@ -1672,7 +1672,7 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 // production implementation is *artifactversions.Capturer.
 type artifactDeleter interface {
 	DeleteSession(ctx context.Context, id domain.SessionID) error
-	DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]string) error
+	DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]domain.CountedArtifact) error
 }
 
 // artifactTracker lists a session's artifact files from its artifact rows and
@@ -1703,7 +1703,7 @@ func (s *Service) listArtifacts(ctx context.Context, rec domain.SessionRecord, r
 // when one of them changed since.
 // Only the user's archive choice calls this; kill, cleanup and the reaper
 // never delete artifacts.
-func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]string) error {
+func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) error {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
 		return toAPIError(err)

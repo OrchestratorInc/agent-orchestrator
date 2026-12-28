@@ -6540,7 +6540,7 @@ func TestSessionReadsExposeOnlyCurrentTerminatedCleanupFacts(t *testing.T) {
 
 type fakeArtifactDeleter struct {
 	deleted []domain.SessionID
-	files   []map[string]string
+	files   []map[string]domain.CountedArtifact
 	err     error
 }
 
@@ -6549,7 +6549,7 @@ func (f *fakeArtifactDeleter) DeleteSession(_ context.Context, id domain.Session
 	return f.err
 }
 
-func (f *fakeArtifactDeleter) DeleteFiles(_ context.Context, _ domain.SessionRecord, ids map[string]string) error {
+func (f *fakeArtifactDeleter) DeleteFiles(_ context.Context, _ domain.SessionRecord, ids map[string]domain.CountedArtifact) error {
 	f.files = append(f.files, ids)
 	return f.err
 }
@@ -6559,7 +6559,7 @@ func TestDeleteArtifactsWithFilesDeletesOnlyThoseFiles(t *testing.T) {
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true}
 	deleter := &fakeArtifactDeleter{}
 	svc := NewWithDeps(Deps{Store: st, DataDir: t.TempDir(), ArtifactDeleter: deleter})
-	ids := map[string]string{"report.html": "art-1", "Brand.icon/icon.json": "art-2"}
+	ids := map[string]domain.CountedArtifact{"report.html": {ID: "art-1", DeleteToken: "one"}, "Brand.icon/icon.json": {ID: "art-2", DeleteToken: "two"}}
 
 	if err := svc.DeleteArtifacts(context.Background(), "mer-1", ids); err != nil {
 		t.Fatal(err)

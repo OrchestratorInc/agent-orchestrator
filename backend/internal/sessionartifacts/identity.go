@@ -2,6 +2,8 @@ package sessionartifacts
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -267,6 +269,15 @@ func previousPaths(previous []string, from, to string) []string {
 	return out
 }
 
+// Counted returns the archive reference for the file last seen by this row.
+func Counted(row domain.SessionArtifactRecord) domain.CountedArtifact {
+	if !row.File.SameFile(row.File) {
+		return domain.CountedArtifact{ID: row.ID}
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%v", row.ID, row.Path, row.File)))
+	return domain.CountedArtifact{ID: row.ID, DeleteToken: fmt.Sprintf("%x", sum)}
+}
+
 // Apply sets ID, Registered and PreviousPaths on each observed file from rows,
 // the session's artifact rows after its changes. A file inside a registered
 // bundle directory is registered with it.
@@ -283,6 +294,7 @@ func (o Observation) Apply(rows []domain.SessionArtifactRecord) []domain.Session
 	for i := range files {
 		row := byPath[files[i].Path]
 		files[i].ID = row.ID
+		files[i].DeleteToken = Counted(row).DeleteToken
 		files[i].PreviousPaths = row.PreviousPaths
 		files[i].Registered = namedBy(files[i].Path, registered)
 	}

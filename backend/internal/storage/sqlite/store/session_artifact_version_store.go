@@ -118,7 +118,7 @@ func deleteArtifactWithVersions(ctx context.Context, q *gen.Queries, id domain.S
 }
 
 // DeleteSessionArtifactsWithVersions removes only rows that still match the staged files.
-func (s *Store) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord) ([]string, error) {
+func (s *Store) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord, replaced func(domain.SessionArtifactRecord) bool) ([]string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var sums []string
@@ -130,7 +130,14 @@ func (s *Store) DeleteSessionArtifactsWithVersions(ctx context.Context, id domai
 		for _, row := range rows {
 			current := row.SessionArtifact
 			before, ok := expected[current.Path]
-			if !ok || before.ID != current.ID || before.File != sessionArtifactRecord(current).File {
+			if !ok {
+				continue
+			}
+			record := sessionArtifactRecord(current)
+			if before.ID != record.ID || before.File != record.File {
+				if !replaced(record) {
+					return domain.ErrSessionArtifactsChanged
+				}
 				continue
 			}
 			removed, err := deleteArtifactWithVersions(ctx, q, id, current.Path)

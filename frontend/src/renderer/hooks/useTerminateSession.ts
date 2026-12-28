@@ -104,7 +104,7 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 /** Names each counted file by its path and ID, so the daemon deletes nothing when one changed since the dialog. */
 function deleteArtifactsBody(session: WorkspaceSession) {
 	if (!session.artifactDeleteKeepsOtherFiles) return { deleteArtifacts: true };
-	return { deleteArtifactFiles: sessionArchiveDeletedFiles(session).map(({ path, id }) => ({ path, id: id ?? "" })) };
+	return { deleteArtifactFiles: sessionArchiveDeletedFiles(session).map(({ path, id, deleteToken }) => ({ path, id: id ?? "", deleteToken: deleteToken ?? "" })) };
 }
 
 // The merged board recomputes cloud cards from cloudSessionsQueryKey, NOT from
