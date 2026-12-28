@@ -3833,7 +3833,11 @@ export function CloudSessionChatSurface({
 			clientMessageId, kind: "message",
 			...(pendingSwitch && !preview.steer ? { agentSwitch: { pick: pendingSwitch, sourceHarness: session.provider, sourceModel: shownSettings.model } } : {}),
 			...(preview.steer ? { steerInto: workerTurn?.id } : {}),
-			payload: { text: preview.text, attachments, ...(preview.mentions?.length ? { mentions: preview.mentions } : {}) },
+			payload: {
+				...cloudMessageBody(preview.text, { text: preview.text, content: cloudAnnotationContent(preview.excerpts, preview.fileReferences) }),
+				attachments,
+				...(preview.mentions?.length ? { mentions: preview.mentions } : {}),
+			},
 		});
 		return () => settleSend(cloud?.orgId, session.id, clientMessageId);
 	};

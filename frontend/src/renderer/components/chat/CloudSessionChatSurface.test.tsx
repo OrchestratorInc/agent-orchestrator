@@ -16,7 +16,7 @@ import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { reportPlanRefusal, reportUpgradeViewed } from "../../lib/cloud-telemetry";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
-import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import { type ChatDraftExcerptReference, writeChatExcerptReferences, writeChatFileReferences } from "../../lib/chat-drafts";
 import { withCloudSends } from "../../lib/cloud-sent-messages";
 import { sessionUiKey } from "../../lib/hosts";
 import { SENT_OUTSIDE_TRANSCRIPT, type ChatWorkspaceProps } from "./ChatWorkspace";
@@ -434,7 +434,15 @@ describe("CloudSessionChatSurface", () => {
 			expect(cloudMocks.listChatModels).not.toHaveBeenCalled();
 		});
 
-		it.each(["another chat", "another chat and back", "a file tab"])("keeps the original switch bound to a delayed upload after opening %s", async (destination) => {
+		it.each([
+			["another chat", "plain"],
+			["another chat and back", "plain"],
+			["a file tab", "plain"],
+			["another chat and back", "quote"],
+			["a file tab", "quote"],
+			["another chat and back", "reply"],
+			["a file tab", "annotation"],
+		])("keeps the original switch bound to a delayed upload after opening %s (%s)", async (destination, context) => {
 			cloudSetup.baseUrl = "https://cloud.test";
 			cloudSetup.maxAttachmentBytes = 1024 * 1024;
 			const { ChatWorkspace } = await vi.importActual<typeof import("./ChatWorkspace")>("./ChatWorkspace");
@@ -449,6 +457,16 @@ describe("CloudSessionChatSurface", () => {
 			const surface = (id: string, file?: string) => <QueryClientProvider client={client}><TooltipProvider>
 				<CloudSessionChatSurface session={{ ...cloudSession, id }} workspaceActiveTabKey={file} />
 			</TooltipProvider></QueryClientProvider>;
+			const excerpt = {
+				id: context === "reply" ? "bot-reply:assistant:1" : "quote", conversationId: `cloud:${session.id}`,
+				messageId: "source", revision: 1, role: "assistant" as const, text: "use the cache",
+			};
+			if (context === "quote" || context === "reply") writeChatExcerptReferences(session.id, [excerpt]);
+			if (context === "annotation") writeChatFileReferences(session.id, [captureFileReference({
+				path: "cache.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "const ttl = 60;" }],
+			}, session.id)]);
+			const content = context === "annotation" ? [expect.objectContaining({ type: "file_reference", fileReference: expect.objectContaining({ path: "cache.ts" }) })]
+				: [expect.objectContaining({ type: "excerpt", annotationId: excerpt.id, text: excerpt.text })];
 			const view = render(surface(session.id));
 			await waitFor(() => expect(chat().agentSwitch.agents.length).toBeGreaterThan(1));
 			const target = { harness: "claude-code", model: claudeModel, effort: "high" };
@@ -460,15 +478,25 @@ describe("CloudSessionChatSurface", () => {
 			await waitFor(() => expect(stage).toHaveBeenCalledOnce());
 			await userEvent.keyboard("{Enter}");
 			await waitFor(() => expect(chat().sendBlockedReason).toBeTruthy());
+			const preview = [{ status: "running" }, { kind: "message", text: "look", ...(context === "plain" ? {} : { content }) }];
+			expect(chat().snapshot.items).toMatchObject(preview);
+			if (context !== "plain") expect(view.container.querySelectorAll("[data-sent-annotation], [data-bot-reply-quote]")).toHaveLength(1);
 			view.rerender(destination === "a file tab" ? surface(session.id, "file:README.md") : surface("session-2"));
 			if (destination === "another chat and back") view.rerender(surface(session.id));
+			if (destination !== "another chat") {
+				expect(chat().agentSwitch.pending).toEqual(target);
+				expect(chat().snapshot.items).toMatchObject(preview);
+			}
 			expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
 			await act(async () => upload.resolve({ id: "switch-upload", fileName: file.name, contentType: file.type, size: file.size }));
 			await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledOnce());
 			expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
 				{ targetMode: "chat", policy: "drain", targetHarness: target.harness, model: claudeModel, reasoningEffort: "high" });
 			expect(cloudMocks.sendSessionMessage).toHaveBeenCalledExactlyOnceWith("org-1", session.id,
-				{ text: "look", attachmentIds: ["switch-upload"], model: claudeModel, reasoningEffort: "high", expectedAgentSwitch: { harness: target.harness, transitionId: transition.id } },
+				{
+					...(context === "plain" ? { text: "look" } : { text: expect.stringContaining(context === "annotation" ? "const ttl = 60;" : excerpt.text), displayText: "look", content }),
+					attachmentIds: ["switch-upload"], model: claudeModel, reasoningEffort: "high", expectedAgentSwitch: { harness: target.harness, transitionId: transition.id },
+				},
 				{ idempotencyKey: expect.any(String) });
 		});
 

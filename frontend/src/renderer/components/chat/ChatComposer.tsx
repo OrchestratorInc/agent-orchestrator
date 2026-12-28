@@ -3263,9 +3263,12 @@ export const ChatComposer = memo(function ChatComposer({
 		if (pendingArtifactReads.current.size > 0 && (await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
 		if (fileAttachments.hasPendingWork()) {
 			const files = [...fileAttachments.attachments, ...fileAttachments.pendingAttachments];
-			if (onPrepareSend && draftScope && !recoveringDelivery && !savingQueuedEdit && contextReferences.length === 0) {
+			if (onPrepareSend && draftScope && !recoveringDelivery && !savingQueuedEdit && (contextReferences.length === 0 || pendingCloudSwitch)) {
 				const id = crypto.randomUUID();
-				const drop = onPrepareSend(id, { text: body, files, mentions: sendMentions, steer: Boolean(forceSteer) });
+				const drop = onPrepareSend(id, {
+					text: body, files, mentions: sendMentions, steer: Boolean(forceSteer),
+					excerpts: chatReferences, fileReferences,
+				});
 				if (drop) {
 					preparedSend.current = { id, drop };
 					setPreparingSend(true);

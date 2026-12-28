@@ -4,7 +4,7 @@ import type { PendingAgentSwitch } from "../components/chat/AgentSwitchPicker";
 import type { CloudCpClientEvent } from "./cloud-cp";
 import { CHAT_EVENTS_CACHE_MS } from "./cloud-chat-history";
 import type { CloudAttachment } from "./cloud-attachments";
-import type { ComposerMention } from "./cloud-mentions";
+import type { ChatComposerDelivery } from "./chat-drafts";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
 
 export interface CloudSentMessage {
@@ -138,10 +138,9 @@ export function withCloudSends(events: CloudCpClientEvent[], sends: readonly Clo
 
 export type CloudSteerOutcomes = ReadonlyMap<string, { state: "pending" | "steered" } | { state: "failed"; reason?: string }>;
 
-export interface PreparedSend {
+export interface PreparedSend extends Pick<ChatComposerDelivery, "mentions" | "excerpts" | "fileReferences"> {
 	text: string;
 	files: { id: string; name: string; mimeType: string; bytes?: number; file?: Blob; data?: string }[];
-	mentions?: ComposerMention[];
 	steer: boolean;
 }
 
