@@ -43111,7 +43111,6 @@ components:
           - agy
           - opencode
           - grok
-          - perplexity
           type: string
         secret:
           type: string
@@ -43133,7 +43132,6 @@ components:
           - agy
           - opencode
           - grok
-          - perplexity
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'

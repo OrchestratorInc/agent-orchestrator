@@ -141,7 +141,7 @@ itself, as it does whenever it runs.
   with `kind`, `percent_used`, `percent_left` and `resets_at`, optional
   `instant` and `higher_modes` objects of the same shape, and `included_error`.
 - Only paid Consumer Pro includes weekly usage. For other plans `included` is
-  `null`, shown as a plan without usage limits.
+  `null`, shown as a plan without a weekly limit.
 - A failed read, an unknown shape or a window past its reset is an error, never
   a number. Earlier numbers stay with the time they were read.
 - Exit status 3 is signed out, 4 an expired sign-in, 6 no CLI access, and 2 or 8
@@ -161,8 +161,9 @@ itself, as it does whenever it runs.
   restrictions are refused.
 - A restored terminal session keeps the model it started with.
 - Perplexity reports credits, not tokens, so AO shows no token usage.
-- Plan limits cover the included usage only. AO shows no credit balance: the CLI
-  has reported 0 for accounts that still had promotional credits
+- Plan limits cover the included weekly usage only. Credits are the separate
+  Usage line in Settings, in the CLI's own words. Limits leave them out because
+  the CLI's JSON has reported 0 for accounts that still had promotional credits
   (perplexityai/perplexity#7).
 - A command that changed folder more than once before it started is not found by
   Kill. macOS uses `kern.procargs2` for the lookup, which was not tested live.

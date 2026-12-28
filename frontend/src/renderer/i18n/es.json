@@ -5953,7 +5953,7 @@
 	"usage.limits.resetCredits": "Créditos de reinicio: {{value}}",
 	"usage.limits.checked": "Comprobado {{value}}",
 	"usage.limits.noWindows": "Aún no se ha informado de ninguna ventana de límite.",
-	"usage.limits.noPlanLimits": "{{agent}} no informa de límites de uso para este plan.",
+	"usage.limits.noPlanLimits": "{{agent}} no informa de un límite semanal para este plan.",
 	"usage.limits.signedOut": "Sesión cerrada",
 	"usage.limits.staleFrom": "Datos de {{value}}",
 	"usage.limits.thisComputer": "Sesión de este equipo",

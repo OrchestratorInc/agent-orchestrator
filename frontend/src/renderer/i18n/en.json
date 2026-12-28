@@ -5844,7 +5844,7 @@
 	"usage.limits.resetCredits": "Reset credits: {{value}}",
 	"usage.limits.checked": "Checked {{value}}",
 	"usage.limits.noWindows": "No limit windows reported yet.",
-	"usage.limits.noPlanLimits": "{{agent}} reports no usage limits for this plan.",
+	"usage.limits.noPlanLimits": "{{agent}} reports no weekly limit for this plan.",
 	"usage.limits.signedOut": "Signed out",
 	"usage.limits.staleFrom": "Showing numbers from {{value}}",
 	"usage.limits.thisComputer": "This computer's login",

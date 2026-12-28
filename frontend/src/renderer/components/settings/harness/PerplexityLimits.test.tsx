@@ -14,10 +14,10 @@ const signedIn: AgentAccount = {
 	limits: { fetchedAt: "2026-12-26T12:00:00Z", windows: [{ id: "included-weekly", label: "Weekly", usedPercent: 40, resetsAt: "2999-01-01T00:00:00Z", durationMinutes: 10080 }] },
 };
 
-function show(account: AgentAccount, authStatus: "authorized" | "unauthorized" = "authorized") {
+function show(account: AgentAccount, authStatus: "authorized" | "unauthorized" = "authorized", loginEmail = "person@example.com") {
 	GET.mockResolvedValue({ data: { accounts: [account] } });
 	render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-		<TooltipProvider><PerplexityLimits authStatus={authStatus} /></TooltipProvider>
+		<TooltipProvider><PerplexityLimits authStatus={authStatus} loginEmail={loginEmail} signingIn={false} /></TooltipProvider>
 	</QueryClientProvider>);
 }
 
@@ -34,24 +34,32 @@ describe("PerplexityLimits", () => {
 
 	it("dates the earlier numbers it keeps after the sign-in expired", async () => {
 		show({ ...signedIn, problem: "exit status 4", problemKind: "sign_in_expired" }, "unauthorized");
-		expect(await screen.findByText(/Perplexity's sign-in expired/)).toBeInTheDocument();
+		expect(await screen.findByText(/The Perplexity sign-in has expired/)).toBeInTheDocument();
 		expect(screen.getByText(/Showing numbers from/)).toBeInTheDocument();
 	});
 
 	it("says so when the plan has no limits", async () => {
 		show({ ...signedIn, plan: "max", limits: { fetchedAt: "2026-12-26T12:00:00Z", windows: [], noPlanLimits: true } });
-		expect(await screen.findByText("Perplexity reports no usage limits for this plan.")).toBeInTheDocument();
+		expect(await screen.findByText("Perplexity reports no weekly limit for this plan.")).toBeInTheDocument();
 	});
 
 	it("does not read a failed request as an account without limits", async () => {
 		GET.mockResolvedValue({ error: { message: "down" } });
 		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<TooltipProvider><PerplexityLimits authStatus="authorized" /></TooltipProvider>
+			<TooltipProvider><PerplexityLimits authStatus="authorized" signingIn={false} /></TooltipProvider>
 		</QueryClientProvider>);
 		expect(await screen.findByText("Couldn't refresh limits")).toBeInTheDocument();
 	});
 
-	it("reads again once when the sign-in and the cached limits disagree", async () => {
+	it("never shows the previous login's numbers after another login signs in", async () => {
+		show(signedIn, "authorized", "other@example.com");
+		expect(await screen.findByText("Checking usage limits…")).toBeInTheDocument();
+		expect(screen.queryByText("40% used")).toBeNull();
+		await waitFor(() => expect(GET).toHaveBeenCalledTimes(2));
+		expect(GET.mock.calls[1][1]).toMatchObject({ params: { query: { refresh: true } } });
+	});
+
+	it("reads again when the sign-in and the cached limits disagree", async () => {
 		show({ ...signedIn, signedIn: false, loggedIn: false, limits: undefined });
 		await screen.findByText("Signed out");
 		await waitFor(() => expect(GET).toHaveBeenCalledTimes(2));

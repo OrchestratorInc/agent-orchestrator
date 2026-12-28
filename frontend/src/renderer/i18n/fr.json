@@ -5953,7 +5953,7 @@
 	"usage.limits.resetCredits": "Crédits de réinitialisation : {{value}}",
 	"usage.limits.checked": "Vérifié {{value}}",
 	"usage.limits.noWindows": "Aucune fenêtre de limite signalée pour l’instant.",
-	"usage.limits.noPlanLimits": "{{agent}} n'indique aucune limite d'utilisation pour cette offre.",
+	"usage.limits.noPlanLimits": "{{agent}} n'indique aucune limite hebdomadaire pour cette offre.",
 	"usage.limits.signedOut": "Déconnecté",
 	"usage.limits.staleFrom": "Dernières valeurs : {{value}}",
 	"usage.limits.thisComputer": "Connexion de cet ordinateur",

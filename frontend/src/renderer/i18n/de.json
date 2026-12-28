@@ -5783,7 +5783,7 @@
 	"usage.limits.resetCredits": "Reset-Guthaben: {{value}}",
 	"usage.limits.checked": "Geprüft {{value}}",
 	"usage.limits.noWindows": "Noch keine Limitfenster gemeldet.",
-	"usage.limits.noPlanLimits": "{{agent}} meldet für diesen Tarif keine Nutzungslimits.",
+	"usage.limits.noPlanLimits": "{{agent}} meldet für diesen Tarif kein Wochenlimit.",
 	"usage.limits.signedOut": "Abgemeldet",
 	"usage.limits.staleFrom": "Stand: {{value}}",
 	"usage.limits.thisComputer": "Anmeldung dieses Computers",

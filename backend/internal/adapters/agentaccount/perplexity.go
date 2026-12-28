@@ -22,6 +22,7 @@ var perplexityNow = time.Now
 
 const (
 	perplexityCommandTimeout = 20 * time.Second
+	perplexityReadTimeout    = 30 * time.Second
 	perplexityWaitDelay      = time.Second
 	perplexityWeekMinutes    = 7 * 24 * 60
 	perplexityDisableEnv     = "PERPLEXITY_CLI_DISABLE"
@@ -94,6 +95,8 @@ func (p *Perplexity) Limits(ctx context.Context, home string) (domain.AgentAccou
 
 // ReadAccount reads the login and, when signed in, its plan limits.
 func (p *Perplexity) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
+	ctx, cancel := context.WithTimeout(ctx, perplexityReadTimeout)
+	defer cancel()
 	bin, err := p.binary(ctx, home)
 	if err != nil {
 		return ports.AgentAccountProbe{IdentityErr: err}
@@ -114,7 +117,18 @@ func (p *Perplexity) ReadAccount(ctx context.Context, home string) ports.AgentAc
 	case err != nil:
 		return ports.AgentAccountProbe{Identity: identity, LimitsErr: err}
 	}
-	return ports.AgentAccountProbe{Identity: identity, Limits: &limits}
+	// The usage answer names no account, so a sign-in changed in between shows only here.
+	current, err := perplexityIdentity(ctx, bin)
+	if err != nil {
+		return ports.AgentAccountProbe{IdentityErr: err}
+	}
+	if !current.SignedIn {
+		return ports.AgentAccountProbe{}
+	}
+	if !strings.EqualFold(current.Email, identity.Email) || current.OrgID != identity.OrgID {
+		return ports.AgentAccountProbe{Identity: current, LimitsErr: ports.ErrAgentAccountChanged}
+	}
+	return ports.AgentAccountProbe{Identity: current, Limits: &limits}
 }
 
 func (p *Perplexity) binary(ctx context.Context, home string) (string, error) {

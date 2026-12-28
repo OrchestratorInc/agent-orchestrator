@@ -5783,7 +5783,7 @@
 	"usage.limits.resetCredits": "초기화 크레딧: {{value}}",
 	"usage.limits.checked": "확인: {{value}}",
 	"usage.limits.noWindows": "아직 보고된 한도 기간이 없습니다.",
-	"usage.limits.noPlanLimits": "{{agent}}에서 이 요금제에 대해 보고한 사용 한도가 없습니다.",
+	"usage.limits.noPlanLimits": "{{agent}}에서 이 요금제에 대해 보고한 주간 한도가 없습니다.",
 	"usage.limits.signedOut": "로그아웃됨",
 	"usage.limits.staleFrom": "{{value}} 기준 수치",
 	"usage.limits.thisComputer": "이 컴퓨터의 로그인",

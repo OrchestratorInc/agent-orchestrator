@@ -143,3 +143,22 @@ func TestPerplexityReadAccount(t *testing.T) {
 		})
 	}
 }
+
+func TestPerplexityRejectsUsageOfAnotherLogin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in CLI is a shell script")
+	}
+	dir := t.TempDir()
+	bin, switched := filepath.Join(dir, "perplexity"), filepath.Join(dir, "switched")
+	script := "#!/bin/sh\n" +
+		`if [ "$1" = computer ]; then : > "` + switched + `"; echo '{"included":{"kind":"weekly","percent_used":40}}'; exit; fi` + "\n" +
+		`if [ -e "` + switched + `" ]; then echo '{"signed_in":true,"email":"other@example.com"}'; else echo '` + perplexityAccountJSON + "'; fi\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	provider := &Perplexity{Binary: func(context.Context) (string, error) { return bin, nil }}
+	probe := provider.ReadAccount(t.Context(), "")
+	if probe.Limits != nil || !errors.Is(probe.LimitsErr, ports.ErrAgentAccountChanged) || probe.Identity.Email != "other@example.com" {
+		t.Fatalf("usage kept across a login change: %+v", probe)
+	}
+}

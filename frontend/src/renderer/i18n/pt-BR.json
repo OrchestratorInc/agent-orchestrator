@@ -5953,7 +5953,7 @@
 	"usage.limits.resetCredits": "Créditos de redefinição: {{value}}",
 	"usage.limits.checked": "Verificado {{value}}",
 	"usage.limits.noWindows": "Nenhuma janela de limite informada ainda.",
-	"usage.limits.noPlanLimits": "{{agent}} não informa limites de uso para este plano.",
+	"usage.limits.noPlanLimits": "{{agent}} não informa um limite semanal para este plano.",
 	"usage.limits.signedOut": "Desconectado",
 	"usage.limits.staleFrom": "Última leitura: {{value}}",
 	"usage.limits.thisComputer": "Login deste computador",

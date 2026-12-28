@@ -5723,7 +5723,7 @@
 	"usage.limits.resetCredits": "Sıfırlama kredileri: {{value}}",
 	"usage.limits.checked": "{{value}} kontrol edildi",
 	"usage.limits.noWindows": "Henüz limit aralığı bildirilmedi.",
-	"usage.limits.noPlanLimits": "{{agent}} bu plan için kullanım limiti bildirmiyor.",
+	"usage.limits.noPlanLimits": "{{agent}} bu plan için haftalık limit bildirmiyor.",
 	"usage.limits.signedOut": "Oturum kapalı",
 	"usage.limits.staleFrom": "{{value}} tarihindeki veriler gösteriliyor",
 	"usage.limits.thisComputer": "Bu bilgisayardaki hesap",

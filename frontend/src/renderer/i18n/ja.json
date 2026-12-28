@@ -5783,7 +5783,7 @@
 	"usage.limits.resetCredits": "リセットクレジット: {{value}}",
 	"usage.limits.checked": "確認: {{value}}",
 	"usage.limits.noWindows": "上限の期間はまだ報告されていません。",
-	"usage.limits.noPlanLimits": "{{agent}} はこのプランの使用上限を報告していません。",
+	"usage.limits.noPlanLimits": "{{agent}} はこのプランの週間上限を報告していません。",
 	"usage.limits.signedOut": "サインアウト済み",
 	"usage.limits.staleFrom": "{{value}}の数値を表示中",
 	"usage.limits.thisComputer": "このコンピューターのログイン",

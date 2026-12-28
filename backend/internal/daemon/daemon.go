@@ -2804,7 +2804,9 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 			return opencode.ResolveBinaryForMajor(ctx, 2)
 		}},
 		&agentaccount.Grok{Binary: grokagent.New().ResolveBinary},
-		&agentaccount.Perplexity{Binary: perplexityagent.New().ResolveBinary},
+		&agentaccount.Perplexity{Binary: func(ctx context.Context) (string, error) {
+			return perplexityagent.New().ResolveBinary(ctx)
+		}},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.
