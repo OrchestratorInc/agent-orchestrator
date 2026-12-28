@@ -103,6 +103,7 @@ type APIDeps struct {
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
+	SideArtifacts controllers.SideArtifactOwner
 	BotMentions   controllers.BotMentioner
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
@@ -314,6 +315,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
+			SideChats:                deps.SideArtifacts,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
 			Snapshots:                artifactSnapshots(cfg.DataDir),
 			ShareLinks:               deps.ShareLinks,
