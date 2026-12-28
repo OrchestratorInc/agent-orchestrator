@@ -512,7 +512,7 @@ describe("NewOrchestratorOnboarding", () => {
 		boxes();
 		await toReposOn("Box B");
 		act(() => publishSavedRemoteHosts([{ hostId: "box-b", label: "Box B", status: "offline" }]));
-		expect(screen.getByRole("alert")).toHaveTextContent("Host is offline. Check its address and password.");
+		expect(screen.getByRole("alert")).toHaveTextContent("Can't reach this host. Check that it is on and that its address is right.");
 		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
 	});
