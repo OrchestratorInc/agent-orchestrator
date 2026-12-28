@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,6 +96,10 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	if req.BuildRef == "" {
 		r.mu.Unlock()
 		return Status{}, errors.New("build reference is required")
+	}
+	if err := validateBuildRef(req.BuildRef); err != nil {
+		r.mu.Unlock()
+		return Status{}, err
 	}
 
 	if req.BuildURL != "" {
@@ -184,6 +189,11 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		return nil
 	}
 
+	parsedURL, err := validateAndParseBuildURL(req.BuildURL)
+	if err != nil {
+		return err
+	}
+
 	var buildDir string
 	switch pp := p.(type) {
 	case *AndroidPlatform:
@@ -199,7 +209,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, req.BuildURL, nil)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 	if err != nil {
 		return fmt.Errorf("invalid build URL: %w", err)
 	}
@@ -222,7 +232,7 @@ func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartR
 		ext = ""
 	}
 
-	dest := filepath.Join(buildDir, req.BuildRef+ext)
+	dest := filepath.Join(buildDir, filepath.Base(req.BuildRef)+ext)
 	tmp := dest + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
@@ -269,6 +279,30 @@ func verifyDigest(path, expected string) error {
 	return nil
 }
 
+func validateBuildRef(ref string) error {
+	if strings.ContainsAny(ref, "/\\") || strings.Contains(ref, "..") {
+		return errors.New("buildRef must not contain path separators or '..'")
+	}
+	if filepath.Base(ref) != ref {
+		return errors.New("buildRef must be a plain filename without directory components")
+	}
+	return nil
+}
+
+func validateAndParseBuildURL(rawURL string) (*url.URL, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid build URL: %w", err)
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return nil, fmt.Errorf("build URL scheme must be https or http, got %q", u.Scheme)
+	}
+	if u.Host == "" {
+		return nil, errors.New("build URL must have a host")
+	}
+	return u, nil
+}
+
 func redactURL(u string) string {
 	if i := strings.Index(u, "?"); i >= 0 {
 		return u[:i] + "?<redacted>"
@@ -294,7 +328,7 @@ func (a *AndroidPlatform) Available(ctx context.Context) error {
 }
 
 func (a *AndroidPlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
-	path := filepath.Join(a.BuildDir, buildRef+".apk")
+	path := filepath.Join(a.BuildDir, filepath.Base(buildRef)+".apk")
 	if a.run != nil {
 		return path, nil
 	}
@@ -360,7 +394,7 @@ func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
 }
 
 func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
-	path := filepath.Join(i.BuildDir, buildRef+".xctest")
+	path := filepath.Join(i.BuildDir, filepath.Base(buildRef)+".xctest")
 	if i.run != nil {
 		return path, nil
 	}

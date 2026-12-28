@@ -711,3 +711,43 @@ func TestBuildURLRedactedInErrors(t *testing.T) {
 		t.Fatalf("error should contain redacted URL, got: %s", err.Error())
 	}
 }
+
+func TestBuildRefPathTraversalRejected(t *testing.T) {
+	r := NewRunner(&fakePlatform{}, nil)
+	for _, ref := range []string{"../etc/passwd", "foo/bar", "..\\windows", "build/../secret"} {
+		_, err := r.StartTest(context.Background(), StartRequest{
+			RequestID: "req-traversal",
+			Platform:  "android",
+			DeviceID:  "serial-X",
+			BuildRef:  ref,
+			TestPlan:  "com.test/runner",
+		})
+		if err == nil {
+			t.Fatalf("expected error for buildRef %q", ref)
+		}
+		if !strings.Contains(err.Error(), "path separator") && !strings.Contains(err.Error(), "directory component") {
+			t.Fatalf("buildRef %q: error = %q, want path validation error", ref, err.Error())
+		}
+	}
+}
+
+func TestBuildURLSchemeRejected(t *testing.T) {
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "req-bad-scheme",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "build-1",
+		BuildURL:  "file:///etc/passwd",
+		TestPlan:  "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error for file:// URL scheme")
+	}
+	if !strings.Contains(err.Error(), "scheme") {
+		t.Fatalf("error = %q, want scheme validation error", err.Error())
+	}
+}

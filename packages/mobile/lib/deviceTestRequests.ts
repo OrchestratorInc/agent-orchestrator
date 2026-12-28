@@ -9,6 +9,7 @@ export type DeviceTestRequest = {
   hostId: string;
   platform: "ios" | "android";
   buildRef: string;
+  buildDigest?: string;
   testPlan: string;
   dataCapture: string;
   deviceId?: string;

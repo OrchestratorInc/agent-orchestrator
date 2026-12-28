@@ -168,6 +168,7 @@ export default function DeviceTestRequestsScreen() {
 						<SettingsSection key={req.id} title={`${req.platform.toUpperCase()} \u2014 ${req.status}`}>
 							<SettingsValueRow icon="experimental" label="Test plan" value={req.testPlan} wraps />
 							{req.buildRef ? <SettingsValueRow icon="github" label="Build" value={req.buildRef} /> : null}
+							{req.buildDigest ? <SettingsValueRow icon="checkmark" label="Digest" value={req.buildDigest} wraps /> : null}
 							{req.dataCapture ? <SettingsValueRow icon="fileSize" label="Captures" value={req.dataCapture} wraps /> : null}
 							<SettingsValueRow icon="organization" label="Session" value={req.sessionId.slice(0, 8)} />
 							{req.expiresAt ? <SettingsValueRow icon="waiting" label="Expires" value={new Date(req.expiresAt).toLocaleTimeString()} /> : null}

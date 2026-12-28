@@ -16,6 +16,7 @@ type deviceTestRequestDTO struct {
 	HostID      string          `json:"hostId"`
 	Platform    string          `json:"platform"`
 	BuildRef    string          `json:"buildRef"`
+	BuildDigest string          `json:"buildDigest,omitempty"`
 	TestPlan    string          `json:"testPlan"`
 	DataCapture string          `json:"dataCapture"`
 	DeviceID    string          `json:"deviceId,omitempty"`
@@ -43,7 +44,7 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 		Args: noArgs,
 	}
 
-	var hostID, platform, buildRef, testPlan, dataCapture string
+	var hostID, platform, buildRef, buildDigest, testPlan, dataCapture string
 	create := &cobra.Command{
 		Use:   "create",
 		Short: "Create a new device test request on a linked host",
@@ -60,6 +61,9 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 			}
 			if buildRef != "" {
 				body["buildRef"] = buildRef
+			}
+			if buildDigest != "" {
+				body["buildDigest"] = buildDigest
 			}
 			if dataCapture != "" {
 				body["dataCapture"] = dataCapture
@@ -80,6 +84,7 @@ func newDeviceTestRequestCommand(ctx *commandContext, jsonOutput *bool) *cobra.C
 	create.Flags().StringVar(&hostID, "host", "", "host ID or label of the linked Mac (required)")
 	create.Flags().StringVar(&platform, "platform", "", "ios or android (required)")
 	create.Flags().StringVar(&buildRef, "build-ref", "", "pinned build artifact or PR revision")
+	create.Flags().StringVar(&buildDigest, "build-digest", "", "sha256:<hex> digest of the trusted build artifact")
 	create.Flags().StringVar(&testPlan, "test-plan", "", "description of the proposed test (required)")
 	create.Flags().StringVar(&dataCapture, "data-capture", "", "what data the test captures")
 	_ = create.MarkFlagRequired("host")
