@@ -41,7 +41,7 @@
 在本地启动一个 worker，查看它的首次改动。你需要 Git 2.25 或更高版本。请选择一个本地克隆，确保 worker 的基准分支（通常是远程仓库的默认分支）中已有 `README.md`。仅存在于本地的提交可能不会出现在 worker 的 worktree 中。
 
 1. **[下载桌面应用](https://orchestrator.inc/download/)**，选择适用于 macOS、Windows 或 Linux 的版本，安装后打开 Orchestrator。应用会启动本地守护进程，无需使用 `ao` 命令行工具。
-2. **连接编程智能体。** 在初始设置的 **Harnesses** 或 **Settings → Agents** 中安装并登录[支持的智能体](#支持的智能体)，例如 Claude Code 或 Codex。对于 GitHub 项目，请安装 [GitHub CLI](https://cli.github.com/)，然后运行 `gh auth login` 登录。
+2. **连接编程智能体。** 在初始设置的 **Harnesses** 或 **Settings → Agents** 中安装并登录[支持的智能体](#支持的智能体)，例如 Claude Code 或 Codex。
 3. **添加仓库。** 使用初始设置完成后弹出的对话框，或点击 **Projects** 或 **Orchestrators** 旁的 **+**。如果看到 **On this computer**，请选择它。
 
    - **New project** — 选择 **Open a local folder**（**打开本地仓库**），然后选中克隆到本地的仓库。若有提示，点击 **Create and start**。
@@ -54,6 +54,8 @@
    > 如果 REPOS.md 列出了仓库目录，请在该目录中工作。在 README.md 开头附近添加一句话，说明这个项目的用途。只修改这个文件。不要提交、推送或创建拉取请求。
 
 5. **查看差异。** 在 worker 会话中打开 **Files → Changes → Uncommitted**，选择仓库中的 `README.md`。确认只新增了一句话，并且原来的工作目录没有变化。
+
+**访问 GitHub（可选）** 如需让智能体在 GitHub 上阅读议题或创建拉取请求，请安装 [GitHub CLI](https://cli.github.com/)，然后运行 `gh auth login` 登录。
 
 直接下载链接见[安装](#安装)。如需将任务推进到拉取请求评审阶段，请参阅[完整的快速开始指南](https://docs.orchestrator.inc/quickstart/)。
 

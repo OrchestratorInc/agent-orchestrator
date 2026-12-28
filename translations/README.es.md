@@ -41,7 +41,7 @@ Un agente de programación puede encargarse de una tarea. Ejecutar varios implic
 Inicia un worker local y revisa su primer diff. Necesitas Git 2.25 o posterior. Elige un clon local en el que la rama base del worker (normalmente la rama predeterminada del remoto) ya contenga `README.md`. Los commits que solo existen en tu equipo pueden faltar en el worktree del worker.
 
 1. **[Descarga la aplicación de escritorio](https://orchestrator.inc/download/)** para macOS, Windows o Linux, instálala y abre Orchestrator. La aplicación inicia el daemon local, así que no necesitas usar la CLI `ao`.
-2. **Conecta un agente de programación.** Instala un [agente compatible](#agentes-compatibles) como Claude Code o Codex e inicia sesión en él desde **Harnesses** durante la configuración o en **Settings → Agents**. Para proyectos de GitHub, instala la [CLI de GitHub](https://cli.github.com/) e inicia sesión con `gh auth login`.
+2. **Conecta un agente de programación.** Instala un [agente compatible](#agentes-compatibles) como Claude Code o Codex e inicia sesión en él desde **Harnesses** durante la configuración o en **Settings → Agents**.
 3. **Añade tu repositorio.** Usa el cuadro de diálogo que se abre tras la configuración o haz clic en **+** junto a **Projects** u **Orchestrators**. Elige **On this computer** si aparece la opción.
 
    - **New project** — Elige **Open a local folder** (**Abrir repositorio local**) y selecciona tu clon. Si se te solicita, haz clic en **Create and start**.
@@ -54,6 +54,8 @@ Inicia un worker local y revisa su primer diff. Necesitas Git 2.25 o posterior. 
    > Si REPOS.md indica una carpeta para el repositorio, trabaja dentro de ella. Añade al principio de README.md una frase que explique qué hace el proyecto. Modifica solo ese archivo. No hagas commit ni push ni abras un pull request.
 
 5. **Revisa el diff.** En la sesión del worker, abre **Files → Changes → Uncommitted** y selecciona el archivo `README.md` de tu repositorio. El diff debería mostrar una frase nueva. Tu copia de trabajo original debería seguir intacta.
+
+**Acceso opcional a GitHub.** Para que tu agente pueda leer issues o abrir pull requests en GitHub, instala la [CLI de GitHub](https://cli.github.com/) e inicia sesión con `gh auth login`.
 
 Consulta [Instalación](#instalación) para acceder a las descargas directas o sigue la [guía de inicio rápido completa](https://docs.orchestrator.inc/quickstart/) para llevar una tarea hasta la revisión del pull request.
 

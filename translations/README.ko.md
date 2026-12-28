@@ -41,7 +41,7 @@
 로컬 워커 하나를 실행하고 첫 번째 변경 사항을 확인해 보세요. Git 2.25 이상이 필요합니다. 워커의 기준 브랜치(일반적으로 원격 저장소의 기본 브랜치)에 이미 `README.md`가 있는 로컬 복제본을 선택하세요. 로컬에만 있는 커밋은 워커의 worktree에 반영되지 않을 수 있습니다.
 
 1. **[데스크톱 앱을 다운로드하세요.](https://orchestrator.inc/download/)** macOS, Windows 또는 Linux용 앱을 설치하고 Orchestrator를 여세요. 앱이 로컬 데몬을 시작하므로 `ao` CLI를 사용할 필요가 없습니다.
-2. **코딩 에이전트를 연결하세요.** 초기 설정의 **Harnesses** 또는 **Settings → Agents**에서 Claude Code나 Codex 같은 [지원 에이전트](#지원-에이전트)를 설치하고 로그인하세요. GitHub 프로젝트라면 [GitHub CLI](https://cli.github.com/)를 설치하고 `gh auth login`으로 로그인하세요.
+2. **코딩 에이전트를 연결하세요.** 초기 설정의 **Harnesses** 또는 **Settings → Agents**에서 Claude Code나 Codex 같은 [지원 에이전트](#지원-에이전트)를 설치하고 로그인하세요.
 3. **저장소를 추가하세요.** 초기 설정 후 열리는 대화 상자를 사용하거나 **Projects** 또는 **Orchestrators** 옆의 **+** 버튼을 클릭하세요. **On this computer**가 보이면 선택하세요.
 
    - **New project** — **Open a local folder**(**로컬 저장소 열기**)를 선택하고 로컬 복제본을 지정하세요. 메시지가 표시되면 **Create and start**를 클릭하세요.
@@ -54,6 +54,8 @@
    > REPOS.md에 저장소 폴더가 나와 있으면 그 안에서 작업하세요. README.md 앞부분에 이 프로젝트가 하는 일을 설명하는 문장 하나를 추가하세요. 이 파일만 수정하세요. 커밋하거나 푸시하거나 풀 리퀘스트를 열지 마세요.
 
 5. **변경 사항을 확인하세요.** 워커 세션에서 **Files → Changes → Uncommitted**를 열고 저장소의 `README.md`를 선택하세요. 문장 하나만 추가되었고 원래 체크아웃한 작업 폴더에는 변경 사항이 없는지 확인하세요.
+
+**GitHub 액세스(선택 사항)** 에이전트가 GitHub에서 이슈를 읽거나 풀 리퀘스트를 열 수 있도록 하려면 [GitHub CLI](https://cli.github.com/)를 설치하고 `gh auth login`으로 로그인하세요.
 
 직접 다운로드 링크는 [설치](#설치)를 참고하세요. 작업을 풀 리퀘스트 리뷰까지 진행하려면 [전체 빠른 시작 가이드](https://docs.orchestrator.inc/quickstart/)를 따라 하세요.
 

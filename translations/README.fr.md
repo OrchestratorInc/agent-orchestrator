@@ -41,7 +41,7 @@ Un agent de développement peut prendre en charge une tâche. En faire tourner p
 Lancez un worker local et vérifiez son premier diff. Il vous faut Git 2.25 ou une version ultérieure. Choisissez un clone local où la branche de base du worker (généralement la branche par défaut du dépôt distant) contient déjà `README.md`. Les commits uniquement locaux peuvent être absents du worktree du worker.
 
 1. **[Téléchargez l'application de bureau](https://orchestrator.inc/download/)** pour macOS, Windows ou Linux, installez-la et ouvrez Orchestrator. L'application démarre le daemon local. Vous n'avez pas besoin de la CLI `ao`.
-2. **Connectez un agent de développement.** Installez un [agent pris en charge](#agents-pris-en-charge) comme Claude Code ou Codex et connectez-vous à votre compte dans **Harnesses** lors de la configuration ou dans **Settings → Agents**. Pour les projets GitHub, installez la [CLI GitHub](https://cli.github.com/) et connectez-vous avec `gh auth login`.
+2. **Connectez un agent de développement.** Installez un [agent pris en charge](#agents-pris-en-charge) comme Claude Code ou Codex et connectez-vous à votre compte dans **Harnesses** lors de la configuration ou dans **Settings → Agents**.
 3. **Ajoutez votre dépôt.** Utilisez la boîte de dialogue qui s'ouvre après la configuration ou cliquez sur **+** à côté de **Projects** ou de **Orchestrators**. Choisissez **On this computer** si cette option est proposée.
 
    - **New project** — Choisissez **Open a local folder** (**Ouvrir un dépôt local**) et sélectionnez votre clone. Cliquez sur **Create and start** si l'application vous le demande.
@@ -54,6 +54,8 @@ Lancez un worker local et vérifiez son premier diff. Il vous faut Git 2.25 ou u
    > Si REPOS.md indique un dossier pour le dépôt, travaille dans ce dossier. Ajoute au début de README.md une phrase qui explique ce que fait le projet. Ne modifie que ce fichier. Ne fais ni commit ni push et n'ouvre pas de pull request.
 
 5. **Vérifiez le diff.** Dans la session du worker, ouvrez **Files → Changes → Uncommitted** et sélectionnez le fichier `README.md` de votre dépôt. Le diff devrait montrer une nouvelle phrase. Votre copie de travail d'origine devrait rester intacte.
+
+**Accès facultatif à GitHub.** Pour que votre agent puisse lire des issues ou ouvrir des pull requests sur GitHub, installez la [CLI GitHub](https://cli.github.com/) et connectez-vous avec `gh auth login`.
 
 Consultez la section [Installation](#installation) pour les téléchargements directs ou suivez le [guide de démarrage rapide complet](https://docs.orchestrator.inc/quickstart/) pour mener une tâche jusqu'à la revue de la pull request.
 
