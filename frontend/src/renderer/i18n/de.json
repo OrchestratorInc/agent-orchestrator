@@ -2882,6 +2882,7 @@
 	"artifacts.media.saveVideoFailed": "Video konnte nicht gespeichert werden",
 	"artifacts.media.tryAgain": "Der Link wurde erneuert. Versuche es noch einmal.",
 	"artifacts.notText": "Diese Datei ist kein Text und kann nicht kopiert werden.",
+	"artifacts.versionTooLargeToCopy": "Diese Version ist zu groß zum Kopieren.",
 	"artifacts.delete": "Artefakt löschen",
 	"artifacts.deleteTitle": "Artefakt löschen?",
 	"artifacts.deleteDescription": "Dadurch wird {{name}} endgültig aus dem Artefaktordner dieser Sitzung gelöscht.",

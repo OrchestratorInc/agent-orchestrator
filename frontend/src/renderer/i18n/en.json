@@ -3478,6 +3478,7 @@
 	"artifacts.media.saveVideoFailed": "Couldn’t save video",
 	"artifacts.media.tryAgain": "The link was renewed. Try again.",
 	"artifacts.notText": "This file isn't text, so it can't be copied.",
+	"artifacts.versionTooLargeToCopy": "This version is too large to copy.",
 	"artifacts.delete": "Delete artifact",
 	"artifacts.deleteTitle": "Delete artifact?",
 	"artifacts.deleteDescription": "This permanently deletes {{name}} from this session's artifacts folder.",

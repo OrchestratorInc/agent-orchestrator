@@ -80,22 +80,27 @@ export function useSyncArtifactVersions({ cloud, hostId, path, sessionId }: { cl
 	});
 }
 
+type ArtifactVersionTarget = { cloud?: CloudArtifactVersions; hostId?: string; path: string; sessionId: string };
+
 /** One version's text content. A saved version never changes, so it is cached for good. */
-export function useArtifactVersion({ cloud, hostId, path, sessionId, version }: { cloud?: CloudArtifactVersions; hostId?: string; path: string; sessionId: string; version: number | null }) {
-	return useQuery({
-		enabled: version !== null,
+export function artifactVersionQueryOptions({ cloud, hostId, path, sessionId, version }: ArtifactVersionTarget & { version: number }) {
+	return {
 		queryKey: [...versionsKey(sessionId, path, hostId), version] as const,
 		queryFn: async (): Promise<ArtifactVersion> => {
-			if (cloud) return cloud.client.getSessionArtifactVersion(cloud.orgId, sessionId, path, version!);
+			if (cloud) return cloud.client.getSessionArtifactVersion(cloud.orgId, sessionId, path, version);
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/artifact-versions/{version}", {
-				params: { path: { sessionId, version: version! }, query: { path } },
+				params: { path: { sessionId, version }, query: { path } },
 			});
 			if (error) throw apiErrorException(error, "Unable to load this version");
 			if (!data) throw new Error("Unable to load this version");
 			return data;
 		},
 		staleTime: Infinity,
-	});
+	};
+}
+
+export function useArtifactVersion({ version, ...target }: ArtifactVersionTarget & { version: number | null }) {
+	return useQuery({ ...artifactVersionQueryOptions({ ...target, version: version ?? 0 }), enabled: version !== null });
 }
 
 /** Rewrites the file with an earlier version; the restore becomes the newest version. */

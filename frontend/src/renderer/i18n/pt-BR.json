@@ -2946,6 +2946,7 @@
 	"artifacts.media.saveVideoFailed": "Não foi possível salvar o vídeo",
 	"artifacts.media.tryAgain": "O link foi renovado. Tente novamente.",
 	"artifacts.notText": "Este arquivo não é texto, então não pode ser copiado.",
+	"artifacts.versionTooLargeToCopy": "Esta versão é grande demais para ser copiada.",
 	"artifacts.delete": "Excluir artefato",
 	"artifacts.deleteTitle": "Excluir artefato?",
 	"artifacts.deleteDescription": "Isso exclui {{name}} permanentemente da pasta de artefatos desta sessão.",

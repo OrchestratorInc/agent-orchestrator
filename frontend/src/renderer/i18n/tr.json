@@ -3400,6 +3400,7 @@
 	"artifacts.media.saveVideoFailed": "Video kaydedilemedi",
 	"artifacts.media.tryAgain": "Bağlantı yenilendi. Tekrar deneyin.",
 	"artifacts.notText": "Bu dosya metin biçiminde olmadığı için kopyalanamaz.",
+	"artifacts.versionTooLargeToCopy": "Bu sürüm kopyalanamayacak kadar büyük.",
 	"artifacts.delete": "Çıktıyı sil",
 	"artifacts.deleteTitle": "Çıktı silinsin mi?",
 	"artifacts.deleteDescription": "{{name}}, bu oturumun çıktı klasöründen kalıcı olarak silinir.",
