@@ -33042,6 +33042,9 @@ components:
           - string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         mode:
           enum:
           - tui
@@ -41458,6 +41461,9 @@ components:
           type: string
         fastMode:
           type: boolean
+        folder:
+          maxLength: 80
+          type: string
         harness:
           enum:
           - claude-code
