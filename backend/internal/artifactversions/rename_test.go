@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -181,6 +182,27 @@ func TestMissingSharedFilesAreConfirmedOnDisk(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(missing, want) {
 		t.Fatalf("missing = %v, want %v", missing, want)
+	}
+}
+
+func TestMissingSharedFilesStopsAtAnUnreadableFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("folder permissions do not stop this user")
+	}
+	h := newHarness(t)
+	h.write("report.html", "one")
+	h.write("private/notes.md", "x")
+	h.tick()
+	key := sessionartifacts.ArtifactRecordKey("https://cp.test", string(h.sess.ID), h.row("report.html").ID)
+	h.rename("report.html", "private/report.html")
+	private := filepath.Join(h.dir, "private")
+	if err := os.Chmod(private, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(private, 0o700) })
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.store, DataDir: h.cap.dataDir, ArtifactTracker: h.cap})
+	if missing, err := svc.MissingSharedFiles(h.ctx, h.sess.ID, []string{key}); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("missing = %v, %v; want a permission error", missing, err)
 	}
 }
 

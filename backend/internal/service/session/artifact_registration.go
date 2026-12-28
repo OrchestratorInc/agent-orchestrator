@@ -155,6 +155,12 @@ func (s *Service) MissingSharedFiles(ctx context.Context, id domain.SessionID, k
 			missing = append(missing, key)
 		}
 	}
+	if len(missing) > 0 {
+		// A file moved into a folder the scan could not read looks gone.
+		if err := sessionartifacts.CheckReadable(ctx, dir); err != nil {
+			return nil, errors.Errorf("check artifact folders of %s: %w", id, err)
+		}
+	}
 	slices.Sort(missing)
 	return missing, nil
 }
