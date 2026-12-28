@@ -5871,8 +5871,8 @@ export interface paths {
         get?: never;
         /** @description Sets what the account's own Cloud sessions may do on this machine
          *     (`ao spawn --host`). `off`, the default, refuses them. `start` lets
-         *     them start sessions that the machine keeps in a sandbox. `full` lets
-         *     them start normal sessions, with no sandbox. Send exactly one of
+         *     each one work there once the machine's owner allows it. `full` lets
+         *     them work there without asking. Send exactly one of
          *     `level` and the older `on`, where true means `start` and false means
          *     `off`. Only the account that lists the machine changes it; service
          *     keys cannot.
@@ -6100,7 +6100,7 @@ export interface components {
             cloudAccess?: components["schemas"]["RemoteHostCloudAccess"];
         };
         /**
-         * @description What the account's own Cloud sessions may do on a machine (`ao spawn --host`): `off` nothing, `start` start sessions that the machine keeps in a sandbox, `full` start normal sessions.
+         * @description What the account's own Cloud sessions may do on a machine (`ao spawn --host`): `off` nothing, `start` work there once the machine's owner allows that Cloud session, `full` work there without asking.
          * @enum {string}
          */
         RemoteHostCloudAccess: "off" | "start" | "full";
@@ -8808,6 +8808,11 @@ export interface components {
             cancelRequested: boolean;
             /** @description Provider-native conversation identity to resume when present. */
             agentSessionId?: string;
+            /** @description The project's current repositories, on an Orchestrator V2 orchestrator's turn that carries the note that its identity changed, sent only to a worker that reports the workspace.project-repositories capability. That worker checks out each one its workspace lacks beside its main checkout. Absent on any other turn. */
+            projectRepositories?: {
+                /** @description Repository URLs, the main repository first; empty when the project has none. */
+                urls: string[];
+            };
         };
         WorkerClaimTurnResponse: {
             turn: components["schemas"]["WorkerTurn"] | null;

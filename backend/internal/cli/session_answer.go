@@ -135,7 +135,7 @@ func (c *commandContext) pendingRequests(cmd *cobra.Command, id string) ([]pendi
 		return pending, nil //nolint:nilerr // Its own requests are the answer.
 	}
 	for _, subagent := range subagents.Sessions {
-		if subagentState(subagent) != "needs_input" {
+		if subagent.StartedByUser || subagentState(subagent) != "needs_input" {
 			continue
 		}
 		asked, err := c.pendingRequests(cmd, subagent.ID)
