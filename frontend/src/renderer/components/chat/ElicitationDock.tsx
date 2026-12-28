@@ -35,10 +35,13 @@ export function ElicitationDock({
 	activity,
 	harness,
 	hostId,
+	cloud,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	hostId?: string;
+	/** A Cloud session's question, which cannot be answered from 1Password. */
+	cloud?: boolean;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
 	onResolve?: (
@@ -79,7 +82,7 @@ export function ElicitationDock({
 			className="elicitation-dock outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
 			{secretRequest(activity) ? (
-				<SecretRequestForm activity={activity} hostId={hostId} submitting={submitting} disabled={submitting || unavailable} onResolve={resolve} />
+				<SecretRequestForm activity={activity} hostId={hostId} cloud={cloud} submitting={submitting} disabled={submitting || unavailable} onResolve={resolve} />
 			) : activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (

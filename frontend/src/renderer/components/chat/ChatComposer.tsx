@@ -592,6 +592,7 @@ export const ChatComposer = memo(function ChatComposer({
 	assetBaseUrl,
 	remoteHost = false,
 	secretHostId,
+	onSaveSecret,
 	cloud = false,
 	assetSessionId,
 	acceptedClientMessageIds,
@@ -843,6 +844,8 @@ export const ChatComposer = memo(function ChatComposer({
 	remoteHost?: boolean;
 	/** The computer /secret saves its private file on. Without it /secret is not offered. */
 	secretHostId?: string;
+	/** Saves a /secret value for a Cloud session, in place of secretHostId. */
+	onSaveSecret?: (value: string) => Promise<string>;
 	/** The session runs in Cloud, so this computer's daemon has never heard of it. */
 	cloud?: boolean;
 	/** Daemon wire session ID when draft storage uses a host-scoped identity. */
@@ -4347,6 +4350,7 @@ export const ChatComposer = memo(function ChatComposer({
 				{secretHostId && secretDraft !== undefined ? (
 					<AddSecretDialog
 						hostId={secretHostId}
+						onSaveValue={onSaveSecret}
 						initialValue={secretDraft}
 						takenNames={mentionedSecretNames(textRef.current)}
 						onAdd={(name, wire) => {

@@ -62,6 +62,8 @@ export const AUTOMATION_CALLS_FEATURE = "automations.call";
 export const SERVICE_KEYS_FEATURE = "service-keys";
 /** The control plane keeps write-only secrets for Cloud sessions (AO_CLOUD_SECRETS). */
 export const SECRETS_FEATURE = "secrets";
+/** The control plane takes a secret a person adds to a message (createSessionSecretFile). */
+export const SECRET_FILES_FEATURE = "secret-files";
 /**
  * Offering feature of a control plane that takes createSession's nameFromPrompt
  * and titles such a session from its prompt once it starts. Only then may a

@@ -551,6 +551,8 @@ export interface ChatWorkspaceProps {
 	remoteHostId?: string;
 	/** Offers /secret, which saves a private file on this chat's computer. */
 	secretsEnabled?: boolean;
+	/** Saves a /secret value for a Cloud session, instead of on this chat's computer. */
+	onSaveSecret?: (value: string) => Promise<string>;
 	sessionLinkSourceKind?: "cloud";
 	/** Session-level actions owned above the conversation surface. */
 	headerActions?: ReactNode;
@@ -1076,6 +1078,7 @@ function ChatWorkspaceContent({
 	assetSessionId,
 	remoteHostId,
 	secretsEnabled = false,
+	onSaveSecret,
 	sessionLinkSourceKind,
 	headerActions,
 	sessionTabAction,
@@ -2659,9 +2662,9 @@ function ChatWorkspaceContent({
 	const composerElicitation = useMemo(
 		() =>
 			stablePendingUserInput && !questionInChat ? (
-				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} hostId={activeRemoteHostId} onResolve={onResolveInput} />
+				<ElicitationDock key={stablePendingUserInput.id} activity={stablePendingUserInput} harness={snapshot.harness} hostId={activeRemoteHostId} cloud={Boolean(session?.cloud)} onResolve={onResolveInput} />
 			) : undefined,
-		[activeRemoteHostId, onResolveInput, snapshot.harness, stablePendingUserInput, questionInChat],
+		[activeRemoteHostId, onResolveInput, session?.cloud, snapshot.harness, stablePendingUserInput, questionInChat],
 	);
 	const workingPastQuestion =
 		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
@@ -3517,7 +3520,8 @@ function ChatWorkspaceContent({
 										assetBaseUrl={assetBaseUrl}
 										assetSessionId={assetSessionId ?? snapshot.sessionId}
 										remoteHost={Boolean(activeRemoteHostId)}
-										secretHostId={secretsEnabled && !newWorkDisabled ? activeRemoteHostId ?? LOCAL_HOST : undefined}
+										secretHostId={(secretsEnabled || onSaveSecret) && !newWorkDisabled ? activeRemoteHostId ?? LOCAL_HOST : undefined}
+										onSaveSecret={onSaveSecret}
 										cloud={Boolean(session?.cloud)}
 										acceptedClientMessageIds={acceptedClientMessageIds}
 										parkUnsentSends={parkUnsentSends}

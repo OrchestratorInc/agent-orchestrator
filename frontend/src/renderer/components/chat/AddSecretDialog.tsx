@@ -17,8 +17,10 @@ import { secretMention } from "./composerSuggest";
 const NAME_PLACEHOLDER = "API_KEY";
 const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
-export function AddSecretDialog({ hostId, initialValue, takenNames, onAdd, onClose }: {
+export function AddSecretDialog({ hostId, onSaveValue, initialValue, takenNames, onAdd, onClose }: {
 	hostId: string;
+	/** Saves the value for a Cloud session, which cannot read 1Password, instead of on the host. */
+	onSaveValue?: (value: string) => Promise<string>;
 	initialValue: string;
 	takenNames: string[];
 	onAdd: (name: string, mention: string) => void;
@@ -26,7 +28,7 @@ export function AddSecretDialog({ hostId, initialValue, takenNames, onAdd, onClo
 }) {
 	const { t } = useTranslation();
 	const id = useId();
-	const accounts = useSecretSources(hostId);
+	const accounts = useSecretSources(hostId, !onSaveValue);
 	const [accountId, setAccountId] = useState("");
 	const [reference, setReference] = useState("");
 	const [value, setValue] = useState(initialValue);
@@ -41,7 +43,9 @@ export function AddSecretDialog({ hostId, initialValue, takenNames, onAdd, onClo
 		setBusy(true);
 		setError("");
 		try {
-			const path = await saveSecretFile(accountId ? { reference: { accountId, reference: reference.trim() } } : { value: value.trim() }, hostId);
+			const path = onSaveValue
+				? await onSaveValue(value.trim())
+				: await saveSecretFile(accountId ? { reference: { accountId, reference: reference.trim() } } : { value: value.trim() }, hostId);
 			onAdd(trimmed, secretMention(trimmed, path));
 			onClose();
 		} catch (reason) {
