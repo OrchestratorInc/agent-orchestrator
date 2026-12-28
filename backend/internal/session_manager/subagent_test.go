@@ -76,6 +76,40 @@ func TestSubagentWorksInItsParentsFolderAndNeverOwnsIt(t *testing.T) {
 	}
 }
 
+func TestChatOpenedInATabStartsEmptyInTheParentsFolder(t *testing.T) {
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(t, launcher)
+	deferred := deferredBackground(m)
+	ws := m.workspace.(*fakeWorkspace)
+	parent := subagentParent(t, st, ports.PermissionModeAuto)
+	cfg := subagentConfig(parent.ID)
+	cfg.Prompt = ""
+	if _, _, _, err := m.Spawn(context.Background(), cfg); !errors.Is(err, ErrSubagentInvalid) {
+		t.Fatalf("a subagent an agent starts without a task: err = %v", err)
+	}
+	cfg.SenderSessionID = ""
+	rec, _, _, err := m.Spawn(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	for _, work := range *deferred {
+		work()
+	}
+	got := st.sessions[rec.ID]
+	if !got.IsTabChat() || got.ProvisionState != domain.SessionProvisionReady || got.Metadata.WorkspacePath != "" || len(launcher.queued) != 0 {
+		t.Fatalf("tab chat = %+v queued = %v", got, launcher.queued)
+	}
+	if len(launcher.started) != 1 || launcher.started[0].WorkspacePath != parent.Metadata.WorkspacePath {
+		t.Fatalf("started = %+v, want one chat in %s", launcher.started, parent.Metadata.WorkspacePath)
+	}
+	if _, err := m.Kill(context.Background(), rec.ID); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	if ws.destroyed != 0 || st.sessions[parent.ID].IsTerminated {
+		t.Fatal("closing the tab touched the session it was opened in")
+	}
+}
+
 func TestIsolatedSubagentGetsAWorktreeAtItsParentsCommit(t *testing.T) {
 	launcher := &recordingLauncher{}
 	m, st, _ := newChatManager(t, launcher)

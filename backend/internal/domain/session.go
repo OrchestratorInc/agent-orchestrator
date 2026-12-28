@@ -490,7 +490,8 @@ type SessionRecord struct {
 	// ParentSessionID is the session that started this one.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
-	// schedule. Orchestrator V2 saves its reports without delivering them.
+	// schedule. Orchestrator V2 saves its reports without delivering them. On a subagent it marks a tab
+	// chat (IsTabChat).
 	StartedByUser bool `json:"-"`
 	// CloudOrigin is the Cloud session that started this one on this computer.
 	CloudOrigin *CloudOrigin `json:"cloudOrigin,omitempty"`
@@ -727,7 +728,7 @@ func (s SessionRecord) EligibleForChatHibernation() bool {
 		strings.TrimSpace(s.Metadata.ProviderConversationID) != ""
 }
 
-// LiveSubagent is an unarchived subagent's parent and state.
+// LiveSubagent is an unarchived subagent's parent and state. Tab chats are not listed.
 type LiveSubagent struct {
 	ID              SessionID
 	ParentSessionID SessionID
@@ -776,6 +777,12 @@ func (s SessionRecord) IsStandalone() bool { return s.ProjectID == "" }
 // own WorkspacePath stays empty, so no cleanup can reach that folder.
 func (s SessionRecord) BorrowsWorkspace() bool {
 	return s.Kind == KindSubagent && s.Metadata.WorkspacePath == ""
+}
+
+// IsTabChat reports a chat the user opened in a tab beside its parent. It is
+// theirs: it never reports to its parent or shows in the parent's status.
+func (s SessionRecord) IsTabChat() bool {
+	return s.Kind == KindSubagent && s.StartedByUser
 }
 
 // RuntimeReleased reports that AO ended the current terminal launch on purpose

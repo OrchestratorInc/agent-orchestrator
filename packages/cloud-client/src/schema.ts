@@ -8647,6 +8647,11 @@ export interface components {
             cancelRequested: boolean;
             /** @description Provider-native conversation identity to resume when present. */
             agentSessionId?: string;
+            /** @description The project's current repositories, on an Orchestrator V2 orchestrator's turn that carries the note that its identity changed, sent only to a worker that reports the workspace.project-repositories capability. That worker checks out each one its workspace lacks beside its main checkout. Absent on any other turn. */
+            projectRepositories?: {
+                /** @description Repository URLs, the main repository first; empty when the project has none. */
+                urls: string[];
+            };
         };
         WorkerClaimTurnResponse: {
             turn: components["schemas"]["WorkerTurn"] | null;

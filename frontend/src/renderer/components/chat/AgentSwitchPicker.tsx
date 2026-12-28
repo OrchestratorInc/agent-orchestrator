@@ -13,12 +13,12 @@ import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } 
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
+import { useChatUnavailableAgents } from "../../hooks/useChatUnavailableAgents";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
 import { agentLabel, otherOpenCode } from "../../lib/agent-options";
 import { unknownAgentReadiness, withOneOpenCode, type AgentInfo } from "../../lib/agent-select-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
-import { clientForSessionHost } from "../../lib/host-clients";
 import { normalizeModelSearch } from "../../lib/model-search";
 import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
 import {
@@ -338,18 +338,7 @@ export function AgentModelPicker({
 	const chatTargets = useMemo(() => chatSwitchTargets(hostSettings?.chatHarnesses), [hostSettings?.chatHarnesses]);
 	// An agent can be ready in a terminal and still miss the adapter its chat
 	// needs (Pi's pi-acp). The daemon checks that without starting anything.
-	const chatUnavailable = useQuery({
-		queryKey: ["chat-unavailable-agents", hostId ?? "", chatTargets.join(",")],
-		queryFn: async () => {
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/chat/unavailable", {
-				params: { query: { agents: chatTargets.join(",") } },
-			});
-			if (error) throw error;
-			return new Set(data.agents.map((entry) => entry.agent));
-		},
-		enabled: !terminal,
-		staleTime: 60_000,
-	}).data;
+	const chatUnavailable = useChatUnavailableAgents(chatTargets, hostId, !terminal);
 	// Every agent with why it cannot be used, if it cannot, in one fixed order, so picking one never
 	// moves it (on /new a pick changes the running agent at once). Unknown readiness stays usable,
 	// since the daemon checks the target first. The running agent is never marked, and leads the

@@ -246,7 +246,7 @@ type hibernateOptions struct {
 // enabled reports whether this stop applies. A finished subagent's process
 // stops whatever the hibernation setting.
 func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
-	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || o.endpointRefresh || rec.Kind == domain.KindSubagent {
+	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || o.endpointRefresh || (rec.Kind == domain.KindSubagent && !rec.IsTabChat()) {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
