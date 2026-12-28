@@ -257,6 +257,7 @@ function convertTag(name: string, tag: string): string | null {
 export function expandComponents(markdown: string, currentPage = ""): string {
   const lines = markdown.split("\n");
   const out: string[] = [];
+  const paragraphs = new Set<number>();
   let fence: Fence | undefined;
   let inCards = false;
   let wrapperDepth = 0;
@@ -361,9 +362,14 @@ export function expandComponents(markdown: string, currentPage = ""): string {
     else if (trimmed === "</Cards>") inCards = false;
     // Blank lines between cards would split the list into separate paragraphs.
     else if (inCards && trimmed === "") continue;
-    else out.push(markdownLinks(line, currentPage));
+    // A code span can wrap, so the lines of a paragraph are kept together.
+    else if (trimmed && paragraphs.has(out.length - 1)) out[out.length - 1] += `\n${line}`;
+    else {
+      paragraphs.add(out.length);
+      out.push(line);
+    }
   }
-  return out.join("\n");
+  return out.map((text, index) => (paragraphs.has(index) ? markdownLinks(text, currentPage) : text)).join("\n");
 }
 
 /**
@@ -371,7 +377,7 @@ export function expandComponents(markdown: string, currentPage = ""): string {
  * serializer's `&#x2A;` escapes, which break bold text. Code spans stay as written.
  */
 function markdownLinks(text: string, currentPage: string): string {
-  return text.replace(/(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)|\]\(([/#][^)\s]*)\)|&#x2A;/g, (match, _ticks, href?: string) => {
+  return text.replace(/\\.|(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)|\]\(([/#][^)\s]*)\)|&#x2A;/g, (match, _ticks, href?: string) => {
     if (match === "&#x2A;") return "*";
     return href ? `](${docsHref(href, currentPage)})` : match;
   });

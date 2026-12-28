@@ -294,6 +294,11 @@ describe("expandComponents", () => {
     );
   });
 
+  it("tells code spans from escaped backticks and follows them across lines", () => {
+    expect(expandComponents("Press \\` then [CLI](/cli) then \\`.")).toBe("Press \\` then [CLI](https://docs.orchestrator.inc/cli.md) then \\`.");
+    expect(expandComponents("See `one\n[a](#a) &#x2A;` and\n[b](/cli).")).toBe("See `one\n[a](#a) &#x2A;` and\n[b](https://docs.orchestrator.inc/cli.md).");
+  });
+
   it("restores bold text the serializer escaped", () => {
     expect(expandComponents("Open the &#x2A;*⋮** menu, then **Stop turn*&#x2A; now.")).toBe("Open the **⋮** menu, then **Stop turn** now.");
   });
