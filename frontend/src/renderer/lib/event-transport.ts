@@ -172,7 +172,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			const pendingRows = new Set<string>();
 			const rowReads = new Map<string, { dirty: boolean }>();
 			let rowTimer: ReturnType<typeof setTimeout> | undefined;
-			let workspaceRevision = 0;
+			let workspaceGeneration = 0;
+			let successfulLists = 0;
 			let listFallbackPending = false;
 			let summariesPending = false;
 			let idOnlyWorkspaceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -867,19 +868,24 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const read = { dirty: false };
 				rowReads.set(id, read);
 				const base = getApiBaseUrl();
-				const revision = workspaceRevision;
-				const current = () => !disposed && base === getApiBaseUrl() && revision === workspaceRevision;
+				const generation = workspaceGeneration;
+				let listsAtStart = successfulLists;
+				const current = () => !disposed && base === getApiBaseUrl() && generation === workspaceGeneration;
 				try {
 					const list = queryClient.getQueryCache().find({ queryKey: workspaceQueryKey });
 					if (list?.state.fetchStatus === "fetching") await list.promise;
 					if (!current()) return;
 					read.dirty = false;
+					listsAtStart = successfulLists;
 					const previous = cachedRow(id);
 					const { session, readStartedAt } = await readLocalSession(id);
-					if (!current() || cachedRow(id) !== previous) return;
+					// Only a successful list covers this event. A failed poll must
+					// leave its error intact and take the throttled retry path.
+					if (list?.state.fetchStatus === "fetching") await list.promise;
+					if (!current() || listsAtStart !== successfulLists || cachedRow(id) !== previous) return;
 					if (session?.id !== id || !patchWorkspaceSession(queryClient, session, readStartedAt)) queueIdOnlyWorkspaceRefresh(true);
 				} catch {
-					if (current()) queueIdOnlyWorkspaceRefresh(true);
+					if (current() && listsAtStart === successfulLists) queueIdOnlyWorkspaceRefresh(true);
 				} finally {
 					rowReads.delete(id);
 					if (read.dirty && !disposed) void refreshRow(id);
@@ -890,7 +896,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				rowTimer ??= setTimeout(() => {
 					rowTimer = undefined;
 					if (workspaceInvalidationPending) return;
-					const needsList = pendingRows.size > SESSION_ROW_LIMIT || !queryClient.getQueryData(workspaceQueryKey);
+					const distinct = new Set([...rowReads.keys(), ...pendingRows]);
+					const needsList = distinct.size > SESSION_ROW_LIMIT || !queryClient.getQueryData(workspaceQueryKey);
 					if (!needsList) {
 						for (const sessionId of pendingRows) void refreshRow(sessionId);
 					}
@@ -1105,8 +1112,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					return;
 				}
 				if (cacheEvent.query.queryHash !== workspaceQueryHash) return;
-				if (cacheEvent.type === "removed" || (cacheEvent.type === "updated" && cacheEvent.action.type === "fetch")) workspaceRevision++;
+				if (cacheEvent.type === "removed") workspaceGeneration++;
 				if (cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
+				if (!cacheEvent.action.manual) successfulLists++;
 				const previous = listed;
 				listed = listedWorkspaceIds(cacheEvent.query.state.data);
 				if (!previous || !listed) return;
@@ -1347,6 +1355,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const key = statusKey(status);
 				const changed = key !== lastDaemonStatusKey;
 				lastDaemonStatusKey = key;
+				if (changed) workspaceGeneration++;
 				// An echo also reopens a stream the browser closed without an error, which
 				// scheduled no retry (one that did keeps its backoff). Without this, that
 				// stream stayed closed until the daemon's status changed.
