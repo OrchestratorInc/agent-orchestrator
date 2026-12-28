@@ -2,6 +2,11 @@ package devicetest
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -435,10 +440,10 @@ func TestParseXCResultPassedWithSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.Passed {
-		t.Fatal("expected passed (skipped are not failures)")
+	if r.Passed {
+		t.Fatal("skipped tests in a constrained run must not pass")
 	}
-	if r.Summary != "all 8 tests passed (2 skipped)" {
+	if r.Summary != "8 tests, 0 failed, 2 skipped" {
 		t.Fatalf("summary = %q", r.Summary)
 	}
 }
@@ -469,5 +474,138 @@ func TestParseXCResultMultipleActions(t *testing.T) {
 	}
 	if r.Summary != "8 tests, 1 failed, 0 skipped" {
 		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestParseXCResultAllSkipped(t *testing.T) {
+	data := []byte(`{
+		"actions": [{
+			"actionResult": {
+				"status": "succeeded",
+				"metrics": {"testsCount": 4, "testsFailedCount": 0, "testsSkippedCount": 4}
+			}
+		}]
+	}`)
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("all tests skipped must not produce PASS")
+	}
+	if r.Summary != "all 4 tests were skipped" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+	if r.Metrics["skipped"] != "4" {
+		t.Fatalf("metrics = %v", r.Metrics)
+	}
+}
+
+func TestParseXCResultUnrelatedPassRequestedSkipped(t *testing.T) {
+	data := []byte(`{
+		"actions": [{
+			"actionResult": {
+				"status": "succeeded",
+				"metrics": {"testsCount": 3, "testsFailedCount": 0, "testsSkippedCount": 1}
+			}
+		}]
+	}`)
+	r, err := ParseXCResult(data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed {
+		t.Fatal("skipped tests in a constrained run must not produce PASS even when others pass")
+	}
+	if r.Summary != "3 tests, 0 failed, 1 skipped" {
+		t.Fatalf("summary = %q", r.Summary)
+	}
+}
+
+func TestBuildProvisioningFromURL(t *testing.T) {
+	apkContent := []byte("fake-apk-content-for-test")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(apkContent)
+	}))
+	defer srv.Close()
+
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "req-provision",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "pr-100-abc",
+		BuildURL:  srv.URL + "/builds/pr-100-abc.apk",
+		TestPlan:  "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	artifact := filepath.Join(buildDir, "pr-100-abc.apk")
+	data, err := os.ReadFile(artifact)
+	if err != nil {
+		t.Fatalf("artifact not provisioned: %v", err)
+	}
+	if string(data) != string(apkContent) {
+		t.Fatalf("artifact content mismatch: got %q", string(data))
+	}
+}
+
+func TestBuildProvisioningMissingNoURL(t *testing.T) {
+	buildDir := t.TempDir()
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "req-no-url",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "missing-build",
+		TestPlan:  "com.test/runner",
+	})
+	if err == nil {
+		t.Fatal("expected error when build artifact missing and no URL provided")
+	}
+	if got := err.Error(); !strings.Contains(got, "build artifact not found") {
+		t.Fatalf("error = %q, want 'build artifact not found'", got)
+	}
+}
+
+func TestBuildProvisioningSkipsExisting(t *testing.T) {
+	buildDir := t.TempDir()
+	artifact := filepath.Join(buildDir, "existing-build.apk")
+	os.WriteFile(artifact, []byte("pre-staged-artifact"), 0o644)
+
+	fetched := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetched = true
+		w.Write([]byte("should-not-be-fetched"))
+	}))
+	defer srv.Close()
+
+	android := &AndroidPlatform{BuildDir: buildDir}
+	runner := NewRunner(android, nil)
+
+	_, err := runner.StartTest(context.Background(), StartRequest{
+		RequestID: "req-existing",
+		Platform:  "android",
+		DeviceID:  "serial-X",
+		BuildRef:  "existing-build",
+		BuildURL:  srv.URL + "/builds/existing-build.apk",
+		TestPlan:  "com.test/runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetched {
+		t.Fatal("should not fetch when artifact already exists")
+	}
+	data, _ := os.ReadFile(artifact)
+	if string(data) != "pre-staged-artifact" {
+		t.Fatal("existing artifact was overwritten")
 	}
 }

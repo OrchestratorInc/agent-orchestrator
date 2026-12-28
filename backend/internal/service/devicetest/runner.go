@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +39,7 @@ type StartRequest struct {
 	RequestID   string `json:"requestId"`
 	Platform    string `json:"platform"`
 	BuildRef    string `json:"buildRef"`
+	BuildURL    string `json:"buildURL,omitempty"`
 	TestPlan    string `json:"testPlan"`
 	DataCapture string `json:"dataCapture"`
 	DeviceID    string `json:"deviceId"`
@@ -87,6 +92,13 @@ func (r *Runner) StartTest(ctx context.Context, req StartRequest) (Status, error
 	if req.BuildRef == "" {
 		r.mu.Unlock()
 		return Status{}, errors.New("build reference is required")
+	}
+
+	if req.BuildURL != "" {
+		if err := r.fetchBuildIfMissing(ctx, p, req); err != nil {
+			r.mu.Unlock()
+			return Status{}, fmt.Errorf("build provisioning failed: %w", err)
+		}
 	}
 
 	artifactPath, err := p.VerifyBuild(ctx, req.BuildRef)
@@ -157,6 +169,71 @@ func (r *Runner) platformFor(ctx context.Context, platform string) (Platform, er
 	return nil, fmt.Errorf("unsupported platform %q", platform)
 }
 
+func (r *Runner) fetchBuildIfMissing(ctx context.Context, p Platform, req StartRequest) error {
+	if _, err := p.VerifyBuild(ctx, req.BuildRef); err == nil {
+		return nil
+	}
+
+	var buildDir string
+	switch pp := p.(type) {
+	case *AndroidPlatform:
+		buildDir = pp.BuildDir
+	case *IOSPhysicalPlatform:
+		buildDir = pp.BuildDir
+	default:
+		return errors.New("platform does not support build provisioning")
+	}
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
+		return fmt.Errorf("creating build directory: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, req.BuildURL, nil)
+	if err != nil {
+		return fmt.Errorf("invalid build URL: %w", err)
+	}
+	resp, err := http.DefaultClient.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("fetching build artifact: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("build URL returned %d", resp.StatusCode)
+	}
+
+	var ext string
+	switch req.Platform {
+	case "android":
+		ext = ".apk"
+	case "ios":
+		ext = ".xctest"
+	default:
+		ext = ""
+	}
+
+	dest := filepath.Join(buildDir, req.BuildRef+ext)
+	tmp := dest + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return fmt.Errorf("creating temp file: %w", err)
+	}
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return fmt.Errorf("downloading build artifact: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("closing build artifact: %w", err)
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("installing build artifact: %w", err)
+	}
+	return nil
+}
+
 type AndroidPlatform struct {
 	ADBPath  string
 	BuildDir string
@@ -175,12 +252,12 @@ func (a *AndroidPlatform) Available(ctx context.Context) error {
 }
 
 func (a *AndroidPlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
-	path := a.BuildDir + "/" + buildRef + ".apk"
+	path := filepath.Join(a.BuildDir, buildRef+".apk")
 	if a.run != nil {
 		return path, nil
 	}
-	if _, err := exec.LookPath(path); err != nil {
-		return path, nil
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("build artifact not found at %s: stage it in the device-test-builds directory or supply a buildURL", path)
 	}
 	return path, nil
 }
@@ -241,7 +318,13 @@ func (i *IOSPhysicalPlatform) Available(ctx context.Context) error {
 }
 
 func (i *IOSPhysicalPlatform) VerifyBuild(_ context.Context, buildRef string) (string, error) {
-	path := i.BuildDir + "/" + buildRef + ".xctest"
+	path := filepath.Join(i.BuildDir, buildRef+".xctest")
+	if i.run != nil {
+		return path, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("build artifact not found at %s: stage it in the device-test-builds directory or supply a buildURL", path)
+	}
 	return path, nil
 }
 
@@ -302,9 +385,9 @@ type xcResultAction struct {
 }
 
 type xcActionResult struct {
-	TestsRef *xcResultRef      `json:"testsRef"`
-	Status   string            `json:"status"`
-	Metrics  *xcResultMetrics  `json:"metrics"`
+	TestsRef *xcResultRef     `json:"testsRef"`
+	Status   string           `json:"status"`
+	Metrics  *xcResultMetrics `json:"metrics"`
 }
 
 type xcResultRef struct {
@@ -312,9 +395,9 @@ type xcResultRef struct {
 }
 
 type xcResultMetrics struct {
-	TestsCount         int `json:"testsCount"`
-	TestsFailedCount   int `json:"testsFailedCount"`
-	TestsSkippedCount  int `json:"testsSkippedCount"`
+	TestsCount        int `json:"testsCount"`
+	TestsFailedCount  int `json:"testsFailedCount"`
+	TestsSkippedCount int `json:"testsSkippedCount"`
 }
 
 func ParseXCResult(data []byte, logs string) (Result, error) {
@@ -355,13 +438,24 @@ func ParseXCResult(data []byte, logs string) (Result, error) {
 		}, nil
 	}
 
-	passed := allSucceeded && totalFailed == 0
+	executed := totalTests - totalSkipped
+	if executed == 0 {
+		return Result{
+			Passed:  false,
+			Summary: fmt.Sprintf("all %d tests were skipped", totalTests),
+			Logs:    logs,
+			Metrics: map[string]string{
+				"tests":   fmt.Sprintf("%d", totalTests),
+				"failed":  fmt.Sprintf("%d", totalFailed),
+				"skipped": fmt.Sprintf("%d", totalSkipped),
+			},
+		}, nil
+	}
+
+	passed := allSucceeded && totalFailed == 0 && totalSkipped == 0
 	s := fmt.Sprintf("%d tests, %d failed, %d skipped", totalTests, totalFailed, totalSkipped)
 	if passed {
 		s = fmt.Sprintf("all %d tests passed", totalTests)
-		if totalSkipped > 0 {
-			s += fmt.Sprintf(" (%d skipped)", totalSkipped)
-		}
 	}
 
 	return Result{
