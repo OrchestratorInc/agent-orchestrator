@@ -276,7 +276,7 @@ type Service struct {
 	runBackground       func(func())
 	ownerLocks          sync.Map
 	orchestratorLocksMu sync.Mutex
-	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
+	orchestratorLocks   map[domain.ProjectID]chan struct{}
 	workspaceCache      *workspaceCache
 	workspaceManifests  *workspaceManifestIndex
 	// commitSelections caches resolved commit selections. Their keys are
@@ -680,7 +680,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 						return candidate, 0, 0, nil
 					}
 				}
-				return domain.Session{}, 0, 0, orchestratorAlreadyActive()
+				return domain.Session{}, 0, 0, apierr.Conflict(
+					"ORCHESTRATOR_ALREADY_ACTIVE",
+					"Another orchestrator is already active for this project",
+					nil,
+				)
 			}
 			return newestSession(existing), 0, 0, nil
 		}
@@ -1320,10 +1324,6 @@ func (s *Service) setupBudget(ctx context.Context, project domain.ProjectRecord)
 	return sessionmanager.SetupBudget(project, repos)
 }
 
-func orchestratorAlreadyActive() error {
-	return apierr.Conflict("ORCHESTRATOR_ALREADY_ACTIVE", "Another orchestrator is already active for this project", nil)
-}
-
 func (s *Service) activeOrchestrators(ctx context.Context, projectID domain.ProjectID) ([]domain.Session, error) {
 	active := true
 	return s.List(ctx, ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})
@@ -1409,19 +1409,28 @@ func sessionNewer(a, b domain.SessionRecord) bool {
 }
 
 func (s *Service) lockOrchestratorProject(projectID domain.ProjectID) func() {
+	unlock, _ := s.lockOrchestratorProjectContext(context.Background(), projectID)
+	return unlock
+}
+
+func (s *Service) lockOrchestratorProjectContext(ctx context.Context, projectID domain.ProjectID) (func(), error) {
 	s.orchestratorLocksMu.Lock()
 	if s.orchestratorLocks == nil {
-		s.orchestratorLocks = make(map[domain.ProjectID]*sync.Mutex)
+		s.orchestratorLocks = make(map[domain.ProjectID]chan struct{})
 	}
-	mu := s.orchestratorLocks[projectID]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		s.orchestratorLocks[projectID] = mu
+	gate := s.orchestratorLocks[projectID]
+	if gate == nil {
+		gate = make(chan struct{}, 1)
+		s.orchestratorLocks[projectID] = gate
 	}
 	s.orchestratorLocksMu.Unlock()
 
-	mu.Lock()
-	return mu.Unlock
+	select {
+	case gate <- struct{}{}:
+		return func() { <-gate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // RestoreSettings are the model and effort a restore relaunches on.
@@ -1445,7 +1454,10 @@ func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	if !found || rec.Kind != domain.KindOrchestrator || rec.ProjectID == "" {
 		return s.restoreAdmitted(ctx, id, picks)
 	}
-	unlock := s.lockOrchestratorProject(rec.ProjectID)
+	unlock, err := s.lockOrchestratorProjectContext(ctx, rec.ProjectID)
+	if err != nil {
+		return RestoreOutcome{}, err
+	}
 	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return RestoreOutcome{}, err
@@ -1456,7 +1468,9 @@ func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	}
 	for _, candidate := range existing {
 		if candidate.ID != id {
-			return RestoreOutcome{}, orchestratorAlreadyActive()
+			return RestoreOutcome{}, apierr.Conflict("ORCHESTRATOR_ALREADY_ACTIVE",
+				fmt.Sprintf("Orchestrator %s is still registered for this project. Check its status before restoring another orchestrator.", candidate.ID),
+				map[string]any{"sessionId": string(candidate.ID)})
 		}
 	}
 	return s.restoreAdmitted(ctx, id, picks)

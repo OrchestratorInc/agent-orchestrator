@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -19,10 +20,11 @@ import (
 // or workspace is opened, including in the 64-request contention case.
 type orchestratorRestoreStore struct {
 	Store
-	mu      sync.Mutex
-	rows    map[domain.SessionID]domain.SessionRecord
-	getErr  error
-	listErr error
+	mu        sync.Mutex
+	rows      map[domain.SessionID]domain.SessionRecord
+	getErr    error
+	listErr   error
+	listCalls atomic.Int32
 }
 
 func newOrchestratorRestoreStore() *orchestratorRestoreStore {
@@ -47,6 +49,7 @@ func (s *orchestratorRestoreStore) GetSession(_ context.Context, id domain.Sessi
 func (s *orchestratorRestoreStore) ListSessions(_ context.Context, project domain.ProjectID) ([]domain.SessionRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.listCalls.Add(1)
 	var rows []domain.SessionRecord
 	for _, rec := range s.rows {
 		if project == "" || rec.ProjectID == project {
@@ -140,12 +143,13 @@ func orchestratorRestoreFixture() (*Service, *orchestratorRestoreStore, *orchest
 	return &Service{store: store, manager: manager}, store, manager
 }
 
-func requireOrchestratorConflict(t *testing.T, err error) {
+func requireOrchestratorConflict(t *testing.T, err error) *apierr.Error {
 	t.Helper()
 	var apiError *apierr.Error
 	if !errors.As(err, &apiError) || apiError.Kind != apierr.KindConflict || apiError.Code != "ORCHESTRATOR_ALREADY_ACTIVE" {
 		t.Fatalf("restore error = %v, want ORCHESTRATOR_ALREADY_ACTIVE conflict", err)
 	}
+	return apiError
 }
 
 func TestRestoreOrchestratorRejectsAnotherActiveOrchestrator(t *testing.T) {
@@ -163,7 +167,10 @@ func TestRestoreOrchestratorRejectsAnotherActiveOrchestrator(t *testing.T) {
 			store.put(active)
 
 			_, err := svc.RestoreWithSettings(t.Context(), old.ID, RestoreSettings{Model: "test-model"})
-			requireOrchestratorConflict(t, err)
+			conflict := requireOrchestratorConflict(t, err)
+			if conflict.Details["sessionId"] != string(active.ID) {
+				t.Fatalf("conflict details = %v, want the session to recover", conflict.Details)
+			}
 			if got := manager.restoreCalls.Load(); got != 0 {
 				t.Fatalf("manager restore calls = %d, want zero", got)
 			}
@@ -209,41 +216,48 @@ func TestRestoreOrchestratorConcurrentAdmission(t *testing.T) {
 func TestRestoreOrchestratorSharesSpawnAdmission(t *testing.T) {
 	for _, generic := range []bool{false, true} {
 		t.Run(fmt.Sprintf("generic=%t", generic), func(t *testing.T) {
-			svc, store, manager := orchestratorRestoreFixture()
-			store.put(archivedOrchestrator("old"))
-			entered := make(chan struct{})
-			release := make(chan struct{})
-			manager.spawnHook = func() { close(entered); <-release }
-			spawned := make(chan error, 1)
-			go func() {
-				var err error
-				if generic {
-					_, _, _, err = svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "project", Kind: domain.KindOrchestrator})
-				} else {
-					_, err = svc.SpawnOrchestrator(context.Background(), "project", true, "", "")
+			synctest.Test(t, func(t *testing.T) {
+				svc, store, manager := orchestratorRestoreFixture()
+				store.put(archivedOrchestrator("old"))
+				entered := make(chan struct{})
+				release := make(chan struct{})
+				manager.spawnHook = func() { close(entered); <-release }
+				spawned := make(chan error, 1)
+				go func() {
+					var err error
+					if generic {
+						_, _, _, err = svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "project", Kind: domain.KindOrchestrator})
+					} else {
+						_, err = svc.SpawnOrchestrator(context.Background(), "project", true, "", "")
+					}
+					spawned <- err
+				}()
+				select {
+				case <-entered:
+				case err := <-spawned:
+					t.Fatalf("spawn ended before launch: %v", err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("spawn did not reach launch")
 				}
-				spawned <- err
-			}()
-			select {
-			case <-entered:
-			case err := <-spawned:
-				t.Fatalf("spawn ended before launch: %v", err)
-			case <-time.After(5 * time.Second):
-				t.Fatal("spawn did not reach launch")
-			}
-			restored := make(chan error, 1)
-			go func() {
-				_, err := svc.Restore(context.Background(), "old")
-				restored <- err
-			}()
-			close(release)
-			if err := <-spawned; err != nil {
-				t.Fatalf("spawn: %v", err)
-			}
-			requireOrchestratorConflict(t, <-restored)
-			if manager.spawnCalls.Load() != 1 || manager.restoreCalls.Load() != 0 {
-				t.Fatalf("spawn calls=%d restore calls=%d; want 1 and 0", manager.spawnCalls.Load(), manager.restoreCalls.Load())
-			}
+				before := store.listCalls.Load()
+				restored := make(chan error, 1)
+				go func() {
+					_, err := svc.Restore(context.Background(), "old")
+					restored <- err
+				}()
+				synctest.Wait()
+				if store.listCalls.Load() != before || manager.restoreCalls.Load() != 0 {
+					t.Error("restore checked admission or launched before spawn published")
+				}
+				close(release)
+				if err := <-spawned; err != nil {
+					t.Fatalf("spawn: %v", err)
+				}
+				requireOrchestratorConflict(t, <-restored)
+				if manager.spawnCalls.Load() != 1 || manager.restoreCalls.Load() != 0 {
+					t.Fatalf("spawn calls=%d restore calls=%d; want 1 and 0", manager.spawnCalls.Load(), manager.restoreCalls.Load())
+				}
+			})
 		})
 	}
 }
@@ -251,65 +265,64 @@ func TestRestoreOrchestratorSharesSpawnAdmission(t *testing.T) {
 func TestRestoreOrchestratorHoldsAdmissionUntilPublished(t *testing.T) {
 	for _, operation := range []string{"generic", "orchestrator", "clean replacement"} {
 		t.Run(operation, func(t *testing.T) {
-			svc, store, manager := orchestratorRestoreFixture()
-			store.put(archivedOrchestrator("old"))
-			enteredRestore := make(chan struct{})
-			releaseRestore := make(chan struct{})
-			var releaseOnce sync.Once
-			release := func() { releaseOnce.Do(func() { close(releaseRestore) }) }
-			t.Cleanup(release)
-			manager.restoreHook = func(context.Context, domain.SessionID) error {
-				close(enteredRestore)
-				<-releaseRestore
-				return nil
-			}
-			enteredSpawn := make(chan struct{})
-			manager.spawnHook = func() { close(enteredSpawn) }
-			restored := make(chan error, 1)
-			go func() {
-				_, err := svc.Restore(context.Background(), "old")
-				restored <- err
-			}()
-			select {
-			case <-enteredRestore:
-			case err := <-restored:
-				t.Fatalf("restore ended before launch: %v", err)
-			case <-time.After(5 * time.Second):
-				t.Fatal("restore did not reach launch")
-			}
-			spawned := make(chan domain.Session, 1)
-			spawnErrors := make(chan error, 1)
-			go func() {
-				var session domain.Session
-				var err error
-				if operation == "generic" {
-					session, _, _, err = svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "project", Kind: domain.KindOrchestrator})
-				} else {
-					session, err = svc.SpawnOrchestrator(context.Background(), "project", operation == "clean replacement", "", "")
+			synctest.Test(t, func(t *testing.T) {
+				svc, store, manager := orchestratorRestoreFixture()
+				store.put(archivedOrchestrator("old"))
+				enteredRestore := make(chan struct{})
+				releaseRestore := make(chan struct{})
+				var releaseOnce sync.Once
+				release := func() { releaseOnce.Do(func() { close(releaseRestore) }) }
+				t.Cleanup(release)
+				manager.restoreHook = func(context.Context, domain.SessionID) error {
+					close(enteredRestore)
+					<-releaseRestore
+					return nil
 				}
-				spawned <- session
-				spawnErrors <- err
-			}()
-			select {
-			case <-enteredSpawn:
-				t.Error("spawn bypassed an in-flight restore before its session was published")
-			case <-time.After(50 * time.Millisecond):
-			}
-			release()
-			if err := <-restored; err != nil {
-				t.Fatalf("restore: %v", err)
-			}
-			if err := <-spawnErrors; err != nil {
-				t.Fatalf("spawn: %v", err)
-			}
-			got := <-spawned
-			wantID, wantSpawns := domain.SessionID("old"), int32(0)
-			if operation == "clean replacement" {
-				wantID, wantSpawns = "new", 1
-			}
-			if got.ID != wantID || manager.spawnCalls.Load() != wantSpawns {
-				t.Fatalf("spawn returned %s with %d launches; want %s with %d", got.ID, manager.spawnCalls.Load(), wantID, wantSpawns)
-			}
+				restored := make(chan error, 1)
+				go func() {
+					_, err := svc.Restore(context.Background(), "old")
+					restored <- err
+				}()
+				select {
+				case <-enteredRestore:
+				case err := <-restored:
+					t.Fatalf("restore ended before launch: %v", err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("restore did not reach launch")
+				}
+				spawned := make(chan domain.Session, 1)
+				spawnErrors := make(chan error, 1)
+				go func() {
+					var session domain.Session
+					var err error
+					if operation == "generic" {
+						session, _, _, err = svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "project", Kind: domain.KindOrchestrator})
+					} else {
+						session, err = svc.SpawnOrchestrator(context.Background(), "project", operation == "clean replacement", "", "")
+					}
+					spawned <- session
+					spawnErrors <- err
+				}()
+				synctest.Wait()
+				if manager.spawnCalls.Load() != 0 {
+					t.Error("spawn bypassed an in-flight restore before its session was published")
+				}
+				release()
+				if err := <-restored; err != nil {
+					t.Fatalf("restore: %v", err)
+				}
+				if err := <-spawnErrors; err != nil {
+					t.Fatalf("spawn: %v", err)
+				}
+				got := <-spawned
+				wantID, wantSpawns := domain.SessionID("old"), int32(0)
+				if operation == "clean replacement" {
+					wantID, wantSpawns = "new", 1
+				}
+				if got.ID != wantID || manager.spawnCalls.Load() != wantSpawns {
+					t.Fatalf("spawn returned %s with %d launches; want %s with %d", got.ID, manager.spawnCalls.Load(), wantID, wantSpawns)
+				}
+			})
 		})
 	}
 }
@@ -421,4 +434,37 @@ func TestRestoreOrchestratorAdmissionDoesNotLaunchCancelledRequest(t *testing.T)
 	if _, err := svc.Restore(context.Background(), "old"); err != nil {
 		t.Fatalf("retry after cancellation: %v", err)
 	}
+}
+
+func TestRestoreOrchestratorCancelledWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc, store, manager := orchestratorRestoreFixture()
+		store.put(archivedOrchestrator("old"))
+		unlock := svc.lockOrchestratorProject("project")
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := svc.Restore(ctx, "old")
+			result <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("restore error = %v, want cancellation", err)
+			}
+		default:
+			t.Error("canceled restore still waiting on project admission")
+		}
+		unlock()
+		synctest.Wait()
+		if store.listCalls.Load() != 0 || manager.restoreCalls.Load() != 0 {
+			t.Fatal("canceled restore checked admission or launched")
+		}
+		if _, err := svc.Restore(t.Context(), "old"); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
