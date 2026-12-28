@@ -33,6 +33,9 @@ export const FREE_HOUR_PAUSED_BODY = `Its work is saved and resumes once you're 
 /** Settings' plan footer once the hour is used. */
 export const FREE_HOUR_USED_NOTE = `Your work is saved. ${PLAN_DESKTOP_NOTE}`;
 
+/** The refusal for a session on the organization's own Coder without a plan (402, details.reason own_coder). */
+export const OWN_CODER_PLAN_MESSAGE = `Your organization's own Coder isn't on its plan. ${PLAN_DESKTOP_NOTE}`;
+
 // Usage credits follow the same rule: the phone shows the balance and spends
 // it (running past the plan's limits on credits), and never sells credits.
 // Where they run out it says only where credits are managed, with no link.
@@ -116,6 +119,15 @@ export function cloudPlanView(summary: CloudBillingSummary, now = Date.now()): C
 }
 
 /**
+ * Whether the organization's Coder sessions run outside its plan: on its own
+ * Coder, or free by the coder capability. `customCoder` alone says only that it
+ * may connect a Coder; `providers` lists Coder once there is one to run on.
+ */
+function runsOwnCoder(offering: Pick<CloudOffering, "customCoder" | "providers"> | undefined): boolean {
+	return offering?.customCoder === true && offering.providers.includes("coder");
+}
+
+/**
  * Whether to offer what only matters where the organization can run cloud
  * agents (the coding agents' sign-ins, GitHub access, new cloud projects):
  * never on Free, where a project could never run anything, unless its free
@@ -126,10 +138,10 @@ export function cloudPlanView(summary: CloudBillingSummary, now = Date.now()): C
  */
 export function cloudAgentsOffered(
 	plan: { status: "loading" | "ready" | "failed"; summary?: CloudBillingSummary } | undefined,
-	offering?: Pick<CloudOffering, "customCoder">,
+	offering?: Pick<CloudOffering, "customCoder" | "providers">,
 ): boolean | undefined {
 	// Coder that the organization runs free still works on Free.
-	if (offering?.customCoder) return true;
+	if (runsOwnCoder(offering)) return true;
 	if (!plan || plan.status === "failed" || !plan.summary) return plan?.status === "loading" ? undefined : true;
 	return cloudPlanView(plan.summary).kind !== "free";
 }
@@ -138,15 +150,15 @@ export function cloudAgentsOffered(
  * Whether a session on `provider` counts against the plan, as the control
  * plane decides (sandboxBilledTx): the Cloud VM (boat, or Freestyle for the
  * sessions still on it) always, Coder unless the
- * organization runs it free (its own Coder, or the coder capability:
- * `customCoder`), and no other provider. A project that names none runs on
- * the organization's default. Unknown, it counts, so Free still says so.
+ * organization runs it free (its own Coder, or the coder capability), and no
+ * other provider. A project that names none runs on the organization's
+ * default. Unknown, it counts, so Free still says so.
  */
-export function cloudSessionBilled(provider: string | undefined, offering: Pick<CloudOffering, "customCoder" | "defaultProvider"> | undefined): boolean {
+export function cloudSessionBilled(provider: string | undefined, offering: Pick<CloudOffering, "customCoder" | "defaultProvider" | "providers"> | undefined): boolean {
 	if (!offering) return true;
 	const effective = provider || offering.defaultProvider;
 	if (effective === "boat" || effective === "freestyle") return true;
-	if (effective === "coder") return !offering.customCoder;
+	if (effective === "coder") return !runsOwnCoder(offering);
 	return false;
 }
 
@@ -387,8 +399,8 @@ function freeHourMeter(free: CloudFreeHour): PlanMeter {
  * What Free includes, beside its name: no cloud agents, or only Coder where
  * the organization runs that free (its own Coder, or the coder capability).
  */
-export function freePlanSummary(offering: Pick<CloudOffering, "customCoder"> | undefined): string {
-	return offering?.customCoder ? "Coder only" : "No cloud agents";
+export function freePlanSummary(offering: Pick<CloudOffering, "customCoder" | "providers"> | undefined): string {
+	return runsOwnCoder(offering) ? "Coder only" : "No cloud agents";
 }
 
 /** A refusal's headline, by the code the control plane refused with. */

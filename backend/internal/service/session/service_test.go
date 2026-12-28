@@ -77,6 +77,7 @@ type fakeStore struct {
 	prs                 map[domain.SessionID][]domain.PullRequest
 	reportedPRURLs      map[domain.SessionID][]string
 	repositoryRenames   []domain.RepositoryRename
+	cancelledMoves      map[string]bool
 	projects            map[string]domain.ProjectRecord
 	worktrees           map[domain.SessionID][]domain.SessionWorktreeRecord
 	checks              map[string][]domain.PullRequestCheck
@@ -239,6 +240,47 @@ func TestInterruptedChatSessionShowsInterruptedOnTheBoard(t *testing.T) {
 	sess, err := svc.Get(context.Background(), "mer-1")
 	if err != nil || sess.DisplayStatus != "Interrupted" {
 		t.Fatalf("get displayStatus = %q, %v; want Interrupted", sess.DisplayStatus, err)
+	}
+}
+
+type awaitingUserStore struct {
+	*fakeStore
+	awaiting map[domain.SessionID]bool
+}
+
+func (f awaitingUserStore) ListSessionsAwaitingUser(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error) {
+	return f.awaiting, nil
+}
+
+func TestAnOpenQuestionReadsAsNeedsInputWhileTheAgentWorks(t *testing.T) {
+	st := newFakeStore()
+	want := map[domain.SessionID]domain.SessionStatus{}
+	for id, tc := range map[domain.SessionID]struct {
+		mode  domain.SessionMode
+		state domain.ActivityState
+		want  domain.SessionStatus
+	}{
+		"mer-1": {domain.SessionModeChat, domain.ActivityActive, domain.StatusNeedsInput},
+		"mer-2": {domain.SessionModeChat, domain.ActivityIdle, domain.StatusNeedsInput},
+		"mer-3": {domain.SessionModeChat, domain.ActivityExited, domain.StatusExited},
+		"mer-4": {domain.SessionModeTUI, domain.ActivityActive, domain.StatusWorking},
+	} {
+		st.sessions[id] = domain.SessionRecord{ID: id, ProjectID: "mer", Mode: tc.mode, Activity: domain.Activity{State: tc.state}}
+		want[id] = tc.want
+	}
+	svc := &Service{store: awaitingUserStore{fakeStore: st, awaiting: map[domain.SessionID]bool{"mer-1": true, "mer-2": true, "mer-3": true, "mer-4": true}}}
+	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
+	if err != nil || len(list) != len(want) {
+		t.Fatalf("list = %d sessions, %v", len(list), err)
+	}
+	for _, sess := range list {
+		if sess.Status != want[sess.ID] {
+			t.Errorf("list %s = %s, want %s", sess.ID, sess.Status, want[sess.ID])
+		}
+	}
+	sess, err := svc.Get(context.Background(), "mer-1")
+	if err != nil || sess.Status != domain.StatusNeedsInput || sess.DisplayStatus != "Needs input" {
+		t.Fatalf("get = %s/%s, %v, want needs input", sess.Status, sess.DisplayStatus, err)
 	}
 }
 
@@ -3055,6 +3097,8 @@ func (f *fakeCommander) Cleanup(_ context.Context, project domain.ProjectID) (se
 		Skipped: []sessionmanager.CleanupSkip{{SessionID: "mer-2", Reason: "workspace has uncommitted changes"}},
 	}, nil
 }
+func (f *fakeCommander) StopUnrecordedAgent(context.Context, domain.SessionID) error { return nil }
+
 func (f *fakeCommander) RollbackSpawn(context.Context, domain.SessionID) (bool, bool, error) {
 	return false, false, nil
 }
@@ -7081,5 +7125,20 @@ func TestResumeAgentShowsImportVersionMessage(t *testing.T) {
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "SESSION_IMPORT_RESUME_FAILED" || apiErr.Message != versionErr.Message {
 		t.Fatalf("err = %#v, want SESSION_IMPORT_RESUME_FAILED with the version message", err)
+	}
+}
+
+type uncertainFileSender struct{ *fakeCommander }
+
+func (uncertainFileSender) SendWithDeliveryState(context.Context, domain.SessionID, string, *ports.SpawnAttachment, ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
+	return "", sessionmanager.ErrDeliveryUnconfirmed
+}
+
+func TestFileSendUnconfirmedPreservesHandle(t *testing.T) {
+	svc := &Service{manager: uncertainFileSender{&fakeCommander{}}}
+	_, err := svc.SendWithDeliveryState(t.Context(), "mer-1", "check", nil, ports.MessageDeliveryOptions{ClientMessageID: "orbit"})
+	var api *apierr.Error
+	if !errors.As(err, &api) || api.Code != "SESSION_DELIVERY_UNCONFIRMED" || !strings.Contains(api.Message, "orbit") || strings.Contains(api.Message, "was written") {
+		t.Fatalf("delivery failure: %v", err)
 	}
 }

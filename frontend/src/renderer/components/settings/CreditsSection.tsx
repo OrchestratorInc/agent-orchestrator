@@ -94,7 +94,7 @@ export function CreditsSection({ orgId, summary, canChangeOverflow = true, onChe
 				<p className="settings-content-row text-control leading-4 text-settings-muted">{t("settings.credits.topUpUnavailable")}</p>
 			) : null}
 			{overflowShown && summary.entitled && limitReached && !credits.overflowEnabled ? (
-				<SettingsRow label={t("settings.credits.limitReached")} description={t("settings.credits.limitReachedDetail")}>
+				<SettingsRow label={t("settings.credits.limitReached")} description={t("settings.credits.limitReachedDetail")} activatesControl={false}>
 					<Button size="sm" variant="secondary" loading={saving} loadingLabel={t("settings.agentAccounts.saving")} onClick={() => void continueOnCredits()}>
 						{t("settings.credits.continueOnCredits")}
 					</Button>

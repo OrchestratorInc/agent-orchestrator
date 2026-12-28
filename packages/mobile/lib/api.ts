@@ -194,6 +194,8 @@ export type OrchestratorLink = {
 	/** A reply the person hasn't read yet. */
 	unread?: boolean;
 	replyAt?: string | null;
+	/** The reply position a client last reported as read. */
+	readAt?: string | null;
 	/** When the chat last moved: its latest message either way, else its last event. */
 	activityAt?: string | null;
 };
@@ -209,6 +211,8 @@ export type ProjectInfo = {
 	identity?: OrchestratorIdentity;
 	/** The folder is Orchestrator's own (a V2-made orchestrator's), holding no repo. */
 	rootManaged?: boolean;
+	/** The caller's own Cloud orchestrator, still run as V1: opening it in Orchestrator V2 switches it. */
+	opensInV2?: boolean;
 	/** The project's folder on its machine; absent for one Orchestrator owns. */
 	path?: string;
 };
@@ -485,6 +489,7 @@ function mapOrchestrator(s: WireSession, projectName: string, identity?: Orchest
 		...(s.latestMessage?.trim() ? { latestMessage: s.latestMessage.trim() } : {}),
 		...(typeof s.unread === "boolean" ? { unread: s.unread } : {}),
 		replyAt: s.replyAt || null,
+		readAt: s.readAt || null,
 		// Messages first: a restart or a status change moves its event times, not its conversation.
 		activityAt: latestOf(s.replyAt, s.lastInteractionAt, s.lastUserMessageAt) ?? latestOf(s.lastEventAt, s.updatedAt),
 	};
@@ -1586,7 +1591,15 @@ export async function refreshAgentModels(cfg: ServerConfig, agent: string, proje
 // its dispatcher can deliver OS push notifications. Keyed daemon-side by install ID.
 export async function registerPushDevice(
 	cfg: ServerConfig,
-	device: { token: string; platform?: string; deviceName?: string; hostName?: string; onlyHost?: boolean },
+	device: {
+		token: string;
+		platform?: string;
+		deviceName?: string;
+		hostName?: string;
+		onlyHost?: boolean;
+		/** What this phone wants pushed from the machine; an older daemon ignores it. */
+		notifications?: { enabled: boolean; mutedKinds: string[] };
+	},
 ): Promise<void> {
 	const installId = await getInstallId();
 	await req(cfg, `${API}/push/devices`, {

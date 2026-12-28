@@ -8,6 +8,8 @@ export type ConnectedHostView = {
 	label: string;
 	url: string;
 	base: string;
+	/** The last check went unanswered, though the live connection still carried traffic. */
+	missedCheck?: true;
 };
 
 type StartProxy = (entry: RemoteEntry, onHeard: () => void) => Promise<ActiveProxy>;
@@ -44,7 +46,7 @@ export class RemoteRegistry {
 			const existing = this.connected(entry);
 			if (existing) {
 				this.live.get(entry.url)!.heard.at = Date.now();
-				return existing;
+				return Object.assign(existing, { label: entry.label });
 			}
 			for (const [url, connected] of this.live) {
 				if (url !== entry.url && connected.view.hostId !== entry.hostId) continue;

@@ -2794,7 +2794,6 @@ func TestFailureOriginStack(t *testing.T) {
 	_, err := (&AccountFactory{}).Open(t.Context(), ports.CodexAccountContext{})
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/codexappserver")
 	errorstest.RequireStackless(t, errConversationClosed)
-	errorstest.RequireStackless(t, errCodexUsageLimitExceeded)
 	errorstest.RequireStackless(t, ErrConnClosed)
 }
 

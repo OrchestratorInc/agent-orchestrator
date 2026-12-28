@@ -123,7 +123,7 @@ vi.mock("../RemoteDirectoryPicker", () => ({
 }));
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
-import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName, uniqueOrchestratorName } from "./NewOrchestratorOnboarding";
+import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName, uniqueOrchestratorName, useNewOrchestratorEntry } from "./NewOrchestratorOnboarding";
 
 const QA_TEXT = "Test every PR I open end to end, record the run, and report what passed or failed.";
 const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
@@ -141,6 +141,7 @@ describe("NewOrchestratorOnboarding", () => {
 		check.mockReset();
 		window.localStorage.clear();
 		resetBotSetupCache();
+		useUiStore.setState({ newOrchestratorOpen: false, newOrchestratorHostId: undefined });
 		state.cloud = true;
 		state.features = [];
 		state.offeringLoading = false;
@@ -499,7 +500,7 @@ describe("NewOrchestratorOnboarding", () => {
 		boxes();
 		await toReposOn("Box B");
 		await userEvent.click(screen.getByRole("combobox", { name: "Machine" }));
-		expect(screen.getByRole("option", { name: "Box C" })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByRole("option", { name: "Box C · Offline" })).toHaveAttribute("aria-disabled", "true");
 		await userEvent.click(screen.getByRole("option", { name: "This computer" }));
 		expect(screen.queryByRole("checkbox", { name: "api" })).toBeNull();
 		await next();
@@ -511,9 +512,26 @@ describe("NewOrchestratorOnboarding", () => {
 		boxes();
 		await toReposOn("Box B");
 		act(() => publishSavedRemoteHosts([{ hostId: "box-b", label: "Box B", status: "offline" }]));
-		expect(screen.getByRole("alert")).toHaveTextContent("Box B");
+		expect(screen.getByRole("alert")).toHaveTextContent("Can't reach this host. Check that it is on and that its address is right.");
 		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
 		expect(screen.getByRole("button", { name: "Add later" })).toBeDisabled();
+	});
+
+	it("opens on the machine Create new asked for, from that machine's repos, and makes it there", async () => {
+		boxes();
+		const Entry = () => {
+			useNewOrchestratorEntry(true);
+			return <NewOrchestratorDialog />;
+		};
+		render(<TooltipProvider><Entry /></TooltipProvider>);
+		act(() => useUiStore.getState().requestCreateProjectOn("box-b"));
+		await next();
+		await next();
+		expect(screen.getByRole("combobox", { name: "Machine" })).toHaveTextContent("Box B");
+		expect(screen.getByRole("checkbox", { name: "api" })).toBeChecked();
+		await next();
+		expect(machine).toHaveBeenCalledWith("create", "box-b");
+		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/srv/api"]);
 	});
 
 	const readyAgent = (id: string, label: string) => ({ id, label, installation: { state: "installed", freshness: "fresh" }, authentication: { state: "authorized", freshness: "fresh" }, effectiveReadiness: "ready", usageCount: 0 });

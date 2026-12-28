@@ -15,6 +15,11 @@ export const RESUME_ROUTE_KEY = "ao.updateResumeRoute";
  */
 export const RESUME_MAX_AGE_MS = 2 * 60 * 1000;
 
+/** The board's own tabs, with nothing under them. */
+export function isBoardRoute(pathname: string): boolean {
+	return pathname === "/" || pathname === "" || pathname === "/projects";
+}
+
 export type RouteKind =
 	/** A page worth reopening, as a full href. */
 	| { kind: "page"; href: string }
@@ -92,10 +97,14 @@ export function routeHref(
  * replaced. If the user (or anything else) has already moved away from the
  * landing page, the restore is dropped: replacing a page they chose would be
  * worse than not restoring at all.
+ *
+ * A saved board tab goes back to the board the stale page lies over, rather
+ * than stacking a second one on it.
  */
-export function restoreAction(current: string, landing: string, saved: string): "none" | "drop" | "push" | "replace" {
+export function restoreAction(current: string, landing: string, saved: string): "none" | "drop" | "push" | "replace" | "board" {
 	if (current !== landing) return "drop";
 	if (current === saved) return "none";
+	if (isBoardRoute(saved)) return "board";
 	return current === "/" || current === "" ? "push" : "replace";
 }
 

@@ -4,12 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { SessionFiles } from "./SessionFiles";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
 import { sessionSourceFileQueryOptions, type ReviewTarget, type WorkspaceBranches, type WorkspaceCommitSummary, type WorkspaceHistoryResponse } from "../hooks/useSessionWorkspaceFiles";
 import { sessionUiKey } from "../lib/hosts";
 import type { TreeNode } from "../hooks/useSessionWorkspaceTree";
+import type { WorkspaceSession } from "../types/workspace";
 
 const { getMock, postMock, hostAGetMock, hostBGetMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), hostAGetMock: vi.fn(), hostBGetMock: vi.fn() }));
 
@@ -32,7 +34,7 @@ vi.mock("../lib/host-clients", () => ({
 		throw new Error(`Host ${hostId} is not connected`);
 	},
 	clientForSessionHost: (hostId?: string) => {
-		if (!hostId) return { GET: getMock, POST: postMock };
+		if (!hostId || hostId === "cloud:org-1") return { GET: getMock, POST: postMock };
 		if (hostId === "host-a") return { GET: hostAGetMock };
 		if (hostId === "host-b") return { GET: hostBGetMock };
 		throw new Error(`Host ${hostId} is not connected`);
@@ -136,6 +138,13 @@ describe("SessionFileExplorer", () => {
 		renderWithQuery(<SessionFileExplorer sessionId="starting-session" workspacePending />);
 		expect(screen.getByText("Setting up this session's workspace…")).toBeTruthy();
 		expect(getMock).not.toHaveBeenCalled();
+	});
+
+	it("reads the files of a session whose start failed instead of waiting for its worktree", async () => {
+		const session = { id: "failed-session", workspacePublished: false, provisionState: "failed" } as WorkspaceSession;
+		renderWithQuery(<SessionFiles session={session} />);
+		await waitFor(() => expect(getMock).toHaveBeenCalled());
+		expect(screen.queryByText("Setting up this session's workspace…")).toBeNull();
 	});
 
 	it("warms the exact file query on hover so opening it needs no second request", async () => {
@@ -532,7 +541,7 @@ describe("SessionFileExplorer", () => {
 		expect(onOpenFile).toHaveBeenCalledWith("README.md", { mode: "rendered" });
 	});
 
-	it("edits a review file in place when maximized instead of the hidden center", async () => {
+	it("preserves the maximized review editor when its file is reselected", async () => {
 		const onOpenFile = vi.fn();
 		renderWithQuery(<SessionFileExplorer isMaximized onOpenFile={onOpenFile} sessionId="sess-review-edit-maximized" />);
 
@@ -541,7 +550,19 @@ describe("SessionFileExplorer", () => {
 		expect(pane).toHaveTextContent("src/App.tsx");
 		expect(pane).toHaveAttribute("data-editing", "true");
 		expect(pane).toHaveAttribute("data-mode", "file");
+		await userEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
+		expect(screen.getByTestId("content-pane")).toHaveAttribute("data-editing", "true");
 		expect(onOpenFile).not.toHaveBeenCalled();
+	});
+
+	it("edits a Cloud file in a center tab when maximized, since only a tab asks before unsaved text is dropped", async () => {
+		const onOpenFile = vi.fn();
+		const onToggleMaximized = vi.fn();
+		renderWithQuery(<SessionFileExplorer hostId="cloud:org-1" isMaximized onOpenFile={onOpenFile} onToggleMaximized={onToggleMaximized} sessionId="sess-cloud-edit-maximized" />);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Edit src/App.tsx" }));
+		expect(onToggleMaximized).toHaveBeenCalledWith(false);
+		expect(onOpenFile).toHaveBeenCalledWith("src/App.tsx", { editing: true, mode: "file" });
 	});
 
 	it("drops the open-diff-in-center action from the maximized review", async () => {
