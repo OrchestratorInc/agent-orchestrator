@@ -213,6 +213,17 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 		? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
 		: [{ key: "question", prompt: message, fields: properties, labelled: properties.length > 1 }];
 	const grouped = delivered?.kind === "message" && asked.length > 1 ? delivered : undefined;
+	let offset = 0;
+	const promptOffsets = grouped && asked.map(({ prompt, fields }) => {
+		const start = offset;
+		const values = fields.flatMap(([name]) => {
+			const value = content?.[name];
+			return Array.isArray(value) ? value : [value];
+		}).filter((value): value is string => typeof value === "string" && value.trim() !== "");
+		const line = `${prompt} ${values.join("; ")}\n`;
+		offset += grouped.text.startsWith(line, start) ? line.length : `${prompt} ${values.map((value) => value.trim()).join("; ")}\n`.length;
+		return start;
+	});
 	const firstAnswer = delivered && asked.find(({ fields }) => givenAnswers(fields, content).length > 0);
 	if (bubbles) {
 		return (
@@ -225,7 +236,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 							{/* Each reads as a message, so each carries Copy on hover, as a reply's bubble does. */}
 							<div className="group/part flex min-w-0 items-center gap-1">
 								<div data-history-question="" data-history-prompt="" className={REPLY_BUBBLE_CLASS}>
-									<ChatMarkdown safeOrigin text={question.prompt} className="whitespace-pre-wrap break-words" />
+									<ChatMarkdown safeOrigin text={question.prompt} sourceOffset={promptOffsets?.[index]} className="whitespace-pre-wrap break-words" />
 									{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap break-words" /> : null}
 									{!form && activity.detail?.inputMode === "url" && activity.detail.url ? <RequestedUrl url={activity.detail.url} /> : null}
 								</div>
@@ -273,7 +284,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 	);
 	return (
 		<HistorySection source={grouped} className="min-w-0 space-y-5 wrap-anywhere">
-			{asked.map(({ key, prompt, fields }) => {
+			{asked.map(({ key, prompt, fields }, index) => {
 				const answers = givenAnswers(fields, content);
 				const target = key === firstAnswer?.key ? delivered : undefined;
 				const bubble = (focusId?: string) => (
@@ -295,7 +306,7 @@ export function ElicitationHistory({ activity, harness, sessionId, apiBaseUrl, r
 				const interactive = target?.kind === "message" ? renderHuman?.(target, { body: bubble(), grouped: Boolean(grouped) }) : null;
 				return (
 					<div key={key} data-history-question="" className="space-y-3">
-						<div data-history-prompt=""><ChatMarkdown safeOrigin text={prompt} className="whitespace-pre-wrap" /></div>
+						<div data-history-prompt=""><ChatMarkdown safeOrigin text={prompt} sourceOffset={promptOffsets?.[index]} className="whitespace-pre-wrap" /></div>
 						{!form && schema?.description ? <ChatMarkdown safeOrigin text={schema.description} className="whitespace-pre-wrap" /> : null}
 						{!form && activity.detail?.inputMode === "url" && activity.detail.url ? (
 							<p className="break-all text-muted-foreground">{activity.detail.url}</p>

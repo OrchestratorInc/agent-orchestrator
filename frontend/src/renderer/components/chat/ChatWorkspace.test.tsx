@@ -5341,16 +5341,17 @@ describe("ChatWorkspace timeline", () => {
 		if (!ask || ask.kind !== "activity") throw new AoError("CHAT_QUESTION_FIXTURE_MISSING", "missing question");
 		ask.detail = { schema: { properties: {
 			question_0: { type: "string", description: "First walk?" },
+			question_0_custom: { type: "string", title: "Other" },
 			question_1: { type: "string", description: "Next walk?" },
 		} } };
-		ask.inputResponse = { action: "accept", content: { question_0: "Pond loop", question_1: "Hill loop" } };
-		const text = "First walk? Pond loop\nNext walk? Hill loop";
+		ask.inputResponse = { action: "accept", content: { question_0: "Pond loop", question_0_custom: "Creek loop", question_1: "Hill loop" } };
+		const text = "First walk? Pond loop; Creek loop\nNext walk? Hill loop";
 		snapshot.items.push({ ...humanMessage(text), id: "route", turnId: "posted", sequence: 101, revision: 1, answerEdited: false, clientMessageId: "input-answer:input-1" });
 		snapshot.turns.push({ id: "posted", state: "completed", requestedAt: ask.createdAt });
 		const { container, rerender } = render(<ChatWorkspace snapshot={{ ...snapshot, items: snapshot.items.filter((item) => item !== ask) }} />);
 		const oldBody = container.querySelector<HTMLElement>('[data-chat-message-id="route"] [data-chat-message-body]')!;
 		const [oldBlock] = renderedFindBlocks(oldBody);
-		const start = text.indexOf("Hill loop");
+		const start = text.lastIndexOf("loop");
 		const prior = captureExcerptSnapshot(oldBody, findRange(oldBlock!.nodes, start, text.length)!, text);
 		rerender(<ChatWorkspace snapshot={snapshot} />);
 		const source = container.querySelectorAll('[data-find-message-id="route"][data-chat-message-revision="1"]');
@@ -5361,10 +5362,20 @@ describe("ChatWorkspace timeline", () => {
 		const match = findRange(block!.nodes, start, text.length)!;
 		const second = screen.getByText("Hill loop");
 		expect(second.contains(match.startContainer)).toBe(true);
-		expect(renderedExcerptRange(body, prior.text, prior.snapshot)?.startContainer).toBe(match.startContainer);
 		const quote = captureExcerptSnapshot(body, match, text);
-		expect(quote.snapshot.rawText).toBe("Hill loop");
-		expect(second.contains(renderedExcerptRange(body, quote.text, quote.snapshot)!.startContainer)).toBe(true);
+		expect(quote.snapshot.rawText).toBe("loop");
+		for (const saved of [prior, quote]) {
+			const restored = renderedExcerptRange(body, saved.text, saved.snapshot);
+			expect(restored?.startContainer).toBe(match.startContainer);
+			expect(restored?.startOffset).toBe(5);
+			expect(restored?.toString()).toBe("loop");
+		}
+		const prompt = text.indexOf("Next walk?");
+		const selection = findRange(block!.nodes, prompt, prompt + "Next walk?".length)!;
+		expect(captureExcerptSnapshot(body, selection, text).snapshot.rawText).toBe("Next walk?");
+		const end = text.indexOf(";");
+		expect(findRange(block!.nodes, end - 4, end + 1)?.toString()).toBe("loop");
+		expect(findRange(block!.nodes, end, end + "; Creek".length)?.toString()).toBe("Creek");
 	});
 
 	it("edits a delivered answer under its question using the delivery turn", async () => {

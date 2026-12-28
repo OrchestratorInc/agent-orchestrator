@@ -138,11 +138,19 @@ export function renderedFindBlocks(root: HTMLElement): Array<{ text: string; nod
 
 export function findRange(nodes: Text[], start: number, end: number): Range | undefined {
 	const range = document.createRange();
-	let offset = 0, started = false;
+	let offset = 0;
+	let last: Text | undefined;
 	for (const node of nodes) {
 		const next = offset + node.length;
-		if (!started && start < next) { range.setStart(node, start - offset); started = true; }
-		if (started && end <= next) { range.setEnd(node, end - offset); return range; }
+		if (node.parentNode && start < next) {
+			if (!last) range.setStart(node, Math.max(0, start - offset));
+			last = node;
+		}
+		if (end <= next) {
+			if (!last) return undefined;
+			range.setEnd(last, last === node ? end - offset : last.length);
+			return range;
+		}
 		offset = next;
 	}
 	return undefined;
