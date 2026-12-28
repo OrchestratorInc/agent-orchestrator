@@ -76,7 +76,8 @@ func (m moveStore) CancelSessionMove(ctx context.Context, id domain.SessionID, m
 	return true, m.CancelMove(ctx, moveID, at)
 }
 
-func (m moveStore) RecordMovePlacement(_ context.Context, moveID string, placed domain.MovePlacement, _ time.Time) error {
+func (m moveStore) RecordMovePlacement(_ context.Context, placed domain.MovePlacement) error {
+	moveID := placed.MoveID
 	if m.movePlacements == nil {
 		m.movePlacements = map[string][]domain.MovePlacement{}
 	}
@@ -94,12 +95,12 @@ func (m moveStore) ListMovePlacements(_ context.Context, moveID string) ([]domai
 	return slices.Clone(m.movePlacements[moveID]), nil
 }
 
-func (m moveStore) ForgetMovePlacement(_ context.Context, moveID string, placed domain.MovePlacement) error {
+func (m moveStore) ForgetMovePlacement(_ context.Context, placed domain.MovePlacement, passOn bool) error {
 	same := func(p domain.MovePlacement) bool { return p.Repo == placed.Repo && p.Branch == placed.Branch }
-	m.movePlacements[moveID] = slices.DeleteFunc(m.movePlacements[moveID], same)
+	m.movePlacements[placed.MoveID] = slices.DeleteFunc(m.movePlacements[placed.MoveID], same)
 	for _, others := range m.movePlacements {
 		for i, p := range others {
-			if same(p) && p.Was == placed.Tip {
+			if passOn && same(p) && p.Was == placed.Tip {
 				others[i].Was = placed.Was
 			}
 		}
@@ -107,13 +108,19 @@ func (m moveStore) ForgetMovePlacement(_ context.Context, moveID string, placed 
 	return nil
 }
 
-func (m moveStore) ForgetMovePlacements(_ context.Context, moveID string) error {
+func (m moveStore) ForgetMovePlacements(_ context.Context, moveID string) (dropped []domain.MovePlacement, _ error) {
 	for _, own := range slices.Clone(m.movePlacements[moveID]) {
 		for of := range m.movePlacements {
-			m.movePlacements[of] = slices.DeleteFunc(m.movePlacements[of], func(p domain.MovePlacement) bool { return p.Repo == own.Repo && p.Branch == own.Branch })
+			m.movePlacements[of] = slices.DeleteFunc(m.movePlacements[of], func(p domain.MovePlacement) bool {
+				same := p.Repo == own.Repo && p.Branch == own.Branch
+				if same {
+					dropped = append(dropped, p)
+				}
+				return same
+			})
 		}
 	}
-	return nil
+	return dropped, nil
 }
 
 func (m moveStore) MoveCancelled(_ context.Context, moveID string) (bool, error) {

@@ -595,12 +595,12 @@ type MoveCloneFolder struct {
 }
 
 type MovePlacement struct {
-	MoveID   string
-	Repo     string
-	Branch   string
-	Tip      string
-	Was      string
-	PlacedAt time.Time
+	MoveID      string
+	Repo        string
+	Branch      string
+	Tip         string
+	Was         string
+	PlacedOrder int64
 }
 
 type Notification struct {

@@ -58,10 +58,10 @@ type moveWork struct {
 // movePlacementStore records the branches a move is placing here, so that they
 // can go back even after this daemon stopped.
 type movePlacementStore interface {
-	RecordMovePlacement(ctx context.Context, moveID string, placed domain.MovePlacement, at time.Time) error
+	RecordMovePlacement(ctx context.Context, placed domain.MovePlacement) error
 	ListMovePlacements(ctx context.Context, moveID string) ([]domain.MovePlacement, error)
-	ForgetMovePlacement(ctx context.Context, moveID string, placed domain.MovePlacement) error
-	ForgetMovePlacements(ctx context.Context, moveID string) error
+	ForgetMovePlacement(ctx context.Context, placed domain.MovePlacement, passOn bool) error
+	ForgetMovePlacements(ctx context.Context, moveID string) ([]domain.MovePlacement, error)
 }
 
 // moveHere is one request that imports a move, and the branches it placed. A
@@ -373,9 +373,9 @@ func (s *Service) stopMove(ctx context.Context, moveID string) {
 // be where the move wants it.
 func (s *Service) recordPlacement(ctx context.Context, here *moveHere, repo, branch, tip string) func(was string) error {
 	return func(was string) error {
-		placed := domain.MovePlacement{Repo: repo, Branch: branch, Tip: tip, Was: was}
+		placed := domain.MovePlacement{MoveID: here.moveID, Repo: repo, Branch: branch, Tip: tip, Was: was}
 		if store, ok := s.store.(movePlacementStore); ok {
-			if err := store.RecordMovePlacement(ctx, here.moveID, placed, s.clock().UTC()); err != nil {
+			if err := store.RecordMovePlacement(ctx, placed); err != nil {
 				return err
 			}
 		}
@@ -390,20 +390,28 @@ func (s *Service) recordPlacement(ctx context.Context, here *moveHere, repo, bra
 // for an earlier move that stopped halfway: its cancel must not move them now.
 func (s *Service) keepPlacements(ctx context.Context, moveID string) {
 	if store, ok := s.store.(movePlacementStore); ok {
-		if err := store.ForgetMovePlacements(context.WithoutCancel(ctx), moveID); err != nil {
+		ctx = context.WithoutCancel(ctx)
+		kept, err := store.ForgetMovePlacements(ctx, moveID)
+		for _, placed := range kept {
+			err = errors.Join(err, sessionmove.ForgetPlaced(ctx, placed.MoveID, placed.Repo, placed.Branch))
+		}
+		if err != nil {
 			s.moveLog().WarnContext(ctx, "move: forget the placed branches", "move", moveID, "err", err)
 		}
 	}
 }
 
-func (s *Service) unplace(ctx context.Context, moveID string, placed domain.MovePlacement) error {
-	if err := sessionmove.UnplaceBranch(ctx, placed.Repo, placed.Branch, placed.Tip, placed.Was); err != nil {
+func (s *Service) unplace(ctx context.Context, placed domain.MovePlacement) error {
+	own, err := sessionmove.UnplaceBranch(ctx, placed)
+	if err != nil {
 		return err
 	}
 	if store, ok := s.store.(movePlacementStore); ok {
-		return store.ForgetMovePlacement(ctx, moveID, placed)
+		if err := store.ForgetMovePlacement(ctx, placed, own); err != nil {
+			return err
+		}
 	}
-	return nil
+	return sessionmove.ForgetPlaced(ctx, placed.MoveID, placed.Repo, placed.Branch)
 }
 
 // undoMoveHere puts the branches of an import that failed back. A worktree its
@@ -416,7 +424,7 @@ func (s *Service) undoMoveHere(ctx context.Context, here *moveHere) {
 	}
 	var err error
 	for _, placed := range here.placed {
-		err = errors.Join(err, s.unplace(ctx, here.moveID, placed))
+		err = errors.Join(err, s.unplace(ctx, placed))
 	}
 	if err != nil {
 		s.moveLog().WarnContext(ctx, "move: put the branches back", "move", here.moveID, "err", err)

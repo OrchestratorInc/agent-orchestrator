@@ -463,7 +463,7 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, here *move
 			"This project is a different repository from the moved session's.", map[string]any{"repoKey": domain.RepositoryKey(project.RepoOriginURL), "want": m.RepoKey})
 	default:
 		run, hide := s.showMove(in.MoveID, repositoryLabel(project.RepoOriginURL))
-		err := sessionmove.ImportBranch(run.following(ctx, 0), project.Path, m.Branch, m.Tip, s.recordPlacement(ctx, here, project.Path, m.Branch, m.Tip))
+		err := sessionmove.ImportBranch(run.following(ctx, 0), here.moveID, project.Path, m.Branch, m.Tip, s.recordPlacement(ctx, here, project.Path, m.Branch, m.Tip))
 		hide()
 		if err != nil {
 			return MoveImportOutcome{}, s.moveAPIError(ctx, err)

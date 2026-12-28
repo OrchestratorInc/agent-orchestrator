@@ -965,15 +965,15 @@ func TestCancellingTwoInterruptedMovesPutsTheBranchBack(t *testing.T) {
 	for _, order := range [][]string{{"m-1", "m-2"}, {"m-2", "m-1"}} {
 		repo, tip := pushedBranch(t)
 		first, branch := moveGit(t, repo, "rev-parse", tip+"^"), importManifest(tip).Branch
-		for _, at := range []string{first, tip} {
-			if err := sessionmove.PlaceBranch(ctx, repo, branch, at, func(string) error { return nil }); err != nil {
+		for i, at := range []string{first, tip} {
+			if err := sessionmove.PlaceBranch(ctx, fmt.Sprintf("m-%d", i+1), repo, branch, at, func(string) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
 		}
 		st := newFakeStore()
 		st.movePlacements = map[string][]domain.MovePlacement{
-			"m-1": {{Repo: repo, Branch: branch, Tip: first}},
-			"m-2": {{Repo: repo, Branch: branch, Tip: tip, Was: first}},
+			"m-1": {{MoveID: "m-1", Repo: repo, Branch: branch, Tip: first}},
+			"m-2": {{MoveID: "m-2", Repo: repo, Branch: branch, Tip: tip, Was: first}},
 		}
 		svc := NewWithDeps(Deps{Manager: &startingCommander{fakeCommander: &fakeCommander{}, st: st}, Store: moveStore{fakeStore: st}})
 		for _, moveID := range order {
@@ -984,6 +984,31 @@ func TestCancellingTwoInterruptedMovesPutsTheBranchBack(t *testing.T) {
 		if left := moveGit(t, repo, "for-each-ref", "refs/heads/"+branch); left != "" {
 			t.Fatalf("cancelled in the order %v, left %s", order, left)
 		}
+	}
+}
+
+// The first import's checkout is gone, and another one is at its path. That one had the branch before the second import.
+func TestCancellingAMoveLeavesTheCheckoutThatReplacedItsOwn(t *testing.T) {
+	ctx := context.Background()
+	repo, tip := pushedBranch(t)
+	first, branch := moveGit(t, repo, "rev-parse", tip+"^"), importManifest(tip).Branch
+	moveGit(t, repo, "branch", branch, first)
+	if err := sessionmove.PlaceBranch(ctx, "m-2", repo, branch, tip, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	st := newFakeStore()
+	st.movePlacements = map[string][]domain.MovePlacement{
+		"m-1": {{MoveID: "m-1", Repo: repo, Branch: branch, Tip: first}},
+		"m-2": {{MoveID: "m-2", Repo: repo, Branch: branch, Tip: tip, Was: first}},
+	}
+	svc := NewWithDeps(Deps{Manager: &startingCommander{fakeCommander: &fakeCommander{}, st: st}, Store: moveStore{fakeStore: st}})
+	for _, moveID := range []string{"m-1", "m-2"} {
+		if err := svc.CancelMoveHere(ctx, moveID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if at := moveGit(t, repo, "rev-parse", "refs/heads/"+branch); at != first {
+		t.Fatalf("the branch is at %s, want %s, where the second import found it", at, first)
 	}
 }
 
@@ -1074,7 +1099,7 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 				stopDuring(t, h)
 				placed := h.st.movePlacements["m-1"]
 				last := placed[len(placed)-1]
-				if err := sessionmove.UnplaceBranch(ctx, last.Repo, last.Branch, last.Tip, last.Was); err != nil {
+				if _, err := sessionmove.UnplaceBranch(ctx, last); err != nil {
 					t.Fatal(err)
 				}
 				h.st.movePlacements["m-1"] = placed[:len(placed)-1]
@@ -1127,6 +1152,11 @@ func TestCancelMoveHereAroundTheAgentsStart(t *testing.T) {
 				}
 				if err := h.run("m-2"); err != nil {
 					t.Fatalf("moved after a cancel: %v", err)
+				}
+				for _, repo := range repos {
+					if left := moveGit(t, repo, "for-each-ref", "refs/ao/placed"); left != "" {
+						t.Fatalf("the finished move left %s in %s", left, filepath.Base(repo))
+					}
 				}
 			})
 		}
@@ -1321,7 +1351,7 @@ func moveState(t *testing.T, repo string) string {
 		t.Fatal(err)
 	}
 	state := fmt.Sprintf("HEAD %s\nindex %x\n%s\n%s\n%s", moveGit(t, repo, "rev-parse", "--symbolic-full-name", "HEAD"), sha256.Sum256(index),
-		moveGit(t, repo, "for-each-ref", "refs/heads"), moveGit(t, repo, "worktree", "list", "--porcelain"), moveGit(t, repo, "stash", "list"))
+		moveGit(t, repo, "for-each-ref", "refs/heads", "refs/ao/placed"), moveGit(t, repo, "worktree", "list", "--porcelain"), moveGit(t, repo, "stash", "list"))
 	for _, path := range strings.Split(moveGit(t, repo, "ls-files", "-z", "-co", "--exclude-standard"), "\x00") {
 		if data, err := os.ReadFile(filepath.Join(repo, path)); err == nil {
 			state += fmt.Sprintf("\n%s %x", path, sha256.Sum256(data))

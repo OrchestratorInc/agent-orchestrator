@@ -24,20 +24,21 @@ DELETE FROM move_clone_folders WHERE path = ?;
 SELECT path FROM move_clone_folders ORDER BY path;
 
 -- name: UpsertMovePlacement :exec
-INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_at) VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_at = excluded.placed_at
+INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_order)
+VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(placed_order), 0) + 1 FROM move_placements))
+ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_order = excluded.placed_order
 WHERE excluded.was <> excluded.tip;
 
 -- name: ListMovePlacements :many
-SELECT repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch;
+SELECT move_id, repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch;
 
--- name: DeleteMovePlacements :exec
+-- name: DeleteMovePlacements :many
 -- Also what other moves recorded before this one took their branches.
 DELETE FROM move_placements WHERE EXISTS (
     SELECT 1 FROM move_placements AS own
     WHERE own.move_id = ? AND own.repo = move_placements.repo AND own.branch = move_placements.branch
-      AND own.placed_at >= move_placements.placed_at
-);
+      AND own.placed_order >= move_placements.placed_order
+) RETURNING move_id, repo, branch, tip, was;
 
 -- name: DeleteMovePlacement :exec
 DELETE FROM move_placements WHERE move_id = ? AND repo = ? AND branch = ?;

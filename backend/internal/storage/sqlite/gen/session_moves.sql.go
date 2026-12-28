@@ -45,18 +45,50 @@ func (q *Queries) DeleteMovePlacement(ctx context.Context, arg DeleteMovePlaceme
 	return err
 }
 
-const deleteMovePlacements = `-- name: DeleteMovePlacements :exec
+const deleteMovePlacements = `-- name: DeleteMovePlacements :many
 DELETE FROM move_placements WHERE EXISTS (
     SELECT 1 FROM move_placements AS own
     WHERE own.move_id = ? AND own.repo = move_placements.repo AND own.branch = move_placements.branch
-      AND own.placed_at >= move_placements.placed_at
-)
+      AND own.placed_order >= move_placements.placed_order
+) RETURNING move_id, repo, branch, tip, was
 `
 
+type DeleteMovePlacementsRow struct {
+	MoveID string
+	Repo   string
+	Branch string
+	Tip    string
+	Was    string
+}
+
 // Also what other moves recorded before this one took their branches.
-func (q *Queries) DeleteMovePlacements(ctx context.Context, moveID string) error {
-	_, err := q.db.ExecContext(ctx, deleteMovePlacements, moveID)
-	return err
+func (q *Queries) DeleteMovePlacements(ctx context.Context, moveID string) ([]DeleteMovePlacementsRow, error) {
+	rows, err := q.db.QueryContext(ctx, deleteMovePlacements, moveID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteMovePlacementsRow{}
+	for rows.Next() {
+		var i DeleteMovePlacementsRow
+		if err := rows.Scan(
+			&i.MoveID,
+			&i.Repo,
+			&i.Branch,
+			&i.Tip,
+			&i.Was,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const endCancelledSessionMove = `-- name: EndCancelledSessionMove :execrows
@@ -148,10 +180,11 @@ func (q *Queries) ListMoveCloneFolders(ctx context.Context) ([]string, error) {
 }
 
 const listMovePlacements = `-- name: ListMovePlacements :many
-SELECT repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch
+SELECT move_id, repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch
 `
 
 type ListMovePlacementsRow struct {
+	MoveID string
 	Repo   string
 	Branch string
 	Tip    string
@@ -168,6 +201,7 @@ func (q *Queries) ListMovePlacements(ctx context.Context, moveID string) ([]List
 	for rows.Next() {
 		var i ListMovePlacementsRow
 		if err := rows.Scan(
+			&i.MoveID,
 			&i.Repo,
 			&i.Branch,
 			&i.Tip,
@@ -210,18 +244,18 @@ func (q *Queries) MovePlacementsPast(ctx context.Context, arg MovePlacementsPast
 }
 
 const upsertMovePlacement = `-- name: UpsertMovePlacement :exec
-INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_at) VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_at = excluded.placed_at
+INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_order)
+VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(placed_order), 0) + 1 FROM move_placements))
+ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_order = excluded.placed_order
 WHERE excluded.was <> excluded.tip
 `
 
 type UpsertMovePlacementParams struct {
-	MoveID   string
-	Repo     string
-	Branch   string
-	Tip      string
-	Was      string
-	PlacedAt time.Time
+	MoveID string
+	Repo   string
+	Branch string
+	Tip    string
+	Was    string
 }
 
 func (q *Queries) UpsertMovePlacement(ctx context.Context, arg UpsertMovePlacementParams) error {
@@ -231,7 +265,6 @@ func (q *Queries) UpsertMovePlacement(ctx context.Context, arg UpsertMovePlaceme
 		arg.Branch,
 		arg.Tip,
 		arg.Was,
-		arg.PlacedAt,
 	)
 	return err
 }

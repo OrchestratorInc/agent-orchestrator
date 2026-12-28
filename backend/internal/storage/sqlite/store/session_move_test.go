@@ -168,7 +168,7 @@ func TestEndSessionMoveStartedForComparesTheMove(t *testing.T) {
 // What is kept for a move that stopped halfway goes only branch by branch, or
 // once another move took the branch, however long ago it was.
 func TestMovePlacementsStayUntilTheirBranchIsSettled(t *testing.T) {
-	ctx, s, long := context.Background(), newTestStore(t), time.Now().Add(-365*24*time.Hour)
+	ctx, s := context.Background(), newTestStore(t)
 	want := func(moveID string, repos ...string) {
 		t.Helper()
 		placed, err := s.ListMovePlacements(ctx, moveID)
@@ -184,7 +184,7 @@ func TestMovePlacementsStayUntilTheirBranchIsSettled(t *testing.T) {
 		}
 	}
 	for _, repo := range []string{"/api", "/docs", "/web"} {
-		if err := s.RecordMovePlacement(ctx, "m-1", domain.MovePlacement{Repo: repo, Branch: "feat/x", Tip: "tip"}, long); err != nil {
+		if err := s.RecordMovePlacement(ctx, domain.MovePlacement{MoveID: "m-1", Repo: repo, Branch: "feat/x", Tip: "tip"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -192,44 +192,52 @@ func TestMovePlacementsStayUntilTheirBranchIsSettled(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("m-1", "/api", "/docs", "/web")
-	if err := s.ForgetMovePlacement(ctx, "m-1", domain.MovePlacement{Repo: "/docs", Branch: "feat/x", Tip: "tip"}); err != nil {
+	if err := s.ForgetMovePlacement(ctx, domain.MovePlacement{MoveID: "m-1", Repo: "/docs", Branch: "feat/x", Tip: "tip"}, true); err != nil {
 		t.Fatal(err)
 	}
 	want("m-1", "/api", "/web")
-	for moveID, placed := range map[string]domain.MovePlacement{
+	for _, placed := range []domain.MovePlacement{
 		// Taken as it was, which a retry of the move that placed it does not record over.
-		"m-1": {Repo: "/web", Branch: "feat/x", Tip: "tip", Was: "tip"},
-		"m-2": {Repo: "/web", Branch: "feat/x", Tip: "tip", Was: "tip"},
-		"m-3": {Repo: "/api", Branch: "feat/x", Tip: "later", Was: "tip"},
+		{MoveID: "m-1", Repo: "/web", Branch: "feat/x", Tip: "tip", Was: "tip"},
+		{MoveID: "m-2", Repo: "/web", Branch: "feat/x", Tip: "tip", Was: "tip"},
+		{MoveID: "m-3", Repo: "/api", Branch: "feat/x", Tip: "later", Was: "tip"},
 	} {
-		if err := s.RecordMovePlacement(ctx, moveID, placed, time.Now()); err != nil {
+		if err := s.RecordMovePlacement(ctx, placed); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if placed, err := s.ListMovePlacements(ctx, "m-1"); err != nil || placed[1].Was != "" {
 		t.Fatalf("after a retry: %+v, %v", placed, err)
 	}
-	if err := s.ForgetMovePlacements(ctx, "m-2"); err != nil {
-		t.Fatal(err)
+	if dropped, err := s.ForgetMovePlacements(ctx, "m-2"); err != nil || len(dropped) != 2 {
+		t.Fatalf("dropped %+v, %v, want its own and the one before it", dropped, err)
 	}
 	want("m-1", "/api")
 	want("m-2")
 	// An old import that is answered again took nothing from a newer one.
-	for moveID, at := range map[string]time.Time{"m-4": long, "m-5": time.Now()} {
-		if err := s.RecordMovePlacement(ctx, moveID, domain.MovePlacement{Repo: "/cli", Branch: "feat/x", Tip: moveID, Was: "before"}, at); err != nil {
+	for _, moveID := range []string{"m-4", "m-5"} {
+		if err := s.RecordMovePlacement(ctx, domain.MovePlacement{MoveID: moveID, Repo: "/cli", Branch: "feat/x", Tip: moveID, Was: "before"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.ForgetMovePlacements(ctx, "m-4"); err != nil {
+	if _, err := s.ForgetMovePlacements(ctx, "m-4"); err != nil {
 		t.Fatal(err)
 	}
 	want("m-4")
 	want("m-5", "/cli")
-	if err := s.ForgetMovePlacement(ctx, "m-1", domain.MovePlacement{Repo: "/api", Branch: "feat/x", Tip: "tip", Was: "before"}); err != nil {
+	if err := s.ForgetMovePlacement(ctx, domain.MovePlacement{MoveID: "m-1", Repo: "/api", Branch: "feat/x", Tip: "tip", Was: "before"}, true); err != nil {
 		t.Fatal(err)
 	}
 	want("m-1")
-	if placed, err := s.ListMovePlacements(ctx, "m-3"); err != nil || len(placed) != 1 || placed[0].Was != "before" {
-		t.Fatalf("the move on top of it: %+v, %v", placed, err)
+	onTop := func(was string) {
+		t.Helper()
+		if placed, err := s.ListMovePlacements(ctx, "m-3"); err != nil || len(placed) != 1 || placed[0].Was != was {
+			t.Fatalf("the move on top of it: %+v, %v, want it to go back to %q", placed, err, was)
+		}
 	}
+	onTop("before")
+	if err := s.ForgetMovePlacement(ctx, domain.MovePlacement{MoveID: "m-1", Repo: "/api", Branch: "feat/x", Tip: "before", Was: "other"}, false); err != nil {
+		t.Fatal(err)
+	}
+	onTop("before")
 }

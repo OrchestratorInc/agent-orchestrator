@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -129,13 +130,13 @@ func SettlePushed(ctx context.Context, worktree string) error {
 	if err := refuseOperation(ctx, worktree); err != nil {
 		return err
 	}
-	branch, ok := exportedBranch(ctx, worktree)
-	if !ok {
-		return ctx.Err()
+	branch, err := exportedBranch(ctx, worktree)
+	if err != nil || branch == "" {
+		return err
 	}
-	pushed, ok := resolveRef(ctx, worktree, pushedRef(branch))
-	if !ok {
-		return ctx.Err()
+	pushed, err := readRef(ctx, worktree, pushedRef(branch))
+	if err != nil || pushed == "" {
+		return err
 	}
 	if arrived, err := onOrigin(ctx, worktree, branch, pushed); err != nil || !arrived {
 		return err
@@ -164,14 +165,17 @@ func repositoryGone(worktree string) bool {
 	return ok && errors.Is(err, os.ErrNotExist)
 }
 
-// exportedBranch returns the branch the worktree is on, when its last export pushed that one.
-func exportedBranch(ctx context.Context, worktree string) (string, bool) {
-	head, err := gitLine(ctx, worktree, "symbolic-ref", "-q", "HEAD")
+// exportedBranch returns the branch the worktree is on, or "" when its last export pushed another.
+func exportedBranch(ctx context.Context, worktree string) (string, error) {
+	head, err := symbolicRef(ctx, worktree, "HEAD")
 	if err != nil {
-		return "", false
+		return "", err
 	}
-	exported, err := gitLine(ctx, worktree, "symbolic-ref", "-q", exportedRef)
-	return strings.TrimPrefix(head, "refs/heads/"), err == nil && exported == head
+	exported, err := symbolicRef(ctx, worktree, exportedRef)
+	if err != nil || exported != head {
+		return "", err
+	}
+	return strings.TrimPrefix(head, "refs/heads/"), nil
 }
 
 // lockMark is what this package writes in an index lock. settling lets one
@@ -217,8 +221,8 @@ func adoptPushed(ctx context.Context, worktree, branch, pushed string) error {
 		return err
 	}
 	defer release()
-	if now, ok := exportedBranch(ctx, worktree); !ok || now != branch {
-		return ctx.Err()
+	if now, err := exportedBranch(ctx, worktree); err != nil || now != branch {
+		return err
 	}
 	if err := refuseOperation(ctx, worktree); err != nil {
 		return err
@@ -276,8 +280,10 @@ func replaceIndex(index, from string) error {
 
 // stagedSince reports whether the index holds a version of a file that is
 // neither in base nor in pushed, and which other files are not as in pushed.
+// One that takes the place of such a version's folder, or is in a folder where
+// that version is a file, is left out: the index cannot hold both.
 func stagedSince(ctx context.Context, worktree, base, pushed string) (staged bool, behind []string, err error) {
-	unlikeBase := map[string]bool{}
+	unlikeBase, kept := map[string]bool{}, []string{}
 	for _, commit := range []string{base, pushed} {
 		out, err := runGit(ctx, worktree, nil, nil, "diff", "--cached", "--name-only", "--no-renames", "-z", commit, "--")
 		if err != nil {
@@ -289,13 +295,18 @@ func stagedSince(ctx context.Context, worktree, base, pushed string) (staged boo
 			case commit == base:
 				unlikeBase[path] = true
 			case unlikeBase[path]:
-				staged = true
+				kept = append(kept, path)
 			default:
 				behind = append(behind, path)
 			}
 		}
 	}
-	return staged, behind, nil
+	behind = slices.DeleteFunc(behind, func(path string) bool {
+		return slices.ContainsFunc(kept, func(other string) bool {
+			return strings.HasPrefix(other, path+"/") || strings.HasPrefix(path, other+"/")
+		})
+	})
+	return len(kept) > 0, behind, nil
 }
 
 // onOrigin reports whether origin's branch has commit. Whoever continues the
@@ -312,7 +323,11 @@ func onOrigin(ctx context.Context, worktree, branch, commit string) (bool, error
 	if _, err := runRemoteGit(ctx, worktree, "fetch", "--progress", "origin", "+refs/heads/"+branch+":"+tracking); err != nil {
 		return false, err
 	}
-	return contains(ctx, worktree, tracking, commit), ctx.Err()
+	_, err = runGit(ctx, worktree, nil, nil, "merge-base", "--is-ancestor", commit, tracking)
+	if saysNo(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func originTip(ctx context.Context, worktree, branch string) (string, error) {

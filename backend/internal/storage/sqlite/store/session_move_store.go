@@ -55,11 +55,11 @@ func (s *Store) MoveCancelled(ctx context.Context, moveID string) (bool, error) 
 }
 
 // RecordMovePlacement keeps where a branch was that a move is about to place.
-func (s *Store) RecordMovePlacement(ctx context.Context, moveID string, placed domain.MovePlacement, at time.Time) error {
+func (s *Store) RecordMovePlacement(ctx context.Context, placed domain.MovePlacement) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.qw.UpsertMovePlacement(ctx, gen.UpsertMovePlacementParams{
-		MoveID: moveID, Repo: placed.Repo, Branch: placed.Branch, Tip: placed.Tip, Was: placed.Was, PlacedAt: at,
+		MoveID: placed.MoveID, Repo: placed.Repo, Branch: placed.Branch, Tip: placed.Tip, Was: placed.Was,
 	})
 }
 
@@ -68,19 +68,19 @@ func (s *Store) ListMovePlacements(ctx context.Context, moveID string) ([]domain
 	rows, err := s.qr.ListMovePlacements(ctx, moveID)
 	placed := make([]domain.MovePlacement, 0, len(rows))
 	for _, row := range rows {
-		placed = append(placed, domain.MovePlacement{Repo: row.Repo, Branch: row.Branch, Tip: row.Tip, Was: row.Was})
+		placed = append(placed, domain.MovePlacement(row))
 	}
 	return placed, err
 }
 
 // ForgetMovePlacement drops one of them once its branch is back, or has moved
-// on. A move that placed the branch on top of it then puts it back to where
-// this one found it.
-func (s *Store) ForgetMovePlacement(ctx context.Context, moveID string, placed domain.MovePlacement) error {
+// on. With passOn, a move that placed the branch on top of it then puts it back
+// to where this one found it.
+func (s *Store) ForgetMovePlacement(ctx context.Context, placed domain.MovePlacement, passOn bool) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "forget move placement", func(q *gen.Queries) error {
-		if err := q.DeleteMovePlacement(ctx, gen.DeleteMovePlacementParams{MoveID: moveID, Repo: placed.Repo, Branch: placed.Branch}); err != nil {
+		if err := q.DeleteMovePlacement(ctx, gen.DeleteMovePlacementParams{MoveID: placed.MoveID, Repo: placed.Repo, Branch: placed.Branch}); err != nil || !passOn {
 			return err
 		}
 		return q.MovePlacementsPast(ctx, gen.MovePlacementsPastParams{Was: placed.Was, Repo: placed.Repo, Branch: placed.Branch, Tip: placed.Tip})
@@ -89,11 +89,16 @@ func (s *Store) ForgetMovePlacement(ctx context.Context, moveID string, placed d
 
 // ForgetMovePlacements drops what is kept for the branches of a move that
 // stay, also what another move recorded before it. A newer move's stays, as an
-// old import can be answered again.
-func (s *Store) ForgetMovePlacements(ctx context.Context, moveID string) error {
+// old import can be answered again. It returns what it dropped.
+func (s *Store) ForgetMovePlacements(ctx context.Context, moveID string) ([]domain.MovePlacement, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.qw.DeleteMovePlacements(ctx, moveID)
+	rows, err := s.qw.DeleteMovePlacements(ctx, moveID)
+	dropped := make([]domain.MovePlacement, 0, len(rows))
+	for _, row := range rows {
+		dropped = append(dropped, domain.MovePlacement(row))
+	}
+	return dropped, err
 }
 
 // AddMoveCloneFolder records a folder a move clones into until RemoveMoveCloneFolder.

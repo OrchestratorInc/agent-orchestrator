@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
 )
 
@@ -93,7 +95,7 @@ func TestMoveToCloudAndBack(t *testing.T) {
 	// and the import fetches and places it.
 	dst := filepath.Join(f.tmp, "dst")
 	g(t, f.tmp, "clone", "-q", "--single-branch", "--branch", "main", "file://"+f.origin, dst)
-	if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, noRecord); err != nil {
+	if err := ImportBranch(t.Context(), "m-1", dst, "feat/x", c.Commit, noRecord); err != nil {
 		t.Fatal(err)
 	}
 	checkout := filepath.Join(f.tmp, "dst-session")
@@ -140,7 +142,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("fast-forwards an older copy", func(t *testing.T) {
 		dst := clone("ff")
 		g(t, dst, "branch", "feat/x", f.c1)
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, noRecord); err != nil {
+		if err := ImportBranch(t.Context(), "m-1", dst, "feat/x", c.Commit, noRecord); err != nil {
 			t.Fatal(err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != c.Commit {
@@ -151,7 +153,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		dst := clone("undone")
 		place := func() string {
 			recorded := "nothing"
-			err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, func(was string) error {
+			err := ImportBranch(t.Context(), "m-1", dst, "feat/x", c.Commit, func(was string) error {
 				if at, _ := gitTry(dst, "rev-parse", "-q", "--verify", "refs/heads/feat/x"); at != was {
 					t.Fatalf("recorded %q with the branch at %q", was, at)
 				}
@@ -163,30 +165,52 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 			}
 			return recorded
 		}
-		if err := UnplaceBranch(t.Context(), dst, "feat/x", c.Commit, place()); err != nil {
+		undo := func(repo, moveID, was string) error {
+			_, err := UnplaceBranch(t.Context(), domain.MovePlacement{MoveID: moveID, Repo: repo, Branch: "feat/x", Tip: c.Commit, Was: was})
+			return err
+		}
+		stays := func(repo, moveID, was, why string) {
+			t.Helper()
+			if err := undo(repo, moveID, was); err != nil {
+				t.Fatal(err)
+			}
+			if got := g(t, repo, "rev-parse", "feat/x"); got != c.Commit {
+				t.Fatalf("%s went to %s", why, got)
+			}
+		}
+		if err := undo(dst, "m-1", place()); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := gitTry(dst, "rev-parse", "-q", "--verify", "refs/heads/feat/x"); err == nil {
 			t.Fatalf("a branch the import made is still at %s", got)
 		}
 		g(t, dst, "branch", "feat/x", f.c1)
-		if err := UnplaceBranch(t.Context(), dst, "feat/x", c.Commit, place()); err != nil {
+		was := place()
+		g(t, dst, "reflog", "expire", "--expire=now", "--all")
+		if err := undo(dst, "m-1", was); err != nil {
 			t.Fatal(err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != f.c1 {
-			t.Fatalf("feat/x = %s, want %s back", got, f.c1)
+			t.Fatalf("feat/x = %s, want %s back, also with its reflog expired", got, f.c1)
 		}
 		other := clone("another repository at its path")
 		g(t, other, "branch", "feat/x", c.Commit)
-		if err := UnplaceBranch(t.Context(), other, "feat/x", c.Commit, f.c1); err != nil {
+		stays(other, "m-1", f.c1, "a branch no import placed")
+		g(t, other, "branch", "-f", "feat/x", f.c1)
+		if err := PlaceBranch(t.Context(), "m-2", other, "feat/x", c.Commit, noRecord); err != nil {
 			t.Fatal(err)
 		}
-		if got := g(t, other, "rev-parse", "feat/x"); got != c.Commit {
-			t.Fatalf("a branch no import placed went to %s", got)
-		}
-		was := place()
+		stays(other, "m-1", "", "a branch another import placed")
+		g(t, other, "reflog", "expire", "--expire=now", "--all")
+		stays(other, "m-1", "", "a branch another import placed, its reflog expired,")
+		was = place()
+		g(t, dst, "branch", "-f", "feat/x", f.c1)
+		g(t, dst, "branch", "-f", "feat/x", c.Commit)
+		stays(dst, "m-1", was, "a branch someone put there again")
+		g(t, dst, "branch", "-f", "feat/x", f.c1)
+		was = place()
 		g(t, dst, "switch", "-q", "feat/x")
-		if err := UnplaceBranch(t.Context(), dst, "feat/x", c.Commit, was); !errors.Is(err, ErrBranchCheckedOut) {
+		if err := undo(dst, "m-1", was); !errors.Is(err, ErrBranchCheckedOut) {
 			t.Fatalf("a branch in use: err = %v, want ErrBranchCheckedOut", err)
 		}
 	})
@@ -197,7 +221,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		g(t, dst, "commit", "-q", "-am", "theirs")
 		theirs := g(t, dst, "rev-parse", "HEAD")
 		g(t, dst, "switch", "-q", "main")
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, noRecord); !errors.Is(err, ErrDiverged) {
+		if err := ImportBranch(t.Context(), "m-1", dst, "feat/x", c.Commit, noRecord); !errors.Is(err, ErrDiverged) {
 			t.Fatalf("err = %v, want ErrDiverged", err)
 		}
 		if got := g(t, dst, "rev-parse", "feat/x"); got != theirs {
@@ -207,7 +231,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 	t.Run("refuses a checked-out branch", func(t *testing.T) {
 		dst := clone("checked-out")
 		g(t, dst, "switch", "-q", "-c", "feat/x", f.c1)
-		if err := ImportBranch(t.Context(), dst, "feat/x", c.Commit, noRecord); !errors.Is(err, ErrBranchCheckedOut) {
+		if err := ImportBranch(t.Context(), "m-1", dst, "feat/x", c.Commit, noRecord); !errors.Is(err, ErrBranchCheckedOut) {
 			t.Fatalf("err = %v, want ErrBranchCheckedOut", err)
 		}
 	})
@@ -216,7 +240,7 @@ func TestImportBranchPlacesSafely(t *testing.T) {
 		writeFile(t, filepath.Join(f.src, "local.txt"), "never pushed\n", 0o644)
 		g(t, f.src, "add", "local.txt")
 		g(t, f.src, "commit", "-q", "-m", "local only")
-		if err := ImportBranch(t.Context(), dst, "feat/x", g(t, f.src, "rev-parse", "HEAD"), noRecord); !errors.Is(err, ErrMissingCommit) {
+		if err := ImportBranch(t.Context(), "m-1", dst, "feat/x", g(t, f.src, "rev-parse", "HEAD"), noRecord); !errors.Is(err, ErrMissingCommit) {
 			t.Fatalf("err = %v, want ErrMissingCommit", err)
 		}
 	})
@@ -479,10 +503,10 @@ func TestCaptureTakesAnEditGitsIndexCannotTellByTime(t *testing.T) {
 }
 
 func TestUnplacingABranchReportsAFailedLookup(t *testing.T) {
-	if err := UnplaceBranch(t.Context(), filepath.Join(t.TempDir(), "away"), "feat/x", "tip", ""); err == nil {
+	if _, err := UnplaceBranch(t.Context(), domain.MovePlacement{Repo: filepath.Join(t.TempDir(), "away"), Branch: "feat/x", Tip: "tip"}); err == nil {
 		t.Fatal("a branch nobody could look up counts as put back")
 	}
-	if err := UnplaceBranch(t.Context(), newFixture(t).src, "feat/none", "tip", ""); err != nil {
+	if _, err := UnplaceBranch(t.Context(), domain.MovePlacement{Repo: newFixture(t).src, Branch: "feat/none", Tip: "tip"}); err != nil {
 		t.Fatalf("a branch that is gone: %v", err)
 	}
 }
@@ -590,6 +614,49 @@ func TestSettlingKeepsWhatTheMoveDidNotTake(t *testing.T) {
 		}
 		if _, err := os.Stat(lock); !os.IsNotExist(err) {
 			t.Fatalf("the index is still locked: %v", err)
+		}
+	})
+	for name, tc := range map[string]struct{ exported, staged string }{
+		"staged in a folder that became a file": {exported: "docs", staged: "docs/unique"},
+		"staged as a file that became a folder": {exported: "notes/new.txt", staged: "notes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			replace := func(path, content string) {
+				t.Helper()
+				if err := os.RemoveAll(filepath.Join(f.src, strings.Split(path, "/")[0])); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(f.src, path), content, 0o644)
+			}
+			replace(tc.exported, "exported\n")
+			writeFile(t, filepath.Join(f.src, "README.md"), "exported\n", 0o644)
+			c, err := CaptureForPush(t.Context(), CaptureOptions{Worktree: f.src})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err != nil {
+				t.Fatal(err)
+			}
+			g(t, f.src, "update-ref", "refs/heads/feat/x", c.Commit)
+			replace(tc.staged, "staged since\n")
+			g(t, f.src, "add", tc.staged)
+			replace(tc.staged, "written since\n")
+			if err := SettlePushed(t.Context(), f.src); err != nil {
+				t.Fatal(err)
+			}
+			if staged, readme := g(t, f.src, "show", ":"+tc.staged), g(t, f.src, "show", ":README.md"); staged != "staged since" || readme != "exported" {
+				t.Fatalf("staged %q, README.md %q", staged, readme)
+			}
+		})
+	}
+	t.Run("with a ref git cannot read", func(t *testing.T) {
+		for _, ref := range []string{exportedRef, pushedRef("feat/x")} {
+			f, _ := edited(t)
+			writeFile(t, filepath.Join(f.src, ".git", filepath.FromSlash(ref)), "broken\n", 0o644)
+			if err := SettlePushed(t.Context(), f.src); err == nil {
+				t.Fatalf("settled without knowing what %s says", ref)
+			}
 		}
 	})
 	t.Run("with a repository git cannot read", func(t *testing.T) {

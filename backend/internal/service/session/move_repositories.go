@@ -404,7 +404,7 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	}
 	folders := make([]string, 0, len(matched))
 	for i, repo := range matched {
-		if err := sessionmove.PlaceBranch(ctx, repo.source, m.Branch, tips[i], s.recordPlacement(ctx, here, repo.source, m.Branch, tips[i])); err != nil {
+		if err := sessionmove.PlaceBranch(ctx, here.moveID, repo.source, m.Branch, tips[i], s.recordPlacement(ctx, here, repo.source, m.Branch, tips[i])); err != nil {
 			return "", s.moveRepositoryError(ctx, repo, err)
 		}
 		folders = append(folders, fmt.Sprintf("%s (folder %s)", repo.label(), repo.directory))
