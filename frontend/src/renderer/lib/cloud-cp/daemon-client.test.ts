@@ -172,13 +172,20 @@ describe("a Cloud organization as a session host", () => {
 		expect(useUiStore.getState().globalToasts).toHaveLength(0);
 	});
 
-	it("retries a timed-out Files tree without extending the connect wait or blocking the manifest", async () => {
+	it.each(["tree", "manifest"] as const)("retries only the Files %s that timed out without extending the connect wait", async (slow) => {
 		vi.useFakeTimers();
 		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
-		const manifest = Promise.withResolvers<ReturnType<typeof answer>>();
-		request.mockReturnValueOnce(manifest.promise)
-			.mockResolvedValueOnce(answer(504, { code: "WORKER_TIMEOUT" }, { "retry-after": "30" }))
-			.mockResolvedValueOnce(answer(200, { path: "src", entries: [] }));
+		const sibling = Promise.withResolvers<ReturnType<typeof answer>>();
+		const responses = {
+			tree: answer(200, { path: "src", entries: [] }),
+			manifest: answer(200, { sessionId: "ses_1", files: [] }),
+		};
+		let attempts = 0;
+		request.mockImplementation(async ({ path }: { path: string }) => {
+			if (!path.includes(`/workspace/${slow}`)) return sibling.promise;
+			if (++attempts === 1) return answer(504, { code: "WORKER_TIMEOUT" }, { "retry-after": "30" });
+			return responses[slow];
+		});
 		const changes = clientForSessionHost(HOST, "files").GET("/api/v1/sessions/{sessionId}/workspace/manifest", { params: { path: { sessionId: "ses_1" } } });
 		await vi.advanceTimersByTimeAsync(1);
 		const files = tree("files");
@@ -187,7 +194,7 @@ describe("a Cloud organization as a session host", () => {
 		await vi.advanceTimersByTimeAsync(5_000);
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
 		expect(request).toHaveBeenCalledTimes(2);
-		manifest.resolve(answer(200, { sessionId: "ses_1", files: [] }));
+		sibling.resolve(responses[slow === "tree" ? "manifest" : "tree"]);
 		await vi.advanceTimersByTimeAsync(1);
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
 		expect((await changes).data?.sessionId).toBe("ses_1");

@@ -145,9 +145,9 @@ export function noteCloudWorkerStarting(orgId: string, sessionId: string, error?
 	return waits;
 }
 
-const treeRetries = new Set<{ key: string; resume: () => void }>();
+const filesRetries = new Set<{ key: string; resume: () => void }>();
 
-export function waitForCloudTreeRetry(orgId: string, sessionId: string, signal: AbortSignal, delay: number): Promise<void> {
+export function waitForCloudFilesRetry(orgId: string, sessionId: string, signal: AbortSignal, delay: number): Promise<void> {
 	signal.throwIfAborted();
 	return new Promise((resolve) => {
 		const retry = { key: keyOf(orgId, sessionId), resume };
@@ -155,22 +155,22 @@ export function waitForCloudTreeRetry(orgId: string, sessionId: string, signal: 
 		function resume() {
 			clearTimeout(timer);
 			signal.removeEventListener("abort", resume);
-			treeRetries.delete(retry);
+			filesRetries.delete(retry);
 			resolve();
 		}
-		treeRetries.add(retry);
+		filesRetries.add(retry);
 		signal.addEventListener("abort", resume, { once: true });
 	});
 }
 
-function resumeTreeRetries(key: string) {
-	for (const retry of treeRetries) if (retry.key === key) retry.resume();
+function resumeFilesRetries(key: string) {
+	for (const retry of filesRetries) if (retry.key === key) retry.resume();
 }
 
 /** The session's worker answered (or its workspace reported ready): its reads go ahead. */
 export function noteCloudWorkerAnswered(orgId: string, sessionId: string): void {
 	const key = keyOf(orgId, sessionId);
-	resumeTreeRetries(key);
+	resumeFilesRetries(key);
 	const entry = entries.get(key);
 	if (!entry) return;
 	if (entry.timer) clearTimeout(entry.timer);
@@ -305,7 +305,7 @@ export function recordCloudWorkspaceStartupEvent(orgId: string, sessionId: strin
 		return;
 	}
 	invalidateWorkerReads(key);
-	resumeTreeRetries(key);
+	resumeFilesRetries(key);
 	// A connect starts a new worker's backoff, without stretching one already running.
 	if (cloudWorkerStartingWait(orgId, sessionId)) return;
 	setEntry(key, { attempts: 0, timeouts: 0 }, FIRST_WAIT_MS, now);
@@ -321,7 +321,7 @@ export function forgetCloudWorkerStarting(orgId: string, sessionId: string): voi
 export function resetCloudWorkerStartingForTests(): void {
 	for (const entry of entries.values()) if (entry.timer) clearTimeout(entry.timer);
 	entries.clear();
-	for (const retry of treeRetries) retry.resume();
+	for (const retry of filesRetries) retry.resume();
 	pendingReads.clear();
 	recentStartup.clear();
 	notify();

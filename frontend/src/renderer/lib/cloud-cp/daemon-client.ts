@@ -4,7 +4,7 @@ import { settingsQueryKey, type Settings } from "../../hooks/useSettings";
 import { appI18n } from "../../i18n";
 import {
 	cloudWorkerStartingDelay, cloudWorkerStartingEnd, isCloudWorkerStarting, isCloudWorkerTimeout,
-	MAX_STARTING_TIMEOUTS, noteCloudWorkerAnswered, noteCloudWorkerStarting, waitForCloudTreeRetry,
+	MAX_STARTING_TIMEOUTS, noteCloudWorkerAnswered, noteCloudWorkerStarting, waitForCloudFilesRetry,
 } from "../cloud-worker-starting";
 import { queryClient } from "../query-client";
 import { withApiErrorOwnership } from "../reported-errors";
@@ -35,12 +35,10 @@ export function cloudDaemonClient(orgId: string, reader?: "files"): DaemonClient
 
 async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files"): Promise<Response> {
 	const { method, signal } = request;
-	const { pathname } = new URL(request.url);
-	const [, session, area] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(pathname) ?? [];
+	const [, session, area] = /\/sessions\/([^/]+)\/([^/?]+)/.exec(new URL(request.url).pathname) ?? [];
 	const sessionId = session && area === "workspace" ? decodeURIComponent(session) : undefined;
 	const waits = sessionId !== undefined && method !== "PUT";
-	const filesTree = reader === "files" && method === "GET" && pathname.endsWith("/workspace/tree");
-	for (let preparing = 0, replacements = 0, treeTimeouts = 0; ; ) {
+	for (let preparing = 0, replacements = 0, filesTimeouts = 0; ; ) {
 		const finishRead = waits ? await cloudWorkerStartingEnd(orgId, sessionId, signal, reader) : undefined;
 		let response: Response;
 		let error: CloudCpError | undefined;
@@ -60,9 +58,9 @@ async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files
 			if (sessionId) noteCloudWorkerAnswered(orgId, sessionId);
 			return response;
 		}
-		if (filesTree && sessionId && isCloudWorkerTimeout(error)) {
-			if (++treeTimeouts > MAX_STARTING_TIMEOUTS) return response;
-			await waitForCloudTreeRetry(orgId, sessionId, signal, cloudWorkerStartingDelay(treeTimeouts, error));
+		if (reader === "files" && waits && isCloudWorkerTimeout(error)) {
+			if (++filesTimeouts > MAX_STARTING_TIMEOUTS) return response;
+			await waitForCloudFilesRetry(orgId, sessionId, signal, cloudWorkerStartingDelay(filesTimeouts, error));
 			continue;
 		}
 		if (sessionId && isCloudWorkerStarting(error) && noteCloudWorkerStarting(orgId, sessionId, error) && waits) continue;
