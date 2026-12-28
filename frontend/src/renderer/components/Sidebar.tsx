@@ -1,6 +1,5 @@
 import { CloudSuggestionSidebarBanner } from "./cloud-suggestions/CloudSuggestionSidebarBanner";
 import { markNavRowPending, settleNavRowPending } from "../lib/optimistic-nav-row";
-import { IS_DEV } from "../lib/is-dev";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
@@ -121,6 +120,7 @@ import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { setSessionPreviewDragSuppressed, useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
 import { effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
+import { wrappedInSeason } from "../../shared/wrapped";
 import {
 	ContextMenu,
 	ContextMenuContent,
@@ -206,6 +206,7 @@ import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarSession } from "../lib/reference-drag";
 import { focusShownSessionPane } from "../lib/session-pane-target";
 import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
+import { prefetchWrapped } from "./wrapped/prefetch";
 import { hideDropLine, showDropLine } from "@aoagents/product-ui";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
@@ -1357,8 +1358,8 @@ export const Sidebar = memo(function Sidebar({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
-					{IS_DEV ? (
-						<SidebarMenuItem>
+					{wrappedInSeason() ? (
+						<SidebarMenuItem onFocus={prefetchWrapped} onPointerDown={prefetchWrapped} onPointerEnter={prefetchWrapped}>
 							<SidebarTopNavRow
 								active={selection.isWrapped}
 								icon={<WandSparkles aria-hidden="true" />}

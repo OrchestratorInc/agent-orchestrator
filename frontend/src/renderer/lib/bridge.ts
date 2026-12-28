@@ -17,6 +17,7 @@ export const aoBridge: AoBridge =
 	({
 		wrapped: {
 			stats: async () => null,
+			prefetch: () => undefined,
 		},
 		triage: {
 			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
