@@ -92,23 +92,50 @@ func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.Sessi
 // version rows in one transaction, for when the user deletes that file, and
 // returns the removed versions' hashes.
 func (s *Store) DeleteSessionArtifactWithVersions(ctx context.Context, id domain.SessionID, path string) ([]string, error) {
-	return s.DeleteSessionArtifactsWithVersions(ctx, id, []string{path})
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var sums []string
+	err := s.inTx(ctx, "delete session artifact", func(q *gen.Queries) error {
+		var err error
+		sums, err = deleteArtifactWithVersions(ctx, q, id, path)
+		return err
+	})
+	if err != nil {
+		return nil, errors.Errorf("delete artifact for %s: %w", id, err)
+	}
+	return sums, nil
 }
 
-// DeleteSessionArtifactsWithVersions removes the artifacts at paths and their
-// version rows in one transaction, and returns the removed versions' hashes.
-func (s *Store) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, paths []string) ([]string, error) {
+func deleteArtifactWithVersions(ctx context.Context, q *gen.Queries, id domain.SessionID, path string) ([]string, error) {
+	removed, err := q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: path})
+	if err == nil {
+		err = q.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path})
+	}
+	if err != nil {
+		return nil, errors.Errorf("%q: %w", path, err)
+	}
+	return removed, nil
+}
+
+// DeleteSessionArtifactsWithVersions removes only rows that still match the staged files.
+func (s *Store) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord) ([]string, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var sums []string
 	err := s.inTx(ctx, "delete session artifacts", func(q *gen.Queries) error {
-		for _, path := range paths {
-			removed, err := q.DeleteSessionArtifactPathVersions(ctx, gen.DeleteSessionArtifactPathVersionsParams{SessionID: id, Path: path})
-			if err == nil {
-				err = q.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path})
+		rows, err := q.ListSessionArtifacts(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			current := row.SessionArtifact
+			before, ok := expected[current.Path]
+			if !ok || before.ID != current.ID || before.File != sessionArtifactRecord(current).File {
+				continue
 			}
+			removed, err := deleteArtifactWithVersions(ctx, q, id, current.Path)
 			if err != nil {
-				return errors.Errorf("%q: %w", path, err)
+				return err
 			}
 			sums = append(sums, removed...)
 		}

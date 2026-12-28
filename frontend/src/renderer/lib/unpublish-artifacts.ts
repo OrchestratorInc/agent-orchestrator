@@ -66,8 +66,10 @@ function publishKey(baseUrl: string, target: Pick<UnpublishTarget, "hostId" | "s
  */
 export function trackPublish(baseUrl: string, target: UnpublishTarget, done: Promise<unknown>): void {
 	const key = publishKey(baseUrl, target);
+	const previous = publishes.get(key);
+	const settled = previous ? Promise.allSettled([previous.done, done]).then(() => undefined) : done;
 	publishes.delete(key);
-	publishes.set(key, { baseUrl, target, done });
+	publishes.set(key, { baseUrl, target, done: settled });
 	for (const oldest of publishes.keys()) {
 		if (publishes.size <= MAX_TRACKED_PUBLISHES) break;
 		publishes.delete(oldest);

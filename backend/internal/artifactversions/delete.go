@@ -324,13 +324,13 @@ func (c *Capturer) forgetEntries(ctx context.Context, id domain.SessionID, rows 
 	inEntries := func(path string) bool {
 		return slices.ContainsFunc(entries, func(entry string) bool { return path == entry || strings.HasPrefix(path, entry+"/") })
 	}
-	var paths []string
+	expected := make(map[string]domain.SessionArtifactRecord)
 	for _, row := range rows {
 		if inEntries(row.Path) {
-			paths = append(paths, row.Path)
+			expected[row.Path] = row
 		}
 	}
-	sums, err := c.store.DeleteSessionArtifactsWithVersions(ctx, id, paths)
+	sums, err := c.store.DeleteSessionArtifactsWithVersions(ctx, id, expected)
 	if err != nil {
 		return nil, err
 	}

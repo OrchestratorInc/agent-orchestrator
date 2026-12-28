@@ -218,6 +218,24 @@ describe("a publish still running when its file is deleted", () => {
 		expect(unpublished).toEqual(["share-new"]);
 	});
 
+	it("waits for the original upload after a refused retry at a new path", async () => {
+		const links: Record<string, string> = {};
+		const { fake, unpublished } = bridge(links, { inspect: ["draft.md"] });
+		const draft = { ...file, sessionId: "retry", path: "draft.md", artifactId: "id-retry" };
+		let finish!: () => void;
+		trackPublish(BASE, draft, new Promise<void>((resolve) => { finish = resolve; }));
+		trackPublish(BASE, { ...draft, path: "final.md" }, Promise.resolve({ status: "error", message: "Another file is being shared." }));
+
+		const preparing = prepareUnpublish(BASE, [], { deleting: [{ sessionId: draft.sessionId }], bridge: fake });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(fake.inspect).not.toHaveBeenCalled();
+		links["id-retry"] = "share-retry";
+		finish();
+
+		await expect((await preparing).unpublish()).resolves.toBe(0);
+		expect(unpublished).toEqual(["share-retry"]);
+	});
+
 	it("is waited for by a whole session's delete, and not by another file's", async () => {
 		const { fake, unpublished } = bridge({ "new.md": "share-new" });
 		let finish!: () => void;

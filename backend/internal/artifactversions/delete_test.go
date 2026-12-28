@@ -441,14 +441,14 @@ func (s hookedArtifactDeletes) ListSessionArtifacts(ctx context.Context, id doma
 	return s.Store.ListSessionArtifacts(ctx, id)
 }
 
-func (s hookedArtifactDeletes) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, paths []string) ([]string, error) {
+func (s hookedArtifactDeletes) DeleteSessionArtifactsWithVersions(ctx context.Context, id domain.SessionID, expected map[string]domain.SessionArtifactRecord) ([]string, error) {
 	if s.before != nil {
 		s.before()
 	}
 	if s.err != nil {
 		return nil, s.err
 	}
-	return s.Store.DeleteSessionArtifactsWithVersions(ctx, id, paths)
+	return s.Store.DeleteSessionArtifactsWithVersions(ctx, id, expected)
 }
 
 func TestDeleteFilesKeepsWhatAWriterChangesInAMovedBundle(t *testing.T) {
@@ -563,6 +563,47 @@ func TestDeleteFilesKeepsARegistrationMadeDuringTheDelete(t *testing.T) {
 	}
 	if !registered || !h.exists(added) || h.row(added).RegisteredAt == nil {
 		t.Errorf("registered during the delete = %v, %s kept = %v with row %+v; want the file and its registration kept", registered, added, h.exists(added), h.row(added))
+	}
+}
+
+func TestDeleteFilesKeepsAReplacementRegisteredAtTheCountedPath(t *testing.T) {
+	const path = "report.md"
+	h := newHarness(t)
+	h.needsFileIdentity()
+	h.write(path, "counted")
+	h.write("other.md", "also counted")
+	h.tick()
+	h.tick()
+	original := h.register(path)
+	counted := h.counted(path, "other.md")
+	var replacement domain.FileIdentity
+	register := func() {
+		h.write(path, "replacement")
+		registration, err := sessionartifacts.Registrable(h.dir, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement = registration.File
+		if _, _, err := h.store.AddSessionArtifacts(h.ctx, h.sess.ID, []domain.SessionArtifactRegistration{registration}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if replacement == original.File || h.row(path).ID != original.ID {
+			t.Fatal("expected a different file registered under the same ID")
+		}
+	}
+
+	if err := New(hookedArtifactDeletes{Store: h.store, before: register}, h.dataDir(), nil).DeleteFiles(h.ctx, h.sess, counted); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := h.row(path); got.ID != original.ID || got.File != replacement || got.RegisteredAt == nil {
+		t.Errorf("replacement registration lost: %+v", got)
+	}
+	if h.files()[path] != "replacement" || !slices.Equal(h.bodies(path), []string{"counted"}) {
+		t.Error("replacement or its version history lost")
+	}
+	if h.exists("other.md") || h.row("other.md").ID != "" || len(h.versions("other.md")) != 0 {
+		t.Error("unchanged counted file, row or versions kept")
 	}
 }
 
