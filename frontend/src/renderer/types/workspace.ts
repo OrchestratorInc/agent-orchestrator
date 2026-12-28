@@ -273,6 +273,8 @@ export type WorkspaceSession = {
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
 	replyAt?: string;
+	/** The reply position any of the person's devices last read up to. */
+	readAt?: string;
 	unread?: boolean;
 	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
 	latestMessage?: string;
