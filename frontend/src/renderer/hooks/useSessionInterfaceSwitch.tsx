@@ -98,7 +98,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		currentOwnerRef.current = owner;
 		return () => { currentOwnerRef.current = ""; };
 	}, [owner]);
-	const interfaceSwitch = useSessionInterfaceTransition(isCloud ? sessionId : session?.id, context);
+	const interfaceSwitch = useSessionInterfaceTransition(isCloud ? sessionId : session?.id, context, session?.mode);
 	const [dialogScope, setDialogScope] = useState<DialogScope>();
 	const [conversationWork, setConversationWork] = useState<ConversationWorkState & { owner?: string }>({
 		controllerBusy: false,
@@ -274,9 +274,10 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	// stays on screen with its status in the header, as a local move does.
 	const accountMove = Boolean(interfaceSwitch.transition?.targetAccountId || interfaceSwitch.status?.endedAccountMove);
 	const accountMoveOwnsHandoff = accountMove && !interfaceSwitch.starting && (activeTransition || interfaceSwitch.settling);
+	const awaitingCloudMode = isCloud && interfaceSwitch.transition?.phase === "completed" &&
+		session?.mode !== interfaceSwitch.transition.targetMode;
 	const cloudLoader = Boolean(isCloud && !cloudDrainWaiting && !accountMoveOwnsHandoff && !(agentSwitchTo && session?.mode === "chat") && (
-		interfaceSwitch.starting || activeTransition || interfaceSwitch.settling ||
-		(interfaceSwitch.transition?.phase === "completed" && session?.mode !== interfaceSwitch.transition.targetMode)
+		interfaceSwitch.starting || activeTransition || interfaceSwitch.settling || awaitingCloudMode
 	));
 	// A local switch shows its destination the moment it is requested; the daemon
 	// finishes the handoff behind it. Only a running turn that has to drain keeps
@@ -332,7 +333,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		(interfaceSwitch.transition?.targetMode === "chat" &&
 			(activeTransition || settling))
 	));
-	const target = (activeTransition ? interfaceSwitch.transition?.targetMode : interfaceSwitch.status?.targetMode)
+	const target = (activeTransition || awaitingCloudMode ? interfaceSwitch.transition?.targetMode : interfaceSwitch.status?.targetMode)
 		?? (session?.mode === "chat" ? "tui" : "chat");
 	const newWorkDisabled = Boolean(session?.mode === "chat" && (
 		(interfaceSwitch.starting && target === "tui") ||
@@ -482,7 +483,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		? "Checking whether this agent can switch interfaces…"
 		: blockedReason || interfaceSwitch.status?.reason || interfaceSwitch.statusError;
 	// Keep startup Retry available while Cloud recovers the first switch.
-	const switchBusy = interfaceSwitch.starting || activeTransition || chatLeaveLocked ||
+	const switchBusy = interfaceSwitch.starting || activeTransition || chatLeaveLocked || awaitingCloudMode ||
 		(isCloud && interfaceSwitch.transition?.phase === "recovery_required");
 	// While a switch runs, the control is its status, with cancel on hover. Only
 	// a Cloud session's creator may cancel its agent switch or its move to

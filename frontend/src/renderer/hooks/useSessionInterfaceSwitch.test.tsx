@@ -63,7 +63,7 @@ const cloudSession: WorkspaceSession = {
 	cloud: { orgId: "org-1", createdByUserId: "user-1" },
 };
 
-type SwitchControl = ReactElement<{ children: ReactElement<{ onClick: () => void; transition?: unknown; onCancel?: () => void }> }> | null;
+type SwitchControl = ReactElement<{ children: ReactElement<{ pending: boolean; onClick: () => void; transition?: unknown; onCancel?: () => void }> }> | null;
 
 // The control is the switch button inside a hover wrapper.
 function requestSwitch(control: SwitchControl) {
@@ -112,6 +112,34 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 			targetMode: "tui", policy: "drain", historyPolicy: "strict",
 			model: "selected-model", reasoningEffort: "high",
 		}));
+	});
+
+	it.each([
+		["chat", "tui"],
+		["tui", "chat"],
+	] as const)("waits for the workspace after Cloud completes a %s to %s switch", (sourceMode, targetMode) => {
+		mocks.status = {
+			supported: true, targetMode: sourceMode,
+			transition: {
+				id: "recovered", sessionId: cloudSession.id, sourceMode, targetMode,
+				policy: "interrupt", historyPolicy: "strict", phase: "completed",
+				createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:01Z",
+			},
+		};
+		const { result, rerender } = renderHook(
+			(mode: "chat" | "tui") => useSessionInterfaceSwitch(cloudSession.id, { ...cloudSession, mode }, cloudSession.cloud),
+			{ initialProps: sourceMode },
+		);
+		const pending = () => (result.current.switchControl as SwitchControl)?.props.children.props.pending;
+		expect(result.current.cloudLoader).toBe(true);
+		expect(result.current.target).toBe(targetMode);
+		expect(result.current.switchAction?.disabled).toBe(true);
+		expect(pending()).toBe(true);
+		rerender(targetMode);
+		expect(result.current.cloudLoader).toBe(false);
+		expect(result.current.target).toBe(sourceMode);
+		expect(result.current.switchAction?.disabled).toBe(false);
+		expect(pending()).toBe(false);
 	});
 
 	it("offers no switch on a chat-only orchestrator", () => {

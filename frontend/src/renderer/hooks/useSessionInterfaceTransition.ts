@@ -371,6 +371,7 @@ export function useSessionInterfaceTransition(
 	// undefined: session row is still resolving; null: resolved local session.
 	// This prevents unresolved Cloud tabs from probing the local daemon.
 	context?: SessionInterfaceContext,
+	workspaceMode?: SessionInterfaceMode,
 ) {
 	const queryClient = useQueryClient();
 	const hostId = typeof context === "string" ? context : undefined;
@@ -581,6 +582,14 @@ export function useSessionInterfaceTransition(
 			if (refreshAttempt.current === attempt) setSettledKey(transitionKey);
 		});
 	}, [isCloud, movesAccount, queryClient, sessionId, hostId, transitionActive, transitionKey]);
+	// Cloud omits completed switches. Once the workspace shows the destination,
+	// retire our inferred completion so a later switch elsewhere cannot replay it.
+	useEffect(() => {
+		if (!isCloud || settling || transition?.phase !== "completed" || transition.targetMode !== workspaceMode) return;
+		queryClient.setQueryData<SessionInterfaceTransitionStatus>(statusKey, (current) =>
+			current?.transition === transition ? { ...current, transition: undefined } : undefined,
+		);
+	}, [isCloud, queryClient, settling, statusKey, transition, workspaceMode]);
 	// A local start refusal records a durable-free error. If any client then opens
 	// a real transition, that newer durable row supersedes the stale refusal: the
 	// switch is running or done, so the "could not switch" notice must not linger.

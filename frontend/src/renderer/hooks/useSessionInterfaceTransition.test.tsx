@@ -1308,7 +1308,12 @@ describe("interface transition polling through react-query", () => {
 		const read = vi.fn().mockResolvedValue({ supported: true, targetMode: "tui", transition });
 		cloudCpMock.ready = true;
 		cloudCpMock.client = { getSession, getInterfaceTransition: read };
-		const { result } = renderHook(() => useSessionInterfaceTransition("s", { orgId: "org" }), { wrapper });
+		const queryClient = new QueryClient();
+		const HookWrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const { result, rerender } = renderHook(
+			(mode: "chat" | "tui") => useSessionInterfaceTransition("s", { orgId: "org" }, mode),
+			{ wrapper: HookWrapper, initialProps: "chat" as "chat" | "tui" },
+		);
 		await elapse(1);
 		expect(result.current.transition?.phase).toBe("recovery_required");
 		if (outcome === "completed") {
@@ -1320,6 +1325,13 @@ describe("interface transition polling through react-query", () => {
 		}
 		await elapse(5_000);
 		expect(result.current.transition?.phase).toBe(outcome);
+		if (outcome === "completed") {
+			rerender("tui");
+			await elapse(1);
+			// A later switch from another client must not replay the old loader.
+			rerender("chat");
+			expect(result.current.transition).toBeUndefined();
+		}
 		await elapse(30_000);
 		expect(read).toHaveBeenCalledTimes(2);
 	});
