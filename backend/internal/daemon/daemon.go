@@ -28,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	grokagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
@@ -109,6 +110,7 @@ import (
 	prpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/prpreview"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfolder"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
@@ -330,6 +332,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	steps.done(stepLockWait)
 	openLogFile(cfg.DataDir)
 	defer func() { _ = dataDirLock.Release() }()
+
+	// Only the exclusive daemon can reclaim profiles left by an interrupted helper.
+	if dataDirLock != nil {
+		if err := os.RemoveAll(sessionmanager.BackgroundTaskRoot(cfg.DataDir)); err != nil {
+			log.Warn("remove abandoned background task workspaces", "err", err)
+		}
+	}
 
 	// Open the durable store and bring up the CDC substrate: DB triggers capture
 	// changes into change_log, the poller tails it, and the broadcaster fans
@@ -1101,6 +1110,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	})
 	go projectSvc.WarmCanonicalRepos(ctx)
 	sessionSvc.SetProjectIntake(projectSvc)
+	sessionSvc.SetMoveCloner(projectSvc)
 	reportSessions, ok := sessMgr.(reportSemanticSession)
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
@@ -1200,6 +1210,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Verifier:                  systeminstall.NewVerifier(agents, hostCommands),
 		Sessions:                  store,
 		Reviewers:                 store,
+		ReviewerRuntime:           runtimeAdapter,
 		DisableUpdateChecks:       !cfg.HarnessUpdateChecks,
 		DisableUpdateWhileRunning: !cfg.UpdateWhileRunning,
 		UpdateWhenIdle:            cfg.UpdateWhenIdle,
@@ -1726,6 +1737,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
+		SessionFolders:     sessionfolder.New(store),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
 		Webhook:            webhooks,
@@ -2684,6 +2696,10 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
 		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary, DeviceHome: geminiHome},
+		&agentaccount.Opencode{Binary: func(ctx context.Context) (string, error) {
+			return opencode.ResolveBinaryForMajor(ctx, 2)
+		}},
+		&agentaccount.Grok{Binary: grokagent.New().ResolveBinary},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.
