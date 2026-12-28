@@ -1986,7 +1986,7 @@ func (m *Manager) deliverAllTransitionMessages(ctx context.Context) error {
 	}
 	for _, transition := range awaiting {
 		if transition.Phase.Terminal() {
-			go m.settleTransitionMessages(transition)
+			go m.settleTransitionMessages(transition) //nolint:gosec // It outlives this pass, as after a live move.
 		}
 	}
 	transitions, err := store.ListDeliverableSessionInterfaceTransitions(ctx)
