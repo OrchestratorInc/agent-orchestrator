@@ -129,7 +129,7 @@ import { SidebarHarnessUpdateBadge, SidebarHarnessUpdateRail } from "./SidebarHa
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
 import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
 import { Input } from "./ui/input";
-import { useUiStore } from "../stores/ui-store";
+import { useBotChatStyle, useUiStore } from "../stores/ui-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useBotLastMessage } from "../hooks/useBotLastMessage";
 import { countUnreadAssistantMessages } from "../lib/bot-message-preview";
@@ -154,6 +154,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
+import { projectBotViewId } from "./bots/bot-ops";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
 import { isMacPlatform } from "../lib/platform";
@@ -2531,7 +2532,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const faceWorking = sharedFace === "working";
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	const openQuestion = useBotOpenQuestion(orchestrator?.id, project.hostId, indicator === "input" && !cloud).data ?? undefined;
-	const question = useMemo(() => (indicator === "input" && openQuestion ? questionPreview(openQuestion) : undefined), [indicator, openQuestion]);
+	const bubbleChat = useBotChatStyle(projectBotViewId(project)) === "bubbles";
+	const question = useMemo(() => (indicator === "input" && openQuestion ? questionPreview(openQuestion, bubbleChat) : undefined), [bubbleChat, indicator, openQuestion]);
 	const rowKey = sessionUiKey(project.id, project.hostId);
 	const previewAt = lastMessage?.at ? Date.parse(lastMessage.at) : 0;
 	useEffect(() => {
@@ -3024,16 +3026,16 @@ function OrchestratorPreviewCard({
 	);
 }
 
-/** A form question has a card in the chat to land on; a link request does not. */
 type QuestionPreview = { id: string; prompt?: string; total: number; inTimeline: boolean };
 
-function questionPreview({ activity, harness }: BotOpenQuestion): QuestionPreview {
+/** `inTimeline` follows ChatWorkspace's `questionInChat`: only a Bubbles chat draws a form question as a card; the rest go to the dock. */
+function questionPreview({ activity, harness }: BotOpenQuestion, bubbleChat: boolean): QuestionPreview {
 	const questions = cardQuestions(activity, harness, "show");
 	return {
 		id: activity.id,
 		prompt: questions?.[0]?.prompt ?? activity.detail?.message ?? activity.summary,
 		total: questions?.length ?? 0,
-		inTimeline: Boolean(questions?.length),
+		inTimeline: bubbleChat && Boolean(cardQuestions(activity, harness)),
 	};
 }
 

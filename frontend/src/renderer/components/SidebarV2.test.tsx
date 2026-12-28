@@ -1269,6 +1269,12 @@ describe("Sessions and orchestrators", () => {
 
 		await user.click(row.querySelector("[data-orchestrator-open]")!);
 		expect(requestChatItemFocusMock).toHaveBeenCalledWith("proj-1-orchestrator", "ask-1");
+
+		requestChatItemFocusMock.mockClear();
+		act(() => useUiStore.setState({ botChatStyles: { "proj-1": "full" } }));
+		await user.click(row.querySelector("[data-orchestrator-open]")!);
+		expect(requestChatItemFocusMock).not.toHaveBeenCalled();
+		useUiStore.setState({ botChatStyles: {} });
 		delete botOpenQuestions[orchestrator.id];
 		delete botLastMessages[orchestrator.id];
 	});

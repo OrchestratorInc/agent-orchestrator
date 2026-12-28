@@ -5717,7 +5717,7 @@ WHERE conversation_activities.conversation_id = ?1
           OR discarded.state = 'cancelled'
         )
   ))
-ORDER BY conversation_activities.sequence
+ORDER BY conversation_activities.sequence DESC
 LIMIT 10
 `
 

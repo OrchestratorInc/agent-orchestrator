@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
-import type { ConversationActivity, ConversationSnapshot } from "../types/conversation";
+import { activeTurn, latestPendingInteraction, providerLive, type ConversationActivity, type ConversationSnapshot } from "../types/conversation";
 import { toSnapshot } from "./useConversation";
 
 const OPEN_QUESTION_REFETCH_MS = 10_000;
@@ -12,11 +12,9 @@ export type BotOpenQuestion = { activity: ConversationActivity; harness: string 
 
 export const botOpenQuestionQueryKey = (sessionId: string, hostId?: string) => ["bots", "open-question", hostId ?? "local", sessionId] as const;
 
-/** The question a chat waits on, as its own chat picks it: the oldest open one, including one older than the page. */
-export function openQuestion(page: Pick<ConversationSnapshot, "items" | "openQuestions">): ConversationActivity | undefined {
-	return [...(page.openQuestions ?? []), ...page.items].find(
-		(item): item is ConversationActivity => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending",
-	);
+/** The question a chat waits on, ranked as its own chat ranks it, including one older than the page. */
+export function openQuestion(page: ConversationSnapshot): ConversationActivity | undefined {
+	return latestPendingInteraction([...(page.openQuestions ?? []), ...page.items], "user_input", activeTurn(page), providerLive(page));
 }
 
 /**

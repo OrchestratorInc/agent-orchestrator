@@ -2351,7 +2351,7 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
           OR discarded.state = 'cancelled'
         )
   ))
-ORDER BY conversation_activities.sequence
+ORDER BY conversation_activities.sequence DESC
 LIMIT 10;
 
 -- Push a provider thread title into the session label, without ever overwriting a
