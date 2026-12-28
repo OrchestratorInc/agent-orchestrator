@@ -8,10 +8,43 @@ import type { RemoteHost } from "../hooks/useRemoteHosts";
  */
 export const RETRY_FEEDBACK_MS = 700;
 
-/** Why an offline host could not be reached, in words the UI can show. */
-export function offlineReason(host: RemoteHost | undefined, t: TFunction): string {
+/** connecting: not connected since the app started. reconnecting: it was. unreachable: checks kept failing. failed: refused for another reason. */
+export type HostConnectionState = "connected" | "connecting" | "reconnecting" | "unreachable" | "unauthorized" | "incompatible" | "localNotReady" | "failed";
+
+export function hostConnectionState(host: RemoteHost | undefined, listSettled: boolean): HostConnectionState {
+	if (!host) return listSettled ? "failed" : "connecting";
+	if (host.status === "connected") return host.missedCheck ? "reconnecting" : "connected";
+	if (host.failureReason) return host.failureReason;
+	if (host.localNotReady) return "localNotReady";
+	if (host.error) return "failed";
+	if (host.cantReach) return "unreachable";
+	return host.wasConnected ? "reconnecting" : "connecting";
+}
+
+/** Still being tried and expected back: shown calmly, without a warning. */
+export function isHostPending(state: HostConnectionState): boolean {
+	return state === "connecting" || state === "reconnecting" || state === "localNotReady";
+}
+
+/** Without a label, a short status to show beside the host's own name. */
+export function hostStatusText(state: HostConnectionState, label: string, t: TFunction): string {
+	switch (state) {
+		case "connecting": return label ? t("remote.connecting", { label }) : t("remote.connectingUnnamed");
+		case "reconnecting": return label ? t("remote.reconnecting", { label }) : t("remote.reconnectingUnnamed");
+		case "unreachable": return label ? t("remote.cantReach", { label }) : t("remote.cantReachUnnamed");
+		case "unauthorized": return t("remote.passwordRejected");
+		case "incompatible": return t("remote.updateAO");
+		case "localNotReady": return label ? t("remote.localNotReady") : t("remote.connectingUnnamed");
+		case "failed": return t("remote.notConnected");
+		case "connected": return "";
+	}
+}
+
+/** Why a host is not connected, in words the UI can show. */
+export function offlineReason(host: Pick<RemoteHost, "failureReason" | "unreachable" | "missedCheck" | "error" | "localNotReady"> | undefined, t: TFunction): string {
 	if (host?.failureReason === "unauthorized") return t("remote.hostUnauthorized");
 	if (host?.failureReason === "incompatible") return t("remote.hostIncompatible");
+	if (host?.localNotReady) return t("remote.localNotReadyDetail");
 	if (host?.unreachable || host?.missedCheck) return t("remote.notAnswering");
 	if (host?.error) return host.error;
 	return t("remote.hostOffline");

@@ -30,7 +30,7 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
-import { useCloudCp } from "../hooks/useCloudCp";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { useMoveSession, useMoveTargets } from "../hooks/useMoveSession";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
@@ -49,7 +49,7 @@ import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
 import { labelForHost } from "../lib/host-clients";
 import { useShellMaybe } from "../lib/shell-context";
-import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { moveKey, useMoveStore } from "../lib/move-runner";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
@@ -60,7 +60,6 @@ import {
 	isOrchestratorSession,
 	sessionDeliverables,
 	sessionIsActive,
-	sessionWorkspaceReady,
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 	type PRState,
@@ -165,32 +164,14 @@ function uncommittedWorkspaceFiles(data: WorkspaceFilesResponse) {
  * The Changes row's totals. The workspace compares the branch with where it
  * left its base, which still counts work that has merged since. So once every
  * PR of the session is merged or closed (`shipped`), only what is not
- * committed yet counts; a Cloud session has no such split and keeps its totals.
+ * committed yet counts.
  */
 function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, shipped: boolean, hostId?: string) {
-	const localEnabled = !orchestrator && !session.cloud && !session.needsResume && sessionWorkspaceReady(session);
-	const localQuery = useQuery({
-		...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId),
-		enabled: localEnabled,
-		refetchInterval: false,
+	const filesReady = useSessionFilesReady(session);
+	const { data } = useQuery({
+		...sessionWorkspaceFilesQueryOptions(session.id, undefined, sessionHostId(session, hostId)),
+		enabled: !orchestrator && filesReady,
 	});
-	const { client: cloudClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp(Boolean(session.cloud));
-	const cloudOrgId = session.cloud?.orgId;
-	const cloudQuery = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: !orchestrator && cloudReady && Boolean(session.cloud) && Boolean(cloudOrgId) && session.runtimeConnected === true,
-		refetchInterval: 5_000,
-		queryFn: () => cloudClient.getWorkspaceReview(cloudOrgId!, session.id),
-	});
-
-	if (session.cloud) {
-		const summary = cloudQuery.data?.summary;
-		return summary
-			? { files: summary.files, additions: summary.additions, deletions: summary.deletions, loaded: true }
-			: { files: 0, additions: 0, deletions: 0, loaded: false };
-	}
-
-	const data: WorkspaceFilesResponse | undefined = localQuery.data;
 	if (!data) {
 		// The session's own list is the whole branch too, so it says nothing here.
 		const fallback = shipped ? [] : (session.changedFiles ?? []);
@@ -551,7 +532,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 			{/* Where it runs, and the moves to the other places */}
 			{!orchestrator ? <QuickMoveMenu session={!hostId || hostId === LOCAL_HOST || session.hostId === hostId ? session : { ...session, hostId }} /> : null}
 
-			{summaryGone ? <QuickAccountRow hostId={hostId} session={session} /> : null}
+			{summaryGone || botSessions ? <QuickAccountRow hostId={hostId} session={session} /> : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -721,6 +702,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								muted={routine.paused}
 								onClick={() => jumpTo("summary")}
 								testId="quick-details-bot-routine"
+								title={`${routine.name} · ${routine.scheduleText}`}
+								truncateMeta
 							/>
 						))}
 						{botRoutines.length > BOT_ROUTINE_LIMIT ? (
@@ -1224,6 +1207,8 @@ type QuickRowProps = {
 	labelDetail?: string;
 	/** The label alone on one line; the meta, and `metaEnd` at its far end, on a second line under it. */
 	stacked?: boolean;
+	/** A long meta ends in an ellipsis instead of squeezing the label out. */
+	truncateMeta?: boolean;
 	metaEnd?: ReactNode;
 	count?: number;
 	meta?: ReactNode;
@@ -1256,6 +1241,7 @@ function QuickRow({
 	testId,
 	title,
 	stacked = false,
+	truncateMeta = false,
 	metaEnd,
 	menuEntries,
 	menuLoading = false,
@@ -1311,15 +1297,15 @@ function QuickRow({
 					</span>
 				</span>
 			) : (
-				<span className="flex min-w-0 items-center gap-2">
+				<span className={cn("flex min-w-0 items-center gap-2", truncateMeta && "max-w-3/5 shrink-0")}>
 					{icon}
 					<span className="truncate">{label}</span>
 					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 				</span>
 			)}
-			{stacked ? null : <span className="flex shrink-0 items-center gap-1.5">
+			{stacked ? null : <span className={cn("flex items-center gap-1.5", truncateMeta ? "min-w-0" : "shrink-0")}>
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
-				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
+				{meta ? <span className={cn("text-xs", truncateMeta && "truncate", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}

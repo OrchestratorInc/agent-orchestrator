@@ -18,30 +18,28 @@ import { HarnessPluginsTab } from "./HarnessPluginsTab";
 
 const plugin = (id: string, displayName: string, extra: Record<string, unknown> = {}) => ({
 	id, name: id.split("@")[0], displayName, marketplace: id.split("@")[1], installed: false, enabled: false,
-	installPolicy: "AVAILABLE", authPolicy: "ON_USE", availability: "AVAILABLE", keywords: [], ...extra,
+	installPolicy: "AVAILABLE", authPolicy: "ON_USE", availability: "AVAILABLE", ...extra,
 });
 
 const linear = plugin("linear@remote", "Linear", { installed: true, enabled: true, shortDescription: "Issue tracking" });
-const github = plugin("github@remote", "GitHub", { developer: "GitHub" });
+const github = plugin("github@remote", "GitHub", { developer: "GitHub", remoteId: "plugin_github" });
+const gitlab = plugin("gitlab@remote", "GitLab");
 
 function daemon() {
-	apiMocks.get.mockImplementation(async (path: string, init?: { params?: { query?: { q?: string } } }) => {
+	apiMocks.get.mockImplementation(async (path: string, init?: { params?: { query?: { q?: string; cursor?: string } } }) => {
 		if (path === "/api/v1/agents/codex/plugins") {
 			return {
 				data: {
 					installed: [linear],
 					marketplaces: [
-						{ name: "remote", displayName: "OpenAI", remote: true, pluginCount: 2, installed: 1 },
-						{ name: "team", displayName: "Team plugins", path: "/tmp/team.json", remote: false, pluginCount: 0, installed: 0 },
+						{ name: "team", displayName: "Team plugins", path: "/tmp/team.json", pluginCount: 2, installed: 1 },
 					],
 					loadErrors: [],
 				},
 			};
 		}
 		if (path === "/api/v1/agents/codex/plugins/search") {
-			const q = init?.params?.query?.q ?? "";
-			const plugins = [github, linear].filter((p) => p.displayName.toLowerCase().includes(q.toLowerCase()));
-			return { data: { plugins, total: plugins.length } };
+			return { data: init?.params?.query?.cursor === "page2" ? { plugins: [gitlab] } : { plugins: [github, linear], nextCursor: "page2" } };
 		}
 		return { error: { message: `unexpected ${path}` } };
 	});
@@ -64,14 +62,14 @@ beforeEach(() => {
 });
 
 describe("Codex › Plugins", () => {
-	it("lists installed plugins and marketplaces, and only added marketplaces can be removed", async () => {
+	it("lists installed plugins and marketplaces without searching OpenAI's catalog", async () => {
 		renderTab();
 
-		// The loading state already carries the group title; wait for the data.
-		expect(await screen.findByText("OpenAI")).toBeTruthy();
+		expect(await screen.findByText("Team plugins")).toBeTruthy();
 		expect(screen.getAllByText("Linear").length).toBeGreaterThan(0);
 		expect(screen.getByText("2 plugins · 1 installed")).toBeTruthy();
 		expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
+		expect(apiMocks.get.mock.calls.some(([path]) => path === "/api/v1/agents/codex/plugins/search")).toBe(false);
 	});
 
 	it("says plugins are Codex-only and marks a plugin an Orchestrator connector already covers", async () => {
@@ -95,12 +93,12 @@ describe("Codex › Plugins", () => {
 			? { data: {
 				installed: [linear, bundled, remote],
 				marketplaces: [
-					{ name: "remote", displayName: "OpenAI", remote: true, pluginCount: 2, installed: 2 },
-					{ name: "bundled", displayName: "OpenAI Bundled", remote: false, pluginCount: 1, installed: 1 },
+					{ name: "remote", displayName: "OpenAI", pluginCount: 2, installed: 2 },
+					{ name: "bundled", displayName: "OpenAI Bundled", pluginCount: 1, installed: 1 },
 				],
 				loadErrors: [],
 			} }
-			: { data: { plugins: [], total: 0 } });
+			: { data: { plugins: [] } });
 		renderTab();
 
 		expect(await screen.findByText("Create visuals · OpenAI Bundled")).toBeTruthy();
@@ -120,9 +118,22 @@ describe("Codex › Plugins", () => {
 		await waitFor(() => expect(screen.getAllByRole("button", { name: "Install" })).toHaveLength(1));
 		await user.click(screen.getByRole("button", { name: "Install" }));
 
-		expect(apiMocks.post).toHaveBeenCalledWith("/api/v1/agents/codex/plugins/install", { body: { id: "github@remote" } });
+		expect(apiMocks.post).toHaveBeenCalledWith("/api/v1/agents/codex/plugins/install", { body: { id: "github@remote", marketplacePath: undefined, remoteId: "plugin_github" } });
 		await user.click(await screen.findByRole("button", { name: "Connect GitHub" }));
 		expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://example.test/github");
+	});
+
+	it("loads the next page of a search and marks what is already installed", async () => {
+		const user = userEvent.setup();
+		renderTab();
+
+		await user.type(await screen.findByRole("searchbox", { name: "Search plugins" }), "git");
+		await user.click(await screen.findByRole("button", { name: "Show more" }));
+
+		expect(await screen.findByText("GitLab")).toBeTruthy();
+		expect(screen.getAllByRole("button", { name: "Install" })).toHaveLength(2);
+		expect(screen.getByText("Installed")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 	});
 
 	it("adds a marketplace from its source and shows Codex's refusal", async () => {

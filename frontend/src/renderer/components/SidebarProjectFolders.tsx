@@ -2,13 +2,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { DndContext, PointerSensor, pointerWithin, useDroppable, useSensor, useSensors, type CollisionDetection } from "@dnd-kit/core";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Trash2 } from "@/components/app-icons";
-import { createFolder, deleteFolder, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
+import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Pin, Trash2 } from "@/components/app-icons";
+import { createFolder, deleteFolder, folderOfSession, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
+import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
+import { useTitleMarquee } from "../hooks/useTitleMarquee";
+import { apiErrorMessage } from "../lib/api-client";
 import { sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
+import { isPinnedWorker } from "../lib/sidebar-order";
 import { cn } from "../lib/utils";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
+import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
@@ -20,6 +25,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dro
 import { Pressable } from "./ui/pressable";
 
 const MAX_FOLDER_NAME_LENGTH = 80;
+const FOLDER_TOGGLE_REPEAT_MS = 800;
+const FOLDER_DOUBLE_CLICK_SLOP_PX = 6;
 
 /** Marks the row a dragged session would land in. */
 export function DropOutline() {
@@ -83,7 +90,8 @@ export function SessionRowMenuItems({ session, ...options }: { session: Workspac
 /** What a collapsed folder's row says about the sessions it hides. */
 export type FolderSignal = { indicator: SessionRowIndicator | null; label: string; urgent: boolean; session: WorkspaceSession };
 
-export function SidebarFolderRow({ scope, folder, count, containsActive, dropOver, detailed, signal, flat = false, children }: {
+/** `builtIn` is the list's Pinned folder: it lists pinned sessions and cannot be renamed or deleted. */
+export function SidebarFolderRow({ scope, folder, count, containsActive, dropOver, detailed, signal, flat = false, builtIn = false, children }: {
 	scope: FolderScope;
 	folder: ListedFolder;
 	count: number;
@@ -92,6 +100,7 @@ export function SidebarFolderRow({ scope, folder, count, containsActive, dropOve
 	detailed: boolean;
 	signal: FolderSignal | null;
 	flat?: boolean;
+	builtIn?: boolean;
 	children: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -100,11 +109,11 @@ export function SidebarFolderRow({ scope, folder, count, containsActive, dropOve
 		<li
 			className={cn(!flat && "sidebar-tree-item", detailed && "my-0.5")}
 			data-drop-over={dropOver ? "" : undefined}
-			data-sidebar-folder={folder.id}
+			data-sidebar-folder={builtIn ? "pinned" : folder.id}
 			data-slot="sidebar-menu-sub-item"
 			ref={setNodeRef}
 		>
-			<FolderHeader count={count} folder={folder} dropOver={dropOver} highlighted={dropOver || (folder.collapsed && containsActive)} scope={scope} signal={signal} />
+			<FolderHeader builtIn={builtIn} count={count} folder={folder} dropOver={dropOver} highlighted={dropOver || (folder.collapsed && containsActive)} scope={scope} signal={signal} />
 			{folder.collapsed ? null : count > 0 ? (
 				<ul aria-label={folder.name} className="sidebar-tree-nested flex min-w-0 flex-col gap-0.5 pt-0.5" data-slot="sidebar-menu-sub">
 					{children}
@@ -156,7 +165,7 @@ function FolderNameField({ initialName, onCancel, onSave, readOnly = false }: {
 }
 
 /** The row that names a new folder, which is made once it has a name. */
-export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { scope: FolderScope; folders: readonly ListedFolder[]; projectRef: RefObject<HTMLElement | null>; flat?: boolean }) {
+export function FolderDraftRow({ scope, folders, projectRef, detailed, flat = false }: { scope: FolderScope; folders: readonly ListedFolder[]; projectRef: RefObject<HTMLElement | null>; detailed: boolean; flat?: boolean }) {
 	const { t } = useTranslation();
 	const home = useContext(FolderHomeContext);
 	const queryClient = useQueryClient();
@@ -172,7 +181,7 @@ export function FolderDraftRow({ scope, folders, projectRef, flat = false }: { s
 		if (useSidebarViewStore.getState().folderDraft === draft) setFolderDraft(null);
 	};
 	return (
-		<li className={cn(!flat && "sidebar-tree-item")} data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
+		<li className={cn(!flat && "sidebar-tree-item", detailed && "my-0.5")} data-sidebar-folder="draft" data-slot="sidebar-menu-sub-item">
 			<FolderNameField
 				initialName={name}
 				readOnly={savingDraft === draft}
@@ -203,7 +212,8 @@ function focusHome(group: Element | null | undefined, home: RefObject<HTMLElemen
 	requestAnimationFrame(() => (home ? home.current?.querySelector<HTMLElement>("button") : group?.querySelector<HTMLElement>("[data-orchestrator-open]"))?.focus());
 }
 
-function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
+function FolderHeader({ scope, folder, count, dropOver, highlighted, signal, builtIn }: {
+	builtIn: boolean;
 	scope: FolderScope;
 	folder: ListedFolder;
 	count: number;
@@ -219,6 +229,8 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 	const setFolderCollapsed = useSidebarViewStore((state) => state.setFolderCollapsed);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const refocusRef = useRef(false);
+	const lastToggleRef = useRef<{ at: number; x: number; y: number; collapsedBefore: boolean; nameClickAfterPause: boolean } | null>(null);
+	const { boxRef: nameRef, textRef: nameTrackRef } = useTitleMarquee();
 	useEffect(() => {
 		if (editing || !refocusRef.current) return;
 		refocusRef.current = false;
@@ -260,75 +272,118 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal }: {
 			},
 		},
 	];
-	const Icon = folder.collapsed ? Folder : FolderOpen;
+	const Icon = builtIn ? Pin : folder.collapsed ? Folder : FolderOpen;
+	const row = (
+		<div
+			className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder group/session-row flex h-8 w-full items-center rounded-lg text-sm hover:text-foreground", highlighted || signal?.urgent ? "text-foreground" : "text-muted-foreground")}
+			data-folder-header=""
+			data-marquee-ready=""
+		>
+			<NavRowHighlight active={highlighted} />
+			{dropOver ? <DropOutline /> : null}
+			<Pressable
+				aria-expanded={!folder.collapsed}
+				aria-keyshortcuts={builtIn ? undefined : "F2"}
+				aria-label={[folder.name, folder.collapsed ? String(count) : "", signal?.label].filter(Boolean).join(", ")}
+				className={cn(
+					"relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm",
+					!builtIn && "group-hover/folder:pr-sidebar-project-actions-single [[data-folder-header]:has(>span>[data-state=open])>&]:pr-sidebar-project-actions-single",
+				)}
+				data-telemetry-id="sidebar.folder_toggle"
+				onClick={(event) => {
+					if (builtIn) {
+						setFolderCollapsed(folder.id, !folder.collapsed);
+						return;
+					}
+					const onName = event.target instanceof Element && event.target.closest("[data-folder-name]") !== null;
+					const last = lastToggleRef.current;
+					const sameSpot = last !== null && Math.abs(event.clientX - last.x) <= FOLDER_DOUBLE_CLICK_SLOP_PX && Math.abs(event.clientY - last.y) <= FOLDER_DOUBLE_CLICK_SLOP_PX;
+					if (event.detail === 2 && sameSpot && last?.nameClickAfterPause) {
+						lastToggleRef.current = null;
+						setFolderCollapsed(folder.id, last.collapsedBefore);
+						beginRename();
+						return;
+					}
+					const at = event.timeStamp;
+					lastToggleRef.current = {
+						at,
+						x: event.clientX,
+						y: event.clientY,
+						collapsedBefore: folder.collapsed,
+						nameClickAfterPause: event.detail === 1 && onName && (!last || at - last.at > FOLDER_TOGGLE_REPEAT_MS),
+					};
+					setFolderCollapsed(folder.id, !folder.collapsed);
+				}}
+				onKeyDown={(event) => {
+					if (builtIn || event.key !== "F2") return;
+					event.preventDefault();
+					beginRename();
+				}}
+				ref={buttonRef}
+				type="button"
+			>
+				<Icon aria-hidden="true" className="shrink-0" />
+				<span className="session-title min-w-0" data-folder-name="" ref={nameRef}>
+					<span className="session-title-track" ref={nameTrackRef}>{folder.name}</span>
+				</span>
+				{folder.collapsed ? (
+					<span className={cn("ml-auto inline-flex shrink-0 items-center", !builtIn && "group-hover/folder:hidden [[data-folder-header]:has(>span>[data-state=open])>button>&]:hidden")} data-folder-summary="">
+						{signal ? <SessionStatusDot indicator={signal.indicator} session={signal.session} /> : null}
+						<span className="text-caption tabular-nums text-muted-foreground">{count}</span>
+					</span>
+				) : null}
+			</Pressable>
+			{builtIn ? null : (
+				<span className="absolute inset-y-0 right-1 z-1 inline-flex items-center opacity-0 group-hover/folder:opacity-100 has-[:focus-visible]:opacity-100 has-[[data-state=open]]:opacity-100">
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button
+								aria-label={t("shell.folderActions", { name: folder.name })}
+								data-telemetry-id="sidebar.folder_menu"
+								size="icon-xs"
+								type="button"
+								variant="quiet"
+							>
+								<MoreHorizontal aria-hidden="true" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="min-w-40" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+							<MenuKitContext.Provider value={dropdownMenuKit}>
+								<MenuEntries entries={entries} />
+							</MenuKitContext.Provider>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</span>
+			)}
+		</div>
+	);
+	if (builtIn) return row;
 	return (
 		<ContextMenu>
-			<ContextMenuTrigger asChild>
-				<div
-					className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder flex h-8 w-full items-center rounded-lg text-sm hover:text-foreground", highlighted || signal?.urgent ? "text-foreground" : "text-muted-foreground")}
-					data-folder-header=""
-				>
-					<NavRowHighlight active={highlighted} />
-					{dropOver ? <DropOutline /> : null}
-					<Pressable
-						aria-expanded={!folder.collapsed}
-						aria-keyshortcuts="F2"
-						aria-label={[folder.name, folder.collapsed ? String(count) : "", signal?.label].filter(Boolean).join(", ")}
-						className="relative z-1 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2 pr-2 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring [&_svg]:size-icon-sm"
-						data-telemetry-id="sidebar.folder_toggle"
-						onClick={(event) => {
-							if (event.detail > 1) return;
-							setFolderCollapsed(folder.id, !folder.collapsed);
-						}}
-						onDoubleClick={() => {
-							// The double click's first click toggled the folder.
-							setFolderCollapsed(folder.id, !folder.collapsed);
-							beginRename();
-						}}
-						onKeyDown={(event) => {
-							if (event.key !== "F2") return;
-							event.preventDefault();
-							beginRename();
-						}}
-						ref={buttonRef}
-						type="button"
-					>
-						<Icon aria-hidden="true" className="shrink-0" />
-						<span className="min-w-0 flex-1 truncate">{folder.name}</span>
-						{folder.collapsed ? (
-							<span className="inline-flex shrink-0 items-center group-hover/folder:invisible" data-folder-summary="">
-								{signal ? <SessionStatusDot indicator={signal.indicator} session={signal.session} /> : null}
-								<span className="text-caption tabular-nums text-muted-foreground">{count}</span>
-							</span>
-						) : null}
-					</Pressable>
-					<span className="absolute inset-y-0 right-1 z-1 inline-flex items-center opacity-0 group-hover/folder:opacity-100 has-[:focus-visible]:opacity-100 has-[[data-state=open]]:opacity-100">
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button
-									aria-label={t("shell.folderActions", { name: folder.name })}
-									data-telemetry-id="sidebar.folder_menu"
-									size="icon-xs"
-									type="button"
-									variant="quiet"
-								>
-									<MoreHorizontal aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end" className="min-w-40" onCloseAutoFocus={keepFocusWhileNamingFolder}>
-								<MenuKitContext.Provider value={dropdownMenuKit}>
-									<MenuEntries entries={entries} />
-								</MenuKitContext.Provider>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					</span>
-				</div>
-			</ContextMenuTrigger>
+			<ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
 			<ContextMenuContent className="min-w-40" onCloseAutoFocus={keepFocusWhileNamingFolder}>
 				<MenuEntries entries={entries} />
 			</ContextMenuContent>
 		</ContextMenu>
 	);
+}
+
+const fileable = () => true;
+
+type PendingDrop = { pinned: boolean; done: Promise<unknown> };
+// Outside the list, so a drop still being saved survives the list folding away and remounting.
+const pendingDrops = new Map<string, PendingDrop>();
+
+/** Runs a session's drops one after another. One that only files skips after a failed one, which already said so. */
+function queueDrop(sessionKey: string, pinned: boolean, run: () => Promise<unknown>, skipAfterFailure: boolean): Promise<unknown> {
+	const before = pendingDrops.get(sessionKey)?.done;
+	const done = !before ? run() : skipAfterFailure ? before.then(run, () => undefined) : before.catch(() => undefined).then(run);
+	const drop = { pinned, done };
+	pendingDrops.set(sessionKey, drop);
+	void done.catch(() => undefined).then(() => {
+		if (pendingDrops.get(sessionKey) === drop) pendingDrops.delete(sessionKey);
+	});
+	return done;
 }
 
 /** The drop target for "no folder": everywhere in the project that is not a folder. */
@@ -354,23 +409,60 @@ function ProjectRootDrop({ id, projectRef }: { id: string; projectRef: RefObject
 	return null;
 }
 
-/** Drags sessions between one project's folders. `children` gets whether a drag is on, and the folder that would take the drop. */
-export function ProjectFolderDrag({ scope, folders, projectRef, onRootOver, children }: {
+/**
+ * Drags sessions between one project's folders. `children` gets whether a drag is on, and the folder that would take the drop.
+ * Dropping on the Pinned folder pins a session; dragging a pinned one anywhere else unpins it, then files it where it landed.
+ * A session `canFile` refuses (another computer's or a Cloud one) is only ever unpinned.
+ */
+export function ProjectFolderDrag({ scope, folders, pinnedFolderId, sessionOf, canFile = fileable, projectRef, onRootOver, children }: {
 	scope: FolderScope;
 	folders: readonly ListedFolder[];
+	pinnedFolderId: string;
+	sessionOf: (sessionKey: string) => WorkspaceSession | undefined;
+	canFile?: (sessionKey: string) => boolean;
 	projectRef: RefObject<HTMLElement | null>;
 	onRootOver: (over: boolean) => void;
 	children: (dragging: boolean, dropId: string | null) => ReactNode;
 }) {
+	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const { mutateAsync: pinSession } = usePinSession();
+	const { mutateAsync: unpinSession } = useUnpinSession();
 	const sensors = useSensors(useSensor(PointerSensor, DRAG_SENSOR_OPTIONS));
 	const [dragging, setDragging] = useState(false);
 	const [dropId, setDropId] = useState<string | null>(null);
 	const homeRef = useContext(FolderHomeContext);
+	const filedIn = (sessionKey: string) => folders.find((folder) => folder.sessionKeys.includes(sessionKey))?.id ?? PROJECT_ROOT_DROP_ID;
+	// Until a drop and its refetch finish, the row still shows its old state, so the next drop reads the requested one.
+	const isPinned = (sessionKey: string) => {
+		const pending = pendingDrops.get(sessionKey);
+		if (pending) return pending.pinned;
+		const session = sessionOf(sessionKey);
+		return session !== undefined && isPinnedWorker(session);
+	};
+	const failed = (error: unknown) => useUiStore.getState().showGlobalToast(t("shell.couldNotUpdateFolders"), apiErrorMessage(error), "error");
 	const target = (sessionKey: string, overId: string | undefined) => {
-		const drop = overId === FOLDER_HOME_DROP_ID ? PROJECT_ROOT_DROP_ID : overId;
-		const home = folders.find((folder) => folder.sessionKeys.includes(sessionKey))?.id ?? PROJECT_ROOT_DROP_ID;
+		const over = overId === FOLDER_HOME_DROP_ID ? PROJECT_ROOT_DROP_ID : overId;
+		const drop = over !== undefined && over !== pinnedFolderId && !canFile(sessionKey) ? PROJECT_ROOT_DROP_ID : over;
+		const home = isPinned(sessionKey) ? pinnedFolderId : filedIn(sessionKey);
 		return drop === undefined || drop === home ? null : drop;
+	};
+	const land = (sessionKey: string, id: string) => {
+		const session = sessionOf(sessionKey);
+		if (!session) return;
+		if (id === pinnedFolderId) {
+			void queueDrop(sessionKey, true, () => pinSession(session), false).catch(failed);
+			return;
+		}
+		const folderId = id === PROJECT_ROOT_DROP_ID ? null : id;
+		const file = async () => {
+			if (canFile(sessionKey) && folderOfSession(queryClient, scope, sessionKey) !== folderId) await moveSessionToFolder(queryClient, scope, sessionKey, folderId);
+		};
+		const run = isPinned(sessionKey) ? async () => {
+			await unpinSession(session);
+			await file();
+		} : file;
+		void queueDrop(sessionKey, false, run, run === file).catch(failed);
 	};
 	const showTarget = (id: string | null) => {
 		setDropId(id);
@@ -390,7 +482,7 @@ export function ProjectFolderDrag({ scope, folders, projectRef, onRootOver, chil
 			onDragCancel={end}
 			onDragEnd={({ active, over }) => {
 				const id = target(String(active.id), over ? String(over.id) : undefined);
-				if (id) void moveSessionToFolder(queryClient, scope, String(active.id), id === PROJECT_ROOT_DROP_ID ? null : id);
+				if (id) land(String(active.id), id);
 				end();
 			}}
 			onDragOver={({ active, over }) => showTarget(target(String(active.id), over ? String(over.id) : undefined))}

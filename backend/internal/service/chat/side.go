@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -2292,13 +2293,19 @@ type chatAttachmentLeaseHolder interface {
 // message accepted meanwhile stays committed. If settling fails, the files
 // stay held and are kept until their session is deleted.
 func (s *Service) holdSideAttachments(ctx context.Context, session domain.SessionID, texts []string) (func(accepted bool), error) {
-	leases, ok := s.store.(chatAttachmentLeaseHolder)
+	return holdMessageAttachments(ctx, s.store, s.log, session, texts)
+}
+
+// holdMessageAttachments protects staged files for messages whose acceptance
+// doesn't insert a conversation row, including native provider steers.
+func holdMessageAttachments(ctx context.Context, store Store, log *slog.Logger, session domain.SessionID, texts []string) (func(bool), error) {
+	leases, ok := store.(chatAttachmentLeaseHolder)
 	if !ok {
 		return func(bool) {}, nil
 	}
 	held, err := leases.HoldChatAttachmentLeases(ctx, session, texts)
 	if err != nil {
-		return nil, errors.Errorf("commit side question attachments: %w", err)
+		return nil, errors.Errorf("hold message attachments: %w", err)
 	}
 	return func(accepted bool) {
 		if len(held) == 0 {
@@ -2307,8 +2314,8 @@ func (s *Service) holdSideAttachments(ctx context.Context, session domain.Sessio
 		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		err := settleSideAttachmentHolds(settleCtx, leases, session, held, accepted)
-		if err != nil && s.log != nil {
-			s.log.Warn("side question attachment holds could not be settled", "sessionID", session, "accepted", accepted, "error", err)
+		if err != nil && log != nil {
+			log.Warn("message attachment holds could not be settled", "sessionID", session, "accepted", accepted, "error", err)
 		}
 	}, nil
 }

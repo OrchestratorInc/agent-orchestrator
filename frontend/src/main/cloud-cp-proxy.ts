@@ -12,9 +12,9 @@
 // cloud-control-plane-url.ts): a request whose baseUrl names any other server
 // is refused before the token is read.
 
-import { ipcMain, net } from "electron";
+import { app, ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
-import { getCloudAccessToken, getCloudCredential, signOutDeletedCloudAccount } from "./cloud-auth";
+import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
 import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
@@ -340,6 +340,7 @@ function buildHeaders(requested: Record<string, string> | undefined, token: stri
 		headers.set(name, value);
 	}
 	if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
+	headers.set("X-AO-Client", `desktop/${app.getVersion()}`);
 	return headers;
 }
 
@@ -406,18 +407,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			throw withAppOrigin(error);
 		}
 	};
-
-	// An account deleted elsewhere (another device) is signed out here too,
-	// once the control plane refuses its token for that reason.
-	function signOutIfDeleted(token: string, body: string): void {
-		let code: unknown;
-		try {
-			code = (JSON.parse(body) as { code?: unknown } | null)?.code;
-		} catch {
-			return;
-		}
-		if (code === "account_deleted") void signOutDeletedCloudAccount(getDataDir(), token);
-	}
 
 	// Work started for one account is never sent with another's token: the
 	// token and the account it belongs to are read together.
@@ -519,7 +508,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			if ((error as Error).name === "AbortError" && !internal?.signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
 			throw withAppOrigin(chromiumFetchError(error));
 		}
-		if (response.status === 401 && token) signOutIfDeleted(token, body);
 		return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 	}
 
@@ -596,7 +584,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			}
 			const body = new Uint8Array(await response.arrayBuffer());
 			if (body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) return tooLarge();
-			if (response.status === 401) signOutIfDeleted(token, new TextDecoder().decode(body));
 			return { status: response.status, headers, body };
 		} catch (error) {
 			if (timeout.aborted && !cancelled.signal.aborted) {

@@ -11,6 +11,7 @@ import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
 import { useUiStore } from "../stores/ui-store";
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
@@ -42,6 +43,7 @@ const h = vi.hoisted(() => ({
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
 	remoteWorkspaces: [] as Array<Record<string, unknown>>,
+	remoteHostWorkspaceQuery: vi.fn(),
 	preparedSessionId: "",
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
@@ -114,15 +116,19 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
 	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces }),
+	useRemoteHostWorkspacesQuery: (_hostId: string, options: { enabled?: boolean }) => {
+		h.remoteHostWorkspaceQuery(options);
+		return { data: h.remoteWorkspaces };
+	},
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
 
 const draftScope = { sessionId: "new-chat:local", incarnation: "new-chat:local" };
 
-function renderPage() {
+function renderPage(hostId?: string) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	let mount = 0;
-	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage key={mount} projectId={projectId} /></QueryClientProvider>;
+	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage key={mount} projectId={projectId} hostId={hostId} /></QueryClientProvider>;
 	const { rerender } = render(page("proj-1"));
 	return Object.assign(queryClient, {
 		showProject: (projectId: string) => rerender(page(projectId)),
@@ -163,11 +169,19 @@ beforeEach(() => {
 	h.offering = { ready: false, loaded: false, org: undefined, features: [], maxAttachmentBytes: undefined };
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
 	h.remoteWorkspaces = [];
+	h.remoteHostWorkspaceQuery.mockReset();
 	h.preparedSessionId = "";
 	window.localStorage.clear();
 });
 
 describe("NewChatPage", () => {
+	it("loads remote workspace metadata on a direct host visit", () => {
+		h.remoteWorkspaces = [{ id: "proj-1", name: "Project", kind: "project", path: "C:\\work\\repo", sessions: [] }];
+		renderPage("studio");
+		expect(h.remoteHostWorkspaceQuery).toHaveBeenCalledWith({ enabled: true, subscribed: true });
+		expect(h.workspace?.filePathsCaseInsensitive).toBe(true);
+	});
+
 	it("uses a commands hint for Cloud tasks and leaves the local skills hint unchanged", () => {
 		h.isCloudProject = true;
 		const page = renderPage();
@@ -381,6 +395,37 @@ describe("NewChatPage", () => {
 		expect(h.navigate).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("menuitem", { name: /Atlas/ }));
 		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: "app" }, replace: true });
+	});
+
+	it("starts a standalone session or a new project on a saved machine, and shows one it can't reach as offline", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		client.setQueryData(["settings"], { orchestratorMode: "v2" });
+		publishSavedRemoteHosts([
+			{ hostId: "studio", label: "Studio", status: "connected" },
+			{ hostId: "old", label: "Old Mac", status: "offline", failureReason: "incompatible" },
+		]);
+		render(<QueryClientProvider client={client}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={client}>{tray}</QueryClientProvider>);
+		const filterTo = async (name: string) => {
+			await user.click(screen.getByRole("button", { name: "Orchestrator: Standalone session" }));
+			await user.click(screen.getByRole("menuitem", { name: /Machine/ }));
+			fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(name) }));
+		};
+		await filterTo("Old Mac");
+		expect(screen.getByRole("menuitem", { name: /Standalone session.*Old Mac · Offline/ })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByText("Orchestrator versions are incompatible. Update Orchestrator on this computer and the remote host.")).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Create new" })).toBeNull();
+		await user.keyboard("{Escape}{Escape}");
+		await filterTo("Studio");
+		await user.click(screen.getByRole("menuitem", { name: /Standalone session/ }));
+		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: STANDALONE_WORKSPACE_ID }, replace: true });
+		await filterTo("Studio");
+		await user.click(screen.getByRole("menuitem", { name: "Create new" }));
+		expect(useUiStore.getState().createProjectHostId).toBe("studio");
+		publishSavedRemoteHosts([]);
 	});
 
 	it("lists the person's Cloud projects beside local ones from a local start, most recently active first", async () => {
@@ -899,7 +944,7 @@ describe("NewChatPage", () => {
 
 		act(() => h.workspace?.onHeldAttachmentsChange?.(files, false));
 		await act(async () => fireEvent.click(button));
-		expect(h.launchFallback).toHaveBeenCalledWith("Read the attached file", expect.any(String), files);
+		expect(h.launchFallback).toHaveBeenCalledWith("Read the attached file", expect.any(String), files, undefined);
 	});
 
 	it("keeps a refused retry on its project and shows why", async () => {

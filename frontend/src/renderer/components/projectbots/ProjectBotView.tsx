@@ -189,6 +189,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<BotSettingUp bot={bot} />
 	);
 	const noHomeFailed = offline || guest || Boolean(ensure.error) || ensure.data?.state === "failed";
+	const noHomeSettingUp = !noHomeFailed && ensure.data?.state !== "waiting";
 	return (
 		<>
 			<ProjectOrchestrator
@@ -200,6 +201,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 				// Shown only without a home chat: passed with one, every ensure-chat refetch would redraw the whole chat.
 				noHome={homeId ? undefined : noHome}
 				noHomeFailed={noHomeFailed}
+				noHomeSettingUp={noHomeSettingUp}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>
@@ -207,7 +209,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	);
 }
 
-function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, panelOpen, onPanelOpenChange }: {
+function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome, noHomeFailed, noHomeSettingUp, panelOpen, onPanelOpenChange }: {
 	workspace: WorkspaceSummary;
 	bot: OrchestratorIdentityView;
 	target: OrchestratorTarget;
@@ -215,6 +217,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 	homeId: string;
 	noHome: React.ReactNode;
 	noHomeFailed: boolean;
+	noHomeSettingUp: boolean;
 	panelOpen: boolean;
 	onPanelOpenChange: (open: boolean) => void;
 }) {
@@ -236,6 +239,7 @@ function ProjectOrchestrator({ workspace, bot, target, hostLabel, homeId, noHome
 				) : hostLabel ? <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">{hostLabel}</span> : null}
 				noHome={noHome}
 				noHomeFailed={noHomeFailed}
+				noHomeSettingUp={noHomeSettingUp}
 				panelOpen={panelOpen}
 				onPanelOpenChange={onPanelOpenChange}
 			/>

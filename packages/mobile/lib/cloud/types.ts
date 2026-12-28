@@ -464,24 +464,8 @@ export type CreateCloudStandaloneAgentInput = Omit<CreateCloudSessionInput, "pro
 
 // ---- Chat -------------------------------------------------------------------
 
-export type CloudClientEvent = {
-	sessionId: string;
-	sequence: number;
-	type: string;
-	/** Raw payload; its shape depends on `type`. */
-	payload: unknown;
-	createdAt: string;
-};
-
-export type CloudChatEventsPage = {
-	events: CloudClientEvent[];
-	hasMore: boolean;
-	nextAfter: number;
-	/** Only on a page read with `before`: older events remain above the after cursor. Absent, the control plane read forward. */
-	hasOlder?: boolean;
-	/** Only on a page read with `before`: the cursor for the next older page. */
-	nextBefore?: number;
-};
+export type { CloudClientEvent } from "../../../shared/cloud/conversation-types";
+export type { CloudChatEventsPage } from "../../../shared/cloud/chat-history";
 
 export type CloudApprovalMode = "default" | "accept-edits" | "auto" | "bypass-permissions";
 
@@ -498,7 +482,12 @@ export type CloudSendMessageInput = {
 	approvalMode?: CloudApprovalMode;
 	/** The composer lease's grant, when someone else has the session open (CloudComposerLease). */
 	composerEpoch?: number;
+	/** Carries on with the turn the person stopped (offering turn-continue). */
+	continuation?: boolean;
 };
+
+/** A session's conversation branches; `hiddenTurnIds` are on the ones not shown. */
+export type CloudChatBranches = { activeBranchId: string; hiddenTurnIds: string[] };
 
 export type CloudChatModel = {
 	unavailableReason?: string;
