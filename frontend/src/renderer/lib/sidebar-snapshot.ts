@@ -49,12 +49,14 @@ export function readSidebarSnapshot(scope: string): SidebarSnapshot | undefined 
 }
 
 function trimmed(workspaces: readonly WorkspaceSummary[]): WorkspaceSummary[] {
-	return workspaces.map((workspace) => ({
-		...workspace,
-		sessions: workspace.sessions
-			.filter((session) => !isArchivedSession(session) || isOrchestratorSession(session))
-			.map(({ artifactFiles: _artifacts, provisionSteps: _steps, ...session }) => session),
-	}));
+	return workspaces.map((workspace) => {
+		const listed = workspace.sessions.filter((session) => !isArchivedSession(session) || isOrchestratorSession(session));
+		// A Scratchpad with only archived sessions shows a row that counts them.
+		const kept = workspace.id === STANDALONE_WORKSPACE_ID && listed.length === 0
+			? workspace.sessions.map((session) => ({ ...session, prs: [], latestMessage: undefined }))
+			: listed;
+		return { ...workspace, sessions: kept.map(({ artifactFiles: _artifacts, provisionSteps: _steps, ...session }) => session) };
+	});
 }
 
 let signingOut = false;

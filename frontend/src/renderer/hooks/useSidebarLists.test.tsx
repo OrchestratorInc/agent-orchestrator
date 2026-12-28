@@ -239,6 +239,31 @@ describe("useSidebarLists", () => {
 		expect(showsSavedProject("growth")).toBe(false);
 	});
 
+	it("keeps the saved machines in place, with their current status, until the rows change", () => {
+		savedBy(everything);
+		const lab: RemoteHost = { hostId: "lab", label: "Lab", url: "https://lab.test", status: "connecting" };
+		const { rerender, result } = open(nothing);
+		const hosts = () => result.current.remoteHosts.map((host) => `${host.hostId} ${host.status}`);
+		rerender({ ...nothing, remoteHosts: [lab, mini("connected")], remoteHostsSettled: true });
+		expect(hosts()).toEqual(["mini connected"]);
+		rerender({ ...nothing, remoteHosts: [lab], remoteHostsSettled: true });
+		expect(hosts()).toEqual(["mini connecting"]);
+		rerender({ ...everything, remoteHosts: [{ ...lab, status: "offline" }], remoteWorkspaces: [] });
+		expect(hosts()).toEqual(["lab offline"]);
+		expect(rows(result.current)).not.toContain("infra");
+	});
+
+	it("saves a Scratchpad's archived sessions only when it lists no others", () => {
+		const archived = session("old", { isTerminated: true, latestMessage: "long text" } as Partial<WorkspaceSession>);
+		savedBy({ ...everything, workspaces: [project(STANDALONE_WORKSPACE_ID, [archived])] });
+		const { result, unmount } = open(nothing);
+		expect(result.current.workspaces[0].sessions.map((entry) => entry.id)).toEqual(["old"]);
+		expect(stored()).not.toContain("long text");
+		unmount();
+		savedBy({ ...everything, workspaces: [project(STANDALONE_WORKSPACE_ID, [archived, session("solo")])] });
+		expect(open(nothing).result.current.workspaces[0].sessions.map((entry) => entry.id)).toEqual(["solo"]);
+	});
+
 	it("keeps the saved rows, and does not leave a page waiting, when this computer's list cannot be read", () => {
 		savedBy(everything);
 		const { result } = open({ ...everything, workspaces: undefined, localFailed: true, cloudSources: { own: "ready", shared: "ready" } });

@@ -150,8 +150,9 @@ export function useSidebarLists(input: SidebarInput) {
 	}, [cloudHeld, kills, live, removals, renames, saved, shown, states]);
 
 	const hosts = useMemo(
-		() => remoteHosts.length > 0 || remoteHostsSettled || !saved ? remoteHosts : saved.hosts.map((host): RemoteHost => ({ ...host, status: "connecting" })),
-		[remoteHosts, remoteHostsSettled, saved],
+		() => !saved || (shown && (remoteHosts.length > 0 || remoteHostsSettled)) ? remoteHosts
+			: saved.hosts.map((host): RemoteHost => remoteHosts.find((now) => now.hostId === host.hostId) ?? { ...host, status: "connecting" }),
+		[remoteHosts, remoteHostsSettled, saved, shown],
 	);
 
 	useLayoutEffect(() => {
