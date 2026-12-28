@@ -196,10 +196,11 @@ it("keeps a connected host through unanswered checks, and drops it only after 20
 	expect(result.current.hosts[0]?.status).toBe("connected");
 	answering = false;
 	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(0); });
-	expect(result.current.hosts[0]?.status).toBe("connected");
+	expect(result.current.hosts[0]).toMatchObject({ status: "connected", missedCheck: true });
 	answering = true;
 	await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
 	expect(remotes.connect).toHaveBeenCalledTimes(3);
+	expect(result.current.hosts[0]).not.toHaveProperty("missedCheck");
 	expect(remotes.disconnect).not.toHaveBeenCalled();
 	answering = false;
 	await act(async () => { requestRemoteHostCheck("box-a"); await vi.advanceTimersByTimeAsync(19_000); });
@@ -207,6 +208,7 @@ it("keeps a connected host through unanswered checks, and drops it only after 20
 	expect(connectedHosts()).toContain("box-a");
 	await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
 	expect(result.current.hosts[0]).toMatchObject({ status: "offline", unreachable: true });
+	expect(result.current.hosts[0]).not.toHaveProperty("missedCheck");
 	expect(remotes.disconnect).toHaveBeenCalledWith("http://box-a:3001");
 	expect(connectedHosts()).not.toContain("box-a");
 });

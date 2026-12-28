@@ -183,6 +183,7 @@ export function TurnSettingsBar({
 	configPending,
 	error,
 	disabled,
+	lockedReason,
 	autoSelectEffortOnOpen = false,
 	agentSwitch,
 	beforePicker,
@@ -243,6 +244,7 @@ export function TurnSettingsBar({
 	autoSelectEffortOnOpen?: boolean;
 	error?: string;
 	disabled?: boolean;
+	lockedReason?: string;
 	/** Turns the model control into one picker for agent, model and effort, laid out before the permissions. */
 	agentSwitch?: AgentSwitchProps;
 	/** Drawn just before that picker, such as the context meter. */
@@ -525,7 +527,8 @@ export function TurnSettingsBar({
 				: {}),
 		};
 	const lastLive = useRef<{ key: string; source: PickerSource } | undefined>(undefined);
-	const liveKey = `${harness}:${settings.model ?? ""}`;
+	const pickerScope = JSON.stringify([agentSwitch?.cloudOrgId, agentSwitch?.hostId, agentSwitch?.projectId]);
+	const liveKey = `${pickerScope}:${harness}:${settings.model ?? ""}`;
 	if (!modelsLoading && !disabled) lastLive.current = { key: liveKey, source: current };
 	// A V2 orchestrator restarts by itself after an app update; its picker must not show that.
 	const keptSource = permissionsFixed && modelsLoading && lastLive.current?.key === liveKey ? lastLive.current.source : undefined;
@@ -581,6 +584,7 @@ export function TurnSettingsBar({
 						<>
 							{beforePicker}
 							<AgentModelPicker
+								key={pickerScope}
 								currentHarness={harness}
 								current={keptSource ?? current}
 								agentSwitch={agentSwitch}
@@ -592,6 +596,7 @@ export function TurnSettingsBar({
 								loadingModels={modelsLoading && !keptSource}
 								savedModel={settings.model || lastModel}
 								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
+								lockedReason={lockedReason}
 								extras={pickerExtras}
 								autoCompact={pickerAutoCompact}
 								onCloseAutoFocus={restoreComposerFocus}
@@ -639,6 +644,7 @@ export function TurnSettingsBar({
 							option={standaloneExecutionMode}
 							planReturn={planReturn}
 							disabled={optionDisabled}
+							lockedReason={lockedReason}
 							onChange={applyOption}
 						/>
 					) : null}
@@ -705,6 +711,7 @@ export function TurnSettingsBar({
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"
+													lockedReason={lockedReason}
 													disabled={optionDisabled}
 								leadIcon={unified ? permissionIcon(permissionLook(harness, activeApprovalMode)) : undefined}
 								showCaret
@@ -760,8 +767,8 @@ export function TurnSettingsBar({
 								disabled={optionDisabled}
 								onClick={leavePlan}
 								aria-label="Plan mode is on. Turn it off"
-								title="Plan mode is on. Click to turn it off"
-								className="rounded-lg"
+								title={lockedReason ?? "Plan mode is on. Click to turn it off"}
+								className="rounded-lg disabled:pointer-events-auto"
 							>
 								<ListTodo aria-hidden="true" className="size-icon-sm shrink-0" />
 								<span>Plan</span>
@@ -1149,11 +1156,13 @@ function ExecutionModePicker({
 	option,
 	planReturn,
 	disabled,
+	lockedReason,
 	onChange,
 }: {
 	option: ChatConfigOption;
 	planReturn?: string;
 	disabled?: boolean;
+	lockedReason?: string;
 	onChange: (optionId: string, value: ChatConfigOptionValue) => void;
 }) {
 	return (
@@ -1164,6 +1173,7 @@ function ExecutionModePicker({
 				aria-label="Model mode for the next turn"
 				aria-description={executionModeLabel(option)}
 				title="Model mode for the next turn"
+				lockedReason={lockedReason}
 				className={TRIGGER_CLASS}
 			>
 				<span className="min-w-0 max-w-[16ch] truncate">{executionModeLabel(option)}</span>
@@ -1499,6 +1509,7 @@ export function ComposerMenuRow({
 	icon: Icon,
 	title,
 	description,
+	lockedReason,
 	checked,
 	disabled,
 	onSelect,
@@ -1506,12 +1517,13 @@ export function ComposerMenuRow({
 	icon: AppIcon;
 	title: string;
 	description?: string;
+	lockedReason?: string;
 	checked?: boolean;
 	disabled?: boolean;
 	onSelect: () => void;
 }) {
 	return (
-		<OptionMenuItem disabled={disabled} onSelect={onSelect} className="gap-2">
+		<OptionMenuItem disabled={disabled} onSelect={onSelect} title={lockedReason} className="gap-2">
 			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 text-foreground">{title}</span>
 			{description ? <span className="min-w-0 truncate text-muted-foreground">{description}</span> : null}
@@ -1536,6 +1548,7 @@ export function ComposerModeItems({
 	onChange,
 	onChangeConfigOption,
 	disabled,
+	lockedReason,
 }: {
 	configOptions: ChatConfigOption[];
 	settings: TurnSettings;
@@ -1544,6 +1557,7 @@ export function ComposerModeItems({
 	onChange?: (next: TurnSettings) => void;
 	onChangeConfigOption?: (optionId: string, value: ChatConfigOptionValue) => Promise<unknown> | void;
 	disabled?: boolean;
+	lockedReason?: string;
 }) {
 	const grouped = partitionConfigOptions(configOptions);
 	const apply = (optionId: string, value: ChatConfigOptionValue) => {
@@ -1575,7 +1589,8 @@ export function ComposerModeItems({
 			key={index}
 			icon={row.icon}
 			title={row.title}
-			description={`Turn ${row.title.toLowerCase()} ${row.on ? "off" : "on"}`}
+			description={lockedReason ?? `Turn ${row.title.toLowerCase()} ${row.on ? "off" : "on"}`}
+			lockedReason={lockedReason}
 			checked={row.on}
 			disabled={disabled}
 			onSelect={row.toggle}
@@ -1592,6 +1607,7 @@ export function ComposerModeItems({
 function Picker({
 	label,
 	title,
+	lockedReason,
 	disabled,
 	badge,
 	children,
@@ -1603,6 +1619,7 @@ function Picker({
 }: {
 	label: string;
 	title: string;
+	lockedReason?: string;
 	disabled?: boolean;
 	/** The current choice will not hold for the next message: marked red. */
 	alert?: boolean;
@@ -1617,12 +1634,17 @@ function Picker({
 	/** Which trigger edge the panel pins to: the one that stays put while the label changes width. */
 	align?: "start" | "end";
 }) {
+	// A narrow composer folds an iconed label away; the tooltip and the
+	// description still name the current choice.
+	const folds = Boolean(alert || LeadIcon);
 	return (
 		<OptionMenu>
 				<OptionMenuTrigger variant="ghost"
 					showCaret={showCaret}
 					aria-label={title}
-					title={title}
+					aria-description={folds ? label : undefined}
+					title={folds ? `${title}: ${label}` : title}
+					lockedReason={lockedReason}
 					disabled={disabled}
 					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>
@@ -1630,7 +1652,7 @@ function Picker({
 					    never reads as one more muted label, while the text stays neutral. */}
 					{alert ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />
 						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
-					<span className="min-w-0 max-w-[16ch] truncate">{label}</span>
+					<span data-composer-label={folds ? "" : undefined} className="min-w-0 max-w-[16ch] truncate">{label}</span>
 					{badge}
 				</OptionMenuTrigger>
 			<OptionMenuContent

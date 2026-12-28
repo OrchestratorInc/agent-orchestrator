@@ -8,6 +8,7 @@ package gen
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -1140,6 +1141,52 @@ func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.S
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listHarnessSessionUsage = `-- name: ListHarnessSessionUsage :many
+SELECT harness, COUNT(*) AS session_count, CAST(MAX(created_at) AS TEXT) AS last_used_at
+FROM sessions
+WHERE harness IN (/*SLICE:harnesses*/?)
+GROUP BY harness
+`
+
+type ListHarnessSessionUsageRow struct {
+	Harness      domain.AgentHarness
+	SessionCount int64
+	LastUsedAt   string
+}
+
+func (q *Queries) ListHarnessSessionUsage(ctx context.Context, harnesses []domain.AgentHarness) ([]ListHarnessSessionUsageRow, error) {
+	query := listHarnessSessionUsage
+	var queryParams []interface{}
+	if len(harnesses) > 0 {
+		for _, v := range harnesses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:harnesses*/?", strings.Repeat(",?", len(harnesses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:harnesses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHarnessSessionUsageRow{}
+	for rows.Next() {
+		var i ListHarnessSessionUsageRow
+		if err := rows.Scan(&i.Harness, &i.SessionCount, &i.LastUsedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -2486,7 +2533,9 @@ func (q *Queries) SetSessionMoveConversationPlaced(ctx context.Context, arg SetS
 }
 
 const setSessionMoveStarted = `-- name: SetSessionMoveStarted :execrows
-UPDATE sessions SET move_started = ?, updated_at = ? WHERE id = ?
+UPDATE sessions SET move_started = ?1, updated_at = ?2
+WHERE id = ?3
+    AND NOT EXISTS (SELECT 1 FROM cancelled_moves WHERE move_id = ?1)
 `
 
 type SetSessionMoveStartedParams struct {
@@ -2495,6 +2544,7 @@ type SetSessionMoveStartedParams struct {
 	ID          domain.SessionID
 }
 
+// Never records a move the person cancelled.
 func (q *Queries) SetSessionMoveStarted(ctx context.Context, arg SetSessionMoveStartedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setSessionMoveStarted, arg.MoveStarted, arg.UpdatedAt, arg.ID)
 	if err != nil {

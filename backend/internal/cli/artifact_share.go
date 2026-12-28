@@ -30,6 +30,7 @@ const (
 )
 
 func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
+	const sessionHelp = "Omit the session argument to use the current session. An explicit session ID cannot be blank."
 	var shareJSON bool
 	share := &cobra.Command{
 		Use:   "share [<session>] <path>",
@@ -40,10 +41,10 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 			"the images and other files it uses from its own folder. Sharing a file again\n" +
 			"updates the same link, unless the link is public or shared with someone: then only\n" +
 			"you can change it, in the app.\n\n" +
-			"Inside a session, the session is this one; an agent shares only its own session's\n" +
-			"artifacts.\n\n" +
+			sessionHelp + "\nAn agent shares only its own session's artifacts.\n\n" +
 			"These commands need `ao login`. With --host cloud, Orchestrator must also be running on\n" +
-			"this machine: it keeps the record of each link.",
+			"this machine: it keeps the record of each link. In an Orchestrator Cloud session they\n" +
+			"need no login: the link belongs to the person who started the session.",
 		Example: `  ao artifact share proof/index.html
   ao artifact share 4f0c9e2a-... report.html --host cloud`,
 		Args: usageArgs(cobra.RangeArgs(1, 2)),
@@ -57,7 +58,7 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 	unshare := &cobra.Command{
 		Use:   "unshare [<session>] <path>",
 		Short: "Unpublish an artifact's share link",
-		Long:  "Unpublish the share link a session's artifact was published to. The link stops opening at once.",
+		Long:  "Unpublish the share link a session's artifact was published to. The link stops opening at once.\n\n" + sessionHelp,
 		Args:  usageArgs(cobra.RangeArgs(1, 2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.artifactUnshare(cmd.Context(), cmd.OutOrStdout(), args, unshareJSON)
@@ -69,7 +70,7 @@ func newArtifactShareCommands(ctx *commandContext) []*cobra.Command {
 	shares := &cobra.Command{
 		Use:   "shares [<session>]",
 		Short: "List a session's share links",
-		Long:  "List the share links a session's artifacts are published to: path, link, who it opens for, and who it is shared with.",
+		Long:  "List the share links a session's artifacts are published to: path, link, who it opens for, and who it is shared with.\n\n" + sessionHelp,
 		Args:  usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.artifactShares(cmd.Context(), cmd.OutOrStdout(), args, sharesJSON)
@@ -137,10 +138,16 @@ type shareScope struct {
 	baseURL       string
 	cloud         bool
 	localRecords  bool
+	hosted        bool
+}
+
+func (s shareScope) hostedShares() string {
+	return "sessions/" + url.PathEscape(s.session) + "/artifact-shares"
 }
 
 func (c *commandContext) shareScope(ctx context.Context, args []string, withPath bool) (shareScope, string, error) {
-	var session, file string
+	session := c.fromSession
+	var file string
 	switch {
 	case withPath && len(args) == 2:
 		session, file = strings.TrimSpace(args[0]), args[1]
@@ -149,19 +156,22 @@ func (c *commandContext) shareScope(ctx context.Context, args []string, withPath
 	case len(args) == 1:
 		session = strings.TrimSpace(args[0])
 	}
-	own := c.fromSession
 	if session == "" {
-		session = own
+		return shareScope{}, "", usageError{errors.New("provide a non-empty session ID or omit the session argument inside a session")}
 	}
-	if session == "" {
-		return shareScope{}, "", usageError{errors.New("name the session, as in `ao artifact share <session> <path>`; inside a session it is that session")}
-	}
-	if own != "" && session != own {
+	if own := c.fromSession; own != "" && session != own {
 		return shareScope{}, "", exitError{code: exitRefused, err: fmt.Errorf("an agent shares only its own session's artifacts; this is %s", own)}
 	}
-	file = path.Clean(strings.Trim(strings.TrimSpace(file), "/"))
+	given := strings.TrimSpace(file)
+	file = path.Clean(strings.Trim(given, "/"))
 	if withPath && (file == "." || file == ".." || strings.HasPrefix(file, "../")) {
 		return shareScope{}, "", usageError{errors.New("usage: a path in the session's artifacts is required")}
+	}
+	if c.daemonHosted() {
+		if path.IsAbs(given) {
+			file = path.Clean(given)
+		}
+		return shareScope{session: session, hosted: true}, file, nil
 	}
 	account, err := c.cloudLogin(ctx, false)
 	if err != nil {
@@ -317,6 +327,16 @@ func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args 
 	scope, file, err := c.shareScope(ctx, args, true)
 	if err != nil {
 		return err
+	}
+	if scope.hosted {
+		var result shareResult
+		if err := c.postJSON(ctx, scope.hostedShares(), map[string]string{"path": file}, &result); err != nil {
+			return err
+		}
+		if asJSON {
+			return writeJSON(out, result)
+		}
+		return writeShareSummary(out, result)
 	}
 	shares, err := c.sessionShares(ctx, scope)
 	if err != nil {
@@ -786,6 +806,17 @@ func (c *commandContext) artifactUnshare(ctx context.Context, out io.Writer, arg
 	if err != nil {
 		return err
 	}
+	if scope.hosted {
+		var result map[string]string
+		if err := c.deleteJSON(ctx, scope.hostedShares()+"?path="+url.QueryEscape(file), &result); err != nil {
+			return err
+		}
+		if asJSON {
+			return writeJSON(out, result)
+		}
+		_, err = fmt.Fprintf(out, "Unpublished %s; %s no longer opens.\n", file, cmp.Or(result["url"], "its link"))
+		return err
+	}
 	shares, err := c.sessionShares(ctx, scope)
 	if err != nil {
 		return err
@@ -846,6 +877,15 @@ func (c *commandContext) artifactShares(ctx context.Context, out io.Writer, args
 	if err != nil {
 		return err
 	}
+	if scope.hosted {
+		var res struct {
+			Shares []shareListing `json:"shares"`
+		}
+		if err := c.getJSON(ctx, scope.hostedShares(), &res); err != nil {
+			return err
+		}
+		return writeShareListings(out, scope.session, res.Shares, asJSON)
+	}
 	shares, err := c.sessionShares(ctx, scope)
 	if err != nil {
 		return err
@@ -866,11 +906,15 @@ func (c *commandContext) artifactShares(ctx context.Context, out io.Writer, args
 		}
 		listings = append(listings, shareListing{Path: share.path, URL: link.url(), ShareID: link.ID, Access: link.access(), Invited: grants.names()})
 	}
+	return writeShareListings(out, scope.session, listings, asJSON)
+}
+
+func writeShareListings(out io.Writer, session string, listings []shareListing, asJSON bool) error {
 	if asJSON {
-		return writeJSON(out, map[string]any{"session": scope.session, "shares": listings})
+		return writeJSON(out, map[string]any{"session": session, "shares": listings})
 	}
 	if len(listings) == 0 {
-		_, err := fmt.Fprintf(out, "%s has no share links\n", scope.session)
+		_, err := fmt.Fprintf(out, "%s has no share links\n", session)
 		return err
 	}
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)

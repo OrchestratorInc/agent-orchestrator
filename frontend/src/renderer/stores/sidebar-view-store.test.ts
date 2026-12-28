@@ -61,16 +61,19 @@ it("persists a manual orchestrator order across restarts and drops removed proje
 	expect(restarted.orchestratorSort).toBe("manual");
 });
 
-it("keeps pinned orchestrators newest pin first across restarts and drops a removed one's pin", async () => {
+it("keeps pinned orchestrators newest pin first, in their dragged order across restarts, and drops a removed one's pin", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
 	useSidebarViewStore.getState().setOrchestratorPinned("proj-1", true);
 	useSidebarViewStore.getState().setOrchestratorPinned("box:proj-2", true);
 	useSidebarViewStore.getState().setOrchestratorPinned("proj-3", true);
 	useSidebarViewStore.getState().setOrchestratorPinned("proj-1", true);
 	expect(useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["proj-3", "box:proj-2", "proj-1"]);
+	useSidebarViewStore.getState().setPinnedOrchestratorOrder(["proj-1", "proj-3", "box:proj-2"]);
 	useSidebarViewStore.getState().setOrchestratorPinned("proj-3", false);
-	useSidebarViewStore.getState().removeOrchestrator("proj-1", ["proj-1", "box:proj-2"]);
+	useSidebarViewStore.getState().setOrchestratorPinned("proj-4", true);
+	useSidebarViewStore.getState().removeOrchestrator("proj-4", ["proj-4", "proj-1", "box:proj-2"]);
+	expect(useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["proj-1", "box:proj-2"]);
 
 	vi.resetModules();
-	expect((await import("./sidebar-view-store")).useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["box:proj-2"]);
+	expect((await import("./sidebar-view-store")).useSidebarViewStore.getState().pinnedOrchestratorIds).toEqual(["proj-1", "box:proj-2"]);
 });

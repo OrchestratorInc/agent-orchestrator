@@ -62,8 +62,10 @@ PORT=$(for p in $(seq 3500 3599); do lsof -nP -iTCP:$p -sTCP:LISTEN >/dev/null |
 mkdir -p "$BASE"
 cd frontend
 tmux -L ao-dev new-session -d -s "$NAME" \
-  "env -u AO_SESSION_ID AO_DATA_DIR=$BASE/data AO_RUN_FILE=$BASE/running.json AO_DEV_ELECTRON_DIR=$BASE/electron AO_PORT=$PORT npm run dev 2>&1 | tee $BASE.log"
+  "env -u AO_SESSION_ID AO_DATA_DIR=$BASE/data AO_RUN_FILE=$BASE/running.json AO_DEV_ELECTRON_DIR=$BASE/electron AO_PORT=$PORT AO_DEV_SKIP_INTRO=1 npm run dev 2>&1 | tee $BASE.log"
 ```
+
+`AO_DEV_SKIP_INTRO=1` opens the app without onboarding and without the optional tips, offers and update cards that appear later. It works only in dev builds and records nothing as seen. **Leave it out when you work on or test onboarding or one of those screens.** Errors, permission prompts, confirmations, sign-in and the empty Add Project page still show. The value is read when Vite starts, so changing it needs a relaunch, not `rs`.
 
 Wait for `Launched Electron app` and `daemon listening` on `$PORT` in `$BASE.log` (about 25 s from a warm checkout). Restart the main process with `tmux -L ao-dev send-keys -t "$NAME" rs Enter`. Report the branch, port and data directory.
 
@@ -71,7 +73,7 @@ Without tmux, or on Windows, run Forge in the foreground with the shared isolate
 
 ```bash
 cd frontend
-env -u AO_DATA_DIR -u AO_RUN_FILE -u AO_PORT npm run dev
+env -u AO_DATA_DIR -u AO_RUN_FILE -u AO_PORT AO_DEV_SKIP_INTRO=1 npm run dev
 ```
 
 On PowerShell:
@@ -79,8 +81,11 @@ On PowerShell:
 ```powershell
 Set-Location frontend
 Remove-Item Env:AO_DATA_DIR, Env:AO_RUN_FILE, Env:AO_PORT -ErrorAction SilentlyContinue
+$env:AO_DEV_SKIP_INTRO = "1"
 npm run dev
 ```
+
+PowerShell keeps the variable for later launches in the same window. To see onboarding and tips again, run `Remove-Item Env:AO_DEV_SKIP_INTRO -ErrorAction SilentlyContinue` before relaunching.
 
 ### Real-data mode
 
@@ -98,7 +103,7 @@ PowerShell equivalent:
 ```powershell
 Set-Location frontend
 $realAoData = if ($env:AO_DATA_DIR) { $env:AO_DATA_DIR } else { Join-Path $HOME ".ao/data" }
-Remove-Item Env:AO_RUN_FILE, Env:AO_PORT -ErrorAction SilentlyContinue
+Remove-Item Env:AO_RUN_FILE, Env:AO_PORT, Env:AO_DEV_SKIP_INTRO -ErrorAction SilentlyContinue
 $env:AO_DATA_DIR = $realAoData
 npm run dev
 ```
@@ -168,10 +173,11 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
     AO_DEV_ELECTRON_DIR="$HOME/.ao/dev/<name>/electron" \
     AO_RUN_FILE="$HOME/.ao/dev/<name>/running.json" \
     AO_DATA_DIR="$HOME/.ao/dev/<name>/data" \
+    AO_DEV_SKIP_INTRO=1 \
     npm run dev
   ```
 
-  Without all four the instances still collide, on the profile lock, the run
+  Without the first four the instances still collide, on the profile lock, the run
   file, the daemon's SQLite data, or the daemon port: with `AO_PORT` unset
   every dev instance uses 3002, and the one that starts second shuts down the
   first one's daemon to take the port.
