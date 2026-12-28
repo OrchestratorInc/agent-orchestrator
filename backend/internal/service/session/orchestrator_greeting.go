@@ -99,11 +99,13 @@ func (s *Service) greetMovedOrchestrator(ctx context.Context, project domain.Pro
 	if s.leftV2(ctx, project.ID) {
 		return
 	}
-	if sess.Activity.State != domain.ActivityExited {
-		s.greetOrchestrator(ctx, project, sess, empty)
+	if sess.Activity.State == domain.ActivityExited || s.userResumesOf(sess.ID).Load() > 0 {
+		go s.wakeMovedOrchestrator(context.WithoutCancel(ctx), project, sess)
 		return
 	}
-	go s.wakeMovedOrchestrator(context.WithoutCancel(ctx), project, sess)
+	if greeted, _ := s.greetedInV2.Load(project.ID); greeted != true {
+		s.greetOrchestrator(ctx, project, sess, empty)
+	}
 }
 
 func (s *Service) userResumesOf(id domain.SessionID) *atomic.Int32 {

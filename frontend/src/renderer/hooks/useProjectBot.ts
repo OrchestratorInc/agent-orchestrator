@@ -4,7 +4,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { apiErrorCode } from "../lib/api-client";
 import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
-import type { CloudCpEnsureChatResult, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
+import type { CloudCpEnsureChatResult, CloudCpProject, CloudCpProjectRepository, CloudCpSession } from "../lib/cloud-cp/types";
 import { ORCHESTRATOR_OBJECTIVES_FEATURE, resolveCloudOffering } from "../lib/cloud-offering";
 import { selectCloudOrchestratorHarness } from "../lib/cloud-orchestrator";
 import { sameRepository } from "../lib/cloud-project-repos";
@@ -204,7 +204,10 @@ export function useEnsureChatOrchestrator(projectId: string, target: Orchestrato
 			if (held > 0) {
 				await new Promise((resolve) => setTimeout(resolve, held));
 				const shown = queryClient.getQueryData<EnsureChatResult>(["ensure-chat", orchestratorTargetKey(target), projectId]);
-				if (shown && queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode === "v1") return shown;
+				// A Cloud project keeps its own mode, whatever this desktop runs.
+				const cloudInV2 = Boolean(target.cloudOrgId) && queryClient.getQueriesData<CloudCpProject[]>({ queryKey: cloudProjectsQueryKey })
+					.some(([, projects]) => projects?.some((project) => project.id === projectId && project.orchestratorMode === "v2"));
+				if (shown && !cloudInV2 && queryClient.getQueryData<Settings>(settingsQueryKey)?.orchestratorMode === "v1") return shown;
 			}
 			if (target.cloudOrgId) {
 				// Its creator opening it in V2 is the switch for everyone in it, made
