@@ -2089,7 +2089,7 @@ function OrchestratorsSection({
 }
 
 const PLACE_SORTABLE_DATA = { kind: "place" } as const;
-const PLACE_LABEL_CLASS = "group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-1.5 pr-1 pt-1 text-label text-passive";
+const PLACE_LABEL_CLASS = "group/place-label flex h-7 shrink-0 items-center gap-1.5 pl-1.5 pr-1 pt-1 text-label text-passive hover:text-foreground has-focus-visible:text-foreground data-[state=open]:text-foreground has-data-[state=open]:text-foreground hover:**:data-person-avatar:text-foreground has-focus-visible:**:data-person-avatar:text-foreground";
 
 /** A group label's name, which folds the group; its caret shows on hover or keyboard focus. */
 function PlaceLabelToggle({ label, collapsed, leading, ...props }: { label: string; collapsed: boolean; leading?: ReactNode } & Omit<ComponentProps<typeof Pressable>, "children" | "className">) {
