@@ -34,14 +34,18 @@ async function cloudDaemonFetch(orgId: string, request: Request, reader?: "files
 	const sessionId = session && area === "workspace" ? decodeURIComponent(session) : undefined;
 	const waits = sessionId !== undefined && method !== "PUT";
 	for (let preparing = 0; ; ) {
-		if (waits) await cloudWorkerStartingEnd(orgId, sessionId, signal, reader);
+		const canUseAnswer = waits ? await cloudWorkerStartingEnd(orgId, sessionId, signal, reader) : undefined;
 		const response = await cloudCpFetch(request.clone());
 		if (response.ok) {
+			if (canUseAnswer && !canUseAnswer()) continue;
 			if (sessionId) noteCloudWorkerAnswered(orgId, sessionId);
 			return response;
 		}
 		const error = await errorFromResponse(response.clone());
-		if (sessionId && isCloudWorkerStarting(error) && noteCloudWorkerStarting(orgId, sessionId, error) && waits) continue;
+		if (sessionId && isCloudWorkerStarting(error)) {
+			if (canUseAnswer && !canUseAnswer()) continue;
+			if (noteCloudWorkerStarting(orgId, sessionId, error) && waits) continue;
+		}
 		if (error.code === VIEW_PREPARING_CODE && preparing++ < VIEW_PREPARING_RETRIES) {
 			await waitForPreparingView(error, signal);
 			continue;

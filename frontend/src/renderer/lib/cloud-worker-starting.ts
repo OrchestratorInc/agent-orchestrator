@@ -168,15 +168,23 @@ export function subscribeCloudWorkerStarting(listener: () => void): () => void {
 	return () => { listeners.delete(listener); };
 }
 
-/** Resolves once the session's reads may be sent again; rejects when the signal fires first. */
-export function cloudWorkerStartingEnd(orgId: string, sessionId: string, signal: AbortSignal, reader?: "files"): Promise<void> {
+/** A reply sent before a new startup window cannot clear that window. */
+export function cloudWorkerStartingEnd(orgId: string, sessionId: string, signal: AbortSignal, reader?: "files"): Promise<() => boolean> {
 	return new Promise((resolve, reject) => {
 		const settle = () => {
 			if (!signal.aborted && cloudWorkerStartingWait(orgId, sessionId, reader)) return;
 			unsubscribe();
 			signal.removeEventListener("abort", settle);
-			if (signal.aborted) reject(signal.reason);
-			else resolve();
+			if (signal.aborted) {
+				reject(signal.reason);
+				return;
+			}
+			const key = keyOf(orgId, sessionId);
+			const sent = entries.get(key);
+			resolve(() => {
+				const current = entries.get(key);
+				return !current || current === sent;
+			});
 		};
 		const unsubscribe = subscribeCloudWorkerStarting(settle);
 		signal.addEventListener("abort", settle);

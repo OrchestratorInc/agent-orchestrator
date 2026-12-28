@@ -4,7 +4,7 @@ import { settingsQueryKey } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 import { baseUrlForHost, clientForSessionHost } from "../host-clients";
 import { cloudHostId, sessionHostId, sessionUiKey } from "../hosts";
-import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent, resetCloudWorkerStartingForTests } from "../cloud-worker-starting";
+import { cloudWorkerStartingWait, forgetCloudWorkerStarting, recordCloudWorkspaceStartupEvent, resetCloudWorkerStartingForTests } from "../cloud-worker-starting";
 import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
 import { queryClient } from "../query-client";
 import { appI18n } from "../../i18n";
@@ -96,6 +96,25 @@ describe("a Cloud organization as a session host", () => {
 		await vi.advanceTimersByTimeAsync(2_000);
 		expect((await files).data?.path).toBe("src");
 		expect((await background).data?.path).toBe("src");
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+	});
+
+	it("does not accept a late tree or release other reads on a replacement worker", async () => {
+		vi.useFakeTimers();
+		const connect = () => recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
+		const previous = Promise.withResolvers<ReturnType<typeof answer>>();
+		const replacement = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValueOnce(previous.promise).mockReturnValueOnce(replacement.promise);
+		connect();
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(1);
+		forgetCloudWorkerStarting("org_1", "ses_1");
+		connect();
+		previous.resolve(answer(200, { path: "old", entries: [] }));
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(true);
+		replacement.resolve(answer(200, { path: "current", entries: [] }));
+		expect((await files).data?.path).toBe("current");
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
 	});
 
