@@ -284,9 +284,10 @@ func (m *Service) cloneWorkspace(ctx context.Context, in CloneInput, onProgress 
 			m.rollBackWorkspaceClone(context.WithoutCancel(ctx), root, cloning.kept)
 			cloning.kept = nil
 		}
-		if cloning.createdRoot && os.Remove(root) == nil {
-			cloning.createdRoot = false
+		if cloning.createdRoot {
+			_ = os.Remove(root)
 		}
+		cloning.createdRoot = cloning.createdRoot && len(cloning.kept) > 0
 	}()
 	prepared := make([]*ClonePreparationResult, len(destinations))
 	failures := make([]error, len(destinations))
